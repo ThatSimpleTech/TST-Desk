@@ -20966,3 +20966,18 @@ turn that ended after it ended while you were away, so its next row goes.
 `content` stays what the model read, for the log, memory and older windows.
 `typed` and `attachments` are additive and set only when files went with
 the message, so a plain turn's frame is unchanged.
+
+## 2026-11-28 — TD-5384: tst-cu-mcp reads its policy on every call; the deny list is enforced at the policy layer (Class B)
+
+The sidecar used to pin the file it read at start, and the packaged
+in-process driver never read it, so Off reached neither. `active_config()`
+now reads the file each call behind a stat check. A file that cannot be
+read or parsed counts as Off, because a safety switch must never fail open.
+
+The deny check lives in `tst_cu_mcp.input_control` and `capture`, the code
+every driver and both engines go through. It runs last, right before the
+OS is touched. The `Backend` protocol gains `visible_windows()` (front to
+back, `None` when the desktop cannot say). With a non-empty list and no
+window list (Wayland), pointer, keys and screenshots refuse rather than
+guess. The allowlist still applies only to the app-scoped tools; widening
+it to the pointer would refuse clicks on the desktop and panels.
