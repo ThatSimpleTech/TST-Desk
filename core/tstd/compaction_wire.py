@@ -14,7 +14,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
-from .abortable import TurnAborted, call_until_abort
 from .compaction_files import FileAccess
 from .compaction_model import CompactionSummarizer
 from .config import ModelConfig, TierConfig
@@ -43,11 +42,7 @@ def attach_summarizer(
         # The worker as of this call: a preset switch rebinds it.
         worker = summarizer.worker
         client = await client_for(worker)
-        try:
-            # ERR2A-05: Stop ends a summary that is still waiting, too.
-            response = await call_until_abort(complete_streamed(client, request), session)
-        except TurnAborted:
-            return ProviderError(code="stopped", message="The turn was stopped.")
+        response = await complete_streamed(client, request)
         if not isinstance(response, ProviderError) and response.usage is not None:
             tracker.record_off_turn("worker", response.usage, worker, source="compaction")
             await session.event_log.add(tracker.emit_cost_update(session.id))

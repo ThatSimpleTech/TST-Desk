@@ -1618,6 +1618,7 @@ async def _fit_prompt(
         tool_definitions,
         carry=carry_for(session),
         summarizer=summarizer,
+        abort=session,
     )
     if compaction is not None:
         messages[:] = compacted

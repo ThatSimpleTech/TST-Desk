@@ -91,7 +91,7 @@ class _HangingStream:
         return stream()
 
 
-async def test_stop_ends_a_compaction_summary_that_is_waiting() -> None:
+async def test_stop_during_a_fold_folds_nothing_and_keeps_the_summary_coming() -> None:
     from tstd.compaction_wire import attach_summarizer
 
     config = model_config()
@@ -109,15 +109,40 @@ async def test_stop_ends_a_compaction_summary_that_is_waiting() -> None:
         await asyncio.sleep(0.2)
         await session.stop_turn()
 
+    messages = conversation(3)
     stopper = asyncio.create_task(stop_soon())
     started = time.monotonic()
-    await asyncio.wait_for(
-        compact_auto(conversation(3), tiny_tier(), COUNTER, None, carry="", summarizer=helper), 5
+    compacted, stats = await asyncio.wait_for(
+        compact_auto(
+            messages, tiny_tier(), COUNTER, None, carry="", summarizer=helper, abort=session
+        ),
+        5,
     )
     await stopper
     assert time.monotonic() - started < 2.0
-    await asyncio.wait_for(worker.cancelled.wait(), 2)
+    assert stats is None and compacted is messages, "a stopped turn folds nothing"
+    # The summary is still being written for the next turn, not thrown away.
+    await asyncio.sleep(0.1)
+    assert not worker.cancelled.is_set()
+    assert helper._ahead, "the summary stays cached for the next fold"
     helper.close()
+
+
+async def test_a_stopped_turn_raises_no_new_card() -> None:
+    # Review of ERR2A-05: a verdict cut short by Stop fails closed into
+    # "ask"; that must not open a card on the stopped turn.
+    from tstd.protocol import ApprovalRequest
+    from tstd.tools.registry import Tool
+
+    session = await _in_a_turn(Session("/tmp/ws"))
+    await session.stop_turn()
+    tool = Tool(name="shell", description="", parameters={"type": "object", "properties": {}})
+    outcome = await asyncio.wait_for(
+        session.request_approval("tc", tool, {}, "B", "run it", "asks"),  # type: ignore[arg-type]
+        2,
+    )
+    assert outcome.approved is False and "stopped" in outcome.message
+    assert not [e for e in session.event_log.all_events if isinstance(e, ApprovalRequest)]
 
 
 class _HangingWorker(MockProvider):
@@ -156,3 +181,33 @@ async def test_stop_ends_a_goal_check_waiting_on_the_worker() -> None:
         await asyncio.wait_for(provider.verdict_cancelled.wait(), 2)
     finally:
         await runner.cancel()
+
+
+async def test_stop_ends_a_web_fetch_question_waiting_on_the_worker() -> None:
+    from types import SimpleNamespace
+
+    from tstd.tools.web_extract import extract_answer
+    from tstd.tools.web_page import FetchedPage
+
+    session = await _in_a_turn(Session("/tmp/ws"))
+    worker = _HangingStream()
+
+    async def factory(*_args: object, **_kwargs: object) -> object:
+        return worker
+
+    session.delegate_runtime = SimpleNamespace(  # type: ignore[assignment]
+        provider_factory=factory, config=make_config(), session_start=time.time()
+    )
+    page = FetchedPage(url="https://a.test", text="the answer is 42 " * 50)
+
+    async def stop_soon() -> None:
+        await asyncio.sleep(0.2)
+        await session.stop_turn()
+
+    stopper = asyncio.create_task(stop_soon())
+    started = time.monotonic()
+    answer = await asyncio.wait_for(extract_answer(session, page, "what is it?", 0), 5)
+    await stopper
+    assert time.monotonic() - started < 2.0
+    assert "stopped" in answer
+    await asyncio.wait_for(worker.cancelled.wait(), 2)

@@ -30,6 +30,7 @@ import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 
+from .abortable import Abortable, TurnAborted, call_until_abort
 from .compaction import (
     KEEP_USER_TURNS,
     MAX_GUIDANCE_CHARS,
@@ -256,15 +257,39 @@ class CompactionSummarizer:
         body = usable_summary(content_as_text(response.message.content), custom_prompt=bool(prompt))
         return body if body is not None else _fallback("answer was not a summary")
 
-    async def summarize(self, dropped: Sequence[ChatMessage], guidance: str = "") -> str | None:
+    async def summarize(
+        self,
+        dropped: Sequence[ChatMessage],
+        guidance: str = "",
+        *,
+        abort: Abortable | None = None,
+    ) -> str | None:
         """The worker's summary of *dropped*, or None for the extractive one.
 
         A summary written ahead of exactly these turns is used as it is,
         or waited for if it is still being written.
+
+        With *abort* (the turn's session), Stop ends the wait (ERR2A-05):
+        ``TurnAborted`` is raised and nothing is folded. A summary being
+        written ahead is not cancelled by it; it stays for the next turn.
         """
         if not self.enabled or not dropped:
             return None
-        ahead = self._ahead.pop(_fingerprint(dropped, guidance), None)
+        key = _fingerprint(dropped, guidance)
+        if abort is not None:
+            ahead = self._ahead.get(key)
+            if ahead is None:
+                ahead = _Ahead(key, asyncio.create_task(self._write(dropped, guidance)))
+                self._ahead[key] = ahead
+            # Shielded: Stop leaves the summary running and cached.
+            try:
+                await call_until_abort(asyncio.shield(ahead.task), abort)
+            except asyncio.CancelledError:
+                # The summary itself was cancelled (close()); handled below.
+                current = asyncio.current_task()
+                if current is not None and current.cancelling():
+                    raise
+        ahead = self._ahead.pop(key, None)
         # This fold changes the conversation, so a summary written ahead of
         # any other span will never match: stop paying for it.
         for other in self._ahead.values():
@@ -375,13 +400,21 @@ async def compact_auto(
     *,
     carry: str,
     summarizer: CompactionSummarizer | None,
+    abort: Abortable | None = None,
 ) -> tuple[list[ChatMessage], CompactionStats | None]:
-    """:func:`maybe_compact`, with the worker's summary and the files."""
+    """:func:`maybe_compact`, with the worker's summary and the files.
+
+    Stop during the summary (with *abort*) folds nothing: the next turn
+    folds with the worker's summary instead of a weaker one now.
+    """
     span = auto_span(messages, tier, counter, tools)
     if summarizer is None or span is None:
         return maybe_compact(messages, tier, counter, tools, carry=carry)
     start, end = span
-    body = await summarizer.summarize(messages[start:end])
+    try:
+        body = await summarizer.summarize(messages[start:end], abort=abort)
+    except TurnAborted:
+        return messages, None
     plain = maybe_compact(messages, tier, counter, tools, carry=carry, body=body)
     if plain[1] is None:
         return plain
