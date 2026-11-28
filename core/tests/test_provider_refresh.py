@@ -35,6 +35,7 @@ from tstd.provider import (
 from tstd.provider_refresh import (
     API_KEY_REJECTED,
     RefreshingProvider,
+    _same_digest,
     auth_status,
     host_label,
     is_auth_failure,
@@ -183,13 +184,14 @@ class TestLabels:
         assert "http://" not in EXACT_401
         assert "/v1" not in EXACT_401
 
-    def test_digest_is_not_the_key(self) -> None:
-        digest = key_digest(OLD)
-        assert len(digest) == 64
-        assert digest != OLD
+    def test_keys_compare_in_constant_time_and_never_as_empty(self) -> None:
+        # The comparison token is the key itself, compared with
+        # hmac.compare_digest; a hash of it protected nothing the client
+        # does not already hold. The log check above keeps it out of logs.
+        assert _same_digest(key_digest(OLD), key_digest(OLD))
+        assert not _same_digest(key_digest(OLD), key_digest(NEW))
         assert key_digest(None) == ""
         assert key_digest("") == ""
-        assert key_digest(OLD) != key_digest(NEW)
 
     @pytest.mark.parametrize(
         ("status", "code", "auth"),

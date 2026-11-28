@@ -19,7 +19,6 @@ for a low-entropy secret.
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import hmac
 import inspect
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -81,13 +80,13 @@ def auth_status(error: ProviderError) -> int:
 
 
 def key_digest(api_key: str | None) -> str:
-    """SHA-256 hex of *api_key*, or ``""`` when there is nothing to send.
+    """The key to compare, or ``""`` when there is nothing to send.
 
-    Callers compare this instead of the key. Do not log it.
+    Only ever compared, in this process, with ``_same_digest`` (constant
+    time): the client holding the key already has it in memory, so there
+    is nothing a hash would protect. Never log it.
     """
-    if not api_key:
-        return ""
-    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()
+    return api_key or ""
 
 
 def _digest_of(client: object) -> str:
@@ -98,9 +97,7 @@ def _digest_of(client: object) -> str:
 
 
 def _same_digest(left: str, right: str) -> bool:
-    if len(left) != len(right):
-        return False
-    return hmac.compare_digest(left, right)
+    return hmac.compare_digest(left.encode("utf-8"), right.encode("utf-8"))
 
 
 def host_label(base_url: str) -> str:
