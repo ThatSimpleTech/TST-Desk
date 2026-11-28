@@ -221,3 +221,72 @@ async def test_after_close_an_attach_starts_nothing(monkeypatch: pytest.MonkeyPa
     supervisor.start()
     await asyncio.sleep(0.05)
     assert started == []
+
+
+@pytest.mark.asyncio
+async def test_the_first_call_waits_a_moment_for_a_fast_server_but_not_a_hung_one(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Review of TD-5372 / the M10 harness: a turn sent right after open must
+    # still see a server that comes up in a moment.
+    supervisor = _supervisor(2)
+    hung = asyncio.Event()
+
+    async def connect(
+        server_id: str, spec: McpServerConfig
+    ) -> tuple[McpServerStatus, _LiveServer | None]:
+        if server_id == "s01":
+            await hung.wait()
+        else:
+            await asyncio.sleep(0.05)
+        return _up(server_id)
+
+    monkeypatch.setattr(supervisor, "_connect_one", connect)
+    registry = ToolRegistry()
+    supervisor.start()
+    dispatcher = ToolDispatcher(registry)
+    supervisor.attach(registry, dispatcher)
+    started = time.monotonic()
+    await supervisor.settle(0.5)
+    waited = time.monotonic() - started
+    assert any("s00" in name for name in [t.name for t in registry.list_tools()])
+    assert not any("s01" in name for name in [t.name for t in registry.list_tools()])
+    assert 0.4 < waited < 1.5, "a hung server holds the first call only for the cap"
+    hung.set()
+    await supervisor.aclose()
+
+
+@pytest.mark.asyncio
+async def test_the_loop_waits_once_and_stop_ends_the_wait() -> None:
+    from tests.test_loop import make_config, start_loop, wait_for_turn
+    from tstd.mock import MockProvider, Script
+    from tstd.router import TierRouter
+    from tstd.session import Session
+
+    waits = 0
+    hung = asyncio.Event()
+
+    async def settling() -> None:
+        nonlocal waits
+        waits += 1
+        await hung.wait()  # a server that never comes up within the turn
+
+    session = Session("/tmp/ws")
+    session.tools_settling = settling
+    provider = MockProvider(default=Script(kind="stream", content="ok"))
+    runner = await start_loop(session, TierRouter(lead_turns=80), provider, make_config())
+    try:
+        await session.add_user_message("first")
+        await asyncio.sleep(0.3)
+        begun = time.monotonic()
+        await session.stop_turn()
+        first = await asyncio.wait_for(wait_for_turn(session, 1), 5)
+        assert time.monotonic() - begun < 2.0
+        assert first.error_code == "stopped"
+        assert provider.calls == [], "nothing was sent while waiting"
+        await session.add_user_message("second")
+        second = await asyncio.wait_for(wait_for_turn(session, 2), 5)
+        assert second.failed is False
+        assert waits == 1, "only a chat's first call waits"
+    finally:
+        await runner.cancel()

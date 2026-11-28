@@ -141,6 +141,23 @@ class McpSupervisor:
         await self._wait_for_load()
         return list(self._statuses)
 
+    async def settle(self, seconds: float) -> None:
+        """Wait up to ``seconds`` for servers still starting. Never raises.
+
+        A chat's first model call waits here, so a server that comes up in
+        a moment makes the first turn; a slow or hung one does not hold it.
+        """
+        if self._loading is None or self._loading.done():
+            return
+        try:
+            async with asyncio.timeout(seconds):
+                await self._wait_for_load()
+        except TimeoutError:
+            log.info(
+                "mcp still starting; first turn goes without it",
+                extra={"extra_fields": {"waited_s": seconds}},
+            )
+
     async def _wait_for_load(self) -> None:
         loading = self._loading
         if loading is None:
