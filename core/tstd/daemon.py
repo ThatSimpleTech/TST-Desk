@@ -3325,8 +3325,20 @@ class Daemon:
         # its park is closed; each job run opens a chat of its own. So those
         # chats are revived first, alone, and the tick starts.
         if self._restore_started:
-            for session_id in await asyncio.to_thread(_parked_session_ids, self.data_dir):
-                await self._ensure_restored(session_id)
+            try:
+                parked = await asyncio.to_thread(_parked_session_ids, self.data_dir)
+            except Exception:
+                log.exception("scheduler could not list parked chats")
+                parked = []
+            for session_id in parked:
+                # One chat that cannot be revived must not stop every job.
+                try:
+                    await self._ensure_restored(session_id)
+                except Exception:
+                    log.exception(
+                        "parked chat revive failed",
+                        extra={"extra_fields": {"session_id": session_id}},
+                    )
 
         token = bind_email_sender(self._send_job_email)
         try:
