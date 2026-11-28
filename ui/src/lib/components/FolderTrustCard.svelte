@@ -60,7 +60,7 @@
 									>
 								{:else if file.truncated}
 									<span class="lede"
-										>This file is too long to show here, so trusting the folder does not cover it.</span
+										>This file is too long to show here, so trusting the folder does not cover it; split it into smaller files to load it.</span
 									>
 								{/if}
 							</li>

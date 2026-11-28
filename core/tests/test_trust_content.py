@@ -209,7 +209,7 @@ def test_a_file_too_long_to_show_is_not_trusted_by_the_card(
 ) -> None:
     repo = _repo(tmp_path / "repo")
     (repo / ".tst" / "memory" / "MEMORY.md").write_text(
-        "## Deploy\n" + "x" * 30_000, encoding="utf-8"
+        "## Deploy\n" + "x" * 300_000, encoding="utf-8"
     )
     payload = folder_trust_payload(str(repo))
     assert payload is not None

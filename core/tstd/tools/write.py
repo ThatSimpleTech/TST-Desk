@@ -60,9 +60,12 @@ def _note_trusted_write(path: Path, session: object | None, before: str | None) 
 
 
 def _hash_before(path: Path) -> str | None:
+    """The file's hash before a write; None if absent, "" if it cannot be read."""
     from ..folder_trust import file_hash
 
-    return file_hash(path) if path.exists() else None
+    if not path.exists():
+        return None
+    return file_hash(path) or ""
 
 
 def _enforce_memory_cap(path: Path, proposed: str, session: object | None) -> None:

@@ -186,7 +186,7 @@ async def move_session(
 
 # The card shows each file's text up to this many characters, and this many
 # files (SECUX2-01). Anything it cannot show is not trusted by it.
-_CARD_TEXT_CAP = 20_000
+_CARD_TEXT_CAP = 256_000
 _CARD_FILES = 50
 
 

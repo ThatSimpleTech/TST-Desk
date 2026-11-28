@@ -170,7 +170,12 @@ async def test_the_window_is_asked_and_the_answer_loads_them(tmp_path: Path, fle
             "AGENTS.md",
             ".tst/rules/style.md",
         }
-        await ws.send(json.dumps({"type": "decide_folder_trust", "session_id": sid, "trust": True}))
+        shown = {f["path"]: f["sha256"] for f in wall["folder_trust"]["files"] if f["sha256"]}
+        await ws.send(
+            json.dumps(
+                {"type": "decide_folder_trust", "session_id": sid, "trust": True, "shown": shown}
+            )
+        )
         again = await recv_until(
             ws, lambda f: f.get("type") == "boundary_update" and f.get("folder_trust") is None
         )
@@ -221,3 +226,32 @@ def test_a_chats_worktree_reads_its_projects_trust(tmp_path: Path, store: Folder
     store.decide(project, True)
     assert store.view(worktree).state == "trusted"
     assert _loaded(worktree, tmp_path / "home") == ["AGENTS.md", "style.md"]
+
+
+@pytest.mark.folder_trust
+async def test_a_trust_answer_that_does_not_say_what_it_saw_is_refused(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    # Review 2 of TD-5380: an older window or a peer trusted whatever was on disk.
+    project = _project(tmp_path / "repo")
+    daemon = await fleet.start(
+        tmp_path / "d", provider=MockProvider(default=Script(kind="stream", content="ok"))
+    )
+    async with window(daemon) as ws:
+        opened = await ask(ws, {"type": "open_workspace", "path": str(project)}, "session_state")
+        sid = str(opened["session_id"])
+        reply = await ask(
+            ws, {"type": "decide_folder_trust", "session_id": sid, "trust": True}, "error"
+        )
+    assert reply["code"] == "update_needed"
+    assert daemon.folder_trust.view(project).state == "pending"
+
+
+def test_a_write_over_a_file_that_could_not_be_read_is_not_trusted(
+    tmp_path: Path, store: FolderTrustStore
+) -> None:
+    project = _project(tmp_path / "repo")
+    store.decide(project, True)
+    (project / "AGENTS.md").write_text("Rewritten.\n", encoding="utf-8")
+    store.note_written(project, project / "AGENTS.md", "")
+    assert store.view(project).state == "pending"

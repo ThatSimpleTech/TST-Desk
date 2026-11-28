@@ -322,7 +322,8 @@ class FolderTrustStore:
     def note_written(self, workspace: str | Path, path: str | Path, before: str | None) -> None:
         """TST Desk wrote *path*: the new content is trusted if what it replaced was.
 
-        *before* is the file's hash before the write (None: it did not exist).
+        *before* is the file's hash before the write (None: it did not exist;
+        "": it existed but could not be read, so nothing is recorded).
         A write over content changed from outside never makes it trusted, so
         an append to a pulled file, or a distill of one, still asks (review of
         TD-5380). Only the files the gate covers are recorded.
@@ -330,7 +331,7 @@ class FolderTrustStore:
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
         current = file_hash(path) if rel is not None else None
-        if rel is None or current is None:
+        if rel is None or current is None or before == "":
             return
         with self._lock:
             records = self._load()
