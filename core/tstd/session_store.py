@@ -21,7 +21,16 @@ from typing import Any
 
 from .data_version import read_only
 from .logging import get_logger
-from .store_recovery import Recovery, folder_rows, keep_backup, read_backup, set_aside
+from .store_recovery import (
+    Recovery,
+    apply_meta,
+    folder_rows,
+    keep_backup,
+    meta_of,
+    read_backup,
+    set_aside,
+    write_meta,
+)
 
 log = get_logger("tstd.session_store")
 
@@ -139,6 +148,8 @@ class SessionStore:
         self._writes: set[asyncio.Task[None]] = set()
         #: Set when the store file could not be read at start (ERR2B-04).
         self.recovery: Recovery | None = None
+        #: The meta.json last written per session this run (ERR2B-04).
+        self._meta: dict[str, dict[str, Any]] = {}
         self._load()
 
     async def upsert(
@@ -189,6 +200,7 @@ class SessionStore:
         )
         self._records[session_id] = record
         await self._persist()
+        await self._keep_meta(record)
 
     async def update_state(self, session_id: str, state: str, *, touch: bool = True) -> None:
         """Refresh a session's state, keeping created_at unchanged.
@@ -225,6 +237,7 @@ class SessionStore:
         record.archived = archived
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def maybe_set_title(self, session_id: str, content: str) -> bool:
@@ -247,6 +260,7 @@ class SessionStore:
             record.title = title
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_title(self, session_id: str, title: str | None) -> bool:
@@ -265,6 +279,7 @@ class SessionStore:
         record.title = normalized if normalized is not None else record.auto_title
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_preset(self, session_id: str, preset: str, *, touch: bool = True) -> bool:
@@ -281,6 +296,7 @@ class SessionStore:
         if touch:
             record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_plan_mode(self, session_id: str, on: bool) -> bool:
@@ -326,6 +342,7 @@ class SessionStore:
         record.workspace_path = workspace_path
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_worktree(self, session_id: str, worktree: dict[str, Any] | None) -> bool:
@@ -340,9 +357,23 @@ class SessionStore:
 
     async def remove(self, session_id: str) -> None:
         """Drop a session from the store and persist."""
+        self._meta.pop(session_id, None)
         if session_id in self._records:
             del self._records[session_id]
             await self._persist()
+
+    async def _keep_meta(self, record: SessionRecord) -> None:
+        """ERR2B-04: the session folder keeps what a rebuild would lose.
+
+        Workspace, title, archive state and preset live only in this list;
+        a rebuild from the folders used to drop them. Written when one of
+        them changes, never on a turn, so it costs nothing per message.
+        """
+        meta = meta_of(record.to_row())
+        if self._meta.get(record.session_id) == meta:
+            return
+        self._meta[record.session_id] = meta
+        await asyncio.to_thread(write_meta, self._path.parent / "sessions", record.session_id, meta)
 
     def records(self) -> list[SessionRecord]:
         """Return the current in-memory records (read-mostly cheap)."""
@@ -376,7 +407,16 @@ class SessionStore:
         backup = read_backup(self._path)
         from_backup = 0
         if isinstance(backup, list):
-            self._load_rows(backup)
+            # .bak is one save behind; each folder's meta.json is newer.
+            sessions = self._path.parent / "sessions"
+            self._load_rows(
+                [
+                    apply_meta(row, sessions / str(row.get("session_id")))
+                    if isinstance(row, dict)
+                    else row
+                    for row in backup
+                ]
+            )
             from_backup = len(self._records)
         rebuilt = folder_rows(self._path.parent / "sessions", set(self._records))
         for row in rebuilt:
