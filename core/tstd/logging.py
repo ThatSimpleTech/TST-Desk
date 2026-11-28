@@ -13,13 +13,18 @@ import logging.handlers
 import os
 import re
 import sys
+import tempfile
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 # Rotating daemon log. ``--data-dir`` relocates this with the rest of that
 # tree (TD-4842); the default data dir keeps today's platform path.
 LOG_FILE_NAME = "tstd.log"
+# Written by the host from the daemon's stderr (shell/src/daemon/log_files.rs).
+STDERR_LOG_NAME = "tstd.stderr.log"
 
 #: What each secret-shaped match becomes in every output path.
 REDACTED = "[REDACTED]"
@@ -196,12 +201,32 @@ def _masked_userinfo(match: re.Match[str]) -> str:
     return f"{scheme}{user}:{REDACTED}@"
 
 
+# A URL, without the sentence punctuation that may follow it.
+_LOG_URL = re.compile(r"(?i)\b(https?|wss?)://[^\s\"'<>]*[^\s\"'<>).,;:!?]")
+
+
+def _url_class(match: re.Match[str]) -> str:
+    from .net_log import host_class
+
+    host = urlsplit(match.group(0)).hostname or ""
+    return f"{match.group(1)}://[{host_class(host)}]"
+
+
 def _for_log(value: Any) -> Any:
-    """What a log line may hold: secrets redacted, and no URL query strings."""
+    """What a log line may hold: secrets redacted, and a URL only as its host class.
+
+    The audit of 0.5.8: log lines and exception text still held full URLs, so
+    a LAN or tailnet model server's address, or a token in a path, survived.
+    """
     if isinstance(value, str):
-        return strip_url_queries(redact_secrets(value))
+        return _LOG_URL.sub(_url_class, redact_secrets(value))
     if isinstance(value, dict):
-        return {_for_log(k): _for_log(v) for k, v in value.items()}
+        return {
+            _for_log(k): (
+                _address_class(v) if k in _ADDRESS_FIELDS and isinstance(v, str) else _for_log(v)
+            )
+            for k, v in value.items()
+        }
     if isinstance(value, list | tuple):
         return [_for_log(item) for item in value]
     return value
@@ -263,7 +288,11 @@ class JSONFormatter(logging.Formatter):
         # Merge extra fields passed via extra={} — scrubbed for the same
         # reason: the filter never sees these values.
         for key, value in getattr(record, "extra_fields", {}).items():
-            obj[key] = _for_log(value)
+            # LIVE2-01: a field naming where something was sent: its class only.
+            if key in _ADDRESS_FIELDS and isinstance(value, str):
+                obj[key] = _address_class(value)
+            else:
+                obj[key] = _for_log(value)
         return json.dumps(obj, default=str, ensure_ascii=False)
 
 
@@ -310,7 +339,10 @@ def setup_logging(
     root = logging.getLogger()
     root.setLevel(level)
 
-    # Remove any pre-existing handlers (idempotent)
+    # Remove any pre-existing handlers (idempotent), closing their files.
+    for old in root.handlers:
+        with contextlib.suppress(Exception):
+            old.close()
     root.handlers.clear()
 
     # Rotating file handler
@@ -331,6 +363,143 @@ def setup_logging(
         root.addHandler(stdout_handler)
 
     return root
+
+
+# Log fields that name where something was sent: a host class only (LIVE2-01).
+_ADDRESS_FIELDS = ("base_url", "endpoint", "host", "from_host", "to_host", "peer", "address")
+
+
+def _address_class(value: str) -> str:
+    from .net_log import host_class
+
+    text = value.strip()
+    if "://" in text:
+        return host_class(urlsplit(text).hostname or "")
+    host = text.rsplit("@", 1)[-1]
+    if host.startswith("["):
+        host = host[1 : host.find("]")] if "]" in host else host
+    elif host.count(":") == 1:
+        host = host.split(":", 1)[0]
+    return host_class(host)
+
+
+# Bumped when what a log line may hold gets stricter, so old files are cleaned again.
+_SCRUB_VERSION = "2"
+_SCRUB_MARKER = ".scrubbed"
+
+
+def scrub_old_logs(log_dir: Path) -> None:
+    """Make every log file owner-only, and clean what an older build wrote.
+
+    The audit of 0.5.8: rotated files still held full request URLs and
+    were not owner-only. Call it once this daemon holds the data folder's
+    lock, after ``setup_logging``: the live file is rolled over (the open
+    handler keeps writing to a fresh one) and every rotated file is cleaned
+    in a background thread under the handler's own lock, so a rollover
+    never races it. The marker is written only once every file is clean.
+    """
+    files = sorted(log_dir.glob(f"{LOG_FILE_NAME}*")) + sorted(log_dir.glob(f"{STDERR_LOG_NAME}*"))
+    for path in files:
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o600)
+    marker = log_dir / _SCRUB_MARKER
+    try:
+        state = marker.read_text(encoding="utf-8").strip()
+    except OSError:
+        state = ""
+    if state == _SCRUB_VERSION:
+        return
+    rolled = state == f"rolled-{_SCRUB_VERSION}"
+    live = log_dir / LOG_FILE_NAME
+    # Only the handler writing this folder's live file (a test may hold another).
+    handler = next(
+        (
+            h
+            for h in logging.getLogger().handlers
+            if isinstance(h, _OwnerOnlyFileHandler)
+            and Path(h.baseFilename).resolve() == live.resolve()
+        ),
+        None,
+    )
+    # Once per version: a file that can never be cleaned must not make every
+    # start roll over again and drop the oldest copy (TD-5382 review).
+    if handler is not None and not rolled:
+        with handler.lock or contextlib.nullcontext(), contextlib.suppress(OSError):
+            if live.exists() and live.stat().st_size > 0:
+                handler.doRollover()
+            marker.write_text(f"rolled-{_SCRUB_VERSION}", encoding="utf-8")
+            os.chmod(marker, 0o600)
+
+    def targets() -> list[Path]:
+        # The host writes tstd.stderr.log itself: only its rotated copies.
+        found = [
+            p
+            for p in sorted(log_dir.glob(f"{LOG_FILE_NAME}.*"))
+            + sorted(log_dir.glob(f"{STDERR_LOG_NAME}.*"))
+            if p.suffix.lstrip(".").isdigit()
+        ]
+        if handler is None and live.exists():
+            found.insert(0, live)
+        return found
+
+    def finish() -> None:
+        clean = True
+        done: set[Path] = set()
+        # Listed again after each pass: a rollover meanwhile can move a
+        # file to a number the first list did not have.
+        for _ in range(3):
+            todo = [p for p in targets() if p not in done]
+            if not todo:
+                break
+            for path in todo:
+                done.add(path)
+                try:
+                    with (
+                        handler.lock
+                        if handler is not None and handler.lock
+                        else contextlib.nullcontext()
+                    ):
+                        _scrub_file(path)
+                except (OSError, UnicodeDecodeError):
+                    clean = False
+        if clean:
+            with contextlib.suppress(OSError):
+                marker.write_text(_SCRUB_VERSION, encoding="utf-8")
+                os.chmod(marker, 0o600)
+
+    threading.Thread(target=finish, name="log-scrub", daemon=True).start()
+
+
+def _scrub_file(path: Path) -> None:
+    from .net_log import host_class
+
+    kept: list[str] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            kept.append(_for_log(line))
+            continue
+        if not isinstance(entry, dict):
+            kept.append(_for_log(line))
+            continue
+        if entry.get("logger") in ("httpx", "httpcore"):
+            continue
+        if entry.get("logger") == "tstd.http" and isinstance(entry.get("url"), str):
+            entry["to"] = host_class(urlsplit(entry.pop("url")).hostname or "")
+        for key in _ADDRESS_FIELDS:
+            if isinstance(entry.get(key), str):
+                entry[key] = _address_class(entry[key])
+        kept.append(json.dumps(_for_log(entry), ensure_ascii=False))
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(kept) + ("\n" if kept else ""))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 class _OwnerOnlyFileHandler(logging.handlers.RotatingFileHandler):

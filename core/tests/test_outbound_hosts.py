@@ -258,7 +258,7 @@ _OUTBOUND_CAPABLE = {
     ),
     "provider.py": "the one chat client; base_url is a constructor argument from config",
     "net_log.py": (
-        "LIVE2-01: an httpx request hook that logs method, host and path; it sends nothing"
+        "LIVE2-01: an httpx request hook that logs a method and a host class; it sends nothing"
     ),
     "sandbox/proxy.py": (
         "TD-5305: the sandbox egress proxy; it dials only a host the person put on "
