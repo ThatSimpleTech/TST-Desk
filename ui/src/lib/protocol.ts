@@ -2071,8 +2071,14 @@ export interface ConfigTrust {
 
 /** One project file the folder trust card names (SECUX2-01). */
 export interface FolderTrustFile {
-  kind: "instructions" | "rules" | "skills" | "workers";
+  kind: "instructions" | "rules" | "skills" | "workers" | "memory" | "commands";
   path: string;
+  /** The file's text as the agent would read it, up to a cap (audit of 0.5.8).
+   *  Additive: older daemons send paths only. */
+  text?: string;
+  truncated?: boolean;
+  /** Trusted before, and new or changed since. */
+  changed?: boolean;
 }
 
 /** Whether a project's own instructions load (SECUX2-01). */

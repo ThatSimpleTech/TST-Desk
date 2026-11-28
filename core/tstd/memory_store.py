@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import folder_trust
 from .data_version import guard_write, read_only
 
 MEMORY_DIRNAME = Path(".tst") / "memory"
@@ -124,6 +125,8 @@ def replace_memory_file(path: Path, content: str, max_lines: int) -> None:
     check_memory_write(path, content, max_lines, replace_at_cap=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+    # TST Desk wrote it (distill, the Memory pane): it stays trusted.
+    folder_trust.note_written(path.parent.parent.parent, path)
 
 
 class MemorySaveError(Exception):
@@ -174,5 +177,6 @@ def scaffold_workspace_memory(workspace: str | Path) -> list[Path]:
         if path.exists():
             continue
         path.write_text(_TEMPLATES[name], encoding="utf-8")
+        folder_trust.note_written(workspace, path)
         written.append(path)
     return written

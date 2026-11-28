@@ -43,6 +43,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
+from . import folder_trust
 from .autonomy.charter import CHARTER_RELATIVE_PARTS
 from .autonomy.classifier import (
     Boundary,
@@ -278,6 +279,13 @@ def hidden_part(diff: SteeringFileDiff) -> Literal["path", "before", "after"] | 
 
 
 def write_steering_file(root: Path, relative: str, text: str) -> None:
+    """Write an accepted proposal (see ``_write_steering_file``); it stays trusted."""
+    _write_steering_file(root, relative, text)
+    # The person accepted this text in TST Desk (SECUX2-01).
+    folder_trust.note_written(root, root / relative)
+
+
+def _write_steering_file(root: Path, relative: str, text: str) -> None:
     """Write *text* to *relative* under *root* atomically: a temp file, then rename.
 
     The rename replaces the directory entry, so a hardlinked file is

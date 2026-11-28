@@ -1,16 +1,20 @@
 <script lang="ts">
 	// Folder trust card (SECUX2-01). A project's own AGENTS.md or CLAUDE.md,
-	// .tst/rules, skills and workers load only once the person trusts the
-	// folder. Until then the chat runs without them. Trust covers edits to the
-	// kinds of file listed; a new kind asks again with only the new files.
+	// .tst/rules, skills, workers, memory and commands load only once the
+	// person trusts the folder. Trust is given to the text shown here: a file
+	// changed from outside TST Desk (a git pull, another editor) asks again.
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
+	import { previewOf } from '../trust-preview';
 
 	const KIND_LABELS: Record<string, string> = {
 		instructions: 'Instructions',
 		rules: 'Rule',
 		skills: 'Skill',
-		workers: 'Worker'
+		workers: 'Worker',
+		memory: 'Memory',
+		commands: 'Command'
 	};
+	let expanded: Record<string, boolean> = $state({});
 
 	const trust = $derived(session.folderTrust);
 	const remote = $derived(followingRemoteSession());
@@ -19,6 +23,7 @@
 	$effect(() => {
 		void session.folderTrust;
 		reviewing = false;
+		expanded = {};
 	});
 </script>
 
@@ -35,14 +40,29 @@
 				<p class="lede">
 					This folder has its own instructions for the agent. They go into every prompt and can
 					steer what it does, so they load only once you trust the folder. Until then this chat
-					runs without them. Trust covers later edits to these kinds of file.
+					runs without them. You trust the text shown here: if a file changes outside TST
+					Desk, this asks again.
 				</p>
 				<ul class="rules">
 					{#each trust.files as file (file.path)}
 						<li class="rule">
 							<span class="rule-key">{KIND_LABELS[file.kind] ?? file.kind}</span>
 							<code>{file.path}</code>
+							{#if file.changed}<span class="badge">New or changed</span>{/if}
 						</li>
+						{#if file.text}
+							{@const preview = previewOf(file.text, expanded[file.path] === true)}
+							<li class="file-text">
+								<pre aria-label={`Text of ${file.path}`}>{preview.shown}</pre>
+								{#if preview.hidden > 0}
+									<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
+										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
+									>
+								{:else if file.truncated}
+									<span class="lede">The rest of this file is too long to show here.</span>
+								{/if}
+							</li>
+						{/if}
 					{/each}
 				</ul>
 				{#if remote}
@@ -68,6 +88,19 @@
 {/if}
 
 <style>
+	.file-text pre {
+		margin: 0;
+		padding: var(--space-2) var(--space-3);
+		max-height: calc(var(--space-12) * 6);
+		overflow: auto;
+		font-family: var(--font-mono);
+		font-size: var(--text-xs);
+		white-space: pre-wrap;
+		color: var(--color-ink);
+		background: var(--color-lifted);
+		border: var(--border-width) solid var(--color-hairline);
+		border-radius: var(--radius-sm);
+	}
 	.trust-bar {
 		display: flex;
 		flex-direction: column;

@@ -3113,10 +3113,19 @@ class ConfigTrust(BaseModel):
 
 
 class FolderTrustFile(BaseModel):
-    """One project file the folder trust card names (SECUX2-01)."""
+    """One project file the folder trust card names (SECUX2-01).
 
-    kind: Literal["instructions", "rules", "skills", "workers"]
+    ``text`` is the file as the agent would read it, up to a cap
+    (``truncated`` says the rest was left off), so the card shows what is
+    being trusted rather than a path. ``changed`` marks a file trusted
+    before whose content has changed since. Additive.
+    """
+
+    kind: Literal["instructions", "rules", "skills", "workers", "memory", "commands"]
     path: str
+    text: str = ""
+    truncated: bool = False
+    changed: bool = False
 
 
 class FolderTrust(BaseModel):

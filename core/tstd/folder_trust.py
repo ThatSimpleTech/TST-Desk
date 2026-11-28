@@ -25,6 +25,7 @@ cannot ship its own trust.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import threading
@@ -43,8 +44,10 @@ log = get_logger("tstd.folder_trust")
 
 TRUST_FILE = "folder_trust.yaml"
 
-Kind = Literal["instructions", "rules", "skills", "workers"]
-KINDS: tuple[Kind, ...] = ("instructions", "rules", "skills", "workers")
+Kind = Literal["instructions", "rules", "skills", "workers", "memory", "commands"]
+KINDS: tuple[Kind, ...] = ("instructions", "rules", "skills", "workers", "memory", "commands")
+#: Accepted contents kept per file: one per worktree branch it is read from.
+_HASHES_PER_FILE = 8
 State = Literal["none", "pending", "trusted", "declined"]
 
 #: How deep a nested AGENTS.md or CLAUDE.md is looked for, and folders skipped.
@@ -108,7 +111,40 @@ def project_files(folder: str | Path) -> list[ProjectFile]:
         for path in sorted(agents.glob("*.md")):
             if path.is_file():
                 add("workers", path)
+    # The audit of 0.5.8: the repo's own memory loads into every turn and
+    # its commands into the composer, so a clone could steer through them.
+    memory = root / ".tst" / "memory"
+    if memory.is_dir():
+        for path in sorted(memory.glob("*.md")):
+            if path.is_file() and not _shipped_template(path):
+                add("memory", path)
+    for tree in (root / ".tst" / "commands", root / ".claude" / "commands"):
+        if tree.is_dir():
+            for path in sorted(tree.glob("*.md")):
+                if path.is_file():
+                    add("commands", path)
     return found
+
+
+def _shipped_template(path: Path) -> bool:
+    """A memory file still exactly as TST Desk planted it: nothing to trust."""
+    from .memory_store import _TEMPLATES
+
+    template = _TEMPLATES.get(path.name)
+    if template is None:
+        return False
+    try:
+        return path.read_text(encoding="utf-8") == template
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def file_hash(path: str | Path) -> str | None:
+    """SHA-256 of the file's bytes, or None when it cannot be read."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
 
 
 def _nested_instructions(root: Path) -> list[Path]:
@@ -174,13 +210,27 @@ class FolderTrustStore:
             raise
 
     def _record(self, folder: str) -> tuple[str | None, frozenset[Kind]]:
+        decision, kinds, _ = self._full_record(folder)
+        return decision, kinds
+
+    def _full_record(self, folder: str) -> tuple[str | None, frozenset[Kind], dict[str, list[str]]]:
         rec = self._load().get(folder)
         if rec is None:
-            return None, frozenset()
+            return None, frozenset(), {}
         decision = rec.get("decision")
         kinds = rec.get("kinds")
         trusted = frozenset(k for k in (kinds if isinstance(kinds, list) else ()) if k in KINDS)
-        return (decision if decision in ("trusted", "declined") else None), trusted
+        raw = rec.get("files")
+        files = (
+            {
+                str(rel): [str(h) for h in hashes]
+                for rel, hashes in raw.items()
+                if isinstance(hashes, list)
+            }
+            if isinstance(raw, dict)
+            else {}
+        )
+        return (decision if decision in ("trusted", "declined") else None), trusted, files
 
     # ── worktrees ─────────────────────────────────────────────────────
 
@@ -206,9 +256,47 @@ class FolderTrustStore:
         decision, kinds = self._record(self.project_of(workspace))
         return decision == "trusted" and kind in kinds
 
+    def allows_file(self, workspace: str | Path, kind: Kind, path: str | Path) -> bool:
+        """Whether this file may load: trusted folder and kind, and the same content.
+
+        Trust is given to what the card showed. A file changed from outside
+        TST Desk (a git pull, another editor) or new since then waits for
+        the card again; TST Desk's own writes are recorded (``note_written``).
+        """
+        if kind == "memory" and _shipped_template(Path(path)):
+            return True
+        decision, kinds, files = self._full_record(self.project_of(workspace))
+        if decision != "trusted" or kind not in kinds:
+            return False
+        rel = _relative(workspace, path)
+        if rel is None:
+            return False
+        current = file_hash(path)
+        return current is not None and current in files.get(rel, [])
+
+    def note_written(self, workspace: str | Path, path: str | Path) -> None:
+        """TST Desk wrote *path* itself: its new content stays trusted."""
+        folder = self.project_of(workspace)
+        rel = _relative(workspace, path)
+        current = file_hash(path)
+        if rel is None or current is None:
+            return
+        with self._lock:
+            records = self._load()
+            rec = records.get(folder)
+            if rec is None or rec.get("decision") != "trusted":
+                return
+            files = rec.get("files")
+            files = dict(files) if isinstance(files, dict) else {}
+            hashes = [h for h in files.get(rel, []) if h != current]
+            files[rel] = [*hashes, current][-_HASHES_PER_FILE:]
+            rec["files"] = files
+            self._save(records)
+        self._views.pop(folder, None)
+
     def view(self, workspace: str | Path) -> FolderView:
         folder = self.project_of(workspace)
-        view = self._compute_view(folder)
+        view = self._compute_view(folder, real(workspace))
         self._views[folder] = (time.monotonic(), view)
         return view
 
@@ -223,16 +311,24 @@ class FolderTrustStore:
         cached = self._views.get(folder)
         if cached is not None and time.monotonic() - cached[0] < _VIEW_TTL_SECONDS:
             return cached[1]
-        return self.view(folder)
+        return self.view(workspace)
 
-    def _compute_view(self, folder: str) -> FolderView:
-        files = project_files(folder)
-        decision, kinds = self._record(folder)
+    def _compute_view(self, folder: str, root: str) -> FolderView:
+        # The files of the chat's own tree (a worktree may differ from its
+        # project): what the card shows is what would load.
+        files = project_files(root)
+        decision, kinds, accepted = self._full_record(folder)
         if not files:
             return FolderView(folder, "none", (), kinds)
         if decision == "declined":
             return FolderView(folder, "declined", tuple(files), kinds)
-        new = [f for f in files if decision != "trusted" or f.kind not in kinds]
+        new = [
+            f
+            for f in files
+            if decision != "trusted"
+            or f.kind not in kinds
+            or file_hash(Path(root) / f.path) not in accepted.get(f.path, [])
+        ]
         if decision == "trusted" and not new:
             return FolderView(folder, "trusted", (), kinds)
         return FolderView(
@@ -241,11 +337,22 @@ class FolderTrustStore:
 
     def decide(self, workspace: str | Path, trusted: bool) -> FolderView:
         folder = self.project_of(workspace)
+        root = real(workspace)
         with self._lock:
             records = self._load()
             if trusted:
-                kinds = sorted({f.kind for f in project_files(folder)})
-                records[folder] = {"decision": "trusted", "kinds": kinds}
+                present = project_files(root)
+                _, old_kinds, files = self._full_record(folder)
+                kinds = sorted({*old_kinds, *(f.kind for f in present)})
+                # What the card showed, by content: an outside edit later
+                # asks again (the audit of 0.5.8).
+                for item in present:
+                    digest = file_hash(Path(root) / item.path)
+                    if digest is None:
+                        continue
+                    kept = [h for h in files.get(item.path, []) if h != digest]
+                    files[item.path] = [*kept, digest][-_HASHES_PER_FILE:]
+                records[folder] = {"decision": "trusted", "kinds": kinds, "files": files}
             else:
                 records[folder] = {"decision": "declined", "kinds": []}
             self._save(records)
@@ -290,6 +397,25 @@ def allows(workspace: str | Path, kind: Kind) -> bool:
     return True if _store is None else _store.allows(workspace, kind)
 
 
+def allows_file(workspace: str | Path, kind: Kind, path: str | Path) -> bool:
+    """Whether this project file may load, content included (see the store)."""
+    return True if _store is None else _store.allows_file(workspace, kind, path)
+
+
+def note_written(workspace: str | Path, path: str | Path) -> None:
+    """TST Desk wrote this project file itself; keep it trusted."""
+    if _store is not None:
+        _store.note_written(workspace, path)
+
+
+def _relative(workspace: str | Path, path: str | Path) -> str | None:
+    """*path* relative to the workspace's real path, POSIX; None if outside it."""
+    try:
+        return Path(real(path)).relative_to(real(workspace)).as_posix()
+    except ValueError:
+        return None
+
+
 def withheld(workspace: str | Path) -> list[ProjectFile]:
     """The project files a run in *workspace* goes without, for a one-line note."""
     if _store is None:
@@ -304,5 +430,7 @@ def kinds_label(files: Iterable[ProjectFile]) -> str:
         "rules": "rules",
         "skills": "skills",
         "workers": "workers",
+        "memory": "memory",
+        "commands": "commands",
     }
     return ", ".join(dict.fromkeys(names[f.kind] for f in files))

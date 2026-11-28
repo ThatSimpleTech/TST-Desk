@@ -50,6 +50,15 @@ def _workspace_root(session: object | None) -> Path | None:
     return Path(raw) if isinstance(raw, str) and raw else None
 
 
+def _note_trusted_write(path: Path, session: object | None) -> None:
+    """A write made through TST Desk keeps a trusted project file trusted (SECUX2-01)."""
+    from .. import folder_trust
+
+    root = _workspace_root(session)
+    if root is not None:
+        folder_trust.note_written(root, path)
+
+
 def _enforce_memory_cap(path: Path, proposed: str, session: object | None) -> None:
     """Refuse a memory-file write that the line cap forbids (TD-2103)."""
     from ..memory_store import check_memory_write, memory_max_lines, path_is_memory_file
@@ -67,6 +76,7 @@ def _fs_write(path: Path, content: str, append: bool, session: object | None) ->
     proposed = old + content
     _enforce_memory_cap(path, proposed, session)
     _atomic_write(path, proposed)
+    _note_trusted_write(path, session)
     verb = "appended to" if append else ("overwrote" if existed else "created")
     return f"wrote {len(content.encode('utf-8'))} bytes; {verb} {path}"
 
@@ -149,6 +159,7 @@ def _fs_edit(path: Path, edits: list[Edit], session: object | None) -> str:
     _enforce_memory_cap(path, proposed, session)
     # One write for the whole call: a batch is one change to the file.
     _atomic_write(path, proposed)
+    _note_trusted_write(path, session)
     if len(counts) == 1:
         return f"edited {path}: replaced {_occurrences(counts[0])}"
     each = ", ".join(str(n) for n in counts)

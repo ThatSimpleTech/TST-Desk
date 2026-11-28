@@ -184,6 +184,27 @@ async def move_session(
     return None
 
 
+# The card shows each file's text up to this many characters (SECUX2-01).
+_CARD_TEXT_CAP = 20_000
+
+
+def _card_file(
+    workspace: str, item: folder_trust.ProjectFile, view: folder_trust.FolderView
+) -> FolderTrustFile:
+    path = Path(folder_trust.real(workspace)) / item.path
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        text = ""
+    return FolderTrustFile(
+        kind=item.kind,
+        path=item.path,
+        text=text[:_CARD_TEXT_CAP],
+        truncated=len(text) > _CARD_TEXT_CAP,
+        changed=item.kind in view.trusted_kinds,
+    )
+
+
 def folder_trust_payload(workspace: str) -> FolderTrust | None:
     """The folder trust card's payload, or None when nothing waits (SECUX2-01)."""
     store = folder_trust.bound()
@@ -195,7 +216,7 @@ def folder_trust_payload(workspace: str) -> FolderTrust | None:
     return FolderTrust(
         folder=view.folder,
         state=view.state,
-        files=[FolderTrustFile(kind=f.kind, path=f.path) for f in view.files],
+        files=[_card_file(workspace, f, view) for f in view.files],
         trusted_kinds=sorted(view.trusted_kinds),
     )
 
