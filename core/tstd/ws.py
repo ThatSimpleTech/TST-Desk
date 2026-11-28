@@ -577,6 +577,26 @@ class WebSocketServer:
         log.info("remote token rotated", extra={"extra_fields": {"dropped": len(remote)}})
         return True
 
+    async def _answer(self, raw: str, websocket: ServerConnection) -> str | None:
+        """One request's reply. A handler that raises is answered, not fatal.
+
+        ERRORS-01: an exception used to end the connection task, so every
+        chat attached through the window reconnected and the request that
+        failed got no answer at all.
+        """
+        assert self._message_handler is not None
+        try:
+            return await self._message_handler(raw, websocket)
+        except websockets.exceptions.ConnectionClosed:
+            raise
+        except Exception:
+            log.exception("request handler failed")
+            return build_error(
+                "internal_error",
+                "TST Desk hit an error handling that request. Nothing else was affected.",
+                in_reply_to=_message_type(raw),
+            )
+
     async def _on_connect(self, websocket: ServerConnection) -> None:
         """Handle a new client connection, requiring a token handshake."""
         self._connections.add(websocket)
@@ -637,7 +657,7 @@ class WebSocketServer:
                 if current is not None:
                     self._devices.touch_last_seen(current)
                 if self._message_handler is not None and isinstance(raw, str):
-                    response = await self._message_handler(raw, websocket)
+                    response = await self._answer(raw, websocket)
                     if response is not None:
                         await websocket.send(response)
         except websockets.exceptions.ConnectionClosed:
@@ -784,3 +804,13 @@ def read_port_file(data_dir: Path) -> dict[str, Any] | None:
     if not isinstance(data, dict):
         return None
     return data
+
+
+def _message_type(raw: str) -> str | None:
+    """The request's ``type``, when it is a JSON object that names one."""
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None
+    kind = data.get("type") if isinstance(data, dict) else None
+    return kind if isinstance(kind, str) else None

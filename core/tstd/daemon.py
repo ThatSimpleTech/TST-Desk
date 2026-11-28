@@ -3675,7 +3675,17 @@ class Daemon:
                 )
             # Plant the commented config template on first open (TD-1103) —
             # never overwrites an existing config.
-            await asyncio.to_thread(scaffold_workspace_config, workspace_path)
+            try:
+                await asyncio.to_thread(scaffold_workspace_config, workspace_path)
+            except OSError as e:
+                # ERRORS-01: a read-only folder used to end the window's
+                # connection with no message at all.
+                return build_error(
+                    "workspace_not_writable",
+                    f"TST Desk cannot write its settings folder (.tst) in {msg.path}: "
+                    f"{e.strerror or e}.",
+                    in_reply_to="open_workspace",
+                )
             return await self._start_session(msg.path)
 
         if isinstance(msg, NewSession):
