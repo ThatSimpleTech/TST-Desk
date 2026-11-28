@@ -641,6 +641,21 @@ def retry_delay(attempt: int, config: RetryConfig, retry_after: float | None = N
     return base * (1 + config.jitter_factor * random.random())
 
 
+def _client_closed(error: RuntimeError) -> bool:
+    """True for httpx's "the client has been closed" RuntimeError."""
+    return "client has been closed" in str(error)
+
+
+def _closed_client_error() -> ProviderError:
+    """ERR2A-09: a call on a closed client fails the call, never the session."""
+    log.warning("provider client was closed under a call")
+    return ProviderError(
+        code="connection_error",
+        message="The connection to the provider was closed. Resend to try again.",
+        retryable=True,
+    )
+
+
 def _asks_too_long(error: ProviderError, config: RetryConfig) -> bool:
     """True when the provider's Retry-After is past what a turn will wait.
 
@@ -1280,6 +1295,10 @@ class ProviderClient:
                     message=str(e),
                     retryable=True,
                 )
+            except RuntimeError as e:
+                if not _client_closed(e):
+                    raise
+                return _closed_client_error()
 
             if response.is_success:
                 try:
@@ -1565,6 +1584,10 @@ class ProviderClient:
                     message=str(e),
                     retryable=True,
                 )
+            except RuntimeError as e:
+                if not _client_closed(e):
+                    raise
+                yield _closed_client_error()
 
         attempts = retry_stream(_stream_once, self.retry_config, _retry_filter(request))
         try:
