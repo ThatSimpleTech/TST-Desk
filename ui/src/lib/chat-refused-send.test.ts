@@ -4,17 +4,7 @@
 
 import { describe, expect, it } from "vitest";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
-import { createDraftStore } from "./draft-store";
 import type { ClientMessageUnion, DaemonEventUnion } from "./protocol";
-
-function memoryDrafts() {
-  const map = new Map<string, string>();
-  return createDraftStore({
-    getItem: (k) => map.get(k) ?? null,
-    setItem: (k, v) => void map.set(k, v),
-    removeItem: (k) => void map.delete(k),
-  });
-}
 
 function bound() {
   const sent: ClientMessageUnion[] = [];
@@ -25,7 +15,7 @@ function bound() {
     },
     attach: () => {},
     detach: () => {},
-    drafts: memoryDrafts(),
+    drafts: { restore: () => "", schedule: () => {}, flush: () => {} },
   };
   const state = createChatState();
   const store = createChatStore(deps, state);
