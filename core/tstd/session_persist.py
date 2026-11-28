@@ -22,8 +22,15 @@ from typing import Any, cast
 
 from .config import DEFAULT_LOG_MAX_EVENTS
 from .data_version import read_only
+from .delta_coalesce import coalesce_last_turn
 from .logging import get_logger
-from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
+from .protocol import (
+    DaemonEvent,
+    EventUnreadable,
+    HandshakeError,
+    TurnComplete,
+    parse_daemon_event,
+)
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
 from .tools.typed_text import mask_typed_json
 
@@ -354,6 +361,33 @@ class SessionPersist:
                 )
         earliest = kept[0].seq if kept else appended
         return AppendResult(earliest_seq=earliest, trimmed=len(kept) < len(loaded))
+
+    def coalesce_last_turn(self, session_id: str) -> int:
+        """Store the turn just completed's chunk runs as one line each (PERF2-08).
+
+        Sync, like ``append_event``; called after its ``turn_complete`` is
+        on disk. Each streamed token was a line, so the cap counted tokens
+        and four long replies pushed a chat's first turns out (CHAT-03).
+        Returns how many runs were merged.
+        """
+        if read_only() is not None:
+            return 0
+        events_path = self.dir_for(session_id) / _EVENTS
+        with self._write_lock:
+            read = self._read_events(events_path)
+            if not read or not isinstance(read[-1], TurnComplete):
+                return 0
+            events, runs = coalesce_last_turn(read)
+            if not runs or not self._rewrite_events(events_path, events):
+                return 0
+            with contextlib.suppress(OSError):
+                self._on_disk[session_id] = _OnDisk(
+                    stamp=_stamp_of(events_path),
+                    count=len(events),
+                    earliest_seq=events[0].seq,
+                    last_seq=events[-1].seq,
+                )
+            return len(runs)
 
     def save_conversation(self, session_id: str, messages: list[ChatMessage]) -> None:
         """Replace the snapshot. Under the write lock, like every other writer."""

@@ -3476,6 +3476,10 @@ class Daemon:
                 result = await asyncio.to_thread(
                     self._session_persist.append_event, session_id, event
                 )
+                if isinstance(event, TurnComplete):
+                    # PERF2-08 / CHAT-03: the turn's chunks become one line
+                    # per run on disk, as they did in memory.
+                    await asyncio.to_thread(self._session_persist.coalesce_last_turn, session_id)
                 # Under the same lock, so the index sees seq order too.
                 await asyncio.to_thread(self._session_index.observe, event)
             if result.trimmed:

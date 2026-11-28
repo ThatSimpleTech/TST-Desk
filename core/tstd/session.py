@@ -22,6 +22,7 @@ from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
+from .delta_coalesce import Run, coalesce_last_turn, slice_from
 from .hooks import HookRunner
 from .logging import get_logger, redact_structure
 from .plan_review import PendingPlan, carry_for
@@ -43,6 +44,7 @@ from .protocol import (
     TaskListItem,
     ToolResult,
     TurnAttachment,
+    TurnComplete,
     WorkerJobInfo,
     WorkerResult,
 )
@@ -232,6 +234,9 @@ class SessionEventLog:
         self._lock = asyncio.Lock()
         self._new_event = asyncio.Event()
         self._subscribers: list[EventSubscriber] = []
+        # PERF2-08: merged chunk runs by their seq, so a reattach from inside
+        # one is sent only the text it missed.
+        self._runs: dict[int, Run] = {}
 
     def subscribe(self, callback: EventSubscriber) -> None:
         """Register a callback to be notified of new events."""
@@ -260,6 +265,8 @@ class SessionEventLog:
             # Pydantic v2 allows attribute assignment on non-frozen models
             event.seq = self._seq
             self._events.append(event)
+            if isinstance(event, TurnComplete) and self._ordered:
+                self._coalesce_turn()
             self._new_event.set()
             self._new_event = asyncio.Event()
 
@@ -270,6 +277,15 @@ class SessionEventLog:
             except Exception:
                 log.exception("event subscriber failed")
         return event
+
+    def _coalesce_turn(self) -> None:
+        """Merge the turn just completed's chunk runs (PERF2-08). Lock held."""
+        events, runs = coalesce_last_turn(self._events)
+        if not runs:
+            return
+        self._events = events
+        for run in runs:
+            self._runs[run.last_seq] = run
 
     def events_from(self, seq: int) -> list[DaemonEvent]:
         """Return all events with seq >= `seq`, in seq order.
@@ -286,6 +302,9 @@ class SessionEventLog:
             start = bisect.bisect_left(events, seq, key=_seq_of)
             tail = events[start:]
             if all(a.seq <= b.seq for a, b in pairwise(tail)):
+                run = self._runs.get(tail[0].seq) if tail else None
+                if run is not None and run.starts[0][0] < seq:
+                    return [slice_from(tail[0], run, seq), *tail[1:]]
                 return tail
             self._ordered = False
         return sorted((e for e in events if e.seq >= seq), key=_seq_of)
@@ -328,6 +347,7 @@ class SessionEventLog:
         async with self._lock:
             self._events = [event for event in self._events if event.seq >= earliest_seq]
             self._ordered = _in_seq_order(self._events)
+            self._runs = {seq: run for seq, run in self._runs.items() if seq >= earliest_seq}
 
     def replace(self, events: list[DaemonEvent]) -> None:
         """Install a persisted log. Does not notify subscribers or re-seq.
