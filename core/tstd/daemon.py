@@ -1502,7 +1502,7 @@ class Daemon:
         log.info("computer-use stop-file %s: %s", "created" if killed else "removed", path)
 
     def _cu_closed_reason(self) -> str | None:
-        """Why the daemon's own desktop tools may not run now, or None."""
+        """Why the daemon's own desktop and browser tools may not run now, or None."""
         if self._cu_killed:
             return "computer use is stopped (Stop CU)"
         if not self.cu_policy.enabled:

@@ -103,6 +103,14 @@ class Backend(Protocol):
         """
         ...
 
+    def visible_windows(self) -> list[WindowInfo] | None:
+        """On-screen windows that take input, front to back (CU-02).
+
+        ``None`` means the platform cannot say (Wayland gives a client no
+        other app's windows); the deny guard then refuses rather than guess.
+        """
+        ...
+
     # --- environment --------------------------------------------------------
 
     def check_permissions(self, *, request: bool = False) -> dict[str, Any]:

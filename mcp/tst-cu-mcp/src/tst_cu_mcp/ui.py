@@ -58,6 +58,7 @@ def resolve_app(needle: str) -> AppInfo:
 
 def list_apps() -> dict[str, Any]:
     """Running user-facing apps the policy lets the model see."""
+    safety.ensure_capture_allowed()  # CU-01: Off reads nothing either
     allowed, denied = _policy()
     apps = visible_apps(list_running(), allowed=allowed, denied=denied)
     return {
@@ -68,6 +69,7 @@ def list_apps() -> dict[str, Any]:
 
 def ui_snapshot(app: str, max_nodes: int = DEFAULT_NODES, query: str = "") -> dict[str, Any]:
     """Accessibility tree for *app*. Does not take the pointer."""
+    safety.ensure_capture_allowed()  # CU-01
     if max_nodes < 1 or max_nodes > MAX_NODES:
         raise ValueError(f"max_nodes must be 1..{MAX_NODES}")
     target = resolve_app(app)

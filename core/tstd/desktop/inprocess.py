@@ -185,10 +185,10 @@ class InProcessDesktopDriver:
         return {"app": window.process, "title": window.title}
 
     async def hit_test(self, x: float, y: float) -> dict[str, Any]:
-        from tst_cu_mcp.backends import get_backend
+        from tst_cu_mcp.hit_test import guarded_hit
 
         try:
-            result = await asyncio.to_thread(get_backend().hit_test, x, y)
+            result = await asyncio.to_thread(guarded_hit, x, y)
         except Exception as exc:
             raise _map_error(exc) from exc
         return result if isinstance(result, dict) else {}

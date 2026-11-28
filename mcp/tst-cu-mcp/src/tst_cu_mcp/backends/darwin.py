@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +71,28 @@ def frontmost_entry(listing: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] |
             continue
         return entry
     return None
+
+
+def on_screen_windows(listing: Iterable[Mapping[str, Any]]) -> list[WindowInfo]:
+    """Every visible window front to back, each marked whether it covers (CU-02).
+
+    All levels are kept, so a denied app's menu, popover or status item is
+    checked too. Only an opaque window below the Dock's level covers what
+    is behind it; the session ring (screen-saver level, full screen) and
+    translucent panels never shield a denied window.
+    """
+    found: list[WindowInfo] = []
+    for entry in listing:
+        alpha = entry.get("kCGWindowAlpha")
+        if alpha is not None and float(alpha) <= 0.0:
+            continue
+        info = window_from_entry(entry)
+        if info.width <= 1 or info.height <= 1:
+            continue
+        opaque = alpha is None or float(alpha) >= 1.0
+        covers = opaque and frontmost_entry([entry]) is not None
+        found.append(replace(info, covers=covers))
+    return found
 
 
 def window_from_entry(entry: Mapping[str, Any] | None) -> WindowInfo:
@@ -452,6 +475,16 @@ class DarwinBackend:
             Quartz.kCGNullWindowID,
         )
         return window_from_entry(frontmost_entry(listing or []))
+
+    def visible_windows(self) -> list[WindowInfo] | None:
+        """Every visible window front to back, marked whether it covers (CU-02)."""
+        import Quartz
+
+        listing = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+            Quartz.kCGNullWindowID,
+        )
+        return on_screen_windows(listing or [])
 
     # --- environment --------------------------------------------------------
 

@@ -7,6 +7,7 @@ Windows. That is what lets selection tests construct ``LinuxBackend`` anywhere.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -18,6 +19,7 @@ CurrentTime = 0
 XA_WINDOW = 33
 XA_CARDINAL = 6
 XA_STRING = 31
+XA_ATOM = 4
 RR_CONNECTED = 0
 ZPIXMAP = 2
 BUTTON_LEFT = 1
@@ -157,6 +159,15 @@ def _x11() -> Any:
         POINTER(c_ulong),
     ]
     x11.XTranslateCoordinates.restype = c_int
+    x11.XQueryTree.argtypes = [
+        c_void_p,
+        c_ulong,
+        POINTER(c_ulong),
+        POINTER(c_ulong),
+        POINTER(POINTER(c_ulong)),
+        POINTER(c_uint),
+    ]
+    x11.XQueryTree.restype = c_int
     x11.XQueryPointer.argtypes = [
         c_void_p,
         c_ulong,
@@ -502,28 +513,126 @@ def foreground_window() -> WindowInfo:
     return _describe_window(dpy, window)
 
 
-def window_at_point(x: float, y: float) -> dict[str, Any]:
-    """Topmost EWMH client containing a global pixel. Never moves the pointer."""
+def visible_windows() -> list[WindowInfo]:
+    """On-screen windows front to back, each marked whether it covers (CU-02).
+
+    Managed windows come from the EWMH stacking list, minimized and other
+    workspaces' windows left out, each box grown by its window-manager
+    frame so a denied app's title bar and close button count too. Menus
+    and popups are override-redirect, outside that list; they are read from
+    the root's children, sit in front, and never cover what is behind them.
+    """
     ns = _x11()
     dpy = display()
     root = root_window(dpy)
     raw = _property(dpy, root, _atom(dpy, b"_NET_CLIENT_LIST_STACKING"), XA_WINDOW, 4096)
     if not raw:
         raw = _property(dpy, root, _atom(dpy, b"_NET_CLIENT_LIST"), XA_WINDOW, 4096)
-    if not raw:
-        return {}
+    managed: list[WindowInfo] = []
+    if raw:
+        size = ns.ctypes.sizeof(ns.c_ulong)
+        stacking = [
+            int.from_bytes(raw[offset : offset + size], byteorder="little")
+            for offset in range(0, len(raw) - size + 1, size)
+        ]
+        hidden = _atom(dpy, b"_NET_WM_STATE_HIDDEN")
+        for window in reversed(stacking):
+            # The client list holds every workspace's windows; only a viewable
+            # one is on screen, so only it can hide what is behind it.
+            if window == 0 or hidden in _wm_state(dpy, window) or not _viewable(dpy, window):
+                continue
+            info = _with_frame(dpy, window, _describe_window(dpy, window))
+            if info.width > 0 and info.height > 0:
+                managed.append(info)
+    return _popups(dpy, root) + managed
+
+
+def _extents(dpy: Any, window: int, name: bytes) -> tuple[int, int, int, int] | None:
+    """A CARDINAL[4] (left, right, top, bottom) property, or None."""
+    ns = _x11()
+    raw = _property(dpy, window, _atom(dpy, name), XA_CARDINAL, 4)
     size = ns.ctypes.sizeof(ns.c_ulong)
-    windows = [
-        int.from_bytes(raw[offset : offset + size], byteorder="little")
-        for offset in range(0, len(raw) - size + 1, size)
-    ]
-    px, py = round(x), round(y)
+    if not raw or len(raw) < 4 * size:
+        return None
+    left, right, top, bottom = (
+        int.from_bytes(raw[i * size : i * size + 4], byteorder="little") for i in range(4)
+    )
+    return left, right, top, bottom
+
+
+def _with_frame(dpy: Any, window: int, info: WindowInfo) -> WindowInfo:
+    """The box the window really draws, frame included and shadow left out.
+
+    ``_NET_FRAME_EXTENTS`` is the window manager's frame around the client;
+    ``_GTK_FRAME_EXTENTS`` is the invisible shadow a client-side-decorated
+    app draws inside its own box, which must not count as covering.
+    """
+    grow = _extents(dpy, window, b"_NET_FRAME_EXTENTS") or (0, 0, 0, 0)
+    shrink = _extents(dpy, window, b"_GTK_FRAME_EXTENTS") or (0, 0, 0, 0)
+    left, right, top, bottom = (g - s for g, s in zip(grow, shrink, strict=True))
+    width = info.width + left + right
+    height = info.height + top + bottom
+    if width <= 0 or height <= 0:
+        return info
+    return replace(info, x=info.x - left, y=info.y - top, width=width, height=height)
+
+
+def _popups(dpy: Any, root: int) -> list[WindowInfo]:
+    """Viewable override-redirect children of the root, front to back, not covering."""
+    ns = _x11()
+    root_ret = ns.c_ulong()
+    parent_ret = ns.c_ulong()
+    children = ns.POINTER(ns.c_ulong)()
+    count = ns.c_uint()
+    if not ns.x11.XQueryTree(
+        dpy, root, ns.byref(root_ret), ns.byref(parent_ret), ns.byref(children), ns.byref(count)
+    ):
+        return []
+    try:
+        windows = [int(children[i]) for i in range(int(count.value))]
+    finally:
+        if children:
+            ns.x11.XFree(children)
+    found: list[WindowInfo] = []
     for window in reversed(windows):
-        if window == 0:
+        attrs = ns.XWindowAttributes()
+        if not ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
+            continue
+        if not attrs.override_redirect or int(attrs.map_state) != _IS_VIEWABLE:
             continue
         info = _describe_window(dpy, window)
-        if info.width <= 0 or info.height <= 0:
-            continue
+        if info.width > 0 and info.height > 0 and (info.pid or info.title):
+            found.append(replace(info, covers=False))
+    return found
+
+
+_IS_VIEWABLE = 2
+
+
+def _viewable(dpy: Any, window: int) -> bool:
+    ns = _x11()
+    attrs = ns.XWindowAttributes()
+    if not ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
+        return False
+    return int(attrs.map_state) == _IS_VIEWABLE
+
+
+def _wm_state(dpy: Any, window: int) -> set[int]:
+    ns = _x11()
+    raw = _property(dpy, window, _atom(dpy, b"_NET_WM_STATE"), XA_ATOM, 64)
+    if not raw:
+        return set()
+    size = ns.ctypes.sizeof(ns.c_ulong)
+    return {
+        int.from_bytes(raw[offset : offset + size], byteorder="little")
+        for offset in range(0, len(raw) - size + 1, size)
+    }
+
+
+def window_at_point(x: float, y: float) -> dict[str, Any]:
+    """Topmost EWMH client containing a global pixel. Never moves the pointer."""
+    px, py = round(x), round(y)
+    for info in visible_windows():
         if info.x <= px < info.x + info.width and info.y <= py < info.y + info.height:
             attributes: dict[str, str] = {}
             if info.title:

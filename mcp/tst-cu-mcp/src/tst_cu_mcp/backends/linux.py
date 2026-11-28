@@ -187,6 +187,12 @@ class LinuxBackend:
 
         return linux_x11.foreground_window()
 
+    def visible_windows(self) -> list[WindowInfo] | None:
+        require_native_x11()
+        from tst_cu_mcp.backends import linux_x11
+
+        return linux_x11.visible_windows()
+
     def check_permissions(self, *, request: bool = False) -> dict[str, Any]:
         """X11 has no grant dialog. ``request`` is accepted and ignored."""
         del request

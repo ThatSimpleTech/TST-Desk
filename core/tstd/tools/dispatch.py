@@ -393,12 +393,14 @@ class ToolDispatcher:
 
         # CU-01 / CU-07: computer use switched off, or stopped, runs nothing,
         # capture included, whatever the model still asks for.
-        if cu_gate.is_desktop_tool(name) and (why := cu_gate.closed_reason()) is not None:
+        if cu_gate.is_gated_tool(name) and (why := cu_gate.closed_reason()) is not None:
             return ToolResult(
                 tool_call_id=tool_call_id,
                 name=name,
                 status="error",
-                output=f"Refused: {why}. Do not try other desktop tools; tell the person.",
+                output=(
+                    f"Refused: {why}. Do not try other desktop or browser tools; tell the person."
+                ),
                 error_code="computer_use_closed",
             )
 

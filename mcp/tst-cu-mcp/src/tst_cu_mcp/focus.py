@@ -66,6 +66,10 @@ class WindowInfo:
     y: int
     width: int
     height: int
+    # Whether this window hides what is behind it (CU-02). False for menus,
+    # translucent, click-through or overlay windows: they are still checked
+    # against the deny list, but never shield a window behind them.
+    covers: bool = True
 
     def to_dict(self) -> dict[str, Any]:
         return {

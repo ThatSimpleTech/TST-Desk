@@ -34,3 +34,19 @@ def hide_internal_tools(monkeypatch: pytest.MonkeyPatch) -> None:
     that mean to be the daemon set it themselves.
     """
     monkeypatch.delenv(INTERNAL_ENV, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def isolate_policy_file(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No test may read the developer's own ~/.tst-cu-mcp/config.yaml.
+
+    The policy is read from the file on every call now (CU-01), so a machine
+    with computer use Off would fail every actuation test. Each test starts
+    with no file (permissive defaults) and an empty read cache.
+    """
+    from tst_cu_mcp import safety
+
+    monkeypatch.setenv("TST_CU_MCP_CONFIG", str(tmp_path_factory.mktemp("policy") / "config.yaml"))
+    monkeypatch.setattr(safety, "_file_cache", None)
