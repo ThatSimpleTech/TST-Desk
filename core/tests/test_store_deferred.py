@@ -1,4 +1,4 @@
-"""PERF-02: a revive pass writes the session store once, not once per chat."""
+"""PERF-02: a revive does not write the whole session store once per chat."""
 
 from __future__ import annotations
 
@@ -23,44 +23,67 @@ def _count_writes(store: SessionStore, monkeypatch: pytest.MonkeyPatch) -> list[
     return writes
 
 
+def _states(tmp_path: Path) -> dict[str, str]:
+    rows = json.loads((tmp_path / "sessions.json").read_text())
+    return {row["session_id"]: row["state"] for row in rows}
+
+
 @pytest.mark.asyncio
-async def test_a_deferred_pass_writes_once_at_the_end(
+async def test_every_chat_starting_its_loop_shares_a_write(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = SessionStore(tmp_path)
-    for n in range(50):
+    for n in range(300):
         await store.upsert(f"s{n}", str(tmp_path), "idle")
     writes = _count_writes(store, monkeypatch)
-    async with store.deferred():
-        for n in range(50):
-            await store.update_state(f"s{n}", "running", touch=False)
-        assert writes == []
-    assert writes == [50]
-    rows = json.loads((tmp_path / "sessions.json").read_text())
-    assert {row["state"] for row in rows} == {"running"}
+
+    async def runner(n: int) -> None:
+        await store.update_state(f"s{n}", "running", touch=False)
+
+    # Each revived chat's runner logs "running" from its own task.
+    for n in range(300):
+        await asyncio.create_task(runner(n))
+    assert writes == []
+    await asyncio.sleep(0.4)
+    assert writes == [300]
+    assert set(_states(tmp_path).values()) == {"running"}
 
 
 @pytest.mark.asyncio
-async def test_a_change_from_another_task_is_written_at_once(
+async def test_a_stop_is_written_at_once_and_carries_waiting_liveness(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = SessionStore(tmp_path)
     await store.upsert("a", str(tmp_path), "idle")
     await store.upsert("b", str(tmp_path), "idle")
     writes = _count_writes(store, monkeypatch)
-    hold = asyncio.Event()
+    await store.update_state("a", "running", touch=False)
+    await store.update_state("b", "interrupted", touch=False)
+    assert len(writes) == 1
+    assert _states(tmp_path) == {"a": "running", "b": "interrupted"}
 
-    async def revive() -> None:
-        async with store.deferred():
-            await store.update_state("a", "running", touch=False)
-            await hold.wait()
 
-    task = asyncio.create_task(revive())
-    await asyncio.sleep(0)
-    await store.set_title("b", "Named in the window")
-    assert len(writes) == 1, "the window's change did not wait for the pass"
+@pytest.mark.asyncio
+async def test_a_turn_that_runs_is_written_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SessionStore(tmp_path)
+    await store.upsert("a", str(tmp_path), "idle")
+    writes = _count_writes(store, monkeypatch)
+    await store.update_state("a", "running")
+    assert len(writes) == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_changes_join_a_write_still_waiting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SessionStore(tmp_path)
+    for n in range(20):
+        await store.upsert(f"s{n}", str(tmp_path), "idle")
+    writes = _count_writes(store, monkeypatch)
+    await asyncio.gather(*(store.set_title(f"s{n}", f"chat {n}") for n in range(20)))
+    # One write runs; the others queue behind it and share the next.
+    assert len(writes) <= 2
     rows = {r["session_id"]: r for r in json.loads((tmp_path / "sessions.json").read_text())}
-    assert rows["b"]["title"] == "Named in the window"
-    hold.set()
-    await task
-    assert len(writes) == 2
+    assert all(rows[f"s{n}"]["title"] == f"chat {n}" for n in range(20))

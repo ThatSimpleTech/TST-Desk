@@ -14,8 +14,6 @@ import json
 import os
 import shutil
 import tempfile
-from collections.abc import AsyncIterator
-from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,8 +23,8 @@ from .data_version import read_only
 from .logging import get_logger
 from .store_recovery import Recovery, folder_rows, keep_backup, read_backup, set_aside
 
-# Set inside SessionStore.deferred(): this task's writes wait for its end.
-_DEFERRED: ContextVar[bool] = ContextVar("session_store_deferred", default=False)
+# How long a liveness change waits for company before it is written.
+_SOON_SECONDS = 0.25
 
 log = get_logger("tstd.session_store")
 
@@ -142,8 +140,10 @@ class SessionStore:
         # In-flight writes. The loop holds tasks weakly, and one whose
         # caller was cancelled has no other owner until it lands.
         self._writes: set[asyncio.Task[None]] = set()
-        # A change held by a deferred() block, not yet written.
-        self._dirty = False
+        # A write that has not taken its snapshot yet; a change may join it.
+        self._queued: asyncio.Task[None] | None = None
+        # PERF-02: a liveness write waiting to be made with others.
+        self._soon: asyncio.Task[None] | None = None
         #: Set when the store file could not be read at start (ERR2B-04).
         self.recovery: Recovery | None = None
         self._load()
@@ -208,6 +208,14 @@ class SessionStore:
         if record is None:
             return
         record.state = state
+        if state == "running" and not touch:
+            # PERF-02: a loop starting is liveness, not use, and a revive is
+            # every chat's loop starting at once: one write each was 300
+            # fsyncs (3.7 s) for 300 chats. It rides the next write instead,
+            # made at most _SOON_SECONDS from now; revive works it out again
+            # after a crash, and a stop is always written at once.
+            self._persist_soon()
+            return
         if touch:
             record.updated_at = _now_iso()
         await self._persist()
@@ -456,24 +464,13 @@ class SessionStore:
             extra={"extra_fields": {"path": str(copy)}},
         )
 
-    @contextlib.asynccontextmanager
-    async def deferred(self) -> AsyncIterator[None]:
-        """Hold this task's writes and make them once at the end (PERF-02).
+    def _persist_soon(self) -> None:
+        if self._soon is None or self._soon.done():
+            self._soon = asyncio.get_running_loop().create_task(self._write_soon())
 
-        Reviving every chat at start wrote the whole store once per chat,
-        so N chats cost N full rewrites. Only the task inside this block
-        defers: a change made meanwhile from the window is written at once,
-        and that write carries the deferred changes with it.
-        """
-        token = _DEFERRED.set(True)
-        self._dirty = False
-        try:
-            yield
-        finally:
-            _DEFERRED.reset(token)
-            if self._dirty:
-                self._dirty = False
-                await self._persist()
+    async def _write_soon(self) -> None:
+        await asyncio.sleep(_SOON_SECONDS)
+        await self._persist()
 
     async def _persist(self) -> None:
         """Write records atomically off the event loop, one write at a time.
@@ -483,12 +480,15 @@ class SessionStore:
         until the thread is done; otherwise a later write could land first
         and then be overwritten by this older payload.
         """
-        if _DEFERRED.get():
-            self._dirty = True
-            return
-        write = asyncio.create_task(self._write_in_order())
-        self._writes.add(write)
-        write.add_done_callback(self._writes.discard)
+        # PERF-02: join a write still waiting for the lock. It takes its
+        # snapshot after this change, so the change is in it; every revived
+        # chat's runner logging "running" at once shares a few writes.
+        write = self._queued
+        if write is None:
+            write = asyncio.create_task(self._write_in_order())
+            self._queued = write
+            self._writes.add(write)
+            write.add_done_callback(self._writes.discard)
         await asyncio.shield(write)
 
     async def _write_in_order(self) -> None:
@@ -496,6 +496,9 @@ class SessionStore:
         # never reads ``_records`` while the loop changes it, and the last
         # write to land holds every change made before it took the lock.
         async with self._write_lock:
+            # From here a change needs a write of its own.
+            if self._queued is asyncio.current_task():
+                self._queued = None
             payload = [r.to_row() for r in self._records.values()]
             await asyncio.to_thread(self._persist_sync, payload)
 
