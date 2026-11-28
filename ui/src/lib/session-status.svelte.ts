@@ -258,7 +258,10 @@ export function openWorkspace(path: string): void {
 /** SECUX2-01: trust, or not, this chat's project's own instructions. */
 export function decideFolderTrust(trust: boolean): boolean {
   if (session.sessionId === null || session.folderTrust === null || isBridged(session.sessionId)) return false;
-  return client?.send({ type: "decide_folder_trust", session_id: session.sessionId, trust }) ?? false;
+  // Trust covers the text the card showed, file by file (review of TD-5380).
+  const shown: Record<string, string> = {};
+  for (const file of session.folderTrust.files) if (file.sha256) shown[file.path] = file.sha256;
+  return client?.send({ type: "decide_folder_trust", session_id: session.sessionId, trust, shown }) ?? false;
 }
 
 export function decideWorkspaceTrust(accept: boolean): boolean {
