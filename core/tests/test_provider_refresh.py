@@ -195,16 +195,15 @@ class TestLabels:
         ("status", "code", "auth"),
         [
             (401, "auth_failed", True),
-            (403, "forbidden", True),
             (0, "auth_failed", True),
-            (0, "forbidden", True),
+            # ERR2A-02: a 403 is the provider refusing, not the key failing.
+            (403, "forbidden", False),
+            (0, "forbidden", False),
             (500, "server_error", False),
             (402, "insufficient_credits", False),
         ],
     )
-    def test_auth_failure_is_401_403_or_those_codes(
-        self, status: int, code: str, auth: bool
-    ) -> None:
+    def test_auth_failure_is_401_or_its_code(self, status: int, code: str, auth: bool) -> None:
         error = _auth(status, code)
         assert is_auth_failure(error) is auth
 
@@ -212,9 +211,7 @@ class TestLabels:
         ("status", "code", "shown"),
         [
             (401, "auth_failed", 401),
-            (403, "forbidden", 403),
             (0, "auth_failed", 401),
-            (0, "forbidden", 403),
         ],
     )
     def test_auth_status_names_a_code_that_arrived_without_one(
@@ -243,9 +240,7 @@ class TestHandleRefresh:
         ("status", "code", "sentence"),
         [
             (401, "auth_failed", EXACT_401),
-            (403, "forbidden", EXACT_403),
             (0, "auth_failed", EXACT_401),
-            (0, "forbidden", EXACT_403),
         ],
     )
     async def test_unchanged_key_is_not_retried(
@@ -290,8 +285,8 @@ class TestHandleRefresh:
         await handle.close()
 
     async def test_second_stream_rejection_uses_the_rejected_key_sentence(self) -> None:
-        first = _Box(OLD, _auth(403, "forbidden"))
-        second = _Box(NEW, _auth(403, "forbidden"))
+        first = _Box(OLD, _auth(401, "auth_failed"))
+        second = _Box(NEW, _auth(401, "auth_failed"))
         handle = _handle(first, [second])
 
         items = [item async for item in handle.chat_completion_stream(_request())]
@@ -300,7 +295,7 @@ class TestHandleRefresh:
         result = items[0]
         assert isinstance(result, ProviderError)
         assert result.code == API_KEY_REJECTED
-        assert result.message == EXACT_403
+        assert result.message == EXACT_401
         assert result.detail == ""
         assert second.calls == 1
         assert first.closed is True
@@ -468,14 +463,16 @@ class TestHttpxClose:
             await handle.close()
         assert clients[1].is_closed is True
 
-    async def test_forbidden_names_403(self) -> None:
+    async def test_a_403_keeps_the_providers_reason_and_the_client(self) -> None:
+        # ERR2A-02: a region block or a model the account can't use is not
+        # a bad key. The provider's words reach the user; nothing is closed.
         seen, clients, result, handle = await self._run(rotated=OLD, statuses={OLD: 403})
         try:
             assert seen == [f"Bearer {OLD}"]
             assert isinstance(result, ProviderError)
-            assert result.message == EXACT_403
-            assert clients[0].is_closed is True
-            assert clients[1].is_closed is False
+            assert result.code == "forbidden"
+            assert "rejected the API key" not in result.message
+            assert clients[0].is_closed is False
         finally:
             await handle.close()
 
@@ -880,7 +877,7 @@ class TestLoop:
 
     @pytest.mark.parametrize(
         ("status", "sentence"),
-        [(401, EXACT_401), (403, EXACT_403)],
+        [(401, EXACT_401)],
     )
     async def test_unchanged_key_fails_the_turn_without_a_retry(
         self,

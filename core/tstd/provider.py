@@ -20,6 +20,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 from httpx_sse import aconnect_sse
@@ -60,6 +61,14 @@ def _status_code(status: int) -> str:
     if named is not None:
         return named
     return "provider_unavailable" if status >= 500 else "request_refused"
+
+
+def _looks_like_html(response: httpx.Response, body: str) -> bool:
+    """True for an error body that is a web page rather than JSON."""
+    if "html" in response.headers.get("content-type", "").lower():
+        return True
+    head = body.lstrip()[:15].lower()
+    return head.startswith(("<!doctype html", "<html"))
 
 
 def _says_quota(code: str, kind: str, message: str) -> bool:
@@ -1789,7 +1798,16 @@ class ProviderClient:
         except (ValueError, KeyError, TypeError):
             pass
 
-        if not provider_msg:
+        if _looks_like_html(response, body_text):
+            # ERR2A-02: a web page instead of the provider's JSON means a
+            # proxy, firewall or gateway answered. Its markup is no reason.
+            host = urlsplit(self.base_url).hostname or "the provider"
+            provider_msg = (
+                f"Something between TST Desk and {host} answered instead of the "
+                f"provider (a web page, HTTP {status}): usually a proxy, firewall or "
+                "gateway. Check the network or ask whoever runs it."
+            )
+        elif not provider_msg:
             provider_msg = body_text[:300]
 
         # ERR2A-01: the code comes from the HTTP status; the provider's own
