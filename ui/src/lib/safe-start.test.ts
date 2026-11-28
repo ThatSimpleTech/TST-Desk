@@ -118,8 +118,11 @@ describe("a safe start", () => {
     storage.getItem = () => {
       throw new Error("SecurityError");
     };
-    expect(() => beginSafeStart("")).not.toThrow();
-    storage.getItem = broken;
+    try {
+      expect(() => beginSafeStart("")).not.toThrow();
+    } finally {
+      storage.getItem = broken;
+    }
   });
 
   it("the palette finds it first for 'safe', ahead of a chat that spells it", async () => {

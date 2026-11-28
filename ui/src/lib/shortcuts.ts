@@ -108,8 +108,9 @@ export function resolveShortcut(
 	// ⌘⌥⇧R / Ctrl+Alt+Shift+R — restart without reopening the last chat
 	// (CHAT-01). Handled at the window, so it works when a message has
 	// hidden the page and nothing can take focus.
+	// Read from `code` first: on a Mac, Option changes the character R types.
 	if (
-		event.key.toLowerCase() === "r" &&
+		(event.code === "KeyR" || (event.code === undefined && event.key.toLowerCase() === "r")) &&
 		(event.metaKey || event.ctrlKey) &&
 		event.altKey === true &&
 		event.shiftKey === true
