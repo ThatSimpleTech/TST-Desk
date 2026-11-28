@@ -9,6 +9,7 @@ model is used only when one of the chat's turns ran on it this run.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -135,5 +136,11 @@ async def test_a_turn_that_ran_records_its_entry(tmp_path: Path, fleet: Fleet) -
         await recv_until(ws, lambda f: f.get("type") == "turn_complete")
     sess = daemon.session_registry.get(sid)
     assert sess is not None
+    # The window can see turn_complete before the daemon's own sink has
+    # recorded it (that runs after the event is saved), so wait, bounded.
+    for _ in range(200):
+        if sid in daemon._turn_entries:
+            break
+        await asyncio.sleep(0.01)
     assert daemon._turn_entries[sid] == {sess.preset}
     assert daemon._distilled_turns[sid] == 0  # a new chat: nothing distilled yet

@@ -13,6 +13,7 @@ import asyncio
 import contextvars
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -713,12 +714,15 @@ async def test_the_loop_folds_mid_turn_with_a_summary_written_ahead(
     summarize, write = CompactionSummarizer.summarize, CompactionSummarizer._write
 
     async def spy_summarize(
-        self: CompactionSummarizer, dropped: list[ChatMessage], guidance: str = ""
+        self: CompactionSummarizer,
+        dropped: list[ChatMessage],
+        guidance: str = "",
+        **kwargs: Any,
     ) -> str | None:
         token = folding.set(True)  # prefetch tasks made later copy False
         folds_seen.append(1)
         try:
-            return await summarize(self, dropped, guidance)
+            return await summarize(self, dropped, guidance, **kwargs)
         finally:
             folding.reset(token)
 

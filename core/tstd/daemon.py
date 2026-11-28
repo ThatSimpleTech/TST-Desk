@@ -591,6 +591,9 @@ from .scheduler.templates import (
     list_templates,
     save_template,
 )
+from .scheduler.templates import (
+    saved_by_newer as templates_saved_by_newer,
+)
 from .scheduler.workspace import require_folder, resolve_workspace_name
 from .sent_files import SentFiles, read_chunk
 from .session import (
@@ -1211,9 +1214,10 @@ def _job_runs_event(job_id: str, runs: list[JobRun]) -> str:
     ).model_dump_json()
 
 
-def _job_templates_event(views: list[TemplateView]) -> str:
+def _job_templates_event(views: list[TemplateView], *, saved_by_newer: bool = False) -> str:
     """Wire shape for built-in and user templates. Built-ins are listed first."""
     return JobTemplates(
+        saved_by_newer=saved_by_newer,
         templates=[
             JobTemplateEntry(
                 id=view.id,
@@ -1233,7 +1237,7 @@ def _job_templates_event(views: list[TemplateView]) -> str:
                 email_to=view.email_to,
             )
             for view in views
-        ]
+        ],
     ).model_dump_json()
 
 
@@ -1251,6 +1255,13 @@ def _recovery_detail(event: StoreRecovered) -> str:
         f"{name} could not be read and was kept as {event.kept_as}. Read back from the "
         f"backup: {event.from_backup}; rebuilt from their folders: {event.rebuilt}."
     )
+
+
+def _parked_session_ids(data_dir: Path) -> list[str]:
+    """Chats a scheduled job's unanswered approval waits in."""
+    from .scheduler.store import list_jobs
+
+    return [job.parked_session_id for job in list_jobs(data_dir) if job.parked_session_id]
 
 
 class Daemon:
@@ -1739,6 +1750,7 @@ class Daemon:
                 for device in self.remote_devices.summaries(self.ws_server.connected_device_ids())
             ],
             phone_permissions=self.phone_store.states(),
+            phone_permissions_newer=self.phone_store.saved_by_newer(),
             credentials=credentials,
             tier_credentials={name: tiers[name].credential for name in tiers},
             tier_loopback={name: is_loopback_url(tiers[name].base_url) for name in tiers},
@@ -3341,10 +3353,25 @@ class Daemon:
         # UPGRADE-02: a newer version's folder runs no scheduled jobs here.
         if read_only() is not None:
             return
-        # The parked approvals and the jobs' chats are revived in the
-        # background now; the scheduler starts once they are.
+        # PERF-02: the scheduler waited for every chat to be revived (34 s
+        # at 400 chats). Only a parked approval's chat must be back before
+        # its park is closed; each job run opens a chat of its own. So those
+        # chats are revived first, alone, and the tick starts.
         if self._restore_started:
-            await self._restore_done.wait()
+            try:
+                parked = await asyncio.to_thread(_parked_session_ids, self.data_dir)
+            except Exception:
+                log.exception("scheduler could not list parked chats")
+                parked = []
+            for session_id in parked:
+                # One chat that cannot be revived must not stop every job.
+                try:
+                    await self._ensure_restored(session_id)
+                except Exception:
+                    log.exception(
+                        "parked chat revive failed",
+                        extra={"extra_fields": {"session_id": session_id}},
+                    )
 
         token = bind_email_sender(self._send_job_email)
         try:
@@ -7232,11 +7259,16 @@ class Daemon:
 
     async def _handle_list_job_templates(self) -> str:
         views = await asyncio.to_thread(list_templates, self.data_dir)
-        return _job_templates_event(views)
+        newer = await asyncio.to_thread(templates_saved_by_newer, self.data_dir)
+        return _job_templates_event(views, saved_by_newer=newer)
 
     async def _handle_save_job_template(self, msg: SaveJobTemplate) -> str:
         try:
             views = await asyncio.to_thread(self._save_job_template, msg)
+        except TemplateError as exc:
+            # Review of UPGRADE-02: not a JobValidationError, so it escaped
+            # as internal_error and the pane never heard why.
+            return build_error(exc.code, exc.message)
         except JobValidationError as exc:
             return build_error("template_invalid", str(exc))
         return _job_templates_event(views)

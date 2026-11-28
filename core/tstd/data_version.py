@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -132,13 +133,38 @@ def check_and_stamp(data_dir: Path, version: str) -> NewerData | None:
         raw = None
     if isinstance(raw, dict):
         found = raw.get("format")
+        by = raw.get("written_by")
         if isinstance(found, int) and not isinstance(found, bool) and found > DATA_FORMAT:
-            by = raw.get("written_by")
             return NewerData(found, by if isinstance(by, str) else "a newer version")
+        # The audit of UPGRADE-02: the format only moves when someone bumps
+        # it, so a newer app that changed a store without bumping it went
+        # unnoticed. A newer app version on the stamp is newer data too.
+        if isinstance(by, str) and is_newer_version(by, version):
+            return NewerData(found if isinstance(found, int) else DATA_FORMAT, by)
         if raw.get("format") == DATA_FORMAT and raw.get("written_by") == version:
             return None
     _write_stamp(path, version)
     return None
+
+
+_VERSION_PART = re.compile(r"^v?(\d+(?:\.\d+)*)")
+
+
+def _version_key(text: str) -> tuple[int, ...] | None:
+    """``0.5.10`` -> (0, 5, 10); a build suffix (``+6``, ``-dev``) is ignored."""
+    match = _VERSION_PART.match(text.strip())
+    if match is None:
+        return None
+    parts = [int(p) for p in match.group(1).split(".")]
+    while len(parts) > 1 and parts[-1] == 0:
+        parts.pop()
+    return tuple(parts)
+
+
+def is_newer_version(stamped: str, ours: str) -> bool:
+    """True when *stamped* is a later release than *ours*. Unparseable is never newer."""
+    theirs, mine = _version_key(stamped), _version_key(ours)
+    return theirs is not None and mine is not None and theirs > mine
 
 
 def _write_stamp(path: Path, version: str) -> None:

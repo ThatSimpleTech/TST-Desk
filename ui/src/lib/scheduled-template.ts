@@ -32,9 +32,15 @@ export interface TemplateFormState {
 	templateName: string;
 	loading: boolean;
 	error: string | null;
+	/** UPGRADE-02: why the user's own templates are not listed. */
+	templatesNotice: string | null;
 	editingId: string | null;
 	draft: JobDraftFields;
 }
+
+/** Shown in place of the user's templates when a newer version saved them. */
+export const NEWER_TEMPLATES_NOTICE =
+	"Your saved templates were made by a newer TST Desk, so they are not shown here. Update TST Desk to use or change them.";
 
 const TOMORROW = /^tomorrow at (\d{1,2}):(\d{2})$/i;
 
@@ -162,6 +168,7 @@ export function applyTemplateEvent(
 ): { handled: boolean; clearJobSave: boolean } {
 	if (event.type === "job_templates") {
 		state.templates = event.templates;
+		state.templatesNotice = event.saved_by_newer ? NEWER_TEMPLATES_NOTICE : null;
 		state.loading = false;
 		if (!event.templates.some((row) => row.id === state.templateId)) {
 			state.templateId = "";
@@ -189,7 +196,8 @@ export function applyTemplateEvent(
 		!event.machine && // TD-5015: another computer's error
 		(event.code === "template_invalid" ||
 			event.code === "template_builtin" ||
-			event.code === "template_not_found")
+			event.code === "template_not_found" ||
+			event.code === "templates_newer")
 	) {
 		flags.templateSavePending = false;
 		state.loading = false;

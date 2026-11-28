@@ -22,6 +22,9 @@
 		{/each}
 	</select>
 	<span class="hint">Fills this form. Nothing is saved until Create.</span>
+	{#if scheduled.templatesNotice}
+		<span class="hint" role="status">{scheduled.templatesNotice}</span>
+	{/if}
 </label>
 <label class="field">
 	<span>Template name</span>

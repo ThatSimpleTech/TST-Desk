@@ -17,6 +17,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from ..abortable import TurnAborted, call_until_abort
 from ..config import ModelConfig, ModelDiscoveryError, TierConfig
 from ..logging import get_logger, redact_secrets
 from ..provider import (
@@ -177,7 +178,15 @@ async def extract_answer(
         retry_on_timeout=False,
     )
     provider = await _client_for(factory, worker_cfg)
-    response = await complete_streamed(provider, request)
+    call = complete_streamed(provider, request)
+    if hasattr(session, "wait_for_turn_abort"):
+        # ERR2A-05: Stop ends an extract pass still waiting on the worker.
+        try:
+            response = await call_until_abort(call, session)
+        except TurnAborted:
+            return "web_fetch: stopped before the worker answered the question."
+    else:
+        response = await call
     if isinstance(response, ProviderError):
         log.warning(
             "web_fetch extract pass failed",
