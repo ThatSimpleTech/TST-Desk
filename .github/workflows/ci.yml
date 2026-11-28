@@ -14,7 +14,7 @@ on:
       - "mcp/**"
       - "android/**"
       - ".github/workflows/ci.yml"
-  # Every pull request runs all four jobs, whatever it touches: they are
+  # Every pull request runs every job, whatever it touches: they are
   # the required checks on main, and a path filter would leave a docs-only
   # or workflow-only PR waiting on checks that never start.
   pull_request:
@@ -82,6 +82,45 @@ jobs:
           REQUIRE: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.user.login != 'dependabot[bot]' && '--require' || '' }}
 
   # ── Rust ────────────────────────────────────────────────────────────
+
+  # ── Computer-use MCP server ─────────────────────────────────────────
+  # The package every computer-use driver goes through (tst-cu-mcp): its
+  # suite never ran in CI, and three tests had been failing on main unseen
+  # (a macOS backend method nested in a helper). Linux runs the policy
+  # layer and every backend's pure code; desktop and intrusive tests are
+  # left out by the package's own pytest markers.
+
+  cu-mcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mcp/tst-cu-mcp
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Lint (ruff)
+        run: uv run ruff check src tests
+
+      - name: Format check (ruff)
+        run: uv run ruff format --check src tests
+
+      - name: Typecheck (mypy)
+        run: uv run mypy src
+
+      - name: Test (pytest)
+        run: uv run pytest -q --tb=short
+        env:
+          PYTHONUTF8: "1"
 
   rust:
     runs-on: ubuntu-latest
