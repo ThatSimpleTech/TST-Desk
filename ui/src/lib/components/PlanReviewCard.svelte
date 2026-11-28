@@ -4,7 +4,7 @@
 	// pinned; Edit opens the plan as text, and Approve then sends the edit;
 	// Reject keeps plan mode on. The note goes to the model either way. The
 	// phone shows this same card, so the buttons are full-size tap targets.
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Markdown from './chat/Markdown.svelte';
 	import { PLAN_MAX_CHARS } from '../plan-review';
@@ -22,14 +22,14 @@
 	let editing = $state(false);
 	let draft = $state(untrack(() => card.plan));
 	let feedback = $state('');
-	let cardEl: HTMLElement | null = null;
 
 	let waiting = $derived(canReview(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);
 	let edited = $derived(draft.trim() !== card.plan.trim());
 	let empty = $derived(draft.trim() === '');
 
-	onMount(() => cardEl?.focus());
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function approve(): void {
 		if (locked || empty) return;
@@ -54,7 +54,6 @@
 <article
 	class="card"
 	tabindex="-1"
-	bind:this={cardEl}
 	data-plan-card={card.toolCallId}
 	aria-label="The agent's plan"
 	onkeydown={onKeydown}

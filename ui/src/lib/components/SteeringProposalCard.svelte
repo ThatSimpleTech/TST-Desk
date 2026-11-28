@@ -2,7 +2,6 @@
 	// Steering proposal card (TD-5140): the agent's proposed edit to a
 	// steering file as a diff. Accept, or Edit then Save, is the only thing
 	// that writes it, and the daemon does the write; Reject writes nothing.
-	import { onMount } from 'svelte';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, dismiss, reject, saveEdit } from '../steering-proposal-store.svelte.js';
 	import { actionTitle, type PendingSteeringProposal } from '../steering-proposal';
@@ -13,7 +12,6 @@
 
 	let { proposal }: Props = $props();
 
-	let cardEl: HTMLElement | null = null;
 
 	// The draft belongs to the proposal it was opened on: a fresh diff after
 	// a stale Accept is a different proposal and starts from its own text.
@@ -23,7 +21,8 @@
 		proposal.open && editing !== null && editing.id === proposal.proposalId ? editing : null
 	);
 
-	onMount(() => cardEl?.focus());
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function startEdit(): void {
 		editing = { id: proposal.proposalId, text: proposal.file.after ?? '' };
@@ -35,7 +34,7 @@
 	}
 </script>
 
-<article class="card" tabindex="-1" bind:this={cardEl} aria-label="Steering edit proposal">
+<article class="card" tabindex="-1" aria-label="Steering edit proposal">
 	<header class="card-head">
 		<span class="card-title">The agent proposes a steering edit</span>
 		{#if proposal.autonomy}

@@ -1,7 +1,6 @@
 <script lang="ts">
 	// Memory proposal card (TD-2402 / TD-2403): unified diff per file,
 	// editable markdown, Accept writes via the store, Reject writes nothing.
-	import { onMount } from 'svelte';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
@@ -12,7 +11,6 @@
 
 	let { proposal }: Props = $props();
 
-	let cardEl: HTMLElement | null = null;
 
 	// What the user has typed, per file path — not the whole draft. The
 	// proposal supplies the rest, so a card handed a different proposal
@@ -35,7 +33,8 @@
 		edits = { id: proposal.proposalId, text: { ...typedText(), [path]: value } };
 	}
 
-	onMount(() => cardEl?.focus());
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function actionLabel(action: string): string {
 		if (action === 'create') return 'Create';
@@ -54,7 +53,6 @@
 <article
 	class="card"
 	tabindex="-1"
-	bind:this={cardEl}
 	aria-label="Memory proposal"
 >
 	<header class="card-head">

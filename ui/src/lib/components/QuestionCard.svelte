@@ -4,7 +4,7 @@
 	// single-choice question sends on a tap; otherwise Send sends them all.
 	// Skip (or Esc) tells the model the person chose not to answer. The
 	// phone shows this same card, so every option is a full-size tap target.
-	import { onMount, untrack } from 'svelte';
+	import { untrack } from 'svelte';
 	import { composing } from '../ime';
 	import Icon from './Icon.svelte';
 	import { ANSWER_TEXT_MAX, canSend, emptyDrafts, sendsOnTap, toggle, type Draft } from '../question';
@@ -21,7 +21,6 @@
 	// The bar keys each card by its tool call id, so one instance is one
 	// question set: its picks start empty once and live here.
 	let drafts = $state<Draft[]>(untrack(() => emptyDrafts(card)));
-	let cardEl: HTMLElement | null = null;
 
 	let waiting = $derived(canAnswer(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);
@@ -30,7 +29,8 @@
 		card.questions.length === 1 ? 'The agent has a question' : `The agent has ${card.questions.length} questions`
 	);
 
-	onMount(() => cardEl?.focus());
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function pick(index: number, label: string): void {
 		if (locked) return;
@@ -82,7 +82,6 @@
 <article
 	class="card"
 	tabindex="-1"
-	bind:this={cardEl}
 	data-question-card={card.toolCallId}
 	aria-label={title}
 	onkeydown={onKeydown}

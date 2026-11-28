@@ -24,6 +24,7 @@
 	import PreviewPane from './PreviewPane.svelte';
 	import PlanPane from './PlanPane.svelte';
 	import ApprovalBar from './ApprovalBar.svelte';
+	import ApprovalWaitingNotice from './ApprovalWaitingNotice.svelte';
 	import QuestionBar from './QuestionBar.svelte';
 	import PlanReviewBar from './PlanReviewBar.svelte';
 	import ScheduleProposalBar from './ScheduleProposalBar.svelte';
@@ -615,6 +616,7 @@
 </div>
 
 <ApprovalBar />
+<ApprovalWaitingNotice />
 <QuestionBar />
 <PlanReviewBar />
 <SteeringProposalBar />

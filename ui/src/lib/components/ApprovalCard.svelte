@@ -7,7 +7,15 @@
 	// gesture (INTERACT-02, APPROVE-01): it is announced, it is inert for
 	// ARM_MS, Ctrl/⌘+Enter approves and Esc denies from inside it.
 	import { onMount } from 'svelte';
-	import { ARM_MS, cardKey, clickDecides, newArming, notePress } from '../approval-arming';
+	import {
+		ARM_MS,
+		armAt,
+		cardKey,
+		clickDecides,
+		newArming,
+		notePress,
+		type Place
+	} from '../approval-arming';
 	import Icon from './Icon.svelte';
 	import { alwaysAllowLabel, diffHeadline, isAlwaysAllowable, isDangerous, workerLine } from '../approval';
 	import { alwaysAllow, approve, canDecide, deny } from '../approval-store.svelte.js';
@@ -38,13 +46,32 @@
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const chord = mac ? '⌘⏎' : 'Ctrl ⏎';
 
+	let armTimer: ReturnType<typeof setTimeout> | null = null;
+
+	function place(): Place | null {
+		if (!cardEl) return null;
+		const box = cardEl.getBoundingClientRect();
+		return { x: box.left, y: box.top };
+	}
+
+	function armLater(): void {
+		if (armTimer) clearTimeout(armTimer);
+		armTimer = setTimeout(() => (arming = armAt(arming, place())), ARM_MS);
+	}
+
 	onMount(() => {
-		const timer = setTimeout(() => (arming = { ...arming, armed: true }), ARM_MS);
-		return () => clearTimeout(timer);
+		armLater();
+		return () => {
+			if (armTimer) clearTimeout(armTimer);
+		};
 	});
 
 	function press(): void {
-		arming = notePress(arming);
+		const before = arming.armed;
+		arming = notePress(arming, place());
+		// INTERACT-02: it moved under the pointer since it armed; arm again
+		// in its new place, so only a press made after that decides.
+		if (before && !arming.armed) armLater();
 	}
 
 	function clicked(event: MouseEvent, act: () => void): void {
