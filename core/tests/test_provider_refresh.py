@@ -257,7 +257,10 @@ class TestHandleRefresh:
         assert result.message == sentence
         assert result.detail == ""
         assert result.retryable is False
-        assert first.closed is True
+        # ERR2A-09: the same key keeps the client other chats share; the
+        # copy built to compare digests is the one closed.
+        assert first.closed is False
+        assert second.closed is True
         assert first.calls == 1
         assert second.calls == 0
         await handle.close()
@@ -446,8 +449,9 @@ class TestHttpxClose:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level(logging.DEBUG, logger="tstd")
-        # The replacement client is built so the digests can be compared,
-        # then left unused until the handle itself is closed.
+        # The replacement client is built so the digests can be compared.
+        # The key is the same, so it is closed and the shared one is kept
+        # (ERR2A-09).
         seen, clients, result, handle = await self._run(rotated=OLD, statuses={OLD: 401})
         try:
             assert seen == [f"Bearer {OLD}"]
@@ -456,12 +460,12 @@ class TestHttpxClose:
             assert result.message == EXACT_401
             assert result.detail == ""
             assert len(clients) == 2
-            assert clients[0].is_closed is True
-            assert clients[1].is_closed is False
+            assert clients[0].is_closed is False
+            assert clients[1].is_closed is True
             _assert_secret_free(result.message, _log_blob(caplog))
         finally:
             await handle.close()
-        assert clients[1].is_closed is True
+        assert clients[0].is_closed is True
 
     async def test_a_403_keeps_the_providers_reason_and_the_client(self) -> None:
         # ERR2A-02: a region block or a model the account can't use is not
@@ -905,7 +909,8 @@ class TestLoop:
             assert "TOWER (" in shown
             assert "tower (" not in shown
             assert len(harness.built) == 2
-            assert harness.built[0].closed is True
+            assert harness.built[0].closed is False
+            assert harness.built[1].closed is True
             assert harness.built[0].stream_calls == 2
             assert harness.built[1].stream_calls == 0
             assert harness.session.state == "running"

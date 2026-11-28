@@ -177,7 +177,12 @@ class RefreshingProvider:
 
     The session loop holds this object for the life of the session, so
     replacing the daemon's cache entry alone would leave the stale client
-    in place. The HTTP client inside is what gets closed and rebuilt.
+    in place. The HTTP client inside is what gets replaced.
+
+    ERR2A-09: every chat on the same server and key shares this handle,
+    so a client is never closed while a call holds it. A client replaced
+    by a new key is retired and closed when its last call ends; a rejected
+    key that did not change keeps the client it has.
     """
 
     def __init__(
@@ -196,15 +201,21 @@ class RefreshingProvider:
         self._base_url = base_url
         self._rebuild = rebuild
         self._lock = asyncio.Lock()
+        # Calls in flight per client (by id), and replaced clients waiting
+        # for theirs to end.
+        self._users: dict[int, int] = {}
+        self._retired: dict[int, _ChatClient] = {}
 
     async def close(self) -> None:
-        """Close the current HTTP client. Tests and shutdown use this."""
+        """Close every client this handle holds. Tests and shutdown use this."""
         async with self._lock:
-            inner = self._inner
+            clients = [c for c in (self._inner, *self._retired.values()) if c is not None]
             self._inner = None
             self._digest = ""
-            if inner is not None:
-                await _close_client(inner)
+            self._retired.clear()
+            self._users.clear()
+        for client in clients:
+            await _close_client(client)
 
     async def chat_completion(
         self, request: ChatCompletionRequest
@@ -213,13 +224,19 @@ class RefreshingProvider:
         if isinstance(ready, ProviderError):
             return ready
         client, digest = ready
-        result = await client.chat_completion(request)
+        try:
+            result = await client.chat_completion(request)
+        finally:
+            await self._release(client)
         if not isinstance(result, ProviderError) or not is_auth_failure(result):
             return result
         outcome = await self._after_auth(digest, result)
         if isinstance(outcome, ProviderError):
             return outcome
-        retried = await outcome.chat_completion(request)
+        try:
+            retried = await outcome.chat_completion(request)
+        finally:
+            await self._release(outcome)
         if isinstance(retried, ProviderError):
             return _or_rejected(self._credential_name, self._base_url, retried)
         return retried
@@ -244,6 +261,7 @@ class RefreshingProvider:
                 yield item
         finally:
             await _aclose(stream)
+            await self._release(client)
         if auth is None:
             return
         outcome = await self._after_auth(digest, auth)
@@ -261,6 +279,30 @@ class RefreshingProvider:
                     yield item
         finally:
             await _aclose(retry)
+            await self._release(outcome)
+
+    def _acquire(self, client: _ChatClient) -> None:
+        self._users[id(client)] = self._users.get(id(client), 0) + 1
+
+    async def _release(self, client: _ChatClient) -> None:
+        """End one call on *client*; close it if it was retired and now idle."""
+        async with self._lock:
+            key = id(client)
+            left = self._users.get(key, 1) - 1
+            if left > 0:
+                self._users[key] = left
+                return
+            self._users.pop(key, None)
+            retired = self._retired.pop(key, None)
+        if retired is not None:
+            await _close_client(retired)
+
+    async def _retire(self, client: _ChatClient) -> None:
+        """Close *client* now if idle, else when its last call ends. Lock held."""
+        if self._users.get(id(client), 0) > 0:
+            self._retired[id(client)] = client
+            return
+        await _close_client(client)
 
     async def _ready(self) -> tuple[_ChatClient, str] | ProviderError:
         async with self._lock:
@@ -275,29 +317,34 @@ class RefreshingProvider:
                         retryable=False,
                     )
                 self._digest = _digest_of(self._inner)
+            self._acquire(self._inner)
             return self._inner, self._digest
 
     async def _after_auth(
         self, failed_digest: str, error: ProviderError
     ) -> _ChatClient | ProviderError:
-        """Close the client that failed and re-read the keychain.
+        """Re-read the keychain after a rejected key.
 
-        Returns the replacement client when the key changed, so the caller
-        can make exactly one more attempt. Returns a typed error when the
-        key did not change, or when the keychain no longer has one.
+        Returns the client to retry on, already counted as in use, when the
+        key changed, so the caller makes exactly one more attempt. Returns a
+        typed error when the key did not change, or the keychain has none.
+        No client another call holds is closed here.
         """
         async with self._lock:
             if self._inner is not None and not _same_digest(self._digest, failed_digest):
                 # Another call already swapped in a new key.
+                self._acquire(self._inner)
                 return self._inner
-            old = self._inner
-            self._inner = None
-            if old is not None:
-                await _close_client(old)
             try:
                 new = await self._rebuild()
             except KeychainError as exc:
+                # No key now: the next call re-reads the keychain rather than
+                # sending the one just rejected.
+                old = self._inner
+                self._inner = None
                 self._digest = ""
+                if old is not None:
+                    await self._retire(old)
                 log.warning(
                     "provider key re-read failed",
                     extra={
@@ -315,8 +362,6 @@ class RefreshingProvider:
                 )
             new_digest = _digest_of(new)
             changed = not _same_digest(new_digest, failed_digest)
-            self._inner = new
-            self._digest = new_digest
             log.info(
                 "provider authentication failed",
                 extra={
@@ -329,5 +374,13 @@ class RefreshingProvider:
                 },
             )
             if not changed:
+                # Same key: keep the client the other chats are using.
+                await _close_client(new)
                 return _rejected(self._credential_name, self._base_url, error)
+            old = self._inner
+            self._inner = new
+            self._digest = new_digest
+            if old is not None:
+                await self._retire(old)
+            self._acquire(new)
             return new
