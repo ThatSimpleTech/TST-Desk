@@ -17,7 +17,7 @@ import random
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
@@ -619,7 +619,8 @@ def retry_delay(attempt: int, config: RetryConfig, retry_after: float | None = N
     Uses exponential backoff (*initial_delay* * 2**n) capped at *max_delay*,
     plus uniform jitter of up to *jitter_factor* of the base.  If
     *retry_after* is given (from a ``Retry-After`` header), the delay is at
-    least *retry_after*.
+    least *retry_after*. A header longer than *max_delay* is never waited
+    out: the retry loops fail the call instead (ERR2A-06).
 
     Parameters
     ----------
@@ -638,6 +639,43 @@ def retry_delay(attempt: int, config: RetryConfig, retry_after: float | None = N
     if retry_after is not None:
         base = max(base, retry_after)
     return base * (1 + config.jitter_factor * random.random())
+
+
+def _asks_too_long(error: ProviderError, config: RetryConfig) -> bool:
+    """True when the provider's Retry-After is past what a turn will wait.
+
+    ERR2A-06: the header was obeyed with no ceiling, so ``Retry-After:
+    600`` parked a turn for over ten minutes per retry, and a daily quota's
+    86400 for a day, behind "No response yet". ``max_delay`` caps the
+    app's own backoff; it caps the provider's request too.
+    """
+    return (
+        error.retryable and error.retry_after is not None and error.retry_after > config.max_delay
+    )
+
+
+def _wait_refused(error: ProviderError) -> ProviderError:
+    """The failure for a wait too long to sit through, saying how long."""
+    wait = error.retry_after or 0.0
+    until = datetime.now().astimezone() + timedelta(seconds=wait)
+    return replace(
+        error,
+        code="asked_to_wait",
+        retryable=False,
+        message=(
+            f"The provider is limiting requests and asked TST Desk to wait {_duration(wait)} "
+            f"(until {until:%H:%M}). Send again then, or switch this chat to another model."
+        ),
+    )
+
+
+def _duration(seconds: float) -> str:
+    """A wait in words: "45 seconds", "10 minutes", "about 24 hours"."""
+    if seconds < 90:
+        return f"{round(seconds)} seconds"
+    if seconds < 90 * 60:
+        return f"{round(seconds / 60)} minutes"
+    return f"about {round(seconds / 3600)} hours"
 
 
 def _should_retry(
@@ -701,6 +739,8 @@ async def retry_call(
             return result
 
         # ProviderError
+        if _asks_too_long(result, config):
+            return _wait_refused(result)
         if not _should_retry(result, attempts, config, retry_if):
             return result
 
@@ -754,6 +794,9 @@ async def retry_stream(
             except StopAsyncIteration:
                 return
 
+            if isinstance(first, ProviderError) and _asks_too_long(first, config):
+                yield _wait_refused(first)
+                return
             if isinstance(first, ProviderError) and _should_retry(
                 first, attempts, config, retry_if
             ):
