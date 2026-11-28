@@ -2376,6 +2376,8 @@ async def agent_loop(
             settling, session.tools_settling = session.tools_settling, None
             if settling is not None:
                 await _settle_unless_stopped(session, settling)
+                if session.cancel_requested:
+                    break
                 if session.stop_turn_requested:
                     await _finish_stopped_turn(session, router.active_tier, turn_start, tracker)
                     break
