@@ -2919,6 +2919,10 @@ class Daemon:
             self.start_heartbeat.stop()
         self._restore_started = True
         self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
+        # PERF2-12: MCP servers start now, beside the revive, so the first
+        # chat finds them up instead of waiting for them in its wiring.
+        if self.config.mcp.servers:
+            self._tasks.append(asyncio.create_task(self._mcp.ensure_loaded(), name="mcp-start"))
         if sys.platform == "darwin":
             from .cu_host import start_cu_socket
 

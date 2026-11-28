@@ -233,11 +233,34 @@ class McpSupervisor:
         self._statuses = []
 
     async def _connect_all(self) -> None:
+        """Every server at once, each under its own timeouts (PERF2-12).
+
+        One after another, 50 servers that take 0.5 s each cost 27 s, and
+        three that never answer (10 s each) pushed the start past the
+        host's limit. Together the wait is the slowest server's.
+        """
         self._live = {}
         self._statuses = []
-        for server_id in sorted(self._config.servers):
-            spec = self._config.servers[server_id]
-            status, live = await self._connect_one(server_id, spec)
+        ids = sorted(self._config.servers)
+        results = await asyncio.gather(
+            *(self._connect_one(sid, self._config.servers[sid]) for sid in ids),
+            return_exceptions=True,
+        )
+        for server_id, result in zip(ids, results, strict=True):
+            if isinstance(result, BaseException):
+                if not isinstance(result, Exception):
+                    raise result
+                log.error(
+                    "mcp server start failed",
+                    extra={
+                        "extra_fields": {"server_id": server_id, "error": type(result).__name__}
+                    },
+                )
+                self._statuses.append(
+                    McpServerStatus(server_id=server_id, status="fail", detail="could not start")
+                )
+                continue
+            status, live = result
             self._statuses.append(status)
             if live is not None:
                 self._live[server_id] = live
