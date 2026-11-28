@@ -2922,7 +2922,7 @@ class Daemon:
         # PERF2-12: MCP servers start now, beside the revive, so the first
         # chat finds them up instead of waiting for them in its wiring.
         if self.config.mcp.servers:
-            self._tasks.append(asyncio.create_task(self._mcp.ensure_loaded(), name="mcp-start"))
+            self._mcp.start()
         if sys.platform == "darwin":
             from .cu_host import start_cu_socket
 
@@ -5701,7 +5701,9 @@ class Daemon:
 
         bind_plugin_handlers(tool_registry, tool_dispatcher)
         try:
-            await self._mcp.ensure_loaded()
+            # PERF2-12: never wait here. Servers still starting add their
+            # tools to this chat as they come up.
+            self._mcp.start()
             self._mcp.attach(tool_registry, tool_dispatcher)
         except Exception:
             log.exception("mcp tool attach failed; builtins still registered")

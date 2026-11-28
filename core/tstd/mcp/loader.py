@@ -41,6 +41,9 @@ __all__ = ["PROGRESS_EVENT_INTERVAL", "McpServerStatus", "McpSupervisor", "_hand
 
 log = get_logger("tstd.mcp")
 
+# A server's whole start may take two startup timeouts and this much more.
+_CAP_MARGIN_SECONDS = 5.0
+
 DoctorStatus = Literal["ok", "fail", "skip"]
 
 
@@ -104,18 +107,33 @@ class McpSupervisor:
         self._attached = AttachedSessions()
         self._refreshing: dict[str, asyncio.Task[None]] = {}
         self._refresh_again: set[str] = set()
+        # The background start (PERF2-12) and its rows so far, by server.
+        self._loading: asyncio.Task[None] | None = None
+        self._rows: dict[str, McpServerStatus] = {}
 
     def doctor_rows(self) -> list[McpServerStatus]:
         """Last load statuses, empty when ``mcp.servers`` is empty."""
         return list(self._statuses)
 
+    def start(self) -> None:
+        """Start every listed server in the background, once (PERF2-12).
+
+        A new chat calls this and attaches what is up; a server that comes
+        up later adds its tools to every attached chat as it does.
+        """
+        if self._loading is None and not self._loaded:
+            self._loading = asyncio.get_running_loop().create_task(
+                self._load(self._config), name="mcp-start"
+            )
+
     async def ensure_loaded(self) -> list[McpServerStatus]:
-        """Handshake each listed server. Never raises."""
-        async with self._lock:
-            if not self._loaded:
-                await self._connect_all()
-                self._loaded = True
-            return list(self._statuses)
+        """Wait for every listed server to come up or fail. Never raises."""
+        self.start()
+        loading = self._loading
+        if loading is not None:
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(loading)
+        return list(self._statuses)
 
     def attach(self, registry: ToolRegistry, dispatcher: ToolDispatcher) -> None:
         """Register live MCP tools and their dispatcher handlers.
@@ -203,16 +221,25 @@ class McpSupervisor:
         this list. Hot-attach is out of scope.
         """
         async with self._lock:
+            await self._stop_loading()
             await self._reset_unlocked()
             self._config = config
-            await self._connect_all()
-            self._loaded = True
-            return list(self._statuses)
+            self._loaded = False
+        return await self.ensure_loaded()
 
     async def aclose(self) -> None:
         async with self._lock:
+            await self._stop_loading()
             await self._reset_unlocked()
             self._loaded = False
+
+    async def _stop_loading(self) -> None:
+        """Cancel a start still running; it closes what it had spawned."""
+        loading, self._loading = self._loading, None
+        if loading is not None and not loading.done():
+            loading.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await loading
 
     async def _reset_unlocked(self) -> None:
         for task in list(self._refreshing.values()):
@@ -232,38 +259,59 @@ class McpSupervisor:
         self._live.clear()
         self._statuses = []
 
-    async def _connect_all(self) -> None:
-        """Every server at once, each under its own timeouts (PERF2-12).
+    async def _load(self, config: McpConfig) -> None:
+        """Every server at once, each under one overall cap (PERF2-12).
 
         One after another, 50 servers that take 0.5 s each cost 27 s, and
         three that never answer (10 s each) pushed the start past the
-        host's limit. Together the wait is the slowest server's.
+        host's limit. Together the wait is the slowest server's, and no
+        server takes longer than its cap, a stuck keychain read included.
         """
         self._live = {}
+        self._rows = {}
         self._statuses = []
-        ids = sorted(self._config.servers)
-        results = await asyncio.gather(
-            *(self._connect_one(sid, self._config.servers[sid]) for sid in ids),
-            return_exceptions=True,
+        await asyncio.gather(
+            *(self._bring_up(sid, config.servers[sid]) for sid in sorted(config.servers))
         )
-        for server_id, result in zip(ids, results, strict=True):
-            if isinstance(result, BaseException):
-                if not isinstance(result, Exception):
-                    raise result
-                log.error(
-                    "mcp server start failed",
-                    extra={
-                        "extra_fields": {"server_id": server_id, "error": type(result).__name__}
-                    },
-                )
-                self._statuses.append(
-                    McpServerStatus(server_id=server_id, status="fail", detail="could not start")
-                )
-                continue
-            status, live = result
-            self._statuses.append(status)
-            if live is not None:
-                self._live[server_id] = live
+        self._loaded = True
+
+    async def _bring_up(self, server_id: str, spec: McpServerConfig) -> None:
+        cap = self._startup_timeout(spec) * 2 + _CAP_MARGIN_SECONDS
+        try:
+            status, live = await asyncio.wait_for(self._connect_one(server_id, spec), cap)
+        except TimeoutError:
+            log.warning(
+                "mcp server start passed its cap",
+                extra={"extra_fields": {"server_id": server_id, "cap": cap}},
+            )
+            status = McpServerStatus(
+                server_id=server_id,
+                status="fail",
+                detail=f"did not start within {cap:g} s",
+                fix=_stdio_fix(server_id) if spec.transport == "stdio" else _http_fix(server_id),
+            )
+            live = None
+        except Exception as e:
+            log.error(
+                "mcp server start failed",
+                extra={"extra_fields": {"server_id": server_id, "error": type(e).__name__}},
+            )
+            status = McpServerStatus(server_id=server_id, status="fail", detail="could not start")
+            live = None
+        self._rows[server_id] = status
+        self._statuses = [self._rows[sid] for sid in sorted(self._rows)]
+        if live is None:
+            return
+        self._live[server_id] = live
+        for registry, dispatcher in self._attached.live():
+            register_server_tools(
+                registry,
+                dispatcher,
+                server_id,
+                live.client,
+                live.remote_tools,
+                self._read_only(server_id),
+            )
 
     async def _connect_one(
         self, server_id: str, spec: McpServerConfig
@@ -307,6 +355,13 @@ class McpSupervisor:
                 inherit=spec.inherit_env,
             )
             return await self._handshake(server_id, client, spec)
+        except asyncio.CancelledError:
+            # Cancelled mid-start (shutdown, reload, the cap): never leave
+            # the child it spawned running.
+            if client is not None:
+                with contextlib.suppress(Exception):
+                    await client.aclose()
+            raise
         except Exception as e:
             if client is not None:
                 await client.aclose()
@@ -367,6 +422,13 @@ class McpSupervisor:
                 allow_remote=spec.allow_remote,
             )
             return await self._handshake(server_id, client, spec)
+        except asyncio.CancelledError:
+            # Cancelled mid-start (shutdown, reload, the cap): never leave
+            # the child it spawned running.
+            if client is not None:
+                with contextlib.suppress(Exception):
+                    await client.aclose()
+            raise
         except Exception as e:
             if client is not None:
                 await client.aclose()

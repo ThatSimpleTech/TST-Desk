@@ -1,21 +1,48 @@
-"""PERF2-12: MCP servers start together; the wait is the slowest one's, not the sum."""
+"""PERF2-12: MCP servers start in the background, together, each under a cap."""
 
 from __future__ import annotations
 
 import asyncio
+import subprocess
+import sys
 import time
+import uuid
 
 import pytest
 
 from tstd.config import McpConfig, McpServerConfig
+from tstd.mcp.jsonrpc import McpRemoteTool
 from tstd.mcp.loader import McpServerStatus, McpSupervisor, _LiveServer
+from tstd.tools.dispatch import ToolDispatcher
+from tstd.tools.registry import ToolRegistry
 
 
-def _supervisor(count: int) -> McpSupervisor:
+def _running(marker: str) -> list[str]:
+    found = subprocess.run(["pgrep", "-f", marker], capture_output=True, check=False)
+    return found.stdout.decode().split()
+
+
+def _supervisor(count: int, **spec: object) -> McpSupervisor:
     servers = {
-        f"s{n:02d}": McpServerConfig(transport="stdio", command=["/bin/true"]) for n in range(count)
+        f"s{n:02d}": McpServerConfig(transport="stdio", command=["/bin/true"], **spec)  # type: ignore[arg-type]
+        for n in range(count)
     }
     return McpSupervisor(McpConfig(servers=servers))
+
+
+class _Client:
+    excluded: tuple[object, ...] = ()
+
+    async def aclose(self) -> None:
+        return None
+
+
+def _up(server_id: str) -> tuple[McpServerStatus, _LiveServer]:
+    tool = McpRemoteTool(
+        name="ping", description="ping", parameters={"type": "object", "properties": {}}
+    )
+    live = _LiveServer(server_id=server_id, client=_Client(), remote_tools=[tool])  # type: ignore[arg-type]
+    return McpServerStatus(server_id=server_id, status="ok", detail="ready"), live
 
 
 @pytest.mark.asyncio
@@ -39,11 +66,79 @@ async def test_fifty_slow_servers_start_in_about_one_servers_time(
     monkeypatch.setattr(supervisor, "_connect_one", slow)
     started = time.monotonic()
     statuses = await supervisor.ensure_loaded()
-    elapsed = time.monotonic() - started
     # One after another this was 50 x 0.2 s = 10 s.
-    assert elapsed < 2.0, elapsed
+    assert time.monotonic() - started < 2.0
     assert peak == 50
     assert [s.server_id for s in statuses] == sorted(f"s{n:02d}" for n in range(50))
+
+
+@pytest.mark.asyncio
+async def test_a_new_chat_does_not_wait_and_gets_late_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = _supervisor(2)
+    gate = asyncio.Event()
+
+    async def connect(
+        server_id: str, spec: McpServerConfig
+    ) -> tuple[McpServerStatus, _LiveServer | None]:
+        if server_id == "s01":
+            await gate.wait()
+        return _up(server_id)
+
+    monkeypatch.setattr(supervisor, "_connect_one", connect)
+    supervisor.start()
+    await asyncio.sleep(0.05)
+    registry = ToolRegistry()
+    dispatcher = ToolDispatcher(registry)
+    started = time.monotonic()
+    supervisor.start()
+    supervisor.attach(registry, dispatcher)
+    assert time.monotonic() - started < 0.1
+    names = {tool.name for tool in registry.list_tools()}
+    assert any("s00" in n for n in names) and not any("s01" in n for n in names)
+    gate.set()
+    await supervisor.ensure_loaded()
+    assert any("s01" in tool.name for tool in registry.list_tools())
+    await supervisor.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_server_past_its_cap_is_a_failed_row(monkeypatch: pytest.MonkeyPatch) -> None:
+    supervisor = _supervisor(2, startup_timeout_seconds=0.05)
+    monkeypatch.setattr("tstd.mcp.loader._CAP_MARGIN_SECONDS", 0.1)
+
+    async def connect(
+        server_id: str, spec: McpServerConfig
+    ) -> tuple[McpServerStatus, _LiveServer | None]:
+        if server_id == "s00":
+            await asyncio.sleep(60)  # a keychain read that never returns
+        return McpServerStatus(server_id=server_id, status="ok", detail="ready"), None
+
+    monkeypatch.setattr(supervisor, "_connect_one", connect)
+    started = time.monotonic()
+    statuses = await supervisor.ensure_loaded()
+    assert time.monotonic() - started < 2.0
+    assert [(s.server_id, s.status) for s in statuses] == [("s00", "fail"), ("s01", "ok")]
+    assert "did not start within" in statuses[0].detail
+
+
+@pytest.mark.asyncio
+async def test_closing_during_the_start_leaves_no_server_running() -> None:
+    marker = f"tstd-mcp-hang-{uuid.uuid4().hex}"
+    command = [sys.executable, "-c", f"import time; time.sleep(600)  # {marker}"]
+    servers = {f"h{n}": McpServerConfig(transport="stdio", command=command) for n in range(3)}
+    supervisor = McpSupervisor(McpConfig(servers=servers))
+    supervisor.start()
+    for _ in range(50):
+        if await asyncio.to_thread(_running, marker):
+            break
+        await asyncio.sleep(0.05)
+    assert await asyncio.to_thread(_running, marker), "never spawned"
+    await supervisor.aclose()
+    await asyncio.sleep(0.3)
+    left = await asyncio.to_thread(_running, marker)
+    assert left == [], f"servers still running: {left}"
 
 
 @pytest.mark.asyncio
