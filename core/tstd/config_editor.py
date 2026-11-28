@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import itertools
 import json
 from dataclasses import dataclass
 from functools import lru_cache
@@ -47,6 +48,7 @@ from .config_editor_plan import (
     shipped_raw,
 )
 from .config_editor_wire import ConfigNode
+from .config_txn import check_contained, unshare
 from .config_write import _atomic_write
 from .config_yaml_emit import PathPart, YamlEditError
 from .config_yaml_nodes import anchored_paths
@@ -172,13 +174,47 @@ def _masked(node: ConfigNode, value: Any) -> Any:
     return _scrub(value)
 
 
+def _edited_root(text: str, keys: tuple[str, ...]) -> tuple[str, ...]:
+    """The path an edit may change: *keys*, or the first of them the file lacks.
+
+    Setting a key in a section the file does not have yet copies the whole
+    section in from the shipped file (its other keys at their defaults).
+    """
+    node: object = yaml.safe_load(text)
+    for i, key in enumerate(keys):
+        if not isinstance(node, dict) or key not in node:
+            return keys[: i + 1]
+        node = node[key]
+    return keys
+
+
 def _locked(text: str) -> list[list[PathPart]]:
-    """Keys written through a YAML anchor, alias or merge: edited by hand only."""
+    """Shared keys an edit cannot split: an anchor, alias or merge inside a list.
+
+    A key shared through an anchor in a map is split off before an edit
+    (``apply_edit``), so it is editable now (audit of 0.5.8); inside a list
+    item there is no key path to split along, so it stays a hand edit.
+    """
     try:
         root = yaml.compose(text, Loader=yaml.SafeLoader)
     except yaml.YAMLError:
         return []
-    return [] if root is None else anchored_paths(root)
+    if root is None:
+        return []
+    locked: list[list[PathPart]] = []
+    for p in anchored_paths(root):
+        if any(isinstance(part, int) for part in p):
+            locked.append(p)
+            continue
+        # Locked only where splitting cannot free it (an inline merge, say).
+        try:
+            split = yaml.compose(unshare(text, tuple(str(x) for x in p)), Loader=yaml.SafeLoader)
+        except (ConfigError, yaml.YAMLError):
+            locked.append(p)
+            continue
+        if split is not None and p in anchored_paths(split):
+            locked.append(p)
+    return locked
 
 
 def build_view(config_path: Path) -> EditorView:
@@ -240,7 +276,14 @@ def apply_edit(
     may have moved since the window last read the file.
     """
     config_path = ensure_user_config(config_path)
-    text = _read(config_path)
+    original = _read(config_path)
+    keys = tuple(str(p) for p in itertools.takewhile(lambda p: isinstance(p, str), path))
+    # An entry shared through an anchor gets its own copy first, so the edit
+    # lands on it alone instead of being refused (audit of 0.5.8).
+    try:
+        text = unshare(original, keys) if keys else original
+    except ConfigError as e:
+        raise ConfigEditRefused("write_failed", str(e)) from e
     raw = _parse(text)
     if any(isinstance(p, int) for p in path) and version != version_of(text):
         raise ConfigEditRefused("stale", "config.yaml changed since this page loaded; try again")
@@ -248,7 +291,7 @@ def apply_edit(
         plan = plan_set(text, raw, path, value) if action == "set" else plan_reset(text, raw, path)
     except YamlEditError as e:
         raise ConfigEditRefused("write_failed", str(e)) from e
-    if plan.text == text:
+    if plan.text == original:
         return None
     if len(plan.text) > MAX_FILE_CHARS and len(plan.text) > len(text):
         raise ConfigEditRefused(
@@ -267,6 +310,10 @@ def apply_edit(
         detail = str(e).removeprefix(prefix).replace(": Value error, ", ": ")
         raise ConfigEditRefused("invalid", detail) from e
     check_guards(config, new_raw, path, raw)
+    try:
+        check_contained(original, plan.text, [_edited_root(original, keys)])
+    except ConfigError as e:
+        raise ConfigEditRefused("write_failed", str(e)) from e
     try:
         _atomic_write(config_path, plan.text, newline="")
     except OSError as e:

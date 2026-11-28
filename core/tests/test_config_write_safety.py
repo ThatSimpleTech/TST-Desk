@@ -20,7 +20,6 @@ import pytest
 from tstd.card_write import save_tier_values
 from tstd.config import ConfigError, load_config
 from tstd.config_write import (
-    SHARED_ROLE,
     save_active_preset,
     save_tier_credential,
     save_tier_slug,

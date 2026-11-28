@@ -33,7 +33,8 @@ from .config import (
     ensure_user_config,
     load_config,
 )
-from .config_write import _block_bounds, _find_key, write_config
+from .config_txn import commit, unshare
+from .config_write import _block_bounds, _find_key
 
 _ENTRY_INDENT_DEFAULT = 2
 
@@ -147,7 +148,8 @@ def duplicate_preset(source: str, name: str, label: str, path: Path | None = Non
     if name in config.presets:
         raise ConfigError(f"A preset named {name!r} already exists")
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     header, end, entry_indent = _presets_block(lines, config_path)
     body = config.presets[source].model_dump(mode="json", exclude_unset=True)
     body.pop("label", None)
@@ -165,7 +167,7 @@ def duplicate_preset(source: str, name: str, label: str, path: Path | None = Non
     loaded = _checked(text, config_path, f"Could not copy {source!r}")
     if name not in loaded.presets:
         raise ConfigError(f"Could not copy {source!r}: the copy did not load as an entry")
-    write_config(config_path, text)
+    commit(config_path, old_text, text, [("presets", name)])
     return config_path
 
 
@@ -184,7 +186,8 @@ def save_preset_label(
     config_path = ensure_user_config(path)
     _require(load_config(config_path), name)
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = unshare(old_text, ("presets", name, "label")).split("\n")
     start, end, entry_indent, _ = _entry_bounds(lines, name, config_path)
     key_indent = entry_indent * 2
     for i in range(start + 1, end):
@@ -219,7 +222,9 @@ def save_preset_label(
     loaded = _checked(text, config_path, f"Could not rename {name!r}")
     if loaded.presets[name].label != cleaned:
         raise ConfigError(f"Could not rename {name!r}: the file sets its label somewhere else")
-    write_config(config_path, text)
+    commit(
+        config_path, old_text, text, [("presets", name, "label"), ("presets", name, "description")]
+    )
     return config_path
 
 
@@ -241,7 +246,8 @@ def delete_preset(name: str, path: Path | None = None) -> Path:
             "Point that at another model first"
         )
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = unshare(old_text, ("presets", name)).split("\n")
     start, end, _entry_indent, (header, _presets_end) = _entry_bounds(lines, name, config_path)
     del lines[start:end]
     remaining = [n for n in config.presets if n != name]
@@ -264,7 +270,7 @@ def delete_preset(name: str, path: Path | None = None) -> Path:
     )
     if name in loaded.presets:
         raise ConfigError(f"Could not remove {name!r}: the file declares it more than once")
-    write_config(config_path, text)
+    commit(config_path, old_text, text, [("presets", name), ("active_preset",)])
     return config_path
 
 
@@ -291,7 +297,8 @@ def add_grok_preset(name: str, label: str, description: str, path: Path | None =
         shown = config.presets[existing].label or existing
         raise ConfigError(f"Grok is already one of your models ({shown})")
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     header = _find_key(lines, 0, len(lines), "presets", 0)
     block = [f"  {name}:", f"    label: {json.dumps(cleaned)}"]
     if description.strip():
@@ -316,5 +323,5 @@ def add_grok_preset(name: str, label: str, description: str, path: Path | None =
     added = loaded.presets.get(name)
     if added is None or added.engine != "grok":
         raise ConfigError("Could not add Grok: the entry did not load")
-    write_config(config_path, text)
+    commit(config_path, old_text, text, [("presets", name)])
     return config_path

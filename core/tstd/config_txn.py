@@ -30,7 +30,11 @@ Path_ = tuple[str, ...]
 
 _ALIAS = re.compile(r"^\*([A-Za-z0-9_.-]+)\s*$")
 _ANCHOR = re.compile(r"^&([A-Za-z0-9_.-]+)\b")
-_MERGE = re.compile(r"^<<\s*:\s*\*([A-Za-z0-9_.-]+)\s*$")
+# `<<: *a` and `<<: [*a, *b]`.
+_MERGE = re.compile(
+    r"^<<\s*:\s*(\*[A-Za-z0-9_.-]+|\[\s*\*[A-Za-z0-9_.-]+(?:\s*,\s*\*[A-Za-z0-9_.-]+)*\s*\])\s*(#.*)?$"
+)
+_MERGE_NAMES = re.compile(r"\*([A-Za-z0-9_.-]+)")
 
 
 class _PlainDumper(yaml.SafeDumper):
@@ -44,28 +48,46 @@ class _PlainDumper(yaml.SafeDumper):
 
 
 def changed_paths(old: Any, new: Any, at: Path_ = ()) -> set[Path_]:
-    """Every leaf path whose resolved value differs between *old* and *new*."""
-    # A block emptied of its keys reads back as null: that is its keys removed.
-    if isinstance(old, dict) and old and new is None:
+    """Every leaf path whose resolved value differs between *old* and *new*.
+
+    A key added or removed is named by its leaves, so creating a missing
+    ``credentials:`` header for one entry is a change to that entry only.
+    A block emptied of its keys reads back as null: that is its keys removed.
+    """
+    if isinstance(old, dict) and (new is None or new == {}):
         new = {}
-    if isinstance(new, dict) and new and old is None:
+    if isinstance(new, dict) and (old is None or old == {}):
         old = {}
     if isinstance(old, dict) and isinstance(new, dict):
         out: set[Path_] = set()
         for key in set(old) | set(new):
             k = str(key)
-            if key not in old or key not in new:
-                out.add((*at, k))
-            else:
-                out |= changed_paths(old[key], new[key], (*at, k))
+            gone = object()
+            o, n = old.get(key, gone), new.get(key, gone)
+            if o is gone:
+                o = {} if isinstance(n, dict) else None
+                if not isinstance(n, dict) or not n:
+                    out.add((*at, k))
+                    continue
+            if n is gone:
+                n = {} if isinstance(o, dict) else None
+                if not isinstance(o, dict) or not o:
+                    out.add((*at, k))
+                    continue
+            out |= changed_paths(o, n, (*at, k))
         return out
     return set() if old == new else {at}
 
 
 def stray_paths(old_text: str, new_text: str, intended: Iterable[Path_]) -> list[Path_]:
     """Changes outside every intended path, sorted. Empty when the edit is contained."""
-    old = yaml.safe_load(old_text)
-    new = yaml.safe_load(new_text)
+    try:
+        old = yaml.safe_load(old_text)
+        new = yaml.safe_load(new_text)
+    except yaml.YAMLError as e:
+        raise ConfigError(
+            f"The change was not saved: config.yaml would no longer load ({e})"
+        ) from e
     wanted = list(intended)
     return sorted(p for p in changed_paths(old, new) if not any(p[: len(w)] == w for w in wanted))
 
@@ -143,7 +165,9 @@ def _block_end(lines: Sequence[str], at: int) -> int:
 def _expand(lines: list[str], at: int, value: Any) -> None:
     """Replace the entry on *at* (and its block) with a plain copy of *value*."""
     indent = " " * _indent(lines[at])
-    key = lines[at].strip().partition(":")[0]
+    key, _, rest = lines[at].strip().partition(":")
+    comment = rest.partition(" #")[2]
+    note = f"  #{comment}" if comment else ""
     if isinstance(value, (dict, list)) and value:
         body = (
             yaml.dump(
@@ -156,11 +180,11 @@ def _expand(lines: list[str], at: int, value: Any) -> None:
             .rstrip("\n")
             .split("\n")
         )
-        new = [f"{indent}{key}:", *(f"{indent}  {line}" for line in body)]
+        new = [f"{indent}{key}:{note}", *(f"{indent}  {line}" for line in body)]
     else:
         scalar = yaml.dump(value, Dumper=_PlainDumper, default_flow_style=True).strip()
         scalar = scalar.removesuffix("\n...").removesuffix("...").strip()
-        new = [f"{indent}{key}: {scalar}"]
+        new = [f"{indent}{key}: {scalar}{note}"]
     lines[at : _block_end(lines, at)] = new
 
 
@@ -169,8 +193,15 @@ def _uses(lines: Sequence[str], name: str) -> list[int]:
     found = []
     for i, line in enumerate(lines):
         stripped = line.strip()
-        if _MERGE.match(stripped):
-            if _MERGE.match(stripped).group(1) == name:  # type: ignore[union-attr]
+        merge = _MERGE.match(stripped)
+        if merge is not None:
+            if name in _MERGE_NAMES.findall(merge.group(1)):
+                found.append(i)
+            continue
+        if stripped.startswith("- "):
+            # A list item that is an alias: `- *name`.
+            m = _ALIAS.match(stripped[2:].strip())
+            if m is not None and m.group(1) == name:
                 found.append(i)
             continue
         kv = _key_and_value(line)
@@ -179,6 +210,41 @@ def _uses(lines: Sequence[str], name: str) -> list[int]:
             if m is not None and m.group(1) == name:
                 found.append(i)
     return found
+
+
+def _child_indent(lines: Sequence[str], at: int) -> int | None:
+    """Indent of the first key in the block opened on *at*, skipping blanks and comments."""
+    for i in range(at + 1, _block_end(lines, at)):
+        stripped = lines[i].strip()
+        if stripped and not stripped.startswith("#"):
+            return _indent(lines[i])
+    return None
+
+
+def _own_merge(lines: Sequence[str], at: int) -> int:
+    """The line of a merge key directly in the block on *at*, or -1."""
+    child = _child_indent(lines, at)
+    if child is None:
+        return -1
+    for i in range(at + 1, _block_end(lines, at)):
+        if _indent(lines[i]) == child and _MERGE.match(lines[i].strip()):
+            return i
+    return -1
+
+
+def _inner_anchors(lines: Sequence[str], at: int) -> list[str]:
+    """Anchors defined inside the block on *at* (on a key or a list item)."""
+    names: list[str] = []
+    for i in range(at + 1, _block_end(lines, at)):
+        stripped = lines[i].strip().removeprefix("- ")
+        value = (
+            stripped.partition(":")[2].split(" #", 1)[0].strip() if ":" in stripped else stripped
+        )
+        for candidate in (value, stripped):
+            m = _ANCHOR.match(candidate)
+            if m is not None and m.group(1) not in names:
+                names.append(m.group(1))
+    return names
 
 
 def shared_on_path(text: str, path: Path_) -> list[Path_]:
@@ -197,12 +263,16 @@ def shared_on_path(text: str, path: Path_) -> list[Path_]:
             continue
         anchor = _ANCHOR.match(value)
         if anchor is not None:
-            out.extend(_path_of(lines, i) for i in _uses(lines, anchor.group(1)))
-        # A merge key inside the block is a share too.
-        for i in range(at + 1, _block_end(lines, at)):
-            if _MERGE.match(lines[i].strip()) and _indent(lines[i]) > _indent(lines[at]):
-                out.append(path[:depth])
-                break
+            for i in _uses(lines, anchor.group(1)):
+                reader = _path_of(lines, i)
+                # A merge key's line names its owner: the block that merges.
+                if _MERGE.match(lines[i].strip()):
+                    reader = reader[:-1]
+                if reader != path[:depth]:
+                    out.append(reader)
+        # A merge key directly in this block is a share too.
+        if _own_merge(lines, at) >= 0:
+            out.append(path[:depth])
     return out
 
 
@@ -227,33 +297,34 @@ def unshare(text: str, path: Path_) -> str:
             kv = _key_and_value(lines[at])
             assert kv is not None
             value = kv[1]
-            merge = next(
-                (
-                    i
-                    for i in range(at + 1, _block_end(lines, at))
-                    if _MERGE.match(lines[i].strip())
-                    and _indent(lines[i]) == _indent(lines[at + 1] if at + 1 < len(lines) else "")
-                ),
-                -1,
-            )
-            if _ALIAS.match(value) or merge >= 0:
+            if _ALIAS.match(value) or _own_merge(lines, at) >= 0:
+                # A plain copy keeps no anchor of its own: first give every
+                # reader of an anchor defined in this block its own copy.
+                if _split_inner_readers(lines, at, tree):
+                    changed = True
+                    break
                 _expand(lines, at, _resolved(tree, here))
+                changed = True
+                break
+            # At the edited node itself, an anchor defined anywhere in its
+            # block may be read from outside it: a reset of the whole block
+            # would leave those readers dangling.
+            if depth == len(path) and _split_inner_readers(lines, at, tree):
                 changed = True
                 break
             anchor = _ANCHOR.match(value)
             if anchor is not None:
                 readers = _uses(lines, anchor.group(1))
                 if readers:
-                    # From the bottom, so an expansion does not move the rest.
-                    for i in sorted(readers, reverse=True):
-                        reader = _path_of(lines, i)
-                        if _MERGE.match(lines[i].strip()):
-                            owner = max(
-                                j for j in range(i) if _indent(lines[j]) < _indent(lines[i])
-                            )
-                            _expand(lines, owner, _resolved(tree, _path_of(lines, owner)))
-                        else:
-                            _expand(lines, i, _resolved(tree, reader))
+                    # One reader per pass, from the bottom: a block about to
+                    # become a plain copy first hands its own anchors' readers
+                    # their copies, so nothing it defined is left dangling.
+                    i = max(readers)
+                    target = i
+                    if _MERGE.match(lines[i].strip()):
+                        target = max(j for j in range(i) if _indent(lines[j]) < _indent(lines[i]))
+                    if not _split_inner_readers(lines, target, tree):
+                        _expand(lines, target, _resolved(tree, _path_of(lines, target)))
                     changed = True
                     break
         if not changed:
@@ -262,6 +333,26 @@ def unshare(text: str, path: Path_) -> str:
     raise ConfigError(
         "config.yaml shares this entry in a way TST Desk cannot split; edit it by hand"
     )
+
+
+def _split_inner_readers(lines: list[str], at: int, tree: Any) -> bool:
+    """Expand readers outside the block on *at* of anchors defined in it. True if any."""
+    lo, hi = at, _block_end(lines, at)
+    for name in _inner_anchors(lines, at):
+        outside = [i for i in _uses(lines, name) if not lo <= i < hi]
+        for i in sorted(outside, reverse=True):
+            if _key_and_value(lines[i]) is None and not _MERGE.match(lines[i].strip()):
+                raise ConfigError(
+                    "config.yaml shares a list item through an anchor; give it its own copy "
+                    "by hand, then try again"
+                )
+            target = i
+            if _MERGE.match(lines[i].strip()):
+                target = max(j for j in range(i) if _indent(lines[j]) < _indent(lines[i]))
+            _expand(lines, target, _resolved(tree, _path_of(lines, target)))
+        if outside:
+            return True
+    return False
 
 
 # ── the write ─────────────────────────────────────────────────────────
@@ -274,4 +365,9 @@ def commit(
     from .config_write import write_config
 
     check_contained(old_text, new_text, intended)
-    write_config(config_path, new_text, why=why)
+    # Keep Windows line endings where the file had them.
+    try:
+        crlf = b"\r\n" in config_path.read_bytes()
+    except OSError:
+        crlf = False
+    write_config(config_path, new_text, why=why, newline="\r\n" if crlf else None)

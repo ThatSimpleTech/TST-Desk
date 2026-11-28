@@ -102,17 +102,22 @@ def test_a_unicode_line_separator_in_a_comment_blocks_the_edit(config: Path) -> 
     assert refused.code == "write_failed" and "line separator" in refused.message
 
 
-def test_anchored_keys_are_locked_and_a_broken_alias_is_refused_plainly(tmp_path: Path) -> None:
+def test_anchored_keys_can_be_edited_and_only_the_one_changes(tmp_path: Path) -> None:
+    # The audit of 0.5.8: anchored keys were locked, "edit it by hand". A key
+    # shared through an anchor is split off first now, and only it changes.
     path = tmp_path / "config.yaml"
     path.write_text(ANCHORED, encoding="utf-8")
-    load_config(path)
+    before = load_config(path)
     locked = build_view(path).locked_paths
-    assert ["presets", "fast", "brain"] in locked and ["presets", "team", "worker"] in locked
-    assert ["presets", "fast", "label"] not in locked
-    window = ["presets", "team", "worker", "context_window"]
-    assert "anchor" in _refused(path, "set", window, 65536).message
-    # Removing the model that defines the anchor would leave the other's aliases
-    # dangling; the parser's words about the would-be text never reach the window.
-    refused = _refused(path, "reset", ["presets", "fast"])
-    assert refused.code == "write_failed"
-    assert refused.message == "this key could not be written in place; edit config.yaml by hand"
+    assert ["presets", "fast", "brain"] not in locked
+    assert ["presets", "team", "worker"] not in locked
+    apply_edit(path, "set", ["presets", "team", "worker", "context_window"], 65536)
+    after = load_config(path)
+    assert after.presets["team"].worker.context_window == 65536
+    for name, entry in after.presets.items():
+        for role, model in entry.tier_map().items():
+            if (name, role) != ("team", "worker"):
+                assert model == before.presets[name].tier_map()[role], (name, role)
+    # Removing the model that defines the anchor leaves the readers their copy.
+    apply_edit(path, "reset", ["presets", "fast"])
+    assert "fast" not in load_config(path).presets

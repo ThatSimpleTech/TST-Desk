@@ -63,7 +63,8 @@ def save_active_preset(name: str, path: Path | None = None) -> Path:
             f"Unknown preset {name!r}; declared presets: {', '.join(sorted(config.presets))}"
         )
 
-    text = config_path.read_text(encoding="utf-8")
+    old_text = config_path.read_text(encoding="utf-8")
+    text = old_text
     new_line = f"active_preset: {name}"
     pattern = re.compile(r"^active_preset:.*$", re.MULTILINE)
     if pattern.search(text):
@@ -71,7 +72,7 @@ def save_active_preset(name: str, path: Path | None = None) -> Path:
     else:
         text = text.rstrip("\n") + "\n\n" + new_line + "\n"
 
-    write_config(config_path, text)
+    commit(config_path, old_text, text, [("active_preset",)])
     return config_path
 
 
@@ -85,7 +86,8 @@ def save_engine_kind(kind: str, path: Path | None = None) -> Path:
     if cleaned not in {"native", "grok"}:
         raise ConfigError(f"Unknown engine {kind!r}; expected 'native' or 'grok'")
     config_path = ensure_user_config(path)
-    text = config_path.read_text(encoding="utf-8")
+    old_text = config_path.read_text(encoding="utf-8")
+    text = old_text
     engine_kind = re.compile(
         r"(^engine:\s*\n(?:[ \t].*\n)*?[ \t]+kind:\s*)\S+",
         re.MULTILINE,
@@ -102,7 +104,7 @@ def save_engine_kind(kind: str, path: Path | None = None) -> Path:
         )
     else:
         text = text.rstrip("\n") + f'\n\nengine:\n  kind: {cleaned}\n  binary: ""\n'
-    write_config(config_path, text)
+    commit(config_path, old_text, text, [("engine",)])
     return config_path
 
 
@@ -143,7 +145,9 @@ def check_config_text(text: str, config_path: Path, why: str = "") -> ModelConfi
         raise ConfigError(f"{lead} ({e})") from e
 
 
-def write_config(config_path: Path, text: str, *, why: str = "") -> None:
+def write_config(
+    config_path: Path, text: str, *, why: str = "", newline: str | None = None
+) -> None:
     """Replace config.yaml with *text* only when *text* loads (SETMODEL-01/-02).
 
     Every writer edits the file by line to keep its comments, and a line
@@ -152,24 +156,9 @@ def write_config(config_path: Path, text: str, *, why: str = "") -> None:
     it was, never a file the daemon cannot start on.
     """
     check_config_text(text, config_path, why)
-    _atomic_write(config_path, text)
+    _atomic_write(config_path, text, newline=newline)
     # SETMODEL-04: the file loads, so it is the copy to fall back to.
     remember_good(config_path)
-
-
-SHARED_ROLE = (
-    "This role shares one entry with others in config.yaml (a YAML anchor or "
-    "alias), so changing it here would change them too or break the file. "
-    "Give it its own entry first: Settings, Configuration, or config.yaml."
-)
-
-
-def refuse_shared_role(lines: list[str], tier_at: int) -> None:
-    """Refuse an edit to a role written as ``role: *name`` or ``role: &name``."""
-    _, _, rest = lines[tier_at].partition(":")
-    value = rest.split("#", 1)[0].strip()
-    if value.startswith(("*", "&")):
-        raise ConfigError(SHARED_ROLE)
 
 
 def _block_bounds(lines: list[str], start: int, header_indent: int) -> int:
@@ -356,7 +345,8 @@ def save_credential(
         raise ConfigError("A credential name cannot be longer than 40 characters")
 
     config_path = ensure_user_config(path)
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     cred_at, cred_end = _ensure_credentials_header(lines)
     id_at = _find_key(lines, cred_at + 1, cred_end, cleaned_id, 2)
     name_line = f"    name: {json.dumps(cleaned_name)}"
@@ -385,7 +375,7 @@ def save_credential(
             elif host_at >= 0:
                 del lines[host_at]
 
-    write_config(config_path, "\n".join(lines))
+    commit(config_path, old_text, "\n".join(lines), [("credentials", cleaned_id)])
     return config_path
 
 
@@ -538,7 +528,8 @@ def save_judgments(
     if not isinstance(judgments, JudgmentsConfig):
         raise ConfigError(f"save_judgments expects a JudgmentsConfig, got {type(judgments)!r}")
     config_path = ensure_user_config(path)
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     block = [
         "judgments:",
         f"  verification: {'true' if judgments.verification else 'false'}",
@@ -559,7 +550,7 @@ def save_judgments(
     else:
         end = _block_bounds(lines, at, 0)
         lines[at:end] = block
-    write_config(config_path, "\n".join(lines))
+    commit(config_path, old_text, "\n".join(lines), [("judgments",)])
     return config_path
 
 
@@ -662,7 +653,8 @@ def save_mcp_server(server_id: str, spec: McpServerConfig, path: Path | None = N
         _assert_mcp_http_url(spec.url, allow_remote=spec.allow_remote)
 
     config_path = ensure_user_config(path)
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     servers_at, servers_end = _ensure_mcp_servers_header(lines)
     id_at = _find_key(lines, servers_at + 1, servers_end, cleaned_id, 4)
     block = _mcp_server_lines(cleaned_id, spec)
@@ -673,7 +665,7 @@ def save_mcp_server(server_id: str, spec: McpServerConfig, path: Path | None = N
         id_end = _block_bounds(lines, id_at, 4)
         lines[id_at:id_end] = block
 
-    write_config(config_path, "\n".join(lines))
+    commit(config_path, old_text, "\n".join(lines), [("mcp", "servers", server_id)])
     return config_path
 
 
@@ -681,7 +673,8 @@ def delete_mcp_server_entry(server_id: str, path: Path | None = None) -> Path:
     """Remove one ``mcp.servers`` entry. Unknown id is an error."""
     cleaned_id = server_id.strip()
     config_path = ensure_user_config(path)
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     mcp_at = _find_key(lines, 0, len(lines), "mcp", 0)
     if mcp_at < 0:
         raise ConfigError(f"{config_path} has no top-level `mcp:` block to edit")
@@ -703,7 +696,7 @@ def delete_mcp_server_entry(server_id: str, path: Path | None = None) -> Path:
     if not remaining:
         lines[servers_at] = "  servers: {}"
 
-    write_config(config_path, "\n".join(lines))
+    commit(config_path, old_text, "\n".join(lines), [("mcp", "servers", server_id)])
     return config_path
 
 
@@ -777,7 +770,8 @@ def save_model_preset(
         block.append(f"    {tier}:")
         block += tier_lines
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    lines = old_text.split("\n")
     presets_at = _find_key(lines, 0, len(lines), "presets", 0)
     if presets_at < 0:
         if lines and lines[-1].strip():
@@ -797,5 +791,5 @@ def save_model_preset(
     else:
         raise ConfigError(f"{config_path} has a `presets:` value this writer cannot edit")
 
-    write_config(config_path, "\n".join(lines))
+    commit(config_path, old_text, "\n".join(lines), [("presets", name)])
     return config_path
