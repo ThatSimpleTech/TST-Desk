@@ -1707,6 +1707,20 @@ async def _fit_prompt(
         )
 
 
+async def _settle_unless_stopped(session: Session, settling: Callable[[], Awaitable[None]]) -> None:
+    """Wait for MCP servers still starting, but a Stop or close ends the wait."""
+    waits = {
+        asyncio.ensure_future(settling()),
+        asyncio.ensure_future(session.wait_for_turn_abort()),
+    }
+    try:
+        await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waits:
+            wait.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+
+
 async def agent_loop(
     session: Session,
     router: TierRouter,
@@ -2358,6 +2372,15 @@ async def agent_loop(
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
             session.acting_tier = tier
+            # PERF2-12: a server that comes up in a moment makes the first call.
+            settling, session.tools_settling = session.tools_settling, None
+            if settling is not None:
+                await _settle_unless_stopped(session, settling)
+                if session.cancel_requested:
+                    break
+                if session.stop_turn_requested:
+                    await _finish_stopped_turn(session, router.active_tier, turn_start, tracker)
+                    break
             # TD-5136: pick up a tools/list_changed swap; TD-5133: keep
             # this turn's named workers on ``delegate``.
             _read_tool_definitions()

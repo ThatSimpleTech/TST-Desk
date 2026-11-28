@@ -690,6 +690,9 @@ CU_STOP_POLL_SECONDS = 1.0
 CARD_REFRESH_FIRST_DELAY = 30.0
 #: Seconds in an hour, a name so a test can shrink ``every_hours``.
 CARD_REFRESH_HOUR = 3600.0
+# PERF2-12: how long a chat's first model call waits for MCP servers still
+# starting. Fast servers make the first turn; a hung one never holds it longer.
+MCP_FIRST_CALL_WAIT_SECONDS = 5.0
 #: Seconds one key test may take (TD-5200). The daemon answers a window's
 #: messages one at a time, so a probe left to the provider's own timeouts
 #: (connect 30 s, read 120 s, retried three times) held every later message
@@ -2940,6 +2943,10 @@ class Daemon:
             self.start_heartbeat.stop()
         self._restore_started = True
         self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
+        # PERF2-12: MCP servers start now, beside the revive, so the first
+        # chat finds them up instead of waiting for them in its wiring.
+        if self.config.mcp.servers:
+            self._mcp.start()
         if sys.platform == "darwin":
             from .cu_host import start_cu_socket
 
@@ -5718,8 +5725,13 @@ class Daemon:
 
         bind_plugin_handlers(tool_registry, tool_dispatcher)
         try:
-            await self._mcp.ensure_loaded()
+            # PERF2-12: never wait here. Servers still starting add their
+            # tools to this chat as they come up; the first model call waits
+            # a moment for them (MCP_FIRST_CALL_WAIT_SECONDS).
+            self._mcp.start()
             self._mcp.attach(tool_registry, tool_dispatcher)
+            mcp = self._mcp
+            sess.tools_settling = lambda: mcp.settle(MCP_FIRST_CALL_WAIT_SECONDS)
         except Exception:
             log.exception("mcp tool attach failed; builtins still registered")
 

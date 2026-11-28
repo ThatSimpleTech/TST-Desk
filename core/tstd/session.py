@@ -516,6 +516,9 @@ class Session:
         # TD-5127: deferred MCP tools loaded this session (tool_search, or
         # called by name), in load order. Offered on every later call.
         self.loaded_mcp_tools: list[str] = []
+        # PERF2-12: the first model call waits briefly for MCP servers still
+        # starting, then this is cleared. Set by the daemon's chat wiring.
+        self.tools_settling: Callable[[], Awaitable[None]] | None = None
         # Fast mode status line for the toggle (TD-5176), e.g. "Switching to fast".
         self.fast_note: str = ""
         # Builtins this step's tier defers behind tool_search (TD-5173).
