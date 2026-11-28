@@ -659,6 +659,8 @@ async def _refuse_prompt(
             content=queued.display,
             run_permissions=queued.run_permissions,
             line_comments=queued.line_comments,
+            typed=queued.typed,
+            attachments=queued.attachments,
             seq=1,
         )
     )
@@ -2238,6 +2240,8 @@ async def agent_loop(
                 content=queued.display,
                 run_permissions=queued.run_permissions,
                 line_comments=queued.line_comments,
+                typed=queued.typed,
+                attachments=queued.attachments,
                 seq=1,
             )
         )

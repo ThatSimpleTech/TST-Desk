@@ -628,6 +628,7 @@ from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
+from .turn_attachments import turn_attachments
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
     REVIEW_CUT_BY_RESTART,
@@ -3841,7 +3842,11 @@ class Daemon:
             try:
                 await found.add_user_message(
                     QueuedUserMessage(
-                        display=display, provider=provider, run_permissions=msg.run_permissions
+                        display=display,
+                        provider=provider,
+                        run_permissions=msg.run_permissions,
+                        typed=msg.content if decoded else None,
+                        attachments=turn_attachments(decoded),
                     ),
                     refuse_unsaved=True,
                     steer=msg.steer,

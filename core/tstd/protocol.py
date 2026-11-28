@@ -297,6 +297,14 @@ class RemoveQueued(ClientMessage):
 LINE_COMMENT_MAX_LINES = 200
 
 
+class TurnAttachment(BaseModel):
+    """One file a user message carried, as its chip shows it (CHAT-02)."""
+
+    name: str
+    size: int
+    document: Literal["pdf", "docx", "xlsx"] | None = None
+
+
 class LineCommentAnchor(BaseModel):
     """Where one diff comment points, and what it says (TD-5132).
 
@@ -2524,6 +2532,12 @@ class UserTurn(DaemonEvent):
     steer: SteerPoint | None = None
     run_permissions: RunPermissions | None = None
     line_comments: list[LineCommentAnchor] | None = None
+    # CHAT-02: ``content`` folds a text file's body in for the model. The
+    # window shows ``typed`` and a chip per ``attachments`` instead, and
+    # matches its own echo on ``typed``. Additive; None when there were no
+    # files or the daemon predates it.
+    typed: str | None = None
+    attachments: list[TurnAttachment] | None = None
 
 
 class QueuedMessageEntry(BaseModel):
