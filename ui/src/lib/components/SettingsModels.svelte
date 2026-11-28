@@ -3,6 +3,7 @@
 		settings,
 		isDiscovered,
 		saveSlug,
+		splitSharedRole,
 		saveTierCredential,
 		selectedCredential,
 		credentialHost,
@@ -203,6 +204,16 @@
 				Tokens this role can hold before older turns are summarised. Refresh reads it from the
 				server when the server says what it serves.
 			</p>
+			{#if (roles.cards[tier].shared_with ?? []).length > 0}
+				<p class="hint role shared">
+					Shared entry: in config.yaml this role uses the same entry as
+					{(roles.cards[tier].shared_with ?? []).join(", ")}. A change here gives it its own entry
+					first, so the others keep theirs.
+					<button class="btn btn--link" type="button" onclick={() => splitSharedRole(tier)}
+						>Give this role its own entry</button
+					>
+				</p>
+			{/if}
 			<p class="hint role card">{cardLine(roles.cards[tier])}</p>
 			{#if cardNote(roles.cards[tier])}
 				<p class="hint role">{cardNote(roles.cards[tier])}</p>

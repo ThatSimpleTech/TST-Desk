@@ -14,7 +14,8 @@ import re
 from pathlib import Path
 
 from .config import ConfigError, ensure_user_config
-from .config_write import _block_bounds, _find_key, refuse_shared_role, write_config
+from .config_txn import commit, unshare
+from .config_write import _block_bounds, _find_key
 
 _VALUE_LINE = re.compile(
     r"^(?P<head>\s*(?:-\s+)?[A-Za-z_]+:\s*)(?P<value>[^#]*?)(?P<tail>\s+#.*)?$"
@@ -55,7 +56,10 @@ def save_tier_values(
     reported instead of guessed at.
     """
     config_path = ensure_user_config(path)
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    # A role shared through an anchor gets its own entry first, so a refresh
+    # never changes a sibling or is refused (audit of 0.5.8).
+    lines = unshare(old_text, ("presets", preset, tier)).split("\n")
     lo, hi, indent = _tier_block(lines, preset, tier, config_path)
     if fallback is not None:
         lo, hi, indent = _fallback_block(lines, lo, hi, indent, fallback, config_path)
@@ -63,7 +67,11 @@ def save_tier_values(
         _set_key(lines, lo, hi, indent, key, format_value(value))
         # An inserted line moves the block's end by one.
         hi = _block_end(lines, lo, indent, fallback is not None)
-    write_config(config_path, "\n".join(lines))
+    where: tuple[str, ...] = ("presets", preset, tier)
+    intended = (
+        [(*where, "fallbacks")] if fallback is not None else [(*where, key) for key in values]
+    )
+    commit(config_path, old_text, "\n".join(lines), intended)
     return config_path
 
 
@@ -80,7 +88,6 @@ def _tier_block(lines: list[str], preset: str, tier: str, where: Path) -> tuple[
     tier_at = _find_key(lines, preset_at + 1, preset_end, tier, 4)
     if tier_at < 0:
         raise ConfigError(f"{where} declares no `{tier}:` block under `presets: {preset}:`")
-    refuse_shared_role(lines, tier_at)
     tier_end = _block_bounds(lines, tier_at, 4)
     return tier_at, tier_end, _body_indent(lines, tier_at, tier_end, 6)
 

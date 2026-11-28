@@ -690,6 +690,13 @@ export function saveSlug(tier: string, slug: string): void {
 	if (!sent) settings.savingTier = null;
 }
 
+/** SETMODEL-02: give a role that shares an entry through an anchor its own. */
+export function splitSharedRole(tier: string): void {
+	const preset = editTarget();
+	if (preset === null) return;
+	sendToDaemon({ type: "split_shared_role", preset, tier });
+}
+
 /** TD-5185: re-read the active preset's prices and limits from each host. */
 export function refreshModelCards(): void {
 	const preset = editTarget();

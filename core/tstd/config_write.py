@@ -40,6 +40,7 @@ from .config import (
     load_config,
 )
 from .config_recovery import remember_good
+from .config_txn import commit, shared_on_path, unshare
 from .data_version import read_only
 
 
@@ -242,7 +243,9 @@ def save_tier_slug(preset: str, tier: str, slug: str, path: Path | None = None) 
     if tier not in TIER_NAMES:
         raise ConfigError(f"Unknown tier {tier!r}; tiers are: {', '.join(TIER_NAMES)}")
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    # A role shared through an anchor gets its own entry first (audit of 0.5.8).
+    lines = unshare(old_text, ("presets", preset, tier)).split("\n")
     presets_at = _find_key(lines, 0, len(lines), "presets", 0)
     if presets_at < 0:
         raise ConfigError(f"{config_path} has no top-level `presets:` block to edit")
@@ -256,7 +259,6 @@ def save_tier_slug(preset: str, tier: str, slug: str, path: Path | None = None) 
     tier_at = _find_key(lines, preset_at + 1, preset_end, tier, 4)
     if tier_at < 0:
         raise ConfigError(f"{config_path} declares no `{tier}:` block under `presets: {preset}:`")
-    refuse_shared_role(lines, tier_at)
 
     tier_end = _block_bounds(lines, tier_at, 4)
     body_indent = 6
@@ -287,8 +289,34 @@ def save_tier_slug(preset: str, tier: str, slug: str, path: Path | None = None) 
         else:
             lines.insert(tier_at + 1, new_line)
 
-    write_config(config_path, "\n".join(lines))
+    commit(config_path, old_text, "\n".join(lines), [("presets", preset, tier, "slug")])
     return config_path
+
+
+def split_role(preset: str, tier: str, path: Path | None = None) -> Path:
+    """Give *preset*'s *tier* its own entry where it shares one (SETMODEL-02).
+
+    Nothing the file means changes, and ``commit`` proves it: no path may
+    differ in the resolved tree.
+    """
+    config_path = ensure_user_config(path)
+    old_text = config_path.read_text(encoding="utf-8")
+    new_text = unshare(old_text, ("presets", preset, tier))
+    if new_text != old_text:
+        commit(config_path, old_text, new_text, [])
+    return config_path
+
+
+def shared_with(text: str, preset: str, tier: str) -> list[str]:
+    """The other entries *preset*'s *tier* shares through an anchor, for the window."""
+    labels: list[str] = []
+    for path in shared_on_path(text, ("presets", preset, tier)):
+        if path[:1] != ("presets",) or path == ("presets", preset, tier):
+            continue
+        label = ".".join(path[1:])
+        if label and label not in labels:
+            labels.append(label)
+    return labels
 
 
 def _ensure_credentials_header(lines: list[str]) -> tuple[int, int]:
@@ -361,22 +389,61 @@ def save_credential(
     return config_path
 
 
+def _without_credential_entry(text: str, credential_id: str, where: Path) -> str:
+    lines = text.split("\n")
+    cred_at = _find_key(lines, 0, len(lines), "credentials", 0)
+    if cred_at < 0:
+        raise ConfigError(f"{where} has no top-level `credentials:` block to edit")
+    cred_end = _block_bounds(lines, cred_at, 0)
+    id_at = _find_key(lines, cred_at + 1, cred_end, credential_id, 2)
+    if id_at < 0:
+        raise ConfigError(f"{where} declares no credential {credential_id!r}")
+    id_end = _block_bounds(lines, id_at, 2)
+    del lines[id_at:id_end]
+    return "\n".join(lines)
+
+
 def delete_credential_entry(credential_id: str, path: Path | None = None) -> Path:
     """Remove a catalog entry. The keychain secret is the caller's job."""
     cleaned_id = credential_id.strip()
     config_path = ensure_user_config(path)
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    new_text = _without_credential_entry(old_text, cleaned_id, config_path)
+    commit(config_path, old_text, new_text, [("credentials", cleaned_id)])
+    return config_path
+
+
+def remove_credential(
+    credential_id: str, unbind: list[tuple[str, str]], path: Path | None = None
+) -> Path:
+    """Unbind *credential_id* from every role in *unbind* and drop its entry, in one write.
+
+    ONBOARD-01, as the audit of 0.5.8 found it: each role was unbound in a
+    write of its own, so a failure partway (a role shared through an anchor)
+    left the file half-changed and the daemon's copy out of step with it.
+    Every change is made on one text and committed once, or not at all.
+    """
+    cleaned_id = credential_id.strip()
+    config_path = ensure_user_config(path)
+    old_text = config_path.read_text(encoding="utf-8")
+    text = old_text
+    intended: list[tuple[str, ...]] = []
+    for preset, tier in unbind:
+        text = _tier_credential_text(text, preset, tier, None, config_path)
+        intended.append(("presets", preset, tier, "credential"))
+    if _has_credential_entry(text, cleaned_id):
+        text = _without_credential_entry(text, cleaned_id, config_path)
+        intended.append(("credentials", cleaned_id))
+    commit(config_path, old_text, text, intended)
+    return config_path
+
+
+def _has_credential_entry(text: str, credential_id: str) -> bool:
+    lines = text.split("\n")
     cred_at = _find_key(lines, 0, len(lines), "credentials", 0)
     if cred_at < 0:
-        raise ConfigError(f"{config_path} has no top-level `credentials:` block to edit")
-    cred_end = _block_bounds(lines, cred_at, 0)
-    id_at = _find_key(lines, cred_at + 1, cred_end, cleaned_id, 2)
-    if id_at < 0:
-        raise ConfigError(f"{config_path} declares no credential {cleaned_id!r}")
-    id_end = _block_bounds(lines, id_at, 2)
-    del lines[id_at:id_end]
-    write_config(config_path, "\n".join(lines))
-    return config_path
+        return False
+    return _find_key(lines, cred_at + 1, _block_bounds(lines, cred_at, 0), credential_id, 2) >= 0
 
 
 def save_tier_credential(
@@ -409,7 +476,18 @@ def save_tier_credential(
             f"{', '.join(sorted(config.credentials)) or '(none)'}"
         )
 
-    lines = config_path.read_text(encoding="utf-8").split("\n")
+    old_text = config_path.read_text(encoding="utf-8")
+    new_text = _tier_credential_text(old_text, preset, tier, cleaned, config_path)
+    commit(config_path, old_text, new_text, [("presets", preset, tier, "credential")])
+    return config_path
+
+
+def _tier_credential_text(
+    text: str, preset: str, tier: str, cleaned: str | None, config_path: Path
+) -> str:
+    """*text* with *preset*'s *tier* bound to *cleaned*, or unbound when None."""
+    # A role shared through an anchor gets its own entry first (audit of 0.5.8).
+    lines = unshare(text, ("presets", preset, tier)).split("\n")
     presets_at = _find_key(lines, 0, len(lines), "presets", 0)
     if presets_at < 0:
         raise ConfigError(f"{config_path} has no top-level `presets:` block to edit")
@@ -423,7 +501,6 @@ def save_tier_credential(
     tier_at = _find_key(lines, preset_at + 1, preset_end, tier, 4)
     if tier_at < 0:
         raise ConfigError(f"{config_path} declares no `{tier}:` block under `presets: {preset}:`")
-    refuse_shared_role(lines, tier_at)
 
     tier_end = _block_bounds(lines, tier_at, 4)
     body_indent = 6
@@ -443,8 +520,7 @@ def save_tier_credential(
         else:
             lines.insert(tier_at + 1, new_line)
 
-    write_config(config_path, "\n".join(lines))
-    return config_path
+    return "\n".join(lines)
 
 
 def save_judgments(

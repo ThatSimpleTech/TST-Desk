@@ -98,21 +98,34 @@ class TestSharedRoles:
         ("preset", "tier"),
         [("main", "worker"), ("main", "validator"), ("main", "brain"), ("team", "brain")],
     )
-    def test_every_tier_writer_refuses_a_shared_role(
+    def test_every_tier_writer_changes_only_the_shared_role_it_names(
         self, tmp_path: Path, preset: str, tier: str
     ) -> None:
-        path = _file(tmp_path)
-        before = path.read_bytes()
+        # The audit of 0.5.8: a shared role was refused on every refresh, and a
+        # model-level anchor was rewritten through. Now the role is split off
+        # and only it changes.
         writers = [
-            lambda: save_tier_slug(preset, tier, "other-model", path),
-            lambda: save_tier_values(preset, tier, {"context_window": 65536}, path=path),
-            lambda: save_tier_credential(preset, tier, "acme", path),
+            ("slug", lambda path: save_tier_slug(preset, tier, "other-model", path), "other-model"),
+            (
+                "context_window",
+                lambda path: save_tier_values(preset, tier, {"context_window": 65536}, path=path),
+                65536,
+            ),
+            ("credential", lambda path: save_tier_credential(preset, tier, "acme", path), "acme"),
         ]
-        for write in writers:
-            with pytest.raises(ConfigError) as refused:
-                write()
-            assert str(refused.value) == SHARED_ROLE
-            assert path.read_bytes() == before
+        for field, write, value in writers:
+            path = _file(tmp_path)
+            before = load_config(path)
+            write(path)
+            after = load_config(path)
+            for name, entry in after.presets.items():
+                for role, model in entry.tier_map().items():
+                    was = getattr(before.presets[name].tier_map()[role], field)
+                    now = getattr(model, field)
+                    if (name, role) == (preset, tier):
+                        assert now == value, (name, role)
+                    else:
+                        assert now == was, f"{name}.{role}.{field} changed through the anchor"
 
     def test_a_role_of_its_own_beside_them_still_saves(self, tmp_path: Path) -> None:
         path = _file(tmp_path)
@@ -141,14 +154,12 @@ def test_the_card_refresh_never_breaks_a_docs_example(tmp_path: Path, example: s
         config = load_config(path)
     except ConfigError:
         pytest.skip("a fragment, not a whole file")
+    # The audit of 0.5.8: docs-style anchors were refused on every refresh.
+    # Every role of every example now takes its own numbers.
     for name, preset in config.presets.items():
         for tier in preset.tier_map():
-            before = path.read_bytes()
-            try:
-                save_tier_values(name, tier, {"context_window": 123456}, path=path)
-            except ConfigError:
-                assert path.read_bytes() == before
-            load_config(path)
+            save_tier_values(name, tier, {"context_window": 123456}, path=path)
+            assert load_config(path).presets[name].tier_map()[tier].context_window == 123456
 
 
 class TestRemovingAKey:
@@ -249,3 +260,130 @@ active_preset: local
         assert loaded.presets["local"].brain.credential is None
         assert loaded.presets["local"].validator.credential is None
         assert "lab" not in secrets and "acme" in secrets
+
+
+MODEL_ANCHOR = """\
+presets:
+  main: &whole
+    label: Main
+    brain:
+      base_url: http://127.0.0.1:8000/v1
+      slug: main-brain
+      context_window: 32768
+      max_output_tokens: 4096
+      input_price: 0.0
+      output_price: 0.0
+      cache_read_price: 0.0
+    worker:
+      base_url: http://127.0.0.1:8000/v1
+      slug: main-worker
+      context_window: 32768
+      max_output_tokens: 4096
+      input_price: 0.0
+      output_price: 0.0
+      cache_read_price: 0.0
+    validator:
+      base_url: http://127.0.0.1:8000/v1
+      slug: main-worker
+      context_window: 32768
+      max_output_tokens: 4096
+      input_price: 0.0
+      output_price: 0.0
+      cache_read_price: 0.0
+  copy: *whole
+active_preset: main
+"""
+
+
+@pytest.mark.parametrize("target", ["main", "copy"])
+def test_a_model_level_anchor_is_split_not_written_through(tmp_path: Path, target: str) -> None:
+    # The audit's probe: `copy: *whole` silently took `main`'s refresh.
+    path = _file(tmp_path, MODEL_ANCHOR)
+    other = "copy" if target == "main" else "main"
+    save_tier_values(target, "brain", {"context_window": 99999}, path=path)
+    save_tier_slug(target, "brain", "renamed", path)
+    after = load_config(path)
+    assert after.presets[target].brain.context_window == 99999
+    assert after.presets[target].brain.slug == "renamed"
+    assert after.presets[other].brain.context_window == 32768
+    assert after.presets[other].brain.slug == "main-brain"
+
+
+def test_a_change_that_reaches_past_its_target_is_refused(tmp_path: Path) -> None:
+    from tstd.config_txn import commit
+
+    path = _file(tmp_path)
+    old = path.read_text(encoding="utf-8")
+    # Editing the anchor's own line in place changes every reader with it.
+    widened = old.replace("slug: main-model", "slug: widened", 1)
+    with pytest.raises(ConfigError, match="would also have changed"):
+        commit(path, old, widened, [("presets", "main", "brain", "slug")])
+    assert path.read_text(encoding="utf-8") == old
+
+
+SHARED_KEY = """\
+credentials:
+  lab:
+    name: Lab
+    base_url: http://127.0.0.1:8000/v1
+presets:
+  main:
+    label: Main
+    brain: &lab_tier
+      base_url: http://127.0.0.1:8000/v1
+      slug: lab-model
+      credential: lab
+      context_window: 32768
+      max_output_tokens: 4096
+      input_price: 0.0
+      output_price: 0.0
+      cache_read_price: 0.0
+    worker: *lab_tier
+    validator: *lab_tier
+active_preset: main
+"""
+
+
+class TestRemovingAKeyInOneWrite:
+    def test_every_role_including_aliased_ones_is_unbound_at_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tstd import config_write
+        from tstd.config_write import remove_credential
+
+        path = _file(tmp_path, SHARED_KEY)
+        writes: list[str] = []
+        real = config_write._atomic_write
+        monkeypatch.setattr(
+            config_write, "_atomic_write", lambda p, t, **k: (writes.append(t), real(p, t, **k))
+        )
+        remove_credential(
+            "lab", [("main", "brain"), ("main", "worker"), ("main", "validator")], path
+        )
+        assert len(writes) == 1
+        after = load_config(path)
+        assert "lab" not in after.credentials
+        assert {m.credential for m in after.presets["main"].tier_map().values()} == {None}
+
+    def test_a_failure_partway_leaves_the_file_as_it_was(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from tstd import config_write
+        from tstd.config_write import remove_credential
+
+        path = _file(tmp_path, SHARED_KEY)
+        before = path.read_bytes()
+        real = config_write._tier_credential_text
+        calls = 0
+
+        def second_fails(*args: object, **kwargs: object) -> str:
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise ConfigError("the second role could not be edited")
+            return real(*args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(config_write, "_tier_credential_text", second_fails)
+        with pytest.raises(ConfigError, match="second role"):
+            remove_credential("lab", [("main", "brain"), ("main", "worker")], path)
+        assert path.read_bytes() == before
