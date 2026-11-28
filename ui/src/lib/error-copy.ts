@@ -103,6 +103,13 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		// own reason (region, model access, a proxy's page) is in the chat.
 		body: "The provider refused access (403). Its reason is in the chat: often a region the provider does not serve, a model this account cannot use, or a network proxy.",
 	},
+	// ERR2A-06: a Retry-After longer than TST Desk waits out (max_delay).
+	// The chat says how long and until when.
+	asked_to_wait: {
+		severity: "toast",
+		title: "Provider asked to wait",
+		body: "The provider is limiting requests and asked for a longer wait than TST Desk sits through. The chat says until when: send again then, or switch this chat to another model.",
+	},
 	rate_limited: {
 		severity: "toast",
 		title: "Rate limited",

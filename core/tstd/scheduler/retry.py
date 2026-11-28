@@ -43,6 +43,7 @@ TRANSIENT_RULES: tuple[tuple[Literal["exact", "prefix", "contains", "http"], str
     # is this code now), so a later try is worth it (TD-5154).
     ("exact", "stream_stalled", True),
     ("exact", "rate_limited", True),
+    ("exact", "asked_to_wait", True),
     ("exact", "rate_limit", True),
     ("exact", "server_error", True),
     ("exact", "bad_gateway", True),
