@@ -3487,6 +3487,13 @@ class Daemon:
             # restart re-sorted the rail by revive order (TD-5201).
             used = event.state != "running" and event.reason != SHUTDOWN_REASON
             await self._session_store.update_state(event.session_id, event.state, touch=used)
+        elif isinstance(event, UserTurn) and isinstance(session_id, str):
+            # SECUX2-01 (review of TD-5380): a project file changed since the
+            # chat opened was left out of this turn; bring the card back.
+            sess = self.session_registry.get(session_id)
+            if sess is not None and folder_trust_bound() is not None:
+                self.folder_trust._forget_views(self.folder_trust.project_of(sess.workspace_path))
+                await self._emit_working_context(sess, config_source(sess), unless_logged=True)
         elif isinstance(event, TurnComplete) and isinstance(session_id, str):
             # LIVE2-08: the entry this turn ran on has seen the conversation.
             ran = self.session_registry.get(session_id)
@@ -7535,7 +7542,9 @@ class Daemon:
         found = self.session_registry.get(msg.session_id)
         if found is None:
             return build_error("session_not_found", f"Session {msg.session_id!r} not found")
-        view = await asyncio.to_thread(self.folder_trust.decide, found.workspace_path, msg.trust)
+        view = await asyncio.to_thread(
+            self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
+        )
         log.info(
             "folder trust decided",
             extra={"extra_fields": {"folder": view.folder, "trust": msg.trust}},

@@ -184,8 +184,10 @@ async def move_session(
     return None
 
 
-# The card shows each file's text up to this many characters (SECUX2-01).
+# The card shows each file's text up to this many characters, and this many
+# files (SECUX2-01). Anything it cannot show is not trusted by it.
 _CARD_TEXT_CAP = 20_000
+_CARD_FILES = 50
 
 
 def _card_file(
@@ -196,12 +198,14 @@ def _card_file(
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         text = ""
+    whole = len(text) <= _CARD_TEXT_CAP
     return FolderTrustFile(
         kind=item.kind,
         path=item.path,
         text=text[:_CARD_TEXT_CAP],
-        truncated=len(text) > _CARD_TEXT_CAP,
-        changed=item.kind in view.trusted_kinds,
+        truncated=not whole,
+        changed=item.path in view.changed,
+        sha256=(folder_trust.file_hash(path) or "") if whole else "",
     )
 
 
@@ -216,7 +220,8 @@ def folder_trust_payload(workspace: str) -> FolderTrust | None:
     return FolderTrust(
         folder=view.folder,
         state=view.state,
-        files=[_card_file(workspace, f, view) for f in view.files],
+        files=[_card_file(workspace, f, view) for f in view.files[:_CARD_FILES]],
+        more=max(0, len(view.files) - _CARD_FILES),
         trusted_kinds=sorted(view.trusted_kinds),
     )
 

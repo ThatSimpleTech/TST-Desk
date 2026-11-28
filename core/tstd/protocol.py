@@ -648,6 +648,10 @@ class DecideFolderTrust(ClientMessage):
     type: Literal["decide_folder_trust"] = "decide_folder_trust"
     session_id: str
     trust: bool
+    # The card's files and the hash of the text it showed for each. Only a
+    # file still holding that text is trusted (review of TD-5380). Absent
+    # (an older window): what is on disk now.
+    shown: dict[str, str] | None = None
 
 
 class RevokeFolderTrust(ClientMessage):
@@ -3126,6 +3130,9 @@ class FolderTrustFile(BaseModel):
     text: str = ""
     truncated: bool = False
     changed: bool = False
+    # Hash of the text shown; sent back with Trust. Empty when the file is
+    # too long to show in full, and then Trust does not cover it.
+    sha256: str = ""
 
 
 class FolderTrust(BaseModel):
@@ -3139,6 +3146,8 @@ class FolderTrust(BaseModel):
     folder: str
     state: Literal["pending", "declined"]
     files: list[FolderTrustFile]
+    # Files past the card's limit, not listed and so not trusted by this card.
+    more: int = 0
     # Kinds already trusted here, which keep loading while new ones wait.
     trusted_kinds: list[str] = Field(default_factory=list)
 

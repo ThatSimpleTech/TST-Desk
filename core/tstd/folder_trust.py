@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import tempfile
 import threading
 import time
@@ -76,6 +77,8 @@ class FolderView:
         ProjectFile, ...
     ]  # the files the card asks about (only new ones when some kinds are trusted)
     trusted_kinds: frozenset[Kind]
+    #: Files trusted before with other content: changed since (review of TD-5380).
+    changed: frozenset[str] = frozenset()
 
 
 def real(folder: str | Path) -> str:
@@ -95,6 +98,9 @@ def project_files(folder: str | Path) -> list[ProjectFile]:
             add("instructions", root / name)
             break
     for path in _nested_instructions(root):
+        add("instructions", path)
+    # Files those import (`@path`) are part of the instructions too.
+    for path in _imported(root, [root / f.path for f in found if f.kind == "instructions"]):
         add("instructions", path)
     rules = root / ".tst" / "rules"
     if rules.is_dir():
@@ -145,6 +151,43 @@ def file_hash(path: str | Path) -> str | None:
         return hashlib.sha256(Path(path).read_bytes()).hexdigest()
     except OSError:
         return None
+
+
+_IMPORT = re.compile(r"^\s*@(?P<path>\S+)\s*$")
+_IMPORT_DEPTH = 4
+
+
+def _imported(root: Path, sources: list[Path]) -> list[Path]:
+    """Files inside *root* the instruction files import, to the loader's depth."""
+    seen = {p.resolve() for p in sources}
+    found: list[Path] = []
+    frontier = list(sources)
+    for _ in range(_IMPORT_DEPTH):
+        nxt: list[Path] = []
+        for source in frontier:
+            try:
+                text = source.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            fenced = False
+            for line in text.splitlines():
+                if line.lstrip().startswith(("```", "~~~")):
+                    fenced = not fenced
+                    continue
+                m = None if fenced else _IMPORT.match(line)
+                if m is None or m.group("path").startswith("~"):
+                    continue
+                target = (source.parent / m.group("path")).resolve()
+                try:
+                    target.relative_to(root.resolve())
+                except ValueError:
+                    continue
+                if target.is_file() and target not in seen:
+                    seen.add(target)
+                    found.append(target)
+                    nxt.append(target)
+        frontier = nxt
+    return found
 
 
 def _nested_instructions(root: Path) -> list[Path]:
@@ -257,47 +300,72 @@ class FolderTrustStore:
         return decision == "trusted" and kind in kinds
 
     def allows_file(self, workspace: str | Path, kind: Kind, path: str | Path) -> bool:
-        """Whether this file may load: trusted folder and kind, and the same content.
+        """Whether this file may load: its content is one the person trusted, or ours.
 
         Trust is given to what the card showed. A file changed from outside
-        TST Desk (a git pull, another editor) or new since then waits for
-        the card again; TST Desk's own writes are recorded (``note_written``).
+        TST Desk (a git pull, another editor) or new since then waits for the
+        card again. Content TST Desk itself wrote over trusted content
+        (``note_written``) loads with or without a decision.
         """
         if kind == "memory" and _shipped_template(Path(path)):
             return True
-        decision, kinds, files = self._full_record(self.project_of(workspace))
-        if decision != "trusted" or kind not in kinds:
-            return False
-        rel = _relative(workspace, path)
-        if rel is None:
-            return False
-        current = file_hash(path)
-        return current is not None and current in files.get(rel, [])
-
-    def note_written(self, workspace: str | Path, path: str | Path) -> None:
-        """TST Desk wrote *path* itself: its new content stays trusted."""
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
-        current = file_hash(path)
+        current = file_hash(path) if rel is not None else None
+        if rel is None or current is None:
+            return False
+        if current in self._own(folder).get(rel, []):
+            return True
+        decision, kinds, files = self._full_record(folder)
+        return decision == "trusted" and kind in kinds and current in files.get(rel, [])
+
+    def note_written(self, workspace: str | Path, path: str | Path, before: str | None) -> None:
+        """TST Desk wrote *path*: the new content is trusted if what it replaced was.
+
+        *before* is the file's hash before the write (None: it did not exist).
+        A write over content changed from outside never makes it trusted, so
+        an append to a pulled file, or a distill of one, still asks (review of
+        TD-5380). Only the files the gate covers are recorded.
+        """
+        folder = self.project_of(workspace)
+        rel = _relative(workspace, path)
+        current = file_hash(path) if rel is not None else None
         if rel is None or current is None:
             return
         with self._lock:
             records = self._load()
-            rec = records.get(folder)
-            if rec is None or rec.get("decision") != "trusted":
+            _, _, files = self._full_record(folder)
+            own = self._own(folder)
+            if not (_gated(rel) or rel in files or rel in own):
                 return
-            files = rec.get("files")
-            files = dict(files) if isinstance(files, dict) else {}
-            hashes = [h for h in files.get(rel, []) if h != current]
-            files[rel] = [*hashes, current][-_HASHES_PER_FILE:]
-            rec["files"] = files
+            if (
+                before is not None
+                and before not in files.get(rel, [])
+                and before not in own.get(rel, [])
+            ):
+                return
+            own[rel] = [*(h for h in own.get(rel, []) if h != current), current][-_HASHES_PER_FILE:]
+            rec = dict(records.get(folder) or {})
+            rec["own"] = own
+            records[folder] = rec
             self._save(records)
-        self._views.pop(folder, None)
+        self._forget_views(folder)
+
+    def _own(self, folder: str) -> dict[str, list[str]]:
+        raw = (self._load().get(folder) or {}).get("own")
+        if not isinstance(raw, dict):
+            return {}
+        return {str(r): [str(h) for h in hs] for r, hs in raw.items() if isinstance(hs, list)}
+
+    def _forget_views(self, folder: str) -> None:
+        for key in [k for k in self._views if k == folder or self.project_of(k) == folder]:
+            self._views.pop(key, None)
 
     def view(self, workspace: str | Path) -> FolderView:
         folder = self.project_of(workspace)
         view = self._compute_view(folder, real(workspace))
-        self._views[folder] = (time.monotonic(), view)
+        # Keyed by the chat's own tree: a worktree's files are its own.
+        self._views[real(workspace)] = (time.monotonic(), view)
         return view
 
     def recent_view(self, workspace: str | Path) -> FolderView:
@@ -305,18 +373,22 @@ class FolderTrustStore:
 
         For the chat snapshot only, where reviving many chats in one folder
         tree would walk it once per chat. Loading never reads this: it asks
-        `allows`, so a new kind of file still waits for the card.
+        ``allows_file``, so a changed file still waits for the card.
         """
-        folder = self.project_of(workspace)
-        cached = self._views.get(folder)
+        cached = self._views.get(real(workspace))
         if cached is not None and time.monotonic() - cached[0] < _VIEW_TTL_SECONDS:
             return cached[1]
         return self.view(workspace)
 
     def _compute_view(self, folder: str, root: str) -> FolderView:
         # The files of the chat's own tree (a worktree may differ from its
-        # project): what the card shows is what would load.
-        files = project_files(root)
+        # project): what the card shows is what would load. Ours need no card.
+        own = self._own(folder)
+        files = [
+            f
+            for f in project_files(root)
+            if file_hash(Path(root) / f.path) not in own.get(f.path, [])
+        ]
         decision, kinds, accepted = self._full_record(folder)
         if not files:
             return FolderView(folder, "none", (), kinds)
@@ -331,33 +403,52 @@ class FolderTrustStore:
         ]
         if decision == "trusted" and not new:
             return FolderView(folder, "trusted", (), kinds)
+        changed = frozenset(f.path for f in new if decision == "trusted" and accepted.get(f.path))
         return FolderView(
-            folder, "pending", tuple(new), kinds if decision == "trusted" else frozenset()
+            folder,
+            "pending",
+            tuple(new),
+            kinds if decision == "trusted" else frozenset(),
+            changed,
         )
 
-    def decide(self, workspace: str | Path, trusted: bool) -> FolderView:
+    def decide(
+        self, workspace: str | Path, trusted: bool, shown: dict[str, str] | None = None
+    ) -> FolderView:
+        """Record the person's answer for the files the card showed.
+
+        *shown* maps each file the card listed to the hash of the text it
+        showed. A file is trusted only while its content is still that: one
+        that changed while the card was open, or that the card could not show
+        in full, asks again (review of TD-5380). None (an older window)
+        trusts what is on disk now.
+        """
         folder = self.project_of(workspace)
         root = real(workspace)
         with self._lock:
             records = self._load()
+            kept_own = (records.get(folder) or {}).get("own")
             if trusted:
                 present = project_files(root)
                 _, old_kinds, files = self._full_record(folder)
                 kinds = sorted({*old_kinds, *(f.kind for f in present)})
-                # What the card showed, by content: an outside edit later
-                # asks again (the audit of 0.5.8).
                 for item in present:
                     digest = file_hash(Path(root) / item.path)
                     if digest is None:
                         continue
+                    if shown is not None and shown.get(item.path) != digest:
+                        continue
                     kept = [h for h in files.get(item.path, []) if h != digest]
                     files[item.path] = [*kept, digest][-_HASHES_PER_FILE:]
-                records[folder] = {"decision": "trusted", "kinds": kinds, "files": files}
+                record: dict[str, object] = {"decision": "trusted", "kinds": kinds, "files": files}
             else:
-                records[folder] = {"decision": "declined", "kinds": []}
+                record = {"decision": "declined", "kinds": []}
+            if isinstance(kept_own, dict):
+                record["own"] = kept_own
+            records[folder] = record
             self._save(records)
-        self._views.pop(folder, None)
-        return self.view(folder)
+        self._forget_views(folder)
+        return self.view(workspace)
 
     def revoke(self, folder: str | Path) -> None:
         key = real(folder)
@@ -402,10 +493,23 @@ def allows_file(workspace: str | Path, kind: Kind, path: str | Path) -> bool:
     return True if _store is None else _store.allows_file(workspace, kind, path)
 
 
-def note_written(workspace: str | Path, path: str | Path) -> None:
-    """TST Desk wrote this project file itself; keep it trusted."""
+def note_written(workspace: str | Path, path: str | Path, before: str | None) -> None:
+    """TST Desk wrote this project file; it stays trusted if what it replaced was."""
     if _store is not None:
-        _store.note_written(workspace, path)
+        _store.note_written(workspace, path, before)
+
+
+_GATED = (
+    re.compile(r"^(.*/)?(AGENTS|CLAUDE)\.md$"),
+    re.compile(r"^\.tst/(rules|memory|commands|agents)/[^/]+\.md$"),
+    re.compile(r"^\.claude/commands/[^/]+\.md$"),
+    re.compile(r"^\.(tst|claude)/skills/[^/]+/SKILL\.md$"),
+)
+
+
+def _gated(rel: str) -> bool:
+    """A path the gate covers; an imported file counts once it was trusted."""
+    return any(pattern.match(rel) for pattern in _GATED)
 
 
 def _relative(workspace: str | Path, path: str | Path) -> str | None:

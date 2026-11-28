@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
+from . import folder_trust
 from .config import ModelConfig
 from .cost import CostTracker
 from .logging import get_logger
@@ -142,6 +143,9 @@ def _read_memory_files(workspace: Path) -> dict[str, str]:
         return found
     for path in sorted(root.glob("*.md")):
         if path.name.upper() in _STEERING_BASENAMES:
+            continue
+        # Never send a model memory the person has not trusted (review of TD-5380).
+        if not folder_trust.allows_file(workspace, "memory", path):
             continue
         try:
             resolved = path.resolve()

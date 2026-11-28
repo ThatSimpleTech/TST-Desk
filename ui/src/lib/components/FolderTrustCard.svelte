@@ -48,7 +48,7 @@
 						<li class="rule">
 							<span class="rule-key">{KIND_LABELS[file.kind] ?? file.kind}</span>
 							<code>{file.path}</code>
-							{#if file.changed}<span class="badge">New or changed</span>{/if}
+							{#if file.changed}<span class="badge">Changed since you trusted it</span>{/if}
 						</li>
 						{#if file.text}
 							{@const preview = previewOf(file.text, expanded[file.path] === true)}
@@ -59,12 +59,20 @@
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
 								{:else if file.truncated}
-									<span class="lede">The rest of this file is too long to show here.</span>
+									<span class="lede"
+										>This file is too long to show here, so trusting the folder does not cover it.</span
+									>
 								{/if}
 							</li>
 						{/if}
 					{/each}
 				</ul>
+				{#if (trust.more ?? 0) > 0}
+					<p class="lede">
+						{trust.more} more file{trust.more === 1 ? '' : 's'} not listed here; trusting covers only
+						those shown, and the rest ask again.
+					</p>
+				{/if}
 				{#if remote}
 					<p class="lede">Decide on the computer this session runs on.</p>
 				{:else}

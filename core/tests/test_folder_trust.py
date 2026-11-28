@@ -84,8 +84,9 @@ def test_an_edit_made_through_tst_desk_stays_trusted(
 ) -> None:
     project = _project(tmp_path / "repo")
     store.decide(project, True)
+    before = folder_trust.file_hash(project / "AGENTS.md")
     (project / "AGENTS.md").write_text("Accepted in the app.\n", encoding="utf-8")
-    store.note_written(project, project / "AGENTS.md")
+    store.note_written(project, project / "AGENTS.md", before)
     assert store.view(project).state == "trusted"
     assert _loaded(project, tmp_path / "home") == ["AGENTS.md", "style.md"]
 
