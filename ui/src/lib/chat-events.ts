@@ -49,6 +49,9 @@ export interface ChatEventContext {
   sending: string[];
   /** Their files, so a refused send gives them back (COMPOSER-04). */
   sendingFiles: SentFiles[];
+  /** COMPOSER-05: false for a turn_complete at or before the point this
+   *  chat's queue was set aside: a replayed old turn must not send a row. */
+  drainsAt: (seq: number | null | undefined) => boolean;
   /** Write the bound session's waiting draft save now (TD-5019). */
   flushDraft: () => void;
   /** Sent files whose send_file call the pane has not seen yet, by
@@ -404,6 +407,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // queued behind a reply that never came, and sending one would answer
       // for the user. They wait for Continue or a send of their own.
       if (event.error_code === "interrupted_by_restart") return;
+      if (!ctx.drainsAt(event.seq)) return;
       ctx.queue.flushHead();
       // A Send now that no tool batch took (TD-5112) is the daemon's next
       // turn: its first-token clock starts now, as a send's does. Whether a
