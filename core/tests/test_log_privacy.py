@@ -155,7 +155,8 @@ def test_an_older_builds_logs_are_cleaned_once_and_made_owner_only(tmp_path: Pat
         os.chmod(path, 0o644)
     scrub_old_logs(tmp_path)
     for _ in range(100):
-        if (tmp_path / ".scrubbed").exists():
+        marker = tmp_path / ".scrubbed"
+        if marker.exists() and marker.read_text(encoding="utf-8") == "2":
             break
         time.sleep(0.05)
     for name in ("tstd.log", "tstd.log.1", "tstd.log.2"):
@@ -232,12 +233,29 @@ def test_the_live_log_is_rolled_over_and_cleaned_once_the_daemon_owns_the_folder
     setup_logging(log_dir=log_dir, log_to_stdout=False)
     scrub_old_logs(log_dir)
     logging.getLogger("tstd.example").info("after")
+    marker = log_dir / ".scrubbed"
     for _ in range(100):
-        if (log_dir / ".scrubbed").exists():
+        if marker.exists() and marker.read_text(encoding="utf-8") == "2":
             break
         time.sleep(0.05)
-    assert (log_dir / ".scrubbed").exists()
+    assert marker.read_text(encoding="utf-8") == "2"
     everything = "".join(p.read_text(encoding="utf-8") for p in log_dir.glob("tstd*"))
     assert "OLD-TOKEN" not in everything and "192.168.1.20" not in everything
     assert "10.0.0.9" not in everything
     assert "after" in (log_dir / "tstd.log").read_text(encoding="utf-8")
+
+
+def test_a_file_that_cannot_be_cleaned_does_not_roll_the_log_over_every_start(
+    tmp_path: Path,
+) -> None:
+    from tstd.logging import scrub_old_logs, setup_logging
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    (log_dir / "tstd.log").write_text('{"logger": "x", "message": "old"}\n', encoding="utf-8")
+    setup_logging(log_dir=log_dir, log_to_stdout=False)
+    (log_dir / ".scrubbed").write_text("rolled-2", encoding="utf-8")
+    logging.getLogger("tstd.example").info("live line")
+    scrub_old_logs(log_dir)
+    # Already rolled for this version: the live file is left alone.
+    assert "live line" in (log_dir / "tstd.log").read_text(encoding="utf-8")

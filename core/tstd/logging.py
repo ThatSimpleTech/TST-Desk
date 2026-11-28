@@ -201,7 +201,8 @@ def _masked_userinfo(match: re.Match[str]) -> str:
     return f"{scheme}{user}:{REDACTED}@"
 
 
-_LOG_URL = re.compile(r"(?i)\b(https?|wss?)://[^\s\"'<>]+")
+# A URL, without the sentence punctuation that may follow it.
+_LOG_URL = re.compile(r"(?i)\b(https?|wss?)://[^\s\"'<>]*[^\s\"'<>).,;:!?]")
 
 
 def _url_class(match: re.Match[str]) -> str:
@@ -338,7 +339,10 @@ def setup_logging(
     root = logging.getLogger()
     root.setLevel(level)
 
-    # Remove any pre-existing handlers (idempotent)
+    # Remove any pre-existing handlers (idempotent), closing their files.
+    for old in root.handlers:
+        with contextlib.suppress(Exception):
+            old.close()
     root.handlers.clear()
 
     # Rotating file handler
@@ -380,7 +384,7 @@ def _address_class(value: str) -> str:
 
 
 # Bumped when what a log line may hold gets stricter, so old files are cleaned again.
-_SCRUB_VERSION = "1"
+_SCRUB_VERSION = "2"
 _SCRUB_MARKER = ".scrubbed"
 
 
@@ -400,10 +404,12 @@ def scrub_old_logs(log_dir: Path) -> None:
             os.chmod(path, 0o600)
     marker = log_dir / _SCRUB_MARKER
     try:
-        if marker.read_text(encoding="utf-8").strip() == _SCRUB_VERSION:
-            return
+        state = marker.read_text(encoding="utf-8").strip()
     except OSError:
-        pass
+        state = ""
+    if state == _SCRUB_VERSION:
+        return
+    rolled = state == f"rolled-{_SCRUB_VERSION}"
     live = log_dir / LOG_FILE_NAME
     # Only the handler writing this folder's live file (a test may hold another).
     handler = next(
@@ -415,32 +421,47 @@ def scrub_old_logs(log_dir: Path) -> None:
         ),
         None,
     )
-    if handler is not None:
+    # Once per version: a file that can never be cleaned must not make every
+    # start roll over again and drop the oldest copy (TD-5382 review).
+    if handler is not None and not rolled:
         with handler.lock or contextlib.nullcontext(), contextlib.suppress(OSError):
             if live.exists() and live.stat().st_size > 0:
                 handler.doRollover()
+            marker.write_text(f"rolled-{_SCRUB_VERSION}", encoding="utf-8")
+            os.chmod(marker, 0o600)
 
-    def finish() -> None:
-        clean = True
+    def targets() -> list[Path]:
         # The host writes tstd.stderr.log itself: only its rotated copies.
-        targets = [
+        found = [
             p
             for p in sorted(log_dir.glob(f"{LOG_FILE_NAME}.*"))
             + sorted(log_dir.glob(f"{STDERR_LOG_NAME}.*"))
             if p.suffix.lstrip(".").isdigit()
         ]
         if handler is None and live.exists():
-            targets.insert(0, live)
-        for path in targets:
-            try:
-                with (
-                    handler.lock
-                    if handler is not None and handler.lock
-                    else contextlib.nullcontext()
-                ):
-                    _scrub_file(path)
-            except (OSError, UnicodeDecodeError):
-                clean = False
+            found.insert(0, live)
+        return found
+
+    def finish() -> None:
+        clean = True
+        done: set[Path] = set()
+        # Listed again after each pass: a rollover meanwhile can move a
+        # file to a number the first list did not have.
+        for _ in range(3):
+            todo = [p for p in targets() if p not in done]
+            if not todo:
+                break
+            for path in todo:
+                done.add(path)
+                try:
+                    with (
+                        handler.lock
+                        if handler is not None and handler.lock
+                        else contextlib.nullcontext()
+                    ):
+                        _scrub_file(path)
+                except (OSError, UnicodeDecodeError):
+                    clean = False
         if clean:
             with contextlib.suppress(OSError):
                 marker.write_text(_SCRUB_VERSION, encoding="utf-8")
