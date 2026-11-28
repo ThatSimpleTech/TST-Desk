@@ -134,6 +134,8 @@ class TestDurableLogRestart:
 
         daemon, task = await _start_daemon(data_dir, log_max_events=3)
         try:
+            # Chats revive in the background once the port is open (0.5.7).
+            await asyncio.wait_for(daemon._restore_done.wait(), 10)
             sess = daemon.session_registry.get("sid-trim")
             assert sess is not None
             assert sess.state == "interrupted"

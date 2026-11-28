@@ -3277,19 +3277,36 @@ class Daemon:
         done, total = self._restore_progress
         log.info("sessions revived", extra={"extra_fields": {"revived": done, "total": total}})
 
+    def _restore_waiting(self, session_id: str) -> bool:
+        """True while *session_id* is still to be revived, or being revived now."""
+        return session_id in self._restore_pending or session_id in self._restore_locks
+
     async def _ensure_restored(self, session_id: str) -> None:
-        """Revive *session_id* now if it is still waiting: its first use waits for it alone."""
+        """Revive *session_id* now if it is still waiting: its first use waits for it alone.
+
+        A chat the background revive is in the middle of is waited for: it
+        is off the waiting list by then but not registered yet, and a window
+        that attached in that gap was told the chat did not exist.
+        """
         record = self._restore_pending.get(session_id)
         if record is not None:
             await self._restore_one(record)
+            return
+        lock = self._restore_locks.get(session_id)
+        if lock is not None:
+            async with lock:
+                pass
 
     async def _restore_one(self, record: SessionRecord) -> None:
         lock = self._restore_locks.setdefault(record.session_id, asyncio.Lock())
-        async with lock:
-            if self._restore_pending.pop(record.session_id, None) is None:
-                return
-            await self._restore_record(record)
-        self._restore_locks.pop(record.session_id, None)
+        try:
+            async with lock:
+                if self._restore_pending.pop(record.session_id, None) is None:
+                    return
+                await self._restore_record(record)
+        finally:
+            if not lock.locked():
+                self._restore_locks.pop(record.session_id, None)
 
     async def _restore_record(self, record: SessionRecord) -> None:
         chosen = self._resolved_preset(record.preset)
@@ -3708,7 +3725,7 @@ class Daemon:
         # A chat used before the background revive reached it is revived
         # now, alone; nothing else waits for the rest.
         sid = getattr(msg, "session_id", None)
-        if isinstance(sid, str) and sid in self._restore_pending:
+        if isinstance(sid, str) and self._restore_waiting(sid):
             await self._ensure_restored(sid)
 
         # UPGRADE-02: a newer version's data folder is read-only here. What

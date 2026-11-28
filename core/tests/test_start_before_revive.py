@@ -211,3 +211,42 @@ async def test_a_parked_chat_that_cannot_be_revived_does_not_stop_the_scheduler(
     finally:
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
+
+
+async def test_a_chat_the_background_is_reviving_is_waited_for_not_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Off the waiting list but not registered yet: an attach in that gap was
+    # answered session_not_found (found by the attach-history tests).
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    (wanted,) = await _seed(data, work, 1)
+    started, release = asyncio.Event(), asyncio.Event()
+    real = Daemon._restore_record
+
+    async def slow(self: Daemon, record: object) -> None:
+        started.set()
+        await release.wait()  # the background revive is mid-way through it
+        await real(self, record)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Daemon, "_restore_record", slow)
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        assert wanted not in daemon._restore_pending
+        async with window(daemon) as ws:
+            asked = asyncio.create_task(
+                ask(ws, {"type": "attach", "session_id": wanted, "from_seq": 1})
+            )
+            await asyncio.sleep(0.2)
+            assert not asked.done(), "it waits for the revive in progress"
+            release.set()
+            state = await asyncio.wait_for(asked, 5)
+        assert state.get("type") != "error" and state.get("session_id") == wanted
+    finally:
+        release.set()
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)
