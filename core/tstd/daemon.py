@@ -1253,6 +1253,13 @@ def _recovery_detail(event: StoreRecovered) -> str:
     )
 
 
+def _parked_session_ids(data_dir: Path) -> list[str]:
+    """Chats a scheduled job's unanswered approval waits in."""
+    from .scheduler.store import list_jobs
+
+    return [job.parked_session_id for job in list_jobs(data_dir) if job.parked_session_id]
+
+
 class Daemon:
     """Async daemon process with clean startup and shutdown.
 
@@ -3341,10 +3348,25 @@ class Daemon:
         # UPGRADE-02: a newer version's folder runs no scheduled jobs here.
         if read_only() is not None:
             return
-        # The parked approvals and the jobs' chats are revived in the
-        # background now; the scheduler starts once they are.
+        # PERF-02: the scheduler waited for every chat to be revived (34 s
+        # at 400 chats). Only a parked approval's chat must be back before
+        # its park is closed; each job run opens a chat of its own. So those
+        # chats are revived first, alone, and the tick starts.
         if self._restore_started:
-            await self._restore_done.wait()
+            try:
+                parked = await asyncio.to_thread(_parked_session_ids, self.data_dir)
+            except Exception:
+                log.exception("scheduler could not list parked chats")
+                parked = []
+            for session_id in parked:
+                # One chat that cannot be revived must not stop every job.
+                try:
+                    await self._ensure_restored(session_id)
+                except Exception:
+                    log.exception(
+                        "parked chat revive failed",
+                        extra={"extra_fields": {"session_id": session_id}},
+                    )
 
         token = bind_email_sender(self._send_job_email)
         try:

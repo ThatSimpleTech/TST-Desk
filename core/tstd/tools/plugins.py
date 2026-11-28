@@ -10,6 +10,7 @@ registered tools (builtins) are skipped, not replaced.
 
 from __future__ import annotations
 
+import functools
 import inspect
 import re
 from collections.abc import Awaitable, Callable, Sequence
@@ -126,9 +127,16 @@ def license_is_permissive(text: str) -> bool:
     return folded in _PERMISSIVE_FOLD
 
 
+@functools.cache
+def _installed_entries() -> tuple[PluginEntry, ...]:
+    """Read once per process (PERF-02): every chat's revive scanned them,
+    about 4 ms each. Installing a plugin needs a restart either way."""
+    return tuple(entry_points(group=ENTRY_POINT_GROUP))
+
+
 def iter_plugin_entries() -> list[PluginEntry]:
     """Installed ``tstd.tools`` entry points. Tests monkeypatch this."""
-    return list(entry_points(group=ENTRY_POINT_GROUP))
+    return list(_installed_entries())
 
 
 def load_plugins(
