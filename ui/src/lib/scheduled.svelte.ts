@@ -102,6 +102,7 @@ export function resetScheduled(): void {
 	scheduled.templates = [];
 	scheduled.templateId = "";
 	scheduled.templateName = "";
+	scheduled.templatesNotice = null;
 }
 
 function freshDraft(): JobDraftFields {
