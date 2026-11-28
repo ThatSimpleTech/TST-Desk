@@ -342,6 +342,10 @@ While hidden, a running session or a parked approval badges the Dock (macOS) or 
 taskbar tooltip (Windows / Linux). A tray icon shows the running-session count; **Quit TST Desk** lives in the tray menu too. Clicking the app icon shows the window and focuses
 the approval if one is waiting.
 
+**If a chat breaks the window.** TST Desk reopens your last chat at start. If that chat leaves
+the window blank or wrong, press ⌘K / Ctrl+K and choose **Restart without reopening the last
+chat**: the window reloads on New chat and says so. Pick a chat from the rail when you are ready.
+
 See [`docs/tst-desk-backlog.md`](docs/tst-desk-backlog.md) for the current milestone and
 [`docs/tst-desk-spec.md`](docs/tst-desk-spec.md) for the full architecture spec. How the pieces
 fit together — the daemon/shell split, the wire protocol, the extension points, and how to add a

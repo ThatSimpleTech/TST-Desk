@@ -61,6 +61,7 @@
 		"Open stack The resolved instruction stack",
 		"Open work Session diffs as a reviewable stack",
 		"Quit TST Desk Shut down the daemon and leave no listener",
+		"Restart without reopening the last chat Safe start: the window reloads on New chat",
 		"Resume computer use Allow desktop actuation again",
 		"Run doctor Check the daemon, the key, and the provider",
 		"Search sessions and actions",

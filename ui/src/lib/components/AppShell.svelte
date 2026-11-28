@@ -24,6 +24,7 @@
 	import PreviewPane from './PreviewPane.svelte';
 	import PlanPane from './PlanPane.svelte';
 	import ApprovalBar from './ApprovalBar.svelte';
+	import SafeStartNotice from './SafeStartNotice.svelte';
 	import QuestionBar from './QuestionBar.svelte';
 	import PlanReviewBar from './PlanReviewBar.svelte';
 	import ScheduleProposalBar from './ScheduleProposalBar.svelte';
@@ -438,6 +439,7 @@
 	     while connected, a labelled pill for anything else. -->
 	<ConnectionBanner />
 	<TitleBar />
+	<SafeStartNotice />
 	<span class="shell-spacer"></span>
 	<!-- Command palette (TD-1707) — also ⌘K. The title is how the shortcut is
 	     discovered, the same way the gear announces ⌘, (TD-1609). -->
