@@ -591,6 +591,9 @@ from .scheduler.templates import (
     list_templates,
     save_template,
 )
+from .scheduler.templates import (
+    saved_by_newer as templates_saved_by_newer,
+)
 from .scheduler.workspace import require_folder, resolve_workspace_name
 from .sent_files import SentFiles, read_chunk
 from .session import (
@@ -1211,9 +1214,10 @@ def _job_runs_event(job_id: str, runs: list[JobRun]) -> str:
     ).model_dump_json()
 
 
-def _job_templates_event(views: list[TemplateView]) -> str:
+def _job_templates_event(views: list[TemplateView], *, saved_by_newer: bool = False) -> str:
     """Wire shape for built-in and user templates. Built-ins are listed first."""
     return JobTemplates(
+        saved_by_newer=saved_by_newer,
         templates=[
             JobTemplateEntry(
                 id=view.id,
@@ -1233,7 +1237,7 @@ def _job_templates_event(views: list[TemplateView]) -> str:
                 email_to=view.email_to,
             )
             for view in views
-        ]
+        ],
     ).model_dump_json()
 
 
@@ -1746,6 +1750,7 @@ class Daemon:
                 for device in self.remote_devices.summaries(self.ws_server.connected_device_ids())
             ],
             phone_permissions=self.phone_store.states(),
+            phone_permissions_newer=self.phone_store.saved_by_newer(),
             credentials=credentials,
             tier_credentials={name: tiers[name].credential for name in tiers},
             tier_loopback={name: is_loopback_url(tiers[name].base_url) for name in tiers},
@@ -7254,11 +7259,16 @@ class Daemon:
 
     async def _handle_list_job_templates(self) -> str:
         views = await asyncio.to_thread(list_templates, self.data_dir)
-        return _job_templates_event(views)
+        newer = await asyncio.to_thread(templates_saved_by_newer, self.data_dir)
+        return _job_templates_event(views, saved_by_newer=newer)
 
     async def _handle_save_job_template(self, msg: SaveJobTemplate) -> str:
         try:
             views = await asyncio.to_thread(self._save_job_template, msg)
+        except TemplateError as exc:
+            # Review of UPGRADE-02: not a JobValidationError, so it escaped
+            # as internal_error and the pane never heard why.
+            return build_error(exc.code, exc.message)
         except JobValidationError as exc:
             return build_error("template_invalid", str(exc))
         return _job_templates_event(views)

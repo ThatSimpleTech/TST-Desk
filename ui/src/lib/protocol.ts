@@ -2544,6 +2544,8 @@ export interface SetupState extends DaemonEvent {
   mcp_servers?: McpServerSummary[];
   // TD-5279: what a paired phone may change, by capability. Additive.
   phone_permissions?: Record<string, PhonePermissionState>;
+  /** UPGRADE-02: the permissions file was saved by a newer TST Desk. */
+  phone_permissions_newer?: boolean;
   // TD-4701: hold-to-talk. Additive, default off. The URL never arrives.
   speech_enabled?: boolean;
   speech_ready?: boolean;
@@ -3677,6 +3679,8 @@ export interface JobTemplateEntry {
 export interface JobTemplates extends DaemonEvent {
   type: "job_templates";
   templates: JobTemplateEntry[];
+  /** UPGRADE-02: the user's templates were saved by a newer TST Desk. */
+  saved_by_newer?: boolean;
 }
 
 /** Response to get_session_job_source (TD-3816). Connection-scoped. Not saved. */

@@ -54,6 +54,15 @@ and the default applies. `writeable_paths` (with the extra `e`) leaves you with 
 `["**"]` and no warning. Check spelling against the tables below when a setting seems to have
 no effect.
 
+**Going back a version (UPGRADE-02).** `data_version.json` in the data folder names the
+data format and the TST Desk version that last ran on it. A build that finds a newer
+format, or a newer version, starts read-only: chats can be read and copied, a banner says
+to update, and nothing in the folder is changed, not even a copy of an unreadable file.
+Files a newer version saved are left as they are: job templates and phone permissions
+from a newer version are not overwritten (saving them is refused with that reason, and
+phone permissions read as all off until you update), and fields or rows this version
+cannot show are carried through when it does save.
+
 ---
 
 ## 2. `config.yaml` — the model plane
