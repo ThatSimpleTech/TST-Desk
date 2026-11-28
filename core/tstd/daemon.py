@@ -178,7 +178,14 @@ from .local_worker import (
     session_is_cu_heavy,
     tier_state_event,
 )
-from .logging import get_logger, log_directory, redact_structure, setup_logging, user_data_dir
+from .logging import (
+    get_logger,
+    log_directory,
+    redact_structure,
+    scrub_old_logs,
+    setup_logging,
+    user_data_dir,
+)
 from .loop import ProviderLike, agent_loop, brain_manifest_config
 from .machine_pairing import DialPolicy
 from .mcp.loader import McpSupervisor
@@ -8006,6 +8013,10 @@ def main() -> None:
             extra={"extra_fields": {"data_dir": str(data_dir)}},
         )
         raise SystemExit(1)
+
+    # LIVE2-01: clean what an older build logged, now that this daemon alone
+    # owns the folder (a second start never touches the first one's log).
+    scrub_old_logs(log_directory(data_dir))
 
     # The host waits on this beat, not a fixed clock, until the port opens.
     heartbeat = StartHeartbeat(data_dir).start()

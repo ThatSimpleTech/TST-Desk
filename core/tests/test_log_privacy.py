@@ -81,11 +81,9 @@ def test_any_log_line_loses_its_url_queries(log_file: Path) -> None:
         extra={"extra_fields": {"url": "https://a.example/p?q=secret", "n": 3}},
     )
     [line] = [x for x in _lines(log_file) if x["logger"] == "tstd.example"]
-    assert line["message"] == (
-        f"fetched https://docs.example/share{QUERY_REMOVED} then "
-        f"http://10.0.0.5:8000/v1{QUERY_REMOVED}"
-    )
-    assert line["url"] == f"https://a.example/p{QUERY_REMOVED}" and line["n"] == 3
+    # The audit of 0.5.8: a URL in a log line keeps only its host class.
+    assert line["message"] == "fetched https://[internet] then http://[lan]"
+    assert line["url"] == "https://[internet]" and line["n"] == 3
 
 
 def test_user_info_is_redacted_everywhere_but_queries_only_in_the_log() -> None:
@@ -180,3 +178,66 @@ def test_the_log_and_the_audit_database_are_owner_only(log_file: Path, tmp_path:
         assert stat.S_IMODE((tmp_path / "audit.db").stat().st_mode) == 0o600
     finally:
         store.close()
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "kind"),
+    [
+        ("base_url", "http://192.168.1.20:8000/v1", "lan"),
+        ("endpoint", "http://100.86.1.2:8000/v1", "tailnet"),
+        ("host", "gpu-box:8000", "lan"),
+        ("from_host", "[fd7a:115c:a1e0::5]:8000", "tailnet"),
+        ("to_host", "models.example.com", "internet"),
+    ],
+)
+def test_an_address_field_is_logged_by_class(
+    log_file: Path, field: str, value: str, kind: str
+) -> None:
+    logging.getLogger("tstd.example").info("sent", extra={"extra_fields": {field: value}})
+    [line] = [x for x in _lines(log_file) if x["logger"] == "tstd.example"]
+    assert line[field] == kind
+
+
+def test_an_exception_carrying_a_url_is_logged_without_it(log_file: Path) -> None:
+    try:
+        raise RuntimeError("Server error for url 'http://192.168.1.20:8000/v1/share/TOKEN/x'")
+    except RuntimeError:
+        logging.getLogger("tstd.example").exception("embed failed")
+    text = json.dumps(_lines(log_file))
+    assert "192.168.1.20" not in text and "TOKEN" not in text
+
+
+def test_the_live_log_is_rolled_over_and_cleaned_once_the_daemon_owns_the_folder(
+    tmp_path: Path,
+) -> None:
+    import json as _json
+    import time
+
+    from tstd.logging import scrub_old_logs, setup_logging
+
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    old = _json.dumps(
+        {
+            "logger": "tstd.http",
+            "message": "http request",
+            "method": "POST",
+            "url": "http://192.168.1.20:8000/v1/share/OLD-TOKEN/chat",
+        }
+    )
+    (log_dir / "tstd.log").write_text(old + "\n", encoding="utf-8")
+    (log_dir / "tstd.stderr.log.1").write_text(
+        "GET http://10.0.0.9/p?k=v SECRET-PATH\n", encoding="utf-8"
+    )
+    setup_logging(log_dir=log_dir, log_to_stdout=False)
+    scrub_old_logs(log_dir)
+    logging.getLogger("tstd.example").info("after")
+    for _ in range(100):
+        if (log_dir / ".scrubbed").exists():
+            break
+        time.sleep(0.05)
+    assert (log_dir / ".scrubbed").exists()
+    everything = "".join(p.read_text(encoding="utf-8") for p in log_dir.glob("tstd*"))
+    assert "OLD-TOKEN" not in everything and "192.168.1.20" not in everything
+    assert "10.0.0.9" not in everything
+    assert "after" in (log_dir / "tstd.log").read_text(encoding="utf-8")

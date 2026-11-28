@@ -30,6 +30,7 @@ log = get_logger("tstd.http")
 _named_hosts: dict[str, str] = {}
 
 _TAILNET = ipaddress.ip_network("100.64.0.0/10")
+_TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
 
 
 def name_hosts(hosts: dict[str, str]) -> None:
@@ -50,10 +51,17 @@ def host_class(host: str) -> str:
     try:
         address = ipaddress.ip_address(name)
     except ValueError:
+        if name and "." not in name:
+            # A single-label name (`gpu-box`) only resolves on a local network.
+            return _named_hosts.get(name, "lan")
         return _named_hosts.get(name, "internet")
-    if address.is_loopback:
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    if address.is_loopback or address.is_unspecified:
         return "local"
-    if address.version == 4 and address in _TAILNET:
+    if (address.version == 4 and address in _TAILNET) or (
+        address.version == 6 and address in _TAILNET_V6
+    ):
         return "tailnet"
     if address.is_private or address.is_link_local:
         return "lan"
