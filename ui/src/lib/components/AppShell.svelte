@@ -24,6 +24,7 @@
 	import PreviewPane from './PreviewPane.svelte';
 	import PlanPane from './PlanPane.svelte';
 	import ApprovalBar from './ApprovalBar.svelte';
+	import ApprovalWaitingNotice from './ApprovalWaitingNotice.svelte';
 	import SafeStartNotice from './SafeStartNotice.svelte';
 	import { restartSafely } from '../safe-start.svelte.js';
 	import QuestionBar from './QuestionBar.svelte';
@@ -619,6 +620,7 @@
 </div>
 
 <ApprovalBar />
+<ApprovalWaitingNotice />
 <QuestionBar />
 <PlanReviewBar />
 <SteeringProposalBar />

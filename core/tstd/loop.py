@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from . import cu_gate
-from .abortable import until_abort
+from .abortable import call_until_abort, until_abort
 from .audit_writer import ModelCallSink, forward_classifier_judgment
 from .autonomy import (
     AmbiguousClassifier,
@@ -1618,6 +1618,7 @@ async def _fit_prompt(
         tool_definitions,
         carry=carry_for(session),
         summarizer=summarizer,
+        abort=session,
     )
     if compaction is not None:
         messages[:] = compacted
@@ -1839,7 +1840,8 @@ async def agent_loop(
             temperature=0.0,
             extra_body=worker_cfg.verdict_extras(),
         )
-        resp = await worker_client.chat_completion(request)
+        # ERR2A-05: a verdict still waiting when Stop lands ends with it.
+        resp = await call_until_abort(worker_client.chat_completion(request), session)
         if isinstance(resp, ProviderError):
             raise RuntimeError(f"worker call failed: {resp.message}")
         cost = 0.0

@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable
 from typing import Protocol, TypeVar
 
 T = TypeVar("T")
@@ -50,3 +50,31 @@ async def until_abort(stream: AsyncIterator[T], session: Abortable) -> AsyncIter
         if close is not None:
             with contextlib.suppress(Exception):
                 await close()
+
+
+class TurnAborted(RuntimeError):
+    """Stop or Cancel landed while a side call of the turn was waiting."""
+
+
+async def call_until_abort(call: Awaitable[T], session: Abortable) -> T:
+    """Await *call*, or cancel it and raise ``TurnAborted`` when the turn is stopped.
+
+    The audit of ERR2A-05: the reply stream was raced against Stop, but the
+    turn's other model calls were not. A compaction summary or a worker
+    verdict against a server that never answered held a stopped turn for
+    the call's whole timeout. A subclass of ``RuntimeError``, so a caller
+    that already treats a failed side call as failed handles it unchanged.
+    """
+    work = asyncio.ensure_future(call)
+    aborted = asyncio.ensure_future(session.wait_for_turn_abort())
+    try:
+        done, _ = await asyncio.wait({work, aborted}, return_when=asyncio.FIRST_COMPLETED)
+        if work in done:
+            return work.result()
+        raise TurnAborted("the turn was stopped while this call was waiting")
+    finally:
+        for task in (work, aborted):
+            if not task.done():
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task

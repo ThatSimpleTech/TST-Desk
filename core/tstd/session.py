@@ -935,6 +935,11 @@ class Session:
         denial = self.unattended_denial(reason)
         if denial is not None:
             return denial
+        # Review of ERR2A-05: a verdict cut short by Stop fails closed into
+        # "ask". A stopped turn must not raise a card and park again; it is
+        # answered the way Stop answers the cards already open.
+        if self.stop_turn_requested or self.cancel_requested:
+            return ApprovalOutcome(False, "Denied by user: stopped")
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         self._pending_approvals[tool_call_id] = PendingApproval(
             future=fut,

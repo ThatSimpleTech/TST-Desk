@@ -103,3 +103,111 @@ async def test_a_chat_used_first_is_revived_first_and_alone(
         others.set()
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
+
+
+async def test_the_scheduler_starts_once_parked_chats_are_back_not_all(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PERF-02: the scheduler waited for every chat (34 s at 400 chats).
+    from tstd.scheduler.models import Job
+    from tstd.scheduler.store import get_job, save_job
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    ids = await _seed(data, work, 3)
+    parked = ids[1]
+    save_job(
+        data,
+        Job.model_validate(
+            {
+                "id": "inbox",
+                "workspace": str(work),
+                "instruction": "summarize the inbox",
+                "cadence": "every 1 hour",
+                "next_run": "2099-01-01T00:00:00+00:00",
+                "deliver_to": "window",
+                "parked_session_id": parked,
+                "parked_started_at": "2026-11-28T00:00:00+00:00",
+            }
+        ),
+    )
+    gate = asyncio.Event()
+    real = Daemon._restore_record
+    revived: list[str] = []
+
+    async def slow(self: Daemon, record: object) -> None:
+        sid = record.session_id  # type: ignore[attr-defined]
+        if sid != parked:
+            await gate.wait()  # every other chat's revive takes for ever
+        await real(self, record)  # type: ignore[arg-type]
+        revived.append(sid)
+
+    monkeypatch.setattr(Daemon, "_restore_record", slow)
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        for _ in range(250):
+            job = get_job(data, "inbox")
+            if job is not None and job.parked_session_id is None:
+                break
+            await asyncio.sleep(0.02)
+        job = get_job(data, "inbox")
+        assert job is not None and job.parked_session_id is None, "the park was not closed"
+        assert revived == [parked], "only the parked chat was revived first"
+        assert not daemon._restore_done.is_set()
+    finally:
+        daemon._shutdown_event.set()
+        gate.set()
+        await asyncio.wait_for(task, 10)
+
+
+async def test_a_parked_chat_that_cannot_be_revived_does_not_stop_the_scheduler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of the PERF-02 change: the revive step sat outside every try.
+    from tstd.scheduler.models import Job
+    from tstd.scheduler.store import get_job, save_job
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    ids = await _seed(data, work, 2)
+    save_job(
+        data,
+        Job.model_validate(
+            {
+                "id": "inbox",
+                "workspace": str(work),
+                "instruction": "summarize the inbox",
+                "cadence": "every 1 hour",
+                "next_run": "2099-01-01T00:00:00+00:00",
+                "deliver_to": "window",
+                "parked_session_id": ids[0],
+                "parked_started_at": "2026-11-28T00:00:00+00:00",
+            }
+        ),
+    )
+    real = Daemon._restore_record
+
+    async def broken(self: Daemon, record: object) -> None:
+        if record.session_id == ids[0]:  # type: ignore[attr-defined]
+            raise RuntimeError("snapshot unreadable")
+        await real(self, record)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Daemon, "_restore_record", broken)
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        for _ in range(250):
+            job = get_job(data, "inbox")
+            if job is not None and job.parked_session_id is None:
+                break
+            await asyncio.sleep(0.02)
+        job = get_job(data, "inbox")
+        assert job is not None and job.parked_session_id is None, "the scheduler went on"
+    finally:
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)

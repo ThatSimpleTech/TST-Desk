@@ -34,6 +34,7 @@ from typing import Any, Final
 import yaml
 
 from .data_version import read_only
+from .logging import get_logger
 
 # The closed set. A capability is added here together with its verbs in
 # ``peer_policy.PHONE_OPT_IN`` and its own disclosure in Settings, Phones and devices.
@@ -72,6 +73,8 @@ MAX_EXPIRY_SECONDS: Final = 7 * 24 * 60 * 60
 
 _FILE_VERSION: Final = 1
 _TIME_FORMAT: Final = "%Y-%m-%dT%H:%M:%SZ"
+
+log = get_logger("tstd.phone_permissions")
 
 
 def utc_now() -> datetime:
@@ -136,10 +139,37 @@ def _write_mapping(path: Path, fields: dict[str, Any]) -> None:
         raise
 
 
+class NewerFile(ValueError):
+    """The file was written by a newer TST Desk; this build must not replace it."""
+
+
+def _file_version(data: Mapping[str, Any]) -> int | None:
+    found = data.get("version")
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
+def _refuse_newer(path: Path, data: Mapping[str, Any], what: str) -> None:
+    """UPGRADE-02: a newer version's file is left as it is, not rewritten as ours."""
+    found = _file_version(data)
+    if found is not None and found > _FILE_VERSION:
+        raise NewerFile(
+            f"{path.name} was saved by a newer TST Desk, so {what} cannot be changed "
+            "here. Update TST Desk; until then every phone permission is off."
+        )
+
+
+def newer_file(data_dir: str | Path) -> bool:
+    """True when phone-permissions.yaml is a newer version's (read as all off)."""
+    found = _file_version(_read_mapping(permissions_path(data_dir)))
+    return found is not None and found > _FILE_VERSION
+
+
 def load_grants(data_dir: str | Path) -> Grants:
     """The grants on file. Anything that is not plainly a grant is left out."""
     data = _read_mapping(permissions_path(data_dir))
     if data.get("version") != _FILE_VERSION:
+        if newer_file(data_dir):
+            log.warning("phone permissions were saved by a newer version; all read as off")
         return {}
     raw = data.get("grants")
     if not isinstance(raw, dict):
@@ -161,8 +191,18 @@ def load_grants(data_dir: str | Path) -> Grants:
 
 
 def save_grants(data_dir: str | Path, grants: Grants) -> None:
-    """Write *grants* atomically. Every capability is listed, on or off."""
+    """Write *grants* atomically. Every capability is listed, on or off.
+
+    Raises :class:`NewerFile` over a newer version's file. Entries for
+    capabilities this build does not know (a newer version's) are kept.
+    """
+    path = permissions_path(data_dir)
+    on_disk = _read_mapping(path)
+    _refuse_newer(path, on_disk, "phone permissions")
     body: dict[str, Any] = {}
+    old = on_disk.get("grants") if _file_version(on_disk) == _FILE_VERSION else None
+    if isinstance(old, dict):
+        body.update({k: v for k, v in old.items() if k not in CAPABILITIES})
     for name in CAPABILITIES:
         grant = grants.get(name)
         if grant is None:
@@ -173,7 +213,7 @@ def save_grants(data_dir: str | Path, grants: Grants) -> None:
                 "granted_at": grant.granted_at,
                 "expires_at": grant.expires_at,
             }
-    _write_mapping(permissions_path(data_dir), {"version": _FILE_VERSION, "grants": body})
+    _write_mapping(path, {"version": _FILE_VERSION, "grants": body})
 
 
 def changed(
@@ -249,6 +289,7 @@ def load_origins(data_dir: str | Path) -> Origins:
 
 
 def save_origins(data_dir: str | Path, origins: Origins) -> None:
+    _refuse_newer(origins_path(data_dir), _read_mapping(origins_path(data_dir)), "MCP origins")
     servers = {
         server_id: {"device_id": o.device_id, "device_name": o.device_name, "at": o.at}
         for server_id, o in sorted(origins.items())
