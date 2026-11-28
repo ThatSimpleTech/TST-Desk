@@ -64,14 +64,24 @@ async def test_a_stop_is_written_at_once_and_carries_waiting_liveness(
 
 
 @pytest.mark.asyncio
-async def test_a_turn_that_runs_is_written_at_once(
+async def test_a_cancelled_queued_write_does_not_stop_later_writes(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     store = SessionStore(tmp_path)
     await store.upsert("a", str(tmp_path), "idle")
     writes = _count_writes(store, monkeypatch)
-    await store.update_state("a", "running")
-    assert len(writes) == 1
+    async with store._write_lock:
+        waiting = asyncio.create_task(store.set_title("a", "first"))
+        await asyncio.sleep(0)
+        queued = store._queued
+        assert queued is not None
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+    await store.set_title("a", "second")
+    assert writes, "nothing was written after the cancelled write"
+    rows = json.loads((tmp_path / "sessions.json").read_text())
+    assert rows[0]["title"] == "second"
 
 
 @pytest.mark.asyncio

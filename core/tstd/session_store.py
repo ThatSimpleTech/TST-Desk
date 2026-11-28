@@ -484,12 +484,18 @@ class SessionStore:
         # snapshot after this change, so the change is in it; every revived
         # chat's runner logging "running" at once shares a few writes.
         write = self._queued
-        if write is None:
+        if write is None or write.done():
             write = asyncio.create_task(self._write_in_order())
             self._queued = write
             self._writes.add(write)
             write.add_done_callback(self._writes.discard)
+            # A write cancelled while it waited must not be joined again.
+            write.add_done_callback(self._forget_queued)
         await asyncio.shield(write)
+
+    def _forget_queued(self, write: asyncio.Task[None]) -> None:
+        if self._queued is write:
+            self._queued = None
 
     async def _write_in_order(self) -> None:
         # The payload is built on the loop under the lock, so the thread
