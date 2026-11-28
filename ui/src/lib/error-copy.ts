@@ -135,6 +135,28 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	},
 	gateway_timeout: { severity: "toast", title: "Provider timed out", body: "The provider gateway timed out (504). Resend in a moment." },
 	bad_request: { severity: "toast", title: "Request rejected", body: "The provider rejected the request (400). If this repeats, report it with copy diagnostics." },
+	// ERR2A-01: codes now come from the HTTP status, so every provider
+	// failure has copy; the provider's own reason is in the chat.
+	quota_exhausted: {
+		severity: "banner",
+		title: "Out of quota",
+		body: "The provider says this account has used its quota or has no balance left (429). Waiting won't fix it: add credit or raise the limit with the provider, or switch this chat to another model.",
+	},
+	overloaded: {
+		severity: "toast",
+		title: "Provider overloaded",
+		body: "The provider is overloaded right now (529). TST Desk retried; resend in a moment.",
+	},
+	provider_unavailable: {
+		severity: "toast",
+		title: "Provider error",
+		body: "The provider failed to answer (5xx). Resend in a moment; if it repeats, try another model.",
+	},
+	request_refused: {
+		severity: "toast",
+		title: "Request refused",
+		body: "The provider refused the request. Its reason is in the chat. If this repeats, copy diagnostics and report it.",
+	},
 	not_found: { severity: "toast", title: "Model not found", body: "The provider does not serve this model (404). Check the tier model slugs in config.yaml." },
 	// Transport/parse failures — live codes emitted by provider.py exception
 	// paths (verify against _STATUS_CODE_MAP alone and you'd miss these).

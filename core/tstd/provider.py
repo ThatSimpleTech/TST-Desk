@@ -43,7 +43,29 @@ _STATUS_CODE_MAP: dict[int, str] = {
     502: "bad_gateway",
     503: "service_unavailable",
     504: "gateway_timeout",
+    529: "overloaded",
 }
+
+# 529 is Anthropic-style "overloaded": as transient as a 503.
+_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504, 529})
+
+_NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})
+
+_QUOTA_WORDS = ("quota", "billing", "credit balance")
+
+
+def _status_code(status: int) -> str:
+    """The turn's code for an HTTP status, never an unrecognised one."""
+    named = _STATUS_CODE_MAP.get(status)
+    if named is not None:
+        return named
+    return "provider_unavailable" if status >= 500 else "request_refused"
+
+
+def _says_quota(code: str, kind: str, message: str) -> bool:
+    """True when a 429 is an exhausted quota or balance, not a rate limit."""
+    text = f"{code} {kind} {message}".lower()
+    return any(word in text for word in _QUOTA_WORDS)
 
 
 def _coerce_reasoning_details(raw: Any) -> list[dict[str, Any]] | None:
@@ -510,6 +532,10 @@ class ProviderError:
     """Seconds to wait before retrying, from a ``Retry-After`` header."""
     detail: str = ""
     """Upstream body, for logs only. Never copy this into assistant text."""
+    provider_code: str = ""
+    """The provider's own ``error.code`` (ERR2A-01), kept as a detail. The
+    turn's ``code`` comes from the HTTP status, so a provider's word for a
+    429 or 404 never lands on the unknown-code copy."""
     endpoint_failed: bool = False
     """A reply cut off partway by the endpoint, not the request (TD-5120).
 
@@ -1738,6 +1764,7 @@ class ProviderClient:
         # Extract provider message and code
         provider_msg = ""
         provider_code = ""
+        provider_type = ""
         provider_hint = ""
         try:
             data = response.json() if body is None else __import__("json").loads(body)
@@ -1746,6 +1773,7 @@ class ProviderClient:
                 if isinstance(err, dict):
                     provider_msg = str(err.get("message", "") or "")
                     provider_code = str(err.get("code", "") or "")
+                    provider_type = str(err.get("type", "") or "")
                     # A gateway's own ``message`` is often a placeholder —
                     # OpenRouter sends the literal "Provider returned error"
                     # while the upstream reason ("temporarily rate-limited
@@ -1764,14 +1792,14 @@ class ProviderClient:
         if not provider_msg:
             provider_msg = body_text[:300]
 
-        # Determine code: use provider code if meaningful, else map from status.
-        # A purely numeric provider code restates the HTTP status rather than
-        # naming a cause — OpenRouter sends {"code": 429} alongside its 429 —
-        # and taking it verbatim shadows the map below, stranding every
-        # consumer on the unknown-code path for the most common failures.
-        code = provider_code
-        if not code or code.startswith("http_") or code.lstrip("-").isdigit():
-            code = _STATUS_CODE_MAP.get(status, f"http_{status}")
+        # ERR2A-01: the code comes from the HTTP status; the provider's own
+        # word (rate_limit_exceeded, model_not_found, …) is a detail. Taking
+        # it as the code sent the most common failures to the unknown-code
+        # copy. A 429 that says the account is out of quota is its own code:
+        # waiting does not fix it, so it is not retried.
+        code = _status_code(status)
+        if status == 429 and _says_quota(provider_code, provider_type, provider_msg):
+            code = "quota_exhausted"
 
         # A 400 whose body is a window refusal is its own code, checked
         # before the 413 override. Gateways label the same refusal
@@ -1792,7 +1820,7 @@ class ProviderClient:
         elif status == 413:
             code = "context_length_exceeded"
 
-        retryable = status in (429, 500, 502, 503, 504) and code != "template_error"
+        retryable = status in _RETRYABLE_STATUS and code not in _NOT_RETRIED
         retry_after = _parse_retry_after(response.headers.get("retry-after"))
 
         # Build actionable messages for known error types. Overflow copy
@@ -1818,6 +1846,7 @@ class ProviderClient:
             retryable=retryable,
             retry_after=retry_after,
             detail=body_text,
+            provider_code=provider_code,
         )
 
     def _parse_stream_chunk(self, raw: str) -> StreamChunk | None:
