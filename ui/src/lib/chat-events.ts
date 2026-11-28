@@ -12,6 +12,7 @@ import type { ChatMessage, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
 import { toChips } from "./attachments";
 import { dropSent, prependDraft, refusedSend, returnToDraft, takeSentText } from "./draft-store";
+import { forgetSentFiles, takeSentFiles, type SentFiles } from "./sent-files-held";
 import type { FirstTokenWait } from "./first-token-wait";
 import { machineOf } from "./bridged-id";
 import type { DaemonEventUnion, SessionState, SessionSummary } from "./protocol";
@@ -46,6 +47,8 @@ export interface ChatEventContext {
   hold: BindHold;
   /** Texts sent and not yet started or refused (TD-5023, draft-store.ts). */
   sending: string[];
+  /** Their files, so a refused send gives them back (COMPOSER-04). */
+  sendingFiles: SentFiles[];
   /** Write the bound session's waiting draft save now (TD-5019). */
   flushDraft: () => void;
   /** Sent files whose send_file call the pane has not seen yet, by
@@ -190,13 +193,45 @@ function refusesSend(event: Extract<DaemonEventUnion, { type: "error" }>): boole
  *  refused send's. The newest send on its way is the refused one. When the
  *  refusal crossed turn_complete, no turn is live and the clock started for
  *  it stops; a turn that is live keeps its own. */
-function giveBackWaiting(ctx: ChatEventContext): void {
+function giveBackWaiting(ctx: ChatEventContext): boolean {
   const { state } = ctx;
   const newest = ctx.sending[ctx.sending.length - 1];
-  if (newest === undefined || ctx.queue.settle(newest) === undefined) return;
+  if (newest === undefined || ctx.queue.settle(newest) === undefined) return false;
   refusedSend(ctx.sending);
   prependDraft(state, newest);
+  giveBackFiles(ctx, newest, null);
   if (state.turnState === null) ctx.wait.end();
+  return true;
+}
+
+/** COMPOSER-04: a send from the composer the daemon refused (a file the
+ *  chat's model cannot take, any cap). It looked sent: its bubble stayed,
+ *  the draft and files were gone and the pane sat on Working. Now the
+ *  bubble goes, the text and files go back to the composer with the
+ *  reason under it, and the wait ends unless a turn is live. */
+function giveBackSend(ctx: ChatEventContext, event: Extract<DaemonEventUnion, { type: "error" }>): void {
+  const refused = refusedSend(ctx.sending);
+  if (refused === null) return;
+  returnToDraft(ctx.state, refused);
+  giveBackFiles(ctx, refused, event);
+  // The turn it was waiting for never starts. One already running keeps
+  // its own clock.
+  const live = ctx.state.turnState === "running" || ctx.state.turnState === "awaiting_approval";
+  if (!live) ctx.wait.end();
+}
+
+function giveBackFiles(
+  ctx: ChatEventContext,
+  text: string,
+  event: Extract<DaemonEventUnion, { type: "error" }> | null,
+): void {
+  const files = takeSentFiles(ctx.sendingFiles, text);
+  if (files.length === 0 && event === null) return;
+  ctx.state.refusedSend = {
+    files,
+    code: event?.code ?? "",
+    message: event?.message ?? "",
+  };
 }
 
 export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): void {
@@ -216,7 +251,10 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // The daemon took one of our sends: the composer it emptied is saved
       // now, not after the debounce (TD-5019).
       const sentText = takeSentText(ctx.sending, event.content);
-      if (sentText !== null) ctx.flushDraft();
+      if (sentText !== null) {
+        forgetSentFiles(ctx.sendingFiles, sentText);
+        ctx.flushDraft();
+      }
       // A Send now row waiting for this (TD-5112) leaves the queue strip; its
       // row lands below, where the model read it.
       const steered = sentText === null ? undefined : ctx.queue.settle(sentText);
@@ -452,7 +490,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         event.code !== "message_not_saved"
       ) {
         if (refusesSend(event) && (event.session_id == null || event.session_id === state.sessionId)) {
-          giveBackWaiting(ctx);
+          if (!giveBackWaiting(ctx)) giveBackSend(ctx, event);
         }
         return;
       }

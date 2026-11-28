@@ -261,6 +261,7 @@
 			disabled={!sendable}
 			running={showCancel(chat.turnState) || chat.awaitingFirstToken || chat.reviewRunning}
 			bind:value={chat.draft}
+			bind:returned={chat.refusedSend}
 			limits={session.attachmentLimits}
 			allowImages={session.vision}
 			onsubmit={submitDraft}

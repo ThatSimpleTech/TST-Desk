@@ -30,7 +30,7 @@
 		type AttachmentDraft,
 		type AttachmentRefusal,
 	} from "../../attachments";
-	import { shouldSubmit } from "../../chat-store";
+	import { shouldSubmit, type RefusedSend } from "../../chat-store";
 	import { composing } from "../../ime";
 	import { capturePhoto, captureRoute, photoName } from "../../camera";
 	import { detectPlatform } from "../../sent-files";
@@ -66,6 +66,7 @@
 		allowImages = false,
 		onsubmit,
 		oncancel,
+		returned = $bindable(null),
 	}: {
 		disabled?: boolean;
 		/** A turn is in flight; the send button becomes stop. */
@@ -79,6 +80,9 @@
 		allowImages?: boolean;
 		onsubmit: (text: string, attachments: readonly AttachmentDraft[]) => void;
 		oncancel?: () => void;
+		/** COMPOSER-04: a refused send's files and reason, given back by the
+		    chat store. Taken once, then set back to null. */
+		returned?: RefusedSend | null;
 	} = $props();
 
 	const MAX_ROWS = 8;
@@ -200,6 +204,21 @@
 			if (result.refusal !== null) refusal = result.refusal;
 		}),
 	);
+
+	// COMPOSER-04: the daemon refused a send. Its files come back ahead of
+	// anything staged since, and the reason stays under the composer.
+	$effect(() => {
+		const back = returned;
+		if (back === null) return;
+		untrack(() => {
+			const files = back.files.map((file) => ({ ...file, id: `a${++nextAttachmentId}` }));
+			attachments = [...files, ...attachments];
+			if (back.message !== "") {
+				refusal = { name: files[0]?.name ?? "", code: back.code, message: back.message };
+			}
+			returned = null;
+		});
+	});
 
 	// COMPOSER-02: staged files belong to the chat they were staged in. The
 	// composer stays mounted when the chat changes, so they are parked under

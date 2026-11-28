@@ -18,6 +18,7 @@ import { clearHeldPending, type HeldMessage } from "./chat-held";
 import { nextUserIndex } from "./chat-history";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
 import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
+import { noteSentFiles, type SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
 import { resetDisclosures } from "./reasoning-disclosure.svelte.js";
 import { applyBind } from "./session-binding";
@@ -72,6 +73,10 @@ export interface ChatState {
   /** The composer's text. Here rather than in the pane so each session keeps
    *  its own and a send the daemon refuses can come back to it (TD-5019). */
   draft: string;
+  /** COMPOSER-04: a send the daemon refused, given back to the composer:
+   *  its files and the reason, shown under the composer. The composer takes
+   *  it and sets this back to null. */
+  refusedSend: RefusedSend | null;
   /** An after-write review is running (TD-5158): `verify_started` with no
    *  `verify_result` yet. It runs after turn_complete, so the turn state
    *  says idle, but it holds the loop and Stop ends it (TD-5151). */
@@ -81,6 +86,12 @@ export interface ChatState {
    *  session's start, and Edit and Retry fork by that number. Null when the
    *  daemon could not line its history up: no row gets a number then. */
   userTurnBase: number | null;
+}
+
+export interface RefusedSend {
+  files: NewAttachment[];
+  code: string;
+  message: string;
 }
 
 export interface ChatDeps {
@@ -165,6 +176,7 @@ export function createChatState(): ChatState {
     lastTurnDuration: null,
     lastTurnError: null,
     draft: "",
+    refusedSend: null,
     reviewRunning: false,
     userTurnBase: 0,
   };
@@ -209,6 +221,9 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   const drafts = deps.drafts ?? createDraftStore();
   // Texts on their way to the daemon, until it starts or refuses each one.
   const sending: string[] = [];
+  // The files of each send on its way, newest last (COMPOSER-04), so a
+  // refused send gives them back. Bounded like `sending`.
+  const sendingFiles: SentFiles[] = [];
 
   /** Write the bound session's waiting draft save now, not after the debounce. */
   function flushDraft(): void {
@@ -241,6 +256,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     const sent = deps.send(message);
     if (!sent) return false;
     noteSent(sending, content);
+    noteSentFiles(sendingFiles, content, attachments);
     if (mode === "steer") return true;
     nextId += 1;
     const userIndex = nextUserIndex(state);
@@ -311,6 +327,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     if (moving) {
       earlyFiles.clear();
       sending.length = 0;
+      sendingFiles.length = 0;
+      state.refusedSend = null;
       state.draft = sessionId === null ? "" : drafts.restore(sessionId);
     }
     // A session on another computer that the last list didn't name (a new
@@ -355,6 +373,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     onAutoBind: (session: SessionSummary) => deps.onAutoBind?.(session),
     hold,
     sending,
+    sendingFiles,
     flushDraft,
     earlyFiles,
   };
