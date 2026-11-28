@@ -54,7 +54,7 @@ def test_httpx_and_httpcore_say_nothing_below_warning(log_file: Path) -> None:
     assert not any("my+words" in json.dumps(line) for line in _lines(log_file))
 
 
-async def test_a_request_is_logged_as_host_and_path(log_file: Path) -> None:
+async def test_a_request_is_logged_by_its_host_class(log_file: Path) -> None:
     seen: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -68,9 +68,10 @@ async def test_a_request_is_logged_as_host_and_path(log_file: Path) -> None:
     assert seen  # the request itself is unchanged
     [line] = [x for x in _lines(log_file) if x["message"] == "http request"]
     assert line["method"] == "GET"
-    assert line["url"] == "https://search.example:8443/find"
+    assert line["to"] == "internet"
     text = json.dumps(_lines(log_file))
     assert "private" not in text and "hunter2" not in text
+    assert "search.example" not in text and "/find" not in text
 
 
 def test_any_log_line_loses_its_url_queries(log_file: Path) -> None:
@@ -102,10 +103,72 @@ def test_user_info_is_redacted_everywhere_but_queries_only_in_the_log() -> None:
     assert strip_url_queries("no url here?q=1") == "no url here?q=1"
 
 
-def test_request_line_keeps_only_scheme_host_port_and_path() -> None:
-    assert request_line(httpx.URL("http://127.0.0.1:11434/v1/chat?x=1")) == (
-        "http://127.0.0.1:11434/v1/chat"
+@pytest.mark.parametrize(
+    ("url", "kind"),
+    [
+        ("http://127.0.0.1:11434/v1/chat?x=1", "local"),
+        ("http://localhost:8080/v1", "local"),
+        ("http://192.168.1.20:8000/v1/chat", "lan"),
+        ("http://10.0.0.5/v1", "lan"),
+        ("http://gpu-box.local:8000/v1", "lan"),
+        ("http://100.86.1.2:8000/v1/share/SECRET-TOKEN/chat", "tailnet"),
+        ("https://box.tail1234.ts.net/v1", "tailnet"),
+        ("https://search.example.com/q?query=private+words", "internet"),
+    ],
+)
+def test_a_request_is_logged_by_host_class_only(url: str, kind: str) -> None:
+    # The audit of 0.5.8: the line held host, port and path.
+    assert request_line(httpx.URL(url)) == kind
+
+
+def test_a_configured_keys_host_is_logged_by_the_keys_name() -> None:
+    from tstd.net_log import name_hosts
+
+    name_hosts({"models.example.com": "Example AI"})
+    try:
+        assert request_line(httpx.URL("https://models.example.com/v1/chat")) == "Example AI"
+        assert request_line(httpx.URL("https://other.example.com/v1")) == "internet"
+    finally:
+        name_hosts({})
+
+
+def test_an_older_builds_logs_are_cleaned_once_and_made_owner_only(tmp_path: Path) -> None:
+    import json as _json
+    import os
+    import time
+
+    from tstd.logging import scrub_old_logs
+
+    old_http = _json.dumps(
+        {
+            "logger": "tstd.http",
+            "message": "http request",
+            "method": "POST",
+            "url": "http://192.168.1.20:8000/v1/share/SECRET-TOKEN/chat",
+        }
     )
+    httpx_line = _json.dumps(
+        {"logger": "httpx", "message": "HTTP Request: GET https://x.example/?q=words"}
+    )
+    other = _json.dumps({"logger": "tstd.loop", "message": "fetched https://x.example/a?q=private"})
+    for name in ("tstd.log", "tstd.log.1", "tstd.log.2"):
+        path = tmp_path / name
+        path.write_text("\n".join([old_http, httpx_line, other]) + "\n", encoding="utf-8")
+        os.chmod(path, 0o644)
+    scrub_old_logs(tmp_path)
+    for _ in range(100):
+        if (tmp_path / ".scrubbed").exists():
+            break
+        time.sleep(0.05)
+    for name in ("tstd.log", "tstd.log.1", "tstd.log.2"):
+        path = tmp_path / name
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
+        text = path.read_text(encoding="utf-8")
+        assert "192.168.1.20" not in text and "SECRET-TOKEN" not in text
+        assert '"logger": "httpx"' not in text
+        assert "q=private" not in text
+        lines = [_json.loads(line) for line in text.splitlines()]
+        assert lines[0]["to"] == "lan"
 
 
 def test_the_log_and_the_audit_database_are_owner_only(log_file: Path, tmp_path: Path) -> None:

@@ -13,9 +13,12 @@ import logging.handlers
 import os
 import re
 import sys
+import tempfile
+import threading
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 # Rotating daemon log. ``--data-dir`` relocates this with the rest of that
 # tree (TD-4842); the default data dir keeps today's platform path.
@@ -306,6 +309,9 @@ def setup_logging(
     log_dir = log_dir or log_directory(user_data_dir())
     log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     log_file = log_dir / LOG_FILE_NAME
+    # The audit of 0.5.8: lines an older build wrote, rotated ones included,
+    # still held full request URLs and the files were not owner-only.
+    scrub_old_logs(log_dir)
 
     root = logging.getLogger()
     root.setLevel(level)
@@ -331,6 +337,80 @@ def setup_logging(
         root.addHandler(stdout_handler)
 
     return root
+
+
+# Bumped when what a log line may hold gets stricter, so old files are cleaned again.
+_SCRUB_VERSION = "1"
+_SCRUB_MARKER = ".scrubbed"
+
+
+def scrub_old_logs(log_dir: Path) -> None:
+    """Make every tstd.log file owner-only, and clean lines an older build wrote.
+
+    Once per scrub version (a marker file in *log_dir*): httpx's own request
+    lines go, a request line's URL becomes its host class, and every line
+    has its secrets and URL queries cut, the same as a line written now.
+    """
+    files = sorted(log_dir.glob(f"{LOG_FILE_NAME}*"))
+    for path in files:
+        with contextlib.suppress(OSError):
+            os.chmod(path, 0o600)
+    marker = log_dir / _SCRUB_MARKER
+    try:
+        if marker.read_text(encoding="utf-8").strip() == _SCRUB_VERSION:
+            return
+    except OSError:
+        pass
+    live = log_dir / LOG_FILE_NAME
+    # The live file first, before the handler opens it to append; the
+    # rotated ones off the start path, so a long history never delays it.
+    with contextlib.suppress(OSError, UnicodeDecodeError):
+        if live.exists():
+            _scrub_file(live)
+    rotated = [p for p in files if p != live]
+
+    def finish() -> None:
+        for path in rotated:
+            with contextlib.suppress(OSError, UnicodeDecodeError):
+                _scrub_file(path)
+        with contextlib.suppress(OSError):
+            marker.write_text(_SCRUB_VERSION, encoding="utf-8")
+            os.chmod(marker, 0o600)
+
+    if rotated:
+        threading.Thread(target=finish, name="log-scrub", daemon=True).start()
+    else:
+        finish()
+
+
+def _scrub_file(path: Path) -> None:
+    from .net_log import host_class
+
+    kept: list[str] = []
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            kept.append(strip_url_queries(redact_secrets(line)))
+            continue
+        if not isinstance(entry, dict):
+            continue
+        if entry.get("logger") in ("httpx", "httpcore"):
+            continue
+        url = entry.pop("url", None)
+        if entry.get("logger") == "tstd.http" and isinstance(url, str):
+            host = urlsplit(url).hostname or ""
+            entry["to"] = host_class(host)
+        kept.append(json.dumps(_for_log(entry), ensure_ascii=False))
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write("\n".join(kept) + ("\n" if kept else ""))
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 class _OwnerOnlyFileHandler(logging.handlers.RotatingFileHandler):

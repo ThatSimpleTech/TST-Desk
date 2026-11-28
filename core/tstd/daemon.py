@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 import websockets.exceptions
 from pydantic import ValidationError
@@ -214,6 +215,7 @@ from .model_setup import (
     list_endpoint_models,
     preset_name_for,
 )
+from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
 from .notify.ntfy import send as send_ntfy_notify
@@ -799,6 +801,16 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
     return kind, ids
 
 
+def _name_log_hosts(config: ModelConfig) -> None:
+    """LIVE2-01: the request log names a configured key's host by the key's name."""
+    hosts: dict[str, str] = {}
+    for cred in config.credentials.values():
+        host = urlsplit(cred.base_url).hostname if cred.base_url else None
+        if host:
+            hosts[host] = cred.name
+    name_log_hosts(hosts)
+
+
 def _snapshot_slugs(config: ModelConfig) -> dict[str, dict[str, str | None]]:
     """Every preset's slugs as configured, captured before discovery runs.
 
@@ -1275,6 +1287,7 @@ class Daemon:
         self.config_path = config_yaml_path(self.data_dir)
         # SETMODEL-04: a config.yaml that does not load never stops the start.
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
+        _name_log_hosts(self.config)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -1903,6 +1916,7 @@ class Daemon:
         # back to what the loader chose.
         keep = live if live in loaded.presets else loaded.active_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
+        _name_log_hosts(self.config)
         # TD-5295: the trust card judges a repo's sandbox against this.
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
