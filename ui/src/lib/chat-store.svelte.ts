@@ -28,12 +28,14 @@ import { bindSteeringProposal } from "./steering-proposal-store.svelte.js";
 import { bindSession } from "./timeline-store.svelte.js";
 import { focusSession } from "./session-status.svelte.js";
 import type { SessionState } from "./protocol";
+import { animationFrames } from "./chunk-frames";
 
 export const chat: ChatState = $state(createChatState());
 
 const store = createChatStore(
   {
     send: sendToDaemon,
+    frames: animationFrames,
     attach: attachToSession,
     detach: detachFromSession,
     // The activity timeline, Files pane, and decisions list show one
@@ -92,6 +94,9 @@ export const sendUserMessage: (
   attachments?: readonly NewAttachment[],
 ) => boolean = store.sendUserMessage;
 export const retryLastUserMessage: () => boolean = store.retryLastUserMessage;
+/** Streamed text held for the next frame, applied now. Tests that mount a
+ *  pane call it after an event, so they read what a frame later shows. */
+export const flushChatFrames: () => void = store.flushFrames;
 /** Continue a turn a restart cut off (TD-5019). */
 export const continueTurn: () => boolean = store.continueTurn;
 /** Save the draft and queue once typing settles (TD-5019). Call it from an

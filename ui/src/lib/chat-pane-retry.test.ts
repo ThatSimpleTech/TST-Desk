@@ -28,6 +28,7 @@ vi.mock("./connection-status.svelte.js", async (importOriginal) => {
 });
 
 import ChatPane from "./components/chat/ChatPane.svelte";
+import { flushChatFrames } from "./chat-store.svelte";
 import { ws } from "./connection-status.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
@@ -37,6 +38,8 @@ function emit(event: Record<string, unknown>): void {
   seq += 1;
   const full = { session_id: "s1", seq, ...event } as DaemonEventUnion;
   for (const handler of [...mocks.handlers]) handler(full);
+  // Streamed text waits for the next frame (PERF-01): read what it shows.
+  flushChatFrames();
   flushSync();
 }
 

@@ -17,6 +17,7 @@ import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
 import { nextUserIndex } from "./chat-history";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
+import { createChunkFrames, type FrameScheduler } from "./chunk-frames";
 import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
 import { noteSentFiles, type SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
@@ -96,6 +97,9 @@ export interface RefusedSend {
 
 export interface ChatDeps {
   send(msg: ClientMessageUnion): boolean;
+  /** PERF-01: when given, streamed chunks reach the transcript at most once
+   *  a frame (chunk-frames.ts). Tests leave it out and see every chunk. */
+  frames?: FrameScheduler;
   attach(sessionId: string): void;
   detach(sessionId: string): void;
   /** The pane now shows this session, or nothing (TD-1009). Views that scope
@@ -137,6 +141,8 @@ export interface ChatStore {
    *  current one, clear the pane, attach — the replay rebuilds history
    *  through the same reducer as live events. No-op for the attached id. */
   selectSession(sessionId: string, turnState: SessionState["state"] | null): void;
+  /** Apply streamed text held for the next frame now (PERF-01). */
+  flushFrames(): void;
   /** The window came back from suspension (TD-1716): re-decide the
    *  first-token wait from the wall clock instead of trusting a timer that
    *  was frozen through it. */
@@ -311,6 +317,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
   /** Queue or send, depending on whether a turn owns the loop (TD-1704). */
   function sendUserMessage(text: string, attachments: readonly NewAttachment[] = []): boolean {
+    // What streamed so far is in the transcript before the send's echo.
+    frames?.flush();
     const content = text.trim();
     if (state.sessionId === null || (content === "" && attachments.length === 0)) return false;
     if (!showCancel(state.turnState)) return sendUserMessageToWire(content, "turn", attachments);
@@ -395,11 +403,20 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     earlyFiles,
   };
 
+  const frames =
+    deps.frames === undefined
+      ? null
+      : createChunkFrames((event) => applyChatEvent(eventCtx, event), deps.frames, () => {
+          const last = state.messages[state.messages.length - 1];
+          return last?.role === "assistant" ? last.text.length + (last.reasoning?.length ?? 0) : 0;
+        });
+
   return {
     state,
 
     applyEvent(event: DaemonEventUnion): void {
-      applyChatEvent(eventCtx, event);
+      if (frames === null) applyChatEvent(eventCtx, event);
+      else frames.push(event);
       const seq = "seq" in event ? event.seq : undefined;
       if (typeof seq === "number" && "session_id" in event && event.session_id === state.sessionId) {
         lastSeq = Math.max(lastSeq, seq);
@@ -472,7 +489,12 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       return sent;
     },
 
+    flushFrames(): void {
+      frames?.flush();
+    },
+
     selectSession(sessionId: string, turnState: SessionState["state"] | null): void {
+      frames?.flush();
       switchSession(sessionId, turnState);
     },
 
