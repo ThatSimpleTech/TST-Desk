@@ -158,8 +158,8 @@ META_FIELDS = (
     "created_at",
     "worktree",
 )
-#: Kept even when empty: a title the person cleared on purpose.
-_KEEP_EMPTY = ("title", "auto_title")
+#: Kept even when empty: a title cleared on purpose, a worktree closed.
+_KEEP_EMPTY = ("title", "auto_title", "worktree")
 
 
 def meta_of(row: dict[str, Any]) -> dict[str, Any]:

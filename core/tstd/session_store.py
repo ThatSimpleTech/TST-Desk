@@ -373,6 +373,7 @@ class SessionStore:
         record.worktree = worktree
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def remove(self, session_id: str) -> None:
@@ -445,6 +446,11 @@ class SessionStore:
         for row in rebuilt:
             record = SessionRecord.from_row(row)
             self._records[record.session_id] = record
+        # Written back at once (review of TD-5387): kept only in memory, a
+        # stop before the next save left no list at all, and the start after
+        # that found nothing to recover from.
+        if self._records and read_only() is None:
+            self._persist_sync([r.to_row() for r in self._records.values()])
         self.recovery = Recovery(
             store="sessions",
             kept_as=kept.name if kept is not None else self._path.name,

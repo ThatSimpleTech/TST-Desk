@@ -166,3 +166,28 @@ def test_two_damages_in_one_second_keep_both_copies(tmp_path: Path) -> None:
     two = set_aside(path)
     assert one is not None and two is not None and one != two
     assert {one.read_text(), two.read_text()} == {"first", "second"}
+
+
+async def test_a_closed_worktree_stays_closed_after_a_rebuild(tmp_path: Path) -> None:
+    data = tmp_path / "d"
+    store = SessionStore(data)
+    tree = {"path": "/work/app/.tst/worktrees/x", "branch": "tst/x", "filled": True}
+    await store.upsert("s1", "/work/app", "idle", worktree=tree)
+    (data / "sessions" / "s1").mkdir(parents=True)
+    await store.touch("s1")
+    await store.set_worktree("s1", None)  # the worktree was closed
+    (data / "sessions.json").write_text("not json", encoding="utf-8")
+    record = SessionStore(data).get("s1")
+    assert record is not None and record.worktree is None
+
+
+async def test_a_recovered_list_is_written_back_at_once(tmp_path: Path) -> None:
+    data = tmp_path / "d"
+    store = SessionStore(data)
+    await store.upsert("s1", "/work/app", "idle")
+    (data / "sessions" / "s1").mkdir(parents=True)
+    await store.set_title("s1", "Kept")
+    _damage(data)
+    SessionStore(data)  # recovers, then the app stops before any save
+    again = SessionStore(data)
+    assert again.get("s1") is not None
