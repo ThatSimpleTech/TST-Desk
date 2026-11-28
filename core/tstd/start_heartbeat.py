@@ -6,6 +6,13 @@ and 0.5.5. From the moment the process starts until port.json exists, this
 rewrites ``starting.json`` in the data folder every couple of seconds with
 the pid, the phase and the time. The host keeps waiting while it is fresh,
 up to a generous ceiling, and still fails fast on a daemon that never beats.
+
+The audit of 0.5.8: the beat came from its own thread, so it said only that
+the process existed. A daemon stuck before listening was waited on for the
+whole ceiling. It now carries ``progress``, a count the daemon's own work
+advances: each start-up step, and a tick of the event loop once it runs. It
+lasts until every chat is revived, and the host treats 30 seconds without
+the count moving as a hang, before the port opens or after.
 """
 
 from __future__ import annotations
@@ -18,13 +25,14 @@ import time
 from pathlib import Path
 
 FILE_NAME = "starting.json"
-BEAT_SECONDS = 2.0
+BEAT_SECONDS = 1.0
 
 
 class StartHeartbeat:
     def __init__(self, data_dir: Path) -> None:
         self.path = data_dir / FILE_NAME
         self.phase = "starting"
+        self.progress = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="start-heartbeat", daemon=True)
 
@@ -33,8 +41,18 @@ class StartHeartbeat:
         self._thread.start()
         return self
 
+    def advance(self, phase: str | None = None) -> None:
+        """The daemon did some work: the count moves, and the phase if given."""
+        self.progress += 1
+        if phase is not None:
+            self.phase = phase
+
+    @property
+    def stopped(self) -> bool:
+        return self._stop.is_set()
+
     def stop(self) -> None:
-        """The port is open: the host no longer needs a heartbeat."""
+        """Every chat is revived: the host no longer needs a heartbeat."""
         self._stop.set()
         with contextlib.suppress(OSError):
             self.path.unlink()
@@ -44,7 +62,9 @@ class StartHeartbeat:
             self._beat()
 
     def _beat(self) -> None:
-        body = json.dumps({"pid": os.getpid(), "phase": self.phase, "at": time.time()})
+        body = json.dumps(
+            {"pid": os.getpid(), "phase": self.phase, "progress": self.progress, "at": time.time()}
+        )
         tmp = self.path.with_name(f".{FILE_NAME}.{os.getpid()}.tmp")
         try:
             tmp.write_text(body, encoding="utf-8")

@@ -51,3 +51,7 @@ mac-notification-sys = "0.6"
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 notify-rust = "4"
+
+[dev-dependencies]
+# Paused clocks for the host's timing tests (the start-stall repro, TD-5383).
+tokio = { version = "1", features = ["test-util"] }

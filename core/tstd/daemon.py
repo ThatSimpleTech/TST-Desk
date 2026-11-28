@@ -2916,7 +2916,10 @@ class Daemon:
         await self.ws_server.start()
         self._remember_remote_port()
         if self.start_heartbeat is not None:
-            self.start_heartbeat.stop()
+            # Listening now; the beat goes on, from the event loop, until
+            # every chat is revived (the audit of 0.5.8).
+            self.start_heartbeat.advance("listening")
+            self._tasks.append(asyncio.create_task(self._tick_heartbeat(), name="heartbeat"))
         self._restore_started = True
         self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
         if sys.platform == "darwin":
@@ -3208,11 +3211,25 @@ class Daemon:
         self._restore_pending = {r.session_id: r for r in self._session_store.records()}
         self._restore_progress = (0, len(self._restore_pending))
 
+    async def _tick_heartbeat(self) -> None:
+        """Advance the start count once a second while the loop runs.
+
+        A loop blocked by a stuck call stops ticking, which is what the host
+        reads as a hang; a slow revive that keeps the loop free does not.
+        """
+        beat = self.start_heartbeat
+        while beat is not None and not beat.stopped:
+            done, total = self._restore_progress
+            beat.advance(f"reviving {done}/{total}" if total else "listening")
+            await asyncio.sleep(1.0)
+
     async def _restore_in_background(self) -> None:
         try:
             await self._restore_sessions()
         finally:
             self._restore_done.set()
+            if self.start_heartbeat is not None:
+                self.start_heartbeat.stop()
         done, total = self._restore_progress
         log.info("sessions revived", extra={"extra_fields": {"revived": done, "total": total}})
 
@@ -7997,7 +8014,9 @@ def main() -> None:
     heartbeat = StartHeartbeat(data_dir).start()
 
     async def _run() -> None:
+        heartbeat.advance("loading")
         daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid)
+        heartbeat.advance("loaded")
         daemon.start_heartbeat = heartbeat
         await daemon.run()
 
