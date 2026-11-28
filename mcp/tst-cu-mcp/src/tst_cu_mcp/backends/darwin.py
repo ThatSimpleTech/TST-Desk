@@ -476,6 +476,10 @@ class DarwinBackend:
         )
         return window_from_entry(frontmost_entry(listing or []))
 
+    def hit_test(self, x: float, y: float) -> dict[str, Any]:
+        """AX element at a global point. Never moves the pointer."""
+        return _ax_element_at(x, y)
+
     def visible_windows(self) -> list[WindowInfo] | None:
         """Every visible window front to back, marked whether it covers (CU-02)."""
         import Quartz
@@ -542,10 +546,6 @@ def _mark_prompted(kind: str) -> None:
         (PROMPT_STAMP_DIR / kind).write_text("1\n", encoding="utf-8")
     except OSError:
         return
-
-    def hit_test(self, x: float, y: float) -> dict[str, Any]:
-        """AX element at a global point. Never moves the pointer."""
-        return _ax_element_at(x, y)
 
 
 def _screen_recording_granted() -> bool:
