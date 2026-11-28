@@ -411,6 +411,23 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 			body: `${message} If it moved, open the new location with the folder picker and remove the stale entry from the workspace menu.`,
 		};
 	}
+	if (code === "workspace_not_writable") {
+		// ERRORS-01: TST Desk keeps a .tst folder in every workspace.
+		return {
+			severity: "toast",
+			title: "Can't open this folder",
+			body: `${message} Choose a folder you can write to, or change this folder's permissions.`,
+		};
+	}
+	if (code === "internal_error") {
+		// ERRORS-01: one request failed inside the daemon; the connection
+		// and every other chat carry on.
+		return {
+			severity: "toast",
+			title: "That didn't work",
+			body: `${message} Copy diagnostics and report it if this repeats.`,
+		};
+	}
 	if (code === "policy_rule_stricter") {
 		// TD-5149: Always allow met the user's own ask or never rule for this
 		// call. The message says whether the call ran once or was refused.
