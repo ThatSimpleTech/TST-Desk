@@ -939,6 +939,13 @@ export interface TrustWorkspaceConfig extends ClientMessage {
   trust: boolean;
 }
 
+/** SETMODEL-02: give one role its own entry where it shares one. */
+export interface SplitSharedRole extends ClientMessage {
+  type: "split_shared_role";
+  preset: string;
+  tier: string;
+}
+
 export interface SetTierSlug extends ClientMessage {
   type: "set_tier_slug";
   preset: string;
@@ -1525,6 +1532,7 @@ export type ClientMessageUnion =
   | SetSpendCap
   | TrustWorkspaceConfig
   | SetTierSlug
+  | SplitSharedRole
   | RefreshModelCards
   | SetTierContextWindow
   | SetCredential
@@ -2824,6 +2832,9 @@ export interface TierCard {
   max_output_tokens: number;
   card?: CardStatus | null;
   detail?: string | null;
+  /** SETMODEL-02: the other entries this role shares through a YAML anchor
+   *  ("preset.role", or "preset" for a whole model). Additive. */
+  shared_with?: string[];
 }
 
 export interface CredentialSummary {

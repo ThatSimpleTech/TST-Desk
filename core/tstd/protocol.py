@@ -1614,6 +1614,20 @@ class SetTierSlug(ClientMessage):
     slug: str = Field(min_length=1)
 
 
+class SplitSharedRole(ClientMessage):
+    """Give one role its own entry where it shares one through a YAML anchor.
+
+    SETMODEL-02, as the audit of 0.5.8 found it: the window could neither
+    show that a role shared its entry nor split it. The split changes no
+    value the file means; it only stops the next edit spreading. Acked with
+    ``setup_state``.
+    """
+
+    type: Literal["split_shared_role"] = "split_shared_role"
+    preset: str = Field(min_length=1)
+    tier: str = Field(min_length=1)
+
+
 class SetCredential(ClientMessage):
     """Create or rename a named API key without touching the secret (TD-1717).
 
@@ -4044,6 +4058,9 @@ class TierCard(BaseModel):
         Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"] | None
     ) = None
     detail: str | None = None
+    # SETMODEL-02: the other entries this role shares through a YAML anchor
+    # ("preset.role", or "preset" for a whole model). Additive.
+    shared_with: list[str] = Field(default_factory=list)
 
 
 class CredentialSummary(BaseModel):
@@ -5557,6 +5574,7 @@ ClientMessageT = Annotated[
     | SetSpendCap
     | TrustWorkspaceConfig
     | SetTierSlug
+    | SplitSharedRole
     | RefreshModelCards
     | SetTierContextWindow
     | SetCredential
@@ -5838,6 +5856,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_spend_cap",
         "trust_workspace_config",
         "set_tier_slug",
+        "split_shared_role",
         "refresh_model_cards",
         "set_tier_context_window",
         "set_credential",

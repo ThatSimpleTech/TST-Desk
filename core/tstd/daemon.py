@@ -84,8 +84,8 @@ from .config_editor_wire import ConfigEdit
 from .config_recovery import load_with_recovery, restore_last_good
 from .config_schema import ROOT_MODEL, editor_defs
 from .config_write import (
-    delete_credential_entry,
     delete_mcp_server_entry,
+    remove_credential,
     save_active_preset,
     save_credential,
     save_engine_kind,
@@ -94,6 +94,8 @@ from .config_write import (
     save_model_preset,
     save_tier_credential,
     save_tier_slug,
+    shared_with,
+    split_role,
 )
 from .connectors.github_session import GithubCoordinator
 from .connectors.google_session import GoogleCoordinator
@@ -476,6 +478,7 @@ from .protocol import (
     SetVoice,
     SetWorkspacePin,
     Shutdown,
+    SplitSharedRole,
     StartAutonomy,
     StartPairing,
     SteeringAccept,
@@ -2068,6 +2071,10 @@ class Daemon:
         """An entry's stored numbers and last refresh, per tier. Default: the active one."""
         owner = self.config.active_preset if preset is None else preset
         cards: dict[str, TierCard] = {}
+        try:
+            text = self.config_path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
         for name, tier in tiers.items():
             last = self._card_results.get((owner, name))
             cards[name] = TierCard(
@@ -2078,6 +2085,7 @@ class Daemon:
                 max_output_tokens=tier.max_output_tokens,
                 card=last.status if last is not None else None,
                 detail=last.detail if last is not None else None,
+                shared_with=shared_with(text, owner, name) if text else [],
             )
         return cards
 
@@ -2187,10 +2195,9 @@ class Daemon:
                 f"{', '.join(hosted)} {'uses' if len(hosted) == 1 else 'use'} this key. "
                 "Remove that model or give it another key first."
             )
-        for bound_preset, bound_tier in local:
-            save_tier_credential(bound_preset, bound_tier, None, self.config_path)
-        if cred_id in self.config.credentials:
-            delete_credential_entry(cred_id, self.config_path)
+        # ONBOARD-01: every unbind and the entry go in one write, or none do.
+        # The daemon's copy is reloaded only once that write has landed.
+        remove_credential(cred_id, local, self.config_path)
         self._reload_user_config()
         try:
             await delete_api_key(cred_id)
@@ -5071,6 +5078,19 @@ class Daemon:
 
         if isinstance(msg, DuplicatePreset | SetPresetLabel | DeletePreset | AddGrokPreset):
             return await self._handle_catalog_edit(msg)
+
+        if isinstance(msg, SplitSharedRole):
+            # SETMODEL-02: the role gets its own entry; nothing it means changes.
+            try:
+                split_role(msg.preset, msg.tier, self.config_path)
+                self._reload_user_config()
+            except ConfigError as e:
+                return build_error("bad_request", str(e), in_reply_to=msg.type)
+            log.info(
+                "shared role split",
+                extra={"extra_fields": {"preset": msg.preset, "tier": msg.tier}},
+            )
+            return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetTierSlug):
             try:
