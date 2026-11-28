@@ -21,6 +21,7 @@ import { isTauri } from "./open-file";
 import { checkForUpdates } from "./update.svelte";
 import { setCuKill } from "./cu-kill.svelte.js";
 import { chat } from "./chat-store.svelte.js";
+import { restartSafely } from "./safe-start.svelte.js";
 import { endSession, openInTerminal } from "./session-actions.svelte.js";
 import { openDecisions } from "./decisions.svelte.js";
 import { runDoctor } from "./doctor.svelte.js";
@@ -162,6 +163,9 @@ function dispatch(command: PaletteCommand): void {
 			return;
 		case "check-for-updates":
 			void checkForUpdates();
+			return;
+		case "safe-restart":
+			restartSafely();
 			return;
 	}
 }

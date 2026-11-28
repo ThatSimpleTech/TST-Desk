@@ -4,6 +4,7 @@
 // queue, wait — and this file is the reducer. It knows events and the
 // message list; it does not own the socket.
 
+import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
@@ -62,6 +63,8 @@ export interface ChatEventContext {
 /** Re-decide the pane's session from a list and apply the choice. */
 function rebindFrom(ctx: ChatEventContext, summaries: readonly SessionSummary[]): void {
   const { state, hold } = ctx;
+  // A chat is open (the person picked one): safe start is over (CHAT-01).
+  if (state.sessionId !== null) endSafeStart();
   const choice = chooseBoundSession(
     summaries,
     state.sessionId,
@@ -70,6 +73,9 @@ function rebindFrom(ctx: ChatEventContext, summaries: readonly SessionSummary[])
     hold.boundArchived,
   );
   if (choice.action === "bind") {
+    // CHAT-01: a safe start opens on New chat; the person picks a chat.
+    // A window opened for one chat still shows it.
+    if (holdsAutoBind(state.sessionId) && windowBindSessionId() === null) return;
     ctx.switchSession(choice.sessionId, choice.turnState);
     const bound = summaries.find((s) => s.session_id === choice.sessionId);
     if (bound !== undefined) ctx.onAutoBind(bound);

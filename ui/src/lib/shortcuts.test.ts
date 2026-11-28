@@ -208,3 +208,22 @@ describe("resolveShortcut — everything else", () => {
 		expect(resolveShortcut({ key: "Enter", metaKey: true, ctrlKey: false }, LIVE)).toBeNull();
 	});
 });
+
+
+describe("safe restart (CHAT-01)", () => {
+	it("is Ctrl+Alt+Shift+R, over a modal too", () => {
+		const press = { key: "R", code: "KeyR", metaKey: false, ctrlKey: true, altKey: true, shiftKey: true };
+		expect(resolveShortcut(press, LIVE)).toBe("safe-restart");
+		expect(resolveShortcut(press, { ...LIVE, modalOpen: true })).toBe("safe-restart");
+	});
+
+	it("is ⌘⌥⇧R on a Mac, where Option changes the character", () => {
+		const press = { key: "‰", code: "KeyR", metaKey: true, ctrlKey: false, altKey: true, shiftKey: true };
+		expect(resolveShortcut(press, LIVE)).toBe("safe-restart");
+	});
+
+	it("needs every modifier", () => {
+		const shiftless = { key: "r", code: "KeyR", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false };
+		expect(resolveShortcut(shiftless, LIVE)).not.toBe("safe-restart");
+	});
+});

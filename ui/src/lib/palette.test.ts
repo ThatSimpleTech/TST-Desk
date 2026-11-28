@@ -156,6 +156,7 @@ describe("icons", () => {
 			"quit-app",
 			"resume-computer-use",
 			"run-doctor",
+			"safe-restart",
 			"show-plan",
 			"show-preview",
 			"show-stack",
