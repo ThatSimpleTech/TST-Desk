@@ -161,6 +161,8 @@ export const settings = $state({
 	remoteDevices: [] as RemoteDeviceSummary[],
 	/** What a paired phone may change (TD-5279). From setup_state; off when absent. */
 	phonePermissions: {} as Record<string, PhonePermissionState>,
+	/** UPGRADE-02: the permissions file is a newer version's. */
+	phonePermissionsNewer: false,
 	/** Agent engine for new sessions. */
 	engine: "native" as "native" | "grok",
 	grokAvailable: false,
@@ -289,6 +291,7 @@ export function resetSettings(): void {
 	settings.remotePort = null;
 	settings.remoteDevices = [];
 	settings.phonePermissions = {};
+	settings.phonePermissionsNewer = false;
 	settings.engine = "native";
 	settings.grokAvailable = false;
 	settings.grokBinary = null;
@@ -497,6 +500,7 @@ function reduce(event: DaemonEventUnion): void {
 		settings.remotePort = event.remote_port ?? null;
 		settings.remoteDevices = event.remote_devices ?? [];
 		settings.phonePermissions = event.phone_permissions ?? {};
+		settings.phonePermissionsNewer = event.phone_permissions_newer ?? false;
 		settings.engine = event.engine ?? "native";
 		settings.grokAvailable = event.grok_available ?? false;
 		settings.grokBinary = event.grok_binary ?? null;

@@ -50,6 +50,8 @@ export const scheduled = $state({
 	templateId: "",
 	/** Name for Save as template. Cleared only after that save is acked. */
 	templateName: "",
+	/** Why the user's own templates are not listed (UPGRADE-02), or null. */
+	templatesNotice: null as string | null,
 });
 
 let started = false;

@@ -64,6 +64,10 @@ class PhoneStore:
         perms.save_grants(self._data_dir, after)
         self._grants = after
 
+    def saved_by_newer(self) -> bool:
+        """The permissions file is a newer version's: all off, none changeable here."""
+        return perms.newer_file(self._data_dir)
+
     def states(self) -> dict[str, PhonePermissionState]:
         """Every capability, on or off, as ``setup_state`` shows it."""
         now = perms.utc_now()

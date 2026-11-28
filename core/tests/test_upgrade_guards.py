@@ -11,11 +11,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 import yaml
 
+from tests.machine_helpers import Fleet, ask, window
 from tests.test_scheduler_templates import _draft
 from tstd import data_version, phone_permissions
 from tstd.data_version import check_and_stamp, is_newer_version, set_read_only
@@ -123,3 +125,57 @@ def test_read_only_mode_keeps_no_copy_of_the_session_store(tmp_path: Path) -> No
     finally:
         set_read_only(None)
     assert sorted(p.name for p in tmp_path.iterdir()) == ["sessions.json"]
+
+
+# ── what the window is told (review of TD-5386) ─────────────────────
+
+
+@pytest.fixture
+async def fleet(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Fleet]:
+    made = Fleet(monkeypatch)
+    try:
+        yield made
+    finally:
+        await made.close()
+
+
+async def test_a_newer_app_version_alone_opens_the_folder_read_only(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    from tstd import __version__
+
+    data = tmp_path / "d"
+    await fleet.stop(await fleet.start(data))  # a folder this version used
+    later = ".".join([*__version__.split(".")[:-1], str(int(__version__.split(".")[-1]) + 1)])
+    (data / data_version.STAMP_NAME).write_text(
+        json.dumps({"format": data_version.DATA_FORMAT, "written_by": later})
+    )
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        assert state["data_written_by"] == later
+
+
+async def test_the_window_hears_why_templates_and_phone_grants_are_missing(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    data = tmp_path / "d"
+    path = templates_path(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 2, "templates": []}))
+    phone_permissions.permissions_path(data).write_text(yaml.safe_dump({"version": 2}))
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        listed = await ask(ws, {"type": "list_job_templates"}, "job_templates")
+        assert listed["saved_by_newer"] is True
+        frame = {
+            "type": "save_job_template",
+            "name": "Mine",
+            "instruction": "x",
+            "cadence": "weekdays at 7:45",
+            "deliver_to": "window",
+        }
+        refused = await ask(ws, frame, "error")
+        assert refused["code"] == "templates_newer"
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        assert state["phone_permissions_newer"] is True

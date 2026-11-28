@@ -202,6 +202,12 @@ class _UserRows:
     damaged: bool = False
 
 
+def saved_by_newer(data_dir: str | Path) -> bool:
+    """True when templates.json is a newer version's: its rows are not shown here."""
+    with _LOCK:
+        return _load_user(data_dir).newer is not None
+
+
 def _read_user(data_dir: str | Path) -> list[TemplateView]:
     return _load_user(data_dir).views
 

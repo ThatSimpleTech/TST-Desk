@@ -4336,6 +4336,9 @@ class SetupState(DaemonEvent):
     # capability is listed, on or off. A phone reads it too, so its pages
     # can say why a control is unavailable. Additive, default empty.
     phone_permissions: dict[str, PhonePermissionState] = Field(default_factory=dict)
+    # UPGRADE-02: phone-permissions.yaml was saved by a newer TST Desk, so
+    # every permission reads as off and none can be changed here.
+    phone_permissions_newer: bool = False
     # TD-4701: hold-to-talk. Additive, default off. ``speech_ready`` is
     # enabled plus a configured base_url — the URL itself never leaves
     # the daemon. An older client ignores both fields.
@@ -5370,6 +5373,9 @@ class JobTemplates(DaemonEvent):
     type: Literal["job_templates"] = "job_templates"
     seq: int = 1
     templates: list[JobTemplateEntry] = Field(default_factory=list)
+    # UPGRADE-02: the user's templates were saved by a newer TST Desk. They
+    # are not listed and cannot be changed here; the pane says why.
+    saved_by_newer: bool = False
 
 
 class SessionJobSource(DaemonEvent):

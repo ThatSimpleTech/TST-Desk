@@ -39,6 +39,12 @@
 	<p class="note">
 		Each of these is off until you turn it on here. A phone cannot turn one on.
 	</p>
+	{#if settings.phonePermissionsNewer}
+		<p class="note" role="status">
+			These were saved by a newer TST Desk, so every one reads as off here and none can be
+			changed. Update TST Desk to use them.
+		</p>
+	{/if}
 	<ul class="list" aria-label="Phone permissions">
 		{#each PHONE_PERMISSIONS as permission (permission.capability)}
 			{@const on = isGranted(settings.phonePermissions, permission.capability, now)}
