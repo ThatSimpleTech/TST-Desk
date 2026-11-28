@@ -131,9 +131,12 @@ def capture(
     # The real-display glow must never paint into the frame it signals for.
     # grab_hidden orders the panels out and only returns once they are gone
     # (acked by the helper's main thread), so the grab below is clean.
+    # CU-02: the windows are listed before the grab and again after, so a
+    # denied window that moves in between is blacked out either way.
+    before = denied.windows_for_capture()
     with get_overlay().grab_hidden():
         raw = get_backend().capture_png(rect)
-    raw = denied.redact(raw, rect)  # CU-02
+    raw = denied.redact(raw, rect, before)
     png_bytes, image_w, image_h, downscaled = _encode(raw, max_long_edge)
     result = ScreenshotResult(
         png_bytes=png_bytes,

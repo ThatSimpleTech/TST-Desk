@@ -37,8 +37,12 @@ def is_desktop_tool(name: str) -> bool:
 
 
 def is_gated_tool(name: str) -> bool:
-    """A tool the switch and Stop close: every desktop_* and browser_* tool."""
-    return name.startswith(GATED_PREFIXES)
+    """A tool the switch and Stop close: every built-in desktop_* and browser_* tool.
+
+    An MCP tool is named ``<server>__<tool>``; a server whose id happens to
+    start with ``browser_`` is not computer use and is left alone.
+    """
+    return "__" not in name and name.startswith(GATED_PREFIXES)
 
 
 def closed_reason() -> str | None:

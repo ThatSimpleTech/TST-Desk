@@ -112,7 +112,9 @@ class TestSystemSurfaces:
     guard cannot apply — naming one skips the OS call entirely."""
 
     @pytest.mark.parametrize("surface", ["Dock", " dock ", "DOCK", "Launchpad", "Spotlight"])
-    def test_system_surfaces_skip_the_check(self, monkeypatch: pytest.MonkeyPatch, surface: str) -> None:
+    def test_system_surfaces_skip_the_check(
+        self, monkeypatch: pytest.MonkeyPatch, surface: str
+    ) -> None:
         called = False
 
         def spy() -> WindowInfo:

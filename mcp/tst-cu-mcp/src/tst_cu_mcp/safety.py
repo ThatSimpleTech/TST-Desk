@@ -31,7 +31,7 @@ class KillSwitchEngaged(RuntimeError):
 
 _config: Config | None = None
 # The policy file as last read: its (mtime, size, inode) and what it said.
-_file_cache: tuple[tuple[int, int, int] | None, Config] | None = None
+_file_cache: tuple[tuple[int, ...] | None, Config] | None = None
 # What a damaged file means: nothing may act or look (CU-01 fails closed).
 _DAMAGED = Config(actuation_enabled=False)
 
@@ -62,7 +62,13 @@ def _policy_file_config() -> Config:
     path = policy_path()
     try:
         stat = path.stat()
-        key: tuple[int, int, int] | None = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        # ctime too: an inode number freed by the replace can be reused.
+        key: tuple[int, ...] | None = (
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+            stat.st_size,
+            stat.st_ino,
+        )
     except FileNotFoundError:
         key = None
     except OSError:

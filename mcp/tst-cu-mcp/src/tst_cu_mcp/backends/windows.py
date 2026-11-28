@@ -20,6 +20,7 @@ splitting — stays at module scope so it is importable and testable anywhere.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from io import BytesIO
 from pathlib import PurePath
 from types import SimpleNamespace
@@ -551,8 +552,11 @@ def _describe_hwnd(ns: Any, hwnd: Any) -> WindowInfo:
 # tell a real, visible window from a click-through overlay or one parked on
 # another virtual desktop.
 _GW_HWNDNEXT = 2
+_GA_ROOT = 2
 _GWL_EXSTYLE = -20
 _WS_EX_TRANSPARENT = 0x20
+_WS_EX_LAYERED = 0x80000
+_DWMWA_EXTENDED_FRAME_BOUNDS = 9
 _DWMWA_CLOAKED = 14
 _MAX_TOP_LEVEL = 4096
 
@@ -572,12 +576,32 @@ def _bind_z_order(ns: Any) -> None:
     user32.IsIconic.restype = ns.wintypes.BOOL
     user32.GetWindowLongW.argtypes = (hwnd, ns.ctypes.c_int)
     user32.GetWindowLongW.restype = ns.wintypes.LONG
+    user32.GetAncestor.argtypes = (hwnd, ns.wintypes.UINT)
+    user32.GetAncestor.restype = hwnd
 
 
-def _cloaked(ns: Any, hwnd: Any) -> bool:
+def _dwm(ns: Any) -> Any:
+    cached = _STATE.get("dwm")
+    if cached is not None:
+        return cached
     try:
         dwm = ns.ctypes.WinDLL("dwmapi")
     except OSError:  # pragma: no cover - dwmapi ships with Vista+
+        return None
+    dwm.DwmGetWindowAttribute.argtypes = (
+        ns.wintypes.HWND,
+        ns.wintypes.DWORD,
+        ns.ctypes.c_void_p,
+        ns.wintypes.DWORD,
+    )
+    dwm.DwmGetWindowAttribute.restype = ns.ctypes.c_long
+    _STATE["dwm"] = dwm
+    return dwm
+
+
+def _cloaked(ns: Any, hwnd: Any) -> bool:
+    dwm = _dwm(ns)
+    if dwm is None:  # pragma: no cover
         return False
     value = ns.wintypes.DWORD(0)
     result = dwm.DwmGetWindowAttribute(
@@ -586,12 +610,45 @@ def _cloaked(ns: Any, hwnd: Any) -> bool:
     return bool(result == 0 and value.value != 0)
 
 
-def visible_windows() -> list[WindowInfo]:
-    """Visible top-level windows front to back (CU-02).
+def _drawn_bounds(ns: Any, hwnd: Any, info: WindowInfo) -> WindowInfo:
+    """The bounds DWM draws, without GetWindowRect's invisible resize border."""
+    dwm = _dwm(ns)
+    if dwm is None:  # pragma: no cover
+        return info
+    rect = ns.wintypes.RECT()
+    result = dwm.DwmGetWindowAttribute(
+        hwnd, _DWMWA_EXTENDED_FRAME_BOUNDS, ns.ctypes.byref(rect), ns.ctypes.sizeof(rect)
+    )
+    if result != 0 or rect.right <= rect.left or rect.bottom <= rect.top:
+        return info
+    return replace(
+        info,
+        x=int(rect.left),
+        y=int(rect.top),
+        width=int(rect.right - rect.left),
+        height=int(rect.bottom - rect.top),
+    )
 
-    Minimized, cloaked (another virtual desktop, a suspended store app) and
-    click-through windows (overlays such as the session ring) are left out:
-    none of them shows on screen or takes the click.
+
+def window_under_point(x: float, y: float) -> WindowInfo | None:
+    """The top-level window the OS itself would send a click at ``(x, y)`` to."""
+    _ensure_dpi_aware()
+    ns = _win()
+    _bind_z_order(ns)
+    hwnd = ns.user32.WindowFromPoint(ns.wintypes.POINT(round(x), round(y)))
+    if not hwnd:
+        return None
+    root = ns.user32.GetAncestor(hwnd, _GA_ROOT) or hwnd
+    return _describe_hwnd(ns, root)
+
+
+def visible_windows() -> list[WindowInfo]:
+    """Visible top-level windows front to back, marked whether they cover (CU-02).
+
+    Minimized and cloaked windows (another virtual desktop, a suspended
+    store app) are not on screen and are left out. Click-through and
+    layered windows are kept, since they are drawn, but never shield a
+    window behind them.
     """
     _ensure_dpi_aware()
     ns = _win()
@@ -604,12 +661,15 @@ def visible_windows() -> list[WindowInfo]:
         if (
             ns.user32.IsWindowVisible(hwnd)
             and not ns.user32.IsIconic(hwnd)
-            and not ns.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & _WS_EX_TRANSPARENT
             and not _cloaked(ns, hwnd)
         ):
-            info = _describe_hwnd(ns, hwnd)
+            info = _drawn_bounds(ns, hwnd, _describe_hwnd(ns, hwnd))
             if info.width > 0 and info.height > 0:
-                found.append(info)
+                style = int(ns.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE))
+                # Click-through and per-pixel-alpha windows (overlays, toasts)
+                # are drawn but may show what is behind them.
+                see_through = bool(style & (_WS_EX_TRANSPARENT | _WS_EX_LAYERED))
+                found.append(replace(info, covers=not see_through))
         hwnd = ns.user32.GetWindow(hwnd, _GW_HWNDNEXT)
     return found
 
@@ -926,6 +986,9 @@ class WindowsBackend:
 
     def visible_windows(self) -> list[WindowInfo] | None:
         return visible_windows()
+
+    def window_under_point(self, x: float, y: float) -> WindowInfo | None:
+        return window_under_point(x, y)
 
     # --- environment --------------------------------------------------------
 

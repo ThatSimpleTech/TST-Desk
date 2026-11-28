@@ -7,6 +7,7 @@ Windows. That is what lets selection tests construct ``LinuxBackend`` anywhere.
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -158,6 +159,15 @@ def _x11() -> Any:
         POINTER(c_ulong),
     ]
     x11.XTranslateCoordinates.restype = c_int
+    x11.XQueryTree.argtypes = [
+        c_void_p,
+        c_ulong,
+        POINTER(c_ulong),
+        POINTER(c_ulong),
+        POINTER(POINTER(c_ulong)),
+        POINTER(c_uint),
+    ]
+    x11.XQueryTree.restype = c_int
     x11.XQueryPointer.argtypes = [
         c_void_p,
         c_ulong,
@@ -504,30 +514,84 @@ def foreground_window() -> WindowInfo:
 
 
 def visible_windows() -> list[WindowInfo]:
-    """EWMH client windows front to back, minimized ones left out (CU-02)."""
+    """On-screen windows front to back, each marked whether it covers (CU-02).
+
+    Managed windows come from the EWMH stacking list, minimized and other
+    workspaces' windows left out, each box grown by its window-manager
+    frame so a denied app's title bar and close button count too. Menus
+    and popups are override-redirect, outside that list; they are read from
+    the root's children, sit in front, and never cover what is behind them.
+    """
     ns = _x11()
     dpy = display()
     root = root_window(dpy)
     raw = _property(dpy, root, _atom(dpy, b"_NET_CLIENT_LIST_STACKING"), XA_WINDOW, 4096)
     if not raw:
         raw = _property(dpy, root, _atom(dpy, b"_NET_CLIENT_LIST"), XA_WINDOW, 4096)
-    if not raw:
-        return []
+    managed: list[WindowInfo] = []
+    if raw:
+        size = ns.ctypes.sizeof(ns.c_ulong)
+        stacking = [
+            int.from_bytes(raw[offset : offset + size], byteorder="little")
+            for offset in range(0, len(raw) - size + 1, size)
+        ]
+        hidden = _atom(dpy, b"_NET_WM_STATE_HIDDEN")
+        for window in reversed(stacking):
+            # The client list holds every workspace's windows; only a viewable
+            # one is on screen, so only it can hide what is behind it.
+            if window == 0 or hidden in _wm_state(dpy, window) or not _viewable(dpy, window):
+                continue
+            info = _with_frame(dpy, window, _describe_window(dpy, window))
+            if info.width > 0 and info.height > 0:
+                managed.append(info)
+    return _popups(dpy, root) + managed
+
+
+def _with_frame(dpy: Any, window: int, info: WindowInfo) -> WindowInfo:
+    """Grow a client box by ``_NET_FRAME_EXTENTS`` (left, right, top, bottom)."""
+    ns = _x11()
+    raw = _property(dpy, window, _atom(dpy, b"_NET_FRAME_EXTENTS"), XA_CARDINAL, 4)
     size = ns.ctypes.sizeof(ns.c_ulong)
-    stacking = [
-        int.from_bytes(raw[offset : offset + size], byteorder="little")
-        for offset in range(0, len(raw) - size + 1, size)
-    ]
-    hidden = _atom(dpy, b"_NET_WM_STATE_HIDDEN")
+    if not raw or len(raw) < 4 * size:
+        return info
+    left, right, top, bottom = (
+        int.from_bytes(raw[i * size : i * size + 4], byteorder="little") for i in range(4)
+    )
+    return replace(
+        info,
+        x=info.x - left,
+        y=info.y - top,
+        width=info.width + left + right,
+        height=info.height + top + bottom,
+    )
+
+
+def _popups(dpy: Any, root: int) -> list[WindowInfo]:
+    """Viewable override-redirect children of the root, front to back, not covering."""
+    ns = _x11()
+    root_ret = ns.c_ulong()
+    parent_ret = ns.c_ulong()
+    children = ns.POINTER(ns.c_ulong)()
+    count = ns.c_uint()
+    if not ns.x11.XQueryTree(
+        dpy, root, ns.byref(root_ret), ns.byref(parent_ret), ns.byref(children), ns.byref(count)
+    ):
+        return []
+    try:
+        windows = [int(children[i]) for i in range(int(count.value))]
+    finally:
+        if children:
+            ns.x11.XFree(children)
     found: list[WindowInfo] = []
-    for window in reversed(stacking):
-        # The client list holds every workspace's windows; only a viewable
-        # one is on screen, so only it can hide what is behind it.
-        if window == 0 or hidden in _wm_state(dpy, window) or not _viewable(dpy, window):
+    for window in reversed(windows):
+        attrs = ns.XWindowAttributes()
+        if not ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
+            continue
+        if not attrs.override_redirect or int(attrs.map_state) != _IS_VIEWABLE:
             continue
         info = _describe_window(dpy, window)
-        if info.width > 0 and info.height > 0:
-            found.append(info)
+        if info.width > 0 and info.height > 0 and (info.pid or info.title):
+            found.append(replace(info, covers=False))
     return found
 
 

@@ -7,9 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import type { ClientMessageUnion, DaemonEventUnion } from "./protocol";
 
+const sent = vi.hoisted(() => [] as ClientMessageUnion[]);
+
 vi.mock("./connection-status.svelte.js", () => ({
 	onEvent: (_handler: (e: DaemonEventUnion) => void) => () => {},
-	sendToDaemon: (_msg: ClientMessageUnion) => true,
+	sendToDaemon: (msg: ClientMessageUnion) => {
+		sent.push(msg);
+		return true;
+	},
 }));
 
 import CuKillSwitch from "./components/CuKillSwitch.svelte";
@@ -27,6 +32,7 @@ function shown(): HTMLButtonElement {
 
 beforeEach(() => {
 	resetCuKill();
+	sent.length = 0;
 	target = document.createElement("div");
 	document.body.appendChild(target);
 });
@@ -45,9 +51,16 @@ describe("the computer-use control in the title bar", () => {
 		app = mount(CuKillSwitch, { target });
 		flushSync();
 		expect(shown().textContent?.trim()).toBe("CU off");
-		expect(shown().disabled).toBe(true);
+		// Focusable, so keyboard and screen-reader users reach the reason.
+		expect(shown().disabled).toBe(false);
+		expect(shown().getAttribute("aria-disabled")).toBe("true");
 		expect(shown().getAttribute("aria-label")).toBe("Computer use is off");
-		expect(shown().title).toContain("Settings → Computer use");
+		const why = target.querySelector("#cu-off-why");
+		expect(why?.textContent).toContain("Settings → Computer use");
+		expect(shown().getAttribute("aria-describedby")).toBe("cu-off-why");
+		shown().click();
+		flushSync();
+		expect(sent).toEqual([]);
 	});
 
 	it("reads a damaged policy as off, as the daemon does", () => {

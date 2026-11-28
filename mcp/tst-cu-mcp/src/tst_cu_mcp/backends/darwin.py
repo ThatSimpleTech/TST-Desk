@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -73,17 +74,24 @@ def frontmost_entry(listing: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] |
 
 
 def on_screen_windows(listing: Iterable[Mapping[str, Any]]) -> list[WindowInfo]:
-    """The windows that take input, front to back (CU-02).
+    """Every visible window front to back, each marked whether it covers (CU-02).
 
-    The same filter as :func:`frontmost_entry`: below the Dock's level, not
-    transparent, bigger than a pixel. That keeps the session ring (screen
-    saver level, full screen) from counting as a window that hides a denied
-    app behind it.
+    All levels are kept, so a denied app's menu, popover or status item is
+    checked too. Only an opaque window below the Dock's level covers what
+    is behind it; the session ring (screen-saver level, full screen) and
+    translucent panels never shield a denied window.
     """
     found: list[WindowInfo] = []
     for entry in listing:
-        if frontmost_entry([entry]) is not None:
-            found.append(window_from_entry(entry))
+        alpha = entry.get("kCGWindowAlpha")
+        if alpha is not None and float(alpha) <= 0.0:
+            continue
+        info = window_from_entry(entry)
+        if info.width <= 1 or info.height <= 1:
+            continue
+        opaque = alpha is None or float(alpha) >= 1.0
+        covers = opaque and frontmost_entry([entry]) is not None
+        found.append(replace(info, covers=covers))
     return found
 
 
@@ -469,7 +477,7 @@ class DarwinBackend:
         return window_from_entry(frontmost_entry(listing or []))
 
     def visible_windows(self) -> list[WindowInfo] | None:
-        """On-screen windows that take input, front to back (CU-02)."""
+        """Every visible window front to back, marked whether it covers (CU-02)."""
         import Quartz
 
         listing = Quartz.CGWindowListCopyWindowInfo(

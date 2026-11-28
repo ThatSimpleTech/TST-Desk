@@ -302,8 +302,10 @@ Settings → Computer use (TD-4830) writes `~/.tst-cu-mcp/config.yaml`
 MCP server and the packaged in-process driver read that file again on every
 call, so turning computer use Off stops one that is already running; a file
 that cannot be read or parsed counts as Off (CU-01). With computer use Off the
-daemon does not offer, and refuses, every `desktop_*` and `browser_*` tool,
-and the title bar shows "CU off". The real-display ring follows `mode`
+daemon does not offer, and refuses, every built-in `desktop_*` and `browser_*`
+tool, and the title bar shows "CU off". The MCP server then also refuses
+screenshots, `hit_test`, `list_apps` and `ui_snapshot`, so an engine that
+talks to it directly reads nothing from the screen either. The real-display ring follows `mode`
 whenever the file changes (TD-5226).
 
 `scoping.denied_apps` covers the pointer, keyboard and screenshot (CU-02).
@@ -312,7 +314,11 @@ its point belongs to a denied app, in front or not; typing and key presses
 are refused while a denied app is in front. Each check runs right before
 the action, so a click is checked after its grounding call, not only before
 it. A screenshot blacks out every visible
-part of a denied app's windows. An entry matches a window's process name or
+part of a denied app's windows, listed both before and after the grab.
+A window counts with its frame (title bar and buttons), and a denied app's
+menus, popovers and overlays count too; a translucent, click-through or
+menu-level window never shields a denied window behind it. `hit_test` on a
+denied window is refused. An entry matches a window's process name or
 title, case-insensitively (a number is a pid). Where the desktop cannot list
 windows (Wayland), those actions and screenshots are refused while the list
 is not empty.

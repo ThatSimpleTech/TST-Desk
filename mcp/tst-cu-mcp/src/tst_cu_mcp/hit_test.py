@@ -60,6 +60,22 @@ def global_box_to_image(
     }
 
 
+def guarded_hit(x: float, y: float) -> dict[str, Any]:
+    """The backend's hit-test at a global point, under the same rules as a capture.
+
+    The audit of CU-01/02: a hit-test reads the accessibility node under the
+    point, values included, so it must not run while computer use is Off
+    or on a denied app's window.
+    """
+    from tst_cu_mcp import denied, safety
+    from tst_cu_mcp.backends import get_backend
+
+    safety.ensure_capture_allowed()
+    denied.refuse_at(x, y, "read")
+    raw = get_backend().hit_test(x, y)
+    return raw if isinstance(raw, dict) else {}
+
+
 def observe_at(
     x: float,
     y: float,
@@ -70,8 +86,10 @@ def observe_at(
     region: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     """Hit-test without actuating. ``coordinate_space`` matches click/move."""
-    from tst_cu_mcp.backends import UnsupportedPlatformError, get_backend
+    from tst_cu_mcp.backends import UnsupportedPlatformError
     from tst_cu_mcp.coordinates import resolve_point
+    from tst_cu_mcp.denied import DeniedAppError
+    from tst_cu_mcp.safety import KillSwitchEngaged
 
     last = last_capture()
     space = coordinate_space
@@ -98,7 +116,9 @@ def observe_at(
             image_height=height,
             region=region_dict,
         )
-        raw = get_backend().hit_test(point_x, point_y)
+        raw = guarded_hit(point_x, point_y)
+    except (KillSwitchEngaged, DeniedAppError):
+        raise
     except (UnsupportedPlatformError, RuntimeError, OSError, TypeError, ValueError):
         return empty_node(x, y)
     node = _normalize(raw, x, y)

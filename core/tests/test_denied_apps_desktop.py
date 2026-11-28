@@ -114,3 +114,11 @@ async def test_browser_tools_close_with_the_switch_too(tmp_path: Path) -> None:
         assert result.error_code == "computer_use_closed"
     finally:
         cu_gate.unbind()
+
+
+def test_an_mcp_server_named_like_a_builtin_is_not_gated() -> None:
+    from tstd import cu_gate
+
+    assert cu_gate.is_gated_tool("browser_click") and cu_gate.is_gated_tool("desktop_type")
+    assert not cu_gate.is_gated_tool("browser_use__navigate")
+    assert not cu_gate.is_gated_tool("desktop_notes__add")

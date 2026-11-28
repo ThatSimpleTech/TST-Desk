@@ -12,6 +12,7 @@ shows of denied windows and nothing else.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from typing import Any
@@ -45,11 +46,17 @@ class FakeBackend:
         self.scale = scale
         self.acts: list[str] = []
         self.cursor = (10, 10)
+        self.os_hit: WindowInfo | None = None
+        self.after: list[WindowInfo] | None = None
+        self.listed = 0
 
     def list_displays(self) -> list[DisplayInfo]:
         return [DISPLAY]
 
     def visible_windows(self) -> list[WindowInfo] | None:
+        self.listed += 1
+        if self.after is not None and self.listed > 1:
+            return self.after  # the list as it is after the grab
         return self.windows
 
     def foreground_window(self) -> WindowInfo:
@@ -57,6 +64,9 @@ class FakeBackend:
 
     def cursor_position(self) -> tuple[int, int]:
         return self.cursor
+
+    def window_under_point(self, x: float, y: float) -> WindowInfo | None:
+        return self.os_hit
 
     def capture_png(self, rect: tuple[int, int, int, int]) -> bytes:
         img = Image.new("RGB", (rect[2] * self.scale, rect[3] * self.scale), (255, 255, 255))
@@ -225,4 +235,84 @@ def test_the_macos_list_keeps_input_windows_in_order_and_drops_the_ring() -> Non
         entry("Holder", 0, size=1),
         entry("1Password", 3),
     ]
-    assert [w.process for w in on_screen_windows(listing)] == ["Safari", "1Password"]
+    assert [(w.process, w.covers) for w in on_screen_windows(listing)] == [
+        ("TST Desk ring", False),  # checked against the list, never covers
+        ("Control Center", False),
+        ("Safari", True),
+        ("1Password", True),
+    ]
+
+
+def test_a_denied_menu_in_front_and_an_overlay_over_a_denied_window(
+    backend: FakeBackend,
+) -> None:
+    menu = replace(_window("1password", 150, 10, 40, 40), covers=False)
+    overlay = replace(_window("discord", 0, 0, 200, 100), covers=False)
+    backend.windows = [menu, overlay, EDITOR, VAULT]
+    _policy(denied=["1password"])
+    with pytest.raises(denied.DeniedAppError):
+        input_control.click(160, 20)  # the denied app's menu over the editor
+    with pytest.raises(denied.DeniedAppError):
+        input_control.click(20, 50)  # the vault, under a see-through overlay
+    shot = _pixels(capture.capture(max_long_edge=10_000).png_bytes)
+    assert shot.getpixel((160, 20)) == (0, 0, 0)
+    assert shot.getpixel((20, 50)) == (0, 0, 0)
+    assert shot.getpixel((120, 80)) == (255, 255, 255)
+
+
+def test_the_os_hit_is_trusted_over_the_rectangles(backend: FakeBackend) -> None:
+    _policy(denied=["1password"])
+    backend.os_hit = VAULT  # a click-through window a rectangle cannot see through
+    with pytest.raises(denied.DeniedAppError):
+        input_control.click(120, 50)
+    assert backend.acts == []
+
+
+def test_a_window_that_moves_during_the_grab_is_blacked_out_both_places(
+    backend: FakeBackend,
+) -> None:
+    _policy(denied=["1password"])
+    backend.windows = [_window("1password", 0, 0, 40, 40)]
+    backend.after = [_window("1password", 150, 50, 40, 40)]
+    shot = _pixels(capture.capture(max_long_edge=10_000).png_bytes)
+    assert shot.getpixel((10, 10)) == (0, 0, 0)
+    assert shot.getpixel((160, 60)) == (0, 0, 0)
+    assert shot.getpixel((100, 50)) == (255, 255, 255)
+
+
+def test_a_capture_away_from_the_origin_is_offset() -> None:
+    from tst_cu_mcp.denied import _mask
+
+    vault = _window("1password", 1000, 200, 100, 50)
+    # A 200x100-point region at (900, 150) captured at 2x.
+    mask = _mask((400, 200), (900, 150, 200, 100), [vault], ("1password",))
+    assert mask.getpixel((199, 99)) == 0  # just above and left of the vault
+    assert mask.getpixel((200, 100)) == 1  # (1000, 200): the vault's corner
+    assert mask.getpixel((399, 199)) == 1  # its far corner, at the image edge
+
+
+def test_a_hit_test_reads_nothing_while_off_or_on_a_denied_window(
+    backend: FakeBackend,
+) -> None:
+    # Review of TD-5384: hit_test is offered to every sidecar client, the
+    # Grok engine's too, and returns the accessibility node with its values.
+    from tst_cu_mcp.hit_test import guarded_hit, observe_at
+
+    _policy(denied=["1password"])
+    with pytest.raises(denied.DeniedAppError):
+        observe_at(20, 50, coordinate_space="points")
+    assert guarded_hit(120, 50) == {}  # the editor: allowed, reaches the backend
+    assert backend.acts == ["hit_test"]
+    _policy(enabled=False)
+    with pytest.raises(safety.KillSwitchEngaged):
+        guarded_hit(120, 50)
+
+
+def test_the_accessibility_reads_stop_while_off(backend: FakeBackend) -> None:
+    from tst_cu_mcp import ui
+
+    _policy(enabled=False)
+    with pytest.raises(safety.KillSwitchEngaged):
+        ui.list_apps()
+    with pytest.raises(safety.KillSwitchEngaged):
+        ui.ui_snapshot("gedit")

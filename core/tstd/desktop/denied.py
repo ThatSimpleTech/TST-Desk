@@ -10,9 +10,13 @@ denied app (the name in its process or its title), nothing happens and the
 call is refused. If the window in front cannot be read while the list has
 entries, the call is refused too: the list fails closed.
 
-A pointer action aimed at a denied app's window behind the front one is not
-caught here: the OS does not say whose window is under a point without
-acting. The pane says what is enforced.
+This is the daemon's early check, before any grounding call and again
+right before a click. The full rule runs last, inside tst-cu-mcp, the code
+every driver goes through (``tst_cu_mcp.denied``): a pointer action on a
+denied app's window behind the front one is refused there, keys are
+checked against the window in front, and screenshots black out what shows
+of denied windows. A digit-only entry is a pid there; this front-window
+check matches names and titles only, and leaves pids to that layer.
 """
 
 from __future__ import annotations
