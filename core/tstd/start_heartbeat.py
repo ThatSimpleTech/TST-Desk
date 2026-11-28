@@ -52,8 +52,15 @@ class StartHeartbeat:
         return self._stop.is_set()
 
     def stop(self) -> None:
-        """Every chat is revived: the host no longer needs a heartbeat."""
+        """Every chat is revived: the host no longer needs a heartbeat.
+
+        The beat thread is joined before the file goes, so a beat already
+        under way cannot write it back with a count that then never moves,
+        which the host would read as a hang (TD-5383 review).
+        """
         self._stop.set()
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(timeout=5)
         with contextlib.suppress(OSError):
             self.path.unlink()
 
@@ -62,6 +69,8 @@ class StartHeartbeat:
             self._beat()
 
     def _beat(self) -> None:
+        if self._stop.is_set():
+            return
         body = json.dumps(
             {"pid": os.getpid(), "phase": self.phase, "progress": self.progress, "at": time.time()}
         )

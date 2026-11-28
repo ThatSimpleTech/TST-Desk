@@ -2849,17 +2849,22 @@ class Daemon:
         install_posix_shutdown_signals(self._on_signal)
         install_windows_console_shutdown(self._on_signal, self.data_dir)
 
+        # TD-5383: the start count ticks from here, while the loop is free.
+        if self.start_heartbeat is not None:
+            self._tasks.append(asyncio.create_task(self._tick_heartbeat(), name="heartbeat"))
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
 
             # Learned token ratios outlive a restart (TD-5013). Before
             # revive, so a restored loop's first call is already scaled and
             # its workspace map sized from the brain's ratio. Never raises.
-            enable_calibration_persistence(self.data_dir)
+            # Off the loop, like the audit open below: a slow step must not
+            # stop the start count and read as a hang (TD-5383 review).
+            await asyncio.to_thread(enable_calibration_persistence, self.data_dir)
 
             # Audit writer before revive so restored loops can record calls.
             # A damaged or unwritable audit.db never stops the start (ERR2B-06).
-            self._audit_writer = AuditWriter(self._open_audit())
+            self._audit_writer = AuditWriter(await asyncio.to_thread(self._open_audit))
             self._audit_writer.start()
             self._record_sandbox_egress()
 
@@ -2919,7 +2924,6 @@ class Daemon:
             # Listening now; the beat goes on, from the event loop, until
             # every chat is revived (the audit of 0.5.8).
             self.start_heartbeat.advance("listening")
-            self._tasks.append(asyncio.create_task(self._tick_heartbeat(), name="heartbeat"))
         self._restore_started = True
         self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
         if sys.platform == "darwin":
