@@ -58,6 +58,7 @@
 	aria-label="The agent's plan"
 	onkeydown={onKeydown}
 >
+	<p class="announce" role="status">The agent has a plan for you to review</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
 		<span class="title">The agent's plan</span>
@@ -248,5 +249,14 @@
 			min-height: 44px;
 			justify-content: center;
 		}
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

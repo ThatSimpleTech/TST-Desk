@@ -29,6 +29,7 @@
 </script>
 
 <article class="card" tabindex="-1" aria-label="Scheduled job proposal">
+	<p class="announce" role="status">The agent proposes a scheduled job</p>
 	<header class="card-head">
 		<span class="card-title">The agent proposes a scheduled job</span>
 		<span class="badge">Proposed by the agent in this chat</span>
@@ -206,5 +207,14 @@
 	.btn--quiet:hover,
 	.btn--reject:hover {
 		background: var(--color-lifted);
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

@@ -55,6 +55,7 @@
 	tabindex="-1"
 	aria-label="Memory proposal"
 >
+	<p class="announce" role="status">The agent proposes a change to memory</p>
 	<header class="card-head">
 		<span class="card-title">Remember this?</span>
 		<span class="badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
@@ -251,5 +252,14 @@
 	.btn--reject:hover {
 		background: var(--color-err);
 		color: var(--color-on-accent);
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

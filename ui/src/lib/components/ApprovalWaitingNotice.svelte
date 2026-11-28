@@ -10,20 +10,39 @@
 
 	onMount(() => watchModals());
 
+	let shown = $derived(modal.open && pending.length > 0);
 	let waitingIn = $derived(
 		pending.length > 0 ? chatLabel(pending[0].sessionId, sessions.rows) : ''
 	);
 </script>
 
-{#if modal.open && pending.length > 0}
-	<p class="notice" role="status" aria-live="polite">
+<!-- Always mounted: a live region that appears with its text is often not
+     read. Some screen readers treat what is outside an open aria-modal
+     dialog as inert; the visible notice still shows over it. -->
+<p class="notice" class:notice--shown={shown} role="status" aria-live="polite">
+	{#if shown}
 		{waitingIn} is waiting for approval{pending.length > 1 ? ` (${pending.length})` : ''}.
 		Close this to review it.
-	</p>
-{/if}
+	{/if}
+</p>
 
 <style>
+	/* Visually hidden, not display:none: a hidden live region is not read. */
 	.notice {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.notice--shown {
+		width: auto;
+		height: auto;
+		overflow: visible;
+		clip-path: none;
+		white-space: normal;
 		position: fixed;
 		top: var(--space-3);
 		left: 50%;

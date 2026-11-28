@@ -48,10 +48,11 @@
 
 	let armTimer: ReturnType<typeof setTimeout> | null = null;
 
+	// Its place in the bar, not on screen: scrolling the bar or the window
+	// moves every card and is not a card sliding under the pointer.
 	function place(): Place | null {
 		if (!cardEl) return null;
-		const box = cardEl.getBoundingClientRect();
-		return { x: box.left, y: box.top };
+		return { x: cardEl.offsetLeft, y: cardEl.offsetTop };
 	}
 
 	function armLater(): void {

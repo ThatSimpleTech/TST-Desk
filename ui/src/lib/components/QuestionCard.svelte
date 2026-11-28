@@ -86,6 +86,7 @@
 	aria-label={title}
 	onkeydown={onKeydown}
 >
+	<p class="announce" role="status">{title}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
 		<span class="title">{title}</span>
@@ -370,5 +371,14 @@
 		.btn kbd {
 			display: none;
 		}
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>
