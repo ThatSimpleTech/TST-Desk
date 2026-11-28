@@ -1,6 +1,6 @@
 name: CI
 
-# Default CI is three ubuntu-latest jobs. The old 3 job × 3 OS matrix
+# Default CI is ubuntu-latest jobs only. The old 3 job × 3 OS matrix
 # billed macOS at 10× and Windows at 2× on every PR and every main push,
 # which exhausted the org's $20/month Actions budget (TD-4904). macOS and
 # Windows still build on Package (workflow_dispatch or a tstdesk-v* tag).
@@ -81,8 +81,6 @@ jobs:
           TST_RELEASE_DENYLIST_TEXT: ${{ secrets.RELEASE_DENYLIST }}
           REQUIRE: ${{ github.event.pull_request.head.repo.fork != true && github.event.pull_request.user.login != 'dependabot[bot]' && '--require' || '' }}
 
-  # ── Rust ────────────────────────────────────────────────────────────
-
   # ── Computer-use MCP server ─────────────────────────────────────────
   # The package every computer-use driver goes through (tst-cu-mcp): its
   # suite never ran in CI, and three tests had been failing on main unseen
@@ -121,6 +119,8 @@ jobs:
         run: uv run pytest -q --tb=short
         env:
           PYTHONUTF8: "1"
+
+  # ── Rust ────────────────────────────────────────────────────────────
 
   rust:
     runs-on: ubuntu-latest
