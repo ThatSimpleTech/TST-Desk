@@ -124,7 +124,7 @@ async def test_stop_during_a_fold_folds_nothing_and_keeps_the_summary_coming() -
     # The summary is still being written for the next turn, not thrown away.
     await asyncio.sleep(0.1)
     assert not worker.cancelled.is_set()
-    assert helper._ahead, "the summary stays cached for the next fold"
+    assert helper._ahead, "the summary is kept for a later fold of the same span"
     helper.close()
 
 
@@ -209,5 +209,5 @@ async def test_stop_ends_a_web_fetch_question_waiting_on_the_worker() -> None:
     answer = await asyncio.wait_for(extract_answer(session, page, "what is it?", 0), 5)
     await stopper
     assert time.monotonic() - started < 2.0
-    assert "stopped" in answer
+    assert "stopped before the worker answered" in answer
     await asyncio.wait_for(worker.cancelled.wait(), 2)

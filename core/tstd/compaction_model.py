@@ -270,8 +270,9 @@ class CompactionSummarizer:
         or waited for if it is still being written.
 
         With *abort* (the turn's session), Stop ends the wait (ERR2A-05):
-        ``TurnAborted`` is raised and nothing is folded. A summary being
-        written ahead is not cancelled by it; it stays for the next turn.
+        ``TurnAborted`` is raised and nothing is folded. The summary itself
+        is not cancelled here: a later fold of the same span can still use
+        it, and any other fold cancels it as before.
         """
         if not self.enabled or not dropped:
             return None

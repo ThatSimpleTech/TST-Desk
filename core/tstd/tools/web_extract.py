@@ -184,7 +184,7 @@ async def extract_answer(
         try:
             response = await call_until_abort(call, session)
         except TurnAborted:
-            return _no_worker("the turn was stopped")
+            return "web_fetch: stopped before the worker answered the question."
     else:
         response = await call
     if isinstance(response, ProviderError):
