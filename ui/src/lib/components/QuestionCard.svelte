@@ -4,7 +4,7 @@
 	// single-choice question sends on a tap; otherwise Send sends them all.
 	// Skip (or Esc) tells the model the person chose not to answer. The
 	// phone shows this same card, so every option is a full-size tap target.
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { composing } from '../ime';
 	import Icon from './Icon.svelte';
 	import { ANSWER_TEXT_MAX, canSend, emptyDrafts, sendsOnTap, toggle, type Draft } from '../question';
@@ -29,6 +29,11 @@
 		card.questions.length === 1 ? 'The agent has a question' : `The agent has ${card.questions.length} questions`
 	);
 
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
 	// APPROVE-01: a new card never takes focus; the composer keeps it while
 	// the person types. Tab or a click reaches the card.
 
@@ -86,7 +91,7 @@
 	aria-label={title}
 	onkeydown={onKeydown}
 >
-	<p class="announce" role="status">{title}</p>
+	<p class="announce" role="status">{#if announced}{title}{/if}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
 		<span class="title">{title}</span>

@@ -4,7 +4,7 @@
 	// pinned; Edit opens the plan as text, and Approve then sends the edit;
 	// Reject keeps plan mode on. The note goes to the model either way. The
 	// phone shows this same card, so the buttons are full-size tap targets.
-	import { untrack } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import Icon from './Icon.svelte';
 	import Markdown from './chat/Markdown.svelte';
 	import { PLAN_MAX_CHARS } from '../plan-review';
@@ -28,6 +28,11 @@
 	let edited = $derived(draft.trim() !== card.plan.trim());
 	let empty = $derived(draft.trim() === '');
 
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
 	// APPROVE-01: a new card never takes focus; the composer keeps it while
 	// the person types. Tab or a click reaches the card.
 
@@ -58,7 +63,7 @@
 	aria-label="The agent's plan"
 	onkeydown={onKeydown}
 >
-	<p class="announce" role="status">The agent has a plan for you to review</p>
+	<p class="announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
 		<span class="title">The agent's plan</span>

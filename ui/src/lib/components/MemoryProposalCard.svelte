@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	// Memory proposal card (TD-2402 / TD-2403): unified diff per file,
 	// editable markdown, Accept writes via the store, Reject writes nothing.
 	import { classifyDiffLine, diffLines } from '../entry-view';
@@ -33,6 +34,11 @@
 		edits = { id: proposal.proposalId, text: { ...typedText(), [path]: value } };
 	}
 
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
 	// APPROVE-01: a new card never takes focus; the composer keeps it while
 	// the person types. Tab or a click reaches the card.
 
@@ -55,7 +61,7 @@
 	tabindex="-1"
 	aria-label="Memory proposal"
 >
-	<p class="announce" role="status">The agent proposes a change to memory</p>
+	<p class="announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
 	<header class="card-head">
 		<span class="card-title">Remember this?</span>
 		<span class="badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>

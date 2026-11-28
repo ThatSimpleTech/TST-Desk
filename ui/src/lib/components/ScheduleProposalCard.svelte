@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	// Schedule proposal card (TD-5263): a job the agent proposed. Save, or
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing.
@@ -20,6 +21,11 @@
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
 	// APPROVE-01: a new card never takes focus; the composer keeps it while
 	// the person types. Tab or a click reaches the card.
 
@@ -29,7 +35,7 @@
 </script>
 
 <article class="card" tabindex="-1" aria-label="Scheduled job proposal">
-	<p class="announce" role="status">The agent proposes a scheduled job</p>
+	<p class="announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
 	<header class="card-head">
 		<span class="card-title">The agent proposes a scheduled job</span>
 		<span class="badge">Proposed by the agent in this chat</span>

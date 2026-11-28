@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	// Steering proposal card (TD-5140): the agent's proposed edit to a
 	// steering file as a diff. Accept, or Edit then Save, is the only thing
 	// that writes it, and the daemon does the write; Reject writes nothing.
@@ -21,6 +22,11 @@
 		proposal.open && editing !== null && editing.id === proposal.proposalId ? editing : null
 	);
 
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
 	// APPROVE-01: a new card never takes focus; the composer keeps it while
 	// the person types. Tab or a click reaches the card.
 
@@ -35,7 +41,7 @@
 </script>
 
 <article class="card" tabindex="-1" aria-label="Steering edit proposal">
-	<p class="announce" role="status">The agent proposes an edit to an instructions file</p>
+	<p class="announce" role="status">{#if announced}The agent proposes an edit to an instructions file{/if}</p>
 	<header class="card-head">
 		<span class="card-title">The agent proposes a steering edit</span>
 		{#if proposal.autonomy}

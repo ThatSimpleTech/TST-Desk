@@ -47,6 +47,8 @@
 	const chord = mac ? '⌘⏎' : 'Ctrl ⏎';
 
 	let armTimer: ReturnType<typeof setTimeout> | null = null;
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
 
 	// Its place in the bar, not on screen: scrolling the bar or the window
 	// moves every card and is not a card sliding under the pointer.
@@ -61,6 +63,7 @@
 	}
 
 	onMount(() => {
+		announced = true;
 		armLater();
 		return () => {
 			if (armTimer) clearTimeout(armTimer);
@@ -143,7 +146,7 @@
 	aria-label={`Approval required${chat ? ` in ${chat}` : ''}: ${summary}`}
 	onkeydowncapture={onKeydown}
 >
-	<p class="announce" role="status">Approval needed{chat ? ` in ${chat}` : ''}: {summary}</p>
+	<p class="announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
 		<div class="head-text">
