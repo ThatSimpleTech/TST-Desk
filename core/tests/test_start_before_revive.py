@@ -250,3 +250,31 @@ async def test_a_chat_the_background_is_reviving_is_waited_for_not_missing(
         release.set()
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
+
+
+async def test_one_chat_that_cannot_be_revived_does_not_stop_the_rest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    ids = await _seed(data, work, 3)
+    real = Daemon._restore_record
+    broken = ids[1]
+
+    async def one_breaks(self: Daemon, record: object) -> None:
+        if getattr(record, "session_id", None) == broken:
+            raise RuntimeError("snapshot unreadable")
+        await real(self, record)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Daemon, "_restore_record", one_breaks)
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        assert daemon.session_registry.get(broken) is None
+        assert all(daemon.session_registry.get(i) is not None for i in ids if i != broken)
+    finally:
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)

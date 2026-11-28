@@ -3247,7 +3247,15 @@ class Daemon:
         for done, record in enumerate(order, start=1):
             if self._shutdown_event.is_set():
                 return
-            await self._restore_one(record)
+            # One chat that cannot be revived must not stop the rest
+            # (review of TD-5390): it is logged and skipped.
+            try:
+                await self._restore_one(record)
+            except Exception:
+                log.exception(
+                    "chat revive failed",
+                    extra={"extra_fields": {"session_id": record.session_id}},
+                )
             self._restore_progress = (done, total)
 
     def _prepare_restore(self) -> None:
@@ -3305,6 +3313,8 @@ class Daemon:
                     return
                 await self._restore_record(record)
         finally:
+            # A waiter still queued keeps its own reference and only waits;
+            # nothing makes a second lock, since the chat is no longer pending.
             if not lock.locked():
                 self._restore_locks.pop(record.session_id, None)
 
