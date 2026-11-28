@@ -18,6 +18,7 @@ CurrentTime = 0
 XA_WINDOW = 33
 XA_CARDINAL = 6
 XA_STRING = 31
+XA_ATOM = 4
 RR_CONNECTED = 0
 ZPIXMAP = 2
 BUTTON_LEFT = 1
@@ -502,8 +503,8 @@ def foreground_window() -> WindowInfo:
     return _describe_window(dpy, window)
 
 
-def window_at_point(x: float, y: float) -> dict[str, Any]:
-    """Topmost EWMH client containing a global pixel. Never moves the pointer."""
+def visible_windows() -> list[WindowInfo]:
+    """EWMH client windows front to back, minimized ones left out (CU-02)."""
     ns = _x11()
     dpy = display()
     root = root_window(dpy)
@@ -511,19 +512,52 @@ def window_at_point(x: float, y: float) -> dict[str, Any]:
     if not raw:
         raw = _property(dpy, root, _atom(dpy, b"_NET_CLIENT_LIST"), XA_WINDOW, 4096)
     if not raw:
-        return {}
+        return []
     size = ns.ctypes.sizeof(ns.c_ulong)
-    windows = [
+    stacking = [
         int.from_bytes(raw[offset : offset + size], byteorder="little")
         for offset in range(0, len(raw) - size + 1, size)
     ]
-    px, py = round(x), round(y)
-    for window in reversed(windows):
-        if window == 0:
+    hidden = _atom(dpy, b"_NET_WM_STATE_HIDDEN")
+    found: list[WindowInfo] = []
+    for window in reversed(stacking):
+        # The client list holds every workspace's windows; only a viewable
+        # one is on screen, so only it can hide what is behind it.
+        if window == 0 or hidden in _wm_state(dpy, window) or not _viewable(dpy, window):
             continue
         info = _describe_window(dpy, window)
-        if info.width <= 0 or info.height <= 0:
-            continue
+        if info.width > 0 and info.height > 0:
+            found.append(info)
+    return found
+
+
+_IS_VIEWABLE = 2
+
+
+def _viewable(dpy: Any, window: int) -> bool:
+    ns = _x11()
+    attrs = ns.XWindowAttributes()
+    if not ns.x11.XGetWindowAttributes(dpy, window, ns.byref(attrs)):
+        return False
+    return int(attrs.map_state) == _IS_VIEWABLE
+
+
+def _wm_state(dpy: Any, window: int) -> set[int]:
+    ns = _x11()
+    raw = _property(dpy, window, _atom(dpy, b"_NET_WM_STATE"), XA_ATOM, 64)
+    if not raw:
+        return set()
+    size = ns.ctypes.sizeof(ns.c_ulong)
+    return {
+        int.from_bytes(raw[offset : offset + size], byteorder="little")
+        for offset in range(0, len(raw) - size + 1, size)
+    }
+
+
+def window_at_point(x: float, y: float) -> dict[str, Any]:
+    """Topmost EWMH client containing a global pixel. Never moves the pointer."""
+    px, py = round(x), round(y)
+    for info in visible_windows():
         if info.x <= px < info.x + info.width and info.y <= py < info.y + info.height:
             attributes: dict[str, str] = {}
             if info.title:

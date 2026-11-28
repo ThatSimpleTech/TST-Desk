@@ -278,6 +278,10 @@ async def desktop_click(
         target=target or "",
         client=grounding_client,
     )
+    # The grounding call takes seconds; the window in front may have changed
+    # since the check above, so ask again right before the click (CU-02).
+    # The driver checks the window under the point itself, last of all.
+    await refuse_if_denied(driver)
     raw = await driver.click(
         x=aimed_x,
         y=aimed_y,

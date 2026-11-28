@@ -514,7 +514,10 @@ def foreground_window() -> WindowInfo:
         # desktop is up. Reported as an empty window rather than raised, so a
         # guard refuses cleanly instead of the tool erroring.
         return WindowInfo(title="", process="", pid=0, x=0, y=0, width=0, height=0)
+    return _describe_hwnd(ns, hwnd)
 
+
+def _describe_hwnd(ns: Any, hwnd: Any) -> WindowInfo:
     length = ns.user32.GetWindowTextLengthW(hwnd)
     title = ""
     if length > 0:
@@ -542,6 +545,73 @@ def foreground_window() -> WindowInfo:
         width=width,
         height=height,
     )
+
+
+# GetWindow walks the top-level z-order; extended styles and the DWM cloak
+# tell a real, visible window from a click-through overlay or one parked on
+# another virtual desktop.
+_GW_HWNDNEXT = 2
+_GWL_EXSTYLE = -20
+_WS_EX_TRANSPARENT = 0x20
+_DWMWA_CLOAKED = 14
+_MAX_TOP_LEVEL = 4096
+
+
+def _bind_z_order(ns: Any) -> None:
+    user32 = ns.user32
+    if getattr(user32.GetTopWindow, "argtypes", None) is not None:
+        return
+    hwnd = ns.wintypes.HWND
+    user32.GetTopWindow.argtypes = (hwnd,)
+    user32.GetTopWindow.restype = hwnd
+    user32.GetWindow.argtypes = (hwnd, ns.wintypes.UINT)
+    user32.GetWindow.restype = hwnd
+    user32.IsWindowVisible.argtypes = (hwnd,)
+    user32.IsWindowVisible.restype = ns.wintypes.BOOL
+    user32.IsIconic.argtypes = (hwnd,)
+    user32.IsIconic.restype = ns.wintypes.BOOL
+    user32.GetWindowLongW.argtypes = (hwnd, ns.ctypes.c_int)
+    user32.GetWindowLongW.restype = ns.wintypes.LONG
+
+
+def _cloaked(ns: Any, hwnd: Any) -> bool:
+    try:
+        dwm = ns.ctypes.WinDLL("dwmapi")
+    except OSError:  # pragma: no cover - dwmapi ships with Vista+
+        return False
+    value = ns.wintypes.DWORD(0)
+    result = dwm.DwmGetWindowAttribute(
+        hwnd, _DWMWA_CLOAKED, ns.ctypes.byref(value), ns.ctypes.sizeof(value)
+    )
+    return bool(result == 0 and value.value != 0)
+
+
+def visible_windows() -> list[WindowInfo]:
+    """Visible top-level windows front to back (CU-02).
+
+    Minimized, cloaked (another virtual desktop, a suspended store app) and
+    click-through windows (overlays such as the session ring) are left out:
+    none of them shows on screen or takes the click.
+    """
+    _ensure_dpi_aware()
+    ns = _win()
+    _bind_z_order(ns)
+    found: list[WindowInfo] = []
+    hwnd = ns.user32.GetTopWindow(None)
+    for _ in range(_MAX_TOP_LEVEL):
+        if not hwnd:
+            break
+        if (
+            ns.user32.IsWindowVisible(hwnd)
+            and not ns.user32.IsIconic(hwnd)
+            and not ns.user32.GetWindowLongW(hwnd, _GWL_EXSTYLE) & _WS_EX_TRANSPARENT
+            and not _cloaked(ns, hwnd)
+        ):
+            info = _describe_hwnd(ns, hwnd)
+            if info.width > 0 and info.height > 0:
+                found.append(info)
+        hwnd = ns.user32.GetWindow(hwnd, _GW_HWNDNEXT)
+    return found
 
 
 def window_at_point(x: float, y: float) -> dict[str, Any]:
@@ -853,6 +923,9 @@ class WindowsBackend:
 
     def foreground_window(self) -> WindowInfo:
         return foreground_window()
+
+    def visible_windows(self) -> list[WindowInfo] | None:
+        return visible_windows()
 
     # --- environment --------------------------------------------------------
 

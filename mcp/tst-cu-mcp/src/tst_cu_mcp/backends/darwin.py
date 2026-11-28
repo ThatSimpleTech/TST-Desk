@@ -72,6 +72,21 @@ def frontmost_entry(listing: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] |
     return None
 
 
+def on_screen_windows(listing: Iterable[Mapping[str, Any]]) -> list[WindowInfo]:
+    """The windows that take input, front to back (CU-02).
+
+    The same filter as :func:`frontmost_entry`: below the Dock's level, not
+    transparent, bigger than a pixel. That keeps the session ring (screen
+    saver level, full screen) from counting as a window that hides a denied
+    app behind it.
+    """
+    found: list[WindowInfo] = []
+    for entry in listing:
+        if frontmost_entry([entry]) is not None:
+            found.append(window_from_entry(entry))
+    return found
+
+
 def window_from_entry(entry: Mapping[str, Any] | None) -> WindowInfo:
     """Read one window-list entry into a :class:`WindowInfo`; ``None`` is empty."""
     if entry is None:
@@ -452,6 +467,16 @@ class DarwinBackend:
             Quartz.kCGNullWindowID,
         )
         return window_from_entry(frontmost_entry(listing or []))
+
+    def visible_windows(self) -> list[WindowInfo] | None:
+        """On-screen windows that take input, front to back (CU-02)."""
+        import Quartz
+
+        listing = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements,
+            Quartz.kCGNullWindowID,
+        )
+        return on_screen_windows(listing or [])
 
     # --- environment --------------------------------------------------------
 

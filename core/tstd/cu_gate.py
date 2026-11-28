@@ -1,7 +1,7 @@
 """Whether computer use may run at all, read where every desktop tool is offered and run.
 
 CU-01: "Enable computer use: Off" only wrote ~/.tst-cu-mcp/config.yaml; the
-daemon's own desktop_* tools stayed registered, offered to the model and
+daemon's own desktop_* (and browser_*) tools stayed registered, offered to the model and
 dispatched. CU-07: Stop deliberately left capture working, so the model
 could still take whole-screen screenshots while the switch read stopped.
 
@@ -15,6 +15,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 DESKTOP_PREFIX = "desktop_"
+# The audit of CU-01: the Fix names the browser tools too, and they were
+# still offered and run with the switch Off.
+GATED_PREFIXES = (DESKTOP_PREFIX, "browser_")
 
 _reason: Callable[[], str | None] = lambda: None  # noqa: E731
 
@@ -31,6 +34,11 @@ def unbind() -> None:
 
 def is_desktop_tool(name: str) -> bool:
     return name.startswith(DESKTOP_PREFIX)
+
+
+def is_gated_tool(name: str) -> bool:
+    """A tool the switch and Stop close: every desktop_* and browser_* tool."""
+    return name.startswith(GATED_PREFIXES)
 
 
 def closed_reason() -> str | None:

@@ -117,9 +117,11 @@ def capture(
     max_long_edge: int = DEFAULT_MAX_LONG_EDGE,
 ) -> ScreenshotResult:
     """Capture a display (or a region of it) and return a ScreenshotResult."""
+    from tst_cu_mcp import denied, safety
     from tst_cu_mcp.backends import get_backend
     from tst_cu_mcp.overlay import get_overlay
 
+    safety.ensure_capture_allowed()  # CU-01
     displays = list_displays()
     display = select_display(displays, display_index)
     rect = resolve_region(display, region)
@@ -131,6 +133,7 @@ def capture(
     # (acked by the helper's main thread), so the grab below is clean.
     with get_overlay().grab_hidden():
         raw = get_backend().capture_png(rect)
+    raw = denied.redact(raw, rect)  # CU-02
     png_bytes, image_w, image_h, downscaled = _encode(raw, max_long_edge)
     result = ScreenshotResult(
         png_bytes=png_bytes,

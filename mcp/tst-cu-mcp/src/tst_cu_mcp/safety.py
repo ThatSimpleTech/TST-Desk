@@ -3,7 +3,8 @@
 Since v1 is whole-desktop and autonomous (no per-action approval), this is the
 safety net. Actuation is refused if any of these hold:
 
-* config ``actuation.enabled`` is false,
+* config ``actuation.enabled`` is false (the file is re-read on every call,
+  and one that cannot be read counts as false),
 * the env var ``TST_CU_MCP_STOP`` is truthy, or
 * a stop-file exists (``$TST_CU_MCP_STOP_FILE`` or ``~/.tst-cu-mcp/STOP``).
 
@@ -29,17 +30,52 @@ class KillSwitchEngaged(RuntimeError):
 
 
 _config: Config | None = None
+# The policy file as last read: its (mtime, size, inode) and what it said.
+_file_cache: tuple[tuple[int, int, int] | None, Config] | None = None
+# What a damaged file means: nothing may act or look (CU-01 fails closed).
+_DAMAGED = Config(actuation_enabled=False)
 
 
 def set_config(config: Config | None) -> None:
-    """Install the active config (called once at startup)."""
+    """Pin a config in place of the file (tests and embedders); None unpins."""
     global _config
     _config = config
 
 
 def active_config() -> Config:
-    """The installed config or permissive defaults; readable by other modules."""
-    return _config if _config is not None else Config()
+    """The pinned config, else the policy file as it is now (CU-01).
+
+    Read on every call, like the stop-file: a server or in-process driver
+    that started before Settings turned computer use Off sees it on its
+    next action. A stat decides whether the file changed, so the common
+    case parses nothing. A file that cannot be read or parsed reads as Off.
+    """
+    if _config is not None:
+        return _config
+    return _policy_file_config()
+
+
+def _policy_file_config() -> Config:
+    global _file_cache
+    from tst_cu_mcp.config import load_config, policy_path
+
+    path = policy_path()
+    try:
+        stat = path.stat()
+        key: tuple[int, int, int] | None = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+    except FileNotFoundError:
+        key = None
+    except OSError:
+        return _DAMAGED
+    if _file_cache is not None and _file_cache[0] == key:
+        return _file_cache[1]
+    try:
+        config = load_config(path) if key is not None else Config()
+    except Exception:
+        # A half-written or hand-broken file: never guess a safety setting.
+        config = _DAMAGED
+    _file_cache = (key, config)
+    return config
 
 
 def stop_file_path(config: Config | None = None) -> Path:
@@ -93,4 +129,16 @@ def ensure_actuation_allowed() -> None:
         notify_blocked()
         raise KillSwitchEngaged(
             f"actuation halted by kill-switch stop-file {path}; delete it to resume"
+        )
+
+
+def ensure_capture_allowed() -> None:
+    """Refuse a screenshot while computer use is Off in Settings (CU-01).
+
+    Only the switch: the stop-file and env halt the hands, not the eyes.
+    """
+    if not active_config().actuation_enabled:
+        raise KillSwitchEngaged(
+            "computer use is turned off in Settings (actuation.enabled = false); "
+            "nothing was captured"
         )

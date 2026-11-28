@@ -1314,11 +1314,11 @@ async def _build_assistant_tool_call(
 def _cu_offered(
     definitions: list[ProviderToolDefinition] | None,
 ) -> list[ProviderToolDefinition] | None:
-    """CU-01: the desktop tools are not offered while computer use is off or stopped."""
+    """CU-01: desktop and browser tools are not offered while computer use is off or stopped."""
     if definitions is None or cu_gate.closed_reason() is None:
         return definitions
     return [
-        d for d in definitions if d.function is None or not cu_gate.is_desktop_tool(d.function.name)
+        d for d in definitions if d.function is None or not cu_gate.is_gated_tool(d.function.name)
     ]
 
 

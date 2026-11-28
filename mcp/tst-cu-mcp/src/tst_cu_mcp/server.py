@@ -521,7 +521,10 @@ def run() -> None:
     from tst_cu_mcp.overlay import get_overlay
 
     configure_logging()
-    safety.set_config(load_config())
+    # Validate at start so a broken file is reported now; the policy itself
+    # is read again on every call (CU-01), never kept from here.
+    load_config()
+    safety.set_config(None)
     # The packaged helper takes seconds to start; begin now, not on the
     # agent's first action (TD-5230). A no-op where the overlay is off.
     get_overlay().prewarm()
