@@ -23,6 +23,7 @@ import copy
 import hashlib
 import itertools
 import json
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -48,7 +49,7 @@ from .config_editor_plan import (
     shipped_raw,
 )
 from .config_editor_wire import ConfigNode
-from .config_txn import check_contained, unshare
+from .config_txn import _line_of, check_contained, unshare
 from .config_write import _atomic_write
 from .config_yaml_emit import PathPart, YamlEditError
 from .config_yaml_nodes import anchored_paths
@@ -174,6 +175,18 @@ def _masked(node: ConfigNode, value: Any) -> Any:
     return _scrub(value)
 
 
+def _split(original: str, keys: tuple[str, ...]) -> str:
+    """*original* with the edited key split off any anchor, line endings kept."""
+    if not keys:
+        return original
+    crlf = "\r\n" in original
+    plain = original.replace("\r\n", "\n") if crlf else original
+    split = unshare(plain, keys, whole=True)
+    if split == plain:
+        return original
+    return split.replace("\n", "\r\n") if crlf else split
+
+
 def _edited_root(text: str, keys: tuple[str, ...]) -> tuple[str, ...]:
     """The path an edit may change: *keys*, or the first of them the file lacks.
 
@@ -186,6 +199,35 @@ def _edited_root(text: str, keys: tuple[str, ...]) -> tuple[str, ...]:
             return keys[: i + 1]
         node = node[key]
     return keys
+
+
+def _inline_merge_under(lines: list[str], path: list[PathPart]) -> bool:
+    """Whether the block at *path* (or one above it) merges an inline mapping."""
+    for depth in range(1, len(path) + 1):
+        at = _line_of(lines, tuple(str(x) for x in path[:depth]))
+        if at < 0:
+            return False
+        child = next(
+            (
+                _indent_of(lines[i])
+                for i in range(at + 1, len(lines))
+                if lines[i].strip() and not lines[i].strip().startswith("#")
+            ),
+            None,
+        )
+        if child is None or child <= _indent_of(lines[at]):
+            continue
+        for i in range(at + 1, len(lines)):
+            stripped = lines[i].strip()
+            if stripped and not stripped.startswith("#") and _indent_of(lines[i]) < child:
+                break
+            if _indent_of(lines[i]) == child and re.match(r"^<<\s*:\s*\{", stripped):
+                return True
+    return False
+
+
+def _indent_of(line: str) -> int:
+    return len(line) - len(line.lstrip())
 
 
 def _locked(text: str) -> list[list[PathPart]]:
@@ -202,17 +244,14 @@ def _locked(text: str) -> list[list[PathPart]]:
     if root is None:
         return []
     locked: list[list[PathPart]] = []
+    inline_merge = re.compile(r"^\s*<<\s*:\s*\{")
+    lines = text.split("\n")
     for p in anchored_paths(root):
         if any(isinstance(part, int) for part in p):
             locked.append(p)
             continue
-        # Locked only where splitting cannot free it (an inline merge, say).
-        try:
-            split = yaml.compose(unshare(text, tuple(str(x) for x in p)), Loader=yaml.SafeLoader)
-        except (ConfigError, yaml.YAMLError):
-            locked.append(p)
-            continue
-        if split is not None and p in anchored_paths(split):
+        # A merge of an inline mapping has no anchor to split from.
+        if any(inline_merge.match(line) for line in lines) and _inline_merge_under(lines, p):
             locked.append(p)
     return locked
 
@@ -281,11 +320,12 @@ def apply_edit(
     # An entry shared through an anchor gets its own copy first, so the edit
     # lands on it alone instead of being refused (audit of 0.5.8).
     try:
-        text = unshare(original, keys) if keys else original
+        text = _split(original, keys)
     except ConfigError as e:
         raise ConfigEditRefused("write_failed", str(e)) from e
     raw = _parse(text)
-    if any(isinstance(p, int) for p in path) and version != version_of(text):
+    # The version the window saw is of the file as it was, not as split.
+    if any(isinstance(p, int) for p in path) and version != version_of(original):
         raise ConfigEditRefused("stale", "config.yaml changed since this page loaded; try again")
     try:
         plan = plan_set(text, raw, path, value) if action == "set" else plan_reset(text, raw, path)

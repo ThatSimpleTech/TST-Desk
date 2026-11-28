@@ -247,7 +247,7 @@ def delete_preset(name: str, path: Path | None = None) -> Path:
         )
 
     old_text = config_path.read_text(encoding="utf-8")
-    lines = unshare(old_text, ("presets", name)).split("\n")
+    lines = unshare(old_text, ("presets", name), whole=True).split("\n")
     start, end, _entry_indent, (header, _presets_end) = _entry_bounds(lines, name, config_path)
     del lines[start:end]
     remaining = [n for n in config.presets if n != name]

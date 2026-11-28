@@ -121,6 +121,26 @@ def _key_and_value(line: str) -> tuple[str, str] | None:
     return key.strip().strip("\"'"), rest.split(" #", 1)[0].strip()
 
 
+_BLOCK_SCALAR = re.compile(r":\s*[|>][-+0-9]*\s*(#.*)?$")
+
+
+def _scalar_lines(lines: Sequence[str]) -> set[int]:
+    """Lines inside a block scalar (`key: |`): text, never keys or aliases."""
+    inside: set[int] = set()
+    i = 0
+    while i < len(lines):
+        if _BLOCK_SCALAR.search(lines[i].split(" #", 1)[0] if " #" in lines[i] else lines[i]):
+            base = _indent(lines[i])
+            j = i + 1
+            while j < len(lines) and (not lines[j].strip() or _indent(lines[j]) > base):
+                inside.add(j)
+                j += 1
+            i = j
+            continue
+        i += 1
+    return inside
+
+
 def _path_of(lines: Sequence[str], index: int) -> Path_:
     """The key path of the mapping key on *index*, from its parents' indents."""
     parts: list[str] = []
@@ -189,9 +209,12 @@ def _expand(lines: list[str], at: int, value: Any) -> None:
 
 
 def _uses(lines: Sequence[str], name: str) -> list[int]:
-    """Lines that read anchor *name*: ``key: *name`` or ``<<: *name``."""
+    """Lines that read anchor *name*: ``key: *name``, ``- *name`` or ``<<: *name``."""
     found = []
+    text = _scalar_lines(lines)
     for i, line in enumerate(lines):
+        if i in text:
+            continue
         stripped = line.strip()
         merge = _MERGE.match(stripped)
         if merge is not None:
@@ -235,7 +258,10 @@ def _own_merge(lines: Sequence[str], at: int) -> int:
 def _inner_anchors(lines: Sequence[str], at: int) -> list[str]:
     """Anchors defined inside the block on *at* (on a key or a list item)."""
     names: list[str] = []
+    text = _scalar_lines(lines)
     for i in range(at + 1, _block_end(lines, at)):
+        if i in text:
+            continue
         stripped = lines[i].strip().removeprefix("- ")
         value = (
             stripped.partition(":")[2].split(" #", 1)[0].strip() if ":" in stripped else stripped
@@ -258,8 +284,21 @@ def shared_on_path(text: str, path: Path_) -> list[Path_]:
         kv = _key_and_value(lines[at])
         assert kv is not None
         value = kv[1]
-        if _ALIAS.match(value):
-            out.append(path[:depth])
+        alias = _ALIAS.match(value)
+        if alias is not None:
+            # Shared with the anchor's owner and everything else that reads it.
+            name = alias.group(1)
+            for i, line in enumerate(lines):
+                kv2 = _key_and_value(line)
+                owner = _ANCHOR.match(kv2[1]) if kv2 is not None else None
+                if owner is not None and owner.group(1) == name:
+                    out.append(_path_of(lines, i))
+            for i in _uses(lines, name):
+                reader = _path_of(lines, i)
+                if _MERGE.match(lines[i].strip()):
+                    reader = reader[:-1]
+                if reader != path[:depth]:
+                    out.append(reader)
             continue
         anchor = _ANCHOR.match(value)
         if anchor is not None:
@@ -276,8 +315,11 @@ def shared_on_path(text: str, path: Path_) -> list[Path_]:
     return out
 
 
-def unshare(text: str, path: Path_) -> str:
+def unshare(text: str, path: Path_, *, whole: bool = False) -> str:
     """*text* with the entries on *path* no longer shared with any other.
+
+    *whole* says the node at *path* itself is replaced or removed (a reset, a
+    delete), so readers of anchors defined inside it get their copies too.
 
     Walking down *path*: an entry that is an alias (``copy: *whole``) or holds
     a merge key becomes a plain copy of what it resolved to; an entry that is
@@ -309,7 +351,7 @@ def unshare(text: str, path: Path_) -> str:
             # At the edited node itself, an anchor defined anywhere in its
             # block may be read from outside it: a reset of the whole block
             # would leave those readers dangling.
-            if depth == len(path) and _split_inner_readers(lines, at, tree):
+            if whole and depth == len(path) and _split_inner_readers(lines, at, tree):
                 changed = True
                 break
             anchor = _ANCHOR.match(value)

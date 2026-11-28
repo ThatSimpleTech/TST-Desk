@@ -69,3 +69,29 @@ def test_windows_line_endings_are_kept(tmp_path: Path) -> None:
     save_tier_slug("team", "worker", "renamed", path)
     data = path.read_bytes()
     assert b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
+
+
+DOCS = "presets:\n  main:\n    brain: &a\n      slug: m/x\n    worker: *a\n    validator: *a\n"
+
+
+def test_every_role_in_the_docs_shape_is_marked_shared() -> None:
+    # Review 2 of TD-5381: worker and validator showed no mark.
+    assert sorted(shared_with(DOCS, "main", "brain")) == ["main.validator", "main.worker"]
+    assert sorted(shared_with(DOCS, "main", "worker")) == ["main.brain", "main.validator"]
+    assert sorted(shared_with(DOCS, "main", "validator")) == ["main.brain", "main.worker"]
+
+
+def test_a_shared_list_item_does_not_block_an_unrelated_edit() -> None:
+    text = (
+        "presets:\n  main:\n    brain:\n      slug: m/x\n      fallbacks:\n        - &fb\n"
+        "          slug: f/1\n    worker:\n      slug: m/y\n      fallbacks:\n        - *fb\n"
+    )
+    assert unshare(text, ("presets", "main", "brain")) == text
+
+
+def test_an_alias_inside_a_block_scalar_is_text() -> None:
+    text = (
+        "presets:\n  main:\n    description: |\n      worker: *a means shared\n"
+        "    brain: &a\n      slug: m/x\n"
+    )
+    assert unshare(text, ("presets", "main", "brain")) == text
