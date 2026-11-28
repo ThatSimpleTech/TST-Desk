@@ -109,6 +109,8 @@ class McpSupervisor:
         self._refresh_again: set[str] = set()
         # The background start (PERF2-12) and its rows so far, by server.
         self._loading: asyncio.Task[None] | None = None
+        # Set by aclose(): a later attach must not start the servers again.
+        self._closed = False
         self._rows: dict[str, McpServerStatus] = {}
 
     def doctor_rows(self) -> list[McpServerStatus]:
@@ -121,19 +123,35 @@ class McpSupervisor:
         A new chat calls this and attaches what is up; a server that comes
         up later adds its tools to every attached chat as it does.
         """
-        if self._loading is None and not self._loaded:
+        if self._closed or self._loaded:
+            return
+        if self._loading is None or self._loading.done():
             self._loading = asyncio.get_running_loop().create_task(
                 self._load(self._config), name="mcp-start"
             )
 
     async def ensure_loaded(self) -> list[McpServerStatus]:
-        """Wait for every listed server to come up or fail. Never raises."""
+        """Wait for every listed server to come up or fail. Never raises.
+
+        An explicit ask, so it loads again after ``aclose``; the implicit
+        ``start`` from a chat attaching does not.
+        """
+        self._closed = False
         self.start()
-        loading = self._loading
-        if loading is not None:
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.shield(loading)
+        await self._wait_for_load()
         return list(self._statuses)
+
+    async def _wait_for_load(self) -> None:
+        loading = self._loading
+        if loading is None:
+            return
+        try:
+            await asyncio.shield(loading)
+        except asyncio.CancelledError:
+            # The load was stopped (reload, close): its rows so far stand.
+            # A cancel of this caller itself still propagates.
+            if not loading.cancelled():
+                raise
 
     def attach(self, registry: ToolRegistry, dispatcher: ToolDispatcher) -> None:
         """Register live MCP tools and their dispatcher handlers.
@@ -211,6 +229,7 @@ class McpSupervisor:
         excluded: list[ExcludedTool],
     ) -> None:
         row = _ok_row(server_id, live.client, tools, excluded)
+        self._rows[server_id] = row
         self._statuses = [row if s.server_id == server_id else s for s in self._statuses]
 
     async def reload(self, config: McpConfig) -> list[McpServerStatus]:
@@ -225,9 +244,17 @@ class McpSupervisor:
             await self._reset_unlocked()
             self._config = config
             self._loaded = False
-        return await self.ensure_loaded()
+            self._closed = False
+            # Under the lock, so a second reload waits for this one's rows.
+            self.start()
+            await self._wait_for_load()
+            return list(self._statuses)
 
     async def aclose(self) -> None:
+        # Stop a running start before waiting for the lock: a reload holds
+        # it while its servers come up, and shutdown must not wait for them.
+        self._closed = True
+        await self._stop_loading()
         async with self._lock:
             await self._stop_loading()
             await self._reset_unlocked()
@@ -278,7 +305,10 @@ class McpSupervisor:
     async def _bring_up(self, server_id: str, spec: McpServerConfig) -> None:
         cap = self._startup_timeout(spec) * 2 + _CAP_MARGIN_SECONDS
         try:
-            status, live = await asyncio.wait_for(self._connect_one(server_id, spec), cap)
+            # In this task, not wait_for's own on 3.11: a cancel can never
+            # land after the connect returned and drop its live client.
+            async with asyncio.timeout(cap):
+                status, live = await self._connect_one(server_id, spec)
         except TimeoutError:
             log.warning(
                 "mcp server start passed its cap",

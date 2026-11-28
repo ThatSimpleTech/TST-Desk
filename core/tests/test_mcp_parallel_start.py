@@ -161,3 +161,63 @@ async def test_a_server_that_raises_is_a_failed_row_and_the_rest_start(
         ("s01", "fail"),
         ("s02", "ok"),
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_cancelled_doctor_wait_propagates_and_the_start_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    supervisor = _supervisor(1)
+    gate = asyncio.Event()
+
+    async def connect(
+        server_id: str, spec: McpServerConfig
+    ) -> tuple[McpServerStatus, _LiveServer | None]:
+        await gate.wait()
+        return McpServerStatus(server_id=server_id, status="ok", detail="ready"), None
+
+    monkeypatch.setattr(supervisor, "_connect_one", connect)
+    waiter = asyncio.create_task(supervisor.ensure_loaded())
+    await asyncio.sleep(0.05)
+    waiter.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await waiter
+    gate.set()
+    statuses = await supervisor.ensure_loaded()
+    assert [s.status for s in statuses] == ["ok"]
+
+
+@pytest.mark.asyncio
+async def test_two_reloads_each_get_their_own_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    supervisor = _supervisor(1)
+
+    async def connect(
+        server_id: str, spec: McpServerConfig
+    ) -> tuple[McpServerStatus, _LiveServer | None]:
+        await asyncio.sleep(0.05)
+        return McpServerStatus(server_id=server_id, status="ok", detail="ready"), None
+
+    monkeypatch.setattr(supervisor, "_connect_one", connect)
+    first = McpConfig(servers={"a": McpServerConfig(transport="stdio", command=["/bin/true"])})
+    second = McpConfig(servers={"b": McpServerConfig(transport="stdio", command=["/bin/true"])})
+    rows_a, rows_b = await asyncio.gather(supervisor.reload(first), supervisor.reload(second))
+    assert [r.server_id for r in rows_a] == ["a"]
+    assert [r.server_id for r in rows_b] == ["b"]
+
+
+@pytest.mark.asyncio
+async def test_after_close_an_attach_starts_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    supervisor = _supervisor(1)
+    started: list[str] = []
+
+    async def connect(
+        server_id: str, spec: McpServerConfig
+    ) -> tuple[McpServerStatus, _LiveServer | None]:
+        started.append(server_id)
+        return McpServerStatus(server_id=server_id, status="ok", detail="ready"), None
+
+    monkeypatch.setattr(supervisor, "_connect_one", connect)
+    await supervisor.aclose()
+    supervisor.start()
+    await asyncio.sleep(0.05)
+    assert started == []
