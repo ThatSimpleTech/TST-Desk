@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 import websockets.exceptions
 from pydantic import ValidationError
@@ -177,7 +178,14 @@ from .local_worker import (
     session_is_cu_heavy,
     tier_state_event,
 )
-from .logging import get_logger, log_directory, redact_structure, setup_logging, user_data_dir
+from .logging import (
+    get_logger,
+    log_directory,
+    redact_structure,
+    scrub_old_logs,
+    setup_logging,
+    user_data_dir,
+)
 from .loop import ProviderLike, agent_loop, brain_manifest_config
 from .machine_pairing import DialPolicy
 from .mcp.loader import McpSupervisor
@@ -214,6 +222,7 @@ from .model_setup import (
     list_endpoint_models,
     preset_name_for,
 )
+from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
 from .notify.ntfy import send as send_ntfy_notify
@@ -799,6 +808,16 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
     return kind, ids
 
 
+def _name_log_hosts(config: ModelConfig) -> None:
+    """LIVE2-01: the request log names a configured key's host by the key's name."""
+    hosts: dict[str, str] = {}
+    for cred in config.credentials.values():
+        host = urlsplit(cred.base_url).hostname if cred.base_url else None
+        if host:
+            hosts[host] = cred.name
+    name_log_hosts(hosts)
+
+
 def _snapshot_slugs(config: ModelConfig) -> dict[str, dict[str, str | None]]:
     """Every preset's slugs as configured, captured before discovery runs.
 
@@ -1275,6 +1294,7 @@ class Daemon:
         self.config_path = config_yaml_path(self.data_dir)
         # SETMODEL-04: a config.yaml that does not load never stops the start.
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
+        _name_log_hosts(self.config)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -1903,6 +1923,7 @@ class Daemon:
         # back to what the loader chose.
         keep = live if live in loaded.presets else loaded.active_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
+        _name_log_hosts(self.config)
         # TD-5295: the trust card judges a repo's sandbox against this.
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
@@ -3481,6 +3502,13 @@ class Daemon:
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
+        if isinstance(event, UserTurn) and isinstance(session_id, str):
+            # SECUX2-01 (review of TD-5380): a project file changed since the
+            # chat opened was left out of this turn; bring the card back. Its
+            # own `if`: the chain below has a UserTurn branch of its own.
+            sess = self.session_registry.get(session_id)
+            if sess is not None and folder_trust_bound() is not None:
+                await self._emit_working_context(sess, config_source(sess), unless_logged=True)
         if isinstance(event, SessionStateEvent):
             # ``running`` is liveness (TD-1714): a revive's loop logs it on
             # every start, as the stop logs its cancel. Stamped as use, each
@@ -7535,7 +7563,18 @@ class Daemon:
         found = self.session_registry.get(msg.session_id)
         if found is None:
             return build_error("session_not_found", f"Session {msg.session_id!r} not found")
-        view = await asyncio.to_thread(self.folder_trust.decide, found.workspace_path, msg.trust)
+        if msg.trust and msg.shown is None:
+            # Review of TD-5380: an answer that does not say what it saw
+            # (an older window, a peer) would trust whatever is on disk.
+            return build_error(
+                "update_needed",
+                "Update TST Desk on this device to trust a folder: this version "
+                "cannot show what it would trust.",
+                in_reply_to=msg.type,
+            )
+        view = await asyncio.to_thread(
+            self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
+        )
         log.info(
             "folder trust decided",
             extra={"extra_fields": {"folder": view.folder, "trust": msg.trust}},
@@ -7992,6 +8031,10 @@ def main() -> None:
             extra={"extra_fields": {"data_dir": str(data_dir)}},
         )
         raise SystemExit(1)
+
+    # LIVE2-01: clean what an older build logged, now that this daemon alone
+    # owns the folder (a second start never touches the first one's log).
+    scrub_old_logs(log_directory(data_dir))
 
     # The host waits on this beat, not a fixed clock, until the port opens.
     heartbeat = StartHeartbeat(data_dir).start()

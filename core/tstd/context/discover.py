@@ -187,6 +187,11 @@ class SteeringFileResolver:
 
         # 2. Workspace root — team conventions, git-tracked.
         root_result = self._agents_or_claude(workspace) if instructions else None
+        # Each file as it is now: content changed from outside waits (audit 0.5.8).
+        if root_result is not None and not folder_trust.allows_file(
+            workspace, "instructions", root_result[0]
+        ):
+            root_result = None
         if root_result is not None:
             sources.append(
                 SteeringSource(
@@ -205,13 +210,18 @@ class SteeringFileResolver:
             sources.extend(
                 SteeringSource(path=rule_path, precedence=Precedence.RULES)
                 for rule_path in sorted(rules_dir.glob("*.md"))
+                if folder_trust.allows_file(workspace, "rules", rule_path)
             )
 
         # 4. Nested — subtree-specific steering files, shallowest first
         #    so deeper (more specific) files come later and override.
         #    Never below the home folder itself (TD-5004).
         if instructions and not self.is_home_workspace(workspace):
-            sources.extend(self._nested_sources(workspace))
+            sources.extend(
+                source
+                for source in self._nested_sources(workspace)
+                if folder_trust.allows_file(workspace, "instructions", source.path)
+            )
 
         return sources
 

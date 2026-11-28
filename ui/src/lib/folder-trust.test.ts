@@ -74,7 +74,7 @@ describe("the folder trust card", () => {
       folder: "/work/repo",
       state: "pending",
       files: [
-        { kind: "instructions", path: "AGENTS.md" },
+        { kind: "instructions", path: "AGENTS.md", sha256: "a".repeat(64) },
         { kind: "rules", path: ".tst/rules/style.md" },
       ],
     });
@@ -82,7 +82,13 @@ describe("the folder trust card", () => {
     expect(target.textContent).toContain("AGENTS.md");
     expect(target.textContent).toContain(".tst/rules/style.md");
     button("Trust this folder")?.click();
-    expect(clientSent).toContainEqual({ type: "decide_folder_trust", session_id: "s1", trust: true });
+    // The answer carries the hash of each file's text as the card showed it.
+    expect(clientSent).toContainEqual({
+      type: "decide_folder_trust",
+      session_id: "s1",
+      trust: true,
+      shown: { "AGENTS.md": "a".repeat(64) },
+    });
   });
 
   it("says when only new kinds wait", () => {

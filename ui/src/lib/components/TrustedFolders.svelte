@@ -8,14 +8,16 @@
 		instructions: 'instructions',
 		rules: 'rules',
 		skills: 'skills',
-		workers: 'workers'
+		workers: 'workers',
+		memory: 'memory',
+		commands: 'commands'
 	};
 </script>
 
 <section class="folders" aria-label="Trusted project folders">
 	<p class="title">Trusted project folders</p>
 	<p class="hint">
-		A project's own AGENTS.md, rules, skills and workers load only in these folders. Revoke one and
+		A project's own AGENTS.md, rules, skills, workers, memory and commands load only in these folders, and only as you trusted them: a file changed outside TST Desk asks again. Revoke one and
 		its next chat asks again.
 	</p>
 	{#if settings.trustedFolders.length === 0}
