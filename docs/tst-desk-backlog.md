@@ -15699,3 +15699,124 @@ Inspection findings CHAT-02, COMPOSER-01 (high).
 **Size:** 2 · **Status:** Done
 
 **Notes:** `fork_from` does not yet carry the original turn's files.
+
+### TD-5371 — Liveness writes are batched, the plugin scan is cached, jobs start before revive ends
+
+Inspection finding PERF-02 (high), the audit's remainder.
+
+- [x] A loop's `running` state and other no-touch liveness writes join one store write.
+- [x] The plugin entry-point scan runs once per process.
+- [x] The scheduler starts once the chats a job's approval waits in are revived, not every chat.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5380 — Memory and commands wait for folder trust; trust is by content
+
+Inspection finding SECUX2-01 (critical), the audit's gaps.
+
+- [x] `.tst/memory/MEMORY.md` and `.tst/commands/` are gated like instruction files.
+- [x] Trust records each file's hash; a change from outside asks again; TST Desk's own writes stay trusted.
+- [x] The trust card shows each file's text (about 40 lines, then Show all).
+
+**Size:** 5 · **Status:** Done
+
+### TD-5381 — A config change is one checked write; a shared entry is split, not refused
+
+Inspection findings SETMODEL-01/02 (critical, high), ONBOARD-01 (critical), the audit's gaps.
+
+- [x] Every config writer goes through one transaction: parsed trees are diffed and only the intended paths may change.
+- [x] A write through an anchor splits the entry; docs-style `brain: &x` configs work.
+- [x] Settings marks a shared entry and offers "Give this role its own entry".
+
+**Size:** 5 · **Status:** Done
+
+### TD-5382 — The request log names a host class only
+
+Inspection finding LIVE2-01 (high), the audit's gap.
+
+- [x] `tstd.http` logs local / lan / tailnet / a configured name / internet, never the host or path.
+- [x] Rotated `tstd.log.N` files are made owner-only and scrubbed at start.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5383 — The start heartbeat counts progress; 30 s without it is a hang
+
+The audit's new problem with TD-5359.
+
+- [x] The beat carries a progress count from the event loop; the host restarts a daemon whose count stalls for 30 s, before or after it listens.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5384 — Off stops every driver; denied apps hold for the pointer, keys and screenshots
+
+Inspection findings CU-01, CU-02 (high), the audit's gaps.
+
+- [x] tst-cu-mcp and the in-process driver read the policy on every call; a damaged file reads as Off.
+- [x] Off gates `browser_*` too, and screenshots, hit-tests and accessibility reads; the title bar shows "CU off".
+- [x] A pointer action on a denied window is refused, in front or not; keys while one is in front.
+- [x] Screenshots black out what shows of denied windows; the front window is checked again after grounding.
+
+**Size:** 8 · **Status:** Done
+
+**Notes:** No OS-level hit-test on macOS and X11; X11 popups with no pid or title are not attributed.
+
+### TD-5385 — Stop ends a waiting compaction summary and worker verdict
+
+Inspection finding ERR2A-05 (high), the audit's gap.
+
+- [x] The worker verdict, the auto fold's summary and `web_fetch`'s question pass are raced against Stop.
+- [x] A stopped turn raises no new approval card and folds nothing.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5386 — A newer version's data is left alone
+
+Inspection findings UPGRADE-01 (critical), UPGRADE-02 (high), the audit's gaps in scope.
+
+- [x] The data stamp compares the app version as well as the format.
+- [x] Newer templates and phone permissions are neither read as empty nor overwritten, and the window says why.
+- [x] Read-only mode writes no copy of the session store.
+
+**Size:** 3 · **Status:** Done
+
+**Notes:** No "continue with a backup" choice; strict config sections and the user-triggered rebuild remain.
+
+### TD-5387 — A rebuilt chat list keeps workspace, title, archive state and preset
+
+Inspection finding ERR2B-04 (high), the audit's gaps.
+
+- [x] The rebuild finds the workspace in the event log when the conversation has no `Workspace root:` line.
+- [x] Each session folder keeps `meta.json`; a rebuild and a `.bak` restore read it.
+- [x] `.damaged` copies never replace one another.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5388 — No card takes focus; a waiting card is said over modals; a moved card re-arms
+
+Inspection findings APPROVE-01 (critical), INTERACT-02 (high), the audit's gaps.
+
+- [x] Question, plan, memory, schedule and steering cards never take focus and announce themselves.
+- [x] An approval waiting behind an open modal is said above it.
+- [x] A card that moved since it armed ignores the press and arms again in its new place.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5389 — A safe start that does not reopen the last chat
+
+Inspection finding CHAT-01 (critical), the audit's gap.
+
+- [x] ⌘⌥⇧R / Ctrl+Alt+Shift+R, the palette's "Safe start…", or `?safe` reload on New chat.
+- [x] Safe start ends when a chat is picked; storage failures never block a start.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** No shadow root around chat HTML (optional; the allow-list strips style).
+
+### TD-5390 — A chat being revived is waited for, not "not found"
+
+Found while checking 0.5.10.
+
+- [x] A message for a chat the background revive is in the middle of waits for it.
+- [x] One chat that cannot be revived does not stop the background revive.
+
+**Size:** 2 · **Status:** Done
