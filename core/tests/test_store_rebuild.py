@@ -81,11 +81,81 @@ async def test_a_backup_one_save_behind_takes_the_folders_newer_title(tmp_path: 
 
 
 async def test_a_deleted_chat_does_not_come_back(tmp_path: Path) -> None:
+    import shutil
+
     data = tmp_path / "d"
     store = SessionStore(data)
     await store.upsert("s1", "/work/app", "idle")
-    await store.set_title("s1", "Gone")  # no folder yet: nothing is written
+    (data / "sessions" / "s1").mkdir(parents=True)
+    await store.set_title("s1", "Gone")
+    assert (data / "sessions" / "s1" / "meta.json").exists()
+    await store.remove("s1")
+    shutil.rmtree(data / "sessions" / "s1")  # as SessionPersist.remove does
+    await store.set_title("s1", "late write")  # a rename racing the delete
+    _damage(data)
+    assert SessionStore(data).get("s1") is None
+
+
+async def test_a_new_chat_keeps_its_meta_once_its_folder_exists(tmp_path: Path) -> None:
+    # Review of TD-5387: a chat is created before its folder; the meta was
+    # cached as written and never written, so its preset was lost.
+    data = tmp_path / "d"
+    store = SessionStore(data)
+    await store.upsert("s1", "/work/app", "idle", preset="fast")
     assert not (data / "sessions" / "s1").exists()
+    (data / "sessions" / "s1").mkdir(parents=True)  # its first event lands
+    await store.touch("s1")  # its first turn
+    _damage(data)
+    record = SessionStore(data).get("s1")
+    assert record is not None and record.preset == "fast"
+
+
+async def test_a_log_that_is_not_utf8_never_stops_a_recovery(tmp_path: Path) -> None:
+    data = tmp_path / "d"
+    folder = data / "sessions" / "s1"
+    folder.mkdir(parents=True)
+    (folder / "events.jsonl").write_bytes(
+        b'{"type": "boundary_update", "folder_trust": {"folder": "/work/app"}}\n'
+        b'{"type": "user_turn", "content": "caf\xc3'  # cut mid-character
+    )
+    (data / "sessions" / "s2").mkdir()
+    (data / "sessions" / "s2" / "meta.json").write_text(json.dumps({"workspace_path": "/work/b"}))
+    _damage(data)
+    store = SessionStore(data)
+    assert store.recovery is not None
+    assert {r.session_id for r in store.records()} == {"s1", "s2"}
+
+
+async def test_a_worktree_chat_keeps_its_worktree(tmp_path: Path) -> None:
+    data = tmp_path / "d"
+    store = SessionStore(data)
+    tree = {"path": "/work/app/.tst/worktrees/x", "branch": "tst/x", "filled": True}
+    await store.upsert("s1", "/work/app", "idle", worktree=tree)
+    (data / "sessions" / "s1").mkdir(parents=True)
+    await store.touch("s1")
+    _damage(data)
+    record = SessionStore(data).get("s1")
+    assert record is not None and record.worktree == tree and record.workspace_path == "/work/app"
+
+
+async def test_a_title_cleared_on_purpose_stays_cleared(tmp_path: Path) -> None:
+    data = tmp_path / "d"
+    store = SessionStore(data)
+    await store.upsert("s1", "/work/app", "idle")
+    (data / "sessions" / "s1").mkdir(parents=True)
+    await store.set_title("s1", "Old name")
+    await store.set_title("s1", "")  # back to no title (no auto title either)
+    (data / "sessions.json").write_text("not json", encoding="utf-8")
+    record = SessionStore(data).get("s1")
+    assert record is not None and record.title is None
+
+
+def test_windows_and_unc_folders_count_and_drive_relative_does_not() -> None:
+    from tstd.store_recovery import _absolute
+
+    assert _absolute("/work/app") and _absolute("C:\\work") and _absolute("D:/work")
+    assert _absolute("\\\\server\\share\\app")
+    assert not _absolute("C:work") and not _absolute("work")
 
 
 def test_two_damages_in_one_second_keep_both_copies(tmp_path: Path) -> None:

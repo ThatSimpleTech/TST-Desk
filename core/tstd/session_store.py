@@ -231,6 +231,10 @@ class SessionStore:
         if touch:
             record.updated_at = _now_iso()
         await self._persist()
+        if touch:
+            # Use, not the daemon's own lifecycle: a shutdown changes every
+            # chat's state at once and must not write a meta for each.
+            await self._keep_meta(record)
 
     async def touch(self, session_id: str) -> None:
         """Mark a session used now: a turn started in it (TD-5111)."""
@@ -239,6 +243,7 @@ class SessionStore:
             return
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
 
     async def set_archived(self, session_id: str, archived: bool) -> bool:
         """File a session away, or restore it (TD-1715).
@@ -387,8 +392,11 @@ class SessionStore:
         meta = meta_of(record.to_row())
         if self._meta.get(record.session_id) == meta:
             return
-        self._meta[record.session_id] = meta
-        await asyncio.to_thread(write_meta, self._path.parent / "sessions", record.session_id, meta)
+        sessions = self._path.parent / "sessions"
+        # Cached only once it landed: a chat is created before its folder,
+        # so the next touch or state change writes it (review of TD-5387).
+        if await asyncio.to_thread(write_meta, sessions, record.session_id, meta):
+            self._meta[record.session_id] = meta
 
     def records(self) -> list[SessionRecord]:
         """Return the current in-memory records (read-mostly cheap)."""
