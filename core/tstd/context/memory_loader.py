@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .. import folder_trust
 from ..logging import get_logger
 from ..memory_store import memory_dir
 from .imports import _iter_lines
@@ -222,6 +223,9 @@ def discover_memory_files(workspace: str | Path) -> tuple[MemoryCandidate, ...]:
     index: MemoryCandidate | None = None
     topics: list[MemoryCandidate] = []
     for path in sorted(root.glob("*.md")):
+        # The repo's own memory went into every turn ungated (audit of 0.5.8).
+        if not folder_trust.allows_file(workspace_root, "memory", path):
+            continue
         found = _read_candidate(path, root, workspace_root)
         if found is None:
             continue

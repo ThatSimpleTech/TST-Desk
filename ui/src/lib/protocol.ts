@@ -286,6 +286,9 @@ export interface DecideFolderTrust extends ClientMessage {
   type: "decide_folder_trust";
   session_id: string;
   trust: boolean;
+  /** The card's files and the hash of the text shown for each (review of
+   *  TD-5380): only a file still holding that text is trusted. */
+  shown?: Record<string, string>;
 }
 
 /** SECUX2-01: forget a folder's trust. Answered with setup_state. */
@@ -2071,8 +2074,17 @@ export interface ConfigTrust {
 
 /** One project file the folder trust card names (SECUX2-01). */
 export interface FolderTrustFile {
-  kind: "instructions" | "rules" | "skills" | "workers";
+  kind: "instructions" | "rules" | "skills" | "workers" | "memory" | "commands";
   path: string;
+  /** The file's text as the agent would read it, up to a cap (audit of 0.5.8).
+   *  Additive: older daemons send paths only. */
+  text?: string;
+  truncated?: boolean;
+  /** Trusted before, and new or changed since. */
+  changed?: boolean;
+  /** Hash of the text shown, sent back with Trust; empty when the file was
+   *  too long to show in full (Trust does not cover it then). */
+  sha256?: string;
 }
 
 /** Whether a project's own instructions load (SECUX2-01). */
@@ -2081,6 +2093,8 @@ export interface FolderTrust {
   state: "pending" | "declined";
   files: FolderTrustFile[];
   trusted_kinds?: string[];
+  /** Files past the card's limit: not listed, so not trusted by it. */
+  more?: number;
 }
 
 /** A folder whose own instructions load, for Settings (SECUX2-01). */

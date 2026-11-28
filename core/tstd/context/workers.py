@@ -148,6 +148,8 @@ def load_workers(workspace: str | Path, home_dir: str | Path | None = None) -> W
         if not directory.is_dir():
             continue
         for path in sorted(p for p in directory.iterdir() if p.is_file() and p.suffix == ".md"):
+            if source == "workspace" and not folder_trust.allows_file(workspace, "workers", path):
+                continue
             try:
                 text = path.read_text(encoding="utf-8")
                 worker = parse_worker(text, path, "user" if source == "user" else "workspace")
