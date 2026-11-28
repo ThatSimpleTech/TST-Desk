@@ -74,7 +74,7 @@ def set_aside(path: Path) -> Path | None:
     """Move an unreadable *path* to ``<name>.damaged-<stamp>``; the new path, or None."""
     if read_only() is not None:  # UPGRADE-02: a newer version's folder
         return None
-    target = path.with_name(f"{path.name}.damaged-{stamp()}")
+    target = _free_name(path, f"{path.name}.damaged-{stamp()}")
     try:
         os.replace(path, target)
         os.chmod(target, 0o600)
@@ -83,6 +83,20 @@ def set_aside(path: Path) -> Path | None:
         log.warning("could not set the damaged file aside", extra={"extra_fields": fields})
         return None
     log.warning("store file unreadable; kept aside", extra={"extra_fields": {"path": str(target)}})
+    return target
+
+
+def _free_name(path: Path, name: str) -> Path:
+    """*name* beside *path*, or ``name-2``, ``name-3``… when it is taken.
+
+    The stamp is to the second; a second damage in the same second used to
+    replace the first copy (the audit of ERR2B-04).
+    """
+    target = path.with_name(name)
+    n = 2
+    while target.exists():
+        target = path.with_name(f"{name}-{n}")
+        n += 1
     return target
 
 
@@ -131,14 +145,121 @@ def _workspace_from(conversation: Any) -> str | None:
     return None
 
 
+#: A session's own copy of what the chat list says about it (ERR2B-04).
+META_NAME = "meta.json"
+#: The row fields a rebuild needs and the session folder did not hold.
+META_FIELDS = (
+    "workspace_path",
+    "title",
+    "auto_title",
+    "archived",
+    "preset",
+    "engine",
+    "created_at",
+    "worktree",
+)
+#: Kept even when empty: a title cleared on purpose, a worktree closed.
+_KEEP_EMPTY = ("title", "auto_title", "worktree")
+
+
+def meta_of(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: row.get(key) for key in META_FIELDS}
+
+
+def _wanted(meta: dict[str, Any]) -> dict[str, Any]:
+    return {
+        k: v for k, v in meta.items() if k in META_FIELDS and (v is not None or k in _KEEP_EMPTY)
+    }
+
+
+def write_meta(sessions_dir: Path, session_id: str, meta: dict[str, Any]) -> bool:
+    """Keep ``sessions/<id>/meta.json`` (owner-only, atomic) in an existing folder.
+
+    True when it landed. A folder that does not exist yet (its first event
+    makes it) or any more (deleted) gets nothing: a meta there would bring
+    a deleted chat back on the next rebuild.
+    """
+    if read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return False
+    folder = sessions_dir / session_id
+    if not folder.is_dir():
+        return False
+    tmp = folder / f".{META_NAME}.tmp"
+    try:
+        tmp.write_text(json.dumps(meta), encoding="utf-8")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, folder / META_NAME)
+    except OSError as e:
+        with contextlib.suppress(OSError):
+            tmp.unlink()
+        fields = {"session_id": session_id, "error": str(e)}
+        log.warning("could not keep a session's meta", extra={"extra_fields": fields})
+        return False
+    return True
+
+
+def read_meta(folder: Path) -> dict[str, Any] | None:
+    try:
+        raw = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return raw if isinstance(raw, dict) else None
+
+
+def _from_events(folder: Path) -> tuple[str | None, str]:
+    """The newest workspace the log names, and the first message typed.
+
+    A session logs a ``boundary_update`` when it opens (TD-706); while its
+    folder's trust is pending or declined, that names the folder. It covers
+    most conversations with no ``Workspace root:`` line, not every one.
+    """
+    workspace: str | None = None
+    first = ""
+    try:
+        # A write cut short mid-character leaves bytes that are not UTF-8
+        # (ERR2B-05); they must not stop a recovery that already moved the
+        # damaged list aside.
+        handle = (folder / "events.jsonl").open(encoding="utf-8", errors="replace")
+    except OSError:
+        return None, ""
+    with handle:
+        for line in handle:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(event, dict):
+                continue
+            kind = event.get("type")
+            if kind == "boundary_update":
+                trust = event.get("folder_trust")
+                found = trust.get("folder") if isinstance(trust, dict) else None
+                if isinstance(found, str) and _absolute(found):
+                    workspace = found
+            elif kind == "user_turn" and not first:
+                typed = event.get("typed") or event.get("content")
+                if isinstance(typed, str):
+                    first = typed
+    return workspace, first
+
+
+def _absolute(root: str) -> bool:
+    """POSIX ``/...``, Windows ``C:\\...`` or ``C:/...``, or a UNC share."""
+    if root.startswith("/") or root.startswith("\\\\"):
+        return True
+    return len(root) > 2 and root[0].isalpha() and root[1] == ":" and root[2] in "\\/"
+
+
 def folder_rows(sessions_dir: Path, known: set[str]) -> list[dict[str, Any]]:
     """Rows for session folders the list does not name, where the folder says enough.
 
-    A folder is rebuilt only when its conversation names its workspace; the
-    row is ``idle`` and titled from its first message.
+    The folder's ``meta.json`` gives the row as the list last had it: its
+    workspace, title, archive state, preset and worktree. Without one, the
+    workspace comes from the conversation's ``Workspace root:`` line, else
+    from the event log; the row is then ``idle`` and titled from its first
+    message. A folder that names no workspace anywhere is left out, and one
+    that cannot be read is skipped rather than stopping the rest.
     """
-    from .session_store import title_from_user_message
-
     rows: list[dict[str, Any]] = []
     if not sessions_dir.is_dir():
         return rows
@@ -146,23 +267,58 @@ def folder_rows(sessions_dir: Path, known: set[str]) -> list[dict[str, Any]]:
         if not folder.is_dir() or folder.name in known:
             continue
         try:
-            conversation = json.loads((folder / "conversation.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            row = _folder_row(folder)
+        except Exception as e:
+            fields = {"folder": folder.name, "error_type": type(e).__name__}
+            log.warning("could not rebuild a chat from its folder", extra={"extra_fields": fields})
             continue
-        workspace = _workspace_from(conversation)
-        if workspace is None:
-            continue
-        title = title_from_user_message(_first_user_text(conversation))
-        modified = datetime.fromtimestamp(folder.stat().st_mtime, UTC).isoformat()
-        rows.append(
-            {
-                "session_id": folder.name,
-                "workspace_path": workspace,
-                "state": "idle",
-                "created_at": modified,
-                "updated_at": modified,
-                "title": title,
-                "auto_title": title,
-            }
-        )
+        if row is not None:
+            rows.append(row)
     return rows
+
+
+def _folder_row(folder: Path) -> dict[str, Any] | None:
+    from .session_store import title_from_user_message
+
+    try:
+        conversation: Any = json.loads((folder / "conversation.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        conversation = None
+    meta = read_meta(folder) or {}
+    workspace = meta.get("workspace_path")
+    first = _first_user_text(conversation)
+    if not isinstance(workspace, str) or not _absolute(workspace):
+        workspace = _workspace_from(conversation)
+    if workspace is None or not first:
+        logged, typed = _from_events(folder)
+        workspace = workspace or logged
+        first = first or typed
+    if workspace is None:
+        return None
+    title = title_from_user_message(first)
+    modified = datetime.fromtimestamp(folder.stat().st_mtime, UTC).isoformat()
+    row: dict[str, Any] = {
+        "session_id": folder.name,
+        "workspace_path": workspace,
+        "state": "idle",
+        "created_at": modified,
+        "updated_at": modified,
+        "title": title,
+        "auto_title": title,
+    }
+    kept = _wanted(meta)
+    kept.pop("workspace_path", None)
+    row.update(kept)
+    return row
+
+
+def apply_meta(row: dict[str, Any], folder: Path) -> dict[str, Any]:
+    """A row from ``.bak`` (one save behind) with its folder's newer meta over it."""
+    meta = read_meta(folder)
+    if not meta:
+        return row
+    newer = _wanted(meta)
+    workspace = newer.get("workspace_path")
+    if not isinstance(workspace, str) or not _absolute(workspace):
+        newer.pop("workspace_path", None)
+    return {**row, **newer}
