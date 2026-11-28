@@ -582,7 +582,16 @@
 					</div>
 				</div>
 				{#if rightPane.tab === 'activity'}
-					<ActivityTimeline />
+					<!-- SHELL-03: a render failure stays in this pane; toasts and the chat carry on. -->
+					<svelte:boundary>
+						<ActivityTimeline />
+						{#snippet failed(_error, reset)}
+							<p class="pane-failed">
+								Activity couldn't show this chat's events.
+								<button type="button" onclick={reset}>Try again</button>
+							</p>
+						{/snippet}
+					</svelte:boundary>
 				{:else if rightPane.tab === 'files'}
 					<FilesPanel />
 				{:else if rightPane.tab === 'work'}
@@ -626,6 +635,11 @@
 <RemoteConnectForm />
 
 <style>
+	.pane-failed {
+		padding: var(--space-4) var(--space-6);
+		color: var(--color-ink-secondary);
+	}
+
 	.shell-header {
 		display: flex;
 		align-items: center;

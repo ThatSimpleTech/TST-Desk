@@ -86,6 +86,24 @@ function hookSeconds(ms: number): string {
   return s < 10 ? `${s.toFixed(2)} s` : `${Math.round(s)} s`;
 }
 
+/** SHELL-03: an error envelope goes straight to the socket and has no
+ *  seq, so two of them were both `error:undefined`, a duplicate key that
+ *  threw on render, took the toast with it and froze the timeline. Such
+ *  an event gets a local number, kept per event object so a re-render
+ *  gives it the same id. */
+const localIds = new WeakMap<object, number>();
+let nextLocalId = 0;
+
+function entryId(kind: string, event: { seq?: number | null }): string {
+  if (typeof event.seq === "number") return `${kind}:${event.seq}`;
+  let id = localIds.get(event);
+  if (id === undefined) {
+    id = ++nextLocalId;
+    localIds.set(event, id);
+  }
+  return `${kind}:local-${id}`;
+}
+
 const HOOK_OUTCOME: Record<AfterWriteRun["status"], string> = {
   passed: "ok",
   failed: "failed",
@@ -399,7 +417,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
       };
     case "error":
       return {
-        id: `error:${event.seq}`,
+        id: entryId("error", event),
         kind: "error",
         seq: event.seq,
         title: event.code,
