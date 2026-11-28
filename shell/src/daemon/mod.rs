@@ -377,6 +377,8 @@ async fn run_supervision(h: DaemonHandle) {
         tokio::pin!(shutdown_wait);
         // Judged only for a daemon this host spawned (TD-5383 review).
         let judge_start = matches!(watch, ChildWatch::Spawned { .. }) && stalls < MAX_RESTARTS;
+        // Set once this start completes: the stall budget is then fresh again.
+        let started = AtomicBool::new(false);
         tokio::select! {
             () = watch.wait_exit(pid) => {
                 log::info!("daemon exited under supervision (pid {pid})");
@@ -416,7 +418,7 @@ async fn run_supervision(h: DaemonHandle) {
                 // Only a daemon this host spawned is judged; one it attached
                 // to is never stopped by it.
                 if judge_start {
-                    start_stalls(&h.data_dir, pid).await
+                    start_stalls(&h.data_dir, pid, &started).await
                 } else {
                     std::future::pending::<u64>().await
                 }
@@ -448,6 +450,9 @@ async fn run_supervision(h: DaemonHandle) {
             } => match never {},
         }
 
+        if started.load(Ordering::SeqCst) {
+            stalls = 0;
+        }
         // The child exited. If the host is quitting we are done already;
         // otherwise it crashed and we restart, up to MAX_RESTARTS times.
         if !bump_restart(&h, &mut restart).await {
@@ -765,7 +770,7 @@ impl ProgressWatch {
 
 /// Resolves when the daemon's start count stops moving for `PROGRESS_STALL`
 /// while it still says it is starting; pending forever once it is done.
-async fn start_stalls(dir: &Path, pid: u32) -> u64 {
+async fn start_stalls(dir: &Path, pid: u32, started: &AtomicBool) -> u64 {
     let mut progress = ProgressWatch::default();
     // The ancestry check runs a process listing on Windows: once per beat pid.
     let mut ours: Option<u32> = None;
@@ -782,6 +787,7 @@ async fn start_stalls(dir: &Path, pid: u32) -> u64 {
         let Some(count) = seen else {
             // No beat: every chat is revived, or an older daemon. Nothing to watch.
             if !dir.join("starting.json").exists() {
+                started.store(true, Ordering::SeqCst);
                 std::future::pending::<()>().await;
             }
             continue;

@@ -60,3 +60,5 @@ Thumbs.db
 *~
 .vscode/
 .idea/
+# A second cargo target dir (a comparison build); never commit build output.
+shell/target*/
