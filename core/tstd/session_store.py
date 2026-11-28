@@ -14,6 +14,8 @@ import json
 import os
 import shutil
 import tempfile
+from collections.abc import AsyncIterator
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass, field, fields
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +24,9 @@ from typing import Any
 from .data_version import read_only
 from .logging import get_logger
 from .store_recovery import Recovery, folder_rows, keep_backup, read_backup, set_aside
+
+# Set inside SessionStore.deferred(): this task's writes wait for its end.
+_DEFERRED: ContextVar[bool] = ContextVar("session_store_deferred", default=False)
 
 log = get_logger("tstd.session_store")
 
@@ -137,6 +142,8 @@ class SessionStore:
         # In-flight writes. The loop holds tasks weakly, and one whose
         # caller was cancelled has no other owner until it lands.
         self._writes: set[asyncio.Task[None]] = set()
+        # A change held by a deferred() block, not yet written.
+        self._dirty = False
         #: Set when the store file could not be read at start (ERR2B-04).
         self.recovery: Recovery | None = None
         self._load()
@@ -449,6 +456,25 @@ class SessionStore:
             extra={"extra_fields": {"path": str(copy)}},
         )
 
+    @contextlib.asynccontextmanager
+    async def deferred(self) -> AsyncIterator[None]:
+        """Hold this task's writes and make them once at the end (PERF-02).
+
+        Reviving every chat at start wrote the whole store once per chat,
+        so N chats cost N full rewrites. Only the task inside this block
+        defers: a change made meanwhile from the window is written at once,
+        and that write carries the deferred changes with it.
+        """
+        token = _DEFERRED.set(True)
+        self._dirty = False
+        try:
+            yield
+        finally:
+            _DEFERRED.reset(token)
+            if self._dirty:
+                self._dirty = False
+                await self._persist()
+
     async def _persist(self) -> None:
         """Write records atomically off the event loop, one write at a time.
 
@@ -457,6 +483,9 @@ class SessionStore:
         until the thread is done; otherwise a later write could land first
         and then be overwritten by this older payload.
         """
+        if _DEFERRED.get():
+            self._dirty = True
+            return
         write = asyncio.create_task(self._write_in_order())
         self._writes.add(write)
         write.add_done_callback(self._writes.discard)

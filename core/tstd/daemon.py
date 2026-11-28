@@ -3197,11 +3197,13 @@ class Daemon:
             self._prepare_restore()
         total = len(self._restore_pending)
         order = sorted(self._restore_pending.values(), key=lambda r: r.updated_at, reverse=True)
-        for done, record in enumerate(order, start=1):
-            if self._shutdown_event.is_set():
-                return
-            await self._restore_one(record)
-            self._restore_progress = (done, total)
+        # PERF-02: one store write for the whole pass, not one per chat.
+        async with self._session_store.deferred():
+            for done, record in enumerate(order, start=1):
+                if self._shutdown_event.is_set():
+                    return
+                await self._restore_one(record)
+                self._restore_progress = (done, total)
 
     def _prepare_restore(self) -> None:
         """Every stored chat waits to be revived; nothing is read yet."""
