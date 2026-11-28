@@ -41,7 +41,7 @@
 	aria-disabled={off ? 'true' : undefined}
 	aria-describedby={off ? 'cu-off-why' : undefined}
 	disabled={remote}
-	{title}
+	title={off ? undefined : title}
 	onclick={() => {
 		// Off: nothing to stop. Still focusable, so the reason can be read.
 		if (!off) setCuKill(!cuKill.killed);

@@ -547,23 +547,34 @@ def visible_windows() -> list[WindowInfo]:
     return _popups(dpy, root) + managed
 
 
-def _with_frame(dpy: Any, window: int, info: WindowInfo) -> WindowInfo:
-    """Grow a client box by ``_NET_FRAME_EXTENTS`` (left, right, top, bottom)."""
+def _extents(dpy: Any, window: int, name: bytes) -> tuple[int, int, int, int] | None:
+    """A CARDINAL[4] (left, right, top, bottom) property, or None."""
     ns = _x11()
-    raw = _property(dpy, window, _atom(dpy, b"_NET_FRAME_EXTENTS"), XA_CARDINAL, 4)
+    raw = _property(dpy, window, _atom(dpy, name), XA_CARDINAL, 4)
     size = ns.ctypes.sizeof(ns.c_ulong)
     if not raw or len(raw) < 4 * size:
-        return info
+        return None
     left, right, top, bottom = (
         int.from_bytes(raw[i * size : i * size + 4], byteorder="little") for i in range(4)
     )
-    return replace(
-        info,
-        x=info.x - left,
-        y=info.y - top,
-        width=info.width + left + right,
-        height=info.height + top + bottom,
-    )
+    return left, right, top, bottom
+
+
+def _with_frame(dpy: Any, window: int, info: WindowInfo) -> WindowInfo:
+    """The box the window really draws, frame included and shadow left out.
+
+    ``_NET_FRAME_EXTENTS`` is the window manager's frame around the client;
+    ``_GTK_FRAME_EXTENTS`` is the invisible shadow a client-side-decorated
+    app draws inside its own box, which must not count as covering.
+    """
+    grow = _extents(dpy, window, b"_NET_FRAME_EXTENTS") or (0, 0, 0, 0)
+    shrink = _extents(dpy, window, b"_GTK_FRAME_EXTENTS") or (0, 0, 0, 0)
+    left, right, top, bottom = (g - s for g, s in zip(grow, shrink, strict=True))
+    width = info.width + left + right
+    height = info.height + top + bottom
+    if width <= 0 or height <= 0:
+        return info
+    return replace(info, x=info.x - left, y=info.y - top, width=width, height=height)
 
 
 def _popups(dpy: Any, root: int) -> list[WindowInfo]:
