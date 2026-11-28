@@ -24,18 +24,49 @@ function storage(): Storage | null {
 	}
 }
 
-/** Read and use up the request. Call once, before the first session list. */
+function read(store: Storage | null): boolean {
+	try {
+		const asked = store?.getItem(FLAG) === "1";
+		if (asked) store?.removeItem(FLAG);
+		return asked;
+	} catch {
+		return false;
+	}
+}
+
+/** Read and use up the request. Call once, before the first session list. Never throws. */
 export function beginSafeStart(search = typeof location === "undefined" ? "" : location.search): boolean {
-	const store = storage();
-	const asked = store?.getItem(FLAG) === "1";
-	if (asked) store?.removeItem(FLAG);
-	safeStart.active = asked || new URLSearchParams(search).has("safe");
+	let inAddress = false;
+	try {
+		inAddress = new URLSearchParams(search).has("safe");
+	} catch {
+		inAddress = false;
+	}
+	safeStart.active = read(storage()) || inAddress;
 	return safeStart.active;
 }
 
-/** Reload now, into a safe start. */
-export function restartSafely(reload: () => void = () => location.reload()): void {
-	storage()?.setItem(FLAG, "1");
+/** The person picked a chat: safe start has done its job. */
+export function endSafeStart(): void {
+	safeStart.active = false;
+}
+
+/**
+ * Reload now, into a safe start. Where the one-shot flag cannot be kept
+ * (storage blocked or full), the address carries it instead.
+ */
+export function restartSafely(
+	reload: () => void = () => location.reload(),
+	reloadSafe: () => void = () => location.assign(`${location.pathname}?safe`),
+): void {
+	const store = storage();
+	try {
+		if (store === null) throw new Error("no storage");
+		store.setItem(FLAG, "1");
+	} catch {
+		reloadSafe();
+		return;
+	}
 	reload();
 }
 

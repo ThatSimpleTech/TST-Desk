@@ -343,8 +343,9 @@ taskbar tooltip (Windows / Linux). A tray icon shows the running-session count; 
 the approval if one is waiting.
 
 **If a chat breaks the window.** TST Desk reopens your last chat at start. If that chat leaves
-the window blank or wrong, press ⌘K / Ctrl+K and choose **Restart without reopening the last
-chat**: the window reloads on New chat and says so. Pick a chat from the rail when you are ready.
+the window blank or wrong, press ⌘⌥⇧R / Ctrl+Alt+Shift+R (it works even when nothing on the page
+can be clicked), or ⌘K / Ctrl+K and choose **Safe start**: the window reloads on New chat and
+says so. Pick a chat from the rail when you are ready.
 
 See [`docs/tst-desk-backlog.md`](docs/tst-desk-backlog.md) for the current milestone and
 [`docs/tst-desk-spec.md`](docs/tst-desk-spec.md) for the full architecture spec. How the pieces

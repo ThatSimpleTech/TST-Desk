@@ -25,6 +25,7 @@
 	import PlanPane from './PlanPane.svelte';
 	import ApprovalBar from './ApprovalBar.svelte';
 	import SafeStartNotice from './SafeStartNotice.svelte';
+	import { restartSafely } from '../safe-start.svelte.js';
 	import QuestionBar from './QuestionBar.svelte';
 	import PlanReviewBar from './PlanReviewBar.svelte';
 	import ScheduleProposalBar from './ScheduleProposalBar.svelte';
@@ -171,6 +172,7 @@
 		else if (action === 'toggle-design') {
 			if (toggleDesign()) showRightPane('screen');
 		} else if (action === 'stop-computer-use') engageFromShortcut();
+		else if (action === 'safe-restart') restartSafely();
 		else if (action === 'next-session' || action === 'prev-session') {
 			const id = stepSessionId(sessionOrder(), chat.sessionId, action === 'next-session' ? 1 : -1);
 			if (id !== null) selectRow(id);

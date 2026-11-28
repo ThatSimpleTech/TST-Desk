@@ -194,8 +194,8 @@ export const ACTION_ENTRIES: readonly PaletteEntry[] = [
 	},
 	{
 		id: "action:safe-restart",
-		title: "Restart without reopening the last chat",
-		subtitle: "Safe start: the window reloads on New chat",
+		title: "Safe start: restart without reopening the last chat",
+		subtitle: "The window reloads on New chat (⌘⌥⇧R / Ctrl+Alt+Shift+R)",
 		icon: "power",
 		keywords: "safe mode restart reload blank broken window",
 		command: { kind: "safe-restart" },

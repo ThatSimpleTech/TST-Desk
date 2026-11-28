@@ -45,7 +45,8 @@ export type ShortcutAction =
 	| "prev-session"
 	| "next-session"
 	| "pick-session"
-	| "pick-model";
+	| "pick-model"
+	| "safe-restart";
 
 /** The 1-based rail slot a ⌘1…⌘9 / Ctrl+1…9 press names, or null. Shift
  *  and Option are excluded so ⌘⇧1-style system combos and the characters
@@ -103,6 +104,17 @@ export function resolveShortcut(
 		event.shiftKey === true
 	) {
 		return "toggle-design";
+	}
+	// ⌘⌥⇧R / Ctrl+Alt+Shift+R — restart without reopening the last chat
+	// (CHAT-01). Handled at the window, so it works when a message has
+	// hidden the page and nothing can take focus.
+	if (
+		event.key.toLowerCase() === "r" &&
+		(event.metaKey || event.ctrlKey) &&
+		event.altKey === true &&
+		event.shiftKey === true
+	) {
+		return "safe-restart";
 	}
 	// ⌘. / Ctrl+. — engage the computer-use kill-switch (TD-3404). A
 	// panic key must work over a modal; resume is palette / title bar.

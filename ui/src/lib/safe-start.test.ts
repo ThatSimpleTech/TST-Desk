@@ -89,8 +89,55 @@ describe("a safe start", () => {
     expect(state.sessionId).toBe("newest");
   });
 
+  it("ends once a chat is picked, so the notice goes", () => {
+    beginSafeStart("?safe");
+    const { store } = chat();
+    store.applyEvent(list(["old", "broken"]));
+    store.selectSession("old", "idle");
+    store.applyEvent(list(["old", "broken"]));
+    expect(safeStart.active).toBe(false);
+  });
+
+  it("falls back to the address when the flag cannot be kept", () => {
+    const blocked = storage.setItem;
+    storage.setItem = () => {
+      throw new Error("QuotaExceededError");
+    };
+    let plain = 0;
+    let safe = 0;
+    restartSafely(
+      () => plain++,
+      () => safe++,
+    );
+    storage.setItem = blocked;
+    expect([plain, safe]).toEqual([0, 1]);
+  });
+
+  it("a broken storage never stops the window starting", () => {
+    const broken = storage.getItem;
+    storage.getItem = () => {
+      throw new Error("SecurityError");
+    };
+    expect(() => beginSafeStart("")).not.toThrow();
+    storage.getItem = broken;
+  });
+
+  it("the palette finds it first for 'safe', ahead of a chat that spells it", async () => {
+    const { rankEntries } = await import("./palette");
+    const chat = {
+      id: "session:s",
+      title: "Sales and finance export",
+      subtitle: "",
+      icon: "scroll",
+      keywords: "",
+      command: { kind: "attach", sessionId: "s" },
+    } as (typeof ACTION_ENTRIES)[number];
+    const ranked = rankEntries([chat, ...ACTION_ENTRIES], "safe");
+    expect(ranked[0]?.command.kind).toBe("safe-restart");
+  });
+
   it("is in the command palette", () => {
     const entry = ACTION_ENTRIES.find((e) => e.command.kind === "safe-restart");
-    expect(entry?.title).toBe("Restart without reopening the last chat");
+    expect(entry?.title).toBe("Safe start: restart without reopening the last chat");
   });
 });
