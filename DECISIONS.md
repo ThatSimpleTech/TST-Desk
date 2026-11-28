@@ -20934,3 +20934,35 @@ A longer fixed limit would leave a hung daemon unnoticed for as long. A file
 the daemon rewrites every 2 s, carrying its pid, lets the host tell slow from
 stuck and ignore a beat from another process. The 30 s limit still applies to
 a daemon that never beats, so an older daemon behaves as before.
+
+## 2026-11-28 — TD-5363: the turn's error code comes from the HTTP status (Class B)
+
+Providers' own `error.code` words are open-ended, and the window can only
+have copy for a closed set. The status is that set; the provider's word
+travels as `provider_code`. The one split worth making by text is a 429
+that is an exhausted quota, because waiting cannot fix it.
+
+## 2026-11-28 — TD-5365: max_delay caps a Retry-After too (Class B)
+
+One ceiling, already in config, for every wait inside a turn. A longer
+request ends the call with the time it asked for rather than parking the
+turn behind "No response yet"; the user decides whether to wait.
+
+## 2026-11-28 — TD-5366: the shared provider handle counts calls per client (Class B)
+
+Chats on one server and key share a handle, so closing its client is only
+safe once no call holds it. A replaced client is retired and closed by its
+last call. A rejected key that did not change keeps the client: closing it
+fixed nothing and broke every other chat.
+
+## 2026-11-28 — TD-5368: a parked queue drains only past the seq it was parked at (Class B)
+
+The attach replay has no end marker, and replayed `turn_complete`s would
+send queued rows. The last seq the window saw when it left is the line: a
+turn that ended after it ended while you were away, so its next row goes.
+
+## 2026-11-28 — TD-5369: user_turn carries the typed text and chips (Class B)
+
+`content` stays what the model read, for the log, memory and older windows.
+`typed` and `attachments` are additive and set only when files went with
+the message, so a plain turn's frame is unchanged.

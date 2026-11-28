@@ -15612,3 +15612,90 @@ A long-used install (183 chats) failed to start on 0.5.4 and 0.5.5.
       a daemon that never beats still fails after 30 s.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5361 — A request that fails is answered, and the connection lives
+
+Inspection finding ERRORS-01 (high).
+
+- [x] A handler exception is logged and answered with `internal_error`; the socket keeps reading.
+- [x] Opening a folder TST Desk cannot write `.tst` into is `workspace_not_writable`, naming it.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5362 — Two daemon errors no longer share a timeline key
+
+Inspection finding SHELL-03 (high).
+
+- [x] A timeline entry without a seq gets a local id, stable across re-renders.
+- [x] The Activity pane sits in an error boundary, so a render failure never takes a toast.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5363 — A provider failure is named by its HTTP status
+
+Inspection finding ERR2A-01 (high).
+
+- [x] The code comes from the status; the provider's word is `provider_code`. No status is unnamed.
+- [x] A 429 that says quota or balance is `quota_exhausted`, not retried; 529 is `overloaded`, retried.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5364 — A 403 is the provider's refusal, not a rejected key
+
+Inspection finding ERR2A-02 (high).
+
+- [x] Only a 401 is a key rejection; a 403 keeps the provider's message and the client.
+- [x] An HTML error body is reported as a proxy, firewall or gateway answering, never as markup.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5365 — A long Retry-After fails the turn and says until when
+
+Inspection finding ERR2A-06 (high).
+
+- [x] A Retry-After up to `provider_retry.max_delay` is honoured; past it the call ends with
+      `asked_to_wait`, naming the wait and the clock time.
+
+**Size:** 1 · **Status:** Done
+
+**Notes:** a countdown while a short wait runs is not built.
+
+### TD-5366 — A rejected key in one chat never closes another chat's client
+
+Inspection finding ERR2A-09 (high).
+
+- [x] A shared client is closed only when no call holds it; an unchanged key keeps it.
+- [x] httpx's closed-client error ends a call as `connection_error`, never a session.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5367 — A send the daemon refuses comes back to the composer
+
+Inspection finding COMPOSER-04 (high).
+
+- [x] A refused `user_message` removes its bubble, returns its text and files to the composer
+      with the reason under it, and ends the wait unless a turn is live.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5368 — Queued messages stay with their chat across a switch
+
+Inspection finding COMPOSER-05 (high).
+
+- [x] Switching chats parks the queue, files included, and restores it as rows.
+- [x] Only a `turn_complete` newer than the park drains it; a replayed older turn sends nothing.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** a reload still folds saved text rows into the draft; files are never stored.
+
+### TD-5369 — A message with a text file shows once, as typed, with its chip
+
+Inspection findings CHAT-02, COMPOSER-01 (high).
+
+- [x] `user_turn` carries `typed` and `attachments` apart from the folded `content`.
+- [x] The window matches its echo on the typed text and shows chips on replay.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** `fork_from` does not yet carry the original turn's files.
