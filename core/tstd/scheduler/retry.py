@@ -48,6 +48,11 @@ TRANSIENT_RULES: tuple[tuple[Literal["exact", "prefix", "contains", "http"], str
     ("exact", "bad_gateway", True),
     ("exact", "service_unavailable", True),
     ("exact", "gateway_timeout", True),
+    ("exact", "overloaded", True),
+    ("exact", "provider_unavailable", True),
+    # ERR2A-01: an exhausted quota or balance does not come back by waiting.
+    ("exact", "quota_exhausted", False),
+    ("exact", "request_refused", False),
     ("exact", "context_overflow", False),
     ("exact", "context_length_exceeded", False),
     ("exact", "template_error", False),
