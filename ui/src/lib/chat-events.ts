@@ -10,12 +10,12 @@ import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import type { ChatMessage, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
-import { toChips } from "./attachments";
+import { toChips, type AttachmentChip } from "./attachments";
 import { dropSent, prependDraft, refusedSend, returnToDraft, takeSentText } from "./draft-store";
 import { forgetSentFiles, takeSentFiles, type SentFiles } from "./sent-files-held";
 import type { FirstTokenWait } from "./first-token-wait";
 import { machineOf } from "./bridged-id";
-import type { DaemonEventUnion, SessionState, SessionSummary } from "./protocol";
+import type { DaemonEventUnion, SessionState, SessionSummary, TurnAttachment } from "./protocol";
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 import { checkFromEvent } from "./stop-check";
 import { chooseBoundSession, isTerminal } from "./session-binding";
@@ -237,6 +237,13 @@ function giveBackFiles(
   };
 }
 
+/** Chips for a user_turn from another window or a replay (CHAT-02). */
+function turnChips(files: readonly TurnAttachment[] | null | undefined): AttachmentChip[] {
+  return (files ?? []).map((f) =>
+    f.document == null ? { name: f.name, size: f.size } : { name: f.name, size: f.size, document: f.document },
+  );
+}
+
 export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): void {
   const { state, wait } = ctx;
   switch (event.type) {
@@ -253,7 +260,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.begin();
       // The daemon took one of our sends: the composer it emptied is saved
       // now, not after the debounce (TD-5019).
-      const sentText = takeSentText(ctx.sending, event.content);
+      // CHAT-02: the text as typed, not the copy with a file's body in it.
+      const shown = event.typed ?? event.content;
+      const sentText = takeSentText(ctx.sending, shown);
       if (sentText !== null) {
         forgetSentFiles(ctx.sendingFiles, sentText);
         ctx.flushDraft();
@@ -277,18 +286,18 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         last.role === "user" &&
         last.turnId === undefined &&
         last.restored !== true &&
-        last.text === event.content
+        (last.text === shown || (sentText !== null && last.text === sentText))
       ) {
         last.turnId = event.turn_id;
         return;
       }
       const userIndex = nextUserIndex(state);
-      const chips = steered === undefined ? [] : toChips(steered.attachments);
+      const chips = steered === undefined ? turnChips(event.attachments) : toChips(steered.attachments);
       state.messages.push({
         id: ctx.allocateId(),
         role: "user",
         // Our own steer reads as typed, with its chips, as an echo would.
-        text: steered?.text ?? event.content,
+        text: steered?.text ?? shown,
         complete: true,
         at: Date.now(),
         attachments: chips.length === 0 ? undefined : chips,

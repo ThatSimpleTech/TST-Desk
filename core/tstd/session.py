@@ -42,6 +42,7 @@ from .protocol import (
     ShellJobInfo,
     TaskListItem,
     ToolResult,
+    TurnAttachment,
     WorkerJobInfo,
     WorkerResult,
 )
@@ -99,6 +100,10 @@ class QueuedUserMessage:
     # TD-5132: the diff comments this message carries. The loop logs them
     # on the user_turn, so the window can tell when a write resolves one.
     line_comments: list[LineCommentAnchor] | None = None
+    # CHAT-02: the text as typed and the files it carried, when it carried
+    # any. ``display`` folds text files in; the window shows these instead.
+    typed: str | None = None
+    attachments: list[TurnAttachment] | None = None
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:

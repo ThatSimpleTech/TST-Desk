@@ -103,6 +103,13 @@ export interface RemoveQueued extends ClientMessage {
  *  absolute path of the diff's `+++ b/` header; `start_line`..`end_line`
  *  (from 1, inclusive) count lines of the file after that write. `id` is the
  *  window's own, echoed on the `user_turn` that carried it. */
+/** One file a user message carried, as its chip shows it (CHAT-02). */
+export interface TurnAttachment {
+  name: string;
+  size: number;
+  document?: "pdf" | "docx" | "xlsx" | null;
+}
+
 export interface LineCommentAnchor {
   id: string;
   path: string;
@@ -1731,6 +1738,11 @@ export interface UserTurn extends DaemonEvent {
   /** The diff comments this message carried (TD-5132), so the window can
    *  mark each resolved once a later write touches its lines. Additive. */
   line_comments?: LineCommentAnchor[] | null;
+  /** CHAT-02: `content` folds a text file's body in for the model. The
+   *  window shows `typed` with a chip per `attachments` instead. Additive:
+   *  null when there were no files, or from an older daemon. */
+  typed?: string | null;
+  attachments?: TurnAttachment[] | null;
 }
 
 /** One message a restart left held (TD-5155). `content` is what its user
