@@ -431,8 +431,11 @@ class SessionStore:
         """A dated copy of a store with rows this build could not read.
 
         The next save writes only the rows that loaded; the copy is what
-        lets the rest be found again.
+        lets the rest be found again. Read-only mode writes nothing, a copy
+        included (the audit of UPGRADE-02): the folder is a newer version's.
         """
+        if read_only() is not None:
+            return
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         copy = self._path.with_name(f"{self._path.name}.unread-{stamp}")
         try:

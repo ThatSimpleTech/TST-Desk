@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import tempfile
 import threading
 import uuid
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -135,9 +136,10 @@ def save_template(
         known_workspaces=known_workspaces,
     )
     with _LOCK:
-        rows = _read_user(data_dir)
-        rows.append(view)
-        _write(Path(data_dir), rows)
+        loaded = _load_user(data_dir)
+        _refuse_newer(loaded)
+        rows = [*loaded.views, view]
+        _write(Path(data_dir), rows, loaded)
         return [*_BUILTINS, *rows]
 
 
@@ -146,14 +148,16 @@ def delete_template(data_dir: str | Path, template_id: str) -> list[TemplateView
     if template_id in BUILTIN_IDS:
         raise TemplateError("template_builtin", "Built-in templates cannot be deleted")
     with _LOCK:
-        rows = _read_user(data_dir)
+        loaded = _load_user(data_dir)
+        _refuse_newer(loaded)
+        rows = loaded.views
         kept = [row for row in rows if row.id != template_id]
         if len(kept) == len(rows):
             raise TemplateError(
                 "template_not_found",
                 f"Template {_public_id(template_id)!r} not found",
             )
-        _write(Path(data_dir), kept)
+        _write(Path(data_dir), kept, loaded)
         return [*_BUILTINS, *kept]
 
 
@@ -179,10 +183,33 @@ def _as_measure(value: object) -> str | int | None:
     raise JobValidationError("must be a whole number or a duration")
 
 
+@dataclass
+class _UserRows:
+    """templates.json as read: the rows this build shows, and what it must keep.
+
+    ``raw`` holds every row's dict by id, unknown keys included, so a save
+    writes them back. ``unread`` holds rows this build cannot show (a newer
+    version's fields, or a broken row): they are kept, not dropped.
+    ``newer`` is set when the whole file is a newer envelope version; then
+    nothing may be written over it (UPGRADE-02).
+    """
+
+    views: list[TemplateView] = field(default_factory=list)
+    raw: dict[str, dict[str, Any]] = field(default_factory=dict)
+    unread: list[Any] = field(default_factory=list)
+    newer: int | None = None
+    # The file could not be read at all: a save keeps a copy of it first.
+    damaged: bool = False
+
+
 def _read_user(data_dir: str | Path) -> list[TemplateView]:
+    return _load_user(data_dir).views
+
+
+def _load_user(data_dir: str | Path) -> _UserRows:
     path = templates_path(data_dir)
     if not path.exists():
-        return []
+        return _UserRows()
     try:
         raw: Any = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
@@ -191,21 +218,60 @@ def _read_user(data_dir: str | Path) -> list[TemplateView]:
             "job templates unreadable, starting empty",
             extra={"extra_fields": {"path": str(path), "error_type": type(exc).__name__}},
         )
-        return []
+        return _UserRows(damaged=True)
+    if isinstance(raw, dict):
+        version = raw.get("version", _ENVELOPE_VERSION)
+        if (
+            isinstance(version, int)
+            and not isinstance(version, bool)
+            and version > (_ENVELOPE_VERSION)
+        ):
+            log.warning(
+                "job templates written by a newer version; leaving them as they are",
+                extra={"extra_fields": {"version": version}},
+            )
+            return _UserRows(newer=version)
     rows = _rows(raw)
     if rows is None:
-        return []
-    kept: list[TemplateView] = []
+        return _UserRows(damaged=True)
+    loaded = _UserRows()
     for entry in rows:
         view = _row_view(entry)
         if view is None:
             log.warning(
-                "dropping malformed job template",
+                "keeping a job template this version cannot show",
                 extra={"extra_fields": {"path": str(path)}},
             )
+            loaded.unread.append(entry)
             continue
-        kept.append(view)
-    return kept
+        loaded.views.append(view)
+        loaded.raw[view.id] = dict(entry)
+    return loaded
+
+
+def _keep_unreadable(path: Path) -> None:
+    """A copy of a file this build cannot read, before a save replaces it."""
+    if read_only() is not None:
+        return
+    stamp = uuid.uuid4().hex[:8]
+    copy = path.with_name(f"{path.name}.unread-{stamp}")
+    try:
+        shutil.copy2(path, copy)
+        os.chmod(copy, 0o600)
+    except OSError as exc:
+        log.warning(
+            "could not keep a copy of the job templates",
+            extra={"extra_fields": {"error_type": type(exc).__name__}},
+        )
+
+
+def _refuse_newer(loaded: _UserRows) -> None:
+    if loaded.newer is not None:
+        raise TemplateError(
+            "templates_newer",
+            "Your templates were saved by a newer TST Desk. Update TST Desk to change "
+            "them; nothing was changed.",
+        )
 
 
 def _rows(raw: Any) -> list[Any] | None:
@@ -260,14 +326,17 @@ def _dump(row: TemplateView) -> dict[str, Any]:
     return payload
 
 
-def _write(data_dir: Path, rows: list[TemplateView]) -> None:
+def _write(data_dir: Path, rows: list[TemplateView], loaded: _UserRows) -> None:
     if read_only() is not None:  # UPGRADE-02: a newer version's folder
         return
     path = templates_path(data_dir)
-    text = json.dumps(
-        {"version": _ENVELOPE_VERSION, "templates": [_dump(row) for row in rows]},
-        indent=2,
-    )
+    if loaded.damaged and path.exists():
+        _keep_unreadable(path)
+    # Unknown keys a newer version wrote ride along with the fields we know,
+    # and rows this build cannot show stay in the file (UPGRADE-02).
+    out: list[Any] = [{**loaded.raw.get(row.id, {}), **_dump(row)} for row in rows]
+    out.extend(loaded.unread)
+    text = json.dumps({"version": _ENVELOPE_VERSION, "templates": out}, indent=2)
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".templates.", suffix=".tmp")
     try:

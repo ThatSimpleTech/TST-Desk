@@ -124,6 +124,9 @@ class PhoneStore:
         # written must not turn that into an error. It is logged instead.
         try:
             perms.save_origins(self._data_dir, after)
+        except perms.NewerFile:
+            log.warning("MCP origins file is a newer version's; left as it is")
+            return
         except OSError:
             log.exception("could not write the MCP origins file")
             return
