@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .. import folder_trust
 from .frontmatter import parse_frontmatter
 
 CommandSource = Literal["workspace", "user", "claude_workspace", "claude_user"]
@@ -65,19 +66,24 @@ class CommandDiscoverer:
         separators) are skipped.  Non-``*.md`` files are ignored.
         """
         workspace = Path(workspace_path).expanduser().resolve()
-        ours_ws = self._md_files(workspace / ".tst" / "commands")
+        # A project's own commands load from a trusted folder only (audit of 0.5.8).
+        ours_ws = self._trusted(workspace, self._md_files(workspace / ".tst" / "commands"))
         ours_user = self._md_files(self._home / ".tstdesk" / "commands")
         if ours_ws or ours_user:
             return self._merge(
                 self._parse_tree(ours_ws, "workspace"),
                 self._parse_tree(ours_user, "user"),
             )
-        claude_ws = self._md_files(workspace / ".claude" / "commands")
+        claude_ws = self._trusted(workspace, self._md_files(workspace / ".claude" / "commands"))
         claude_user = self._md_files(self._home / ".claude" / "commands")
         return self._merge(
             self._parse_tree(claude_ws, "claude_workspace"),
             self._parse_tree(claude_user, "claude_user"),
         )
+
+    @staticmethod
+    def _trusted(workspace: Path, files: list[Path]) -> list[Path]:
+        return [f for f in files if folder_trust.allows_file(workspace, "commands", f)]
 
     @staticmethod
     def _md_files(directory: Path) -> list[Path]:

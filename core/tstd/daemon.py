@@ -3502,6 +3502,13 @@ class Daemon:
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
+        if isinstance(event, UserTurn) and isinstance(session_id, str):
+            # SECUX2-01 (review of TD-5380): a project file changed since the
+            # chat opened was left out of this turn; bring the card back. Its
+            # own `if`: the chain below has a UserTurn branch of its own.
+            sess = self.session_registry.get(session_id)
+            if sess is not None and folder_trust_bound() is not None:
+                await self._emit_working_context(sess, config_source(sess), unless_logged=True)
         if isinstance(event, SessionStateEvent):
             # ``running`` is liveness (TD-1714): a revive's loop logs it on
             # every start, as the stop logs its cancel. Stamped as use, each
@@ -7556,7 +7563,18 @@ class Daemon:
         found = self.session_registry.get(msg.session_id)
         if found is None:
             return build_error("session_not_found", f"Session {msg.session_id!r} not found")
-        view = await asyncio.to_thread(self.folder_trust.decide, found.workspace_path, msg.trust)
+        if msg.trust and msg.shown is None:
+            # Review of TD-5380: an answer that does not say what it saw
+            # (an older window, a peer) would trust whatever is on disk.
+            return build_error(
+                "update_needed",
+                "Update TST Desk on this device to trust a folder: this version "
+                "cannot show what it would trust.",
+                in_reply_to=msg.type,
+            )
+        view = await asyncio.to_thread(
+            self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
+        )
         log.info(
             "folder trust decided",
             extra={"extra_fields": {"folder": view.folder, "trust": msg.trust}},

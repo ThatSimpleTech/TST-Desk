@@ -648,6 +648,10 @@ class DecideFolderTrust(ClientMessage):
     type: Literal["decide_folder_trust"] = "decide_folder_trust"
     session_id: str
     trust: bool
+    # The card's files and the hash of the text it showed for each. Only a
+    # file still holding that text is trusted (review of TD-5380). Absent
+    # (an older window): what is on disk now.
+    shown: dict[str, str] | None = None
 
 
 class RevokeFolderTrust(ClientMessage):
@@ -3113,10 +3117,22 @@ class ConfigTrust(BaseModel):
 
 
 class FolderTrustFile(BaseModel):
-    """One project file the folder trust card names (SECUX2-01)."""
+    """One project file the folder trust card names (SECUX2-01).
 
-    kind: Literal["instructions", "rules", "skills", "workers"]
+    ``text`` is the file as the agent would read it, up to a cap
+    (``truncated`` says the rest was left off), so the card shows what is
+    being trusted rather than a path. ``changed`` marks a file trusted
+    before whose content has changed since. Additive.
+    """
+
+    kind: Literal["instructions", "rules", "skills", "workers", "memory", "commands"]
     path: str
+    text: str = ""
+    truncated: bool = False
+    changed: bool = False
+    # Hash of the text shown; sent back with Trust. Empty when the file is
+    # too long to show in full, and then Trust does not cover it.
+    sha256: str = ""
 
 
 class FolderTrust(BaseModel):
@@ -3130,6 +3146,8 @@ class FolderTrust(BaseModel):
     folder: str
     state: Literal["pending", "declined"]
     files: list[FolderTrustFile]
+    # Files past the card's limit, not listed and so not trusted by this card.
+    more: int = 0
     # Kinds already trusted here, which keep loading while new ones wait.
     trusted_kinds: list[str] = Field(default_factory=list)
 
