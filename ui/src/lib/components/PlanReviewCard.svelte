@@ -22,14 +22,19 @@
 	let editing = $state(false);
 	let draft = $state(untrack(() => card.plan));
 	let feedback = $state('');
-	let cardEl: HTMLElement | null = null;
 
 	let waiting = $derived(canReview(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);
 	let edited = $derived(draft.trim() !== card.plan.trim());
 	let empty = $derived(draft.trim() === '');
 
-	onMount(() => cardEl?.focus());
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function approve(): void {
 		if (locked || empty) return;
@@ -54,11 +59,11 @@
 <article
 	class="card"
 	tabindex="-1"
-	bind:this={cardEl}
 	data-plan-card={card.toolCallId}
 	aria-label="The agent's plan"
 	onkeydown={onKeydown}
 >
+	<p class="announce" role="status">{#if announced}The agent has a plan for you to review{/if}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="layers" size={16} /></span>
 		<span class="title">The agent's plan</span>
@@ -249,5 +254,14 @@
 			min-height: 44px;
 			justify-content: center;
 		}
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

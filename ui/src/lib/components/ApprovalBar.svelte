@@ -66,6 +66,8 @@
 	}
 
 	.approval-bar {
+		/* The cards' offsets are measured from here (INTERACT-02). */
+		position: relative;
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);

@@ -21,7 +21,6 @@
 	// The bar keys each card by its tool call id, so one instance is one
 	// question set: its picks start empty once and live here.
 	let drafts = $state<Draft[]>(untrack(() => emptyDrafts(card)));
-	let cardEl: HTMLElement | null = null;
 
 	let waiting = $derived(canAnswer(card) ? null : approvalWaitCopy(machineNameFor(card.sessionId) ?? ''));
 	let locked = $derived(card.sent || waiting !== null);
@@ -30,7 +29,13 @@
 		card.questions.length === 1 ? 'The agent has a question' : `The agent has ${card.questions.length} questions`
 	);
 
-	onMount(() => cardEl?.focus());
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function pick(index: number, label: string): void {
 		if (locked) return;
@@ -82,11 +87,11 @@
 <article
 	class="card"
 	tabindex="-1"
-	bind:this={cardEl}
 	data-question-card={card.toolCallId}
 	aria-label={title}
 	onkeydown={onKeydown}
 >
+	<p class="announce" role="status">{#if announced}{title}{/if}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="message-square" size={16} /></span>
 		<span class="title">{title}</span>
@@ -371,5 +376,14 @@
 		.btn kbd {
 			display: none;
 		}
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

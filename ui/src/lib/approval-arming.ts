@@ -16,14 +16,45 @@ export interface ArmingState {
   armed: boolean;
   /** A pointer press began on a decision button after the card armed. */
   pressed: boolean;
+  /**
+   * Where the card was when it armed (INTERACT-02, audit). Two cards stack;
+   * when the one above goes, this one slides up under the pointer already
+   * armed, and the tail of a double-click approved it.
+   */
+  at?: { x: number; y: number } | null;
 }
+
+export interface Place {
+  x: number;
+  y: number;
+}
+
+/** How far a card may shift (subpixel layout, a scrollbar) and stay armed. */
+export const MOVE_TOLERANCE_PX = 2;
 
 export function newArming(): ArmingState {
-  return { armed: false, pressed: false };
+  return { armed: false, pressed: false, at: null };
 }
 
-/** A pointerdown on a decision button. */
-export function notePress(state: ArmingState): ArmingState {
+/** The card armed, here. */
+export function armAt(state: ArmingState, place: Place | null): ArmingState {
+  return { ...state, armed: true, at: place };
+}
+
+/** True when the card is no longer where it armed. */
+export function moved(state: ArmingState, place: Place | null): boolean {
+  const at = state.at;
+  if (!state.armed || at == null || place == null) return false;
+  return Math.abs(at.x - place.x) > MOVE_TOLERANCE_PX || Math.abs(at.y - place.y) > MOVE_TOLERANCE_PX;
+}
+
+/**
+ * A pointerdown on a decision button. A card that moved since it armed is
+ * disarmed: the press is ignored and the card arms again, ARM_MS later,
+ * in its new place.
+ */
+export function notePress(state: ArmingState, place: Place | null = null): ArmingState {
+  if (moved(state, place)) return newArming();
   return { ...state, pressed: state.armed };
 }
 

@@ -1,8 +1,8 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	// Schedule proposal card (TD-5263): a job the agent proposed. Save, or
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing.
-	import { onMount } from 'svelte';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
 		nextRunsCopy,
@@ -17,19 +17,25 @@
 
 	let { proposal }: Props = $props();
 
-	let cardEl: HTMLElement | null = null;
 	let editing = $state<ScheduleEdit | null>(null);
 	const draft = $derived(proposal.open ? editing : null);
 	const oneOff = $derived(proposal.cadence === null);
 
-	onMount(() => cardEl?.focus());
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function startEdit(): void {
 		editing = { instruction: proposal.instruction, cadence: proposal.cadence ?? '' };
 	}
 </script>
 
-<article class="card" tabindex="-1" bind:this={cardEl} aria-label="Scheduled job proposal">
+<article class="card" tabindex="-1" aria-label="Scheduled job proposal">
+	<p class="announce" role="status">{#if announced}The agent proposes a scheduled job{/if}</p>
 	<header class="card-head">
 		<span class="card-title">The agent proposes a scheduled job</span>
 		<span class="badge">Proposed by the agent in this chat</span>
@@ -207,5 +213,14 @@
 	.btn--quiet:hover,
 	.btn--reject:hover {
 		background: var(--color-lifted);
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

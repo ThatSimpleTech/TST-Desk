@@ -140,6 +140,8 @@
 	/* One stacking context for every full-window dialog (TD-1013). Later
 	   siblings paint on top; Escape peels in that same order. */
 	--z-modal: 80;
+	/* Above every modal: an approval waiting behind one (APPROVE-01). */
+	--z-alert: 90;
 
 	/* ---- Type roles (TD-1602) ----
 	   Display: Source Serif 4 (vendored, ui/static/fonts) carries greetings and
