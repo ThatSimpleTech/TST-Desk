@@ -99,7 +99,9 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	forbidden: {
 		severity: "banner",
 		title: "Access denied",
-		body: "The provider refused the request (403). Check that the API key has access to this model and endpoint.",
+		// ERR2A-02: a 403 is not a key rejection (that is 401). The provider's
+		// own reason (region, model access, a proxy's page) is in the chat.
+		body: "The provider refused access (403). Its reason is in the chat: often a region the provider does not serve, a model this account cannot use, or a network proxy.",
 	},
 	rate_limited: {
 		severity: "toast",

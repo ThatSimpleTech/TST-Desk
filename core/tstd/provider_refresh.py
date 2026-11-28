@@ -42,8 +42,11 @@ log = get_logger("tstd.provider_refresh")
 # Settings → API keys instead of the generic 401 copy.
 API_KEY_REJECTED = "api_key_rejected"
 
-_AUTH_CODES = frozenset({"auth_failed", "forbidden"})
-_AUTH_STATUS = frozenset({401, 403})
+# ERR2A-02: only a 401 says the key was rejected. A 403 is a refusal by a
+# provider that knew the key: a region block, no access to the model, or a
+# proxy's block page. Its own reason is what the user needs.
+_AUTH_CODES = frozenset({"auth_failed"})
+_AUTH_STATUS = frozenset({401})
 
 
 class _ChatClient(Protocol):
@@ -66,7 +69,7 @@ Rebuild = Callable[[], Awaitable[_ChatClient]]
 
 
 def is_auth_failure(error: ProviderError) -> bool:
-    """True for the statuses and codes ``provider.py`` uses for 401 and 403."""
+    """True for the status and code ``provider.py`` uses for a 401."""
     return error.status_code in _AUTH_STATUS or error.code in _AUTH_CODES
 
 
@@ -74,8 +77,6 @@ def auth_status(error: ProviderError) -> int:
     """HTTP status to show the user. A code with no status still names one."""
     if error.status_code in _AUTH_STATUS:
         return error.status_code
-    if error.code == "forbidden":
-        return 403
     return 401
 
 
