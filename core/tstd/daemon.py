@@ -2877,17 +2877,22 @@ class Daemon:
         install_posix_shutdown_signals(self._on_signal)
         install_windows_console_shutdown(self._on_signal, self.data_dir)
 
+        # TD-5383: the start count ticks from here, while the loop is free.
+        if self.start_heartbeat is not None:
+            self._tasks.append(asyncio.create_task(self._tick_heartbeat(), name="heartbeat"))
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
 
             # Learned token ratios outlive a restart (TD-5013). Before
             # revive, so a restored loop's first call is already scaled and
             # its workspace map sized from the brain's ratio. Never raises.
-            enable_calibration_persistence(self.data_dir)
+            # Off the loop, like the audit open below: a slow step must not
+            # stop the start count and read as a hang (TD-5383 review).
+            await asyncio.to_thread(enable_calibration_persistence, self.data_dir)
 
             # Audit writer before revive so restored loops can record calls.
             # A damaged or unwritable audit.db never stops the start (ERR2B-06).
-            self._audit_writer = AuditWriter(self._open_audit())
+            self._audit_writer = AuditWriter(await asyncio.to_thread(self._open_audit))
             self._audit_writer.start()
             self._record_sandbox_egress()
 
@@ -2944,7 +2949,9 @@ class Daemon:
         await self.ws_server.start()
         self._remember_remote_port()
         if self.start_heartbeat is not None:
-            self.start_heartbeat.stop()
+            # Listening now; the beat goes on, from the event loop, until
+            # every chat is revived (the audit of 0.5.8).
+            self.start_heartbeat.advance("listening")
         self._restore_started = True
         self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
         if sys.platform == "darwin":
@@ -3236,11 +3243,25 @@ class Daemon:
         self._restore_pending = {r.session_id: r for r in self._session_store.records()}
         self._restore_progress = (0, len(self._restore_pending))
 
+    async def _tick_heartbeat(self) -> None:
+        """Advance the start count once a second while the loop runs.
+
+        A loop blocked by a stuck call stops ticking, which is what the host
+        reads as a hang; a slow revive that keeps the loop free does not.
+        """
+        beat = self.start_heartbeat
+        while beat is not None and not beat.stopped:
+            done, total = self._restore_progress
+            beat.advance(f"reviving {done}/{total}" if total else "listening")
+            await asyncio.sleep(1.0)
+
     async def _restore_in_background(self) -> None:
         try:
             await self._restore_sessions()
         finally:
             self._restore_done.set()
+            if self.start_heartbeat is not None:
+                self.start_heartbeat.stop()
         done, total = self._restore_progress
         log.info("sessions revived", extra={"extra_fields": {"revived": done, "total": total}})
 
@@ -8060,7 +8081,9 @@ def main() -> None:
     heartbeat = StartHeartbeat(data_dir).start()
 
     async def _run() -> None:
+        heartbeat.advance("loading")
         daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid)
+        heartbeat.advance("loaded")
         daemon.start_heartbeat = heartbeat
         await daemon.run()
 

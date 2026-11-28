@@ -69,6 +69,9 @@ const PORT_FILE_TIMEOUT: Duration = Duration::from_secs(30);
 const PORT_FILE_CEILING: Duration = Duration::from_secs(300);
 /// A heartbeat older than this is a daemon that stopped making progress.
 const HEARTBEAT_STALE: Duration = Duration::from_secs(15);
+/// A start count that has not moved for this long is a hang (the audit of
+/// 0.5.8), before the port opens or while chats revive after it.
+const PROGRESS_STALL: Duration = Duration::from_secs(30);
 /// How long the host waits for a `hello_ack` before declaring the daemon bad.
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long the host waits after sending `shutdown` before sending SIGKILL.
@@ -317,6 +320,11 @@ fn migrate_linux_data_dir(base: &Path, canonical: &Path) -> PathBuf {
 /// Continuous spawn → connect → watch → restart loop, until asked to stop.
 async fn run_supervision(h: DaemonHandle) {
     let mut restart: u32 = 0;
+    // Stalls while starting, counted apart from crashes: a connect resets the
+    // crash count, and a stall happens after the connect (TD-5383 review).
+    // After MAX_RESTARTS stalls in a row the host stops judging the start
+    // and leaves the daemon running rather than kill it for ever.
+    let mut stalls: u32 = 0;
     loop {
         // Ask to stop may already be set before this loop body runs.
         if h.shutdown.load(Ordering::SeqCst) {
@@ -344,6 +352,9 @@ async fn run_supervision(h: DaemonHandle) {
 
         // Success: the daemon is up and we are connected.
         restart = 0;
+        if !h.data_dir.join("starting.json").exists() {
+            stalls = 0;
+        }
         h.set_conn(Some(ConnInfo {
             port: port_file.port,
             token: port_file.token,
@@ -364,6 +375,10 @@ async fn run_supervision(h: DaemonHandle) {
             }
         };
         tokio::pin!(shutdown_wait);
+        // Judged only for a daemon this host spawned (TD-5383 review).
+        let judge_start = matches!(watch, ChildWatch::Spawned { .. }) && stalls < MAX_RESTARTS;
+        // Set once this start completes: the stall budget is then fresh again.
+        let started = AtomicBool::new(false);
         tokio::select! {
             () = watch.wait_exit(pid) => {
                 log::info!("daemon exited under supervision (pid {pid})");
@@ -399,6 +414,32 @@ async fn run_supervision(h: DaemonHandle) {
                 finish_stopped(&h);
                 return;
             }
+            count = async {
+                // Only a daemon this host spawned is judged; one it attached
+                // to is never stopped by it.
+                if judge_start {
+                    start_stalls(&h.data_dir, pid, &started).await
+                } else {
+                    std::future::pending::<u64>().await
+                }
+            } => {
+                // The audit of 0.5.8: a daemon that hangs while it starts
+                // was never noticed. It is asked to stop, then stopped, and
+                // waited for, so the next one finds the data folder free.
+                stalls += 1;
+                log::error!(
+                    "tstd stopped making progress while starting (count {count} for {}s); restarting ({stalls} of {MAX_RESTARTS})",
+                    PROGRESS_STALL.as_secs()
+                );
+                graceful_shutdown(&h, socket_open.then_some(ws), &mut watch, pid).await;
+                h.exit_socket.store(None);
+                if stalls >= MAX_RESTARTS {
+                    log::error!("tstd stalled {stalls} times while starting; it is left to run unjudged next time");
+                }
+                emit(&h, "crashed", None, stalls);
+                tokio::time::sleep(crash_backoff(stalls)).await;
+                continue;
+            }
             never = async {
                 shutdown::read_until_closed(&mut ws).await;
                 socket_open = false;
@@ -409,6 +450,9 @@ async fn run_supervision(h: DaemonHandle) {
             } => match never {},
         }
 
+        if started.load(Ordering::SeqCst) {
+            stalls = 0;
+        }
         // The child exited. If the host is quitting we are done already;
         // otherwise it crashed and we restart, up to MAX_RESTARTS times.
         if !bump_restart(&h, &mut restart).await {
@@ -659,6 +703,7 @@ pub async fn wait_for_port_file(
     let path = dir.join("port.json");
     let started = tokio::time::Instant::now();
     let deadline = started + timeout;
+    let mut progress = ProgressWatch::default();
     loop {
         if let Ok(raw) = tokio::fs::read_to_string(&path).await {
             if let Ok(pf) = serde_json::from_str::<PortFile>(&raw) {
@@ -668,7 +713,10 @@ pub async fn wait_for_port_file(
             }
         }
         let now = tokio::time::Instant::now();
+        // A fresh beat whose count still moves: the daemon is working.
+        let moving = progress.moving(heartbeat_progress(dir, pid).await, now);
         let beating = now - started < PORT_FILE_CEILING
+            && moving
             && heartbeat_fresh(dir, pid, HEARTBEAT_STALE).await;
         if now >= deadline && !beating {
             return Err(format!(
@@ -677,6 +725,76 @@ pub async fn wait_for_port_file(
             ));
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// The pid and start count in `starting.json`, whoever wrote it.
+async fn read_beat(dir: &Path) -> Option<(u32, u64)> {
+    let raw = tokio::fs::read_to_string(dir.join("starting.json")).await.ok()?;
+    let beat = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let pid = beat["pid"].as_u64().and_then(|p| u32::try_from(p).ok())?;
+    Some((pid, beat["progress"].as_u64()?))
+}
+
+/// The start count in `starting.json`, when the daemon this host spawned wrote it.
+pub async fn heartbeat_progress(dir: &Path, pid: u32) -> Option<u64> {
+    let raw = tokio::fs::read_to_string(dir.join("starting.json")).await.ok()?;
+    let beat = serde_json::from_str::<serde_json::Value>(&raw).ok()?;
+    let beat_pid = beat["pid"].as_u64().and_then(|p| u32::try_from(p).ok())?;
+    if !port_file_belongs_to_spawn(pid, beat_pid) {
+        return None;
+    }
+    beat["progress"].as_u64()
+}
+
+/// When the start count last moved. A count that holds for `PROGRESS_STALL`
+/// is a hang; a daemon too old to send one is judged by its beat alone.
+#[derive(Default)]
+struct ProgressWatch {
+    last: Option<(u64, tokio::time::Instant)>,
+}
+
+impl ProgressWatch {
+    fn moving(&mut self, seen: Option<u64>, now: tokio::time::Instant) -> bool {
+        let Some(count) = seen else {
+            return true;
+        };
+        match self.last {
+            Some((prev, _)) if prev != count => self.last = Some((count, now)),
+            None => self.last = Some((count, now)),
+            _ => {}
+        }
+        self.last.is_some_and(|(_, since)| now - since < PROGRESS_STALL)
+    }
+}
+
+/// Resolves when the daemon's start count stops moving for `PROGRESS_STALL`
+/// while it still says it is starting; pending forever once it is done.
+async fn start_stalls(dir: &Path, pid: u32, started: &AtomicBool) -> u64 {
+    let mut progress = ProgressWatch::default();
+    // The ancestry check runs a process listing on Windows: once per beat pid.
+    let mut ours: Option<u32> = None;
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let seen = match read_beat(dir).await {
+            Some((beat_pid, count)) if ours == Some(beat_pid) => Some(count),
+            Some((beat_pid, count)) if port_file_belongs_to_spawn(pid, beat_pid) => {
+                ours = Some(beat_pid);
+                Some(count)
+            }
+            _ => None,
+        };
+        let Some(count) = seen else {
+            // No beat: every chat is revived, or an older daemon. Nothing to watch.
+            if !dir.join("starting.json").exists() {
+                started.store(true, Ordering::SeqCst);
+                std::future::pending::<()>().await;
+            }
+            continue;
+        };
+        if !progress.moving(Some(count), tokio::time::Instant::now()) {
+            return count;
+        }
     }
 }
 
@@ -1028,6 +1146,7 @@ mod tests {
 #[cfg(test)]
 mod heartbeat_tests {
     use super::heartbeat_fresh;
+    use super::{heartbeat_progress, ProgressWatch, PROGRESS_STALL};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
     fn dir() -> std::path::PathBuf {
@@ -1068,5 +1187,64 @@ mod heartbeat_tests {
         let d = dir();
         beat(&d, 1, 0.0);
         assert!(!heartbeat_fresh(&d, std::process::id(), Duration::from_secs(15)).await);
+    }
+
+    #[test]
+    fn a_count_that_moves_is_progress_and_one_that_holds_is_a_hang() {
+        let start = tokio::time::Instant::now();
+        let mut watch = ProgressWatch::default();
+        assert!(watch.moving(Some(1), start));
+        assert!(watch.moving(Some(2), start + Duration::from_secs(20)));
+        assert!(watch.moving(Some(2), start + Duration::from_secs(45)));
+        assert!(!watch.moving(Some(2), start + Duration::from_secs(51)));
+        assert!(watch.moving(Some(3), start + Duration::from_secs(52)));
+        assert!(PROGRESS_STALL == Duration::from_secs(30));
+    }
+
+    #[test]
+    fn an_older_daemon_without_a_count_is_judged_by_its_beat_alone() {
+        let mut watch = ProgressWatch::default();
+        assert!(watch.moving(None, tokio::time::Instant::now() + Duration::from_secs(600)));
+    }
+
+    #[tokio::test]
+    async fn the_count_is_read_only_from_our_own_daemon() {
+        let d = dir();
+        let me = std::process::id();
+        std::fs::write(
+            d.join("starting.json"),
+            format!(r#"{{"pid": {me}, "phase": "reviving 3/9", "progress": 41, "at": 0}}"#),
+        )
+        .unwrap();
+        assert_eq!(heartbeat_progress(&d, me).await, Some(41));
+        std::fs::write(d.join("starting.json"), r#"{"pid": 1, "progress": 41, "at": 0}"#).unwrap();
+        assert_eq!(heartbeat_progress(&d, me).await, None);
+    }
+
+    /// The audit of 0.5.8: a daemon that hangs before listening, its beat
+    /// thread still writing, was waited on for the whole 300 s ceiling.
+    #[tokio::test(start_paused = true)]
+    async fn a_daemon_whose_count_never_moves_is_given_up_on_at_30s_not_300s() {
+        let d = dir();
+        let me = std::process::id();
+        let path = d.join("starting.json");
+        let writer = {
+            let path = path.clone();
+            tokio::spawn(async move {
+                loop {
+                    let at = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64();
+                    let body =
+                        format!(r#"{{"pid": {me}, "phase": "starting", "progress": 7, "at": {at}}}"#);
+                    let _ = std::fs::write(&path, body);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            })
+        };
+        let started = tokio::time::Instant::now();
+        let result = super::wait_for_port_file(&d, me, Duration::from_secs(1)).await;
+        let waited = started.elapsed();
+        writer.abort();
+        assert!(result.is_err());
+        assert!(waited < Duration::from_secs(40), "waited {waited:?}");
     }
 }
