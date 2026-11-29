@@ -15890,7 +15890,7 @@ The audit of 0.5.12 found readable instructions hidden in the card's masks, then
 - [x] Under a newer stamp the sandbox closes to `require`, and `on_partial` to `refuse`.
 - [x] Tests: the audit's hiding forms show in full on the local card; trust from a phone, another computer or a script is refused; the `hunter22` grep across the data folder finds nothing.
 
-**Size:** 3 · **Status:** In review
+**Size:** 3 · **Status:** Done
 
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
@@ -15911,32 +15911,32 @@ A11Y-02. Settings, the first-run wizard, Doctor, Decisions, Restore files, Pair 
 
 A11Y-03. Escape cancelled a running turn from any focus: on the context gauge, the cost meter, a row's actions, the More menu or the session filter.
 
-- [ ] Escape closes the topmost open layer (a popover, menu, row actions, the palette, a modal) and goes no further; with text in the session filter, it clears the filter first.
-- [ ] The gauge and cost popovers close on Escape.
-- [ ] Escape cancels a running turn only with focus in the composer; the Stop button still cancels from anywhere, and its hint says so.
-- [ ] A test presses Escape with each of the five focuses from the report during a live turn and checks that the turn keeps running.
+- [x] Escape closes the topmost open layer (a popover, menu, row actions, the palette, a modal) and goes no further; with text in the session filter, it clears the filter first.
+- [x] The gauge and cost popovers close on Escape.
+- [x] Escape cancels a running turn only with focus in the composer; the Stop button still cancels from anywhere, and its hint says so.
+- [x] A test presses Escape with each of the five focuses from the report during a live turn and checks that the turn keeps running.
 
-**Size:** 3 · **Status:** Ready
+**Size:** 3 · **Status:** Done
 
 ### TD-5407 — Undo and Redo in every text field on Linux
 
 PKG-06. Tauri's predefined Undo and Redo menu items are dropped on Linux, and WebKitGTK binds no Ctrl+Z for web content.
 
-- [ ] On Linux the Edit menu has Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z and Ctrl+Y), acting on the focused field.
-- [ ] In the composer, typing, deleting and then pressing Ctrl+Z brings the text back; Redo reapplies it.
-- [ ] A test covers the composer's undo; the packaged Linux check shows it in the real app.
+- [x] On Linux the Edit menu has Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z and Ctrl+Y), acting on the focused field.
+- [x] In the composer, typing, deleting and then pressing Ctrl+Z brings the text back; Redo reapplies it.
+- [x] A test covers the composer's undo; the packaged Linux check shows it in the real app.
 
-**Size:** 3 · **Status:** Ready
+**Size:** 3 · **Status:** Done
 
 ### TD-5408 — Dropdowns follow the app's theme, not the desktop's
 
 PKGUI-02. With the app's theme opposite the desktop's, a native select read at 1.03:1 (Dark) or 1.44:1 (Light).
 
-- [ ] Every `<select>` uses one shared style with the app's own surface, text and chevron (`appearance: none`).
-- [ ] `color-scheme` on the root follows the chosen theme, so any other native control follows the app.
-- [ ] The packaged Linux app, set opposite the desktop's theme, shows readable selects on Settings → Model and Scheduled → New job.
+- [x] Every `<select>` uses one shared style with the app's own surface, text and chevron (`appearance: none`).
+- [x] `color-scheme` on the root follows the chosen theme, so any other native control follows the app.
+- [x] The packaged Linux app, set opposite the desktop's theme, shows readable selects on Settings → Model and Scheduled → New job.
 
-**Size:** 2 · **Status:** In review
+**Size:** 2 · **Status:** Done
 
 ### TD-5409 — A link in a reply has the app's own menu; the webview starts no download
 
@@ -15953,11 +15953,11 @@ PKGUI-01. WebKit's link menu offered "Download Linked File", which fetched the U
 
 A11Y-04. The transcript was not focusable, so the middle of a long reply could not be reached without a mouse.
 
-- [ ] The transcript is a named, focusable region ("Conversation"); with it focused, arrow keys, Page Up, Page Down, Home and End scroll it.
-- [ ] From the composer, Page Up and Page Down scroll the transcript, and Ctrl+Home and Ctrl+End scroll it when the caret is at the start or the end.
-- [ ] A test scrolls a tall reply from the keyboard and checks that its middle is shown.
+- [x] The transcript is a named, focusable region ("Conversation"); with it focused, arrow keys, Page Up, Page Down, Home and End scroll it.
+- [x] From the composer, Page Up and Page Down scroll the transcript, and Ctrl+Home and Ctrl+End scroll it when the caret is at the start or the end.
+- [x] A test scrolls a tall reply from the keyboard and checks that its middle is shown.
 
-**Size:** 2 · **Status:** Ready
+**Size:** 2 · **Status:** Done
 
 ### TD-5411 — The transcript has structure, and a finished reply is announced
 
@@ -15974,16 +15974,16 @@ A11Y-05.
 
 A11Y-06. 15 of 17 switches were named only "On" or "Off", including "Dangerously skip permissions".
 
-- [ ] Every `role="switch"` is named by its visible title and described by its help text; the On/Off text is not in its name.
-- [ ] A test fails on any switch without a name.
+- [x] Every `role="switch"` is named by its visible title and described by its help text; the On/Off text is not in its name.
+- [x] A test fails on any switch without a name.
 
-**Size:** 2 · **Status:** Ready
+**Size:** 2 · **Status:** Done
 
 ### TD-5413 — Text on the accent colour passes contrast in the dark theme
 
 A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
 
-- [ ] In the dark theme, `--color-on-accent` is the dark ink, and the accent and its hover reach 4.5:1 with it.
-- [ ] The token test checks on-accent on accent and on accent-hover in both themes, `ok`, `warn` and `err` on each surface, and muted ink on the user bubble.
+- [x] In the dark theme, `--color-on-accent` is the dark ink, and the accent and its hover reach 4.5:1 with it.
+- [x] The token test checks on-accent on accent and on accent-hover in both themes, `ok`, `warn` and `err` on each surface, and muted ink on the user bubble.
 
-**Size:** 1 · **Status:** Ready
+**Size:** 1 · **Status:** Done
