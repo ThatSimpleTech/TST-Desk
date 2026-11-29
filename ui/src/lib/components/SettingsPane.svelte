@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// Settings pane (TD-1703): left-nav sections over the settings store.
 	// The gear opens this; the wizard stays for first run only.
 	//
@@ -91,6 +92,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Settings"
+		use:modal={{ onclose: closeSettings }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeSettings();
 		}}

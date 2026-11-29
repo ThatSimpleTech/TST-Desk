@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { autofocus } from '../modal';
 	// One session row and its lifecycle affordances (TD-1715).
 	//
 	// Split out of SessionRail so the rail stays a list and this file owns the
@@ -211,7 +212,7 @@
 				<button class="btn btn-danger" type="button" onclick={() => confirmDelete()}>
 					Delete
 				</button>
-				<button class="btn" type="button" onclick={closeRowMenus}>Cancel</button>
+				<button class="btn" type="button" use:autofocus onclick={closeRowMenus}>Cancel</button>
 			</div>
 		</div>
 	{/if}
@@ -257,7 +258,8 @@
 			{:else}
 				<p class="commit-copy">{sessions.worktreeAsk}</p>
 				<div class="commit-btns">
-					<button class="btn" type="button" title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
+					<!-- The safe choice takes focus (TD-5405). -->
+					<button class="btn" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
 						Keep
 					</button>
 					<button class="btn" type="button" title={CLOSE_WORKTREE_HINTS.merge} onclick={() => closeWorktree('merge')}>
