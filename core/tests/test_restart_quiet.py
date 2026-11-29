@@ -158,6 +158,8 @@ async def _replay(daemon: Daemon, sid: str) -> list[dict[str, Any]]:
         if daemon.ws_server.port:
             break
         await asyncio.sleep(0.05)
+    # Chats revive in the background once the port is open (0.5.7).
+    await asyncio.wait_for(daemon._restore_done.wait(), 10)
     sess = daemon.session_registry.get(sid)
     assert sess is not None
     last = sess.event_log.last_seq
