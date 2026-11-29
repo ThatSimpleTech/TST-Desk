@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mount, tick, unmount } from "svelte";
 import Markdown from "./components/chat/Markdown.svelte";
+import { deepQuery } from "./shadow-query.test-util";
 
 const openUrl = vi.fn<(url: string) => Promise<void>>().mockResolvedValue(undefined);
 
@@ -33,7 +34,8 @@ afterEach(() => {
 async function render(text: string): Promise<HTMLElement> {
 	app = mount(Markdown, { target: document.body, props: { text } });
 	await tick();
-	const el = document.body.querySelector(".markdown");
+	// The message renders in its own shadow root (CHAT-01).
+	const el = deepQuery(document.body, ".markdown");
 	if (!(el instanceof HTMLElement)) throw new Error("markdown did not mount");
 	return el;
 }
