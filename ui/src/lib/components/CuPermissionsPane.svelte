@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// Computer-use permission / integrity explanation (TD-3302, TD-3303).
 	// Same panel for first-run and Settings reopen. macOS is TCC; Windows
 	// is the missing grant dialog plus UIPI and the secure desktop; Linux
@@ -50,6 +51,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Computer use permissions"
+		use:modal={{ onclose: closeCuPermissions }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeCuPermissions();
 		}}

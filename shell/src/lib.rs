@@ -21,6 +21,7 @@ mod single_instance;
 mod stop_hotkey;
 mod tray;
 mod updater;
+mod webview_menu;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -350,6 +351,7 @@ pub fn run() {
         .plugin(single_instance::plugin())
         // RENDERSEC-01: no webview navigates away from the app.
         .plugin(nav_guard::plugin())
+        .plugin(webview_menu::plugin())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&[quick_entry::WINDOW_LABEL])

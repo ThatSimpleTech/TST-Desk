@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { closeTopModal as closeTop } from '../modal';
 	import { startFieldUndo } from '../field-undo';
 	// Application shell: two-pane workspace layout using only design tokens.
 	// Left = chat pane, right = activity pane. The title bar (TD-1006) and
@@ -75,7 +76,7 @@
 	} from '../cu-permissions.svelte.js';
 	import { startDoctor, runDoctor, closeDoctor, doctor } from '../doctor.svelte.js';
 	import { startDecisions, openDecisions, closeDecisions, decisions } from '../decisions.svelte.js';
-	import { startRewind } from '../rewind-store.svelte.js';
+	import { rewind, startRewind } from '../rewind-store.svelte.js';
 	import { palette, openPalette, closePalette } from '../palette-store.svelte.js';
 	import { rightPane, showRightPane, type RightPaneTab } from '../right-pane.svelte.js';
 	import { startUsage, refreshUsage, usage } from '../usage.svelte.js';
@@ -163,6 +164,7 @@
 					decisions.open ||
 					settings.open ||
 					cuPermissions.open ||
+					rewind.phase !== 'closed' ||
 					palette.open,
 				turnLive: showCancel(chat.turnState),
 				rowMenuOpen:
@@ -180,7 +182,10 @@
 		if (action === null) return;
 		event.preventDefault();
 		if (action === 'close-menu') closeWorkspaceMenu();
-		else if (action === 'close-palette') closePalette();
+		// A modal opened over the palette (⌘, from it) closes first (round 3).
+		else if (action === 'close-palette') {
+			if (!closeTop()) closePalette();
+		}
 		else if (action === 'close-modal') closeTopModal();
 		else if (action === 'close-row-menu') closeRowMenus();
 		else if (action === 'close-more') moreOpen = false;
@@ -230,6 +235,8 @@
 	// Top-most first, matching DOM order at the same --z-modal (settings is
 	// last among the panes, so it paints above decisions/doctor/wizard).
 	function closeTopModal(): void {
+		// The modal on top closes, whatever order they opened in (TD-5405).
+		if (closeTop()) return;
 		if (cuPermissions.open) closeCuPermissions();
 		else if (settings.open) closeSettings();
 		else if (decisions.open) closeDecisions();

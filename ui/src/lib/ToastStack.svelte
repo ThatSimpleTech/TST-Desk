@@ -8,7 +8,8 @@
 </script>
 
 {#if toasts.length > 0}
-	<div class="toast-stack" role="status" aria-live="polite">
+	<!-- Stays live over a modal (TD-5405): it paints above one on purpose. -->
+	<div class="toast-stack" role="status" aria-live="polite" data-modal-live>
 		{#each toasts as toast (toast.id)}
 			<div class="toast">
 				<span class="dot" aria-hidden="true"></span>

@@ -19,7 +19,7 @@
 <!-- Always mounted: a live region that appears with its text is often not
      read. Some screen readers treat what is outside an open aria-modal
      dialog as inert; the visible notice still shows over it. -->
-<p class="notice" class:notice--shown={shown} role="status" aria-live="polite">
+<p class="notice" class:notice--shown={shown} role="status" aria-live="polite" data-modal-live>
 	{#if shown}
 		{waitingIn} is waiting for approval{pending.length > 1 ? ` (${pending.length})` : ''}.
 		Close this to review it.

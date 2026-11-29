@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// "What paired phones may change" (TD-5279). On the computer only: the
 	// daemon takes the switch from nowhere else, and this block is not
 	// rendered on a phone. Turning one on goes through its disclosure first;
@@ -84,6 +85,7 @@
 		aria-modal="true"
 		aria-label={asking.title}
 		onkeydown={onKeydown}
+		use:modal={{ onclose: () => (asking = null) }}
 	>
 		<div class="card">
 			<h2 class="title">{asking.title}</h2>

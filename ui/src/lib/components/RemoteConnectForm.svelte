@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// Phone / browser attach form (TD-3701, TD-5014). Shown only outside Tauri
 	// while there is no working target. Pairing is the way in: scan the code
 	// the computer shows, or type it. The TD-3701 URL + token fields stay under
@@ -82,7 +83,8 @@
 </script>
 
 {#if remoteAttach.needed}
-	<div class="attach-overlay" role="dialog" aria-modal="true" aria-label="Connect to your computer">
+	<!-- Modal with no close: it stands until this device connects (TD-5405). -->
+	<div class="attach-overlay" role="dialog" aria-modal="true" aria-label="Connect to your computer" use:modal>
 		<div class="attach">
 			<h1 class="title">{title}</h1>
 			{#if offer !== null}
