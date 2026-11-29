@@ -16,6 +16,8 @@
 	import { settings, revokeRule, setLoadGlobalMemory, setSkipAllApprovals } from '../settings.svelte.js';
 
 	import { permissionCopy } from '../phone-permissions';
+	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	interface Props {
 		/** The attached session, or null when no workspace is open. */
@@ -50,8 +52,8 @@
 
 <div class="skip-all">
 	<div>
-		<p class="skip-title">Dangerously skip permissions</p>
-		<p class="hint">
+		<p class="skip-title" id="{uid}-switch-1">Dangerously skip permissions</p>
+		<p class="hint" id="{uid}-switch-1-help">
 			Skip everything. Every ask runs, including shell and Class C.
 			Caps do not pause. A never rule still refuses. The filesystem
 			boundary still blocks steering-file writes through the fs tools.
@@ -63,6 +65,8 @@
 		class:choice--active={settings.skipAllApprovals}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-1"
+		aria-describedby="{uid}-switch-1-help"
 		aria-checked={settings.skipAllApprovals}
 		disabled={!settings.skipAllApprovals && !canSkipAll}
 		onclick={toggleSkipAll}
@@ -100,8 +104,8 @@
 
 <div class="skip-all">
 	<div>
-		<p class="skip-title">Load global memory</p>
-		<p class="hint">
+		<p class="skip-title" id="{uid}-switch-2">Load global memory</p>
+		<p class="hint" id="{uid}-switch-2-help">
 			When on, notes in ~/.tstdesk/memory/ load after this folder's
 			memory. Off never reads that directory. Those files are never
 			committed here.
@@ -112,6 +116,8 @@
 		class:choice--active={settings.loadGlobalMemory}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-2"
+		aria-describedby="{uid}-switch-2-help"
 		aria-checked={settings.loadGlobalMemory}
 		onclick={() => setLoadGlobalMemory(!settings.loadGlobalMemory)}
 		>{settings.loadGlobalMemory ? 'On' : 'Off'}</button

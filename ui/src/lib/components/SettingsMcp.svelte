@@ -166,6 +166,7 @@
 				class:btn--on={server.enabled}
 				type="button"
 				role="switch"
+				aria-label={`Use ${server.id}`}
 				aria-checked={server.enabled}
 				onclick={() => setMcpServerEnabled(server.id, !server.enabled)}
 				>{server.enabled ? "On" : "Off"}</button

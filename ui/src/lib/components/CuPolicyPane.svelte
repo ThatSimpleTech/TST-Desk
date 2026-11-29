@@ -6,6 +6,8 @@
 	import { settings, setCuPolicy } from '../settings.svelte.js';
 	import { cuPermissions } from '../cu-permissions.svelte.js';
 	import CuPermissionsPane from './CuPermissionsPane.svelte';
+	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	let draft = $state('');
 
@@ -48,8 +50,8 @@
 
 <div class="row">
 	<div>
-		<p class="title">Enable computer use</p>
-		<p class="hint">
+		<p class="title" id="{uid}-switch-1">Enable computer use</p>
+		<p class="hint" id="{uid}-switch-1-help">
 			Let the agent see and act in the apps you allow, working in the background or with full
 			control of your screen.
 		</p>
@@ -59,6 +61,8 @@
 		class:choice--active={settings.cuEnabled}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-1"
+		aria-describedby="{uid}-switch-1-help"
 		aria-checked={settings.cuEnabled}
 		onclick={() => setCuPolicy({ enabled: !settings.cuEnabled })}
 		>{settings.cuEnabled ? 'On' : 'Off'}</button
@@ -67,8 +71,8 @@
 
 <div class="row">
 	<div>
-		<p class="title">Unhide apps when the agent finishes</p>
-		<p class="hint">
+		<p class="title" id="{uid}-switch-2">Unhide apps when the agent finishes</p>
+		<p class="hint" id="{uid}-switch-2-help">
 			When the agent has full control of your screen, apps hidden during a task are restored
 			when it stops.
 		</p>
@@ -78,6 +82,8 @@
 		class:choice--active={settings.cuUnhideOnFinish}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-2"
+		aria-describedby="{uid}-switch-2-help"
 		aria-checked={settings.cuUnhideOnFinish}
 		onclick={() => setCuPolicy({ unhideOnFinish: !settings.cuUnhideOnFinish })}
 		>{settings.cuUnhideOnFinish ? 'On' : 'Off'}</button
