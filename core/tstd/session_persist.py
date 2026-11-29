@@ -22,7 +22,7 @@ from typing import Any, cast
 
 from .config import DEFAULT_LOG_MAX_EVENTS
 from .data_version import read_only
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
 from .tools.typed_text import mask_typed_json
@@ -373,6 +373,12 @@ class SessionPersist:
     def save_conversation(self, session_id: str, messages: list[ChatMessage]) -> None:
         """Replace the snapshot. Under the write lock, like every other writer."""
         payload = [chat_message_to_dict(m) for m in messages]
+        # The system prompt carries the project's trusted steering files as
+        # they are, values that look like keys included (audit of 0.5.12).
+        # The loop rebuilds it every turn, so the saved copy is redacted.
+        for row in payload:
+            if row.get("role") == "system" and isinstance(row.get("content"), str):
+                row["content"] = redact_secrets(row["content"])
         path = self.dir_for(session_id)
         path.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
