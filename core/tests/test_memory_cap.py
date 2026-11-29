@@ -88,14 +88,14 @@ class TestCheck:
     def test_distill_may_replace_at_cap(self, tmp_path: Path) -> None:
         path = tmp_path / "MEMORY.md"
         path.write_text(_lines(5), encoding="utf-8")
-        replace_memory_file(path, _lines(2), 5)
+        replace_memory_file(path, _lines(2), 5, by_user=False)
         assert count_lines(path.read_text(encoding="utf-8")) == 2
 
     def test_distill_still_cannot_exceed(self, tmp_path: Path) -> None:
         path = tmp_path / "MEMORY.md"
         path.write_text(_lines(5), encoding="utf-8")
         with pytest.raises(MemoryCapError):
-            replace_memory_file(path, _lines(6), 5)
+            replace_memory_file(path, _lines(6), 5, by_user=False)
         assert count_lines(path.read_text(encoding="utf-8")) == 5
 
 
@@ -145,7 +145,7 @@ class TestHandlers:
         path.write_text(_lines(3), encoding="utf-8")
         with pytest.raises(MemoryCapError):
             await fs_write(sess, str(path), _lines(1))
-        replace_memory_file(path, _lines(1), 3)
+        replace_memory_file(path, _lines(1), 3, by_user=False)
         assert count_lines(path.read_text(encoding="utf-8")) == 1
 
     def test_handler_has_no_cap_literal(self) -> None:

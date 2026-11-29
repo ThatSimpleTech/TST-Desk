@@ -132,17 +132,24 @@ def project_files(folder: str | Path) -> list[ProjectFile]:
     return found
 
 
-def _shipped_template(path: Path) -> bool:
+def _shipped_template(path: Path, content: bytes | None = None) -> bool:
     """A memory file still exactly as TST Desk planted it: nothing to trust."""
     from .memory_store import _TEMPLATES
 
     template = _TEMPLATES.get(path.name)
     if template is None:
         return False
+    if content is not None:
+        return content == template.encode("utf-8")
     try:
         return path.read_text(encoding="utf-8") == template
     except (OSError, UnicodeDecodeError):
         return False
+
+
+def _digest(path: str | Path, content: bytes | None) -> str | None:
+    """The hash of *content* when the caller holds it, else of the file now."""
+    return hashlib.sha256(content).hexdigest() if content is not None else file_hash(path)
 
 
 def file_hash(path: str | Path) -> str | None:
@@ -304,8 +311,8 @@ class FolderTrustStore:
 
         Trust is given to what the card showed. A file changed from outside
         TST Desk (a git pull, another editor) or new since then waits for the
-        card again. Content TST Desk itself wrote over trusted content
-        (``note_written``) loads with or without a decision.
+        card again. Content the person wrote in TST Desk (``note_written``)
+        loads while the folder is trusted; a decline withholds it too.
         """
         if kind == "memory" and _shipped_template(Path(path)):
             return True
@@ -314,46 +321,76 @@ class FolderTrustStore:
         current = file_hash(path) if rel is not None else None
         if rel is None or current is None:
             return False
+        decision, kinds, files = self._full_record(folder)
+        if decision != "trusted":
+            return False
         if current in self._own(folder).get(rel, []):
             return True
-        decision, kinds, files = self._full_record(folder)
-        return decision == "trusted" and kind in kinds and current in files.get(rel, [])
+        return kind in kinds and current in files.get(rel, [])
 
-    def note_written(self, workspace: str | Path, path: str | Path, before: str | None) -> None:
-        """TST Desk wrote *path*: the new content is trusted if what it replaced was.
+    def trusts_content(
+        self, workspace: str | Path, path: str | Path, content: bytes | None = None
+    ) -> bool:
+        """Whether *content* (else *path*'s bytes now) is trusted there, of any kind.
 
-        *before* is the file's hash before the write (None: it did not exist;
-        "": it existed but could not be read, so nothing is recorded).
-        A write over content changed from outside never makes it trusted, so
-        an append to a pulled file, or a distill of one, still asks (review of
-        TD-5380). Only the files the gate covers are recorded.
+        A steering proposal's card shows a diff, not the whole file, so its
+        accept may trust the result only when what it changed was trusted
+        (review of TD-5380, kept by TD-5395).
         """
+        if _shipped_template(Path(path), content):
+            return True
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
-        current = file_hash(path) if rel is not None else None
-        if rel is None or current is None or before == "":
+        current = _digest(path, content) if rel is not None else None
+        if rel is None or current is None:
+            return False
+        decision, _, files = self._full_record(folder)
+        if decision != "trusted":
+            return False
+        return current in self._own(folder).get(rel, []) or current in files.get(rel, [])
+
+    def note_written(
+        self,
+        workspace: str | Path,
+        path: str | Path,
+        *,
+        by_user: bool,
+        content: bytes | None = None,
+    ) -> None:
+        """TST Desk wrote *path*: record its new content as trusted, or nothing.
+
+        Only a write the person made in TST Desk records trust (the Memory
+        pane, an accepted distill or steering proposal), and only in a folder
+        they have trusted. Then it is recorded whatever the file held before,
+        a template planted by an older version included (audit of 0.5.10).
+        The agent's own writes (``fs_write``, ``fs_edit``) never record
+        trust: a file it creates or changes waits for the card, so a
+        prompt injection cannot make itself persistent. A declined or
+        undecided folder stays untrusted whoever writes.
+        """
+        if not by_user:
+            return
+        folder = self.project_of(workspace)
+        rel = _relative(workspace, path)
+        current = _digest(path, content) if rel is not None else None
+        if rel is None or current is None or not _gated(rel):
             return
         with self._lock:
             records = self._load()
-            _, _, files = self._full_record(folder)
+            decision, _, _ = self._full_record(folder)
+            if decision != "trusted":
+                return
             own = self._own(folder)
-            if not (_gated(rel) or rel in files or rel in own):
-                return
-            if (
-                before is not None
-                and before not in files.get(rel, [])
-                and before not in own.get(rel, [])
-            ):
-                return
             own[rel] = [*(h for h in own.get(rel, []) if h != current), current][-_HASHES_PER_FILE:]
             rec = dict(records.get(folder) or {})
-            rec["own"] = own
+            rec.pop(_LEGACY_OWN, None)
+            rec[_OWN] = own
             records[folder] = rec
             self._save(records)
         self._forget_views(folder)
 
     def _own(self, folder: str) -> dict[str, list[str]]:
-        raw = (self._load().get(folder) or {}).get("own")
+        raw = (self._load().get(folder) or {}).get(_OWN)
         if not isinstance(raw, dict):
             return {}
         return {str(r): [str(h) for h in hs] for r, hs in raw.items() if isinstance(hs, list)}
@@ -428,7 +465,7 @@ class FolderTrustStore:
         root = real(workspace)
         with self._lock:
             records = self._load()
-            kept_own = (records.get(folder) or {}).get("own")
+            kept_own = (records.get(folder) or {}).get(_OWN) if trusted else None
             if trusted:
                 present = project_files(root)
                 _, old_kinds, files = self._full_record(folder)
@@ -445,7 +482,7 @@ class FolderTrustStore:
             else:
                 record = {"decision": "declined", "kinds": []}
             if isinstance(kept_own, dict):
-                record["own"] = kept_own
+                record[_OWN] = kept_own
             records[folder] = record
             self._save(records)
         self._forget_views(folder)
@@ -494,10 +531,17 @@ def allows_file(workspace: str | Path, kind: Kind, path: str | Path) -> bool:
     return True if _store is None else _store.allows_file(workspace, kind, path)
 
 
-def note_written(workspace: str | Path, path: str | Path, before: str | None) -> None:
-    """TST Desk wrote this project file; it stays trusted if what it replaced was."""
+def trusts_content(workspace: str | Path, path: str | Path, content: bytes | None = None) -> bool:
+    """Whether *path* holds trusted content (see the store)."""
+    return True if _store is None else _store.trusts_content(workspace, path, content)
+
+
+def note_written(
+    workspace: str | Path, path: str | Path, *, by_user: bool, content: bytes | None = None
+) -> None:
+    """TST Desk wrote this project file; trusted only if the person made the write."""
     if _store is not None:
-        _store.note_written(workspace, path, before)
+        _store.note_written(workspace, path, by_user=by_user, content=content)
 
 
 _GATED = (
@@ -506,6 +550,13 @@ _GATED = (
     re.compile(r"^\.claude/commands/[^/]+\.md$"),
     re.compile(r"^\.(tst|claude)/skills/[^/]+/SKILL\.md$"),
 )
+
+
+# The person's own TST Desk writes. 0.5.10 kept them under "own" with the
+# agent's fs_write results mixed in, so those are never read (TD-5395): a
+# 0.5.10 edit asks once more on the card instead.
+_OWN = "edited"
+_LEGACY_OWN = "own"
 
 
 def _gated(rel: str) -> bool:

@@ -41,6 +41,8 @@ INCLUDE_FILE = Path(".tst") / "worktree-include"
 WORKSPACE_CONFIG = Path(".tst") / "config.yaml"
 
 _ADD_TIMEOUT = 300.0
+#: The most ``check_out`` may take: its three git calls' own timeouts.
+CHECK_OUT_LIMIT = 3 * _ADD_TIMEOUT
 _SETUP_NOTE_CHARS = 2000
 
 SetupState = Literal["none", "running", "ok", "failed", "skipped"]
