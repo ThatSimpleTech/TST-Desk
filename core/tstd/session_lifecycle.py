@@ -226,6 +226,10 @@ def _card_file(
     )
 
 
+def _utf16(text: str, at: int) -> int:
+    return len(text[:at].encode("utf-16-le")) // 2
+
+
 def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | None:
     """Each card file's raw text, for this computer's window only, or None.
 
@@ -246,7 +250,9 @@ def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | No
         except OSError:
             continue
         text = data.decode("utf-8", errors="replace")[:_CARD_TEXT_CAP]
-        marks = [[a, b] for a, b in secret_spans(text)]
+        # In UTF-16 code units, as the window's strings count (review of
+        # TD-5414: an emoji before a mark shifted it).
+        marks = [[_utf16(text, a), _utf16(text, b)] for a, b in secret_spans(text)]
         files.append(
             FolderTrustLocalFile(
                 path=item.path,

@@ -24,13 +24,27 @@
 	// computer's own window gets each file's raw text, in memory only. A
 	// phone or another viewer gets the redacted card and decides nothing here
 	// (audit of 0.5.12).
+	// The local text this window holds for *file*, when it is the bytes the
+	// card hashed.
+	function localFor(path: string, sha256: string | undefined) {
+		const found = session.folderTrustLocal?.[path];
+		return found && sha256 && found.sha256 === sha256 ? found : undefined;
+	}
 	const seenInFull = $derived(
 		trust !== null &&
+			trust.files.every((file) => !file.sha256 || localFor(file.path, file.sha256) !== undefined),
+	);
+	// Every line is on screen: no file waits behind "Show all" (review of
+	// TD-5414: collapsed lines were trusted unseen).
+	const allExpanded = $derived(
+		trust !== null &&
 			trust.files.every((file) => {
-				const found = session.folderTrustLocal?.[file.path];
-				return !file.sha256 || (found !== undefined && found.sha256 === file.sha256);
+				const local = localFor(file.path, file.sha256);
+				return !file.sha256 || previewOf(local?.text ?? '', expanded[file.path] === true).hidden === 0;
 			}),
 	);
+	// This window has the card's text, but a file changed between the reads.
+	const changedUnderneath = $derived(session.folderTrustLocal !== null && !seenInFull);
 	let reviewing = $state(false);
 	$effect(() => {
 		void session.folderTrust;
@@ -63,12 +77,14 @@
 							{#if file.changed}<span class="badge">Changed since you trusted it</span>{/if}
 						</li>
 						{#if file.text}
-							{@const found = session.folderTrustLocal?.[file.path]}
-							{@const local = found && file.sha256 && found.sha256 === file.sha256 ? found : undefined}
+							{@const local = localFor(file.path, file.sha256)}
 							{@const preview = previewOf(local?.text ?? file.text, expanded[file.path] === true)}
 							{@const parts = markedParts(preview.shown, local?.marks)}
 							<li class="file-text">
-								<pre aria-label={`Text of ${file.path}`}>{#each parts as part, i (i)}{#if part.local}<mark
+								<pre aria-label={`Text of ${file.path}`}>{#each parts as part, i (i)}{#if part.invisible}<span
+												class="invisible"
+												title="A character that shows as nothing; the agent reads it">{part.text}</span
+											>{:else if part.local}<mark
 												class="local"
 												title="Shown only on this computer">{part.text}</mark
 											>{:else}{part.text}{/if}{/each}</pre>
@@ -100,9 +116,18 @@
 				{/if}
 				{#if remote}
 					<p class="lede">Decide on the computer this session runs on.</p>
+				{:else if changedUnderneath}
+					<p class="lede">A file changed while it was shown. Review it again when the card updates.</p>
 				{:else if !seenInFull}
 					<!-- Deciding is the computer's (decide_folder_trust is loopback-only). -->
 					<p class="lede">Review on the computer to trust. Values that look like keys are hidden here.</p>
+				{:else if !allExpanded}
+					<p class="lede">Show all of each file to trust it: you trust every line.</p>
+					<footer class="card-actions">
+						<button class="btn btn--reject" type="button" onclick={() => decideFolderTrust(false)}
+							>Run without them</button
+						>
+					</footer>
 				{:else}
 					<footer class="card-actions">
 						<button class="btn btn--accept" type="button" onclick={() => decideFolderTrust(true)}
@@ -124,6 +149,10 @@
 {/if}
 
 <style>
+	.invisible {
+		color: var(--color-warn);
+		font-weight: 600;
+	}
 	.file-text pre {
 		margin: 0;
 		padding: var(--space-2) var(--space-3);

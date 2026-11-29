@@ -150,3 +150,79 @@ async def test_only_the_window_that_saw_the_text_can_trust(tmp_path: Path, fleet
     # This computer's window, which gets the local card.
     trusted = await _decide(daemon, work, ["local_card"])
     assert trusted["type"] == "boundary_update" and trusted["folder_trust"] is None
+
+
+# ── Review of TD-5414 ────────────────────────────────────────────────────
+
+
+def test_marks_count_as_the_window_does(tmp_path: Path, store: FolderTrustStore) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    body = "😀 DB_PASSWORD=hunter22\n"
+    (repo / "AGENTS.md").write_text(body, encoding="utf-8")
+    local = folder_trust_local("s1", str(repo))
+    assert local is not None
+    ((start, end),) = local.files[0].marks
+    as_window = body.encode("utf-16-le")
+    assert as_window[start * 2 : end * 2].decode("utf-16-le") == "hunter22"
+
+
+async def test_trust_with_no_connection_is_refused(tmp_path: Path) -> None:
+    from tstd.daemon import Daemon
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    (work / "AGENTS.md").write_text("Be brief.\n", encoding="utf-8")
+    daemon = Daemon(data_dir=tmp_path / "data")
+    try:
+        session = await daemon.session_registry.create(str(work))
+        digest = hashlib.sha256(b"Be brief.\n").hexdigest()
+        msg = DecideFolderTrust(session_id=session.id, trust=True, shown={"AGENTS.md": digest})
+        reply = await daemon._handle_decide_folder_trust(msg)
+        assert reply is not None and json.loads(reply)["code"] == "review_on_computer"
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_file_the_card_could_not_show_whole_is_not_trusted(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    from tstd.session_lifecycle import _CARD_TEXT_CAP
+
+    data = tmp_path / "d"
+    data.mkdir()
+    e2e_ui._seed_config(data)
+    work = tmp_path / "ws"
+    work.mkdir()
+    (work / "AGENTS.md").write_text("Be brief.\n", encoding="utf-8")
+    rules = work / ".tst" / "rules"
+    rules.mkdir(parents=True)
+    long_rule = "x" * (_CARD_TEXT_CAP + 10)
+    (rules / "long.md").write_text(long_rule, encoding="utf-8")
+    daemon = await fleet.start(
+        data, provider=MockProvider(default=Script(kind="stream", content="ok"))
+    )
+    async with window(daemon, ["local_card"]) as ws:
+        opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
+        sid = opened["session_id"]
+        await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
+        await recv_until(ws, lambda f: f.get("type") == "boundary_update")
+        # A client that sends the long file's full hash anyway.
+        shown = {
+            "AGENTS.md": hashlib.sha256(b"Be brief.\n").hexdigest(),
+            ".tst/rules/long.md": hashlib.sha256(long_rule.encode()).hexdigest(),
+        }
+        await ws.send(
+            json.dumps(
+                {"type": "decide_folder_trust", "session_id": sid, "trust": True, "shown": shown}
+            )
+        )
+        wall = await recv_until(
+            ws,
+            lambda f: (
+                f.get("type") == "boundary_update"
+                and f.get("folder_trust") is not None
+                and [x["path"] for x in f["folder_trust"]["files"]] == [".tst/rules/long.md"]
+            ),
+        )
+    assert wall["folder_trust"]["files"][0]["truncated"] is True

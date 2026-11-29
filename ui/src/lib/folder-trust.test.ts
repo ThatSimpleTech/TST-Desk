@@ -130,6 +130,39 @@ describe("the folder trust card", () => {
     });
   });
 
+  // Review of TD-5414.
+  it("draws characters that show as nothing as their code points", () => {
+    const raw = "Be brief.\u200b\u202eevil\u{E0041}\n";
+    component = mount(FolderTrustCard, { target });
+    wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: raw, sha256: "d".repeat(64) }] });
+    local([{ path: "AGENTS.md", text: raw, sha256: "d".repeat(64) }]);
+    const shown = target.querySelector("pre")?.textContent ?? "";
+    expect(shown).toContain("⟨U+200B⟩");
+    expect(shown).toContain("⟨U+202E⟩");
+    expect(shown).toContain("⟨U+E0041⟩");
+    expect(shown).not.toMatch(/[\u200b\u202e]/u);
+  });
+
+  it("offers Trust only once every line of a long file is shown", () => {
+    const raw = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n") + "\n";
+    component = mount(FolderTrustCard, { target });
+    wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: raw, sha256: "e".repeat(64) }] });
+    local([{ path: "AGENTS.md", text: raw, sha256: "e".repeat(64) }]);
+    expect(button("Trust this folder")).toBeUndefined();
+    expect(target.textContent).toContain("Show all of each file to trust it");
+    button("Show all")?.click();
+    flushSync();
+    expect(button("Trust this folder")).toBeDefined();
+  });
+
+  it("says a file changed when this window's text is not the bytes the card hashed", () => {
+    component = mount(FolderTrustCard, { target });
+    wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: "v2", sha256: "f".repeat(64) }] });
+    local([{ path: "AGENTS.md", text: "v1", sha256: "0".repeat(64) }]);
+    expect(button("Trust this folder")).toBeUndefined();
+    expect(target.textContent).toContain("A file changed while it was shown");
+  });
+
   it("shows this computer's text, marking what only it sees", () => {
     // TD-5401: the logged card is redacted; this window also gets the card's
     // own text, in memory, with the values the log hides marked.

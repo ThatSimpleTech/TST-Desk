@@ -374,8 +374,11 @@ class SessionPersist:
         """Replace the snapshot. Under the write lock, like every other writer."""
         payload = [chat_message_to_dict(m) for m in messages]
         # The system prompt carries the project's trusted steering files as
-        # they are, values that look like keys included (audit of 0.5.12).
-        # The loop rebuilds it every turn, so the saved copy is redacted.
+        # they are, values that look like keys included (audit of 0.5.12):
+        # the loop rebuilds it before every model call, so the saved copy is
+        # redacted. Compaction summaries are system messages too, and are
+        # redacted as the manager asked; they are not rebuilt, so a revived
+        # chat's summaries read [REDACTED] where a value was.
         for row in payload:
             if row.get("role") == "system" and isinstance(row.get("content"), str):
                 row["content"] = redact_secrets(row["content"])

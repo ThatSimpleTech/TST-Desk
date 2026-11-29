@@ -19,6 +19,33 @@ export function previewOf(text: string, expanded: boolean): Preview {
 export interface TextPart {
 	text: string;
 	local: boolean;
+	/** A character that shows as nothing, or reorders what is shown: drawn
+	 *  as its code point instead (review of TD-5414). */
+	invisible?: boolean;
+}
+
+// Format characters (zero-width, bidi controls, Unicode tags) and controls
+// other than tab and newline. The model reads them; a screen does not.
+const INVISIBLE = /[\p{Cf}\p{Co}\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
+const INVISIBLE_ALL = new RegExp(INVISIBLE.source, "gu");
+
+/** Whether *text* holds a character the card has to draw as its code point. */
+export function hasInvisible(text: string): boolean {
+	return INVISIBLE.test(text);
+}
+
+function reveal(part: TextPart): TextPart[] {
+	const out: TextPart[] = [];
+	let at = 0;
+	for (const m of part.text.matchAll(INVISIBLE_ALL)) {
+		const i = m.index ?? 0;
+		if (i > at) out.push({ ...part, text: part.text.slice(at, i) });
+		const code = m[0].codePointAt(0) ?? 0;
+		out.push({ text: `⟨U+${code.toString(16).toUpperCase().padStart(4, "0")}⟩`, local: part.local, invisible: true });
+		at = i + m[0].length;
+	}
+	if (at < part.text.length) out.push({ ...part, text: part.text.slice(at) });
+	return out;
 }
 
 /** *shown* split at *marks* (TD-5401): a marked part is a value the log hides. */
@@ -32,5 +59,5 @@ export function markedParts(shown: string, marks: number[][] | undefined): TextP
 		at = end;
 	}
 	if (at < shown.length) parts.push({ text: shown.slice(at), local: false });
-	return parts;
+	return parts.flatMap(reveal);
 }
