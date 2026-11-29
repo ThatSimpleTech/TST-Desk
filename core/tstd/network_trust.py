@@ -45,7 +45,10 @@ _problems: list[str] = []
 # network.ca_file as configured, so a file that loads again is used again.
 _ca_wanted: list[str] = []
 # apply() runs on the event loop, recheck() in a thread (review round 12).
+# Every write bumps the generation, so a recheck that parsed while anything
+# else changed the state drops its stale result (round 13).
 _lock = threading.Lock()
+_generation = [0]
 _injected = False
 
 
@@ -123,6 +126,7 @@ def apply(ca_file: str | None, proxy: str | None) -> None:
 
 
 def _apply(ca_file: str | None, proxy: str | None) -> None:
+    _generation[0] += 1
     _ca_wanted[:] = [ca_file] if ca_file else []
     usable: str | None = None
     # One note at most: what is wrong with the CA file now (round 12).
@@ -188,20 +192,24 @@ def recheck() -> None:
     9 to 11). Blocking: callers on the event loop run it in a thread.
     """
     with _lock:
-        wanted = list(_ca_wanted)
+        wanted, seen = list(_ca_wanted), _generation[0]
     if not wanted:
         return
     usable, why = usable_ca_file(wanted[0])
     with _lock:
-        if _ca_wanted != wanted:
-            return  # a reload applied newer settings meanwhile
+        if _generation[0] != seen:
+            return  # a reload or another recheck changed things meanwhile
+        _generation[0] += 1
         ours = _set_by_us.get("SSL_CERT_FILE")
         if usable:
             if ours != usable:
                 _set("SSL_CERT_FILE", usable)
             _problems.clear()
             return
-        if ours is not None and os.environ.get("SSL_CERT_FILE") == ours:
+        if ours is None:
+            _problems[:] = [why]  # not in use before either: the plain reason
+            return
+        if os.environ.get("SSL_CERT_FILE") == ours:
             _set("SSL_CERT_FILE", None)
         _problems[:] = [f"{why} (it changed while TST Desk was running)"]
 

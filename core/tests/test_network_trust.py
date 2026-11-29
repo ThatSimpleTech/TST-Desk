@@ -464,6 +464,8 @@ def test_a_ca_file_that_appears_later_is_used_and_doctor_stops_naming_it(
     later = tmp_path / "later.pem"
     network_trust.apply(str(later), None)
     assert "was not found" in network_trust.problems()[0]
+    network_trust.recheck()
+    assert "changed while" not in network_trust.problems()[0], "missing since start (round 13)"
     later.write_text("not a certificate", encoding="utf-8")
     network_trust.recheck()
     assert len(network_trust.problems()) == 1
@@ -484,7 +486,20 @@ def test_a_recheck_that_loses_the_race_to_a_reload_changes_nothing(
         network_trust.apply(None, None)  # the person removed ca_file
         return real(path)
 
+    def same_path_reload(path: str) -> tuple[str | None, str]:
+        # The same path is applied again while this recheck parses, and the
+        # recheck's own (older) result says the file is bad.
+        monkeypatch.setattr(network_trust, "usable_ca_file", real)
+        network_trust.apply(ca, None)
+        return None, "stale"
+
     monkeypatch.setattr(network_trust, "usable_ca_file", reload_meanwhile)
     network_trust.recheck()
     assert "SSL_CERT_FILE" not in os.environ, "the newer settings stand"
+    assert network_trust.problems() == []
+    monkeypatch.setattr(network_trust, "usable_ca_file", real)
+    network_trust.apply(ca, None)
+    monkeypatch.setattr(network_trust, "usable_ca_file", same_path_reload)
+    network_trust.recheck()
+    assert os.environ.get("SSL_CERT_FILE") == ca, "the reload's own state stands (round 13)"
     assert network_trust.problems() == []
