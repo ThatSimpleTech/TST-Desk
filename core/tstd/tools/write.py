@@ -50,24 +50,6 @@ def _workspace_root(session: object | None) -> Path | None:
     return Path(raw) if isinstance(raw, str) and raw else None
 
 
-def _note_trusted_write(path: Path, session: object | None, before: str | None) -> None:
-    """A write made through TST Desk keeps a trusted project file trusted (SECUX2-01)."""
-    from .. import folder_trust
-
-    root = _workspace_root(session)
-    if root is not None:
-        folder_trust.note_written(root, path, before)
-
-
-def _hash_before(path: Path) -> str | None:
-    """The file's hash before a write; None if absent, "" if it cannot be read."""
-    from ..folder_trust import file_hash
-
-    if not path.exists():
-        return None
-    return file_hash(path) or ""
-
-
 def _enforce_memory_cap(path: Path, proposed: str, session: object | None) -> None:
     """Refuse a memory-file write that the line cap forbids (TD-2103)."""
     from ..memory_store import check_memory_write, memory_max_lines, path_is_memory_file
@@ -77,6 +59,11 @@ def _enforce_memory_cap(path: Path, proposed: str, session: object | None) -> No
     check_memory_write(path, proposed, memory_max_lines(session))
 
 
+# The agent's writes never record folder trust (audit of 0.5.10): a memory,
+# command or instruction file it creates or changes waits for the trust card,
+# so a prompt injection cannot make itself load in the next session.
+
+
 def _fs_write(path: Path, content: str, append: bool, session: object | None) -> str:
     existed = path.exists()
     old = ""
@@ -84,9 +71,7 @@ def _fs_write(path: Path, content: str, append: bool, session: object | None) ->
         old = path.read_text(encoding="utf-8")
     proposed = old + content
     _enforce_memory_cap(path, proposed, session)
-    before = _hash_before(path)
     _atomic_write(path, proposed)
-    _note_trusted_write(path, session, before)
     verb = "appended to" if append else ("overwrote" if existed else "created")
     return f"wrote {len(content.encode('utf-8'))} bytes; {verb} {path}"
 
@@ -168,9 +153,7 @@ def _fs_edit(path: Path, edits: list[Edit], session: object | None) -> str:
     proposed, counts = apply_edits(path.read_text(encoding="utf-8"), edits, str(path))
     _enforce_memory_cap(path, proposed, session)
     # One write for the whole call: a batch is one change to the file.
-    before = _hash_before(path)
     _atomic_write(path, proposed)
-    _note_trusted_write(path, session, before)
     if len(counts) == 1:
         return f"edited {path}: replaced {_occurrences(counts[0])}"
     each = ", ".join(str(n) for n in counts)

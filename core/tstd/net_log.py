@@ -39,6 +39,11 @@ def name_hosts(hosts: dict[str, str]) -> None:
     _named_hosts = {host.lower(): name for host, name in hosts.items() if host and name}
 
 
+def named_host_labels() -> frozenset[str]:
+    """The configured keys' names a host class may be."""
+    return frozenset(_named_hosts.values())
+
+
 def host_class(host: str) -> str:
     """``local``, ``lan``, ``tailnet``, a configured name, or ``internet``."""
     name = host.lower().rstrip(".").strip("[]")

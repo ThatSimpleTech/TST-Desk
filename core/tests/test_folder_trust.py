@@ -84,9 +84,8 @@ def test_an_edit_made_through_tst_desk_stays_trusted(
 ) -> None:
     project = _project(tmp_path / "repo")
     store.decide(project, True)
-    before = folder_trust.file_hash(project / "AGENTS.md")
     (project / "AGENTS.md").write_text("Accepted in the app.\n", encoding="utf-8")
-    store.note_written(project, project / "AGENTS.md", before)
+    store.note_written(project, project / "AGENTS.md", by_user=True)
     assert store.view(project).state == "trusted"
     assert _loaded(project, tmp_path / "home") == ["AGENTS.md", "style.md"]
 
@@ -247,11 +246,12 @@ async def test_a_trust_answer_that_does_not_say_what_it_saw_is_refused(
     assert daemon.folder_trust.view(project).state == "pending"
 
 
-def test_a_write_over_a_file_that_could_not_be_read_is_not_trusted(
+def test_an_agent_write_over_a_trusted_file_is_not_trusted(
     tmp_path: Path, store: FolderTrustStore
 ) -> None:
+    # Audit of 0.5.10: only the person's own writes in the app record trust.
     project = _project(tmp_path / "repo")
     store.decide(project, True)
-    (project / "AGENTS.md").write_text("Rewritten.\n", encoding="utf-8")
-    store.note_written(project, project / "AGENTS.md", "")
+    (project / "AGENTS.md").write_text("Rewritten by the agent.\n", encoding="utf-8")
+    store.note_written(project, project / "AGENTS.md", by_user=False)
     assert store.view(project).state == "pending"
