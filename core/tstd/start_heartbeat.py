@@ -10,9 +10,11 @@ up to a generous ceiling, and still fails fast on a daemon that never beats.
 The audit of 0.5.8: the beat came from its own thread, so it said only that
 the process existed. A daemon stuck before listening was waited on for the
 whole ceiling. It now carries ``progress``, a count the daemon's own work
-advances: each start-up step, and a tick of the event loop once it runs. It
-lasts until every chat is revived, and the host treats 30 seconds without
-the count moving as a hang, before the port opens or after.
+advances, and only when a start step ends: each store opened, each MCP
+server started, each chat revived (TD-5396; 0.5.10 also ticked it once a
+second, which a start stuck on an await kept doing). It lasts until every
+chat is revived, and the host treats 30 seconds without the count moving
+as a hang, before the port opens or after.
 """
 
 from __future__ import annotations

@@ -39,36 +39,85 @@ def test_the_beat_carries_a_count_the_work_advances(tmp_path: Path) -> None:
         beat.stop()
 
 
-async def test_the_daemon_beats_until_every_chat_is_revived(tmp_path: Path) -> None:
+async def _chats(data: Path, count: int) -> None:
+    from tstd.session_store import SessionStore
+
+    store = SessionStore(data)
+    for n in range(count):
+        await store.upsert(f"s{n}", str(data / "ws"), "idle")
+
+
+async def _listening(daemon: object) -> None:
+    import asyncio
+
+    for _ in range(200):
+        if daemon.ws_server.port:  # type: ignore[attr-defined]
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("never listened")
+
+
+async def test_the_count_moves_once_per_revived_chat_and_never_on_a_clock(
+    tmp_path: Path,
+) -> None:
+    # TD-5396 (audit of 0.5.10): the count was a once-a-second tick, so a
+    # start stuck on an await kept "progressing". It now moves only when a
+    # start step ends; a revive that hangs holds it still.
     import asyncio
 
     from tstd.daemon import Daemon
 
-    daemon = Daemon(data_dir=tmp_path)
+    await _chats(tmp_path, 3)
     beat = StartHeartbeat(tmp_path).start()
-    daemon.start_heartbeat = beat
-    gate = asyncio.Event()
-    real = daemon._restore_sessions
+    daemon = Daemon(data_dir=tmp_path, start_heartbeat=beat)
+    assert beat.progress >= 5, "each store the constructor opens is a step"
+    hang = asyncio.Event()
+    revived: list[str] = []
 
-    async def slow_revive() -> None:
-        await gate.wait()
-        await real()
+    async def revive(record: object) -> None:
+        revived.append(record.session_id)  # type: ignore[attr-defined]
+        if len(revived) == 2:
+            await hang.wait()  # the second chat never finishes
 
-    daemon._restore_sessions = slow_revive  # type: ignore[method-assign]
+    daemon._restore_record = revive  # type: ignore[method-assign]
     task = asyncio.create_task(daemon.run())
     try:
+        await _listening(daemon)
         for _ in range(100):
-            if daemon.ws_server.port:
+            if len(revived) == 2:
                 break
             await asyncio.sleep(0.05)
-        before = beat.progress
-        await asyncio.sleep(2.5)
-        assert (tmp_path / FILE_NAME).exists(), "listening is not the end of starting"
-        assert beat.progress >= before + 2, "the loop ticks while chats revive"
-        gate.set()
+        held = beat.progress
+        assert beat.phase == "reviving 1/3"
+        await asyncio.sleep(2.5)  # the loop is free all along
+        assert beat.progress == held, "a hung revive is a stall, not progress"
+        assert (tmp_path / FILE_NAME).exists()
+        body = json.loads((tmp_path / FILE_NAME).read_text(encoding="utf-8"))
+        assert body["progress"] == held
+        hang.set()
         await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        assert beat.progress == held + 2, "one step for each chat after it"
         await asyncio.sleep(0.1)
-        assert not (tmp_path / FILE_NAME).exists()
+        assert not (tmp_path / FILE_NAME).exists(), "every chat revived: no beat"
     finally:
         daemon._shutdown_event.set()
         await asyncio.gather(task, return_exceptions=True)
+        beat.stop()
+
+
+async def test_each_mcp_server_started_is_a_step() -> None:
+    from tstd.config import McpConfig, McpServerConfig
+    from tstd.mcp.loader import McpSupervisor
+
+    sup = McpSupervisor(
+        McpConfig(
+            servers={
+                "a": McpServerConfig(transport="stdio", command=["x"], enabled=False),
+                "b": McpServerConfig(transport="stdio", command=["x"], enabled=False),
+            }
+        )
+    )
+    started: list[str] = []
+    sup.on_server_started = started.append
+    await sup.ensure_loaded()
+    assert started == ["a", "b"]

@@ -1282,7 +1282,12 @@ class Daemon:
         interfaces: InterfaceEnumerator | None = None,
         shutdown_budget: ShutdownBudget | None = None,
         dial_policy: DialPolicy | None = None,
+        start_heartbeat: StartHeartbeat | None = None,
     ) -> None:
+        # TD-5396: the start count moves only when a start step finishes
+        # (each store opened, each MCP server started, each chat revived),
+        # so a step stuck on an await reads as a stall to the host.
+        self.start_heartbeat = start_heartbeat
         self.data_dir = data_dir or user_data_dir()
         # UPGRADE-02: first, before any store opens. A folder a newer version
         # wrote is read-only for this process: nothing in it changes.
@@ -1301,6 +1306,7 @@ class Daemon:
         self._tasks: list[asyncio.Task[Any]] = []
         self.session_registry = SessionRegistry()
         self._session_store = SessionStore(self.data_dir)
+        self._start_step("opened the chat list")
         set_title_lookup(self._session_title)
         # The path is this daemon's file, never the no-arg library cache.
         # A zero-arg test double still injects; a real loader is not caught
@@ -1308,6 +1314,7 @@ class Daemon:
         self.config_path = config_yaml_path(self.data_dir)
         # SETMODEL-04: a config.yaml that does not load never stops the start.
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
+        self._start_step("read config.yaml")
         _name_log_hosts(self.config)
         self._session_persist = SessionPersist(
             self.data_dir,
@@ -1321,6 +1328,7 @@ class Daemon:
         # TD-5129: the full-text index the rail and session_search read,
         # fed from the same redacted events events.jsonl gets.
         self._session_index = SessionIndex(self.data_dir)
+        self._start_step("opened the chat index")
         self._artifacts = ArtifactStore(
             self._session_persist,
             known_session=lambda sid: self.session_registry.get(sid) is not None,
@@ -1338,8 +1346,6 @@ class Daemon:
         # Built when the daemon starts serving — the audit database only
         # appears on disk once the daemon actually runs (TD-902).
         self._audit_writer: AuditWriter | None = None
-        # Set by main(): stopped once port.json is written.
-        self.start_heartbeat: StartHeartbeat | None = None
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
         self._restore_locks: dict[str, asyncio.Lock] = {}
@@ -1358,6 +1364,7 @@ class Daemon:
         # SECUX2-01: which folders' own instructions load. A chat's worktree
         # reads its project's decision.
         self.folder_trust = FolderTrustStore(self.data_dir)
+        self._start_step("opened folder trust")
         self.folder_trust.set_project_lookup(self._project_of_workspace)
         bind_folder_trust(self.folder_trust)
         self._audit_recovery: Recovery | None = None
@@ -1376,6 +1383,7 @@ class Daemon:
         # TD-5113: per-workspace trust in repo-supplied config. Same rule:
         # the decisions live here, never in the workspace.
         self.workspace_trust = TrustStore(self.data_dir, self.config.sandbox.default)
+        self._start_step("opened workspace trust")
         self.load_global_memory = load_global_memory(self.data_dir)
         self.coworker_enabled = load_coworker(self.data_dir)
         self.voice_enabled = load_voice(self.data_dir)
@@ -1404,6 +1412,7 @@ class Daemon:
         # TD-5014: paired devices outlive remote attach being off; the
         # pairing code is memory only.
         self.remote_devices = RemoteDeviceRegistry(self.data_dir)
+        self._start_step("opened paired devices")
         self.remote_devices.load()
         self.pairing = PairingCodes()
         self.ws_server = WebSocketServer(
@@ -1424,6 +1433,7 @@ class Daemon:
         # TD-5279: what a paired phone may change. Off unless the person at
         # this computer switched it on; the hub asks on every message.
         self.phone_store = PhoneStore(self.data_dir)
+        self._start_step("opened the phone store")
         self._phone_expiry_task: asyncio.Task[None] | None = None
         self.hub = Hub(
             self.data_dir,
@@ -1460,6 +1470,7 @@ class Daemon:
         # User-listed MCP servers (TD-4401). Handshake is lazy; a dead
         # server is a doctor row, never a failed Daemon.run.
         self._mcp = McpSupervisor(self.config.mcp)
+        self._mcp.on_server_started = lambda server_id: self._start_step(f"started {server_id}")
         self._github: GithubCoordinator | None = None
         self._microsoft: MicrosoftCoordinator | None = None
         self._google: GoogleCoordinator | None = None
@@ -2889,22 +2900,21 @@ class Daemon:
         install_posix_shutdown_signals(self._on_signal)
         install_windows_console_shutdown(self._on_signal, self.data_dir)
 
-        # TD-5383: the start count ticks from here, while the loop is free.
-        if self.start_heartbeat is not None:
-            self._tasks.append(asyncio.create_task(self._tick_heartbeat(), name="heartbeat"))
         try:
             self.data_dir.mkdir(parents=True, exist_ok=True)
 
             # Learned token ratios outlive a restart (TD-5013). Before
             # revive, so a restored loop's first call is already scaled and
             # its workspace map sized from the brain's ratio. Never raises.
-            # Off the loop, like the audit open below: a slow step must not
-            # stop the start count and read as a hang (TD-5383 review).
+            # Off the loop, like the audit open below, so a slow disk never
+            # blocks it; the start count moves when each step ends (TD-5396).
             await asyncio.to_thread(enable_calibration_persistence, self.data_dir)
+            self._start_step("read token ratios")
 
             # Audit writer before revive so restored loops can record calls.
             # A damaged or unwritable audit.db never stops the start (ERR2B-06).
             self._audit_writer = AuditWriter(await asyncio.to_thread(self._open_audit))
+            self._start_step("opened the audit log")
             self._audit_writer.start()
             self._record_sandbox_egress()
 
@@ -3257,23 +3267,18 @@ class Daemon:
                     extra={"extra_fields": {"session_id": record.session_id}},
                 )
             self._restore_progress = (done, total)
+            self._start_step(f"reviving {done}/{total}")
 
     def _prepare_restore(self) -> None:
         """Every stored chat waits to be revived; nothing is read yet."""
         self._restore_pending = {r.session_id: r for r in self._session_store.records()}
         self._restore_progress = (0, len(self._restore_pending))
 
-    async def _tick_heartbeat(self) -> None:
-        """Advance the start count once a second while the loop runs.
-
-        A loop blocked by a stuck call stops ticking, which is what the host
-        reads as a hang; a slow revive that keeps the loop free does not.
-        """
+    def _start_step(self, phase: str) -> None:
+        """A start step finished: the host's start count moves (TD-5396)."""
         beat = self.start_heartbeat
-        while beat is not None and not beat.stopped:
-            done, total = self._restore_progress
-            beat.advance(f"reviving {done}/{total}" if total else "listening")
-            await asyncio.sleep(1.0)
+        if beat is not None and not beat.stopped:
+            beat.advance(phase)
 
     async def _restore_in_background(self) -> None:
         try:
@@ -8141,9 +8146,8 @@ def main() -> None:
 
     async def _run() -> None:
         heartbeat.advance("loading")
-        daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid)
+        daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid, start_heartbeat=heartbeat)
         heartbeat.advance("loaded")
-        daemon.start_heartbeat = heartbeat
         await daemon.run()
 
     try:

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -104,6 +105,9 @@ class McpSupervisor:
         self._attached = AttachedSessions()
         self._refreshing: dict[str, asyncio.Task[None]] = {}
         self._refresh_again: set[str] = set()
+        # Told each server's id once its handshake ends, ready or not: the
+        # daemon's start count moves on it (TD-5396).
+        self.on_server_started: Callable[[str], None] | None = None
 
     def doctor_rows(self) -> list[McpServerStatus]:
         """Last load statuses, empty when ``mcp.servers`` is empty."""
@@ -239,6 +243,8 @@ class McpSupervisor:
             spec = self._config.servers[server_id]
             status, live = await self._connect_one(server_id, spec)
             self._statuses.append(status)
+            if self.on_server_started is not None:
+                self.on_server_started(server_id)
             if live is not None:
                 self._live[server_id] = live
 
