@@ -2735,7 +2735,9 @@ class Daemon:
             # Every tier and backup, at the host it really calls: a key's
             # own host replaces the tier's (review round 15).
             if isinstance(node, TierConfig):
-                urls.append(resolve_base_url(self.config, node))
+                # A malformed URL is not probed (review round 16).
+                with contextlib.suppress(ValueError):
+                    urls.append(resolve_base_url(self.config, node))
             if isinstance(node, BaseModel):
                 for name in type(node).model_fields:
                     walk(getattr(node, name))

@@ -310,6 +310,13 @@ async def test_doctor_asks_only_the_models_hosts(monkeypatch: pytest.MonkeyPatch
     fake.config = shipped.model_copy(update={"presets": presets, "credentials": gateway})
     await Daemon._check_tls(fake)  # type: ignore[arg-type]
     assert asked == ["gw.corp"], asked
+    # A malformed URL on any tier is skipped, never raised into Doctor (round 16).
+    asked.clear()
+    broken = tier.model_copy(update={"base_url": "https://bk.corp:70000/v1"})
+    presets = {"corp": Preset(label="Corp", brain=broken, worker=tier, validator=tier)}
+    fake.config = shipped.model_copy(update={"presets": presets})
+    row = await Daemon._check_tls(fake)  # type: ignore[arg-type]
+    assert asked == ["models.corp"] and row.status == "ok"
 
 
 class _Servers:
