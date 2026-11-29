@@ -2,7 +2,28 @@
 //!
 //! The host owns this copy. The window shows `detail` as given.
 
+use std::path::Path;
+
 use super::PackageKind;
+
+pub fn held_detail(pin: &str) -> String {
+    format!("Your organisation keeps this computer on {pin}.x.")
+}
+
+pub fn off_line_detail(version: &str, pin: &str) -> String {
+    format!("TST Desk {version} was not installed. {}", held_detail(pin))
+}
+
+pub fn managed_toggle_detail(path: &Path) -> String {
+    format!("Managed by your organisation ({})", path.display())
+}
+
+pub fn policy_broken_detail(path: &Path, reason: &str) -> String {
+    format!(
+        "Updates are off: your organisation's policy file {} could not be read: {reason}",
+        path.display()
+    )
+}
 
 pub fn up_to_date_detail() -> &'static str {
     "You are on the latest published TST Desk release."
