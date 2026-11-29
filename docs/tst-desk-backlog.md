@@ -15878,6 +15878,20 @@ The audit of 0.5.11, new defect 6.
 
 **Size:** 3 · **Status:** Done
 
+## 0.5.13 hotfix — the trust card (audit of 0.5.12)
+
+### TD-5414 — The local trust card shows the raw file, and only this computer can trust
+
+The audit of 0.5.12 found readable instructions hidden in the card's masks, then loaded in full on Trust. The manager's design.
+
+- [x] This computer's card shows each file's raw text, unmasked; values `redact_secrets` would mask are marked "shown only on this computer". The entropy predicate, the per-file caps and the key-block rules are gone from the card path.
+- [x] Trust is accepted only from this computer's window; a phone or remote viewer sees the redacted card with "Review on the computer to trust", no Trust button, and its trust message is refused.
+- [x] The hash is of the raw bytes; nothing of the card is persisted; a phone's attach gets the redacted version.
+- [x] Under a newer stamp the sandbox closes to `require`, and `on_partial` to `refuse`.
+- [x] Tests: the audit's hiding forms show in full on the local card; trust from a phone, another computer or a script is refused; the `hunter22` grep across the data folder finds nothing.
+
+**Size:** 3 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
