@@ -144,9 +144,13 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "writes a file.",
     "ModelConfig.lsp": "Language servers: errors after a write, and definition, reference "
     "and symbol lookups.",
-    "Preset.brain": "Plans and talks to you. A session opens on it for its first turns.",
-    "Preset.worker": "Runs the steps: edits, the tool-call classifier, compaction and summaries.",
-    "Preset.validator": "Reviews diffs and tests, including the review after writes.",
+    "Preset.brain": "Opens a chat: its first two model calls, plan mode, and a rescue after "
+    "repeated worker failures.",
+    "Preset.brain_every_message": "Brain opens every message you send, not only a chat's first "
+    "two calls. Adds at least one Brain call per message.",
+    "Preset.worker": "Everything after the brain's first two calls: tool calls, edits, the rest "
+    "of each answer, the tool-call classifier, compaction and summaries.",
+    "Preset.validator": "Reviews diffs and tests: once after a turn that wrote a file.",
     "Preset.engine": "Which agent loop a chat on this one uses: TST Desk's own, or the Grok "
     "CLI. Empty uses the Engine setting. With grok, the three roles may be left out.",
     "Preset.label": "The name on the model picker. A model with no label is left off the "

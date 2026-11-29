@@ -60,6 +60,18 @@ export interface ChatEventContext {
   earlyFiles: Map<string, SentFileRef[]>;
 }
 
+/** A row's author is whoever wrote its latest response (JOURNEY1-10). */
+function authorFrom(state: ChatState, row: ChatMessage, responseId: string | null | undefined): void {
+  if (!responseId) return;
+  const author = state.authors[responseId];
+  if (author !== undefined) row.author = author;
+}
+
+/** The role's name as Settings shows it. */
+export function tierLabel(tier: "brain" | "worker" | "validator"): string {
+  return tier === "brain" ? "Brain" : tier === "worker" ? "Worker" : "Validator";
+}
+
 /** Re-decide the pane's session from a list and apply the choice. */
 function rebindFrom(ctx: ChatEventContext, summaries: readonly SessionSummary[]): void {
   const { state, hold } = ctx;
@@ -358,6 +370,25 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       }
       return;
     }
+    case "assistant_model": {
+      if (event.session_id !== state.sessionId) return;
+      // JOURNEY1-10: who writes this response. A change of tier mid-chat is
+      // the hand-over the person should see, in both routing modes.
+      const author = { tier: event.tier, model: event.model };
+      state.authors[event.response_id] = author;
+      if (state.lastTier !== null && state.lastTier !== event.tier) {
+        state.messages.push({
+          id: ctx.allocateId(),
+          role: "notice",
+          notice: "handover",
+          text: `Now on ${tierLabel(event.tier)} · ${event.model}`,
+          complete: true,
+          at: Date.now(),
+        });
+      }
+      state.lastTier = event.tier;
+      return;
+    }
     case "assistant_delta": {
       if (event.session_id !== state.sessionId) return;
       // A delta is proof a turn is in flight (TD-1714) — the only honest
@@ -371,6 +402,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // Append in place: the message object keeps its identity so the
         // keyed list never re-mounts the row while streaming.
         markResponse(last, event.response_id);
+        authorFrom(state, last, event.response_id);
         appendText(last, event.delta);
         // The first content token seals the thinking phase: stamp the
         // elapsed once, so the disclosure can stop counting (TD-1902).
@@ -389,6 +421,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // Marked while still empty, which is where its response began.
         const row = state.messages[state.messages.length - 1];
         markResponse(row, event.response_id);
+        authorFrom(state, row, event.response_id);
         appendText(row, event.delta);
       }
       return;

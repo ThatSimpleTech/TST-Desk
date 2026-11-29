@@ -5,6 +5,7 @@
 		saveSlug,
 		splitSharedRole,
 		saveTierCredential,
+		setBrainEveryMessage,
 		selectedCredential,
 		credentialHost,
 		closeSettings,
@@ -59,9 +60,16 @@
 	}
 
 	const ROLE: Record<(typeof TIERS)[number], { name: string; job: string }> = {
-		brain: { name: "Brain", job: "Plans the work and talks with you." },
-		worker: { name: "Worker", job: "Does the edits, searches and commands." },
-		validator: { name: "Validator", job: "Checks the work before a turn ends." },
+		// JOURNEY1-10: what each role really does, where the choice is made.
+		brain: {
+			name: "Brain",
+			job: "Answers the first two model calls of each chat, and any plan-mode turn. Every reply names the model that wrote it.",
+		},
+		worker: {
+			name: "Worker",
+			job: "Answers everything after that: tool calls, edits, the rest of each answer, plain questions too.",
+		},
+		validator: { name: "Validator", job: "Checks the work once after a turn that wrote a file." },
 	};
 
 	let drafts = $state<Record<string, string>>({});
@@ -159,6 +167,23 @@
 			/>
 		</label>
 		<p class="hint role">{ROLE[tier].job}</p>
+		{#if tier === "brain"}
+			<label class="field">
+				<span class="field-name">Brain opens every message</span>
+				<input
+					type="checkbox"
+					role="switch"
+					aria-checked={roles.brainEveryMessage}
+					checked={roles.brainEveryMessage}
+					disabled={settings.savingBrainEveryMessage}
+					onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
+				/>
+			</label>
+			<p class="hint role">
+				The Brain answers the first two model calls of every message you send, not only of the
+				chat. Adds at least one Brain call per message.
+			</p>
+		{/if}
 		<label class="field">
 			<span class="field-name">Key</span>
 			<select

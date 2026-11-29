@@ -1628,6 +1628,20 @@ class SplitSharedRole(ClientMessage):
     tier: str = Field(min_length=1)
 
 
+class SetBrainEveryMessage(ClientMessage):
+    """A team's "Brain opens every message" switch (JOURNEY1-10).
+
+    Narrow like ``set_tier_slug``: one entry name and a boolean. Written to
+    ``presets.<preset>.brain_every_message`` through the config editor's
+    checked write; acked with ``setup_state``. Applies from a chat's next
+    message.
+    """
+
+    type: Literal["set_brain_every_message"] = "set_brain_every_message"
+    preset: str = Field(min_length=1)
+    on: bool
+
+
 class SetCredential(ClientMessage):
     """Create or rename a named API key without touching the secret (TD-1717).
 
@@ -2598,6 +2612,21 @@ class AssistantDelta(DaemonEvent):
     session_id: str
     delta: str
     response_id: str | None = None
+
+
+class AssistantModel(DaemonEvent):
+    """Which tier and model write the response ``response_id`` (JOURNEY1-10).
+
+    Sent once per model response, before its text. The window labels each
+    reply with it and marks the point where a chat moves from one tier to
+    another, so the person can see who is answering.
+    """
+
+    type: Literal["assistant_model"] = "assistant_model"
+    session_id: str
+    response_id: str
+    tier: Literal["brain", "worker", "validator"]
+    model: str
 
 
 class AssistantReasoning(DaemonEvent):
@@ -4287,6 +4316,8 @@ class SetupState(DaemonEvent):
     # TD-5185: the active preset's stored prices and limits per tier, and
     # the last model-card refresh. Additive; an older client ignores it.
     tier_cards: dict[str, TierCard] = Field(default_factory=dict)
+    # JOURNEY1-10: the entry's "Brain opens every message" switch.
+    brain_every_message: bool = False
     # Agent engine for new sessions. Additive; older clients ignore it.
     # grok_available is a PATH probe, never a credential.
     engine: Literal["native", "grok"] = "native"
@@ -4699,6 +4730,8 @@ class PresetRoles(DaemonEvent):
     tier_credentials: dict[str, str | None] = Field(default_factory=dict)
     tier_loopback: dict[str, bool] = Field(default_factory=dict)
     tier_cards: dict[str, TierCard] = Field(default_factory=dict)
+    # JOURNEY1-10: the entry's "Brain opens every message" switch.
+    brain_every_message: bool = False
 
 
 class PresetReady(BaseModel):
@@ -5581,6 +5614,7 @@ ClientMessageT = Annotated[
     | TrustWorkspaceConfig
     | SetTierSlug
     | SplitSharedRole
+    | SetBrainEveryMessage
     | RefreshModelCards
     | SetTierContextWindow
     | SetCredential
@@ -5650,6 +5684,7 @@ DaemonEventT = Annotated[
     | UserTurn
     | QueuedMessages
     | AssistantDelta
+    | AssistantModel
     | AssistantReasoning
     | AssistantRetract
     | ToolCall
@@ -5863,6 +5898,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "trust_workspace_config",
         "set_tier_slug",
         "split_shared_role",
+        "set_brain_every_message",
         "refresh_model_cards",
         "set_tier_context_window",
         "set_credential",
@@ -5931,6 +5967,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "user_turn",
         "queued_messages",
         "assistant_delta",
+        "assistant_model",
         "assistant_reasoning",
         "assistant_retract",
         "tool_call",

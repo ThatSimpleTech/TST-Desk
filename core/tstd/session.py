@@ -516,6 +516,10 @@ class Session:
         # TD-5127: deferred MCP tools loaded this session (tool_search, or
         # called by name), in load order. Offered on every later call.
         self.loaded_mcp_tools: list[str] = []
+        # JOURNEY1-10: saves the router's model-call count with the chat.
+        self.router_count_hook: Callable[[int], Awaitable[None]] | None = None
+        # JOURNEY1-10: the team's "Brain opens every message" switch, live.
+        self.brain_every_message: Callable[[], bool] | None = None
         # Fast mode status line for the toggle (TD-5176), e.g. "Switching to fast".
         self.fast_note: str = ""
         # Builtins this step's tier defers behind tool_search (TD-5173).
