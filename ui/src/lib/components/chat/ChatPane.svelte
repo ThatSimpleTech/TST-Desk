@@ -40,6 +40,7 @@
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
 	import { greetingContext, greetingForHour, SUGGESTIONS } from "../../greeting";
 	import { workingVerb } from "../../working-flavor";
+	import { createAnnouncer } from "../../reply-announce";
 	import Composer from "./Composer.svelte";
 	import MessageList from "./MessageList.svelte";
 	import BackgroundHost from "../backgrounds/BackgroundHost.svelte";
@@ -156,6 +157,19 @@
 			grokModel: grokForThisChat ? grok.model : null,
 		}),
 	);
+
+	// One sentence per turn for a screen reader: "Reply ready", or what went
+	// wrong, when a turn ends with this chat on screen (TD-5411, A11Y-05).
+	const announce = createAnnouncer();
+	let announcement = $state("");
+	$effect(() => {
+		announcement = announce({
+			sessionId: chat.sessionId,
+			live: showCancel(chat.turnState),
+			stalled: chat.turnStalled,
+			error: chat.lastTurnError,
+		});
+	});
 </script>
 
 <div class="chat-pane">
@@ -205,7 +219,10 @@
 		<WakeupCard />
 		<!-- TD-1607: fixed-height slot — the shimmer and the duration line
 		     swap without ever nudging the composer. -->
-		<div class="turn-status" aria-live="polite">
+		<!-- Not a live region: the working verb rotates. The status below says
+		     what a reader needs, once per turn (TD-5411). -->
+		<p class="sr-only" role="status">{announcement}</p>
+		<div class="turn-status">
 			{#if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->

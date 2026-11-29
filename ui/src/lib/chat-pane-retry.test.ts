@@ -120,3 +120,22 @@ describe("the Working line while a withdrawn reply is asked again", () => {
     expect(status()).not.toContain("Out of room to think");
   });
 });
+
+// TD-5411 (A11Y-05): a screen reader heard the rotating working verb and was
+// never told a reply had arrived.
+describe("what the chat tells a screen reader", () => {
+  function announced(): string {
+    return document.querySelector('.sr-only[role="status"]')?.textContent ?? "<none>";
+  }
+
+  it("does not announce the working line, and says Reply ready when the turn ends", () => {
+    startTurn();
+    emit({ type: "session_state", state: "running" });
+    expect(document.querySelector(".turn-status")?.getAttribute("aria-live")).toBeNull();
+    expect(announced()).toBe("");
+    emit({ type: "assistant_delta", delta: "Step one.", response_id: "r1" });
+    expect(announced()).toBe("");
+    emit({ type: "turn_complete", duration: 3 });
+    expect(announced()).toBe("Reply ready");
+  });
+});
