@@ -89,6 +89,8 @@ class TestDurableLogRestart:
 
         second, second_task = await _start_daemon(data_dir)
         try:
+            # PERF-02: a chat revives when first used; attach is that use.
+            await second._ensure_restored(session_id)
             revived = second.session_registry.get(session_id)
             assert revived is not None
             expected = [event.seq for event in revived.event_log.events_from(1)]

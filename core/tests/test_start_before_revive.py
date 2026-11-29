@@ -3,8 +3,9 @@
 A long-used install (183 chats) failed to start in 0.5.4 and 0.5.5: every
 chat was revived, each one walking its folder for the trust card, before
 port.json was written, and the host gave up after 30 seconds. Now the port
-opens first, chats revive in the background newest first, and a chat used
-before its turn is revived alone, on the spot.
+opens first, and a chat is revived when it is first used (PERF-02, the
+audit of 0.5.10). Only a chat a crash cut off mid-work is revived in the
+background, so the list does not keep saying it runs.
 """
 
 from __future__ import annotations
@@ -29,6 +30,16 @@ async def _seed(data: Path, work: Path, n: int) -> list[str]:
         ids.append(str(json.loads(raw)["session_id"]))
     await daemon._shutdown()
     return ids
+
+
+async def _cut_off(data: Path, ids: list[str]) -> None:
+    """As a crash leaves them: stored as still running."""
+    from tstd.session_store import SessionStore
+
+    store = SessionStore(data)
+    for sid in ids:
+        await store.update_state(sid, "running", touch=False)
+    await store._persist()  # written now, not on the next tick
 
 
 async def test_the_port_opens_before_any_chat_is_revived(
@@ -59,7 +70,11 @@ async def test_the_port_opens_before_any_chat_is_revived(
         assert daemon.session_registry.get(ids[0]) is None  # nothing revived yet
         gate.set()
         await asyncio.wait_for(daemon._restore_done.wait(), 10)
-        assert all(daemon.session_registry.get(i) is not None for i in ids)
+        # PERF-02: nothing is revived until it is used; then only that chat.
+        assert all(daemon.session_registry.get(i) is None for i in ids)
+        await daemon._ensure_restored(ids[0])
+        assert daemon.session_registry.get(ids[0]) is not None
+        assert daemon.session_registry.get(ids[1]) is None
     finally:
         daemon._shutdown_event.set()
         gate.set()
@@ -155,8 +170,7 @@ async def test_the_scheduler_starts_once_parked_chats_are_back_not_all(
             await asyncio.sleep(0.02)
         job = get_job(data, "inbox")
         assert job is not None and job.parked_session_id is None, "the park was not closed"
-        assert revived == [parked], "only the parked chat was revived first"
-        assert not daemon._restore_done.is_set()
+        assert revived == [parked], "only the parked chat was revived"
     finally:
         daemon._shutdown_event.set()
         gate.set()
@@ -222,6 +236,7 @@ async def test_a_chat_the_background_is_reviving_is_waited_for_not_missing(
     work.mkdir()
     data = tmp_path / "d"
     (wanted,) = await _seed(data, work, 1)
+    await _cut_off(data, [wanted])  # so the background revives it
     started, release = asyncio.Event(), asyncio.Event()
     real = Daemon._restore_record
 
@@ -259,6 +274,7 @@ async def test_one_chat_that_cannot_be_revived_does_not_stop_the_rest(
     work.mkdir()
     data = tmp_path / "d"
     ids = await _seed(data, work, 3)
+    await _cut_off(data, ids)  # so the background revives them
     real = Daemon._restore_record
     broken = ids[1]
 

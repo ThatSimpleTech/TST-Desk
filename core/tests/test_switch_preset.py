@@ -365,6 +365,8 @@ async def test_a_chat_with_no_loop_has_the_name_recorded(tmp_path: Path) -> None
     await SessionStore(data).upsert("sid-1", str(workspace), "complete", preset="tst-default")
     daemon, task, ws = await _start(data, MockProvider(default=Script(kind="text")))
     try:
+        # PERF-02: revived when first used.
+        await daemon._ensure_restored("sid-1")
         sess = daemon.session_registry.get("sid-1")
         assert sess is not None and sess.router is None
         reply = await _ask(

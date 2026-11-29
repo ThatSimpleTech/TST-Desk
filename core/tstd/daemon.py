@@ -3308,14 +3308,77 @@ class Daemon:
         return beat.within(phase, limit)
 
     async def _restore_in_background(self) -> None:
+        """After the port opens: bring the search index up to date, revive nothing.
+
+        PERF-02 (the audit of 0.5.10): every chat was revived here, eagerly,
+        about 16 s at 400 chats of disk and CPU at every start. A chat now
+        revives when it is first used (``_ensure_restored`` on any message
+        naming it, and the scheduler for a chat with a parked approval).
+        Search must still find what a chat logged before a crash, so a chat
+        whose log is ahead of the index is read and indexed here; the check
+        reads only the log's tail.
+        """
+        caught = 0
         try:
-            await self._restore_sessions()
+            # A chat a crash cut off mid-work is revived now: until then the
+            # list would still say it is running (PERF-02 review).
+            await self._revive_cut_off()
+            caught = await self._catch_up_unrevived()
         finally:
             self._restore_done.set()
             if self.start_heartbeat is not None:
                 self.start_heartbeat.stop()
-        done, total = self._restore_progress
-        log.info("sessions revived", extra={"extra_fields": {"revived": done, "total": total}})
+        log.info(
+            "search index caught up",
+            extra={"extra_fields": {"chats": len(self._restore_pending), "caught_up": caught}},
+        )
+
+    async def _revive_cut_off(self) -> None:
+        """Revive each waiting chat whose stored state says it was mid-work."""
+        settled = {"idle", "interrupted", "complete", *TERMINAL_STATES}
+        cut = [r for r in self._restore_pending.values() if r.state not in settled]
+        for record in sorted(cut, key=lambda r: r.updated_at, reverse=True):
+            if self._shutdown_event.is_set():
+                return
+            try:
+                await self._restore_one(record)
+            except Exception:
+                log.exception(
+                    "chat revive failed",
+                    extra={"extra_fields": {"session_id": record.session_id}},
+                )
+            self._start_step("revived a chat cut off mid-work")
+
+    async def _catch_up_unrevived(self) -> int:
+        """Index what each not-yet-revived chat logged but never indexed. Returns how many."""
+        order = sorted(self._restore_pending.values(), key=lambda r: r.updated_at, reverse=True)
+        caught = 0
+        for done, record in enumerate(order, start=1):
+            if self._shutdown_event.is_set():
+                break
+            sid = record.session_id
+            try:
+                if sid in self._restore_pending and await self._index_behind(sid):
+                    loaded = await asyncio.to_thread(self._session_persist.load, sid)
+                    if loaded is not None and loaded.events:
+                        await asyncio.to_thread(self._session_index.catch_up, sid, loaded.events)
+                        caught += 1
+            except Exception:
+                # One chat that cannot be read must not stop the rest.
+                log.exception(
+                    "search index catch-up failed",
+                    extra={"extra_fields": {"session_id": sid}},
+                )
+            self._start_step(f"checked {done}/{len(order)} chats")
+        return caught
+
+    async def _index_behind(self, session_id: str) -> bool:
+        """Whether the chat's log holds events the search index has not seen."""
+        last = await asyncio.to_thread(self._session_persist.last_seq, session_id)
+        seen = await asyncio.to_thread(self._session_index.indexed_seq, session_id)
+        if seen is None:
+            return False  # no index to catch up
+        return last is None or last > seen
 
     def _restore_waiting(self, session_id: str) -> bool:
         """True while *session_id* is still to be revived, or being revived now."""
@@ -7709,6 +7772,11 @@ class Daemon:
         for sess in self.session_registry.all_sessions():
             if sess.worktree is not None and real_path(sess.workspace_path) == real_workspace:
                 return sess.project_path
+        # A chat not revived yet (PERF-02) still names its worktree's project.
+        for record in self._session_store.records():
+            root, worktree = record_root(record.workspace_path, record.worktree)
+            if worktree is not None and real_path(root) == real_workspace:
+                return record.workspace_path
         return None
 
     async def _handle_decide_folder_trust(self, msg: DecideFolderTrust) -> str | None:

@@ -30,6 +30,8 @@ from .tools.typed_text import mask_typed_json
 log = get_logger("tstd.session_persist")
 
 _EVENTS = "events.jsonl"
+# How much of a log's end the start-up check reads (PERF-02).
+_TAIL_BYTES = 64 * 1024
 _CONVERSATION = "conversation.json"
 # Messages the daemon accepted that no turn has started yet (TD-5155).
 _QUEUED = "queued.json"
@@ -457,6 +459,39 @@ class SessionPersist:
                 self._rewrite_events(events_path, events)
         conversation = self._load_conversation(path / _CONVERSATION)
         return LoadedSession(events=events, conversation=conversation)
+
+    def last_seq(self, session_id: str) -> int | None:
+        """The highest seq near the end of the chat's log, read from its tail only.
+
+        PERF-02: the start-up check for unindexed events reads this, not the
+        whole log. ``None`` when it cannot tell (no complete line in the
+        tail, a line it cannot read): the caller then reads the log.
+        """
+        path = self.dir_for(session_id) / _EVENTS
+        try:
+            with path.open("rb") as handle:
+                size = handle.seek(0, os.SEEK_END)
+                start = max(0, size - _TAIL_BYTES)
+                handle.seek(start)
+                tail = handle.read()
+        except FileNotFoundError:
+            return 0
+        except OSError:
+            return None
+        lines = tail.split(b"\n")
+        if start > 0:
+            lines = lines[1:]  # the first may be cut
+        seqs: list[int] = []
+        for raw in lines:
+            if not raw.strip():
+                continue
+            try:
+                value = json.loads(raw).get("seq")
+            except (ValueError, AttributeError):
+                return None
+            if isinstance(value, int) and not isinstance(value, bool):
+                seqs.append(value)
+        return max(seqs) if seqs else (0 if size == 0 else None)
 
     def remove(self, session_id: str) -> None:
         path = self.dir_for(session_id)

@@ -250,6 +250,14 @@ class SessionIndex:
                     extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
                 )
 
+    def indexed_seq(self, session_id: str) -> int | None:
+        """The last seq indexed for *session_id* (0 for none), or None if the index is down."""
+        with self._lock:
+            try:
+                return self._live_for(self._db(), session_id).seen_seq
+            except (IndexUnavailable, sqlite3.Error):
+                return None
+
     def catch_up(self, session_id: str, events: Iterable[DaemonEvent]) -> int:
         """Index the logged events this index has not seen yet; one transaction.
 
