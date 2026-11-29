@@ -120,7 +120,13 @@ describe("switch markup", () => {
 			const lines = text.split("\n");
 			lines.forEach((line, at) => {
 				if (!line.includes('role="switch"')) return;
-				const tag = lines.slice(Math.max(0, at - 8), at + 10).join("\n");
+				// The tag's own lines: from its opening `<button`/`<input` to the
+				// line that closes it, so a neighbour's name cannot count.
+				let start = at;
+				while (start > 0 && !/<(button|input)\b/.test(lines[start])) start--;
+				let end = at;
+				while (end < lines.length - 1 && !/(^\s*\/?>|\/>|\}>|"\s*>)/.test(lines[end])) end++;
+				const tag = lines.slice(start, end + 1).join("\n");
 				expect(tag, `${file}:${at + 1}`).toMatch(/aria-(labelledby|label)=/);
 			});
 		});
