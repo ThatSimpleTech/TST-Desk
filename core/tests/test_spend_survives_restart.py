@@ -12,6 +12,8 @@ import asyncio
 import time
 from pathlib import Path
 
+import pytest
+
 from tests.test_cap_enforcement import (
     big_tool_call_sequence,
     make_echo_session,
@@ -200,3 +202,106 @@ def test_yesterdays_carried_spend_is_not_todays_after_midnight() -> None:
     )
     assert tracker.session_cost() == 0.05
     assert tracker.day_cost() == 0.0 and tracker.day_tokens() == 0
+
+
+async def test_reading_spend_never_creates_the_audit_log(tmp_path: Path) -> None:
+    # A chat started before the daemon runs (no audit writer yet) read its
+    # spend by creating audit.db; a shutdown mid-migration left a log the
+    # next start set aside as damaged.
+    import json
+
+    from tstd.audit import audit_db_path
+    from tstd.audit_open import open_audit_store
+
+    data = tmp_path / "data"
+    work = tmp_path / "ws"
+    work.mkdir()
+    daemon = Daemon(data_dir=data)
+    try:
+        raw = await daemon._start_session(str(work))
+        assert raw is not None and json.loads(raw)["session_id"]
+        assert await daemon._prior_spend("anything") == PriorSpend()
+    finally:
+        await daemon._shutdown()
+    assert not audit_db_path(data).exists()
+    store, recovery = open_audit_store(data)
+    store.close()
+    assert recovery is None
+
+
+def test_two_openers_of_a_new_audit_log_both_succeed(tmp_path: Path) -> None:
+    # Review of TD-5403: both read version 0, both ran the first step, and
+    # the loser's "table sessions already exists" set the whole log aside.
+    import threading
+
+    for n in range(20):
+        path = tmp_path / f"a{n}" / "audit.db"
+        errors: list[str] = []
+
+        def open_it(p: Path = path, errs: list[str] = errors) -> None:
+            try:
+                AuditStore(p).close()
+            except Exception as exc:
+                errs.append(repr(exc))
+
+        threads = [threading.Thread(target=open_it) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == [], errors
+
+
+def test_a_log_held_locked_is_not_set_aside_as_damaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from tstd import audit_open
+    from tstd.audit import audit_db_path
+
+    data = tmp_path / "data"
+    AuditStore(audit_db_path(data)).close()
+    real = audit_open.AuditStore
+
+    def locked(path: Path) -> AuditStore:
+        if str(path) == str(audit_db_path(data)):
+            raise sqlite3.OperationalError("database is locked")
+        return real(path)
+
+    monkeypatch.setattr(audit_open, "AuditStore", locked)
+    store, recovery = audit_open.open_audit_store(data)
+    store.close()
+    assert recovery is not None and recovery.memory_only and recovery.kept_as == ""
+    assert audit_db_path(data).exists(), "the log is left where it is"
+
+
+async def test_a_memory_only_run_does_not_read_spend_as_zero(tmp_path: Path) -> None:
+    import sqlite3
+
+    from tstd.audit import audit_db_path
+    from tstd.store_recovery import Recovery
+
+    data = tmp_path / "data"
+    store = AuditStore(audit_db_path(data))
+    _call(store, "sid-x", "brain", 0.07, ts=time.time())
+    store.close()
+    daemon = Daemon(data_dir=data)
+    daemon._audit_recovery = Recovery(
+        store="audit",
+        kept_as="",
+        from_backup=0,
+        rebuilt=0,
+        error="database is locked",
+        memory_only=True,
+    )
+    try:
+        # Read from the file, read-only: not $0, and no pause for it.
+        prior = await daemon._prior_spend("sid-x")
+        assert prior.by_tier == {"brain": 0.07}
+        # A file that cannot be read at all: unknown, so the chat pauses.
+        audit_db_path(data).write_bytes(b"not a database")
+        with pytest.raises(sqlite3.DatabaseError):
+            await daemon._prior_spend("sid-x")
+    finally:
+        await daemon._shutdown()

@@ -21023,6 +21023,19 @@ flushes a chat's queued calls first, so a loop that restarts in the same run
 counts them too. Budgets beyond one chat (per day, per workspace) remain
 separate work (DOCS-03).
 
+## 2026-11-29 — TD-5393: Brain routing stays per chat, is kept across a restart, and is visible (Class B)
+
+JOURNEY1-10, decided with the release manager: keep the spec's cost model
+(the Brain answers a chat's first `lead_turns` model calls, then the
+Worker) and say so where the roles are chosen, instead of moving every
+message onto the Brain. A team may opt in with `brain_every_message`, whose
+help states the cost: at least one Brain call per message. The router's
+count is stored on the session row (`model_calls`) while it still decides
+the tier, so a restart routes the same way. A new `assistant_model` event
+names the tier and model of each response before its text; the window
+labels replies with it and shows a hand-over line when the tier changes.
+`set_brain_every_message` is a narrow message, like `set_tier_slug`.
+
 ## 2026-11-29 — TD-5401: the trust card masks for display only, within the manager's limits (Class B)
 
 `FolderTrustFile` loses 0.5.11's `secret` flag for `hidden` (a count) and

@@ -11,7 +11,7 @@
 
 import { toChips, toWireAttachments, type NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
-import type { ChatMessage } from "./chat-message";
+import type { ChatMessage, ReplyAuthor } from "./chat-message";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
@@ -35,6 +35,10 @@ export type { ChatMessage, ChatPart, ToolBlock } from "./chat-message";
 
 export interface ChatState {
   sessionId: string | null;
+  /** Who writes each response, by response id (JOURNEY1-10). */
+  authors: Record<string, ReplyAuthor>;
+  /** The tier of the last response: a change shows a hand-over line. */
+  lastTier: ReplyAuthor["tier"] | null;
   turnState: SessionState["state"] | null;
   messages: ChatMessage[];
   /** Messages typed while a turn was live (TD-1704), drained one per turn
@@ -164,6 +168,8 @@ export interface ChatStore {
 export function createChatState(): ChatState {
   return {
     sessionId: null,
+    authors: {},
+    lastTier: null,
     turnState: null,
     messages: [],
     queued: [],
@@ -336,6 +342,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     applyBind(state, { queue, wait, deps, onUnbind: resetDisclosures }, sessionId, turnState);
     forks.clear();
     if (moving) {
+      state.authors = {};
+      state.lastTier = null;
       earlyFiles.clear();
       sending.length = 0;
       sendingFiles.length = 0;

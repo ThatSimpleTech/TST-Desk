@@ -115,7 +115,13 @@ describe("choosing the model to edit", () => {
 		expect(mocks.sent).toEqual([{ type: "get_preset_roles", name: "local" }]);
 		expect(editTarget()).toBe("local");
 		// Not the active model's roles under another model's name.
-		expect(roleView()).toEqual({ slugs: {}, credentials: {}, loopback: {}, cards: {} });
+		expect(roleView()).toEqual({
+			slugs: {},
+			credentials: {},
+			loopback: {},
+			cards: {},
+			brainEveryMessage: false,
+		});
 		emit(LOCAL_ROLES);
 		expect(roleView().loopback.brain).toBe(true);
 		expect(isDiscovered("brain")).toBe(true);
