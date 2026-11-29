@@ -41,7 +41,14 @@ from .attachments import (
 )
 from .audit import AuditStore, audit_db_path
 from .audit_open import MEMORY, open_audit_store
-from .audit_queries import UsageBucket, export_csv, export_jsonl, session_spend, usage_rollup
+from .audit_queries import (
+    UsageBucket,
+    export_csv,
+    export_jsonl,
+    session_spend,
+    session_spend_from_file,
+    usage_rollup,
+)
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -2777,9 +2784,11 @@ class Daemon:
         recovery = self._audit_recovery
         if recovery is not None and recovery.memory_only and audit_db_path(self.data_dir).exists():
             # This run's log is in memory (the file was locked or not
-            # writable); the chat's spend is in the file. Unknown, not $0:
-            # the chat pauses rather than get its budget back (TD-5403 review).
-            raise OSError("the audit log on disk could not be opened this run")
+            # writable); the chat's spend is in the file, read read-only. If
+            # that fails too it is unknown, not $0: the chat pauses rather
+            # than get its budget back (TD-5403 review).
+            path = audit_db_path(self.data_dir)
+            return await asyncio.to_thread(session_spend_from_file, path, session_id)
         writer = self._audit_writer
         if writer is not None:
             return await writer.read_spend(session_id)
