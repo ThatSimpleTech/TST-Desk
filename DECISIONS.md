@@ -21078,3 +21078,19 @@ Now every layer handles its own Escape and stops it there, a non-empty
 filter clears first, and Escape cancels a turn only with focus in the
 composer. The Stop button is unchanged. The report also suggests a "Turn
 stopped. Continue" undo; that is not part of this story.
+
+## 2026-11-29 — TD-5411: `replay_done` marks the end of an attach's replay (Class B)
+
+The window tells a screen reader "Reply ready" once per turn. An attach
+replays the chat's log one frame at a time, so a replayed old turn looks
+like a live one ending, and opening any chat announced its last turn. The
+client cannot tell the two apart from the frames alone: events carry no
+time, and no message said where the replay stopped. The daemon now sends
+`replay_done {session_id, seq}` (seq: the last one replayed) after an
+attach's replay, never logged, and only to a client whose hello asks for
+the `replay_done` feature: the window does, a CLI or a script never sees
+it. The hub's lanes ask on every viewer's behalf and pass it only to a
+viewer that asked, as with `conversation_history`. The client takes it as
+connection-scoped, and drops one for a chat it let go or whose seq is past
+its cursor (a stale one from an abandoned replay). A chat on a computer
+running an older version never sends one, and its window announces nothing.
