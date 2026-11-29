@@ -15892,6 +15892,18 @@ The audit of 0.5.12 found readable instructions hidden in the card's masks, then
 
 **Size:** 3 · **Status:** Done
 
+## 0.5.14
+
+### TD-5416 — Every event the daemon sends outside the log reaches the window
+
+Review of #283 (folder_trust_local was dropped as a seq duplicate, packaged check of 0.5.13). The manager's ask: fix the others, and test the whole class.
+
+- [x] `session_job_source` and `autonomy_start`, sent with a fixed seq of 1 and a chat's id, are connection-scoped in the client, so they are not dropped once that chat has history.
+- [x] A test walks every event the daemon sends with a fixed seq and fails on one that names a chat but is not connection-scoped (or handled apart, as `log_trimmed`).
+- [x] A client test delivers each connection-scoped type behind the cursor without moving it, and a fixed-seq event that names no chat.
+
+**Size:** 2 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
