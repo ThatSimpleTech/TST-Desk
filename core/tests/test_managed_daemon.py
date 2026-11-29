@@ -15,6 +15,7 @@ from tstd.daemon import Daemon
 from tstd.managed_guard import PolicyRefusal, folder_refusal
 from tstd.managed_policy import parse_policy
 from tstd.mcp.loader import McpSupervisor
+from tstd.protocol import LocalServers
 
 WHERE = Path("/etc/tst-desk/policy.yaml")
 
@@ -108,7 +109,7 @@ async def test_skip_all_and_remote_attach_stay_as_pinned(start: Callable[[str], 
 
 
 async def test_a_host_the_policy_does_not_allow_is_never_called(
-    start: Callable[[str], Any],
+    start: Callable[[str], Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     daemon: Daemon = await start(ACTIVE)
     async with window(daemon) as ws:
@@ -119,6 +120,17 @@ async def test_a_host_the_policy_does_not_allow_is_never_called(
         )
     assert listed["code"] == "managed_by_policy"
     assert "api.other.example" in listed["message"]
+    asked: list[object] = []
+
+    async def record(servers: list[object], **_: object) -> LocalServers:
+        asked.extend(servers)
+        return LocalServers()
+
+    monkeypatch.setattr("tstd.daemon.scan_local_servers", record)
+    assert daemon.config.local_servers, "the shipped list has loopback servers"
+    async with window(daemon) as ws:
+        await ask(ws, {"type": "scan_local_servers"}, "local_servers")
+    assert asked == [], "no loopback host is on the list, so none is asked"
     tier = TierConfig(
         base_url="https://x.example/v1",
         slug="m",
@@ -128,7 +140,7 @@ async def test_a_host_the_policy_does_not_allow_is_never_called(
         context_window=8192,
         max_output_tokens=1024,
     )
-    with pytest.raises(PolicyRefusal, match="x.example"):
+    with pytest.raises(PolicyRefusal, match=r"x\.example"):
         await daemon._client_for(tier)
     allowed = tier.model_copy(update={"base_url": "https://models.corp.example/v1"})
     assert await daemon._client_for(allowed) is not None

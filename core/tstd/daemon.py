@@ -5254,7 +5254,13 @@ class Daemon:
             return (await self._list_endpoint_models(msg)).model_dump_json()
 
         if isinstance(msg, ScanLocalServers):
-            return (await scan_local_servers(self.config.local_servers)).model_dump_json()
+            # TD-5419: only the local servers on hosts the policy allows.
+            servers = [
+                s
+                for s in self.config.local_servers
+                if managed_guard.host_refusal(self.config.managed, s.base_url) is None
+            ]
+            return (await scan_local_servers(servers)).model_dump_json()
 
         if isinstance(msg, AddModel):
             added = await self._handle_add_model(msg)

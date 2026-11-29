@@ -21130,3 +21130,46 @@ viewer that asked, as with `conversation_history`. The client takes it as
 connection-scoped, and drops one for a chat it let go or whose seq is past
 its cursor (a stale one from an abandoned replay). A chat on a computer
 running an older version never sends one, and its window announces nothing.
+
+## 2026-11-29 — TD-5419: how the managed policy file is trusted, read and enforced (Class B)
+
+Within the approved item 12 plan and the manager's rule (read it only when
+root, SYSTEM or an administrator owns it and the user cannot change it; a
+parse error fails closed but the window opens), these are the choices the
+plan left open:
+- **Trust.** POSIX: owned by uid 0, no group or other write bit,
+  `access(W_OK)` false for this user, and a link must be root's too; an
+  admin user's own file is not "an administrator's", since it is the
+  person's. Windows: owner SYSTEM, Administrators or TrustedInstaller, and
+  every write right (data, append, EA, attributes, delete, DAC, owner)
+  refused when opened. ProgramData comes from the known-folder API, never
+  `%ProgramData%`, which the person could point at an empty folder.
+- **Schema.** `lock`, `allow`, `updates`; any other key, an unknown config
+  key in `lock`, or a value the key does not take makes the file broken (a
+  newer version's policy must not be half-applied). `policy.skip_all` is the
+  one lock outside config.yaml. `channel_pin` is a quoted string (YAML reads
+  0.10 as 0.1). A null value is unset.
+- **Merge.** Locks apply over the parsed file in `config_from_data`, so
+  every load, recovery and validation sees them; the file is never changed.
+  Keys whose own value the lock replaced are named in Doctor.
+- **Refusal.** One check at dispatch maps each Settings message to the keys
+  it writes and refuses a pinned one; the config editor refuses its own path
+  with code `managed`. A message that saves a whole section is refused when
+  any key in it is pinned: simpler to predict than diffing the section.
+- **Allow-lists at use.** Model hosts are matched exactly (lowercase, no
+  wildcard) in the one client builder, the key probe, card refresh, "Find
+  models" and the local scan; a refusal is a `KeychainError` subclass so
+  every caller fails only that call. MCP servers match by id, argv[0], the
+  full command or URL, in the supervisor. Folders match by resolved path at
+  start, move, autonomy start and every turn, so a revived chat outside the
+  roots stays readable but runs nothing.
+- **Broken.** The strict sections close as for newer data, every allow-list
+  is empty, automatic updates are off, with its own banner and Doctor row
+  (not the newer-version wording).
+- **The updater reads the file itself**, with the same trust rule, checking
+  only the file's shape and `updates:`. Asking the daemon would add a verb
+  (the plan said a field, not a verb) and the updater runs without a daemon.
+  So both agree on updates, a file broken only by a bad `lock` or `allow`
+  entry still sets updates as written (`updates_readable`).
+- **Not built:** pre-seeding presets and keys (out of the story, as
+  planned); registry and managed-preferences domains (a file serves all).

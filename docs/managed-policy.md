@@ -1,0 +1,95 @@
+# A managed policy file
+
+An organisation can pin settings, limit what TST Desk may use, and set how it
+updates, with one file per computer. MDM, Intune, Jamf and Group Policy can all
+deploy a file, so the format is the same on every OS. There is no server and no
+account: the file is all there is.
+
+## Where it lives
+
+| OS | Path |
+|---|---|
+| Linux | `/etc/tst-desk/policy.yaml` |
+| macOS | `/Library/Application Support/TST Desk/policy.yaml` |
+| Windows | `%ProgramData%\TST Desk\policy.yaml` (the machine's ProgramData folder, as Windows records it; the environment variable is not read) |
+
+## When it is used
+
+TST Desk reads the file only when an administrator controls it:
+
+- **Linux and macOS:** owned by root, not writable by its group or by others,
+  and not writable by the person using TST Desk. A link to it must be owned by
+  root too.
+- **Windows:** owned by SYSTEM, the Administrators group or TrustedInstaller,
+  and the person cannot write it, change its attributes, permissions or owner,
+  or delete it.
+
+A file that fails this is **ignored**, as if it were not there, and Doctor's
+`policy` row says why. A "managed" file the person can edit manages nothing.
+
+The file stops changes made through TST Desk. It is not a sandbox against a
+person who can run other software as themselves.
+
+## What it can say
+
+```yaml
+lock:
+  sandbox.default: require       # any config.yaml key, dotted
+  shell.read_only.enabled: false
+  remote.bind: ""                # remote attach stays off
+  policy.skip_all: false         # "Skip all approvals" stays off
+allow:
+  model_hosts: [api.openai.com, models.example.org]
+  mcp_servers: [github, "npx -y @modelcontextprotocol/server-filesystem"]
+  workspace_roots: [/srv/projects, ~/work]
+updates:
+  automatic: false
+  channel_pin: "0.5"             # quoted: only 0.5.x releases
+```
+
+Every section, and every key in `allow` and `updates`, may be left out.
+
+- **`lock:`** pins config keys to a value. The value applies over the
+  person's `config.yaml` every time it loads; their file is never changed.
+  Doctor names each key whose value in their file the policy replaced. Every
+  control for a pinned key in Settings is disabled and says "Managed by your
+  organisation" with the file's path, and the daemon refuses a change to one
+  however it arrives. A Settings panel that saves a whole section (Judgments,
+  for one) is refused when any key in it is pinned. `policy.skip_all` is the
+  one key that is not in `config.yaml`: it pins the "Skip all approvals"
+  switch. A lock that names a key this version does not know, or a value the
+  key does not take, makes the file unreadable (below).
+- **`allow:`** limits what may be used. A list that is left out restricts
+  nothing; an empty list allows nothing.
+  - `model_hosts`: the host names a model's address may use, exactly
+    (no wildcards, no scheme or path). A model on this computer is allowed
+    only if `localhost` or `127.0.0.1` is listed. No chat turn, key test,
+    model card or "Find models" request reaches any other host.
+  - `mcp_servers`: a server may start when its id, its command, its full
+    command line or its URL is listed. Others show as not allowed and never
+    start; Settings cannot add one.
+  - `workspace_roots`: a chat may start, move or run a turn only in one of
+    these folders or below. Links are followed first, so a link that leads
+    outside is refused. A chat saved in another folder stays readable.
+- **`updates:`** `automatic` turns the background update check on or off;
+  the switch in Settings follows it and cannot be changed. `channel_pin`
+  keeps the computer on one release line: a newer release on another line is
+  not offered.
+
+## When it cannot be read
+
+A file that is used but does not parse, has a key this version does not
+know, or pins a value a key does not take, **fails closed**:
+
+- the window still opens, with a banner naming the file and the line;
+- the shell runs nothing without asking, the sandbox is required with no
+  network, remote attach is off, and every tool asks for approval;
+- no model host, MCP server or folder is allowed, so no chat can run;
+- automatic updates are off;
+- chats and their files stay readable.
+
+The updater checks only the file's shape and its `updates:` section. A file
+broken only by a bad `lock` or `allow` entry still sets updates as written.
+
+Doctor's `policy` row shows what the file pins and allows, why it was
+ignored, or where it failed, with the fix.
