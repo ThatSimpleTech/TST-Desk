@@ -250,8 +250,10 @@ fn parse_updates(text: &str) -> Result<UpdatePolicy, String> {
         Some(_) => return Err("`updates` must be a mapping".into()),
     };
     only_keys(updates, &["automatic", "channel_pin"], "updates.")?;
-    let automatic = updates.get("automatic").map(policy_bool).transpose()?;
-    let channel_pin = updates.get("channel_pin").map(policy_pin).transpose()?;
+    // A null value is unset, as the daemon's validator reads it.
+    let set = |key: &str| updates.get(key).filter(|v| !v.is_null());
+    let automatic = set("automatic").map(policy_bool).transpose()?;
+    let channel_pin = set("channel_pin").map(policy_pin).transpose()?;
     if automatic.is_none() && channel_pin.is_none() {
         return Ok(UpdatePolicy::None);
     }

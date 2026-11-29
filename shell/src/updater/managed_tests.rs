@@ -32,6 +32,15 @@ fn release(version: &str) -> Release {
 }
 
 #[test]
+fn a_null_value_is_unset_as_the_daemon_reads_it() {
+    assert_eq!(parse("updates:\n  automatic: null\n"), UpdatePolicy::None);
+    assert_eq!(
+        parse("updates:\n  automatic: false\n  channel_pin: null\n"),
+        set(Some(false), None)
+    );
+}
+
+#[test]
 fn a_file_with_nothing_about_updates_changes_nothing() {
     for text in [
         "",
@@ -67,8 +76,6 @@ fn each_shape_rule_breaks_the_file() {
         ("updates: false\n", "`updates` must be a mapping"),
         ("updates: {auto: true}\n", "unknown key `updates.auto`"),
         ("updates: {2: true}\n", "unknown key `updates.2`"),
-        ("updates: {automatic: null}\n", "updates.automatic"),
-        ("updates: {channel_pin: null}\n", "updates.channel_pin"),
     ] {
         let reason = broken(text);
         assert!(reason.contains(says), "{text:?}: {reason}");
