@@ -101,8 +101,14 @@ describe("the conversation from the keyboard", () => {
 	});
 
 	it("leaves the bottom on one Arrow Up, past the auto-scroll's pin", () => {
+		scroller.dispatchEvent(new Event("scroll")); // pinned at the bottom
+		flushSync();
+		expect(document.querySelector(".jump")).toBeNull();
 		key(scroller, { key: "ArrowUp" });
 		expect(MAX - top).toBeGreaterThan(BOTTOM_THRESHOLD_PX);
+		// Auto-scroll let go: the jump button shows and the stream stays put.
+		flushSync();
+		expect(document.querySelector(".jump")?.textContent).toContain("Jump to latest");
 	});
 
 	it("leaves a key on a button inside a message to that button", () => {
