@@ -2778,9 +2778,10 @@ class Daemon:
         if writer is not None:
             return await writer.read_spend(session_id)
         # No writer yet, and no log: nothing was spent. Opening one here
-        # would create and migrate it in a thread no shutdown waits for, and
-        # a log cut off mid-migration is set aside as damaged at the next
-        # start (found while checking TD-5400).
+        # created it in a thread nothing waits for, racing the writer's own
+        # open; the loser saw a half-done migration and the whole log was set
+        # aside as damaged (found while checking TD-5400). Only tests and
+        # harnesses start a chat before the writer opens.
         if not audit_db_path(self.data_dir).exists():
             return PriorSpend()
 

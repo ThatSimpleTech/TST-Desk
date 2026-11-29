@@ -225,3 +225,26 @@ async def test_reading_spend_never_creates_the_audit_log(tmp_path: Path) -> None
     store, recovery = open_audit_store(data)
     store.close()
     assert recovery is None
+
+
+def test_two_openers_of_a_new_audit_log_both_succeed(tmp_path: Path) -> None:
+    # Review of TD-5403: both read version 0, both ran the first step, and
+    # the loser's "table sessions already exists" set the whole log aside.
+    import threading
+
+    for n in range(20):
+        path = tmp_path / f"a{n}" / "audit.db"
+        errors: list[str] = []
+
+        def open_it(p: Path = path, errs: list[str] = errors) -> None:
+            try:
+                AuditStore(p).close()
+            except Exception as exc:  # noqa: BLE001 — the test reports any
+                errs.append(repr(exc))
+
+        threads = [threading.Thread(target=open_it) for _ in range(3)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        assert errors == [], errors
