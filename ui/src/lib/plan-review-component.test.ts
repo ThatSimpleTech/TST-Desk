@@ -29,6 +29,7 @@ import PlanReviewBar from "./components/PlanReviewBar.svelte";
 import fixtures from "./protocol-fixtures.json";
 import { bindPlanReviews, pending } from "./plan-review-store.svelte.js";
 import type { Error as DaemonError, PlanReview, PlanReviewed, ToolResult, TurnComplete } from "./protocol";
+import { deepQuery, deepText } from "./shadow-query.test-util";
 
 const REVIEW: PlanReview = { ...(fixtures.plan_review as PlanReview), session_id: "s1" };
 
@@ -86,9 +87,9 @@ describe("plan review card", () => {
     emit(REVIEW);
     const card = target.querySelector("[data-plan-card]")!;
     expect(card.getAttribute("aria-label")).toBe("The agent's plan");
-    expect(card.querySelector("h2")?.textContent).toBe("Plan");
-    expect(card.textContent).toContain("Add greet() to src/app.py.");
-    expect(card.textContent).toContain("Plan mode: nothing has changed yet");
+    expect(deepQuery(card, "h2")?.textContent).toBe("Plan");
+    expect(deepText(card)).toContain("Add greet() to src/app.py.");
+    expect(deepText(card)).toContain("Plan mode: nothing has changed yet");
   });
 
   it("approves the plan as written, with the note", () => {
@@ -114,7 +115,7 @@ describe("plan review card", () => {
     fill('textarea[aria-label="Edit the plan"]', "1. Only add greet().");
     click("Show plan");
     expect(target.querySelector("textarea")).toBeNull();
-    expect(target.textContent).toContain("Only add greet().");
+    expect(deepText(target)).toContain("Only add greet().");
     click("Approve edited plan");
     expect(connection.sent).toEqual([
       { type: "review_plan", session_id: "s1", tool_call_id: "tc-p", decision: "approve", plan: "1. Only add greet().", feedback: "" },
