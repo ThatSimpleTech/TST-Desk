@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import ssl
+import sys
 import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -136,7 +137,7 @@ def _apply(ca_file: str | None, proxy: str | None) -> None:
         if problem:
             _problems.append(problem)
             log.warning("network.ca_file not used", extra={"extra_fields": {"reason": problem}})
-    _set("SSL_CERT_FILE", usable)
+    _set("SSL_CERT_FILE", with_system_roots(usable) if usable else None)
     for name in _PROXY_VARS:
         _set(name, proxy or None)
     # The person's own list from either spelling (httpx, urllib and curl
@@ -183,6 +184,72 @@ def _httpx_takes(entry: str) -> bool:
     return True
 
 
+# Where distributions keep the system's CA bundle, after OpenSSL's own.
+_SYSTEM_BUNDLES = (
+    "/etc/ssl/certs/ca-certificates.crt",
+    "/etc/pki/tls/certs/ca-bundle.crt",
+    "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+    "/etc/ssl/ca-bundle.pem",
+    "/etc/ssl/cert.pem",
+)
+
+
+def _system_roots() -> str:
+    """The system's CA bundle as PEM text; certifi's when there is none."""
+    for candidate in (ssl.get_default_verify_paths().openssl_cafile, *_SYSTEM_BUNDLES):
+        if candidate and os.path.isfile(candidate):
+            try:
+                return Path(candidate).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+    import certifi
+
+    return Path(certifi.where()).read_text(encoding="utf-8")
+
+
+def bundle_dir() -> Path:
+    """A private per-user cache folder for the merged bundle (tests move it)."""
+    if sys.platform == "win32":
+        base = Path(os.environ.get("LOCALAPPDATA") or Path.home() / "AppData" / "Local")
+        return base / "TST Desk" / "Cache"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "TST Desk"
+    return Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "tst-desk"
+
+
+def with_system_roots(ca_file: str) -> str:
+    """A bundle of the system's roots and *ca_file*, for ``SSL_CERT_FILE``.
+
+    ``SSL_CERT_FILE`` replaces the roots an OpenSSL client loads (httpx
+    with truststore on Linux, and children such as curl), so the file alone
+    would leave only the organisation's root (review round 17). The bundle
+    holds public certificates only. It lives in a private cache folder, not
+    the data folder, which a newer version's data keeps unchanged. If it
+    cannot be written, the file itself is passed, as before.
+    """
+    try:
+        text = _system_roots().rstrip("\n") + "\n" + Path(ca_file).read_text(encoding="utf-8")
+        folder = bundle_dir()
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        # One bundle per CA file, so two daemons on two data folders with
+        # different files never overwrite each other's.
+        import hashlib
+
+        tag = hashlib.sha256(os.path.abspath(ca_file).encode()).hexdigest()[:12]
+        target = folder / f"ca-bundle-{tag}.pem"
+        if not target.is_file() or target.read_text(encoding="utf-8") != text:
+            partial = target.with_name(f"{target.name}.partial")
+            partial.write_text(text, encoding="utf-8")
+            os.replace(partial, target)
+        return str(target)
+    except OSError as exc:
+        log.warning(
+            "could not write the CA bundle; network.ca_file is passed alone",
+            extra={"extra_fields": {"error": type(exc).__name__}},
+        )
+        return ca_file
+
+
 def recheck() -> None:
     """Follow ``network.ca_file`` as it is now: drop it while it does not load,
     use it again once it does.
@@ -196,14 +263,15 @@ def recheck() -> None:
     if not wanted:
         return
     usable, why = usable_ca_file(wanted[0])
+    merged = with_system_roots(usable) if usable else None
     with _lock:
         if _generation[0] != seen:
             return  # a reload or another recheck changed things meanwhile
         _generation[0] += 1
         ours = _set_by_us.get("SSL_CERT_FILE")
-        if usable:
-            if ours != usable:
-                _set("SSL_CERT_FILE", usable)
+        if merged:
+            if ours != merged:
+                _set("SSL_CERT_FILE", merged)
             _problems.clear()
             return
         if ours is None:

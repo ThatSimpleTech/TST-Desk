@@ -21,13 +21,17 @@ from tstd.mcp.child_env import child_env
 
 
 @pytest.fixture(autouse=True)
-def _clean_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+def _clean_env(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[None]:
     names = ("SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
     for name in (*names, "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     network_trust._set_by_us.clear()
     network_trust._before.clear()
     network_trust._ca_wanted.clear()
+    cache = tmp_path_factory.mktemp("ca-cache")
+    monkeypatch.setattr(network_trust, "bundle_dir", lambda: cache)
     yield
     network_trust.apply(None, None)
 
@@ -39,19 +43,34 @@ def test_the_os_store_is_trusted() -> None:
     assert ssl.SSLContext is truststore.SSLContext
 
 
+def _bundles(passed: str, ca_file: str) -> bool:
+    """*passed* is a bundle holding *ca_file*'s certificates and the system's."""
+    if not passed or not Path(passed).is_file():
+        return False
+    text = Path(passed).read_text(encoding="utf-8")
+    return Path(ca_file).read_text(encoding="utf-8").strip() in text and text.count(
+        "BEGIN CERTIFICATE"
+    ) > Path(ca_file).read_text(encoding="utf-8").count("BEGIN CERTIFICATE")
+
+
 def _ca(tmp_path: Path) -> str:
     """A real PEM bundle: this Python's own CA file."""
     import certifi
 
+    # One certificate, as an organisation's root would be.
+    bundle = Path(certifi.where()).read_text(encoding="utf-8")
+    start = bundle.index("-----BEGIN CERTIFICATE-----")
+    end = bundle.index("-----END CERTIFICATE-----", start) + len("-----END CERTIFICATE-----")
+    tmp_path.mkdir(parents=True, exist_ok=True)
     path = tmp_path / "root.pem"
-    path.write_text(Path(certifi.where()).read_text(encoding="utf-8"), encoding="utf-8")
+    path.write_text(bundle[start:end] + "\n", encoding="utf-8")
     return str(path)
 
 
 def test_ca_file_and_proxy_are_applied_and_undone(tmp_path: Path) -> None:
     ca = _ca(tmp_path)
     network_trust.apply(ca, "http://proxy.corp:8080")
-    assert os.environ["SSL_CERT_FILE"] == ca
+    assert _bundles(os.environ["SSL_CERT_FILE"], ca)
     assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"
     network_trust.apply(None, None)
     assert "SSL_CERT_FILE" not in os.environ and "HTTPS_PROXY" not in os.environ
@@ -446,7 +465,7 @@ def test_a_cidr_only_in_one_spelling_does_not_stop_every_client(
 def test_a_ca_file_removed_while_running_is_dropped(tmp_path: Path) -> None:
     ca = _ca(tmp_path)
     network_trust.apply(ca, None)
-    assert os.environ["SSL_CERT_FILE"] == ca
+    assert _bundles(os.environ["SSL_CERT_FILE"], ca)
     Path(ca).unlink()
     network_trust.recheck()
     assert "SSL_CERT_FILE" not in os.environ
@@ -471,7 +490,7 @@ def test_a_ca_file_rewritten_empty_while_running_is_dropped(tmp_path: Path) -> N
 
     Path(ca).write_text(Path(certifi.where()).read_text(encoding="utf-8"), encoding="utf-8")
     network_trust.recheck()
-    assert os.environ["SSL_CERT_FILE"] == ca
+    assert _bundles(os.environ["SSL_CERT_FILE"], ca)
     assert network_trust.problems() == []
 
 
@@ -491,7 +510,7 @@ def test_a_ca_file_that_appears_later_is_used_and_doctor_stops_naming_it(
     assert len(network_trust.problems()) == 1
     later.write_text(Path(certifi.where()).read_text(encoding="utf-8"), encoding="utf-8")
     network_trust.recheck()
-    assert os.environ["SSL_CERT_FILE"] == str(later)
+    assert _bundles(os.environ["SSL_CERT_FILE"], str(later))
     assert network_trust.problems() == []
 
 
@@ -521,5 +540,20 @@ def test_a_recheck_that_loses_the_race_to_a_reload_changes_nothing(
     network_trust.apply(ca, None)
     monkeypatch.setattr(network_trust, "usable_ca_file", same_path_reload)
     network_trust.recheck()
-    assert os.environ.get("SSL_CERT_FILE") == ca, "the reload's own state stands (round 13)"
+    assert _bundles(os.environ.get("SSL_CERT_FILE", ""), ca), "the reload's own state stands"
     assert network_trust.problems() == []
+
+
+def test_a_ca_file_adds_to_the_system_roots_it_does_not_replace_them(tmp_path: Path) -> None:
+    """Round 17: SSL_CERT_FILE replaces an OpenSSL client's roots, so the file
+    alone left one CA where the system has many."""
+    ca = _ca(tmp_path)
+    network_trust.apply(ca, None)
+    passed = os.environ["SSL_CERT_FILE"]
+    assert passed != ca and _bundles(passed, ca)
+    text = Path(passed).read_text(encoding="utf-8")
+    assert network_trust._system_roots().strip() in text, "every system root is kept"
+    assert text.count("BEGIN CERTIFICATE") > 1
+    # A second CA file gets its own bundle, so two daemons never share one.
+    other = _ca(tmp_path / "other")
+    assert network_trust.with_system_roots(other) != passed

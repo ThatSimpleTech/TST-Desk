@@ -288,6 +288,17 @@ def _isolate_live_keychain(request: pytest.FixtureRequest, monkeypatch: pytest.M
 
 
 @pytest.fixture(autouse=True)
+def _ca_bundle_in_tmp(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The merged CA bundle (TD-5424) never lands in a real cache folder."""
+    from tstd import network_trust
+
+    cache = tmp_path_factory.getbasetemp() / "ca-bundle-cache"
+    monkeypatch.setattr(network_trust, "bundle_dir", lambda: cache)
+
+
+@pytest.fixture(autouse=True)
 def _no_doctor_tls_probe(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Doctor's TLS row (TD-5424) makes a request to each hosted model host;
     no test reaches the network for it. test_network_trust tests the probe."""
