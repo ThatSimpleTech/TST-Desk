@@ -5,7 +5,7 @@
 // event tolerance — is exercised without a real socket or a Tauri host.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { ProtocolClient, type SocketLike } from "./client";
+import { CONNECTION_SCOPED, ProtocolClient, type SocketLike } from "./client";
 import fixtures from "./protocol-fixtures.json";
 
 interface FakeServer {
@@ -451,6 +451,36 @@ describe("from_seq replay — no gaps, no duplicates", () => {
     );
     expect(h.onEvent.mock.calls.slice(before).map((c) => c[0].type)).toEqual(["folder_trust_local"]);
     expect(h.client.lastSeq("sess-1")).toBe(2);
+    h.client.stop();
+  });
+
+  // TD-5416: every event the daemon sends outside the log carries seq 1.
+  // core/tests/test_connection_scoped.py checks each one that names a chat
+  // is in CONNECTION_SCOPED; this checks the client delivers each of those
+  // behind the cursor, and any fixed-seq event that names no chat.
+  it.each([...CONNECTION_SCOPED])("delivers %s behind the cursor without moving it", async (type) => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "session_state", session_id: "sess-1", state: "idle", seq: 1 }));
+    h.servers[0].push(JSON.stringify({ type: "assistant_delta", session_id: "sess-1", delta: "Hi", seq: 2 }));
+    const before = h.onEvent.mock.calls.length;
+    h.servers[0].push(JSON.stringify({ type, session_id: "sess-1", seq: 1 }));
+    expect(h.onEvent.mock.calls.slice(before).map((c) => c[0].type)).toEqual([type]);
+    expect(h.client.lastSeq("sess-1")).toBe(2);
+    h.client.stop();
+  });
+
+  it("delivers a fixed-seq event that names no chat, after attach", async () => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "session_state", session_id: "sess-1", state: "idle", seq: 1 }));
+    const before = h.onEvent.mock.calls.length;
+    h.servers[0].push(JSON.stringify({ type: "setup_state", seq: 1 }));
+    expect(h.onEvent.mock.calls.slice(before).map((c) => c[0].type)).toEqual(["setup_state"]);
     h.client.stop();
   });
 
