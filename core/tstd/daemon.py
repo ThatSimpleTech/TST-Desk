@@ -26,7 +26,7 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import websockets.exceptions
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
 from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp, network_trust
@@ -2732,17 +2732,21 @@ class Daemon:
         urls: list[str] = []
 
         def walk(node: object) -> None:
-            if isinstance(node, dict):
-                for key, value in node.items():
-                    if key == "base_url" and isinstance(value, str):
-                        urls.append(value)
-                    else:
-                        walk(value)
-            elif isinstance(node, list):
+            # Every tier and backup, at the host it really calls: a key's
+            # own host replaces the tier's (review round 15).
+            if isinstance(node, TierConfig):
+                urls.append(resolve_base_url(self.config, node))
+            if isinstance(node, BaseModel):
+                for name in type(node).model_fields:
+                    walk(getattr(node, name))
+            elif isinstance(node, dict):
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list | tuple):
                 for item in node:
                     walk(item)
 
-        walk(self.config.model_dump()["presets"])
+        walk(self.config.presets)
         hosts = network_trust.https_hosts(urls)
         checked = hosts[:_TLS_HOSTS]
         results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))

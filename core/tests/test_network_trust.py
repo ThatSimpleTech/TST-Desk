@@ -300,6 +300,16 @@ async def test_doctor_asks_only_the_models_hosts(monkeypatch: pytest.MonkeyPatch
     row = await Daemon._check_tls(fake)  # type: ignore[arg-type]
     assert asked == ["models.corp"], asked
     assert row.status == "ok"
+    # A key's own host replaces the tier's: that is the host probed (round 15).
+    from tstd.config import CredentialConfig
+
+    asked.clear()
+    keyed = tier.model_copy(update={"credential": "gw"})
+    gateway = {"gw": CredentialConfig(name="Gateway", base_url="https://gw.corp/v1")}
+    presets = {"corp": Preset(label="Corp", brain=keyed, worker=keyed, validator=keyed)}
+    fake.config = shipped.model_copy(update={"presets": presets, "credentials": gateway})
+    await Daemon._check_tls(fake)  # type: ignore[arg-type]
+    assert asked == ["gw.corp"], asked
 
 
 class _Servers:
