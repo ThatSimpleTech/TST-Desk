@@ -15854,3 +15854,16 @@ The audit of 0.5.10, start heartbeat (PARTIAL).
 - [x] An unreadable data_version.json is left as it is.
 
 **Size:** 2 · **Status:** Done
+
+### TD-5399 — A newer version's data: safety settings held at their safest, and a way on with a backup
+
+UPGRADE-02, the remaining PARTIAL from the audit of 0.5.10; the manager's rules.
+
+- [x] An unknown key in `shell`, `sandbox`, `remote` or `policy`, or in a preset's `overrides`, stays a load error in data this version wrote (TD-5160).
+- [x] In data a newer version wrote, a safety section runs at its most restrictive setting (shell asks for everything, sandbox on with no network and nothing auto-allowed, remote attach off, skip-all approvals off), named in a banner and in Doctor; an unknown override is ignored and named.
+- [x] The top level and `remote` refuse unknown keys like the other strict sections, so none is dropped without a word.
+- [x] Settings → About → Continue with a backup: free space is checked and the copy's size shown before confirming; the whole folder is copied; the stamp changes only after the copy's file count and bytes match; the stamp remembers the newer version.
+- [x] `docs/upgrade-rollback.md` covers rolling back from the copy and that the newer version may not expect what this one changed.
+
+**Size:** 5 · **Status:** Done
+

@@ -15,6 +15,7 @@ import { isBridged } from "./bridged-id";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
+import { reduceDataBackup } from "./data-backup.svelte.js";
 import type {
 	DaemonEventUnion,
 	GithubPhase,
@@ -443,6 +444,7 @@ function applyGoogle(google: {
 
 function reduce(event: DaemonEventUnion): void {
 	reducePairing(event);
+	reduceDataBackup(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {
 		settings.refreshingCards = false;

@@ -507,7 +507,15 @@ export function newerDataNotice(version: string): NoticeSpec {
   return {
     severity: "banner",
     title: "Your data was written by a newer TST Desk",
-    body: `Data was written by ${version}. Update TST Desk to keep working; nothing will be changed until then. You can still read and copy your chats.`,
+    body: `Data was written by ${version}. Update TST Desk to keep working; nothing will be changed until then. You can still read and copy your chats, or carry on with this version after a backup in Settings → About.`,
+  };
+}
+
+export function failClosedNotice(effect: string): NoticeSpec {
+  return {
+    severity: "banner",
+    title: "A setting from a newer TST Desk is held at its safest",
+    body: effect,
   };
 }
 

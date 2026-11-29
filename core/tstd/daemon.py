@@ -29,7 +29,7 @@ import websockets.exceptions
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
-from . import cu_gate, cu_stopfile, fast_switch, keychain_mcp
+from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp
 from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -305,12 +305,15 @@ from .protocol import (
     ConfigValueRejected,
     ContextPinEntry,
     ContextPins,
+    ContinueWithBackup,
     CreateRule,
     CredentialSummary,
     CuKillState,
     CuPermissions,
     CuSession,
     DaemonEvent,
+    DataBackupDone,
+    DataBackupPlan,
     DecideFolderTrust,
     DeleteApiKey,
     DeleteCredential,
@@ -410,6 +413,7 @@ from .protocol import (
     PhoneChange,
     PhonePermissionLapsed,
     PhonePermissionState,
+    PlanDataBackup,
     PolicyRules,
     PresetReadiness,
     PresetRoles,
@@ -1383,7 +1387,7 @@ class Daemon:
         self._extractions = Extractions()
         # TD-804: machine-wide skip-all.  Loaded from the user data dir so
         # a workspace file cannot carry it into someone else's clone.
-        self.skip_all_approvals = load_skip_all(self.data_dir)
+        self._skip_all_saved = load_skip_all(self.data_dir)
         # TD-5113: per-workspace trust in repo-supplied config. Same rule:
         # the decisions live here, never in the workspace.
         self.workspace_trust = TrustStore(self.data_dir, self.config.sandbox.default)
@@ -1785,6 +1789,7 @@ class Daemon:
                 for folder, kinds in self.folder_trust.trusted_folders()
             ],
             config_unknown_keys=self.config.unknown_keys,
+            config_fail_closed=self.config.fail_closed,
             data_written_by=newer.written_by if (newer := read_only()) else None,
             cu_policy_damaged=self.cu_policy.damaged,
             config_error=self.config_trouble.error if self.config_trouble else None,
@@ -2682,6 +2687,15 @@ class Daemon:
                 )
             )
 
+        # TD-5399: what a newer version's unknown safety setting closed.
+        for n, effect in enumerate(self.config.fail_closed, start=1):
+            checks.append(
+                DiagnosticCheck(
+                    name=f"newer-data-{n}",
+                    status="warn",
+                    detail=f"{effect} Update TST Desk to that version to lift it.",
+                )
+            )
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
         checks.append(
@@ -2970,6 +2984,46 @@ class Daemon:
             "stopped",
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
+
+    @property
+    def skip_all_approvals(self) -> bool:
+        """Skip-all as saved, unless a newer version's policy key closed it (TD-5399)."""
+        return self._skip_all_saved and not self.config.policy_closed
+
+    @skip_all_approvals.setter
+    def skip_all_approvals(self, enabled: bool) -> None:
+        self._skip_all_saved = enabled
+
+    async def _handle_data_backup(self, msg: PlanDataBackup | ContinueWithBackup) -> str:
+        """Plan, or make, the backup that lets this version carry on (TD-5399)."""
+        newer = read_only()
+        if newer is None:
+            kind = msg.type
+            return build_error(
+                "not_read_only",
+                "This data folder is this version's already; there is nothing to carry on from.",
+                in_reply_to=kind,
+            )
+        if isinstance(msg, PlanDataBackup):
+            chosen = await asyncio.to_thread(data_backup.plan, self.data_dir, newer.written_by)
+            return DataBackupPlan(
+                target=str(chosen.target),
+                files=chosen.files,
+                size_bytes=chosen.size_bytes,
+                free_bytes=chosen.free_bytes,
+                enough_space=chosen.enough_space,
+                written_by=newer.written_by,
+            ).model_dump_json()
+        done = await asyncio.to_thread(
+            data_backup.continue_with_backup, self.data_dir, self._version(), newer.written_by
+        )
+        return DataBackupDone(
+            ok=done.ok,
+            target=str(done.target),
+            files=done.files,
+            size_bytes=done.size_bytes,
+            error=done.error,
+        ).model_dump_json()
 
     def _record_sandbox_egress(self) -> None:
         """Every sandbox proxy allow and deny goes to this daemon's audit log (TD-5306)."""
@@ -5349,6 +5403,10 @@ class Daemon:
         # ── Diagnostics (TD-1104 doctor) ─────────────────────────────
         if isinstance(msg, RunDiagnostics):
             return (await self._diagnostics_report()).model_dump_json()
+
+        # ── Carry on with a newer version's data (TD-5399) ─────────────
+        if isinstance(msg, PlanDataBackup | ContinueWithBackup):
+            return await self._handle_data_backup(msg)
 
         # ── Usage and cost (TD-1706) ─────────────────────────────────
         if isinstance(msg, GetUsage):

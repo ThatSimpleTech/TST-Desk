@@ -31,6 +31,7 @@ import {
 	configBrokenNotice,
 	unknownConfigKeysNotice,
 	newerDataNotice,
+	failClosedNotice,
 } from "./error-copy";
 import { claimedInline } from "./inline-errors";
 import { phoneChangeNotice, phoneLapseNotice } from "./phone-permissions";
@@ -195,6 +196,10 @@ export function notifyEvent(event: DaemonEventUnion): void {
 			}
 			// UPGRADE-02: standing for as long as this version runs on the folder.
 			if (event.data_written_by) notify("data:newer", newerDataNotice(event.data_written_by));
+			// TD-5399: each section a newer version's setting closed, standing.
+			for (const [n, effect] of (event.config_fail_closed ?? []).entries()) {
+				notify(`config:closed:${n}`, failClosedNotice(effect));
+			}
 			break;
 		}
 		case "store_recovered":
