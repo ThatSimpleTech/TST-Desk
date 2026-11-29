@@ -57,6 +57,10 @@ class CardText:
     text: str
     hidden: int
     refusal: str
+    # Where the text shows a value the log redactor would mask, as (start,
+    # end) in ``text``: the local card marks it "shown only on this
+    # computer" (TD-5401, the manager's condition 2).
+    marks: tuple[tuple[int, int], ...] = ()
 
 
 #: Known provider prefixes: the rest of the value need not be high-entropy.
@@ -68,12 +72,21 @@ _PART_SPLIT = re.compile(r"[.\-_/+]+")
 _VOWEL = re.compile(r"[aeiouyAEIOUY]")
 
 
+def _is_word(part: str) -> bool:
+    return part.isalpha() and len(part) >= 2 and _VOWEL.search(part) is not None
+
+
 def _word_like(value: str) -> bool:
-    """Words joined by ``. - _ / +``: every part letters only, with a vowel, 2 or more long."""
+    """Words joined by ``. - _ / +``: every part a word, or for three parts or
+    more, at least 70% of them (approved, TD-5401: one ``v2`` or ``9`` among
+    words no longer hides the sentence)."""
     parts = [p for p in _PART_SPLIT.split(value) if p]
-    return bool(parts) and all(
-        p.isalpha() and len(p) >= 2 and _VOWEL.search(p) is not None for p in parts
-    )
+    if not parts:
+        return False
+    words = sum(1 for p in parts if _is_word(p))
+    if len(parts) >= 3:
+        return words / len(parts) >= 0.7
+    return words == len(parts)
 
 
 def _entropy(value: str) -> float:
@@ -93,7 +106,7 @@ def reads_like_secret(value: str) -> bool:
     """
     prefix = _PROVIDER_PREFIX.match(value)
     rest = value[prefix.end() :] if prefix else value
-    if _word_like(rest):
+    if _word_like(rest) or _word_like(value):
         return False
     if prefix is not None:
         return True
@@ -137,7 +150,14 @@ def redact_for_card(text: str) -> CardText:
             f"in all: more than {COUNT_LIMIT} values or {TOTAL_LIMIT:,} characters is too much "
             "to trust unseen, so trusting the folder does not cover this file."
         )
-    return CardText(text=_masked(text, spans), hidden=len(spans), refusal=refusal)
+    shown, segments = _masked_with_map(text, spans)
+    marks: list[tuple[int, int]] = []
+    for start, end in secret_spans(text):
+        for orig, until, at in segments:
+            if orig <= start and end <= until:
+                marks.append((at + start - orig, at + end - orig))
+                break
+    return CardText(text=shown, hidden=len(spans), refusal=refusal, marks=tuple(marks))
 
 
 def _is_der(block: str) -> bool:
@@ -169,6 +189,29 @@ def _is_der(block: str) -> bool:
 
 def _inside(at: int, spans: list[tuple[int, int]]) -> bool:
     return any(start <= at < end for start, end in spans)
+
+
+def _masked_with_map(
+    text: str, spans: list[tuple[int, int]]
+) -> tuple[str, list[tuple[int, int, int]]]:
+    """The masked text, and each shown stretch as (start, end) in *text* with where it lands."""
+    parts: list[str] = []
+    segments: list[tuple[int, int, int]] = []
+    at = 0
+    out = 0
+    for start, end in spans:
+        if start < at:
+            continue
+        segments.append((at, start, out))
+        parts.append(text[at:start])
+        out += start - at
+        mark = f"[hidden: {end - start:,} characters]"
+        parts.append(mark)
+        out += len(mark)
+        at = end
+    segments.append((at, len(text), out))
+    parts.append(text[at:])
+    return "".join(parts), segments
 
 
 def _masked(text: str, spans: list[tuple[int, int]]) -> str:

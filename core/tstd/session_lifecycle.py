@@ -32,10 +32,18 @@ from .boundary_config import (
 )
 from .card_masks import redact_for_card
 from .config import ConfigError
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .policy import PolicyConfig, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
-from .protocol import ConfigTrust, FolderTrust, FolderTrustFile, LoosenedSetting, build_error
+from .protocol import (
+    ConfigTrust,
+    FolderTrust,
+    FolderTrustFile,
+    FolderTrustLocal,
+    FolderTrustLocalFile,
+    LoosenedSetting,
+    build_error,
+)
 from .session import Session, SessionRegistry
 from .session_persist import SessionPersist
 from .session_store import SessionStore
@@ -214,7 +222,10 @@ def _card_file(
     return FolderTrustFile(
         kind=item.kind,
         path=item.path,
-        text=card.text[:_CARD_TEXT_CAP],
+        # What is logged, saved and sent to a phone or another computer: the
+        # log redactor's version. This computer's window also gets the card's
+        # own text, in memory only (folder_trust_local, TD-5401).
+        text=redact_secrets(card.text[:_CARD_TEXT_CAP]),
         truncated=not whole,
         changed=item.path in view.changed,
         hidden=card.hidden,
@@ -223,6 +234,30 @@ def _card_file(
         if whole and not card.refusal and data is not None
         else "",
     )
+
+
+def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | None:
+    """The card's own text for this computer's window only, or None (TD-5401).
+
+    Never logged, saved or sent elsewhere: the daemon writes it straight to
+    a loopback window's connection. Each file's ``marks`` are where it shows
+    a value the log redactor would mask.
+    """
+    payload = folder_trust_payload(workspace)
+    if payload is None:
+        return None
+    root = Path(folder_trust.real(workspace))
+    files: list[FolderTrustLocalFile] = []
+    for item in payload.files:
+        try:
+            raw = (root / item.path).read_bytes().decode("utf-8", errors="replace")
+        except OSError:
+            continue
+        card = redact_for_card(raw)
+        text = card.text[:_CARD_TEXT_CAP]
+        marks = [[a, b] for a, b in card.marks if b <= len(text)]
+        files.append(FolderTrustLocalFile(path=item.path, text=text, marks=marks))
+    return FolderTrustLocal(session_id=session_id, files=files)
 
 
 def folder_trust_payload(workspace: str) -> FolderTrust | None:

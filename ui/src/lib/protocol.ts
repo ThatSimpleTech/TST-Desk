@@ -2101,6 +2101,21 @@ export interface FolderTrustFile {
 }
 
 /** Whether a project's own instructions load (SECUX2-01). */
+/** TD-5401: one card file's own text, for this computer's window only. */
+export interface FolderTrustLocalFile {
+  path: string;
+  text: string;
+  /** [start, end) in text of values the log redactor would mask. */
+  marks?: number[][];
+}
+
+/** TD-5401: the folder trust card's own text; this computer only, kept in memory. */
+export interface FolderTrustLocal extends DaemonEvent {
+  type: "folder_trust_local";
+  session_id: string;
+  files: FolderTrustLocalFile[];
+}
+
 export interface FolderTrust {
   folder: string;
   state: "pending" | "declined";
@@ -3828,6 +3843,7 @@ export type DaemonEventUnion =
   | ConfigValueRejected
   | DiagnosticsReport
   | UsageReport
+  | FolderTrustLocal
   | UsageExported
   | LogTrimmed
   | ConversationHistory

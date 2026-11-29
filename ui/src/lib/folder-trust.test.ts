@@ -143,6 +143,28 @@ describe("the folder trust card", () => {
     });
   });
 
+  it("shows this computer's text, marking what only it sees", () => {
+    // TD-5401: the logged card is redacted; this window also gets the card's
+    // own text, in memory, with the values the log hides marked.
+    component = mount(FolderTrustCard, { target });
+    wall({
+      folder: "/work/repo",
+      state: "pending",
+      files: [{ kind: "instructions", path: "AGENTS.md", text: "DB_PASSWORD=[REDACTED]\n", sha256: "c".repeat(64) }],
+    });
+    ingestEvent({
+      type: "folder_trust_local",
+      session_id: "s1",
+      seq: 1,
+      files: [{ path: "AGENTS.md", text: "DB_PASSWORD=hunter22\n", marks: [[12, 20]] }],
+    } as DaemonEventUnion);
+    flushSync();
+    const mark = target.querySelector("mark.local");
+    expect(mark?.textContent).toBe("hunter22");
+    expect(mark?.getAttribute("title")).toBe("Shown only on this computer");
+    expect(target.textContent).toContain("Marked values are shown only on this computer");
+  });
+
   it("says when only new kinds wait", () => {
     component = mount(FolderTrustCard, { target });
     wall({

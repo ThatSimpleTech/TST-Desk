@@ -5,7 +5,7 @@
 	// changed by anything but the person's own edits in TST Desk (a git pull,
 	// another editor, the agent's own writes) asks again (audit of 0.5.10).
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
-	import { previewOf } from '../trust-preview';
+	import { markedParts, previewOf } from '../trust-preview';
 
 	const KIND_LABELS: Record<string, string> = {
 		instructions: 'Instructions',
@@ -52,9 +52,20 @@
 							{#if file.changed}<span class="badge">Changed since you trusted it</span>{/if}
 						</li>
 						{#if file.text}
-							{@const preview = previewOf(file.text, expanded[file.path] === true)}
+							{@const local = session.folderTrustLocal?.[file.path]}
+							{@const preview = previewOf(local?.text ?? file.text, expanded[file.path] === true)}
+							{@const parts = markedParts(preview.shown, local?.marks)}
 							<li class="file-text">
-								<pre aria-label={`Text of ${file.path}`}>{preview.shown}</pre>
+								<pre aria-label={`Text of ${file.path}`}>{#each parts as part, i (i)}{#if part.local}<mark
+												class="local"
+												title="Shown only on this computer">{part.text}</mark
+											>{:else}{part.text}{/if}{/each}</pre>
+								{#if (local?.marks?.length ?? 0) > 0}
+									<span class="lede local-note"
+										>Marked values are shown only on this computer: they are hidden from logs and
+										from other devices.</span
+									>
+								{/if}
 								{#if preview.hidden > 0}
 									<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
@@ -223,5 +234,10 @@
 		background: transparent;
 		color: var(--color-accent);
 		padding: var(--space-1) var(--space-2);
+	}
+	mark.local {
+		background: color-mix(in srgb, var(--color-warn) 22%, transparent);
+		color: inherit;
+		border-radius: var(--radius-sm);
 	}
 </style>
