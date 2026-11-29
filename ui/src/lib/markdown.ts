@@ -181,7 +181,7 @@ export const FORBIDDEN_ATTRS = ["style"];
 export function renderMarkdown(md: string): string {
 	ensureConfigured();
 	const html = marked.parse(md, { async: false });
-	return DOMPurify.sanitize(html, {
+	const clean = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS,
 		ALLOWED_ATTR: ALLOWED_ATTRS,
 		ALLOW_DATA_ATTR: false,
@@ -190,4 +190,20 @@ export function renderMarkdown(md: string): string {
 		FORBID_ATTR: FORBIDDEN_ATTRS,
 		SANITIZE_NAMED_PROPS: true,
 	});
+	return demoteHeadings(clean);
+}
+
+/** A message's own headings sit below the app's (TD-5411, A11Y-05): a "#"
+ *  in a reply was an h1 in the window's outline. Each keeps its tag and
+ *  look, and is announced two levels down (h1 as 3, capped at 6). Done on
+ *  the sanitized DOM, never by rewriting the string. */
+export function demoteHeadings(html: string): string {
+	if (!/<h[1-6]/i.test(html) || typeof document === "undefined") return html;
+	const template = document.createElement("template");
+	template.innerHTML = html;
+	for (const heading of template.content.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+		const level = Number(heading.tagName.slice(1));
+		heading.setAttribute("aria-level", String(Math.min(6, level + 2)));
+	}
+	return template.innerHTML;
 }

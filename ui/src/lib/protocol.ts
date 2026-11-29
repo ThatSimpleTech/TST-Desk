@@ -2135,6 +2135,12 @@ export interface FolderTrustLocalFile {
   sha256?: string;
 }
 
+/** An attach's replay is over; what follows is live (TD-5411). Never logged. */
+export interface ReplayDone extends DaemonEvent {
+  type: "replay_done";
+  session_id: string;
+}
+
 /** TD-5401: the folder trust card's own text; this computer only, kept in memory. */
 export interface FolderTrustLocal extends DaemonEvent {
   type: "folder_trust_local";
@@ -3899,6 +3905,7 @@ export type DaemonEventUnion =
   | DiagnosticsReport
   | UsageReport
   | FolderTrustLocal
+  | ReplayDone
   | DataBackupPlan
   | DataBackupDone
   | UsageExported

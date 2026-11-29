@@ -440,6 +440,11 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.begin(event.reason);
       return;
     }
+    case "replay_done": {
+      // The attach's replay is over; what follows is live (TD-5411).
+      if (event.session_id === state.sessionId) state.caughtUp = true;
+      return;
+    }
     case "turn_complete": {
       if (event.session_id !== state.sessionId) return;
       sealInFlightAssistant(state);

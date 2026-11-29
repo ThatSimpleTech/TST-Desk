@@ -41,6 +41,9 @@ HISTORY_FEATURE = "history"
 # TD-5401: a client that shows the folder trust card and keeps its own text
 # in memory only: the window. A CLI or a script never asks for it.
 LOCAL_CARD_FEATURE = "local_card"
+# TD-5411: a window that announces finished replies wants ``replay_done``
+# after an attach's replay; a CLI or a script never asks for it.
+REPLAY_DONE_FEATURE = "replay_done"
 
 # What another computer's hub may ask of this one. Each was checked for a
 # way to turn approvals off (DECISIONS TD-5015): presets carry only tier
@@ -190,6 +193,8 @@ class PeerView:
     phone: bool = False
     # This computer's window, which asked for the card's own text (TD-5401).
     local_card: bool = False
+    # A client that wants ``replay_done`` after each attach's replay (TD-5411).
+    replay_done: bool = False
 
     @property
     def loopback(self) -> bool:
@@ -218,6 +223,7 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
         history=history,
         phone=phone,
         local_card=local_card,
+        replay_done=REPLAY_DONE_FEATURE in wanted,
     )
 
 

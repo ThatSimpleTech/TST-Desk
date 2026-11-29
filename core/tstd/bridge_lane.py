@@ -70,6 +70,8 @@ class LaneHost(Protocol):
 
     def wants_history(self, viewer: Any) -> bool: ...
 
+    def wants_replay_done(self, viewer: Any) -> bool: ...
+
     def set_rows(
         self, machine: MachineState, rows: list[dict[str, Any]], requester: Any
     ) -> None: ...
@@ -176,6 +178,9 @@ class Lane:
         # Asked for by the lane on every viewer's behalf (TD-5201); a viewer
         # whose own hello did not ask never gets it.
         if kind == "conversation_history" and not self._bridge.wants_history(self.viewer):
+            return
+        # The same for the end-of-replay marker (TD-5411).
+        if kind == "replay_done" and not self._bridge.wants_replay_done(self.viewer):
             return
         if kind == "session_list":
             self._bridge.set_rows(self.machine, out.get("sessions") or [], self.viewer)
