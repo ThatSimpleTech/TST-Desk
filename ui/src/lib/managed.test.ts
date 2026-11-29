@@ -42,14 +42,20 @@ describe("isManaged", () => {
 		expect(isManaged(policy({ state: "ignored", locked_keys: ["sandbox"] }), "sandbox")).toBe(false);
 	});
 
-	it("holds the strict sections, and only those, when the file is broken", () => {
-		const broken = policy({ state: "broken", line: 7 });
+	it("holds what the daemon says a broken file closes, and nothing else", () => {
+		// The daemon sends the strict sections as locked keys (AGENTS §6).
+		const broken = policy({
+			state: "broken",
+			line: 7,
+			locked_keys: ["remote", "sandbox", "shell", "policy.skip_all"],
+		});
 		for (const key of ["shell", "sandbox.default", "remote.bind", "policy.skip_all"]) {
 			expect(isManaged(broken, key)).toBe(true);
 		}
 		for (const key of ["judgments", "engine.kind", "notify.email", "presets.local"]) {
 			expect(isManaged(broken, key)).toBe(false);
 		}
+		expect(isManaged(policy({ state: "broken", locked_keys: [] }), "shell")).toBe(false);
 	});
 });
 
@@ -71,22 +77,24 @@ describe("managedNote", () => {
 });
 
 describe("updates and MCP servers", () => {
-	it("manages automatic updates when the policy sets them, or the file is broken", () => {
+	it("manages automatic updates when the daemon says the updater follows the policy", () => {
 		expect(updatesManaged(policy({ automatic_updates: false }))).toBe(true);
+		expect(updatesManaged(policy({ channel_pin: "0.5" }))).toBe(true);
 		expect(updatesManaged(policy({ automatic_updates: null }))).toBe(false);
-		expect(updatesManaged(policy({ state: "broken" }))).toBe(true);
+		// Broken only by a lock: the updater still follows update.yaml.
+		expect(updatesManaged(policy({ state: "broken", automatic_updates: null }))).toBe(false);
+		expect(updatesManaged(policy({ state: "broken", automatic_updates: false }))).toBe(true);
 		expect(updatesManaged(policy({ state: "ignored", automatic_updates: false }))).toBe(false);
 	});
 
-	it("refuses an MCP server the allow-list does not name, in the daemon's words", () => {
-		const allow = policy({ allow: { mcp_servers: ["docs", "npx -y @acme/mcp"] } });
-		expect(mcpRefusal(allow, { id: "docs", command: [], url: "" })).toBe("");
-		expect(mcpRefusal(allow, { id: "acme", command: ["npx", "-y", "@acme/mcp"], url: "" })).toBe("");
-		expect(mcpRefusal(allow, { id: "other", command: ["uvx", "other"], url: "" })).toBe(
+	it("marks only the MCP servers the daemon says it refuses", () => {
+		const blocked = policy({ blocked_mcp_servers: ["other"] });
+		expect(mcpRefusal(blocked, "docs")).toBe("");
+		expect(mcpRefusal(blocked, "other")).toBe(
 			`MCP server other is not one your organisation allows (policy file ${PATH}).`,
 		);
-		expect(mcpRefusal(policy(), { id: "other", command: [], url: "" })).toBe("");
-		expect(mcpRefusal(policy({ state: "broken" }), { id: "docs", command: [], url: "" })).not.toBe("");
+		expect(mcpRefusal(policy(), "other")).toBe("");
+		expect(mcpRefusal(null, "other")).toBe("");
 	});
 });
 

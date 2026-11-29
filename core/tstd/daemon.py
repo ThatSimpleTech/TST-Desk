@@ -1290,6 +1290,12 @@ def _parked_session_ids(data_dir: Path) -> list[str]:
     return [job.parked_session_id for job in list_jobs(data_dir) if job.parked_session_id]
 
 
+# TD-5419: what still works on a chat in a folder outside the policy's
+# workspace roots: reading it, and removing or renaming its record. Nothing
+# that runs in the folder or changes what is in it.
+_OUTSIDE_ROOTS_OK = READ_ONLY_MESSAGES | {"delete_session", "rename_session", "archive_session"}
+
+
 class Daemon:
     """Async daemon process with clean startup and shutdown.
 
@@ -3070,9 +3076,8 @@ class Daemon:
     def skip_all_approvals(self) -> bool:
         """Skip-all as saved, unless a newer version's policy key closed it (TD-5399),
         or the machine policy pins it (TD-5419)."""
-        policy = self.config.managed
-        pinned = policy.lock.get("policy.skip_all") if policy.active else None
-        saved = pinned if isinstance(pinned, bool) else self._skip_all_saved
+        found, pinned = self.config.managed.pinned("policy.skip_all")
+        saved = pinned if found and isinstance(pinned, bool) else self._skip_all_saved
         return saved and not self.config.policy_closed
 
     @skip_all_approvals.setter
@@ -4034,6 +4039,24 @@ class Daemon:
                 in_reply_to=msg.type,
                 comment_ids=_comment_ids(msg),
             )
+        # A chat in a folder outside the policy's workspace roots stays
+        # readable; nothing that changes it or runs a turn in it (a message,
+        # an edit and resend, a plan approval...) gets past here.
+        if isinstance(sid, str) and msg.type not in _OUTSIDE_ROOTS_OK:
+            held = self.session_registry.get(sid)
+            outside = (
+                await managed_guard.folder_refusal(self.config.managed, held.workspace_path)
+                if held is not None
+                else None
+            )
+            if outside is not None:
+                return build_error(
+                    "managed_by_policy",
+                    outside,
+                    session_id=sid,
+                    in_reply_to=msg.type,
+                    comment_ids=_comment_ids(msg),
+                )
 
         # TD-5015: peer policy, machine verbs, bridged ids. Never awaits
         # the network.
@@ -4120,17 +4143,6 @@ class Daemon:
             # while idle) — can never consume the message. Enqueueing
             # anyway would void it silently (observed 2026-08-14); refuse
             # with an actionable error the UI can render.
-            # TD-5419: a chat (revived, or moved before the policy) in a
-            # folder the machine policy does not allow stays readable but
-            # runs no turn.
-            outside = await managed_guard.folder_refusal(self.config.managed, found.workspace_path)
-            if outside is not None:
-                return build_error(
-                    "managed_by_policy",
-                    outside,
-                    session_id=msg.session_id,
-                    in_reply_to=msg.type,
-                )
             runner = self.session_registry.get_runner(msg.session_id)
             if found.state in TERMINAL_STATES or runner is None or not runner.is_running:
                 return build_error(
@@ -6297,6 +6309,8 @@ class Daemon:
         outside = await managed_guard.folder_refusal(self.config.managed, workspace_path)
         if outside is not None:
             return build_error("managed_by_policy", outside)
+        if chosen_engine == "grok" and (no_grok := managed_guard.grok_refusal(self.config.managed)):
+            return build_error("managed_by_policy", no_grok)
         # Memory templates (TD-2101): plant .tst/memory/ on every session
         # start so an already-opened workspace still gets the files. Never
         # overwrites; config scaffold stays OpenWorkspace-only.

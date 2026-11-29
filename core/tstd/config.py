@@ -13,6 +13,7 @@ messages that name the offending key.
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import re
 import shutil
@@ -1891,6 +1892,7 @@ class ModelConfig(BaseModel):
     _managed: ManagedPolicy | None = PrivateAttr(default=None)
     _managed_overrides: list[str] = PrivateAttr(default_factory=list)
     _managed_closed: list[str] = PrivateAttr(default_factory=list)
+    _managed_refused: list[str] = PrivateAttr(default_factory=list)
 
     @property
     def managed(self) -> ManagedPolicy:
@@ -1903,6 +1905,11 @@ class ModelConfig(BaseModel):
     @property
     def managed_closed(self) -> list[str]:
         return list(self._managed_closed)
+
+    @property
+    def managed_refused(self) -> list[str]:
+        """Services the policy's model_hosts turned off at load, a sentence each."""
+        return list(self._managed_refused)
 
     @property
     def unknown_keys(self) -> list[str]:
@@ -2338,6 +2345,27 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
     Raises:
         ConfigError: The data fails validation. The message names the key.
     """
+    policy = read_policy()
+    try:
+        return _config_from_data(data, source, policy)
+    except ConfigError as e:
+        if not (policy.active and policy.lock):
+            raise
+        # TD-5419: a lock that does not fit this config.yaml (a pinned key
+        # of a preset it does not have, say) must not stop the daemon: the
+        # policy fails closed instead, and the person's file still loads.
+        broken = dataclasses.replace(
+            policy,
+            state="broken",
+            reason=f"its locks do not fit this computer's config.yaml ({e})",
+            line=None,
+            lock={},
+            updates_readable=True,
+        )
+        return _config_from_data(data, source, broken)
+
+
+def _config_from_data(data: dict[str, Any], source: Path, policy: ManagedPolicy) -> ModelConfig:
     shipped: dict[str, Any] | None = None
     # The person's own values, before the shipped sections fill in.
     raw_before = copy.deepcopy(data)
@@ -2361,7 +2389,6 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
 
     # TD-5419: the machine policy pins its keys over what the file says.
     # The file is never changed; *data* keeps the person's own values.
-    policy = read_policy()
     yours = {key: _get_path(raw_before, key.split(".")) for key in policy.lock}
 
     # UPGRADE-02: a key this build does not know is ignored and named, not
@@ -2479,6 +2506,21 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
     """Record the machine policy on *config*; close everything when it is unreadable."""
     config._managed = policy
     config.mcp._managed = policy
+    # Services that are not a preset but post to a host: one the policy does
+    # not allow is turned off at load, so no caller reaches it (review of
+    # TD-5419: embeddings and TypeSafe judgments ignored model_hosts).
+    refused: list[str] = []
+    embeddings = config.embeddings
+    if embeddings.enabled and embeddings.base_url and not policy.host_allowed(embeddings.base_url):
+        embeddings.enabled = False
+        refused.append("Embeddings are off: their host is not one your organisation allows.")
+    judgments = config.judgments
+    if judgments.backend == "typesafe" and not policy.host_allowed(judgments.typesafe_base_url):
+        judgments.backend = "worker"
+        refused.append(
+            "Judgments use the worker model: the TypeSafe host is not one your organisation allows."
+        )
+    config._managed_refused = refused
     if policy.active:
         config._managed_overrides = [
             key
@@ -2491,7 +2533,9 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
     where = f"{policy.path}" + (f", line {policy.line}" if policy.line else "")
     because = f" because your organisation's policy file ({where}) could not be read."
     closed = [_close_section(config, section) for section in sorted(STRICT_SECTIONS)]
-    closed.append("no chat can start, no MCP server runs and nothing updates")
+    closed.append("no chat can start and no MCP server runs")
+    if not policy.updates_readable:
+        closed.append("automatic updates are off")
     config._managed_closed = [f"{e[0].upper()}{e[1:]}{because}" for e in closed]
 
 

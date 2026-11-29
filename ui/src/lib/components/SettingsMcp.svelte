@@ -132,8 +132,8 @@
 		{#each server.excludedTools ?? [] as tool (tool.name)}
 			<p class="excluded">Left out {tool.name}: {tool.reason}</p>
 		{/each}
-		{#if mcpRefusal(settings.managed, server)}
-			<p class="excluded">{mcpRefusal(settings.managed, server)}</p>
+		{#if mcpRefusal(settings.managed, server.id)}
+			<p class="excluded">{mcpRefusal(settings.managed, server.id)}</p>
 		{/if}
 		{#if held(server.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 		{#each server.values ?? [] as value (value.name)}

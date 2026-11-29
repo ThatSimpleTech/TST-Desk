@@ -30,7 +30,8 @@ import stat
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from types import UnionType
+from typing import Annotated, Any, Literal, Union, get_args, get_origin
 
 import yaml
 from pydantic import (
@@ -38,6 +39,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    TypeAdapter,
     ValidationError,
     field_validator,
 )
@@ -116,6 +118,12 @@ class PolicyFile(BaseModel):
     allow: AllowLists = Field(default_factory=AllowLists)
     updates: UpdatesPolicy = Field(default_factory=UpdatesPolicy)
 
+    @field_validator("updates", mode="before")
+    @classmethod
+    def _null_updates(cls, value: Any) -> Any:
+        # ``updates:`` with nothing under it is unset, as the updater reads it.
+        return {} if value is None else value
+
 
 @dataclass(frozen=True)
 class ManagedPolicy:
@@ -146,6 +154,37 @@ class ManagedPolicy:
     def locks(self, dotted: str) -> bool:
         """Whether *dotted* (or a section holding it) is pinned."""
         return any(dotted == k or dotted.startswith(k + ".") for k in self.lock)
+
+    def pinned(self, dotted: str) -> tuple[bool, Any]:
+        """``(True, value)`` when *dotted* is pinned, also through a section
+        lock such as ``remote: {bind: ""}`` (review of TD-5419)."""
+        if not self.active:
+            return False, None
+        for key, value in self.lock.items():
+            if dotted == key:
+                return True, value
+            if dotted.startswith(key + "."):
+                node: Any = value
+                for part in dotted[len(key) + 1 :].split("."):
+                    if not isinstance(node, dict) or part not in node:
+                        break
+                    node = node[part]
+                else:
+                    return True, node
+        return False, None
+
+    def host_allowed(self, url: str) -> bool:
+        """Whether *url*'s host is on ``model_hosts`` (or there is no list)."""
+        from urllib.parse import urlsplit
+
+        allowed = self.effective_allow().model_hosts
+        if allowed is None:
+            return True
+        try:
+            host = (urlsplit(url).hostname or "").lower().rstrip(".")
+        except ValueError:
+            return False
+        return bool(host) and host in allowed
 
     def effective_allow(self) -> AllowLists:
         """A broken file allows nothing; an active one its lists."""
@@ -239,11 +278,20 @@ def readable_updates(data: dict[str, Any]) -> UpdatesPolicy | None:
 
 
 def lock_problem(lock: dict[str, Any]) -> tuple[str, str] | None:
-    """The first lock that names no config key, or pins one to a bad value."""
+    """The first lock that names no config key, or pins one to a bad value.
+
+    Each path is walked through the config schema, so a key inside a named
+    entry (``presets.<name>.<key>``, ``credentials.<id>.<key>``) can be
+    pinned though the shipped file has no such entry. A path with no named
+    entry is also judged with the whole shipped config, which runs the
+    checks that span keys; one through a named entry is judged again with
+    the person's own file at load (config_from_data).
+    """
     from .config import ModelConfig, default_config_yaml
 
     shipped = yaml.safe_load(default_config_yaml())
     data = shipped if isinstance(shipped, dict) else {}
+    unknown = "is not a config.yaml key this version knows"
     for key, value in lock.items():
         if key in SPECIAL_LOCKS:
             if not isinstance(value, bool):
@@ -252,13 +300,57 @@ def lock_problem(lock: dict[str, Any]) -> tuple[str, str] | None:
         parts = key.split(".")
         if not all(parts):
             return key, "is not a dotted config key"
+        problem, through_entry = _walk_schema(ModelConfig, parts, value)
+        if problem:
+            return key, problem or unknown
+        if through_entry:
+            continue
         set_path(data, parts, value)
         try:
             ModelConfig.model_validate(data)
         except ValidationError as exc:
-            why = exc.errors()[0]["msg"]
-            return key, f"{why} (is it a config.yaml key this version knows?)"
+            return key, str(exc.errors()[0]["msg"])
     return None
+
+
+def _strip(annotation: Any) -> Any:
+    """*annotation* without ``Annotated`` and ``| None``."""
+    origin = get_origin(annotation)
+    if origin is Annotated:
+        return _strip(get_args(annotation)[0])
+    if origin in (Union, UnionType):
+        rest = [a for a in get_args(annotation) if a is not type(None)]
+        if len(rest) == 1:
+            return _strip(rest[0])
+    return annotation
+
+
+def _walk_schema(model: Any, parts: list[str], value: Any) -> tuple[str, bool]:
+    """Why *value* cannot sit at *parts* of *model* ("" when it can), and
+    whether the path passes through a named entry of a mapping."""
+    unknown = "is not a config.yaml key this version knows"
+    node, through_entry, i = model, False, 0
+    while i < len(parts):
+        if not (isinstance(node, type) and issubclass(node, BaseModel)):
+            return unknown, through_entry
+        field = node.model_fields.get(parts[i])
+        if field is None:
+            return unknown, through_entry
+        annotation: Any = field.annotation
+        inner = _strip(annotation)
+        if get_origin(inner) is dict and i + 1 < len(parts):
+            through_entry = True
+            annotation = get_args(inner)[1]
+            i += 1  # the entry's own name
+            inner = _strip(annotation)
+        if i == len(parts) - 1:
+            try:
+                TypeAdapter(annotation).validate_python(value)
+            except ValidationError as exc:
+                return str(exc.errors()[0]["msg"]), through_entry
+            return "", through_entry
+        node, i = inner, i + 1
+    return "", through_entry
 
 
 def set_path(data: dict[str, Any], parts: list[str], value: Any) -> None:

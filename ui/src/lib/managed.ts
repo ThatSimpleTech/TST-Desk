@@ -8,19 +8,15 @@
 import type { NoticeSpec } from "./error-copy";
 import type { ManagedState } from "./protocol";
 
-/** The sections a policy file that cannot be read holds at their most
- *  restrictive (the daemon's STRICT_SECTIONS: `policy` is skip-all). */
-const STRICT_SECTIONS: ReadonlySet<string> = new Set(["shell", "sandbox", "remote", "policy"]);
-
 /**
  * Whether the policy manages config key *key* (dotted, a section or a leaf).
  * A lock on a section covers every key under it, and a lock on a key inside
- * a section means the section as a whole cannot be saved here either.
+ * a section means the section as a whole cannot be saved here either. The
+ * daemon sends what a broken file holds closed as locked keys too, so this
+ * never decides that itself (AGENTS §6).
  */
 export function isManaged(managed: ManagedState | null | undefined, key: string): boolean {
-	if (!managed) return false;
-	if (managed.state === "broken") return STRICT_SECTIONS.has(key.split(".", 1)[0]);
-	if (managed.state !== "active") return false;
+	if (!managed || managed.state === "ignored") return false;
 	return (managed.locked_keys ?? []).some(
 		(locked) => locked === key || key.startsWith(`${locked}.`) || locked.startsWith(`${key}.`),
 	);
@@ -36,28 +32,20 @@ export function managedNote(managed: ManagedState | null | undefined): string {
 	return managed.state === "active" ? `Managed by your organisation (${managed.path}).` : "";
 }
 
-/** Whether the policy decides automatic updates (a broken file turns them off). */
+/** Whether the policy decides automatic updates: the daemon sends the value
+ *  the updater follows (null when the file leaves updates alone). */
 export function updatesManaged(managed: ManagedState | null | undefined): boolean {
-	if (!managed) return false;
-	if (managed.state === "broken") return true;
-	return managed.state === "active" && managed.automatic_updates != null;
+	if (!managed || managed.state === "ignored") return false;
+	return managed.automatic_updates != null || managed.channel_pin != null;
 }
 
 /**
- * Why the allow-list keeps this MCP server from starting, in the daemon's
- * words, or "" when it may run. Matched by id, command or URL, as the daemon
- * matches it; a file that cannot be read allows none.
+ * Why the allow-list keeps this MCP server from starting, or "" when it may
+ * run. The daemon says which servers it refuses; the window only words it.
  */
-export function mcpRefusal(
-	managed: ManagedState | null | undefined,
-	server: { id: string; command: string[]; url: string },
-): string {
-	if (!managed || managed.state === "ignored") return "";
-	const allowed = managed.state === "broken" ? [] : managed.allow?.mcp_servers;
-	if (allowed == null) return "";
-	const names = [server.id, server.url, server.command[0] ?? "", server.command.join(" ")];
-	if (names.some((name) => name !== "" && allowed.includes(name))) return "";
-	return `MCP server ${server.id} is not one your organisation allows (policy file ${managed.path}).`;
+export function mcpRefusal(managed: ManagedState | null | undefined, serverId: string): string {
+	if (!managed || !(managed.blocked_mcp_servers ?? []).includes(serverId)) return "";
+	return `MCP server ${serverId} is not one your organisation allows (policy file ${managed.path}).`;
 }
 
 /** The banner for a policy file that could not be read. Null otherwise:

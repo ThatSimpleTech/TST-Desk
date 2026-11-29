@@ -34,18 +34,28 @@ class PolicyRefusal(KeychainError):
 
 
 def remote_off(config: ModelConfig) -> bool:
-    """The policy pins ``remote.bind`` to "": remote attach stays off."""
-    policy = config.managed
-    return policy.active and policy.lock.get("remote.bind") == ""
+    """The policy pins ``remote.bind`` to "" (also as ``remote: {bind: ""}``)."""
+    pinned, value = config.managed.pinned("remote.bind")
+    return pinned and isinstance(value, str) and not value.strip()
 
 
 def pinned_bind(config: ModelConfig) -> str | None:
     """The address the policy pins remote attach to; it beats the remembered one."""
-    policy = config.managed
-    value = policy.lock.get("remote.bind") if policy.active else None
-    if not isinstance(value, str):
+    pinned, value = config.managed.pinned("remote.bind")
+    if not pinned or not isinstance(value, str):
         return None
     return value.strip() or None
+
+
+def grok_refusal(policy: ManagedPolicy) -> str | None:
+    """The Grok engine sends a chat to its own service, which TST Desk cannot
+    check against ``model_hosts``; with that list in force it does not run."""
+    if policy.effective_allow().model_hosts is None:
+        return None
+    return (
+        "The Grok engine sends chats to its own service, which cannot be checked "
+        f"against the model hosts your organisation allows (policy file {policy.path})."
+    )
 
 
 def note(policy: ManagedPolicy) -> str:
@@ -94,12 +104,12 @@ def editor_note(config: ModelConfig) -> str:
 
 def host_refusal(policy: ManagedPolicy, base_url: str) -> str | None:
     """Why a model call to *base_url* is refused, or None."""
-    allowed = policy.effective_allow().model_hosts
-    if allowed is None:
+    if policy.host_allowed(base_url):
         return None
-    host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
-    if host and host in allowed:
-        return None
+    try:
+        host = (urlsplit(base_url).hostname or "").lower().rstrip(".")
+    except ValueError:
+        host = ""
     return (
         f"{host or base_url} is not a model host your organisation allows "
         f"(policy file {policy.path})."
@@ -107,13 +117,17 @@ def host_refusal(policy: ManagedPolicy, base_url: str) -> str | None:
 
 
 def mcp_refusal(policy: ManagedPolicy, server_id: str, spec: McpServerConfig) -> str | None:
-    """Why MCP server *server_id* may not run, or None. Matched by id, command or URL."""
+    """Why MCP server *server_id* may not run, or None.
+
+    Matched by its full command line or its URL, never its id: the id is a
+    name the person picks (review of TD-5419).
+    """
     allowed = policy.effective_allow().mcp_servers
     if allowed is None:
         return None
-    names = {server_id}
+    names: set[str] = set()
     if spec.command:
-        names |= {spec.command[0], " ".join(spec.command)}
+        names.add(" ".join(spec.command))
     if spec.url:
         names.add(spec.url)
     if names & set(allowed):
@@ -154,7 +168,7 @@ def managed_state(config: ModelConfig) -> ManagedState | None:
         state=policy.state,
         reason=policy.reason,
         line=policy.line,
-        locked_keys=sorted(policy.lock) if policy.active else [],
+        locked_keys=_locked_keys(config),
         overridden=config.managed_overrides,
         allow=ManagedAllow(
             mcp_servers=allow.mcp_servers,
@@ -165,7 +179,24 @@ def managed_state(config: ModelConfig) -> ManagedState | None:
         channel_pin=updates.channel_pin,
         closed=config.managed_closed,
         remote_attach_off=policy.broken or remote_off(config),
+        blocked_mcp_servers=sorted(
+            server_id
+            for server_id, spec in config.mcp.servers.items()
+            if mcp_refusal(policy, server_id, spec) is not None
+        ),
+        refused=config.managed_refused,
     )
+
+
+def _locked_keys(config: ModelConfig) -> list[str]:
+    """What the window shows as managed: the pins, or what a broken file holds closed."""
+    from .config import STRICT_SECTIONS
+
+    policy = config.managed
+    if policy.broken:
+        held = sorted(s for s in STRICT_SECTIONS if s != "policy")
+        return [*held, "policy.skip_all"]
+    return sorted(policy.lock) if policy.active else []
 
 
 def doctor_row(config: ModelConfig) -> DiagnosticCheck:
@@ -214,4 +245,4 @@ def _active_detail(config: ModelConfig) -> str:
         parts.append(f"automatic updates {'on' if policy.updates.automatic else 'off'}")
     if policy.updates.channel_pin:
         parts.append(f"stays on {policy.updates.channel_pin}.x")
-    return "; ".join(parts) + "."
+    return "; ".join(parts) + "." + "".join(" " + s for s in config.managed_refused)

@@ -175,3 +175,58 @@ def test_skip_all_is_not_written_into_config(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_tests_never_see_this_computers_policy() -> None:
     assert not managed_policy.machine_policy_path().exists()
+
+
+# ── Review of TD-5419, round 1 ─────────────────────────────────────────
+
+
+def test_a_key_inside_a_named_entry_can_be_pinned() -> None:
+    """Round 1: presets.<name>.<key> was always "broken" against the shipped file."""
+    assert _policy("lock:\n  presets.corp.brain_every_message: true\n").active
+    assert _policy("lock:\n  credentials.corp.base_url: https://models.example\n").active
+    bad = _policy("lock:\n  presets.corp.nonsense: 1\n")
+    assert bad.broken and "presets.corp.nonsense" in bad.reason
+    wrong = _policy("lock:\n  presets.corp.brain_every_message: maybe\n")
+    assert wrong.broken and wrong.line == 2
+
+
+def test_a_lock_that_does_not_fit_the_persons_file_fails_closed_and_still_loads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A preset the person does not have: pinning a key in it cannot validate.
+    _with(monkeypatch, "lock:\n  presets.corp.brain_every_message: true\n")
+    config = config_from_data(_shipped(), Path("config.yaml"))
+    assert config.managed.broken and "do not fit" in config.managed.reason
+    assert config.policy_closed and "corp" not in config.presets
+
+
+def test_a_section_lock_is_read_through(monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = _policy("lock:\n  remote: {bind: ''}\n")
+    assert policy.active and policy.pinned("remote.bind") == (True, "")
+    assert policy.pinned("remote.port") == (False, None)
+
+
+def test_updates_null_is_unset_as_the_updater_reads_it() -> None:
+    policy = _policy("updates: null\n")
+    assert policy.active and policy.updates.automatic is None
+
+
+def test_a_file_broken_only_by_a_lock_does_not_claim_updates_are_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with(monkeypatch, "lock:\n  nope.key: 1\n")
+    config = config_from_data(_shipped(), Path("config.yaml"))
+    assert config.managed.broken and config.managed.updates_readable
+    assert config.managed.effective_updates().automatic is None
+    assert not any("updates" in s for s in config.managed_closed)
+
+
+def test_services_on_hosts_not_allowed_are_turned_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with(monkeypatch, "allow:\n  model_hosts: [models.corp.example]\n")
+    data = _shipped()
+    data["embeddings"] = {**data.get("embeddings", {}), "enabled": True}
+    data["embeddings"]["base_url"] = "https://embed.other.example/v1"
+    data["embeddings"].setdefault("model", "e")
+    config = config_from_data(data, Path("config.yaml"))
+    assert not config.embeddings.enabled
+    assert any("Embeddings are off" in s for s in config.managed_refused)

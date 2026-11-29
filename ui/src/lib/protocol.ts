@@ -2524,6 +2524,10 @@ export interface ManagedState {
   closed?: string[];
   // Remote attach cannot be turned on: pinned off, or the file is broken.
   remote_attach_off?: boolean;
+  // MCP servers in config.yaml the allow-list refuses (they never start).
+  blocked_mcp_servers?: string[];
+  // Services model_hosts turned off at load, a sentence each.
+  refused?: string[];
 }
 
 export interface SetupState extends DaemonEvent {

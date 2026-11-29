@@ -21191,5 +21191,15 @@ plan left open:
   (the plan said a field, not a verb) and the updater runs without a daemon.
   So both agree on updates, a file broken only by a bad `lock` or `allow`
   entry still sets updates as written (`updates_readable`).
+- **After review:** an MCP server matches by full command line or URL,
+  never its id or argv[0] (the id is the person's to pick; `npx` alone
+  would allow anything). A lock is checked against the config schema, so a
+  key inside a named entry can be pinned; at load, a lock that does not fit
+  the person's file makes the policy broken rather than stopping the load.
+  Embeddings and TypeSafe judgments on a host off `model_hosts` are turned
+  off at load; the Grok engine, whose host cannot be checked, does not run
+  while `model_hosts` is set. A chat outside `workspace_roots` can still be
+  read, renamed, archived or deleted. The window is sent what a broken file
+  holds closed and which MCP servers are refused, and derives neither.
 - **Not built:** pre-seeding presets and keys (out of the story, as
   planned); registry and managed-preferences domains (a file serves all).

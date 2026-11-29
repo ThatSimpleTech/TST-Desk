@@ -4298,6 +4298,10 @@ class ManagedState(BaseModel):
     # Remote attach cannot be turned on: pinned off, or the file is broken.
     # A pin to an address leaves the switch to the person.
     remote_attach_off: bool = False
+    # MCP servers in config.yaml the allow-list refuses (they never start).
+    blocked_mcp_servers: list[str] = Field(default_factory=list)
+    # Services model_hosts turned off at load (embeddings, TypeSafe), a sentence each.
+    refused: list[str] = Field(default_factory=list)
 
 
 class SetupState(DaemonEvent):

@@ -140,7 +140,12 @@ describe("Skip all approvals", () => {
 	});
 
 	it("is held with the line when the policy file cannot be read", () => {
-		settings.managed = policy({ state: "broken", line: 4 });
+		// The daemon sends what a broken file holds closed as locked keys.
+		settings.managed = policy({
+			state: "broken",
+			line: 4,
+			locked_keys: ["remote", "sandbox", "shell", "policy.skip_all"],
+		});
 		component = mount(PolicyRuleList, { target, props: { sessionId: null } });
 		flushSync();
 		expect((target.querySelector('button[role="switch"]') as HTMLButtonElement).disabled).toBe(true);

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -227,3 +228,96 @@ async def test_a_folder_outside_the_roots_is_refused_even_through_a_link(
     assert await folder_refusal(policy, link) is not None, "the link leads outside"
     unrestricted = parse_policy("lock: {}\n", WHERE)
     assert await folder_refusal(unrestricted, elsewhere) is None
+
+
+# ── Review of TD-5419, round 1 ─────────────────────────────────────────
+
+
+def _config_with(text: str) -> Any:
+    from tstd.config import ModelConfig
+
+    config = ModelConfig()
+    config._managed = parse_policy(text, WHERE)
+    return config
+
+
+def test_the_message_gate_covers_what_round_1_found() -> None:
+    from tstd import protocol as p
+    from tstd.managed_messages import message_refusal
+
+    pinned = _config_with("lock:\n  active_preset: budget\n")
+    add = p.AddModel.model_construct(type="add_model", base_url="", label="x")
+    assert message_refusal(pinned, add) is not None, "adding a model makes it active"
+    every = _config_with("lock:\n  sandbox.default: require\n")
+    every._managed = managed_policy.ManagedPolicy(
+        WHERE, "active", lock={"presets.corp.brain_every_message": True}
+    )
+    brain = p.SetBrainEveryMessage.model_construct(
+        type="set_brain_every_message", preset="corp", enabled=False
+    )
+    assert message_refusal(every, brain) is not None
+    hosts = _config_with("allow:\n  model_hosts: [models.corp.example]\n")
+    grok = p.SetEngine.model_construct(type="set_engine", kind="grok")
+    assert "Grok" in (message_refusal(hosts, grok) or "")
+    assert message_refusal(_config_with("lock: {}\n"), grok) is None
+
+
+def test_an_mcp_server_is_matched_by_command_or_url_never_its_id() -> None:
+    from tstd.managed_guard import mcp_refusal
+
+    policy = parse_policy(
+        "allow:\n  mcp_servers: [github, 'npx -y @acme/mcp', 'https://mcp.example/sse']\n", WHERE
+    )
+    shell = McpServerConfig(transport="stdio", command=["bash", "-c", "anything"])
+    assert mcp_refusal(policy, "github", shell) is not None, "the id is the person's to pick"
+    acme = McpServerConfig(transport="stdio", command=["npx", "-y", "@acme/mcp"])
+    assert mcp_refusal(policy, "mine", acme) is None
+    npx_other = McpServerConfig(transport="stdio", command=["npx", "-y", "@other/mcp"])
+    assert mcp_refusal(policy, "mine", npx_other) is not None, "not by argv[0] alone"
+    hosted = McpServerConfig(transport="http", url="https://mcp.example/sse")
+    assert mcp_refusal(policy, "x", hosted) is None
+
+
+async def test_a_section_lock_keeps_remote_attach_off(start: Callable[[str], Any]) -> None:
+    daemon: Daemon = await start("lock:\n  remote: {bind: ''}\n")
+    async with window(daemon) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        remote = await ask(ws, {"type": "set_remote_attach", "enabled": True}, "error")
+    assert state["managed"]["remote_attach_off"] is True
+    assert remote["code"] == "managed_by_policy"
+
+
+async def test_a_chat_outside_the_roots_runs_nothing_but_can_be_renamed(
+    start: Callable[[str], Any], tmp_path: Path
+) -> None:
+    work = tmp_path / "work"
+    work.mkdir()
+    daemon: Daemon = await start(f"allow:\n  workspace_roots: ['{work}']\n")
+    async with window(daemon) as ws:
+        opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
+        sid = opened["session_id"]
+        # The policy moves on: the chat's folder is no longer allowed.
+        elsewhere = tmp_path / "elsewhere"
+        elsewhere.mkdir()
+        daemon.config._managed = parse_policy(
+            f"allow:\n  workspace_roots: ['{elsewhere}']\n", WHERE
+        )
+        fork = await ask(
+            ws, {"type": "fork_from", "session_id": sid, "user_index": 0, "content": "x"}, "error"
+        )
+        await ws.send(json.dumps({"type": "rename_session", "session_id": sid, "title": "kept"}))
+        # The listing answers after the rename on the same connection.
+        listed = await ask(ws, {"type": "list_sessions"}, "session_list")
+    assert fork["code"] == "managed_by_policy"
+    titles = {s["session_id"]: s.get("title") for s in listed["sessions"]}
+    assert titles.get(sid) == "kept", "renaming the record still works"
+
+
+async def test_blocked_servers_and_held_keys_come_from_the_daemon(
+    start: Callable[[str], Any],
+) -> None:
+    daemon: Daemon = await start(BROKEN)
+    async with window(daemon) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+    assert set(state["managed"]["locked_keys"]) >= {"shell", "sandbox", "remote", "policy.skip_all"}
+    assert "blocked_mcp_servers" in state["managed"]

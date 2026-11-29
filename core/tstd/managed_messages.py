@@ -14,7 +14,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from . import protocol as p
-from .managed_guard import MANAGED, host_refusal, locked_refusal
+from .managed_guard import MANAGED, grok_refusal, host_refusal, locked_refusal
+from .managed_guard import remote_off as remote_pinned_off
 
 if TYPE_CHECKING:
     from .config import ModelConfig
@@ -24,8 +25,11 @@ def _keys(msg: p.ClientMessage) -> list[str]:
     """The config keys *msg* writes, dotted; [] for none."""
     if isinstance(msg, p.SetApiKey | p.SetCredential | p.DeleteCredential):
         return [f"credentials.{msg.credential}" if msg.credential else "credentials"]
-    if isinstance(msg, p.SetPreset):
+    if isinstance(msg, p.SetPreset | p.AddModel):
+        # Adding a model makes it the active one (review of TD-5419).
         return ["active_preset"]
+    if isinstance(msg, p.SetBrainEveryMessage):
+        return [f"presets.{msg.preset}.brain_every_message"]
     if isinstance(msg, p.SwitchPreset) and msg.make_default:
         return ["active_preset"]
     if isinstance(msg, p.SetPresetLabel | p.DeletePreset):
@@ -65,9 +69,14 @@ def message_refusal(config: ModelConfig, msg: p.ClientMessage) -> str | None:
     keys = _keys(msg)
     if keys and (reason := locked_refusal(config, keys)) is not None:
         return reason
-    remote_off = policy.broken or policy.lock.get("remote.bind") == ""
+    remote_off = policy.broken or remote_pinned_off(config)
     if isinstance(msg, p.SetRemoteAttach) and msg.enabled and remote_off:
         return locked_refusal(config, ["remote.bind"]) or f"{MANAGED}: remote attach is off."
+    wants_grok = isinstance(msg, p.AddGrokPreset) or (
+        isinstance(msg, p.SetEngine) and msg.kind == "grok"
+    )
+    if wants_grok and (no_grok := grok_refusal(policy)) is not None:
+        return no_grok
     base_url = getattr(msg, "base_url", None)
     if (
         isinstance(msg, p.AddModel | p.ListEndpointModels | p.SetApiKey | p.SetCredential)

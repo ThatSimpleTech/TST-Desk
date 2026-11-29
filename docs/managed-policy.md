@@ -55,22 +55,31 @@ Every section, and every key in `allow` and `updates`, may be left out.
   control for a pinned key in Settings is disabled and says "Managed by your
   organisation" with the file's path, and the daemon refuses a change to one
   however it arrives. A Settings panel that saves a whole section (Judgments,
-  for one) is refused when any key in it is pinned. `policy.skip_all` is the
-  one key that is not in `config.yaml`: it pins the "Skip all approvals"
-  switch. A lock that names a key this version does not know, or a value the
-  key does not take, makes the file unreadable (below).
+  for one) is refused when any key in it is pinned. A section can be pinned
+  as a whole (`remote: {bind: ""}`), and a key inside a named entry too
+  (`presets.<name>.brain_every_message`). `policy.skip_all` is the one key
+  that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
+  lock that names a key this version does not know, pins a value the key
+  does not take, or does not fit this computer's `config.yaml` (a key of a
+  model it does not have) makes the file unreadable (below).
 - **`allow:`** limits what may be used. A list that is left out restricts
   nothing; an empty list allows nothing.
   - `model_hosts`: the host names a model's address may use, exactly
     (no wildcards, no scheme or path). A model on this computer is allowed
     only if `localhost` or `127.0.0.1` is listed. No chat turn, key test,
-    model card or "Find models" request reaches any other host.
-  - `mcp_servers`: a server may start when its id, its command, its full
-    command line or its URL is listed. Others show as not allowed and never
-    start; Settings cannot add one.
+    model card or "Find models" request reaches any other host. Embeddings
+    and TypeSafe judgments on a host not listed are turned off (judgments
+    use the worker model), and Doctor says so. The Grok engine sends chats to
+    its own service, which cannot be checked against the list, so it does
+    not run while `model_hosts` is set.
+  - `mcp_servers`: a server may start when its full command line (as
+    `npx -y @acme/mcp`) or its URL is listed. Its id is not enough, since
+    the person names it. Others show as not allowed and never start;
+    Settings cannot add one.
   - `workspace_roots`: a chat may start, move or run a turn only in one of
     these folders or below. Links are followed first, so a link that leads
-    outside is refused. A chat saved in another folder stays readable.
+    outside is refused. A chat saved in another folder stays readable, and
+    can be renamed, archived or deleted, but nothing runs in it.
 - **`updates:`** `automatic` turns the background update check on or off;
   the switch in Settings follows it and cannot be changed. `channel_pin`
   keeps the computer on one release line: a newer release on another line is
@@ -85,11 +94,10 @@ know, or pins a value a key does not take, **fails closed**:
 - the shell runs nothing without asking, the sandbox is required with no
   network, remote attach is off, and every tool asks for approval;
 - no model host, MCP server or folder is allowed, so no chat can run;
-- automatic updates are off;
+- automatic updates are off, unless the file is broken only by a `lock` or
+  `allow` entry: the updater checks only the file's shape and its
+  `updates:` section, so then updates follow what that section says;
 - chats and their files stay readable.
-
-The updater checks only the file's shape and its `updates:` section. A file
-broken only by a bad `lock` or `allow` entry still sets updates as written.
 
 Doctor's `policy` row shows what the file pins and allows, why it was
 ignored, or where it failed, with the fix.
