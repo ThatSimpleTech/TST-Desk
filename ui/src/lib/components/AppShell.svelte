@@ -76,7 +76,7 @@
 	} from '../cu-permissions.svelte.js';
 	import { startDoctor, runDoctor, closeDoctor, doctor } from '../doctor.svelte.js';
 	import { startDecisions, openDecisions, closeDecisions, decisions } from '../decisions.svelte.js';
-	import { startRewind } from '../rewind-store.svelte.js';
+	import { rewind, startRewind } from '../rewind-store.svelte.js';
 	import { palette, openPalette, closePalette } from '../palette-store.svelte.js';
 	import { rightPane, showRightPane, type RightPaneTab } from '../right-pane.svelte.js';
 	import { startUsage, refreshUsage, usage } from '../usage.svelte.js';
@@ -163,6 +163,7 @@
 					decisions.open ||
 					settings.open ||
 					cuPermissions.open ||
+					rewind.phase !== 'closed' ||
 					palette.open,
 				turnLive: showCancel(chat.turnState),
 				rowMenuOpen:
