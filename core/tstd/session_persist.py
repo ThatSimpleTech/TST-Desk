@@ -243,6 +243,25 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
     )
 
 
+@dataclass(frozen=True)
+class LogTail:
+    """The end of a chat's log (PERF-02): (seq, type) per line, oldest first."""
+
+    events: tuple[tuple[int, str], ...]
+    # The tail reaches the start of the log: nothing older is missing.
+    whole: bool
+
+    @property
+    def last_seq(self) -> int:
+        return self.events[-1][0] if self.events else 0
+
+    def cut_off(self) -> bool:
+        """A turn began and never ended: the last user_turn is after the last turn_complete."""
+        began = max((s for s, k in self.events if k == "user_turn"), default=-1)
+        ended = max((s for s, k in self.events if k == "turn_complete"), default=-1)
+        return began > ended
+
+
 class SessionPersist:
     """One directory per session under ``data_dir/sessions/<id>/``."""
 
@@ -460,12 +479,13 @@ class SessionPersist:
         conversation = self._load_conversation(path / _CONVERSATION)
         return LoadedSession(events=events, conversation=conversation)
 
-    def last_seq(self, session_id: str) -> int | None:
-        """The highest seq near the end of the chat's log, read from its tail only.
+    def tail(self, session_id: str) -> LogTail | None:
+        """The end of the chat's log: (seq, type) of each line, read from its tail only.
 
-        PERF-02: the start-up check for unindexed events reads this, not the
-        whole log. ``None`` when it cannot tell (no complete line in the
-        tail, a line it cannot read): the caller then reads the log.
+        PERF-02: what start-up needs to know about a chat it does not revive
+        (its last seq, whether a turn was cut off, whether search is behind)
+        without reading the whole log. ``None`` when it cannot tell (no
+        complete line in the tail, a line it cannot read): read the log.
         """
         path = self.dir_for(session_id) / _EVENTS
         try:
@@ -473,25 +493,32 @@ class SessionPersist:
                 size = handle.seek(0, os.SEEK_END)
                 start = max(0, size - _TAIL_BYTES)
                 handle.seek(start)
-                tail = handle.read()
+                data = handle.read()
         except FileNotFoundError:
-            return 0
+            return LogTail(events=(), whole=True)
         except OSError:
             return None
-        lines = tail.split(b"\n")
+        lines = data.split(b"\n")
         if start > 0:
             lines = lines[1:]  # the first may be cut
-        seqs: list[int] = []
+        events: list[tuple[int, str]] = []
         for raw in lines:
             if not raw.strip():
                 continue
             try:
-                value = json.loads(raw).get("seq")
-            except (ValueError, AttributeError):
+                row = json.loads(raw)
+            except ValueError:
                 return None
-            if isinstance(value, int) and not isinstance(value, bool):
-                seqs.append(value)
-        return max(seqs) if seqs else (0 if size == 0 else None)
+            seq, kind = (row.get("seq"), row.get("type")) if isinstance(row, dict) else (None, None)
+            if isinstance(seq, int) and not isinstance(seq, bool) and isinstance(kind, str):
+                events.append((seq, kind))
+        if not events and size > 0:
+            return None
+        return LogTail(events=tuple(sorted(events)), whole=start == 0)
+
+    def has_conversation(self, session_id: str) -> bool:
+        """Whether the chat has a saved conversation (a revive would start its loop)."""
+        return (self.dir_for(session_id) / _CONVERSATION).is_file()
 
     def remove(self, session_id: str) -> None:
         path = self.dir_for(session_id)

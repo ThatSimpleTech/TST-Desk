@@ -59,53 +59,56 @@ async def _listening(daemon: object) -> None:
     raise AssertionError("never listened")
 
 
-async def test_the_count_moves_once_per_revived_chat_and_never_on_a_clock(
+async def test_the_count_moves_once_per_chat_checked_and_never_on_a_clock(
     tmp_path: Path,
 ) -> None:
     # TD-5396 (audit of 0.5.10): the count was a once-a-second tick, so a
     # start stuck on an await kept "progressing". It now moves only when a
-    # start step ends; a revive that hangs holds it still.
+    # start step ends; a step that hangs holds it still. Since PERF-02 the
+    # background step is the survey of waiting chats, not a revive.
     import asyncio
+    import threading
 
     from tstd.daemon import Daemon
 
-    # Cut off mid-work, so the background revives them (PERF-02).
-    await _chats(tmp_path, 3, "running")
+    await _chats(tmp_path, 3)
     beat = StartHeartbeat(tmp_path).start()
     daemon = Daemon(data_dir=tmp_path, start_heartbeat=beat)
     assert beat.progress >= 5, "each store the constructor opens is a step"
-    hang = asyncio.Event()
-    revived: list[str] = []
+    release = threading.Event()
+    seen: list[str] = []
+    real = daemon._session_persist.tail
 
-    async def revive(record: object) -> None:
-        revived.append(record.session_id)  # type: ignore[attr-defined]
-        if len(revived) == 2:
-            await hang.wait()  # the second chat never finishes
+    def tail(session_id: str) -> object:
+        seen.append(session_id)
+        if len(seen) == 2:
+            release.wait(30)  # the second chat's read never finishes
+        return real(session_id)
 
-    daemon._restore_record = revive  # type: ignore[method-assign]
+    daemon._session_persist.tail = tail  # type: ignore[method-assign]
     task = asyncio.create_task(daemon.run())
     try:
         await _listening(daemon)
         for _ in range(100):
-            if len(revived) == 2:
+            if len(seen) == 2:
                 break
             await asyncio.sleep(0.05)
         held = beat.progress
-        assert beat.phase == "reviving 1/3"
+        assert beat.phase == "checked 1/3 chats"
         await asyncio.sleep(2.5)  # the loop is free all along
-        assert beat.progress == held, "a hung revive is a stall, not progress"
+        assert beat.progress == held, "a hung step is a stall, not progress"
         assert (tmp_path / FILE_NAME).exists()
         body = json.loads((tmp_path / FILE_NAME).read_text(encoding="utf-8"))
         assert body["progress"] == held
-        hang.set()
+        release.set()
         await asyncio.wait_for(daemon._restore_done.wait(), 10)
         assert beat.progress == held + 2, "one step for each chat after it"
         await asyncio.sleep(0.1)
-        assert not (tmp_path / FILE_NAME).exists(), "every chat revived: no beat"
+        assert not (tmp_path / FILE_NAME).exists(), "every chat checked: no beat"
     finally:
+        release.set()
         daemon._shutdown_event.set()
         await asyncio.gather(task, return_exceptions=True)
-        beat.stop()
 
 
 async def test_a_step_with_its_own_deadline_moves_until_that_deadline(tmp_path: Path) -> None:
