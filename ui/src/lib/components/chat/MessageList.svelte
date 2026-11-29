@@ -132,6 +132,12 @@
 		const action = transcriptKey(event);
 		if (action !== null && scrollBy(action, scrollEl)) event.preventDefault();
 	}
+
+	function speaker(role: ChatMessage["role"]): string {
+		if (role === "user") return "You";
+		if (role === "assistant") return "Agent";
+		return "Notice";
+	}
 </script>
 
 <div class="list-wrap">
@@ -146,7 +152,16 @@
 		tabindex="0"
 		onkeydown={onScrollKey}
 	>
-		<div class="sizer" style="height: {$virtualizer.getTotalSize()}px;">
+		<!-- A feed of messages, each an article named by who wrote it, with its
+		     place in the whole list: rows outside the window are not in the
+		     DOM, so the count comes from here (TD-5411, A11Y-05). -->
+		<div
+			class="sizer"
+			role="feed"
+			aria-label="Messages"
+			aria-busy={turnLive}
+			style="height: {$virtualizer.getTotalSize()}px;"
+		>
 			<!-- A fork or a branch switch shortens the list before the effect
 			     above re-counts the virtualizer, so for one render it can still
 			     hand back rows past the end, and a bubble with no message threw. -->
@@ -154,6 +169,10 @@
 				<div
 					class="row"
 					class:row--target={row.key === targetId}
+					role="article"
+					aria-label={speaker(messages[row.index].role)}
+					aria-posinset={row.index + 1}
+					aria-setsize={messages.length}
 					data-index={row.index}
 					use:measure
 					style="transform: translateY({row.start}px);"
