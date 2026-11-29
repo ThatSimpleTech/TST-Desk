@@ -1845,7 +1845,7 @@ async def agent_loop(
     # TD-1201: reachable from the daemon so get_instruction_stack can
     # report provider-observed cache state.
     session.cost_tracker = tracker
-    if tracker.session_cost() > 0 or tracker.session_tokens() > 0:
+    if tracker.session_cost() > 0 or tracker.session_tokens() > 0 or tracker.classifier_cost() > 0:
         # TD-5404, found in the packaged check of 0.5.12: the window learned
         # the carried spend only from the next model call, so a chat paused
         # for being over budget showed $0.00 against its cap.

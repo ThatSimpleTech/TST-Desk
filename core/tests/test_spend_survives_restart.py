@@ -334,6 +334,7 @@ async def test_the_window_is_told_the_carried_spend_when_the_loop_starts(
             await asyncio.sleep(0.02)
         assert updates, "a cost update before any message"
         assert round(updates[0].session_cost, 4) == 0.2
+        assert updates[0].turn_cost == 0 and updates[0].cost_by_tier == {"brain": 0.2}
         assert mock.calls == []
     finally:
         await runner.cancel()
