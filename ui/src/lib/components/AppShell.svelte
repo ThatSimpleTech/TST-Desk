@@ -38,6 +38,7 @@
 	import { entries, push } from '../timeline-store.svelte.js';
 	import { inspectorCounts, tabCount } from '../inspector';
 	import {
+		closeRowMenus,
 		selectRow,
 		sessions,
 		setPickForNewSession,
@@ -143,6 +144,7 @@
 		const action = resolveShortcut(
 			{
 				key: event.key,
+				defaultPrevented: event.defaultPrevented,
 				metaKey: event.metaKey,
 				ctrlKey: event.ctrlKey,
 				shiftKey: event.shiftKey,
@@ -161,6 +163,16 @@
 					cuPermissions.open ||
 					palette.open,
 				turnLive: showCancel(chat.turnState),
+				rowMenuOpen:
+					sessions.menuFor !== null ||
+					sessions.confirmDeleteFor !== null ||
+					sessions.moveFor !== null ||
+					sessions.renameFor !== null ||
+					sessions.closeWorktreeFor !== null,
+				moreOpen,
+				composerFocused:
+					document.activeElement instanceof Element &&
+					document.activeElement.closest('.composer') !== null,
 			},
 		);
 		if (action === null) return;
@@ -168,6 +180,8 @@
 		if (action === 'close-menu') closeWorkspaceMenu();
 		else if (action === 'close-palette') closePalette();
 		else if (action === 'close-modal') closeTopModal();
+		else if (action === 'close-row-menu') closeRowMenus();
+		else if (action === 'close-more') moreOpen = false;
 		else if (action === 'cancel-turn') cancelTurn();
 		else if (action === 'open-palette') openPalette();
 		else if (action === 'toggle-design') {

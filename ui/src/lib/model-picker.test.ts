@@ -346,4 +346,17 @@ describe("model picker", () => {
 			expect(chipText()).toBe("House Max · Ultracode");
 		});
 	});
+
+describe("Escape in the model picker (review of TD-5406)", () => {
+	it("closes the picker and marks the key handled, so a live turn is not cancelled", async () => {
+		await click(chip());
+		expect(document.querySelector(".picker .item")).not.toBeNull();
+		const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		chip().dispatchEvent(event);
+		await tick();
+		expect(event.defaultPrevented).toBe(true);
+		expect(document.querySelector(".picker .item")).toBeNull();
+	});
+});
+
 });

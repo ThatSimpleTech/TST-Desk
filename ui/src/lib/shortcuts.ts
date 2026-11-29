@@ -7,6 +7,9 @@
 
 export interface ShortcutEvent {
 	key: string;
+	/** A layer below the window (a popover, the slash list, a filter) already
+	 *  handled the key with preventDefault (TD-5406). */
+	defaultPrevented?: boolean;
 	metaKey: boolean;
 	ctrlKey: boolean;
 	/** ⌘⇧D / Ctrl+Shift+D toggles Design mode (TD-3403). */
@@ -31,12 +34,20 @@ export interface ShortcutContext {
 	modalOpen: boolean;
 	/** A turn is running or parked awaiting approval (chat-store showCancel). */
 	turnLive: boolean;
+	/** A rail row's actions, or its confirm, move or rename, are open. */
+	rowMenuOpen?: boolean;
+	/** The title bar's More menu is open. */
+	moreOpen?: boolean;
+	/** Focus is in the composer: the one place Escape cancels a turn (TD-5406). */
+	composerFocused?: boolean;
 }
 
 export type ShortcutAction =
 	| "close-menu"
 	| "close-palette"
 	| "close-modal"
+	| "close-row-menu"
+	| "close-more"
 	| "cancel-turn"
 	| "open-settings"
 	| "open-palette"
@@ -80,6 +91,7 @@ export function resolveShortcut(
 	context: ShortcutContext,
 ): ShortcutAction | null {
 	if (event.key === "Escape" && !event.metaKey && !event.ctrlKey) {
+		if (event.defaultPrevented === true) return null;
 		if (context.workspaceMenuOpen) return "close-menu";
 		// The palette dismisses itself (TD-1707) — it is a modal layer, so it
 		// eats the key rather than letting it reach the turn behind it.
@@ -87,7 +99,14 @@ export function resolveShortcut(
 		// A pane (wizard / doctor / decisions / settings) closes next, so
 		// Escape never reaches a running turn behind it (TD-1013).
 		if (context.modalOpen) return "close-modal";
-		return context.turnLive ? "cancel-turn" : null;
+		if (context.rowMenuOpen === true) return "close-row-menu";
+		if (context.moreOpen === true) return "close-more";
+		// Escape cancels a turn only from the composer (TD-5406, A11Y-03).
+		// Pressed anywhere else it is a dismissal key: assistive technology
+		// users press it to close a tooltip or a popover, and it used to
+		// throw away a running, paid turn. The Stop button cancels from
+		// anywhere.
+		return context.turnLive && context.composerFocused === true ? "cancel-turn" : null;
 	}
 	// ⌘, on macOS, Ctrl+, elsewhere — opens settings (TD-1703). It used to
 	// reopen the wizard; the wizard is first-run only now, so the key that

@@ -93,10 +93,13 @@
 	}
 </script>
 
-<svelte:window
-	onclick={closeMenu}
+<svelte:window onclick={closeMenu} />
+<!-- On document, so it runs before the shell's window listener sees Escape (TD-5406). -->
+<svelte:document
 	onkeydown={(e) => {
-		if (e.key === "Escape") menuOpen = false;
+		if (e.key !== "Escape" || !menuOpen) return;
+		e.preventDefault(); // the menu is the layer (TD-5406)
+		menuOpen = false;
 	}}
 />
 
