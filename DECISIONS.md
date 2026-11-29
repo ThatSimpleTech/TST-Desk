@@ -21066,3 +21066,15 @@ change, gets no hash. A 0.5.11 window with this daemon trusts such files
 without saying how many values it hides; this window with a 0.5.11 daemon
 gets no hash for them, as before.
 
+
+## 2026-11-29 — TD-5406: Escape cancels a turn only from the composer (Class B)
+
+TD-1013 and TD-1609 made Escape peel open layers and otherwise cancel the
+live turn, from any focus. The UI inspection of 2026-11-28 (A11Y-03, the
+report's item 11, "make Escape close the top layer") found that it discarded
+a running turn when pressed to close a popover, a menu or the session
+filter, which assistive-technology users press reflexively (WCAG 1.4.13).
+Now every layer handles its own Escape and stops it there, a non-empty
+filter clears first, and Escape cancels a turn only with focus in the
+composer. The Stop button is unchanged. The report also suggests a "Turn
+stopped. Continue" undo; that is not part of this story.
