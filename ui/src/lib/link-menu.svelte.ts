@@ -25,7 +25,8 @@ export function openLinkMenu(owner: symbol, url: string, anchor: HTMLElement, ev
 export function closeLinkMenu(returnFocus = true): void {
 	const anchor = linkMenu.anchor;
 	Object.assign(linkMenu, { owner: null, url: "", anchor: null });
-	if (returnFocus && anchor?.isConnected) anchor.focus();
+	// Never scrolls: a menu a scroll closed must not pull the page back (round 2 review).
+	if (returnFocus && anchor?.isConnected) anchor.focus({ preventScroll: true });
 }
 
 /** Where a menu of this size goes so it stays on screen, 8px from every edge. */

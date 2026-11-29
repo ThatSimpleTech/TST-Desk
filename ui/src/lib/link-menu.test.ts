@@ -118,6 +118,16 @@ describe("a link's menu", () => {
 		unmount(other);
 	});
 
+	it("does not scroll back to the link when a scroll closes it", async () => {
+		await rightClickLink();
+		const link = deepQuery(document.body, "a[href]") as HTMLAnchorElement;
+		const focus = vi.spyOn(link, "focus");
+		document.dispatchEvent(new Event("scroll"));
+		flushSync();
+		expect(document.querySelector('[role="menu"]')).toBeNull();
+		expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+	});
+
 	it("stays on screen near an edge", () => {
 		const view = { width: 800, height: 600 };
 		expect(placeMenu(790, 590, { width: 160, height: 80 }, view)).toEqual({ left: 632, top: 512 });
