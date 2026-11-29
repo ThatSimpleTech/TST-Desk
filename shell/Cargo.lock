@@ -4717,6 +4717,7 @@ dependencies = [
  "tauri-plugin-window-state",
  "tokio",
  "tokio-tungstenite",
+ "webkit2gtk",
  "which",
  "windows-sys 0.59.0",
 ]

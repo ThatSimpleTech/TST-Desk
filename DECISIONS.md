@@ -21099,3 +21099,18 @@ computers. The hash is still of the raw bytes.
 
 Same release: under a newer version's stamp the sandbox closes to
 `require` with `on_partial: refuse`, its strictest (UPGRADE-02 gap).
+
+## 2026-11-29 — TD-5409: the host depends on webkit2gtk directly, on Linux only (Class B)
+
+The engine's link menu fetched and saved a model-chosen URL with no
+notice (PKGUI-01). Tauri has no API for a webview's context menu or for
+downloads in a window made from tauri.conf.json, so the host reaches the
+WebKitGTK view through `with_webview` and needs the crate's types. It asks
+for `2.0` (MIT), which resolves to the exact version wry pins (2.0.2 today),
+so nothing new is fetched and a wry bump carries it along. A plugin's `on_webview_ready`
+connects every webview: downloads are cancelled (no save flow exists), and
+the engine menu loses its open and download items for links and media and
+its emoji, input-method and Unicode submenus; a text field's menu starts
+with Undo and Redo, sent as TD-5407's `edit-command`. The window shows its
+own menu on a link. macOS and Windows have no such download path from the page, and
+the window's own link menu covers them.
