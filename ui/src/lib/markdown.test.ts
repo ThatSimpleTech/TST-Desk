@@ -44,7 +44,8 @@ describe("renderMarkdown", () => {
 
   it("renders headings and lists", () => {
     const html = renderMarkdown("# Title\n\n- a\n- b");
-    expect(html).toContain("<h1>Title</h1>");
+    // A message heading sits two levels under the app's (TD-5411).
+    expect(html).toContain('<h1 aria-level="3">Title</h1>');
     expect(html).toContain("<li>a</li>");
   });
 
