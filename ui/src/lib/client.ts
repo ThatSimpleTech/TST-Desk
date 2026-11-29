@@ -640,6 +640,13 @@ export class ProtocolClient {
     // would drop them after attach the way it dropped instruction_stack
     // snapshots before TD-1204, or take seq 1 as the log's first event
     // before attach and then drop the real one as a duplicate.
+    // TD-5411: replay_done names the last seq its replay sent. One from a
+    // replay this window let go, or left by switching away and back, comes
+    // before the new replay's frames, so the cursor is behind it: dropped.
+    if (type === "replay_done" && sessionId !== undefined) {
+      if (this.detachedSessions.has(sessionId)) return;
+      if (seq !== undefined && seq > this.lastSeq(sessionId)) return;
+    }
     if (CONNECTION_SCOPED.has(type)) {
       this.dispatch(msg as DaemonEventUnion);
       return;
