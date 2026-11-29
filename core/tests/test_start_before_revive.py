@@ -383,3 +383,25 @@ async def test_a_log_ending_in_state_events_is_not_read_at_start(
     finally:
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
+
+
+async def test_a_list_before_the_survey_shows_rows_as_a_revive_would(tmp_path: Path) -> None:
+    # Review of TD-5400: before the start survey reached a chat, it listed
+    # with its stored state; `tst run` lists right after the port opens.
+    from tstd.session_store import SessionStore
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    (sid,) = await _seed(data, work, 1)
+    store = SessionStore(data)
+    await store.update_state(sid, "cancelled", touch=False)
+    await store._persist()
+    daemon = Daemon(data_dir=data)
+    try:
+        daemon._prepare_restore()  # waiting, not yet surveyed
+        rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+        (row,) = [r for r in rows if r["session_id"] == sid]
+        assert row["state"] == "running" and row["event_count"] > 0
+    finally:
+        await daemon._shutdown()

@@ -7119,6 +7119,17 @@ class Daemon:
         """Build the durable session list as a ``session_list`` event."""
         starred = set(self.session_stars)
         summaries: list[SessionSummary] = []
+        # A waiting chat the start survey has not reached yet gets its row now
+        # (review of TD-5400): a cold `tst run --continue` lists at once.
+        for record in self._session_store.records():
+            sid = record.session_id
+            if (
+                sid in self._restore_pending
+                and sid not in self._waiting_rows
+                and self.session_registry.get(sid) is None
+            ):
+                tail = await asyncio.to_thread(self._session_persist.tail, sid)
+                self._waiting_rows[sid] = await self._waiting_row(record, tail)
         for record in self._session_store.records():
             sess = self.session_registry.get(record.session_id)
             waiting = (

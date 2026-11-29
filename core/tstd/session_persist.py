@@ -255,12 +255,6 @@ class LogTail:
     def last_seq(self) -> int:
         return self.events[-1][0] if self.events else 0
 
-    def cut_off(self) -> bool:
-        """A turn began and never ended: the last user_turn is after the last turn_complete."""
-        began = max((s for s, k in self.events if k == "user_turn"), default=-1)
-        ended = max((s for s, k in self.events if k == "turn_complete"), default=-1)
-        return began > ended
-
 
 class SessionPersist:
     """One directory per session under ``data_dir/sessions/<id>/``."""
