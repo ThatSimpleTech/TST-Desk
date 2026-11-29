@@ -173,6 +173,7 @@
 				<input
 					type="checkbox"
 					role="switch"
+					aria-label="Brain opens every message"
 					aria-checked={roles.brainEveryMessage}
 					checked={roles.brainEveryMessage}
 					disabled={settings.savingBrainEveryMessage}
