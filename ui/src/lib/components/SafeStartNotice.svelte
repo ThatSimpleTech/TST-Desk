@@ -1,12 +1,20 @@
 <script lang="ts">
 	// CHAT-01: say that this start did not reopen the last chat, and how to
 	// leave safe start (pick a chat). It decides nothing.
-	import { safeStart } from '../safe-start.svelte.js';
+	import { chat } from '../chat-store.svelte.js';
+	import { endSafeStart, safeStart } from '../safe-start.svelte.js';
 
 	let dismissed = $state(false);
+
+	// A chat is open, however it was opened (a click, ⌘1…9, a search): safe
+	// start has done its job. The packaged check found the notice still up
+	// after ⌘1, since only a later session list used to end it.
+	$effect(() => {
+		if (chat.sessionId !== null && safeStart.active) endSafeStart();
+	});
 </script>
 
-{#if safeStart.active && !dismissed}
+{#if safeStart.active && !dismissed && chat.sessionId === null}
 	<div class="safe" role="status">
 		<span>Safe start: your last chat was not reopened. Pick a chat to open it.</span>
 		<button type="button" class="dismiss" onclick={() => (dismissed = true)}>Dismiss</button>
