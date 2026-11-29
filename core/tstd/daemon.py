@@ -185,7 +185,6 @@ from .local_worker import (
 from .logging import (
     get_logger,
     log_directory,
-    redact_structure,
     scrub_old_logs,
     setup_logging,
     user_data_dir,
@@ -509,6 +508,7 @@ from .protocol import (
     WorkerStop,
     build_error,
     parse_client_message,
+    redact_frame,
     scrub_wire_json,
 )
 from .protocol import (
@@ -771,7 +771,7 @@ def _window_says(window: Sequence[DaemonEvent], event: DaemonEvent) -> bool:
     """
     for logged in reversed(window):
         if logged.type == event.type:
-            fresh = redact_structure(event.model_dump(exclude={"seq"}))
+            fresh = redact_frame(event.model_dump(exclude={"seq"}))
             return bool(logged.model_dump(exclude={"seq"}) == fresh)
     return False
 

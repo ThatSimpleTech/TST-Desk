@@ -9,18 +9,20 @@ the hash is still of the file's bytes. Prose is never hidden:
   lines are all base64 of 64 characters or fewer;
 - anything else is shown as it is.
 
+A value is masked only if it reads like a secret (``reads_like_secret``).
 Trust is refused (no hash; the card says why) for a mask over 200
-characters, a key block over 8 KB, a key header with no END, or text the
-window would still receive altered, since every frame is redacted on the
-way out. These rules are the manager's (TD-5401).
+characters, a key block over 8 KB, a key header with no END, or more than
+10 values or 1,000 characters hidden in a file. These rules are the
+manager's (TD-5401).
 """
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass
 
-from .logging import redact_secrets, secret_spans
+from .logging import secret_spans
 
 #: The characters a key- or token-shaped mask may cover.
 _SECRET_ALPHABET = re.compile(r"[A-Za-z0-9_\-./+=]+")
@@ -48,9 +50,6 @@ NO_END = (
     "It has a private key header with no matching end line, so trusting the "
     "folder does not cover this file."
 )
-UNSHOWABLE = (
-    "Part of it cannot be shown here as it is, so trusting the folder does not cover this file."
-)
 
 
 @dataclass(frozen=True)
@@ -60,8 +59,56 @@ class CardText:
     refusal: str
 
 
-def card_text(text: str) -> CardText:
-    """*text* as the card shows it, how many values it masks, and why it may not be trusted."""
+#: Known provider prefixes: the rest of the value need not be high-entropy.
+_PROVIDER_PREFIX = re.compile(
+    r"^(?:sk-(?:proj-|ant-|or-v1-)?|sk_live_|sk_test_|rk_live_|rk_test_|github_pat_|gh[pousr]_"
+    r"|AKIA|xox[abposr]-|xapp-\d-|AIza|glpat-|hf_|eyJ)"
+)
+_PART_SPLIT = re.compile(r"[.\-_/+]+")
+_VOWEL = re.compile(r"[aeiouyAEIOUY]")
+
+
+def _word_like(value: str) -> bool:
+    """Words joined by ``. - _ / +``: every part letters only, with a vowel, 2 or more long."""
+    parts = [p for p in _PART_SPLIT.split(value) if p]
+    return bool(parts) and all(
+        p.isalpha() and len(p) >= 2 and _VOWEL.search(p) is not None for p in parts
+    )
+
+
+def _entropy(value: str) -> float:
+    counts: dict[str, int] = {}
+    for ch in value:
+        counts[ch] = counts.get(ch, 0) + 1
+    n = len(value)
+    return -sum(c / n * math.log2(c / n) for c in counts.values()) if n else 0.0
+
+
+def reads_like_secret(value: str) -> bool:
+    """The manager's predicate (TD-5401): NOT word-like AND (a known provider
+    prefix, OR entropy of 3.5 bits per character or more with a digit).
+
+    Measured: real tokens run 4.6-4.8 bits, English letters about 4.1, so
+    entropy alone could not tell dot-joined words from a key.
+    """
+    prefix = _PROVIDER_PREFIX.match(value)
+    rest = value[prefix.end() :] if prefix else value
+    if _word_like(rest):
+        return False
+    if prefix is not None:
+        return True
+    return _entropy(value) >= 3.5 and any(ch.isdigit() for ch in value)
+
+
+def redact_for_card(text: str) -> CardText:
+    """*text* as the trust card shows it, its masks, and why it may not be trusted.
+
+    The card's own redactor (TD-5401): logs keep ``redact_secrets``, which
+    over-redacts harmlessly. This one masks only what reads like a secret, so
+    docs text such as ``OPENAI_API_KEY=your-key-here`` shows and can be
+    trusted, and nothing that reads as instructions is hidden. Its output is
+    what the window gets: the outbound scrub holds the card's text out.
+    """
     pems = [m.span() for m in _PEM_BLOCK.finditer(text) if _is_der(m.group(0))]
     refusal = ""
     if any(not _inside(m.start(), pems) for m in _PEM_BEGIN.finditer(text)):
@@ -72,6 +119,8 @@ def card_text(text: str) -> CardText:
             continue
         if _SECRET_ALPHABET.fullmatch(text, start, end) is None:
             continue  # not a secret's alphabet: shown as it is
+        if not reads_like_secret(text[start:end]):
+            continue  # reads like words or a placeholder: shown as it is
         spans.append((start, end))
     spans.sort()
     for start, end in spans:
@@ -88,12 +137,7 @@ def card_text(text: str) -> CardText:
             f"in all: more than {COUNT_LIMIT} values or {TOTAL_LIMIT:,} characters is too much "
             "to trust unseen, so trusting the folder does not cover this file."
         )
-    shown = _masked(text, spans)
-    # The window gets every frame redacted again; if that would change the
-    # card's text, the person would see less than the card claims.
-    if not refusal and redact_secrets(shown) != shown:
-        refusal = UNSHOWABLE
-    return CardText(text=shown, hidden=len(spans), refusal=refusal)
+    return CardText(text=_masked(text, spans), hidden=len(spans), refusal=refusal)
 
 
 def _is_der(block: str) -> bool:

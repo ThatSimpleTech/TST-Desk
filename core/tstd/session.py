@@ -24,7 +24,7 @@ from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .hooks import HookRunner
-from .logging import get_logger, redact_structure
+from .logging import get_logger
 from .plan_review import PendingPlan, carry_for
 from .plan_review import resolve_all as resolve_plans
 from .policy import (
@@ -46,6 +46,7 @@ from .protocol import (
     TurnAttachment,
     WorkerJobInfo,
     WorkerResult,
+    redact_frame,
 )
 from .protocol import SessionState as SessionStateEvent
 from .protocol import ShellJobs as ShellJobsEvent
@@ -196,7 +197,8 @@ def _redact_event(event: DaemonEvent) -> DaemonEvent:
     a targeted exemption here, not a bypass of the scrub.
     """
     dumped = event.model_dump()
-    scrubbed = redact_structure(dumped)
+    # The folder trust card's text is its own redactor's output (TD-5401).
+    scrubbed = redact_frame(dumped)
     if scrubbed == dumped:
         return event
     return type(event).model_validate(scrubbed)

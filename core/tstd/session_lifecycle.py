@@ -30,7 +30,7 @@ from .boundary_config import (
     boundary_source,
     configured_spend_from_mapping,
 )
-from .card_masks import card_text
+from .card_masks import redact_for_card
 from .config import ConfigError
 from .logging import get_logger
 from .policy import PolicyConfig, policy_from_mapping
@@ -208,7 +208,7 @@ def _card_file(
     # much it hides, and the hash is of the raw bytes, so the file can be
     # trusted (audit of 0.5.11: ordinary docs text such as an ssh:// URL or a
     # `KEY=your-key-here` example tripped the pattern and could never be).
-    card = card_text(text)
+    card = redact_for_card(text)
     # Judged on what the card shows: a mask's label can make it longer.
     whole = data is not None and len(card.text) <= _CARD_TEXT_CAP
     return FolderTrustFile(

@@ -6285,6 +6285,31 @@ _WIRE_SCRUB_EXEMPT: dict[str, str] = {"artifact_chunk": "data_b64"}
 _BASE64 = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 
 
+def redact_frame(obj: Any) -> Any:
+    """``redact_structure`` over a frame, holding out the folder trust card's text.
+
+    TD-5401 (the manager's rule): the card's text is made by
+    ``card_masks.redact_for_card``, which masks only what reads like a secret;
+    run through the log redactor again, docs text such as
+    ``OPENAI_API_KEY=your-key-here`` would reach the window masked and the
+    card would show less than it counts. That text is the card redactor's
+    output and goes out as it is; everything else is scrubbed as before.
+    """
+    held: list[tuple[int, str]] = []
+    trust = obj.get("folder_trust") if isinstance(obj, dict) else None
+    files = trust.get("files") if isinstance(trust, dict) else None
+    if isinstance(files, list):
+        for i, item in enumerate(files):
+            if isinstance(item, dict) and isinstance(item.get("text"), str):
+                held.append((i, item["text"]))
+    out = redact_structure(obj)
+    if held:
+        out_files = out["folder_trust"]["files"]
+        for i, text in held:
+            out_files[i]["text"] = text
+    return out
+
+
 def scrub_wire_json(payload: str) -> str:
     """Redact secret-shaped strings in a serialized daemon→client frame.
 
@@ -6307,7 +6332,7 @@ def scrub_wire_json(payload: str) -> str:
         value = obj.get(field) if field else None
         if field and isinstance(value, str) and _BASE64.fullmatch(value):
             held = (field, obj.pop(field))
-    out = redact_structure(obj)
+    out = redact_frame(obj)
     if held is not None and isinstance(out, dict):
         out[held[0]] = held[1]
     return json.dumps(out, ensure_ascii=False)
