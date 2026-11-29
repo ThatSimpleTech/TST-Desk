@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { tick } from "svelte";
+	import { modal } from "../modal";
 	// First-run wizard (TD-1101, TD-5172): welcome → Add a model → workspace →
 	// done. "Add a model" walks server URL → key → pick a model → label →
 	// test message. Every step is skippable-with-consequence (stated next to
@@ -29,6 +31,22 @@
 	let descriptionInput = $state('');
 
 	const stepIndex = $derived(WIZARD_STEPS.indexOf(onboarding.step));
+
+	// Each step's focus target is its title (TD-5405): a screen reader reads
+	// the new step, and Tab goes on to its controls.
+	let firstStep = true;
+	$effect(() => {
+		void onboarding.step;
+		if (!onboarding.open) {
+			firstStep = true;
+			return;
+		}
+		if (firstStep) {
+			firstStep = false; // the modal's own first focus covers the opening step
+			return;
+		}
+		void tick().then(() => document.querySelector<HTMLElement>(".wizard-overlay .step-title")?.focus());
+	});
 	const form = $derived(onboarding.model);
 	const shown = $derived(
 		form.models.filter((m) => m.id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 200)
@@ -61,6 +79,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="First-run setup"
+		use:modal={{ initial: ".step-title" }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeWizard();
 		}}
@@ -73,7 +92,7 @@
 			</div>
 
 			{#if onboarding.step === 'welcome'}
-				<h1 class="step-title">Welcome to TST Desk</h1>
+				<h1 class="step-title" tabindex="-1">Welcome to TST Desk</h1>
 				<p class="step-body">
 					Two quick things: add a model for the agent to talk to, and pick the folder it works in.
 					You can change either later from the model picker or Settings.
@@ -86,7 +105,7 @@
 					<button class="btn btn--ghost" type="button" onclick={closeWizard}>Skip everything</button>
 				</div>
 			{:else if onboarding.step === 'model'}
-				<h1 class="step-title">Add a model</h1>
+				<h1 class="step-title" tabindex="-1">Add a model</h1>
 				{#if form.sub === 'url'}
 					<p class="step-body">
 						Paste the API URL of any server that speaks the OpenAI chat API: a hosted provider, or a
@@ -249,7 +268,7 @@
 					<p class="hint">A server on this computer needs no key.</p>
 				{/if}
 			{:else if onboarding.step === 'workspace'}
-				<h1 class="step-title">Workspace</h1>
+				<h1 class="step-title" tabindex="-1">Workspace</h1>
 				<p class="step-body">
 					Pick the folder the agent works in. It only writes inside the boundary you set.
 				</p>
@@ -261,7 +280,7 @@
 					</button>
 				</div>
 			{:else}
-				<h1 class="step-title">You're set</h1>
+				<h1 class="step-title" tabindex="-1">You're set</h1>
 				<p class="step-body">
 					The session is live — type in the chat on the left and the agent runs in the
 					workspace you picked.

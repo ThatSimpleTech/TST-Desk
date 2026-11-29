@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// "Pair a phone" (TD-5014). Shows the daemon's code as a QR, the typed
 	// form, the address to type it with, and a live countdown. The QR is the
 	// daemon's SVG as an <img> data URL: an image cannot run script, and
@@ -70,6 +71,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Pair a phone"
+		use:modal
 		onkeydown={onKeydown}
 	>
 		<div class="card">

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from "../modal";
 	// "Restore files to here" (TD-5125). Shows the files the agent changed
 	// after a message and the diff a restore takes away, before anything is
 	// written. Files changed by hand since are listed apart, unticked: they
@@ -35,6 +36,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Restore files to here"
+		use:modal
 		onkeydown={onKeydown}
 	>
 		<div class="card">

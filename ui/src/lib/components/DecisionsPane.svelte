@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// Decisions-ledger panel (TD-1202): the session's decisions as a dense,
 	// scannable list — class chip, choice, short commit — one line per row so
 	// a Class A pass takes seconds, not minutes (AC #4). Click expands for the
@@ -68,6 +69,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Decisions"
+		use:modal
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeDecisions();
 		}}

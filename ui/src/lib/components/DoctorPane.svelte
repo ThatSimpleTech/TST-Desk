@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { modal } from '../modal';
 	// Doctor pane (TD-1104): renders the daemon's diagnostics_report as a row
 	// list — one line per check with a status mark, detail, and (on failure)
 	// the specific fix. "Copy report" puts the redacted plain-text version on
@@ -38,6 +39,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Doctor"
+		use:modal
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeDoctor();
 		}}
