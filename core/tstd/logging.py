@@ -212,6 +212,57 @@ def _url_class(match: re.Match[str]) -> str:
     return f"{match.group(1)}://[{host_class(host)}]"
 
 
+# A host:port written without a scheme (the audit of 0.5.10, LIVE2-01): a
+# dotted IPv4, a bracketed IPv6, localhost, a dotted name, or a hyphenated
+# single label (``gpu-box``). A file and line (``daemon.py:605``) is not a host.
+_LOG_HOST_PORT = re.compile(
+    r"(?<![\w./:@-])"
+    r"(?P<host>(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:.]+\]|localhost"
+    r"|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
+    r"|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)"
+    r":(?P<port>\d{1,5})(?![\w.:-])"
+)
+_IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
+_CODE_SUFFIXES = frozenset(
+    {
+        "py",
+        "pyi",
+        "rs",
+        "ts",
+        "js",
+        "mjs",
+        "svelte",
+        "md",
+        "json",
+        "jsonl",
+        "yaml",
+        "yml",
+        "toml",
+        "txt",
+        "log",
+        "html",
+        "css",
+        "sh",
+        "kt",
+        "swift",
+        "c",
+        "h",
+        "go",
+    }
+)
+
+
+def _host_port_class(match: re.Match[str]) -> str:
+    from .net_log import host_class
+
+    host = match.group("host")
+    last = host.rsplit(".", 1)[-1].lower()
+    if "." in host and not _IPV4.match(host) and (not last.isalpha() or last in _CODE_SUFFIXES):
+        # A file and line, or a version (``v0.5.10:1``): a real name ends in letters.
+        return match.group(0)
+    return f"[{host_class(host)}]"
+
+
 def _for_log(value: Any) -> Any:
     """What a log line may hold: secrets redacted, and a URL only as its host class.
 
@@ -219,7 +270,7 @@ def _for_log(value: Any) -> Any:
     a LAN or tailnet model server's address, or a token in a path, survived.
     """
     if isinstance(value, str):
-        return _LOG_URL.sub(_url_class, redact_secrets(value))
+        return _LOG_HOST_PORT.sub(_host_port_class, _LOG_URL.sub(_url_class, redact_secrets(value)))
     if isinstance(value, dict):
         return {
             _for_log(k): (
@@ -366,13 +417,34 @@ def setup_logging(
 
 
 # Log fields that name where something was sent: a host class only (LIVE2-01).
-_ADDRESS_FIELDS = ("base_url", "endpoint", "host", "from_host", "to_host", "peer", "address")
+_ADDRESS_FIELDS = (
+    "base_url",
+    "endpoint",
+    "host",
+    "from_host",
+    "to_host",
+    "peer",
+    "address",
+    "remote",
+)
+
+
+_HOST_CLASSES = frozenset({"local", "lan", "tailnet", "internet"})
+# A socket peer as str() wrote it: ``('100.64.1.2', 51234)``.
+_PEER_TUPLE = re.compile(r"^\('(?P<host>[^']*)',\s*\d+")
 
 
 def _address_class(value: str) -> str:
-    from .net_log import host_class
+    from .net_log import host_class, named_host_labels
 
     text = value.strip()
+    # Already a class, or a configured key's name: a line cleaned twice
+    # (live, then at start) keeps it (review of TD-5397).
+    if text in _HOST_CLASSES or text in named_host_labels():
+        return text
+    peer = _PEER_TUPLE.match(text)
+    if peer is not None:
+        return host_class(peer.group("host"))
     if "://" in text:
         return host_class(urlsplit(text).hostname or "")
     host = text.rsplit("@", 1)[-1]
@@ -384,7 +456,7 @@ def _address_class(value: str) -> str:
 
 
 # Bumped when what a log line may hold gets stricter, so old files are cleaned again.
-_SCRUB_VERSION = "2"
+_SCRUB_VERSION = "3"
 _SCRUB_MARKER = ".scrubbed"
 
 

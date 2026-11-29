@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from ..abortable import TurnAborted, call_until_abort
 from ..config import ModelConfig
 from ..logging import get_logger
 from .breakers import maybe_trip, maybe_trip_semantic
@@ -112,9 +113,16 @@ async def advance_autonomy(session: Session) -> bool:
         # is inert on any failure — a raised judgment never stops a run.
         if session.autonomy_stop_reason is None and session.judgment_backend is not None:
             try:
-                reason = await maybe_trip_semantic(
-                    session, session.judgment_backend, threshold=session.judgment_threshold
-                )
+                with session.side_work_open():
+                    reason = await call_until_abort(
+                        maybe_trip_semantic(
+                            session, session.judgment_backend, threshold=session.judgment_threshold
+                        ),
+                        session,
+                    )
+            except TurnAborted:
+                log.info("autonomous run stopped during the progress check")
+                return False
             except Exception:
                 log.exception("semantic breaker raised; continuing unattended run")
                 reason = None
@@ -129,7 +137,11 @@ async def advance_autonomy(session: Session) -> bool:
             if reason is None:
                 result = None
                 try:
-                    result = await maybe_check_drift(session)
+                    with session.side_work_open():
+                        result = await call_until_abort(maybe_check_drift(session), session)
+                except TurnAborted:
+                    log.info("autonomous run stopped during the drift check")
+                    return False
                 except Exception:
                     log.exception("validator drift check failed")
                 if not await apply_drift_result(session, result):

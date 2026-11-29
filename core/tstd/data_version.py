@@ -122,15 +122,25 @@ def guard_write(what: str) -> None:
 
 
 def check_and_stamp(data_dir: Path, version: str) -> NewerData | None:
-    """Read the stamp; a newer format is returned and left as it is, else stamp ours."""
+    """Read the stamp; a newer or unreadable one is left as it is, else stamp ours."""
     path = data_dir / STAMP_NAME
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raw = None
     except (OSError, ValueError) as exc:
-        log.warning("data_version.json unreadable", extra={"extra_fields": {"error": str(exc)}})
-        raw = None
+        # The audit of 0.5.10 (UPGRADE-02): this was restamped as ours, which
+        # wiped the one record of who wrote the folder. It is left as it is;
+        # this build runs, and a later version can still read what is there.
+        log.warning(
+            "data_version.json unreadable; left as it is",
+            extra={"extra_fields": {"error": str(exc)}},
+        )
+        return None
+    if raw is not None and not isinstance(raw, dict):
+        # Valid JSON but not a stamp this build knows: not ours to overwrite.
+        log.warning("data_version.json not a stamp; left as it is")
+        return None
     if isinstance(raw, dict):
         found = raw.get("format")
         by = raw.get("written_by")
