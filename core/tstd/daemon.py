@@ -2777,6 +2777,12 @@ class Daemon:
         writer = self._audit_writer
         if writer is not None:
             return await writer.read_spend(session_id)
+        # No writer yet, and no log: nothing was spent. Opening one here
+        # would create and migrate it in a thread no shutdown waits for, and
+        # a log cut off mid-migration is set aside as damaged at the next
+        # start (found while checking TD-5400).
+        if not audit_db_path(self.data_dir).exists():
+            return PriorSpend()
 
         def _query() -> PriorSpend:
             store = self._audit_reader()

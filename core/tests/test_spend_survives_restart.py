@@ -200,3 +200,28 @@ def test_yesterdays_carried_spend_is_not_todays_after_midnight() -> None:
     )
     assert tracker.session_cost() == 0.05
     assert tracker.day_cost() == 0.0 and tracker.day_tokens() == 0
+
+
+async def test_reading_spend_never_creates_the_audit_log(tmp_path: Path) -> None:
+    # A chat started before the daemon runs (no audit writer yet) read its
+    # spend by creating audit.db; a shutdown mid-migration left a log the
+    # next start set aside as damaged.
+    import json
+
+    from tstd.audit import audit_db_path
+    from tstd.audit_open import open_audit_store
+
+    data = tmp_path / "data"
+    work = tmp_path / "ws"
+    work.mkdir()
+    daemon = Daemon(data_dir=data)
+    try:
+        raw = await daemon._start_session(str(work))
+        assert raw is not None and json.loads(raw)["session_id"]
+        assert await daemon._prior_spend("anything") == PriorSpend()
+    finally:
+        await daemon._shutdown()
+    assert not audit_db_path(data).exists()
+    store, recovery = open_audit_store(data)
+    store.close()
+    assert recovery is None
