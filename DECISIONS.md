@@ -21079,6 +21079,27 @@ filter clears first, and Escape cancels a turn only with focus in the
 composer. The Stop button is unchanged. The report also suggests a "Turn
 stopped. Continue" undo; that is not part of this story.
 
+## 2026-11-29 — TD-5414: the local trust card is raw, and only this computer's window can trust (Class B)
+
+The manager's design after the audit of 0.5.12, superseding TD-5401's card
+masks. The card's own redactor judged what "read like a secret" and masked
+it, and readable instructions hid in those masks: CamelCase or snake_case
+with a digit, leet spellings, path-like runs, and about 1.8 KB of plain text
+wrapped as a private key, outside the caps. Trust then loaded them in full.
+The local card was already memory-only and computer-only, so it needs no
+masks: it is the file's raw text, with the values `redact_secrets` would
+mask marked "shown only on this computer". `card_masks.py`, its entropy
+predicate, the per-file caps and the key-block rules are gone, and with them
+`FolderTrustFile.hidden` and `.refusal`. Everywhere else (logs, saved
+events, phones, other computers) the card is the log redactor's text, and
+there it says "Review on the computer to trust" with no Trust button. The
+daemon refuses Trust from a connection that did not ask for the local card
+(`review_on_computer`), as peer_policy already refused phones and other
+computers. The hash is still of the raw bytes.
+
+Same release: under a newer version's stamp the sandbox closes to
+`require` with `on_partial: refuse`, its strictest (UPGRADE-02 gap).
+
 ## 2026-11-29 — TD-5411: `replay_done` marks the end of an attach's replay (Class B)
 
 The window tells a screen reader "Reply ready" once per turn. An attach

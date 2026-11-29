@@ -8,6 +8,7 @@ mod cu_capture;
 mod cu_cf;
 pub mod cu_identity;
 pub mod daemon;
+mod edit_menu;
 mod nav_guard;
 mod open_check;
 mod quick_entry;
@@ -279,13 +280,24 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<Menu<tauri::Wry>> {
         None::<&str>,
     )?;
     app.manage(updater::UpdateMenu(check_updates.clone()));
+    // Linux drops the predefined Undo and Redo; ours stand in (TD-5407).
+    #[cfg(target_os = "linux")]
+    let (undo, redo) = (
+        MenuItem::with_id(h, edit_menu::UNDO_ID, "Undo", true, Some("CmdOrCtrl+Z"))?,
+        MenuItem::with_id(h, edit_menu::REDO_ID, "Redo", true, Some("CmdOrCtrl+Shift+Z"))?,
+    );
+    #[cfg(not(target_os = "linux"))]
+    let (undo, redo) = (
+        PredefinedMenuItem::undo(h, None)?,
+        PredefinedMenuItem::redo(h, None)?,
+    );
     let edit = Submenu::with_items(
         h,
         "Edit",
         true,
         &[
-            &PredefinedMenuItem::undo(h, None)?,
-            &PredefinedMenuItem::redo(h, None)?,
+            &undo,
+            &redo,
             &PredefinedMenuItem::separator(h)?,
             &PredefinedMenuItem::cut(h, None)?,
             &PredefinedMenuItem::copy(h, None)?,
@@ -422,7 +434,12 @@ pub fn run() {
         .on_menu_event(|app, event| match event.id().as_ref() {
             "quit-tst-desk" => request_quit(app),
             "check-for-updates" => updater::on_menu(app),
-            _ => {}
+            id => {
+                if let Some(command) = edit_menu::command_for(id) {
+                    // Every window gets it; only the focused one has a field to act on.
+                    let _ = app.emit(edit_menu::EVENT, command);
+                }
+            }
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -22,8 +22,11 @@ import { daemonWsUrl } from "./remote-connect";
  * not in any session's log, so they never touch the replay cursor:
  * design_hit (TD-3403), transcript (TD-4701), artifact_list and artifact
  * (TD-3201), artifact_chunk (TD-5143), files_restore_preview (TD-5125),
- * attachment_extracted (TD-5131), conversation_history (TD-5201) and
- * replay_done (TD-5411), whose seq is the last one replayed: already seen.
+ * attachment_extracted (TD-5131), conversation_history (TD-5201),
+ * folder_trust_local (TD-5401: sent after the replay, seq 1, so taken as
+ * sequenced it was always dropped and the window never had the card's own
+ * text, packaged check of 0.5.13) and replay_done (TD-5411), whose seq is
+ * the last one replayed: already seen.
  */
 const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "design_hit",
@@ -34,6 +37,7 @@ const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "files_restore_preview",
   "attachment_extracted",
   "conversation_history",
+  "folder_trust_local",
   "replay_done",
 ]);
 

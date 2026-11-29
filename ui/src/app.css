@@ -20,8 +20,45 @@
 }
 
 :root {
-  /* Native widgets (scrollbars, form controls) follow the OS theme. */
+  /* Native widgets (scrollbars, form controls) follow the OS theme... */
   color-scheme: light dark;
+}
+
+/* ...unless the person picked a theme: then they follow the app, or WebKitGTK
+   paints them with the desktop's GTK theme under the app's ink (TD-5408,
+   PKGUI-02: a select read at 1.03:1 in Dark on a light desktop). */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+/* Every dropdown is drawn by the app, not the engine (TD-5408): surface, ink
+   and chevron from the tokens, so it reads the same on any desktop theme.
+   Components set their own colour, border and padding; the chevron and the
+   room for it are `!important` because a component's `background` and
+   `padding` shorthands would otherwise wipe them. */
+select {
+  appearance: none;
+  -webkit-appearance: none;
+  color: var(--color-ink);
+  background-color: var(--color-lifted);
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--color-ink-secondary) 50%),
+    linear-gradient(135deg, var(--color-ink-secondary) 50%, transparent 50%) !important;
+  background-position:
+    right 13px center,
+    right 8px center !important;
+  background-size: 5px 5px, 5px 5px !important;
+  background-repeat: no-repeat !important;
+  padding-right: 26px !important;
+}
+
+select option {
+  color: var(--color-ink);
+  background-color: var(--color-lifted);
 }
 
 *,

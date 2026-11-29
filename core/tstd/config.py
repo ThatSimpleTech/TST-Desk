@@ -2401,12 +2401,17 @@ def _close_sections(config: ModelConfig, unknown: list[str], newer: str) -> list
             config.shell.read_only.enabled = False
             effect = "no shell command runs without asking"
         elif section == "sandbox":
-            if config.sandbox.default != "require":
-                config.sandbox.default = "on"
+            # Its strictest (audit of 0.5.12): required, so a partial sandbox
+            # refuses rather than asks.
+            config.sandbox.default = "require"
+            config.sandbox.on_partial = "refuse"
             config.sandbox.auto_allow = False
             config.sandbox.network = "deny"
             config.sandbox._locked = True
-            effect = "the shell sandbox is on, with no network and nothing auto-allowed"
+            effect = (
+                "the shell sandbox is required, with no network, nothing auto-allowed, "
+                "and a partial sandbox refuses"
+            )
         elif section == "remote":
             config.remote.bind = ""
             effect = "remote attach is off"

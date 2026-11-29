@@ -284,7 +284,10 @@
 			}
 		};
 		const onKey = (event: KeyboardEvent): void => {
-			if (event.key === "Escape") attachMenuOpen = false;
+			if (event.key !== "Escape" || !attachMenuOpen) return;
+			// The menu is the layer: the key stops here, not at the turn (TD-5406).
+			event.preventDefault();
+			attachMenuOpen = false;
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		document.addEventListener("keydown", onKey);
@@ -500,6 +503,7 @@
 			<div class="draft">
 				<textarea
 					bind:this={textarea}
+					data-undo-scope={session.sessionId ?? ""}
 					bind:value
 					rows="1"
 					{disabled}
@@ -586,7 +590,7 @@
 						<button
 							type="button"
 							class="send"
-							title="Stop this turn (Esc)"
+							title="Stop this turn (Esc in the message box)"
 							onclick={() => oncancel?.()}
 							aria-label="Stop this turn"
 						>

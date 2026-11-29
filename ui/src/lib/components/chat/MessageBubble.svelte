@@ -218,7 +218,10 @@
 							e.preventDefault();
 							commitEdit();
 						}
-						if (e.key === 'Escape') editing = false;
+						if (e.key === 'Escape') {
+							e.preventDefault(); // the edit box is the layer (TD-5406)
+							editing = false;
+						}
 					}}
 				></textarea>
 				{#if message.turnId !== undefined}

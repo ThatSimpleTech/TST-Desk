@@ -434,6 +434,26 @@ describe("from_seq replay — no gaps, no duplicates", () => {
     },
   );
 
+  // Packaged check of 0.5.13: the local trust card comes after the replay
+  // with seq 1, behind the cursor; taken as sequenced it was dropped, and
+  // the computer's own window could never trust (TD-5414 offers Trust only
+  // with it).
+  it("delivers folder_trust_local after the replay, though its seq is behind the cursor", async () => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "session_state", session_id: "sess-1", state: "idle", seq: 1 }));
+    h.servers[0].push(JSON.stringify({ type: "assistant_delta", session_id: "sess-1", delta: "Hi", seq: 2 }));
+    const before = h.onEvent.mock.calls.length;
+    h.servers[0].push(
+      JSON.stringify({ type: "folder_trust_local", session_id: "sess-1", seq: 1, files: [] }),
+    );
+    expect(h.onEvent.mock.calls.slice(before).map((c) => c[0].type)).toEqual(["folder_trust_local"]);
+    expect(h.client.lastSeq("sess-1")).toBe(2);
+    h.client.stop();
+  });
+
   // TD-5411: replay_done carries the last seq replayed, which the cursor
   // already holds; taken as sequenced it was dropped as a duplicate.
   it("delivers replay_done stamped with the last replayed seq", async () => {

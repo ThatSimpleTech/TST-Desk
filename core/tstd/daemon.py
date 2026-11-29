@@ -631,6 +631,7 @@ from .session_lifecycle import (
     config_source,
     delete_session,
     folder_trust_local,
+    folder_trust_payload,
     move_session,
     reload_session_boundary,
     reload_session_policy,
@@ -8020,8 +8021,29 @@ class Daemon:
                 "cannot show what it would trust.",
                 in_reply_to=msg.type,
             )
+        # Audit of 0.5.12: trust is given only where the file's whole text was
+        # shown, this computer's own window (it asked for the local card). A
+        # phone, another computer or a script sees the redacted card and is
+        # refused; peer_policy already keeps remote peers out.
+        connection = _ANSWERING.get(None)
+        if msg.trust:
+            # No connection is no window: refused too (review of TD-5414).
+            peer = self.ws_server.peer_view(cast(Any, connection)) if connection else None
+            if peer is None or not peer.local_card or peer.remote or peer.machine or peer.phone:
+                return build_error(
+                    "review_on_computer",
+                    "Review this folder's instructions on the computer it is on to trust it.",
+                    in_reply_to=msg.type,
+                )
+        shown = msg.shown
+        if msg.trust and shown is not None:
+            # Only a file the card showed whole (it has a hash) can be trusted,
+            # whatever the client sends (review of TD-5414).
+            card = await asyncio.to_thread(folder_trust_payload, found.workspace_path)
+            whole = {f.path for f in card.files if f.sha256} if card is not None else set()
+            shown = {path: digest for path, digest in shown.items() if path in whole}
         view = await asyncio.to_thread(
-            self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
+            self.folder_trust.decide, found.workspace_path, msg.trust, shown
         )
         log.info(
             "folder trust decided",

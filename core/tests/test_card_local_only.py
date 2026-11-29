@@ -43,18 +43,39 @@ def _project(tmp_path: Path) -> Path:
     return work
 
 
+def _system_texts(provider: MockProvider) -> list[str]:
+    """The system message of each request the model got."""
+    out: list[str] = []
+    for request in provider.calls:
+        first = request.messages[0] if request.messages else None
+        if first is not None and first.role == "system" and isinstance(first.content, str):
+            out.append(first.content)
+    return out
+
+
+async def _turn(ws: Any, sid: str, content: str = "hi") -> None:
+    """Send *content* and wait for that turn's end, past any replayed one."""
+    await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": content}))
+    await recv_until(ws, lambda f: f.get("type") == "user_turn" and f.get("content") == content)
+    await recv_until(ws, lambda f: f.get("type") == "turn_complete")
+
+
 async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fleet) -> None:
+    """The manager's probe (audit of 0.5.12): card, Trust, a turn, restart,
+    another turn, then grep the whole data folder."""
     data = tmp_path / "d"
     data.mkdir()
     e2e_ui._seed_config(data)
     work = _project(tmp_path)
-    daemon = await fleet.start(
-        data, provider=MockProvider(default=Script(kind="stream", content="ok"))
-    )
-    async with window(daemon, ["local_card"]) as ws:
+    first = MockProvider(default=Script(kind="stream", content="ok"))
+    daemon = await fleet.start(data, provider=first)
+    seen_elsewhere: list[str] = []
+    async with window(daemon, ["local_card"]) as ws, window(daemon) as plain:
         opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
         sid = str(opened["session_id"])
         await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
+        # A viewer that is not this computer's window (as a phone is).
+        await plain.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
         frames: list[dict[str, Any]] = []
 
         def got(frame: dict[str, Any]) -> bool:
@@ -62,6 +83,27 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
             return frame.get("type") == "folder_trust_local"
 
         local = await recv_until(ws, got)
+        (shown,) = local["files"]
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "decide_folder_trust",
+                    "session_id": sid,
+                    "trust": True,
+                    "shown": {shown["path"]: shown["sha256"]},
+                }
+            )
+        )
+        await recv_until(
+            ws, lambda f: f.get("type") == "boundary_update" and f.get("folder_trust") is None
+        )
+        await _turn(ws, sid)
+
+        def other(frame: dict[str, Any]) -> bool:
+            seen_elsewhere.append(json.dumps(frame))
+            return frame.get("type") == "turn_complete"
+
+        await recv_until(plain, other)
     (card,) = local["files"]
     assert SECRET in card["text"], "this computer's window sees the file as it is"
     import hashlib
@@ -71,8 +113,22 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
     assert [start, start + len("hunter22")] in card["marks"], "marked: shown only here"
     logged = [f for f in frames if f.get("type") == "boundary_update" and f.get("folder_trust")]
     assert logged and "hunter22" not in json.dumps(logged), "the logged card is redacted"
+    assert not [f for f in seen_elsewhere if "hunter22" in f], "another viewer never gets it"
+    assert any(SECRET in s for s in _system_texts(first)), "the trusted file reached the model"
     await fleet.stop(daemon)
-    # Nothing in the data folder holds it: event logs, audit db, logs, all of it.
+
+    # Restart: the revived chat's next request rebuilds the system prompt
+    # from the live file, so the model sees what it saw before.
+    second = MockProvider(default=Script(kind="stream", content="ok"))
+    daemon = await fleet.start(data, provider=second)
+    async with window(daemon, ["local_card"]) as ws:
+        await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
+        await _turn(ws, sid, "after the restart")
+    systems = _system_texts(second)
+    assert systems and SECRET in systems[0] and "[REDACTED]" not in systems[0]
+    await fleet.stop(daemon)
+    # Nothing in the data folder holds it: event logs, the saved
+    # conversation, audit db, logs, all of it.
     hits = [p for p in data.rglob("*") if p.is_file() and b"hunter22" in p.read_bytes()]
     assert hits == []
 
