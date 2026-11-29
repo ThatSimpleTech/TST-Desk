@@ -10,6 +10,7 @@ import pytest
 
 from tests.machine_helpers import Fleet, ask, window
 from tstd import config as config_module
+from tstd import managed_policy
 from tstd.config import McpConfig, McpServerConfig, TierConfig
 from tstd.daemon import Daemon
 from tstd.managed_guard import PolicyRefusal, folder_refusal
@@ -166,6 +167,33 @@ async def test_a_broken_policy_runs_at_its_most_restrictive(
     assert row["status"] == "fail" and row["fix"]
     assert opened["code"] == "managed_by_policy"
     assert daemon.config.policy_closed and daemon.config.closed("sandbox")
+    # The data stays readable: the chat list still answers.
+    async with window(daemon) as ws:
+        listed = await ask(ws, {"type": "list_sessions"}, "session_list")
+    assert "sessions" in listed
+
+
+async def test_an_ignored_file_is_named_in_doctor(start: Callable[[str], Any]) -> None:
+    daemon: Daemon = await start("")
+    daemon.config._managed = managed_policy.ManagedPolicy(
+        WHERE, "ignored", "it is owned by user 1000, not root"
+    )
+    async with window(daemon) as ws:
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        report = await ask(ws, {"type": "run_diagnostics"}, "diagnostics_report")
+    assert state["managed"]["state"] == "ignored"
+    assert state["managed"]["locked_keys"] == []
+    row = next(c for c in report["checks"] if c["name"] == "policy")
+    assert row["status"] == "warn" and "owned by user 1000" in row["detail"]
+
+
+async def test_doctor_names_what_the_policy_overrode(start: Callable[[str], Any]) -> None:
+    daemon: Daemon = await start(ACTIVE)
+    daemon.config._managed_overrides = ["sandbox.default"]
+    async with window(daemon) as ws:
+        report = await ask(ws, {"type": "run_diagnostics"}, "diagnostics_report")
+    row = next(c for c in report["checks"] if c["name"] == "policy")
+    assert "overrides your sandbox.default" in row["detail"]
 
 
 async def test_an_mcp_server_not_on_the_list_never_starts() -> None:
