@@ -1237,6 +1237,16 @@ export interface RunDiagnostics extends ClientMessage {
 
 // TD-1706: ask for the audit store's usage rollups. Connection-scoped —
 // the audit database spans every session, so it carries no session id.
+/** TD-5399: what a backup of a newer version's data would take. */
+export interface PlanDataBackup extends ClientMessage {
+  type: "plan_data_backup";
+}
+
+/** TD-5399: copy the data folder whole, verify it, then carry on with this version. */
+export interface ContinueWithBackup extends ClientMessage {
+  type: "continue_with_backup";
+}
+
 export interface GetUsage extends ClientMessage {
   type: "get_usage";
 }
@@ -1545,6 +1555,8 @@ export type ClientMessageUnion =
   | DeleteMcpSecret
   | RunDiagnostics
   | GetUsage
+  | PlanDataBackup
+  | ContinueWithBackup
   | ExportUsage
   | ListArtifacts
   | OpenArtifact
@@ -2562,6 +2574,9 @@ export interface SetupState extends DaemonEvent {
   trusted_folders?: TrustedFolder[];
   /** UPGRADE-02: config.yaml keys this version ignores (a newer version's, or a typo). */
   config_unknown_keys?: string[];
+  /** A newer version's unknown safety setting closed a section (TD-5399):
+   *  one sentence each, naming the key and the effect. */
+  config_fail_closed?: string[];
   /** UPGRADE-02: a newer version wrote this data folder (its version); this one is read-only. */
   data_written_by?: string | null;
   /** CU-20: why the policy file could not be trusted (it reads as Off). */
@@ -3050,6 +3065,27 @@ export interface UsageRollup {
   completion_tokens: number;
   cost: number;
   classifier_cost: number;
+}
+
+/** TD-5399: where the backup would go, its size, and the free space there. */
+export interface DataBackupPlan extends DaemonEvent {
+  type: "data_backup_plan";
+  target: string;
+  files: number;
+  size_bytes: number;
+  free_bytes: number;
+  enough_space: boolean;
+  written_by: string;
+}
+
+/** TD-5399: the backup's result; on success, restart to carry on. */
+export interface DataBackupDone extends DaemonEvent {
+  type: "data_backup_done";
+  ok: boolean;
+  target: string;
+  files: number;
+  size_bytes: number;
+  error?: string;
 }
 
 export interface UsageReport extends DaemonEvent {
@@ -3868,6 +3904,8 @@ export type DaemonEventUnion =
   | DiagnosticsReport
   | UsageReport
   | FolderTrustLocal
+  | DataBackupPlan
+  | DataBackupDone
   | UsageExported
   | LogTrimmed
   | ConversationHistory

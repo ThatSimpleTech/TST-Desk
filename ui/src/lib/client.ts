@@ -123,6 +123,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "diagnostics_report", // TD-1104 doctor
   "usage_report", // TD-1706: was missing; the usage panel never loaded
   "folder_trust_local", // TD-5401
+  "data_backup_plan", // TD-5399
+  "data_backup_done", // TD-5399
   "usage_exported", // TD-1706
   "log_trimmed", // TD-2901: attach from a rotated seq
   "conversation_history", // TD-5201: what that rotated prefix held

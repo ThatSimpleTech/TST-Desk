@@ -74,6 +74,8 @@ READ_ONLY_MESSAGES = frozenset(
         "read_artifact_chunk",
         "search_sessions",
         "check_cu_permissions",
+        "plan_data_backup",
+        "continue_with_backup",
         "check_presets",
         "cancel_pairing",
         "cancel",
@@ -100,11 +102,44 @@ class DataReadOnly(RuntimeError):
 
 
 _read_only: NewerData | None = None
+# The newer version this folder was carried on from with a backup (TD-5399):
+# its settings may still name keys this build does not know; only those keys
+# (``_carried_keys``) stay tolerated, so a later typo is still an error.
+_continued_from: str | None = None
+_carried_keys: frozenset[str] = frozenset()
 
 
 def read_only() -> NewerData | None:
     """Why this process may not change its data folder, or None."""
     return _read_only
+
+
+def newer_writer() -> str | None:
+    """The newer version whose data this build is reading, or None.
+
+    Read-only mode names it; so does a folder carried on with a backup, whose
+    stamp remembers which version it came from.
+    """
+    if _read_only is not None:
+        return _read_only.written_by
+    return _continued_from
+
+
+def set_continued_from(version: str | None, keys: frozenset[str] = frozenset()) -> None:
+    global _continued_from, _carried_keys
+    _continued_from = version
+    _carried_keys = keys if version is not None else frozenset()
+
+
+def tolerated(key: str) -> bool:
+    """Whether a strict section's unknown *key* is tolerated (TD-5399).
+
+    In read-only mode, any; in a folder carried on with a backup, only a key
+    the newer version had written when the backup was made.
+    """
+    if _read_only is not None:
+        return True
+    return _continued_from is not None and key in _carried_keys
 
 
 def set_read_only(newer: NewerData | None) -> None:
@@ -151,8 +186,24 @@ def check_and_stamp(data_dir: Path, version: str) -> NewerData | None:
         # unnoticed. A newer app version on the stamp is newer data too.
         if isinstance(by, str) and is_newer_version(by, version):
             return NewerData(found if isinstance(found, int) else DATA_FORMAT, by)
+        carried = raw.get("continued_from")
+        # A build as new as the one the folder came from no longer needs it.
+        kept = carried if isinstance(carried, str) and is_newer_version(carried, version) else None
+        raw_keys = raw.get("carried_keys")
+        keys = (
+            frozenset(k for k in raw_keys if isinstance(k, str))
+            if kept is not None and isinstance(raw_keys, list)
+            else frozenset()
+        )
+        set_continued_from(kept, keys)
         if raw.get("format") == DATA_FORMAT and raw.get("written_by") == version:
+            if carried == kept:
+                return None
+            _write_stamp(path, version, kept, keys)
             return None
+        _write_stamp(path, version, kept, keys)
+        return None
+    set_continued_from(None)
     _write_stamp(path, version)
     return None
 
@@ -177,8 +228,18 @@ def is_newer_version(stamped: str, ours: str) -> bool:
     return theirs is not None and mine is not None and theirs > mine
 
 
-def _write_stamp(path: Path, version: str) -> None:
-    text = json.dumps({"format": DATA_FORMAT, "written_by": version}) + "\n"
+def _write_stamp(
+    path: Path,
+    version: str,
+    continued_from: str | None = None,
+    carried_keys: frozenset[str] = frozenset(),
+) -> None:
+    stamp: dict[str, object] = {"format": DATA_FORMAT, "written_by": version}
+    if continued_from is not None:
+        stamp["continued_from"] = continued_from
+        if carried_keys:
+            stamp["carried_keys"] = sorted(carried_keys)
+    text = json.dumps(stamp) + "\n"
     tmp = ""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

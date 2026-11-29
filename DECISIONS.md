@@ -21036,6 +21036,24 @@ names the tier and model of each response before its text; the window
 labels replies with it and shows a hand-over line when the tier changes.
 `set_brain_every_message` is a narrow message, like `set_tier_slug`.
 
+## 2026-11-29 — TD-5399: a newer version's safety settings fail closed; carrying on needs a verified backup (Class B)
+
+The manager's rules. An unknown key in a strict section (`shell`, `sandbox`,
+`remote`, `policy`) or in `overrides` is tolerated only when
+`data_version.newer_writer()` names a newer version: read-only mode, or a
+folder carried on after a backup, whose stamp keeps `continued_from` until a
+build at least that new runs. Then `shell` turns its read-only list off,
+`sandbox` runs on (or `require`) with network denied and no auto-allow,
+`remote` binds nothing, and `policy` turns skip-all off for the run (a
+property over the saved switch, which is not rewritten); each effect is a
+sentence in `setup_state.config_fail_closed` and a Doctor row. `ModelConfig`
+and `RemoteConfig` now refuse unknown keys: before, a top-level key or a
+`remote:` typo was dropped without a word, against TD-5160 and TD-5337. The
+backup (`data_backup.py`) copies every regular file, links not followed,
+checks free space first, verifies count and bytes against what it copied,
+and re-reads the stamp after writing it; a failure leaves the folder
+read-only.
+
 ## 2026-11-29 — TD-5401: the trust card masks for display only, within the manager's limits (Class B)
 
 `FolderTrustFile` loses 0.5.11's `secret` flag for `hidden` (a count) and
