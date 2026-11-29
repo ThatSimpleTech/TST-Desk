@@ -160,3 +160,17 @@ export function resolveShortcut(
 	if (sessionSlot(event) !== null) return "pick-session";
 	return null;
 }
+
+/** Swallow a held Escape's auto-repeats before any layer sees them (TD-5417,
+ *  INTERACT-01 b): each layer handles its own Escape, so a held key closed
+ *  them one after another. Installed on window, capture phase, the first
+ *  stop for every key event. Returns the remover. */
+export function swallowEscapeRepeats(target: Window = window): () => void {
+	const onKeydown = (event: KeyboardEvent): void => {
+		if (event.key !== "Escape" || !event.repeat) return;
+		event.preventDefault();
+		event.stopImmediatePropagation();
+	};
+	target.addEventListener("keydown", onKeydown, true);
+	return () => target.removeEventListener("keydown", onKeydown, true);
+}

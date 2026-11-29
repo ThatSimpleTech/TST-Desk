@@ -99,7 +99,7 @@
 	import { startWorkers } from '../workers-store.svelte.js';
 	import { startGoals } from '../goal-store.svelte.js';
 	import { startVoice } from '../voice.svelte.js';
-	import { modelSlot, resolveShortcut, sessionSlot } from '../shortcuts';
+	import { modelSlot, resolveShortcut, sessionSlot, swallowEscapeRepeats } from '../shortcuts';
 	import { pickSlot } from '../model-pick';
 	import { sessionIdAtSlot, stepSessionId } from '../rail';
 	import { sessionOrderAcross } from '../machines';
@@ -282,6 +282,7 @@
 		void startUpdates().then((off) => {
 			offUpdates = off;
 		});
+		const offEscapeRepeats = swallowEscapeRepeats();
 		let offFieldUndo = () => {};
 		void startFieldUndo().then((off) => {
 			offFieldUndo = off;
@@ -332,6 +333,7 @@
 			offGoals();
 			offVoice();
 			offUpdates();
+			offEscapeRepeats();
 			offFieldUndo();
 			offCloseHint();
 			offQuickEntryPermission();
