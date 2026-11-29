@@ -294,3 +294,38 @@ async def test_one_chat_that_cannot_be_revived_does_not_stop_the_rest(
     finally:
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
+
+
+async def test_search_catches_up_a_chat_without_reviving_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PERF-02: what a chat logged but never indexed (a crash mid-reply) is
+    # indexed at start; the chat itself waits until it is used.
+    from tstd.protocol import AssistantDelta, TurnComplete, UserTurn
+    from tstd.session_persist import SessionPersist
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    (sid,) = await _seed(data, work, 1)
+    persist = SessionPersist(data, log_max_events=10_000)
+    for seq, event in enumerate(
+        (
+            UserTurn(session_id=sid, turn_id="t9", content="walrus migration", seq=1),
+            AssistantDelta(session_id=sid, delta="the walrus plan", seq=1),
+            TurnComplete(session_id=sid, tokens=1, cost=0.0, tier="brain", duration=0.1, seq=1),
+        ),
+        start=1000,
+    ):
+        persist.append_event(sid, event.model_copy(update={"seq": seq}))
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        assert daemon.session_registry.get(sid) is None, "not revived"
+        seen = await asyncio.to_thread(daemon._session_index.indexed_seq, sid)
+        assert seen is not None and seen >= 1002, "indexed up to the last logged event"
+    finally:
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)

@@ -3361,7 +3361,8 @@ class Daemon:
         """Revive each waiting chat whose stored state says it was mid-work."""
         settled = {"idle", "interrupted", "complete", *TERMINAL_STATES}
         cut = [r for r in self._restore_pending.values() if r.state not in settled]
-        for record in sorted(cut, key=lambda r: r.updated_at, reverse=True):
+        order = sorted(cut, key=lambda r: r.updated_at, reverse=True)
+        for done, record in enumerate(order, start=1):
             if self._shutdown_event.is_set():
                 return
             try:
@@ -3371,7 +3372,8 @@ class Daemon:
                     "chat revive failed",
                     extra={"extra_fields": {"session_id": record.session_id}},
                 )
-            self._start_step("revived a chat cut off mid-work")
+            self._restore_progress = (done, len(order))
+            self._start_step(f"reviving {done}/{len(order)}")
 
     async def _catch_up_unrevived(self) -> int:
         """Index what each not-yet-revived chat logged but never indexed. Returns how many."""

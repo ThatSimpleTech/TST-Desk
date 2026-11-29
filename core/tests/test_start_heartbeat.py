@@ -41,12 +41,12 @@ def test_the_beat_carries_a_count_the_work_advances(tmp_path: Path) -> None:
         beat.stop()
 
 
-async def _chats(data: Path, count: int) -> None:
+async def _chats(data: Path, count: int, state: str = "idle") -> None:
     from tstd.session_store import SessionStore
 
     store = SessionStore(data)
     for n in range(count):
-        await store.upsert(f"s{n}", str(data / "ws"), "idle")
+        await store.upsert(f"s{n}", str(data / "ws"), state)
 
 
 async def _listening(daemon: object) -> None:
@@ -69,7 +69,8 @@ async def test_the_count_moves_once_per_revived_chat_and_never_on_a_clock(
 
     from tstd.daemon import Daemon
 
-    await _chats(tmp_path, 3)
+    # Cut off mid-work, so the background revives them (PERF-02).
+    await _chats(tmp_path, 3, "running")
     beat = StartHeartbeat(tmp_path).start()
     daemon = Daemon(data_dir=tmp_path, start_heartbeat=beat)
     assert beat.progress >= 5, "each store the constructor opens is a step"
