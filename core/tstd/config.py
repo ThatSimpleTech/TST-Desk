@@ -35,6 +35,7 @@ from pydantic import (
     model_validator,
 )
 
+from .data_version import newer_writer, tolerated
 from .effort import DEFAULT_EFFORT, LEGACY_ULTRACODE, EffortLevel
 from .endpoint_gate import ModelConcurrencyConfig
 from .hooks_config import HooksConfig
@@ -1088,6 +1089,13 @@ class SandboxDefaults(BaseModel):
     network: Literal["deny", "allowlist"] = "deny"
     auto_allow: bool = False
     hidden_paths: list[str] = Field(default_factory=list, max_length=100)
+    # TD-5399: closed by a newer version's unknown sandbox setting; a
+    # workspace cannot loosen it then (shell_sandbox.effective).
+    _locked: bool = PrivateAttr(default=False)
+
+    @property
+    def locked(self) -> bool:
+        return self._locked
 
     @field_validator("default", mode="before")
     @classmethod
@@ -1565,7 +1573,11 @@ class RemoteConfig(BaseModel):
 
     ``port`` pins the listener port (TD-5005). 0 means the port the
     listener last used while remote attach was on, else a random one.
+    Unknown keys are refused (TD-5160, TD-5399): ignored, a misspelt key
+    here was dropped without a word.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     bind: str = ""
     port: int = 0
@@ -1852,13 +1864,39 @@ class JudgmentsConfig(BaseModel):
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
+    # TD-5399: a top-level key this build does not know is caught, then
+    # ignored and named (or, for a safety section, handled as one), not
+    # dropped without a word.
+    model_config = ConfigDict(extra="forbid")
+
     # UPGRADE-02: keys this build does not know (a newer build's settings,
     # or a typo), ignored at load and named in the window. Dotted paths.
     _unknown_keys: list[str] = PrivateAttr(default_factory=list)
 
+    # TD-5399: what a newer version's unknown safety settings turned off or
+    # on here, each a sentence for the banner and Doctor.
+    _fail_closed: list[str] = PrivateAttr(default_factory=list)
+
     @property
     def unknown_keys(self) -> list[str]:
         return list(self._unknown_keys)
+
+    @property
+    def fail_closed(self) -> list[str]:
+        return list(self._fail_closed)
+
+    def closed(self, section: str) -> bool:
+        """Whether a newer version's unknown *section* setting closed it (TD-5399)."""
+        return bool(self._fail_closed) and any(
+            k == section or k.startswith(section + ".") for k in self._unknown_keys
+        )
+
+    @property
+    def policy_closed(self) -> bool:
+        """A newer version's unknown ``policy`` key: every tool asks (TD-5399)."""
+        return bool(self._fail_closed) and any(
+            k == "policy" or k.startswith("policy.") for k in self._unknown_keys
+        )
 
     # Empty is a valid catalog (TD-5172): a new install has no model yet,
     # and the first-run walkthrough adds one.
@@ -2291,6 +2329,9 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
     # The file itself is never changed here, so the key survives.
     candidate: dict[str, Any] = data
     unknown: list[str] = []
+    # TD-5399: a strict section's unknown key is tolerated only in data a
+    # newer version wrote, and then the section fails closed.
+    newer = newer_writer()
     for _ in range(_MAX_UNKNOWN_PASSES):
         try:
             config = ModelConfig.model_validate(candidate)
@@ -2306,6 +2347,8 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
             candidate = stripped
             continue
         config._unknown_keys = unknown
+        if newer is not None:
+            config._fail_closed = _close_sections(config, unknown, newer)
         if unknown:
             _config_log.warning(
                 "config.yaml has keys this version does not know; they are ignored",
@@ -2327,13 +2370,53 @@ STRICT_SECTIONS = frozenset({"shell", "sandbox", "policy", "remote"})
 def _ignorable(loc: tuple[int | str, ...], kind: str) -> bool:
     """An unknown key a newer build may have written, not a refusal on purpose.
 
-    A preset's ``overrides`` is a whitelist (what one model entry may change);
-    a key outside it stays an error, so nobody believes it applied. So does
-    one under a :data:`STRICT_SECTIONS` section.
+    A preset's ``overrides`` is a whitelist (what one model entry may change)
+    and a :data:`STRICT_SECTIONS` key may be a misspelt off switch, so both
+    stay errors (TD-5160), unless a newer version wrote this data (TD-5399):
+    then an override is ignored and named, and a strict section fails closed.
     """
-    if kind != "extra_forbidden" or "overrides" in loc:
+    if kind != "extra_forbidden":
         return False
-    return not (loc and loc[0] in STRICT_SECTIONS)
+    if "overrides" in loc or (loc and loc[0] in STRICT_SECTIONS):
+        return tolerated(".".join(str(p) for p in loc))
+    return True
+
+
+def _close_sections(config: ModelConfig, unknown: list[str], newer: str) -> list[str]:
+    """Run each strict section with an unknown key at its most restrictive setting.
+
+    The manager's rule for TD-5399: ignoring a newer version's key there could
+    drop a restriction it added, so the section closes instead. Returns one
+    sentence per section, naming the key and the effect.
+    """
+    by_section: dict[str, list[str]] = {}
+    for key in unknown:
+        head = key.split(".", 1)[0]
+        if head in STRICT_SECTIONS:
+            by_section.setdefault(head, []).append(key)
+    effects: list[str] = []
+    for section, keys in sorted(by_section.items()):
+        named = ", ".join(keys)
+        if section == "shell":
+            config.shell.read_only.enabled = False
+            effect = "no shell command runs without asking"
+        elif section == "sandbox":
+            if config.sandbox.default != "require":
+                config.sandbox.default = "on"
+            config.sandbox.auto_allow = False
+            config.sandbox.network = "deny"
+            config.sandbox._locked = True
+            effect = "the shell sandbox is on, with no network and nothing auto-allowed"
+        elif section == "remote":
+            config.remote.bind = ""
+            effect = "remote attach is off"
+        else:  # policy: no user-level section here; the daemon reads this list
+            effect = "every tool asks for approval (skip all approvals is off)"
+        effects.append(
+            f"{effect[0].upper()}{effect[1:]} because this data was written by TST Desk "
+            f"{newer}, whose setting {named} this version does not know."
+        )
+    return effects
 
 
 def _config_error(e: ValidationError, source: Path) -> ConfigError:

@@ -1859,6 +1859,24 @@ class RunDiagnostics(ClientMessage):
     type: Literal["run_diagnostics"] = "run_diagnostics"
 
 
+class PlanDataBackup(ClientMessage):
+    """Ask what a backup of a newer version's data folder would take (TD-5399).
+
+    Answered by ``data_backup_plan``. Works in read-only mode.
+    """
+
+    type: Literal["plan_data_backup"] = "plan_data_backup"
+
+
+class ContinueWithBackup(ClientMessage):
+    """Copy the whole data folder, verify it, then carry on with this version (TD-5399).
+
+    Answered by ``data_backup_done``. Works in read-only mode: it is the way out.
+    """
+
+    type: Literal["continue_with_backup"] = "continue_with_backup"
+
+
 class GetUsage(ClientMessage):
     """Ask for the audit store's usage rollups (TD-1706).
 
@@ -4340,6 +4358,9 @@ class SetupState(DaemonEvent):
     # UPGRADE-02: config.yaml keys this version does not know, ignored at load
     # (a newer version's setting, or a typo). Dotted paths.
     config_unknown_keys: list[str] = Field(default_factory=list)
+    # TD-5399: a newer version's unknown safety setting closed a section;
+    # one sentence each, naming the key and the effect.
+    config_fail_closed: list[str] = Field(default_factory=list)
     # UPGRADE-02: a newer version wrote this data folder (its version), so
     # this one runs read-only and changes nothing in it. None: not so.
     data_written_by: str | None = None
@@ -4850,6 +4871,31 @@ class UsageRollup(BaseModel):
     completion_tokens: int = Field(ge=0)
     cost: float = Field(ge=0)
     classifier_cost: float = Field(default=0.0, ge=0)
+
+
+class DataBackupPlan(DaemonEvent):
+    """Where the backup would go, its size, and the free space there (TD-5399)."""
+
+    type: Literal["data_backup_plan"] = "data_backup_plan"
+    seq: int = 1
+    target: str
+    files: int
+    size_bytes: int
+    free_bytes: int
+    enough_space: bool
+    written_by: str
+
+
+class DataBackupDone(DaemonEvent):
+    """The backup's result; on success, restart to carry on (TD-5399)."""
+
+    type: Literal["data_backup_done"] = "data_backup_done"
+    seq: int = 1
+    ok: bool
+    target: str
+    files: int
+    size_bytes: int
+    error: str = ""
 
 
 class UsageReport(DaemonEvent):
@@ -5629,6 +5675,8 @@ ClientMessageT = Annotated[
     | DeleteMcpSecret
     | RunDiagnostics
     | GetUsage
+    | PlanDataBackup
+    | ContinueWithBackup
     | ExportUsage
     | DeleteApiKey
     | ListArtifacts
@@ -5759,6 +5807,8 @@ DaemonEventT = Annotated[
     | ConfigValueRejected
     | DiagnosticsReport
     | UsageReport
+    | DataBackupPlan
+    | DataBackupDone
     | UsageExported
     | LogTrimmed
     | ConversationHistory
@@ -5913,6 +5963,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "delete_mcp_secret",
         "run_diagnostics",
         "get_usage",
+        "plan_data_backup",
+        "continue_with_backup",
         "export_usage",
         "list_artifacts",
         "open_artifact",
@@ -6041,6 +6093,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "config_editor",
         "config_value_rejected",
         "diagnostics_report",
+        "data_backup_plan",
+        "data_backup_done",
         "usage_report",
         "usage_exported",
         "log_trimmed",

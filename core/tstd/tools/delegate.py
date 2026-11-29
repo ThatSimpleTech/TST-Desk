@@ -848,6 +848,7 @@ def _child_dispatcher(
         workspace=parent_dispatcher.workspace,
     )
     child_dispatcher.skip_all_fn = parent_dispatcher.skip_all_fn
+    child_dispatcher.ask_everything_fn = parent_dispatcher.ask_everything_fn
     child_dispatcher.autonomy_fn = parent_dispatcher.autonomy_fn
     child_dispatcher.run_permissions_fn = parent_dispatcher.run_permissions_fn
     child_dispatcher.on_class_c = parent_dispatcher.on_class_c
