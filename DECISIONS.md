@@ -21114,3 +21114,23 @@ its emoji, input-method and Unicode submenus; a text field's menu starts
 with Undo and Redo, sent as TD-5407's `edit-command`. The window shows its
 own menu on a link. macOS and Windows have no such download path from the page, and
 the window's own link menu covers them.
+
+## 2026-11-29 — Item 12: a managed policy file, a chained audit log, the OS trust store (Class B)
+
+Approved by the manager (item12-proposal), with three conditions.
+- TD-5419: a machine-level `policy.yaml` per OS (Linux `/etc/tst-desk/`,
+  macOS `/Library/Application Support/TST Desk/`, Windows
+  `%ProgramData%\TST Desk\`), one file format everywhere, so MDM, Intune,
+  Jamf and GPO can deploy it. It is read only when owned by root, SYSTEM or
+  an administrator and not writable by the user (a user-owned "managed"
+  policy means nothing); otherwise it is ignored and Doctor says so. A file
+  that does not parse fails closed, but the window opens, names the file and
+  line, and the user's data stays readable.
+- TD-5420: every audit row is hash-chained with an HMAC; the key lives in
+  the OS keychain, or, when that is unavailable, in a 0600 key file in the
+  data folder, with Doctor saying so. The log never stops recording for a
+  missing key store. It is evidence, not prevention: someone holding the
+  database and the key can rewrite it.
+- TD-5424: `rustls-platform-verifier` in the shell and `truststore` in the
+  daemon (both permissive), so the OS certificate store is trusted, plus
+  `network.ca_file` and `network.proxy`.
