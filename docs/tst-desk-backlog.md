@@ -15892,6 +15892,71 @@ The audit of 0.5.12 found readable instructions hidden in the card's masks, then
 
 **Size:** 3 · **Status:** Done
 
+## Item 12 — the enterprise layer, with no server (the UI inspection of 2026-11-28)
+
+The report's "Fix first" item 12: SETREST-36, DOCS-25, ENTERPRISE-02, STATES2-01, ENTERPRISE-01, DOCS-13, DOCS-18. The scope is item 12's own list; the rest of DOCS-13 (OTLP, mTLS, a key helper, safe mode, retention, release pinning) is out, and the admin guide says which is planned. Approved by the manager with the order: TD-5424, then TD-5419, then TD-5420, TD-5421 and TD-5423, then TD-5422, TD-5425 and TD-5426.
+
+### TD-5424 — The OS trust store, a CA file and a proxy (ENTERPRISE-01)
+
+- [ ] The shell's updater trusts the OS certificate store (rustls-platform-verifier); the daemon does too (truststore, injected at start).
+- [ ] `network.ca_file` adds a CA bundle and `network.proxy` names a proxy for the daemon's outbound requests; an MCP server can opt out with `use_proxy: false`.
+- [ ] Doctor makes one TLS request to each configured host and names a certificate failure plainly.
+- [ ] `SSL_CERT_FILE` and these settings are documented.
+
+**Size:** 5 · **Status:** Ready
+
+### TD-5419 — A managed policy file (SETREST-36, DOCS-13)
+
+- [ ] A machine-level `policy.yaml` (Linux `/etc/tst-desk/`, macOS `/Library/Application Support/TST Desk/`, Windows `%ProgramData%\TST Desk\`) is read only when owned by root, SYSTEM or an administrator and not writable by the user; otherwise it is ignored and Doctor says why.
+- [ ] `lock:` pins config keys; `allow:` lists MCP servers, model hosts and workspace roots; `updates:` sets automatic updates. It merges over config.yaml; what it overrides is named in Doctor.
+- [ ] Every locked control in Settings shows "Managed by your organisation" and the file's path.
+- [ ] A policy file that does not parse fails closed: the window opens, says which file and line failed, runs at its most restrictive, and the user's data stays readable.
+
+**Size:** 8 · **Status:** Ready
+
+### TD-5420 — A tamper-evident audit log (ENTERPRISE-02)
+
+- [ ] Every audit row carries `prev_hash`, `row_hash` and an HMAC; existing rows are chained from a genesis marker.
+- [ ] The HMAC key is in the OS keychain; when the keychain is unavailable the chain still runs with a 0600 key file in the data folder and Doctor says "integrity key not in the OS keychain". Recording never stops for a missing key store.
+- [ ] Doctor verifies the chain and names the first bad row; audit.db and its WAL/SHM are created 0600.
+- [ ] README says exactly what the chain guarantees.
+
+**Size:** 5 · **Status:** Ready
+
+### TD-5421 — An audit view and export (DOCS-25)
+
+- [ ] An Audit view shows tool calls, decisions, approvals (who, from which device), judgments, hook runs, network egress and model calls, filtered by session, tool, class, decision, approver, date.
+- [ ] CSV or JSONL export of the filtered rows, with the chain check in its header; `tst audit export`.
+- [ ] `get_audit_rows` / `audit_rows` are loopback-only and paged.
+
+**Size:** 5 · **Status:** Ready
+
+### TD-5423 — A worker's tool calls are in the audit log and Activity (STATES2-01)
+
+- [ ] Delegate, workflow task and checker sessions record each tool call, its class, the approval outcome and its result with `worker_id` and `parent_call_id`.
+- [ ] They show in Activity nested under the delegate or workflow row, and in the export.
+
+**Size:** 5 · **Status:** Ready
+
+### TD-5422 — The audit log forwarded with no server (ENTERPRISE-02)
+
+- [ ] `audit.forward: off | jsonl | oslog`, off by default: a rotating 0600 `audit.jsonl` of redacted rows with their row hashes, or the OS log.
+- [ ] Nothing is sent over the network.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5425 — A support bundle (DOCS-13)
+
+- [ ] Settings → About → "Save a support bundle…" and `tst support-bundle` write a zip: Doctor report, versions, redacted config and policy, the end of the scrubbed logs, the data stamp, the audit chain status, and the data folder's file names and sizes; no chats, audit db, keys or memory. It shows what it will include first.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5426 — An admin and security guide (DOCS-18)
+
+- [ ] `docs/admin-guide.md`: OS matrix and prerequisites, silent install per package, where everything lives per OS, backup, uninstall and full removal, update control and the policy file, proxy and TLS, logs and the support bundle, a hardening checklist, and what of DOCS-13 is planned.
+
+**Size:** 3 · **Status:** Ready
+
 ## 0.5.14
 
 ### TD-5416 — Every event the daemon sends outside the log reaches the window
