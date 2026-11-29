@@ -206,14 +206,16 @@ _LOG_URL = re.compile(r"(?i)\b(https?|wss?)://[^\s\"'<>]*[^\s\"'<>).,;:!?]")
 
 
 def _url_class(match: re.Match[str]) -> str:
-    from .net_log import host_class
+    from .net_log import host_class, named_host_labels
 
     try:
         host = urlsplit(match.group(0)).hostname or ""
     except ValueError:
         # Already cleaned (``http://[lan]``), or not a URL urlsplit reads.
         inner = re.match(r"(?i)[a-z]+://\[([^\]]*)\]", match.group(0))
-        if inner is not None and inner.group(1) in _HOST_CLASSES:
+        if inner is not None and (
+            inner.group(1) in _HOST_CLASSES or inner.group(1) in named_host_labels()
+        ):
             return f"{match.group(1)}://[{inner.group(1)}]"
         return f"{match.group(1)}://[internet]"
     return f"{match.group(1)}://[{host_class(host)}]"
