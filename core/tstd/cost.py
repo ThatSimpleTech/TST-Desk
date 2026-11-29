@@ -158,6 +158,8 @@ class PriorSpend:
     today_cost: float = 0.0
     today_tokens: int = 0
     classifier_cost: float = 0.0
+    # The local day ``today_*`` counted; past midnight they no longer count.
+    day: date = field(default_factory=date.today)
 
     @property
     def total(self) -> float:
@@ -440,16 +442,17 @@ class CostTracker:
     def day_cost(self) -> float:
         """Total cost of calls made today (dollars)."""
         today = date.today()
+        carried = self._prior.today_cost if self._prior.day == today else 0.0
         return round(
-            self._prior.today_cost
-            + sum(c.cost for c in self._calls if c.timestamp.date() == today),
+            carried + sum(c.cost for c in self._calls if c.timestamp.date() == today),
             6,
         )
 
     def day_tokens(self) -> int:
         """Total tokens consumed today."""
         today = date.today()
-        return self._prior.today_tokens + sum(
+        carried = self._prior.today_tokens if self._prior.day == today else 0
+        return carried + sum(
             c.prompt_tokens + c.completion_tokens
             for c in self._calls
             if c.timestamp.date() == today

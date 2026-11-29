@@ -47,7 +47,7 @@ from .sandbox.proxy import EgressDecision
 from .session import EventSubscriber, Session, SessionEventLog
 
 if TYPE_CHECKING:
-    from .cost import CallRecord
+    from .cost import CallRecord, PriorSpend
 
 log = get_logger("tstd.audit")
 
@@ -153,16 +153,41 @@ class AuditWriter:
             self._drain_task = None
         await asyncio.to_thread(self._store.close)
 
-    async def flush_session(self, session_id: str) -> None:
-        """Write what *session_id* has buffered or queued, and wait for it.
+    async def read_spend(self, session_id: str) -> PriorSpend:
+        """What *session_id* has spent, read from this writer's own store.
 
-        JOURNEY1-14: a chat's loop that starts again in the same run reads
-        its earlier spend from the store; calls still in this writer would
-        be missing from it.
+        JOURNEY1-14: the read goes through the write queue, after the chat's
+        buffered calls, so it sees every call this run made, and it reads
+        the store this writer keeps, so a memory-only audit counts too.
+        Raises when the read fails: the caller must not take that as $0.
         """
+        from .audit_queries import session_spend
+
         self._flush_pending_model_calls(session_id)
-        if self._drain_task is not None and not self._drain_task.done():
-            await self._queue.join()
+        loop = asyncio.get_running_loop()
+        done: asyncio.Future[PriorSpend] = loop.create_future()
+
+        def _op() -> None:
+            try:
+                found = session_spend(self._store, session_id)
+            except Exception as e:
+                loop.call_soon_threadsafe(_settle, None, e)
+                return
+            loop.call_soon_threadsafe(_settle, found, None)
+
+        def _settle(found: PriorSpend | None, error: Exception | None) -> None:
+            if done.done():
+                return
+            if error is not None:
+                done.set_exception(error)
+            elif found is not None:
+                done.set_result(found)
+
+        if self._drain_task is None or self._drain_task.done():
+            await asyncio.to_thread(_op)
+        else:
+            self._enqueue(session_id, _op)
+        return await done
 
     # ── Producers (event loop thread, never block) ─────────────────────
 

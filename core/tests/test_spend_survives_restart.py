@@ -8,6 +8,7 @@ what the audit store says the chat spent before.
 
 from __future__ import annotations
 
+import asyncio
 import time
 from pathlib import Path
 
@@ -20,7 +21,7 @@ from tests.test_dispatch import make_config, start_loop
 from tstd.audit import AuditStore
 from tstd.audit_queries import session_spend
 from tstd.boundary_config import BoundaryConfig, CapsSection
-from tstd.cost import CostTracker, PriorSpend
+from tstd.cost import CallRecord, CostTracker, PriorSpend
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider
 from tstd.protocol import SessionState as SessionStateEvent
@@ -108,3 +109,94 @@ async def test_the_daemon_reads_a_chats_earlier_spend(tmp_path: Path) -> None:
         assert prior.by_tier == {"brain": 0.07}
     finally:
         await daemon._shutdown()
+
+
+# ── Review of TD-5394 ─────────────────────────────────────────────────
+
+
+def _record(tier: str, cost: float) -> CallRecord:
+    return CallRecord(
+        tier=tier,
+        model="m",
+        prompt_tokens=100,
+        cached_prompt_tokens=0,
+        completion_tokens=10,
+        uncached_prompt_tokens=100,
+        prompt_cost=cost,
+        cached_cost=0.0,
+        completion_cost=0.0,
+        cost=cost,
+    )
+
+
+async def test_a_memory_only_audit_still_counts_this_runs_calls() -> None:
+    # A loop that restarts within one run reads what this run spent, through
+    # the writer's own store, buffered turn calls and classifier calls too.
+    from tstd.audit_open import MEMORY
+    from tstd.audit_writer import AuditWriter
+
+    store = AuditStore(MEMORY)
+    store.append_session("s1", "/w", 1.0)
+    writer = AuditWriter(store)
+    writer.start()
+    try:
+        writer.record_model_call("s1", _record("brain", 0.04), is_classifier=False)  # buffered
+        writer.record_model_call("s1", _record("worker", 0.002), is_classifier=True)
+        prior = await writer.read_spend("s1")
+        assert prior.by_tier == {"brain": 0.04}
+        assert round(prior.classifier_cost, 6) == 0.002
+    finally:
+        await writer.close()
+
+
+async def test_a_spend_that_cannot_be_read_pauses_instead_of_starting_at_zero(
+    tmp_path: Path,
+) -> None:
+    from tstd.loop import SPEND_UNKNOWN
+
+    session, dispatcher = make_echo_session(
+        tmp_path, BoundaryConfig(caps=CapsSection(spend_usd=0.10))
+    )
+
+    async def unreadable() -> PriorSpend:
+        raise OSError("audit.db is locked")
+
+    session.prior_spend_loader = unreadable
+    mock = MockProvider(sequences=big_tool_call_sequence())
+    runner = await start_loop(
+        session, TierRouter(lead_turns=3), mock, make_config(), None, dispatcher
+    )
+    try:
+        await session.add_user_message("hi")
+        await wait_for_state(session, "paused")
+        reasons = [
+            e.reason
+            for e in session.event_log.all_events
+            if isinstance(e, SessionStateEvent) and e.state == "paused"
+        ]
+        assert reasons == [SPEND_UNKNOWN]
+        assert mock.calls == []
+        await session.resume()  # the person goes on without it
+        for _ in range(250):
+            if mock.calls:
+                break
+            await asyncio.sleep(0.02)
+        assert mock.calls, "after Resume the turn runs"
+    finally:
+        await runner.cancel()
+
+
+def test_yesterdays_carried_spend_is_not_todays_after_midnight() -> None:
+    from datetime import date, timedelta
+
+    tracker = CostTracker(make_config())
+    tracker.carry(
+        PriorSpend(
+            by_tier={"brain": 0.05},
+            today_cost=0.05,
+            today_tokens=500,
+            day=date.today() - timedelta(days=1),
+        )
+    )
+    assert tracker.session_cost() == 0.05
+    assert tracker.day_cost() == 0.0 and tracker.day_tokens() == 0

@@ -2760,11 +2760,10 @@ class Daemon:
         return AuditStore(audit_db_path(self.data_dir))
 
     async def _prior_spend(self, session_id: str) -> PriorSpend:
-        """What *session_id* spent before now, from the audit store (JOURNEY1-14)."""
+        """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable."""
         writer = self._audit_writer
         if writer is not None:
-            # Calls this run has queued but not written yet still count.
-            await writer.flush_session(session_id)
+            return await writer.read_spend(session_id)
 
         def _query() -> PriorSpend:
             store = self._audit_reader()
