@@ -59,6 +59,7 @@ async def test_the_window_is_told_what_the_policy_pins(start: Callable[[str], An
     assert "policy.skip_all" in managed["locked_keys"]
     assert managed["allow"]["model_hosts"] == ["models.corp.example"]
     assert managed["automatic_updates"] is False
+    assert managed["remote_attach_off"] is True
     row = next(c for c in report["checks"] if c["name"] == "policy")
     assert row["status"] == "ok" and "locks" in row["detail"] and str(WHERE) in row["detail"]
 

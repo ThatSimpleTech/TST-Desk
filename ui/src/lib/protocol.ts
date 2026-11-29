@@ -2522,6 +2522,8 @@ export interface ManagedState {
   automatic_updates?: boolean | null;
   channel_pin?: string | null;
   closed?: string[];
+  // Remote attach cannot be turned on: pinned off, or the file is broken.
+  remote_attach_off?: boolean;
 }
 
 export interface SetupState extends DaemonEvent {

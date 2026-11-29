@@ -46,7 +46,7 @@
 	import { openPairDialog } from '../pair-device.svelte.js';
 	import Icon from './Icon.svelte';
 	import ManagedNote from './ManagedNote.svelte';
-	import { isManaged, managedNote } from '../managed';
+	import { managedNote } from '../managed';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -62,7 +62,9 @@
 	let showLegacy = $state(false);
 	// TD-5419: a pinned bind or a broken policy file decides remote attach;
 	// turning it off is never refused, so only On is held.
-	let remoteManaged = $derived(isManaged(settings.managed, 'remote.bind'));
+	// The daemon says whether the policy keeps remote attach off; a pin to
+	// an address leaves the switch to the person (TD-5419).
+	let remoteManaged = $derived(settings.managed?.remote_attach_off === true);
 
 	const SECTION_LABEL: Record<SettingsSection, string> = {
 		appearance: 'Appearance',

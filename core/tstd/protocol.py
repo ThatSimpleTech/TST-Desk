@@ -4295,6 +4295,9 @@ class ManagedState(BaseModel):
     automatic_updates: bool | None = None
     channel_pin: str | None = None
     closed: list[str] = Field(default_factory=list)
+    # Remote attach cannot be turned on: pinned off, or the file is broken.
+    # A pin to an address leaves the switch to the person.
+    remote_attach_off: bool = False
 
 
 class SetupState(DaemonEvent):

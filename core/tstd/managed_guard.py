@@ -164,6 +164,7 @@ def managed_state(config: ModelConfig) -> ManagedState | None:
         automatic_updates=updates.automatic,
         channel_pin=updates.channel_pin,
         closed=config.managed_closed,
+        remote_attach_off=policy.broken or remote_off(config),
     )
 
 
