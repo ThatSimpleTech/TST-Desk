@@ -147,8 +147,11 @@ async def advance_autonomy(session: Session) -> bool:
                 except Exception:
                     log.exception("validator drift check failed")
                 if not await apply_drift_result(session, result):
-                    session.autonomy_steps_queued += 1
-                    await session.add_user_message(continue_prompt(charter, session.autonomy_turns))
+                    from ..session import QueuedUserMessage
+
+                    prompt = continue_prompt(charter, session.autonomy_turns)
+                    step = QueuedUserMessage(display=prompt, provider=prompt, autonomy_step=True)
+                    await session.add_user_message(step)
                     return True
             else:
                 session.autonomy_stop_reason = reason

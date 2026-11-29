@@ -47,30 +47,33 @@ def test_a_restored_count_routes_as_before_the_restart() -> None:
 
 def test_an_unattended_runs_steps_are_not_new_messages() -> None:
     from tstd.loop import brain_opens_this_message
-    from tstd.session import Session
+    from tstd.session import QueuedUserMessage, Session
 
     session = Session("/tmp/ws")
     session.brain_every_message = lambda: True
     config = object()
-    session.autonomy = True
-    assert brain_opens_this_message(session, config) is True, "the run's first message"  # type: ignore[arg-type]
-    session.autonomy_turns = 1
-    session.autonomy_steps_queued = 1  # the runner queued a continue prompt
-    assert brain_opens_this_message(session, config) is False, "a continue prompt"  # type: ignore[arg-type]
-    # The run stopped; the person types: their message, the Brain opens it.
-    session.autonomy_stop_reason = "breaker:tool_loop"
-    assert brain_opens_this_message(session, config) is True  # type: ignore[arg-type]
+    step = QueuedUserMessage(display="go on", provider="go on", autonomy_step=True)
+    assert brain_opens_this_message(session, config, step) is False  # type: ignore[arg-type]
+    # The person's own message, whenever it comes, opens with the Brain.
+    mine = QueuedUserMessage.plain("one more thing")
+    assert brain_opens_this_message(session, config, mine) is True  # type: ignore[arg-type]
 
 
-async def test_the_runner_marks_its_continue_prompt(tmp_path: Path) -> None:
+async def test_the_runner_marks_its_continue_prompt_and_a_restart_keeps_it(
+    tmp_path: Path,
+) -> None:
     from tests.test_autonomy_loop import _wire_autonomy, make_charter
     from tstd.autonomy.runner import advance_autonomy
+    from tstd.queued_messages import messages_from_rows, queue_rows
     from tstd.session import Session
 
     session = Session(str(tmp_path))
     _wire_autonomy(session, make_charter())
     assert await advance_autonomy(session) is True
-    assert session.autonomy_steps_queued == 1
+    queued = await session.wait_for_user_message()
+    assert queued is not None and queued.autonomy_step
+    (back,) = messages_from_rows(queue_rows([queued]))
+    assert back.autonomy_step, "a held continue prompt is still one after a restart"
 
 
 @pytest.fixture

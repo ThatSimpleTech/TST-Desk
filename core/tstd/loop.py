@@ -671,20 +671,18 @@ async def _refuse_prompt(
     await _emit_turn_complete(session, tier, turn_start, tracker, error_code="hook_blocked")
 
 
-def brain_opens_this_message(session: Session, config: ModelConfig) -> bool:
+def brain_opens_this_message(
+    session: Session, config: ModelConfig, queued: QueuedUserMessage
+) -> bool:
     """Whether the team's "Brain opens every message" applies to this turn.
 
     An unattended run's continue prompts are not the person's messages: the
     Brain opens the run, and its steps go on with the chat's count (TD-5393
-    review), or every step would be a Brain call. A message the person types
-    after the run stopped is theirs again. Each call takes one turn.
+    review), or every step would be a Brain call. The mark is on the queued
+    message itself, so the person's own message is never taken for one.
     """
-    if session.autonomy_steps_queued > 0:
-        session.autonomy_steps_queued -= 1
-        if session.autonomy and session.autonomy_stop_reason is None:
-            return False
-        # The run ended with a prompt never taken: nothing else is the run's.
-        session.autonomy_steps_queued = 0
+    if queued.autonomy_step:
+        return False
     if session.brain_every_message is not None:
         return session.brain_every_message()
     team = config.presets.get(config.active_preset)
@@ -2296,7 +2294,7 @@ async def agent_loop(
         # lead count again here; otherwise the chat's count goes on.
         # Read live, so a switch flipped in Settings applies from the next
         # message, not only to chats opened after it.
-        router.set_per_message(brain_opens_this_message(session, config))
+        router.set_per_message(brain_opens_this_message(session, config, queued))
         router.begin_user_turn()
         # consult's per-turn cap (TD-5119) counts from here.
         session.consult_tally.used = 0
