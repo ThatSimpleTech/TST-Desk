@@ -1,0 +1,177 @@
+"""The machine-level policy file (TD-5419): who may own it, what it says, what it does."""
+
+from __future__ import annotations
+
+import os
+import stat
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+
+from tstd import config as config_module
+from tstd import managed_policy
+from tstd.config import config_from_data, default_config_yaml
+from tstd.managed_policy import judge_posix, parse_policy, read_policy
+
+WHERE = Path("/etc/tst-desk/policy.yaml")
+
+
+def _policy(text: str) -> managed_policy.ManagedPolicy:
+    return parse_policy(text, WHERE)
+
+
+# ── Who may own it ─────────────────────────────────────────────────────
+
+
+def test_no_file_is_no_policy(tmp_path: Path) -> None:
+    assert read_policy(tmp_path / "policy.yaml").state == "none"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX ownership")
+def test_a_file_this_user_owns_is_ignored_and_says_why(tmp_path: Path) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root owns every file it makes")
+    path = tmp_path / "policy.yaml"
+    path.write_text("lock:\n  sandbox.default: require\n", encoding="utf-8")
+    policy = read_policy(path)
+    assert policy.state == "ignored"
+    assert f"owned by user {os.geteuid()}, not root" in policy.reason
+    assert policy.lock == {}, "an ignored file pins nothing"
+
+
+def test_the_posix_rule() -> None:
+    root_only = stat.S_IFREG | 0o644
+    assert judge_posix(link_owner=None, regular=True, owner=0, mode=root_only, writable=False) == ""
+    cases: list[tuple[dict[str, Any], str]] = [
+        ({"owner": 1000}, "owned by user 1000"),
+        ({"mode": stat.S_IFREG | 0o664}, "other than root"),
+        ({"mode": stat.S_IFREG | 0o646}, "other than root"),
+        ({"writable": True}, "this user can change it"),
+        ({"link_owner": 1000}, "a link owned by user 1000"),
+        ({"regular": False}, "not a regular file"),
+    ]
+    for change, reason in cases:
+        args: dict[str, Any] = {
+            "link_owner": None,
+            "regular": True,
+            "owner": 0,
+            "mode": root_only,
+            "writable": False,
+        }
+        args.update(change)
+        assert reason in judge_posix(**args), change
+    assert judge_posix(link_owner=0, regular=True, owner=0, mode=root_only, writable=False) == ""
+
+
+# ── What it says ───────────────────────────────────────────────────────
+
+
+def test_a_policy_reads_its_three_sections() -> None:
+    policy = _policy(
+        "lock:\n  sandbox.default: require\n  policy.skip_all: false\n"
+        "allow:\n  model_hosts: [API.Example.com]\n  mcp_servers: [github]\n"
+        "updates:\n  automatic: false\n  channel_pin: '0.5.x'\n"
+    )
+    assert policy.active
+    assert policy.lock == {"sandbox.default": "require", "policy.skip_all": False}
+    assert policy.allow.model_hosts == ["api.example.com"]
+    assert policy.allow.mcp_servers == ["github"]
+    assert policy.allow.workspace_roots is None, "left out: not restricted"
+    assert policy.updates.automatic is False and policy.updates.channel_pin == "0.5"
+    assert policy.locks("sandbox.default") and not policy.locks("sandbox.network")
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "words"),
+    [
+        ("lock:\n  sandbox.default: require\n bad: [\n", 3, ""),
+        ("lock: {}\nallowed:\n  mcp_servers: []\n", 2, "allowed"),
+        ("lock:\n  sandbox.default: require\n  sandbox.nonsense: 1\n", 3, "sandbox.nonsense"),
+        ("lock:\n  sandbox.default: sometimes\n", 2, "sandbox.default"),
+        ("lock:\n  policy.skip_all: maybe\n", 2, "true or false"),
+        ("allow:\n  model_hosts:\n    - https://api.example.com\n", 3, "not a host name"),
+        ("updates:\n  channel_pin: 0.5\n", 2, "channel_pin"),
+        ("- a list\n", 1, "mapping"),
+    ],
+)
+def test_a_file_that_does_not_parse_names_its_line(text: str, line: int, words: str) -> None:
+    policy = _policy(text)
+    assert policy.broken
+    assert policy.line == line, policy
+    assert words in policy.reason
+
+
+def test_updates_still_read_when_only_a_lock_is_wrong() -> None:
+    """The updater judges shape and updates only; both readers agree (DECISIONS)."""
+    policy = _policy("lock:\n  sandbox.nonsense: 1\nupdates:\n  automatic: true\n")
+    assert policy.broken and policy.updates_readable
+    assert policy.effective_updates().automatic is True
+    shape = _policy("lock: [1]\nupdates:\n  automatic: true\n")
+    assert shape.broken and not shape.updates_readable
+    assert shape.effective_updates().automatic is False
+
+
+def test_a_broken_file_allows_nothing() -> None:
+    allow = _policy("lock: [").effective_allow()
+    assert allow.mcp_servers == [] and allow.model_hosts == [] and allow.workspace_roots == []
+
+
+# ── What it does to config ─────────────────────────────────────────────
+
+
+def _shipped() -> dict[str, Any]:
+    data = yaml.safe_load(default_config_yaml())
+    assert isinstance(data, dict)
+    return data
+
+
+def _with(monkeypatch: pytest.MonkeyPatch, text: str) -> None:
+    monkeypatch.setattr(config_module, "read_policy", lambda: _policy(text))
+
+
+def test_a_lock_wins_over_the_file_and_names_what_it_overrode(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with(monkeypatch, "lock:\n  sandbox.default: require\n  remote.bind: ''\n")
+    data = _shipped()
+    data["sandbox"]["default"] = "on"
+    config = config_from_data(data, Path("config.yaml"))
+    assert config.sandbox.default == "require"
+    assert config.remote.bind == ""
+    assert config.managed_overrides == ["sandbox.default"], "remote.bind was the file's own"
+    assert data["sandbox"]["default"] == "on", "the person's file is not changed"
+
+
+def test_no_policy_changes_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    data = _shipped()
+    data["sandbox"]["default"] = "on"
+    config = config_from_data(data, Path("config.yaml"))
+    assert config.sandbox.default == "on"
+    assert config.managed.state == "none" and not config.policy_closed
+
+
+def test_a_broken_file_closes_every_strict_section(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with(monkeypatch, "lock:\n  sandbox.default: require\n bad: [\n")
+    config = config_from_data(_shipped(), Path("config.yaml"))
+    for section in ("shell", "sandbox", "remote", "policy"):
+        assert config.closed(section), section
+    assert config.policy_closed
+    assert config.sandbox.default == "require" and config.remote.bind == ""
+    assert not config.shell.read_only.enabled
+    assert config.managed_closed, "the window and Doctor say why"
+    assert all(str(WHERE) in s and "line 3" in s for s in config.managed_closed)
+    assert not config.fail_closed, "not a newer version's data"
+
+
+def test_skip_all_is_not_written_into_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with(monkeypatch, "lock:\n  policy.skip_all: false\n")
+    config = config_from_data(_shipped(), Path("config.yaml"))
+    assert config.managed.lock == {"policy.skip_all": False}
+    assert config.managed_overrides == []
+
+
+def test_tests_never_see_this_computers_policy() -> None:
+    assert not managed_policy.machine_policy_path().exists()

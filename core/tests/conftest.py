@@ -102,6 +102,21 @@ def _cu_gate_unbound() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def _no_machine_policy(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """No test reads this computer's managed policy file (TD-5419).
+
+    A developer machine may have one; tests that want a policy point
+    ``machine_policy_path`` at their own file.
+    """
+    from tstd import managed_policy
+
+    missing = tmp_path_factory.getbasetemp() / "no-machine-policy" / "policy.yaml"
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(managed_policy, "machine_policy_path", lambda: missing)
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _seed_test_catalog(
     request: pytest.FixtureRequest, _seeded_config: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

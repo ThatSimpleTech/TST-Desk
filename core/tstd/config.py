@@ -41,6 +41,7 @@ from .endpoint_gate import ModelConcurrencyConfig
 from .hooks_config import HooksConfig
 from .logging import get_logger, user_data_dir
 from .lsp_config import LspConfig
+from .managed_policy import NO_POLICY, SPECIAL_LOCKS, ManagedPolicy, read_policy, set_path
 from .mcp_values import coerce_map
 from .net import is_loopback_url as is_loopback_url
 from .preset_overrides import PresetOverrides, merged_sections
@@ -1877,6 +1878,25 @@ class ModelConfig(BaseModel):
     # on here, each a sentence for the banner and Doctor.
     _fail_closed: list[str] = PrivateAttr(default_factory=list)
 
+    # TD-5419: the machine policy this config was loaded under, the keys
+    # it pinned over a value the person's file set, and what a policy file
+    # that could not be read closed (one sentence each).
+    _managed: ManagedPolicy | None = PrivateAttr(default=None)
+    _managed_overrides: list[str] = PrivateAttr(default_factory=list)
+    _managed_closed: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def managed(self) -> ManagedPolicy:
+        return self._managed or NO_POLICY
+
+    @property
+    def managed_overrides(self) -> list[str]:
+        return list(self._managed_overrides)
+
+    @property
+    def managed_closed(self) -> list[str]:
+        return list(self._managed_closed)
+
     @property
     def unknown_keys(self) -> list[str]:
         return list(self._unknown_keys)
@@ -1886,14 +1906,20 @@ class ModelConfig(BaseModel):
         return list(self._fail_closed)
 
     def closed(self, section: str) -> bool:
-        """Whether a newer version's unknown *section* setting closed it (TD-5399)."""
+        """Whether a newer version's unknown *section* setting closed it (TD-5399),
+        or a managed policy file that could not be read (TD-5419)."""
+        if self.managed.broken and section in STRICT_SECTIONS:
+            return True
         return bool(self._fail_closed) and any(
             k == section or k.startswith(section + ".") for k in self._unknown_keys
         )
 
     @property
     def policy_closed(self) -> bool:
-        """A newer version's unknown ``policy`` key: every tool asks (TD-5399)."""
+        """Every tool asks: a newer version's unknown ``policy`` key (TD-5399),
+        or a managed policy file that could not be read (TD-5419)."""
+        if self.managed.broken:
+            return True
         return bool(self._fail_closed) and any(
             k == "policy" or k.startswith("policy.") for k in self._unknown_keys
         )
@@ -2306,6 +2332,8 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
         ConfigError: The data fails validation. The message names the key.
     """
     shipped: dict[str, Any] | None = None
+    # The person's own values, before the shipped sections fill in.
+    raw_before = copy.deepcopy(data)
 
     def _shipped() -> dict[str, Any]:
         nonlocal shipped
@@ -2324,10 +2352,20 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
 
     _merge_shipped_credential_hosts(data, _shipped())
 
+    # TD-5419: the machine policy pins its keys over what the file says.
+    # The file is never changed; *data* keeps the person's own values.
+    policy = read_policy()
+    yours = {key: _get_path(raw_before, key.split(".")) for key in policy.lock}
+
     # UPGRADE-02: a key this build does not know is ignored and named, not
     # a refusal to start; every key it does know keeps its full validation.
     # The file itself is never changed here, so the key survives.
     candidate: dict[str, Any] = data
+    if policy.active and policy.lock:
+        candidate = copy.deepcopy(data)
+        for key, value in policy.lock.items():
+            if key not in SPECIAL_LOCKS:
+                set_path(candidate, key.split("."), value)
     unknown: list[str] = []
     # TD-5399: a strict section's unknown key is tolerated only in data a
     # newer version wrote, and then the section fails closed.
@@ -2349,6 +2387,7 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
         config._unknown_keys = unknown
         if newer is not None:
             config._fail_closed = _close_sections(config, unknown, newer)
+        _apply_managed(config, policy, yours)
         if unknown:
             _config_log.warning(
                 "config.yaml has keys this version does not know; they are ignored",
@@ -2397,31 +2436,68 @@ def _close_sections(config: ModelConfig, unknown: list[str], newer: str) -> list
     effects: list[str] = []
     for section, keys in sorted(by_section.items()):
         named = ", ".join(keys)
-        if section == "shell":
-            config.shell.read_only.enabled = False
-            effect = "no shell command runs without asking"
-        elif section == "sandbox":
-            # Its strictest (audit of 0.5.12): required, so a partial sandbox
-            # refuses rather than asks.
-            config.sandbox.default = "require"
-            config.sandbox.on_partial = "refuse"
-            config.sandbox.auto_allow = False
-            config.sandbox.network = "deny"
-            config.sandbox._locked = True
-            effect = (
-                "the shell sandbox is required, with no network, nothing auto-allowed, "
-                "and a partial sandbox refuses"
-            )
-        elif section == "remote":
-            config.remote.bind = ""
-            effect = "remote attach is off"
-        else:  # policy: no user-level section here; the daemon reads this list
-            effect = "every tool asks for approval (skip all approvals is off)"
+        effect = _close_section(config, section)
         effects.append(
             f"{effect[0].upper()}{effect[1:]} because this data was written by TST Desk "
             f"{newer}, whose setting {named} this version does not know."
         )
     return effects
+
+
+def _close_section(config: ModelConfig, section: str) -> str:
+    """Set one strict section to its most restrictive; what that does, as a phrase."""
+    if section == "shell":
+        config.shell.read_only.enabled = False
+        return "no shell command runs without asking"
+    if section == "sandbox":
+        # Its strictest (audit of 0.5.12): required, so a partial sandbox
+        # refuses rather than asks.
+        config.sandbox.default = "require"
+        config.sandbox.on_partial = "refuse"
+        config.sandbox.auto_allow = False
+        config.sandbox.network = "deny"
+        config.sandbox._locked = True
+        return (
+            "the shell sandbox is required, with no network, nothing auto-allowed, "
+            "and a partial sandbox refuses"
+        )
+    if section == "remote":
+        config.remote.bind = ""
+        return "remote attach is off"
+    # policy: no user-level section here; the daemon reads this list
+    return "every tool asks for approval (skip all approvals is off)"
+
+
+def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, Any]) -> None:
+    """Record the machine policy on *config*; close everything when it is unreadable."""
+    config._managed = policy
+    if policy.active:
+        config._managed_overrides = [
+            key
+            for key, value in yours.items()
+            if key not in SPECIAL_LOCKS and value is not _MISSING and value != policy.lock[key]
+        ]
+        return
+    if not policy.broken:
+        return
+    where = f"{policy.path}" + (f", line {policy.line}" if policy.line else "")
+    because = f" because your organisation's policy file ({where}) could not be read."
+    closed = [_close_section(config, section) for section in sorted(STRICT_SECTIONS)]
+    closed.append("no chat can start, no MCP server runs and nothing updates")
+    config._managed_closed = [f"{e[0].upper()}{e[1:]}{because}" for e in closed]
+
+
+_MISSING = object()
+
+
+def _get_path(data: Any, parts: list[str]) -> Any:
+    """``data[a][b]...``, or :data:`_MISSING` when any step is absent."""
+    node = data
+    for part in parts:
+        if not isinstance(node, dict) or part not in node:
+            return _MISSING
+        node = node[part]
+    return node
 
 
 def _config_error(e: ValidationError, source: Path) -> ConfigError:
