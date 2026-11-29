@@ -15,6 +15,9 @@
 	} from "../settings.svelte.js";
 	import { originWords, permissionCopy } from "../phone-permissions";
 	import SettingsMcpImport from "./SettingsMcpImport.svelte";
+	import ManagedNote from "./ManagedNote.svelte";
+	import ManagedScope from "./ManagedScope.svelte";
+	import { isManaged, managedNote, mcpRefusal } from "../managed";
 
 	// A server is a command the computer runs, so off the computer the page
 	// is the list and nothing else, and the daemon refuses the rest, unless
@@ -31,6 +34,12 @@
 	let draftUrl = $state("");
 	let secretNames = $state<Record<string, string>>({});
 	let secretValues = $state<Record<string, string>>({});
+
+	// TD-5419: a server the policy pins is read-only here; one its allow-list
+	// refuses is listed with the daemon's reason, since it never starts.
+	function held(id: string): boolean {
+		return isManaged(settings.managed, `mcp.servers.${id}`);
+	}
 
 	function canSaveSecret(id: string): boolean {
 		return (secretNames[id] ?? "").trim() !== "" && (secretValues[id] ?? "").trim() !== "";
@@ -87,7 +96,7 @@
 	}
 
 	function canAdd(): boolean {
-		if (draftId.trim() === "") return false;
+		if (draftId.trim() === "" || held(draftId.trim())) return false;
 		if (draftTransport === "stdio") {
 			return draftCommand.some((t) => t.trim() !== "");
 		}
@@ -123,6 +132,10 @@
 		{#each server.excludedTools ?? [] as tool (tool.name)}
 			<p class="excluded">Left out {tool.name}: {tool.reason}</p>
 		{/each}
+		{#if mcpRefusal(settings.managed, server)}
+			<p class="excluded">{mcpRefusal(settings.managed, server)}</p>
+		{/if}
+		{#if held(server.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 		{#each server.values ?? [] as value (value.name)}
 			<div class="value">
 				<p class="meta">
@@ -134,12 +147,14 @@
 					label="Remove"
 					question={`Remove ${value.name} from ${server.id}?`}
 					ariaLabel={`Remove ${value.name} from ${server.id}`}
+					disabled={held(server.id)}
 					onconfirm={() => deleteMcpSecret(server.id, value.name)}
 				/>
 				{/if}
 			</div>
 		{/each}
 		{#if canManage}
+		<ManagedScope held={held(server.id)}>
 		<label class="field">
 			<span class="field-name">{server.transport === "stdio" ? "Env var" : "Header"}</span>
 			<input
@@ -186,6 +201,7 @@
 				onconfirm={() => deleteMcpServer(server.id)}
 			/>
 		</div>
+		</ManagedScope>
 		{:else}
 			<p class="meta state">{server.enabled ? "On" : "Off"}</p>
 		{/if}
@@ -246,6 +262,9 @@
 			placeholder="http://127.0.0.1:8765/mcp"
 		/>
 	</label>
+{/if}
+{#if draftId.trim() !== "" && held(draftId.trim())}
+	<ManagedNote text={managedNote(settings.managed)} />
 {/if}
 <div class="actions">
 	<button class="btn" type="button" disabled={!canAdd()} onclick={addServer}>Add server</button>

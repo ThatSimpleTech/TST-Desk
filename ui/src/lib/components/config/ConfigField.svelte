@@ -2,11 +2,13 @@
 	// One config.yaml key (TD-5203): its name and unit, the control its kind
 	// gets, what it does, its default, whether it differs from that default,
 	// and how its last save went. Reset puts the default back. A key the file
-	// writes through a YAML anchor or merge is shown, and edited by hand.
+	// writes through a YAML anchor or merge is shown, and edited by hand; one
+	// the organisation's policy file pins is shown, with the file it names.
 	import type { ConfigNode } from '../../protocol';
 	import {
 		configEditor,
 		isLocked,
+		isManagedPath,
 		resetConfigValue,
 		saveConfigValue,
 	} from '../../config-editor.svelte.js';
@@ -23,6 +25,7 @@
 		type ConfigPath,
 	} from '../../config-editor.js';
 	import Icon from '../Icon.svelte';
+	import ManagedNote from '../ManagedNote.svelte';
 	import ConfigChips from './ConfigChips.svelte';
 	import ConfigChoice from './ConfigChoice.svelte';
 	import ConfigInput from './ConfigInput.svelte';
@@ -60,8 +63,9 @@
 	const pending = $derived(save?.state === 'saving');
 	const control = $derived(controlFor(node));
 	const locked = $derived(isLocked(path));
+	const managed = $derived(isManagedPath(path));
 	const disabled = $derived(
-		readonly || locked || !node.editable || configEditor.status !== 'ready',
+		readonly || locked || managed || !node.editable || configEditor.status !== 'ready',
 	);
 	const canReset = $derived((modified || clearable) && node.resettable && !disabled);
 	const bounds = $derived(boundsHint(node));
@@ -148,6 +152,9 @@
 	{/if}
 	{#if configEditor.locked[key]}
 		<p class="cfg-note">{LOCKED_NOTE}</p>
+	{/if}
+	{#if managed}
+		<ManagedNote text={configEditor.managedNote} />
 	{/if}
 	<p
 		class="cfg-status"

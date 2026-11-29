@@ -4,6 +4,9 @@
 	// switch says otherwise.
 	import pkg from '../../../package.json';
 	import DataBackupPanel from './DataBackupPanel.svelte';
+	import ManagedNote from './ManagedNote.svelte';
+	import { managedNote, updatesManaged } from '../managed';
+	import { settings } from '../settings.svelte.js';
 	import {
 		checkForUpdates,
 		openReleasePage,
@@ -16,7 +19,15 @@
 	const uid = $props.id();
 
 	let status = $derived(update.status);
-	let automatic = $derived(status?.automatic ?? true);
+	// TD-5419: when the organisation's policy decides, the switch shows its
+	// answer (a file that cannot be read turns checks off) and holds still.
+	let managed = $derived(updatesManaged(settings.managed));
+	let automatic = $derived(
+		managed ? (settings.managed?.automatic_updates ?? false) : (status?.automatic ?? true),
+	);
+	let channelPin = $derived(
+		settings.managed?.state === 'active' ? (settings.managed.channel_pin ?? null) : null,
+	);
 	let busy = $derived(status?.phase === 'checking' || status?.phase === 'downloading');
 	let version = $derived(status?.current ?? pkg.version);
 
@@ -52,9 +63,14 @@
 		aria-labelledby="{uid}-switch-1"
 		aria-describedby="{uid}-switch-1-help"
 		aria-checked={automatic}
+		disabled={managed}
 		onclick={() => setAutomaticUpdates(!automatic)}>{automatic ? 'On' : 'Off'}</button
 	>
 </div>
+{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
+{#if channelPin}
+	<p class="hint">Your organisation keeps this computer on {channelPin}.x</p>
+{/if}
 
 <button class="choice" type="button" disabled={busy} onclick={checkForUpdates}>
 	{checkLabel()}

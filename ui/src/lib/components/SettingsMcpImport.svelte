@@ -15,12 +15,16 @@
 		startMcpImport,
 		takenIds,
 	} from '../mcp-import.svelte.js';
+	import { isManaged, managedNote } from '../managed';
+	import ManagedNote from './ManagedNote.svelte';
 
 	onMount(startMcpImport);
 
 	let open = $state(false);
 	let listed = $derived(settings.mcpServers.map((server) => server.id));
 	let stale = $derived(isStale());
+	// TD-5419: an import writes the whole server list, which any pinned server holds.
+	let managed = $derived(isManaged(settings.managed, 'mcp.servers'));
 </script>
 
 <div class="import">
@@ -126,11 +130,12 @@
 			</div>
 		{/each}
 		{#if mcpImport.rows.length > 0}
+			{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 			<div class="actions">
 				<button
 					class="btn btn--on"
 					type="button"
-					disabled={mcpImport.busy || !canImport(mcpImport.rows, listed, stale)}
+					disabled={managed || mcpImport.busy || !canImport(mcpImport.rows, listed, stale)}
 					onclick={() => runImport(listed)}>Import</button
 				>
 			</div>

@@ -3,11 +3,17 @@
 	// defaults off and fails closed; the backend is the worker tier the
 	// user already runs — no external judgments API is required.
 	import { settings, setJudgments } from '../settings.svelte.js';
+	import { isManaged, managedNote } from '../managed';
+	import ManagedNote from './ManagedNote.svelte';
+	import ManagedScope from './ManagedScope.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
 	/** Stored keys the TypeSafe connector could send. Presence only. */
 	let storedCredentials = $derived(settings.credentials.filter((c) => c.stored));
+	// TD-5419: set_judgments writes the whole section, so a lock on any of
+	// its keys holds every control here.
+	let managed = $derived(isManaged(settings.managed, 'judgments'));
 </script>
 
 <div class="block">
@@ -20,8 +26,10 @@
 		use your configured worker provider. Every judgment fails closed: an unavailable or
 		unsure answer is the same as no judgment. Applies to new sessions.
 	</p>
+	{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 </div>
 
+<ManagedScope held={managed}>
 <div class="row">
 	<div>
 		<p class="title" id="{uid}-switch-1">Verify actions</p>
@@ -166,6 +174,7 @@
 		}}
 	/>
 </div>
+</ManagedScope>
 
 <style>
 	.block {

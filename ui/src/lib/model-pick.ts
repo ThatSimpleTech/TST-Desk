@@ -3,6 +3,7 @@
 // so a key press and a click mean the same thing.
 
 import { isBridged } from "./bridged-id";
+import { isManaged } from "./managed";
 import { engineClash } from "./model-engine";
 import { modelAtSlot } from "./model-sections";
 import { session, switchModel, useForNewChats } from "./session-status.svelte.js";
@@ -51,11 +52,15 @@ export function pickHint(name: string): string {
  *  chats use it too. A model on the other engine opens a new chat. */
 export function pickModel(name: string): void {
 	if (held(name)) return;
+	// TD-5419: when the organisation's policy pins the model new chats use,
+	// the daemon refuses any switch that would change it, so the pick moves
+	// only this chat (or opens the new one) and leaves the default alone.
+	const pinned = isManaged(settings.managed, "active_preset");
 	if (opensNewChat(name)) {
-		useForNewChats(name);
+		if (!pinned) useForNewChats(name);
 		newSession(name);
-	} else if (name !== session.preset || name !== settings.activePreset) {
-		switchModel(name, { onlyThisChat: false });
+	} else if (name !== session.preset || (!pinned && name !== settings.activePreset)) {
+		switchModel(name, { onlyThisChat: pinned });
 	}
 }
 

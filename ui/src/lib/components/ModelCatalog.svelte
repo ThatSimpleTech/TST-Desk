@@ -8,6 +8,8 @@
 	import { modelDescription, modelLabel } from "../effort";
 	import { copyLabel, LABEL_MAX, renameTarget } from "../model-catalog";
 	import { settings } from "../settings.svelte.js";
+	import { isManaged, managedNote } from "../managed";
+	import ManagedNote from "./ManagedNote.svelte";
 
 	let busy = $state<string | null>(null);
 	let problem = $state<string | null>(null);
@@ -32,6 +34,12 @@
 
 	function label(name: string): string {
 		return modelLabel(name, settings.presetLabels);
+	}
+
+	// TD-5419: a pinned entry is not renamed or removed here. Duplicate stays:
+	// the copy is a new entry the policy does not name.
+	function managed(name: string): boolean {
+		return isManaged(settings.managed, `presets.${name}`);
 	}
 
 	function send(name: string, sent: boolean): void {
@@ -114,6 +122,7 @@
 						{#if modelDescription(name, settings.presetDescriptions)}
 							<span class="sub">{modelDescription(name, settings.presetDescriptions)}</span>
 						{/if}
+						{#if managed(name)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 					</div>
 					{#if confirming === name}
 						<div class="actions">
@@ -144,14 +153,14 @@
 								class="btn"
 								type="button"
 								aria-label={`Rename ${label(name)}`}
-								disabled={busy !== null}
+								disabled={busy !== null || managed(name)}
 								onclick={() => startRename(name)}>Rename</button
 							>
 							<button
 								class="btn btn--danger"
 								type="button"
 								aria-label={`Remove ${label(name)}`}
-								disabled={busy !== null}
+								disabled={busy !== null || managed(name)}
 								onclick={() => (confirming = name)}>Remove</button
 							>
 						</div>

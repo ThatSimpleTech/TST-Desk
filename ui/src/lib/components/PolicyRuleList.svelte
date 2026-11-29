@@ -16,6 +16,8 @@
 	import { settings, revokeRule, setLoadGlobalMemory, setSkipAllApprovals } from '../settings.svelte.js';
 
 	import { permissionCopy } from '../phone-permissions';
+	import { isManaged, managedNote } from '../managed';
+	import ManagedNote from './ManagedNote.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -46,6 +48,8 @@
 		setSkipAllApprovals(true);
 	}
 	const skipAllOffNote = permissionCopy('approval_switches')?.offOnPhone ?? '';
+	// TD-5419: the daemon refuses either direction once the policy pins it.
+	let skipAllManaged = $derived(isManaged(settings.managed, 'policy.skip_all'));
 	// TD-5015: another computer's workspace keeps its own rules.
 	let remoteName = $derived(machineNameFor(sessionId));
 </script>
@@ -68,7 +72,7 @@
 		aria-labelledby="{uid}-switch-1"
 		aria-describedby="{uid}-switch-1-help"
 		aria-checked={settings.skipAllApprovals}
-		disabled={!settings.skipAllApprovals && !canSkipAll}
+		disabled={skipAllManaged || (!settings.skipAllApprovals && !canSkipAll)}
 		onclick={toggleSkipAll}
 		>{settings.skipAllApprovals ? 'On' : 'Off'}</button
 	>
@@ -97,7 +101,9 @@
 		</div>
 	</div>
 {/if}
-{#if !settings.skipAllApprovals && !canSkipAll}
+{#if skipAllManaged}
+	<ManagedNote text={managedNote(settings.managed)} />
+{:else if !settings.skipAllApprovals && !canSkipAll}
 	<!-- TD-5283: a phone turns this on only if the computer allowed it. -->
 	<p class="hint off-note">{skipAllOffNote}</p>
 {/if}

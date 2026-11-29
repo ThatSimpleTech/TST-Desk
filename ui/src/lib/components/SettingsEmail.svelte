@@ -12,6 +12,8 @@
 		sendTestEmail,
 		settings,
 	} from '../settings.svelte.js';
+	import { isManaged, managedNote } from '../managed';
+	import ManagedNote from './ManagedNote.svelte';
 	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -33,6 +35,8 @@
 	let password = $state('');
 	let clientSecret = $state('');
 	let testTo = $state('');
+	// TD-5419: the daemon refuses set_email_notify once notify.email is pinned.
+	const managed = $derived(isManaged(settings.managed, 'notify.email'));
 
 	// Copy the daemon's form. The password field stays local: a later
 	// setup_state must not put a secret back into the input.
@@ -220,8 +224,9 @@
 	</div>
 {/if}
 
+{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 <div class="actions">
-	<button class="btn" type="button" onclick={save}>Save</button>
+	<button class="btn" type="button" disabled={managed} onclick={save}>Save</button>
 </div>
 
 <label class="field">

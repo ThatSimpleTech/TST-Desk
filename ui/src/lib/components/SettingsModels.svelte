@@ -22,6 +22,8 @@
 	import { onMount } from "svelte";
 	import { sendToDaemon } from "../connection-status.svelte.js";
 	import ModelCatalog from "./ModelCatalog.svelte";
+	import ManagedNote from "./ManagedNote.svelte";
+	import { isManaged, managedNote } from "../managed";
 	// The Brain switch is described by its hint (TD-5412, A11Y-06).
 	const uid = $props.id();
 
@@ -101,6 +103,13 @@
 		saveContextWindow(tier, next);
 	}
 
+	// TD-5419: what the organisation's policy pins in the model being edited.
+	// A pin anywhere in it holds Refresh, which rewrites every role's card.
+	const presetManaged = $derived(target !== null && isManaged(settings.managed, `presets.${target}`));
+	function managed(key: string): boolean {
+		return target !== null && isManaged(settings.managed, `presets.${target}.${key}`);
+	}
+
 	function credentialLabel(id: string): string {
 		return settings.credentials.find((c) => c.id === id)?.name ?? id;
 	}
@@ -154,6 +163,7 @@
 		cheaper or local one does the bulk of the work. Edits here change the entry of the model
 		chosen above in your config.yaml and apply to new sessions.
 	</p>
+	{#if presetManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
 	{#each TIERS as tier (tier)}
 		<label class="field">
 			<span class="field-name">{ROLE[tier].name}</span>
@@ -163,7 +173,7 @@
 				aria-label={`${ROLE[tier].name} model`}
 				value={slugValue(tier)}
 				placeholder={isDiscovered(tier) ? "discovered from the endpoint" : ""}
-				disabled={settings.savingTier === tier}
+				disabled={settings.savingTier === tier || managed(tier)}
 				oninput={(e) => (drafts[tier] = e.currentTarget.value)}
 				onblur={() => commitSlug(tier)}
 			/>
@@ -179,7 +189,7 @@
 					aria-describedby="{uid}-brain-every-help"
 					aria-checked={roles.brainEveryMessage}
 					checked={roles.brainEveryMessage}
-					disabled={settings.savingBrainEveryMessage}
+					disabled={settings.savingBrainEveryMessage || managed("brain_every_message")}
 					onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
 				/>
 			</label>
@@ -193,7 +203,7 @@
 			<select
 				class="input"
 				value={selectedCredential(tier)}
-				disabled={settings.savingCredentialTier === tier}
+				disabled={settings.savingCredentialTier === tier || managed(tier)}
 				onchange={(e) => saveTierCredential(tier, e.currentTarget.value)}
 			>
 				{#if roles.loopback[tier]}
@@ -221,7 +231,7 @@
 					inputmode="numeric"
 					aria-label={`${ROLE[tier].name} context window`}
 					value={windowValue(tier)}
-					disabled={settings.savingWindowTier === tier}
+					disabled={settings.savingWindowTier === tier || managed(tier)}
 					oninput={(e) => (windowDrafts[tier] = e.currentTarget.value)}
 					onblur={() => commitWindow(tier)}
 					onkeydown={(e) => {
@@ -238,7 +248,11 @@
 					Shared entry: in config.yaml this role uses the same entry as
 					{(roles.cards[tier].shared_with ?? []).join(", ")}. A change here gives it its own entry
 					first, so the others keep theirs.
-					<button class="btn btn--link" type="button" onclick={() => splitSharedRole(tier)}
+					<button
+						class="btn btn--link"
+						type="button"
+						disabled={managed(tier)}
+						onclick={() => splitSharedRole(tier)}
 						>Give this role its own entry</button
 					>
 				</p>
@@ -253,7 +267,7 @@
 		<button
 			class="btn"
 			type="button"
-			disabled={settings.refreshingCards}
+			disabled={settings.refreshingCards || presetManaged}
 			onclick={refreshModelCards}
 		>
 			{settings.refreshingCards ? "Refreshing…" : "Refresh from servers"}
