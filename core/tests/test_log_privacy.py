@@ -20,6 +20,7 @@ import pytest
 
 from tstd.audit import AuditStore
 from tstd.logging import (
+    _SCRUB_VERSION,
     LOG_FILE_NAME,
     QUERY_REMOVED,
     REDACTED,
@@ -156,7 +157,7 @@ def test_an_older_builds_logs_are_cleaned_once_and_made_owner_only(tmp_path: Pat
     scrub_old_logs(tmp_path)
     for _ in range(100):
         marker = tmp_path / ".scrubbed"
-        if marker.exists() and marker.read_text(encoding="utf-8") == "2":
+        if marker.exists() and marker.read_text(encoding="utf-8") == _SCRUB_VERSION:
             break
         time.sleep(0.05)
     for name in ("tstd.log", "tstd.log.1", "tstd.log.2"):
@@ -235,10 +236,10 @@ def test_the_live_log_is_rolled_over_and_cleaned_once_the_daemon_owns_the_folder
     logging.getLogger("tstd.example").info("after")
     marker = log_dir / ".scrubbed"
     for _ in range(100):
-        if marker.exists() and marker.read_text(encoding="utf-8") == "2":
+        if marker.exists() and marker.read_text(encoding="utf-8") == _SCRUB_VERSION:
             break
         time.sleep(0.05)
-    assert marker.read_text(encoding="utf-8") == "2"
+    assert marker.read_text(encoding="utf-8") == _SCRUB_VERSION
     everything = "".join(p.read_text(encoding="utf-8") for p in log_dir.glob("tstd*"))
     assert "OLD-TOKEN" not in everything and "192.168.1.20" not in everything
     assert "10.0.0.9" not in everything
@@ -254,7 +255,7 @@ def test_a_file_that_cannot_be_cleaned_does_not_roll_the_log_over_every_start(
     log_dir.mkdir()
     (log_dir / "tstd.log").write_text('{"logger": "x", "message": "old"}\n', encoding="utf-8")
     setup_logging(log_dir=log_dir, log_to_stdout=False)
-    (log_dir / ".scrubbed").write_text("rolled-2", encoding="utf-8")
+    (log_dir / ".scrubbed").write_text(f"rolled-{_SCRUB_VERSION}", encoding="utf-8")
     logging.getLogger("tstd.example").info("live line")
     scrub_old_logs(log_dir)
     # Already rolled for this version: the live file is left alone.

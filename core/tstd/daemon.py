@@ -30,6 +30,7 @@ from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
 from . import cu_gate, cu_stopfile, fast_switch, keychain_mcp
+from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
 from .attachments import (
@@ -732,6 +733,7 @@ _COMPACT_REFUSALS: dict[str, str] = {
     "user_turn_not_found": "That message is not in this conversation.",
     "compaction_in_progress": "A compaction is already running. It will finish on its own.",
     "compaction_failed": "Compaction failed. The conversation is unchanged; try again.",
+    "compaction_stopped": "Compaction stopped. The conversation is unchanged.",
 }
 
 # The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
@@ -5658,7 +5660,8 @@ class Daemon:
         # LIVE2-08: only a chat with a turn since its last distill, counted
         # from this run's start, so a quit after a run with no turns sends
         # nothing, and a distill cut short at quit is not tried at every quit.
-        if done <= self._distilled_turns.get(session.id, 0):
+        distilled_before = self._distilled_turns.get(session.id, 0)
+        if done <= distilled_before:
             return
         self._distilled_turns[session.id] = done
         native = self._distill_entry(session)
@@ -5674,7 +5677,20 @@ class Daemon:
         try:
             provider = await self._ensure_provider(config)
             distill_provider = provider if flight is None else SignalingProvider(provider, flight)
-            emitted = await distill_if_due(session, distill_provider, config)
+            work = distill_if_due(session, distill_provider, config)
+            if flight is None:
+                # Stop and Cancel end it at once (audit of 0.5.10, ERR2A-05).
+                # Not at quit: shutdown cancels every session, and the quit
+                # distill has a budget of its own (``reap_shutdown_distill``).
+                with session.side_work_open():
+                    emitted = await call_until_abort(work, session)
+            else:
+                emitted = await work
+        except TurnAborted:
+            # Not done: the next completed turn tries these turns again.
+            self._distilled_turns[session.id] = distilled_before
+            log.info("distill stopped", extra={"extra_fields": {"session_id": session.id}})
+            return
         except Exception as exc:
             log.warning(
                 "distill skipped; provider failed",
