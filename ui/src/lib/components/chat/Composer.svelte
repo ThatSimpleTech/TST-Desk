@@ -493,6 +493,7 @@
 			<div class="draft">
 				<textarea
 					bind:this={textarea}
+					data-undo-scope={session.sessionId ?? ""}
 					bind:value
 					rows="1"
 					{disabled}

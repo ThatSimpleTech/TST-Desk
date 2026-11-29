@@ -8,7 +8,6 @@
 	} from '$lib/quick-entry.svelte.js';
 	import { ws } from '$lib/connection-status.svelte.js';
 	import { workspaceName } from '$lib/session-status.svelte.js';
-	import { startFieldUndo } from '$lib/field-undo';
 
 	let textarea: HTMLTextAreaElement | null = $state(null);
 
@@ -17,15 +16,7 @@
 		void bootQuickEntry().then((stop) => {
 			off = stop;
 		});
-		// Undo in the box on Linux, as in the main window (TD-5407).
-		let offUndo = () => {};
-		void startFieldUndo().then((stop) => {
-			offUndo = stop;
-		});
-		return () => {
-			off();
-			offUndo();
-		};
+		return () => off();
 	});
 
 	$effect(() => {

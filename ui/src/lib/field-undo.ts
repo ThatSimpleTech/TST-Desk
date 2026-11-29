@@ -21,6 +21,9 @@ interface History {
 	typedAt: number;
 	/** The kind of edit in the current run ("insertText", "deleteContentBackward", …), or "". */
 	run: string;
+	/** The field's `data-undo-scope` when recorded: one field can serve several
+	 *  drafts (the composer, one per chat), and a step never crosses them. */
+	scope: string;
 }
 
 /** A pause this long, or a space, starts a new undo step in a run of typing or deleting. */
@@ -35,16 +38,26 @@ function isField(el: EventTarget | null): el is Field {
 	return ["text", "search", "url", "email", "tel", "password", "number", ""].includes(el.type);
 }
 
+/** Types whose selection can be set; a number field throws on it (review of TD-5407). */
+const SELECTABLE = new Set(["text", "search", "url", "tel", "password", ""]);
+
+function select(el: Field, start: number, end: number): void {
+	if (el instanceof HTMLInputElement && !SELECTABLE.has(el.type)) return;
+	el.setSelectionRange(start, end);
+}
+
 function snap(el: Field): Snapshot {
 	return { value: el.value, start: el.selectionStart ?? el.value.length, end: el.selectionEnd ?? el.value.length };
 }
 
 function historyOf(el: Field): History {
 	let h = histories.get(el);
-	if (h === undefined || h.after !== el.value) {
-		// New, or the app changed the value itself (a sent draft cleared): the
-		// old steps no longer describe this text.
-		h = { undo: [], redo: [], after: el.value, typedAt: 0, run: "" };
+	const scope = el.dataset.undoScope ?? "";
+	if (h === undefined || h.after !== el.value || h.scope !== scope) {
+		// New, the app changed the value itself (a sent draft cleared), or the
+		// field now holds another chat's draft: the old steps no longer
+		// describe this text (review of TD-5407).
+		h = { undo: [], redo: [], after: el.value, typedAt: 0, run: "", scope };
 		histories.set(el, h);
 	}
 	return h;
@@ -58,8 +71,13 @@ export function beforeEdit(el: Field, inputType: string, data: string | null, no
 	const runnable =
 		(inputType === "insertText" && data !== null && !/\s/.test(data)) ||
 		inputType === "deleteContentBackward" ||
-		inputType === "deleteContentForward";
-	const continues = runnable && h.run === inputType && now - h.typedAt < RUN_MS;
+		inputType === "deleteContentForward" ||
+		// An IME's updates to one composition are one step.
+		inputType === "insertCompositionText";
+	const continues =
+		runnable &&
+		h.run === inputType &&
+		(inputType === "insertCompositionText" || now - h.typedAt < RUN_MS);
 	if (!continues) {
 		h.undo.push(snap(el));
 		if (h.undo.length > LIMIT) h.undo.shift();
@@ -77,7 +95,7 @@ export function afterEdit(el: Field): void {
 
 function restore(el: Field, to: Snapshot, h: History, inputType: string): void {
 	el.value = to.value;
-	el.setSelectionRange(to.start, to.end);
+	select(el, to.start, to.end);
 	h.after = el.value;
 	h.run = "";
 	// Bound state (Svelte's bind:value, oninput handlers) follows the field.
@@ -113,14 +131,18 @@ export function editCommandFor(event: Pick<KeyboardEvent, "key" | "ctrlKey" | "m
 	return null;
 }
 
-let lastRun = 0;
+let last: { source: "menu" | "key"; at: number } | null = null;
 
-/** Run *command* on the focused field. The menu and the key may both report one press. */
-export function runEditCommand(command: EditCommand, now = Date.now()): boolean {
+/** Run *command* on the focused field. GTK's accelerator normally takes the
+ *  key before the page sees it; should both the menu and the key report one
+ *  press, the second, from the other source, is dropped. A held key repeats
+ *  from one source and every repeat counts (review of TD-5407). */
+export function runEditCommand(command: EditCommand, source: "menu" | "key" = "key", now = Date.now()): boolean {
 	const el = document.activeElement;
 	if (!isField(el) || !document.hasFocus()) return false;
-	if (now - lastRun < 100) return true;
-	lastRun = now;
+	const echo = last !== null && last.source !== source && now - last.at < 100;
+	last = { source, at: now };
+	if (echo) return true;
 	return command === "undo" ? undo(el) : redo(el);
 }
 
@@ -140,7 +162,7 @@ function onKeydown(event: KeyboardEvent): void {
 	if (command === null || !isField(event.target)) return;
 	// Our history is the only one here: keep the engine out of it.
 	event.preventDefault();
-	runEditCommand(command);
+	runEditCommand(command, "key");
 }
 
 export function onLinux(): boolean {
@@ -158,7 +180,7 @@ export async function startFieldUndo(): Promise<() => void> {
 	if (isTauri()) {
 		const { listen } = await import("@tauri-apps/api/event");
 		unlisten = await listen<EditCommand>("edit-command", (event) => {
-			if (event.payload === "undo" || event.payload === "redo") runEditCommand(event.payload);
+			if (event.payload === "undo" || event.payload === "redo") runEditCommand(event.payload, "menu");
 		});
 	}
 	return () => {

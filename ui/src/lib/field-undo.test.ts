@@ -128,9 +128,46 @@ describe("undo in the composer on Linux", () => {
 	it("runs the Edit menu's Undo, and one press reported by both menu and key undoes once", () => {
 		const t0 = 5_000_000;
 		type(textarea, "a b c", t0);
-		expect(runEditCommand("undo", t0 + 5000)).toBe(true);
-		expect(runEditCommand("undo", t0 + 5050)).toBe(true);
+		expect(runEditCommand("undo", "menu", t0 + 5000)).toBe(true);
+		expect(runEditCommand("undo", "key", t0 + 5050)).toBe(true);
 		expect(textarea.value).toBe("a b ");
+	});
+});
+
+describe("review of TD-5407", () => {
+	it("counts every repeat of a held Ctrl+Z", () => {
+		const t0 = 6_000_000;
+		type(textarea, "a b c d", t0);
+		for (let i = 0; i < 3; i++) runEditCommand("undo", "key", t0 + 5000 + i * 33);
+		expect(textarea.value).toBe("a b ");
+	});
+
+	it("never brings another chat's draft into this one", () => {
+		const t0 = 7_000_000;
+		textarea.dataset.undoScope = "chat-a";
+		type(textarea, "secret plan", t0);
+		vi.setSystemTime(t0 + 5000);
+		backspace(textarea, 11);
+		// The composer switches to chat B, whose draft is also empty.
+		textarea.dataset.undoScope = "chat-b";
+		vi.setSystemTime(t0 + 6000);
+		press(textarea, { key: "z", ctrlKey: true });
+		expect(textarea.value).toBe("");
+	});
+
+	it("undoes in a number field without throwing", () => {
+		const input = document.createElement("input");
+		input.type = "number";
+		document.body.appendChild(input);
+		input.focus();
+		input.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: "4" }));
+		input.value = "4";
+		input.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: "4" }));
+		const seen: string[] = [];
+		input.addEventListener("input", () => seen.push(input.value));
+		expect(() => press(input, { key: "z", ctrlKey: true })).not.toThrow();
+		expect(input.value).toBe("");
+		expect(seen).toEqual([""]);
 	});
 });
 
