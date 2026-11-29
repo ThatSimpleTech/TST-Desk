@@ -1668,6 +1668,8 @@ class Daemon:
         Unbound loopback stays keyless (TD-1801). Unbound remote uses
         the historical ``openrouter`` keychain account.
         """
+        # TD-5424: a CA file removed since start is no longer passed on.
+        network_trust.recheck()
         retry_cfg = RetryConfig(
             max_retries=self.config.provider_retry.max_retries,
             initial_delay=self.config.provider_retry.initial_delay,
@@ -2753,6 +2755,8 @@ class Daemon:
         worker threads; the live provider probe is the only slow row (one
         token, worst case the provider timeout).
         """
+        # TD-5424: a CA file removed since start is named, not raised.
+        network_trust.recheck()
         checks: list[DiagnosticCheck] = [
             # The reply itself proves reachability; the row carries versions
             # so a pasted report is self-describing.

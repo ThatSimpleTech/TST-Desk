@@ -125,13 +125,60 @@ def apply(ca_file: str | None, proxy: str | None) -> None:
         _set(name, proxy or None)
     # The person's own list from either spelling (httpx, urllib and curl
     # read the lowercase one first: review of TD-5424), then this computer.
-    listed: list[str] = []
+    # An entry is copied to the other spelling only when httpx can use it:
+    # httpx reads the lowercase one, so a CIDR the person put only in
+    # NO_PROXY must not reach it and stop every client (review round 9).
+    own = {n: _entries(_before[n] if n in _before else os.environ.get(n)) for n in _NO_PROXY_VARS}
     for name in _NO_PROXY_VARS:
-        own = _before[name] if name in _before else os.environ.get(name)
-        listed += [p.strip() for p in (own or "").split(",") if p.strip() not in listed]
-    joined = ",".join([p for p in listed if p] + [h for h in _LOOPBACK if h not in listed])
-    for name in _NO_PROXY_VARS:
-        _set(name, joined if proxy else None)
+        listed = list(own[name])
+        for other in _NO_PROXY_VARS:
+            listed += [e for e in own[other] if e not in listed and _httpx_takes(e)]
+        listed += [h for h in _LOOPBACK if h not in listed]
+        _set(name, ",".join(listed) if proxy else None)
+
+
+def _entries(value: str | None) -> list[str]:
+    return [p.strip() for p in (value or "").split(",") if p.strip()]
+
+
+def _httpx_takes(entry: str) -> bool:
+    """Whether httpx can build its no-proxy rule for *entry* (as it maps them)."""
+    from httpx._utils import URLPattern, is_ipv4_hostname, is_ipv6_hostname
+
+    if entry == "*":
+        return True
+    if "://" in entry:
+        pattern = entry
+    elif is_ipv4_hostname(entry):
+        pattern = f"all://{entry}"
+    elif is_ipv6_hostname(entry):
+        pattern = f"all://[{entry}]"
+    elif entry.lower() == "localhost":
+        pattern = f"all://{entry}"
+    else:
+        # httpx's suffix rule: the host is the person's own NO_PROXY entry
+        # with a wildcard, a pattern to match against, not a destination.
+        suffix = "*" + entry
+        pattern = f"all://{suffix}"
+    try:
+        URLPattern(pattern)
+    except Exception:  # whatever httpx raises for it, the entry is not usable
+        return False
+    return True
+
+
+def recheck() -> None:
+    """Stop passing on a ``network.ca_file`` removed since it was applied.
+
+    Every client reads ``SSL_CERT_FILE`` when it is built; a file deleted
+    while the daemon runs would make each one fail (review round 9).
+    """
+    path = _set_by_us.get("SSL_CERT_FILE")
+    if path and os.environ.get("SSL_CERT_FILE") == path and not os.path.isfile(path):
+        _set("SSL_CERT_FILE", None)
+        problem = f"network.ca_file {path} was removed while TST Desk was running"
+        if problem not in _problems:
+            _problems.append(problem)
 
 
 def proxy_problem(value: str) -> str:

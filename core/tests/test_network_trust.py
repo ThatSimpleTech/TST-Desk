@@ -410,3 +410,27 @@ def test_home_is_expanded_the_same_way_as_the_updater() -> None:
     assert network_trust.expand_home("~/corp/root.pem") == str(Path.home() / "corp/root.pem")
     assert network_trust.expand_home("~name/root.pem") == "~name/root.pem"
     assert network_trust.expand_home("/etc/corp/root.pem") == "/etc/corp/root.pem"
+
+
+def test_a_cidr_only_in_one_spelling_does_not_stop_every_client(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """httpx reads no_proxy; a CIDR it cannot use stays in NO_PROXY only (round 9)."""
+    monkeypatch.setenv("NO_PROXY", "fd00::/8,intranet.corp")
+    monkeypatch.setenv("no_proxy", "a.example")
+    network_trust.apply(None, "http://proxy.corp:8080")
+    assert "fd00::/8" not in os.environ["no_proxy"].split(",")
+    assert "intranet.corp" in os.environ["no_proxy"].split(",")
+    assert "fd00::/8" in os.environ["NO_PROXY"].split(","), "the person's own entry stays"
+    httpx.AsyncClient()
+
+
+def test_a_ca_file_removed_while_running_is_dropped(tmp_path: Path) -> None:
+    ca = _ca(tmp_path)
+    network_trust.apply(ca, None)
+    assert os.environ["SSL_CERT_FILE"] == ca
+    Path(ca).unlink()
+    network_trust.recheck()
+    assert "SSL_CERT_FILE" not in os.environ
+    assert "was removed" in network_trust.problems()[0]
+    httpx.AsyncClient()
