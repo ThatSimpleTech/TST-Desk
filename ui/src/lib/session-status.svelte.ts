@@ -22,6 +22,7 @@ import type {
   BoundaryUpdate,
   ConfigTrust,
   FolderTrust,
+  FolderTrustLocalFile,
   DaemonEventUnion,
   EffortLevel,
 } from "./protocol";
@@ -65,6 +66,9 @@ export const session = $state({
   configTrust: null as ConfigTrust | null,
   /** SECUX2-01: the project's own files waiting on the folder's trust. */
   folderTrust: null as FolderTrust | null,
+  // TD-5401: the card's own text, for this computer's window only. Held in
+  // memory here and never saved; the logged card above is redacted.
+  folderTrustLocal: null as Record<string, FolderTrustLocalFile> | null,
   /** Attachment caps for the composer (TD-1709). Held separately from
    *  `boundary` because it is never null: the composer has to judge a
    *  dropped file before any session is bound, and the shipped defaults are
@@ -125,6 +129,7 @@ export function resetSession(): void {
   session.spendConfigured = false;
   session.configTrust = null;
   session.folderTrust = null;
+  session.folderTrustLocal = null;
   session.attachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS };
   session.tier = "brain";
   session.tierOverride = null;
@@ -194,6 +199,11 @@ export function ingestEvent(event: DaemonEventUnion): void {
       session.spendConfigured = event.spend_configured === true;
       session.configTrust = event.config_trust ?? null;
       session.folderTrust = event.folder_trust ?? null;
+      if (session.folderTrust === null) session.folderTrustLocal = null;
+      break;
+    case "folder_trust_local":
+      // Only for the chat this window shows; never written anywhere.
+      session.folderTrustLocal = Object.fromEntries(event.files.map((f) => [f.path, f]));
       break;
     case "tier_state":
       session.tier = event.tier;
@@ -298,6 +308,7 @@ export function focusSession(
   session.spendConfigured = false;
   session.configTrust = null;
   session.folderTrust = null;
+  session.folderTrustLocal = null;
   session.attachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS };
   session.tier = "brain";
   session.tierOverride = null;

@@ -241,7 +241,7 @@ from .notify.ntfy import send as send_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
-from .peer_policy import outbound_event, service_hosts
+from .peer_policy import PeerView, outbound_event, service_hosts
 from .phone_never import never_refusal
 from .phone_permissions import (
     APPROVAL_SWITCHES,
@@ -524,6 +524,7 @@ from .protocol import (
     parse_client_message,
     scrub_wire_json,
 )
+from .protocol import BoundaryUpdate as BoundaryUpdateMsg
 from .protocol import (
     SessionState as SessionStateEvent,
 )
@@ -628,12 +629,13 @@ from .session_lifecycle import (
     boundary_update_event,
     config_source,
     delete_session,
+    folder_trust_local,
     move_session,
     reload_session_boundary,
     reload_session_policy,
     rename_session,
 )
-from .session_persist import LoadedSession, SessionPersist
+from .session_persist import LoadedSession, LogTail, SessionPersist
 from .session_search_handler import search_sessions_reply
 from .session_stars import load_session_stars, save_session_stars
 from .session_store import SessionRecord, SessionStore
@@ -700,6 +702,11 @@ from .worktree_session import (
 from .worktree_session import close as close_worktree
 from .worktree_session import info as worktree_info
 from .ws import WebSocketServer
+
+#: PERF-02: log events that add text to the search index.
+_INDEXED_KINDS = frozenset(
+    {"user_turn", "assistant_delta", "assistant_retract", "conversation_reset"}
+)
 
 log = get_logger("tstd.daemon")
 
@@ -1366,6 +1373,9 @@ class Daemon:
         self._backup_plan: data_backup.BackupPlan | None = None
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
+        # PERF-02: (state, event_count) a revive would give each waiting chat,
+        # from its log tail, for the list until it is first used.
+        self._waiting_rows: dict[str, tuple[str, int]] = {}
         self._restore_locks: dict[str, asyncio.Lock] = {}
         self._restore_progress: tuple[int, int] = (0, 0)
         self._restore_done = asyncio.Event()
@@ -3011,6 +3021,21 @@ class Daemon:
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
 
+    async def _send_local_card(self, connection: Any, peer: PeerView, session: Session) -> None:
+        """The folder trust card's own text, to this computer's window only (TD-5401).
+
+        Not through the event log or the wire scrub, by design: it is built
+        here, written to the one connection and kept nowhere. A phone,
+        another computer or a bridge gets only the logged, redacted copy.
+        """
+        # Only the window, which asked for it: not a phone, another computer,
+        # a bridge, or a loopback CLI that may write what it gets to a file.
+        if not peer.local_card or peer.remote or peer.machine or peer.phone:
+            return
+        local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
+        if local is not None and local.files:
+            await connection.send(local.model_dump_json())
+
     @property
     def skip_all_approvals(self) -> bool:
         """Skip-all as saved, unless a newer version's policy key closed it (TD-5399)."""
@@ -3410,14 +3435,89 @@ class Daemon:
         return beat.within(phase, limit)
 
     async def _restore_in_background(self) -> None:
+        """After the port opens: read each waiting chat's log tail, revive nothing.
+
+        PERF-02 (the audit of 0.5.10): every chat was revived here, eagerly,
+        about 16 s at 400 chats of disk and CPU at every start. A chat now
+        revives when it is first used (``_ensure_restored`` on any message
+        naming it, and the scheduler for a chat with a parked approval).
+        From the tail alone, each waiting chat gets the list row a revive
+        would give it (``_waiting_rows``), and a chat whose log holds text
+        the search index has not seen is read and indexed.
+        """
+        caught = 0
         try:
-            await self._restore_sessions()
+            caught = await self._survey_waiting()
         finally:
             self._restore_done.set()
             if self.start_heartbeat is not None:
                 self.start_heartbeat.stop()
-        done, total = self._restore_progress
-        log.info("sessions revived", extra={"extra_fields": {"revived": done, "total": total}})
+        log.info(
+            "waiting chats surveyed",
+            extra={"extra_fields": {"chats": len(self._restore_pending), "caught_up": caught}},
+        )
+
+    async def _survey_waiting(self) -> int:
+        """Note each waiting chat's row, and index what search missed. Returns how many."""
+        order = sorted(self._restore_pending.values(), key=lambda r: r.updated_at, reverse=True)
+        caught = 0
+        for done, record in enumerate(order, start=1):
+            if self._shutdown_event.is_set():
+                break
+            sid = record.session_id
+            try:
+                tail = await asyncio.to_thread(self._session_persist.tail, sid)
+                if sid in self._restore_pending:
+                    self._waiting_rows[sid] = await self._waiting_row(record, tail)
+                if await self._index_behind(sid, tail):
+                    loaded = await asyncio.to_thread(self._session_persist.load, sid)
+                    # Re-checked after the read: a chat used meanwhile is
+                    # indexed by its own revive and live log (review).
+                    if sid in self._restore_pending and loaded is not None and loaded.events:
+                        await asyncio.to_thread(self._session_index.catch_up, sid, loaded.events)
+                        caught += 1
+            except Exception:
+                # One chat that cannot be read must not stop the rest.
+                log.exception(
+                    "waiting chat survey failed", extra={"extra_fields": {"session_id": sid}}
+                )
+            self._start_step(f"checked {done}/{len(order)} chats")
+        return caught
+
+    async def _waiting_row(self, record: SessionRecord, tail: LogTail | None) -> tuple[str, int]:
+        """The state and event count a revive would give a chat, from its tail.
+
+        Revive starts the loop of a chat with a saved conversation, so it
+        lists as running; a chat without one stays at a terminal state, or is
+        interrupted. A crash mid-turn reads the same: the turn is sealed when
+        the chat is first used.
+        """
+        has_conversation = await asyncio.to_thread(
+            self._session_persist.has_conversation, record.session_id
+        )
+        if has_conversation:
+            state = "running"
+        elif record.state in TERMINAL_STATES:
+            state = record.state
+        else:
+            state = "interrupted"
+        return state, tail.last_seq if tail is not None else 0
+
+    async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
+        """Whether the chat's log holds text the search index has not seen.
+
+        The index records a seq only when an event adds text, so a log that
+        ends in state events is not behind (review of TD-5400): only an event
+        that would index, past the index's mark, counts.
+        """
+        seen = await asyncio.to_thread(self._session_index.indexed_seq, session_id)
+        if seen is None:
+            return False  # no index to catch up
+        if tail is None:
+            return True
+        if not tail.whole and (not tail.events or tail.events[0][0] > seen + 1):
+            return True  # the tail does not reach the index's mark
+        return any(seq > seen and kind in _INDEXED_KINDS for seq, kind in tail.events)
 
     def _restore_waiting(self, session_id: str) -> bool:
         """True while *session_id* is still to be revived, or being revived now."""
@@ -6943,6 +7043,8 @@ class Daemon:
         replay_from = max(msg.from_seq, earliest)
         for event in session.event_log.events_from(replay_from):
             await connection.send(outbound_event(event, peer, hosts).model_dump_json())
+        # The card's own text, after the replay's logged copy (TD-5401).
+        await self._send_local_card(connection, peer, session)
 
         # Register as attached
         if session_id not in self._attached_clients:
@@ -6958,6 +7060,8 @@ class Daemon:
                     live = service_hosts(self.config.model_dump()) if peer.machine else ()
                     for event in session.event_log.events_from(seen_seq + 1):
                         await connection.send(outbound_event(event, peer, live).model_dump_json())
+                        if isinstance(event, BoundaryUpdateMsg) and event.folder_trust:
+                            await self._send_local_card(connection, peer, session)
                     seen_seq = new_seq
             except websockets.exceptions.ConnectionClosed:
                 pass
@@ -7138,16 +7242,32 @@ class Daemon:
         """Build the durable session list as a ``session_list`` event."""
         starred = set(self.session_stars)
         summaries: list[SessionSummary] = []
+        # A waiting chat the start survey has not reached yet gets its row now
+        # (review of TD-5400): a cold `tst run --continue` lists at once.
+        for record in self._session_store.records():
+            sid = record.session_id
+            if (
+                sid in self._restore_pending
+                and sid not in self._waiting_rows
+                and self.session_registry.get(sid) is None
+            ):
+                tail = await asyncio.to_thread(self._session_persist.tail, sid)
+                self._waiting_rows[sid] = await self._waiting_row(record, tail)
         for record in self._session_store.records():
             sess = self.session_registry.get(record.session_id)
+            waiting = (
+                self._waiting_rows.get(record.session_id)
+                if sess is None and record.session_id in self._restore_pending
+                else None
+            )
             summaries.append(
                 SessionSummary(
                     session_id=record.session_id,
                     workspace_path=record.workspace_path,
-                    state=cast(Any, record.state),
+                    state=cast(Any, record.state if sess or not waiting else waiting[0]),
                     created_at=record.created_at,
                     updated_at=record.updated_at,
-                    event_count=sess.event_log.last_seq if sess else 0,
+                    event_count=sess.event_log.last_seq if sess else (waiting[1] if waiting else 0),
                     archived=record.archived,
                     starred=record.session_id in starred,
                     title=record.title,
@@ -7870,6 +7990,11 @@ class Daemon:
         for sess in self.session_registry.all_sessions():
             if sess.worktree is not None and real_path(sess.workspace_path) == real_workspace:
                 return sess.project_path
+        # A chat not revived yet (PERF-02) still names its worktree's project.
+        for record in self._session_store.records():
+            root, worktree = record_root(record.workspace_path, record.worktree)
+            if worktree is not None and real_path(root) == real_workspace:
+                return record.workspace_path
         return None
 
     async def _handle_decide_folder_trust(self, msg: DecideFolderTrust) -> str | None:

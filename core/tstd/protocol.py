@@ -3191,11 +3191,27 @@ class FolderTrustFile(BaseModel):
     text: str = ""
     truncated: bool = False
     changed: bool = False
-    # Part of the text looks like a key or token, so the window gets it
-    # redacted: not what is on disk, and Trust does not cover it (TD-5395).
-    secret: bool = False
-    # Hash of the text shown; sent back with Trust. Empty when the file is
-    # too long to show in full or has a secret, and then Trust does not cover it.
+    # How many secret-shaped values ``text`` shows masked (audit of 0.5.11).
+    # Masking is for display only: Trust covers the file as it is on disk.
+    hidden: int = 0
+    # Why Trust does not cover this file, for the card to say; empty when it
+    # does (TD-5401: a mask too long, a key header with no end).
+    refusal: str = ""
+    # Hash of the file's bytes; sent back with Trust. Empty when the file is
+    # too long to show in full, and then Trust does not cover it.
+    sha256: str = ""
+
+
+class FolderTrustLocalFile(BaseModel):
+    """One card file's own text, for this computer's window (TD-5401)."""
+
+    path: str
+    text: str
+    # (start, end) in ``text`` of each value shown here that the log
+    # redactor would mask: marked "shown only on this computer".
+    marks: list[list[int]] = Field(default_factory=list)
+    # The hash of the bytes this text was made from: the window shows it
+    # only when it matches the card's ``sha256``, the bytes Trust covers.
     sha256: str = ""
 
 
@@ -4873,6 +4889,20 @@ class UsageRollup(BaseModel):
     classifier_cost: float = Field(default=0.0, ge=0)
 
 
+class FolderTrustLocal(DaemonEvent):
+    """The folder trust card's own text, for this computer's window only (TD-5401).
+
+    Sent straight to a loopback window's connection, never logged, saved, or
+    sent to a phone or another computer. The card's ``boundary_update`` copy
+    carries the log redactor's text everywhere else.
+    """
+
+    type: Literal["folder_trust_local"] = "folder_trust_local"
+    seq: int = 1
+    session_id: str
+    files: list[FolderTrustLocalFile] = Field(default_factory=list)
+
+
 class DataBackupPlan(DaemonEvent):
     """Where the backup would go, its size, and the free space there (TD-5399)."""
 
@@ -5807,6 +5837,7 @@ DaemonEventT = Annotated[
     | ConfigValueRejected
     | DiagnosticsReport
     | UsageReport
+    | FolderTrustLocal
     | DataBackupPlan
     | DataBackupDone
     | UsageExported
@@ -6093,6 +6124,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "config_editor",
         "config_value_rejected",
         "diagnostics_report",
+        "folder_trust_local",
         "data_backup_plan",
         "data_backup_done",
         "usage_report",

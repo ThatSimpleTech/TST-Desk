@@ -3,8 +3,9 @@
 A long-used install (183 chats) failed to start in 0.5.4 and 0.5.5: every
 chat was revived, each one walking its folder for the trust card, before
 port.json was written, and the host gave up after 30 seconds. Now the port
-opens first, chats revive in the background newest first, and a chat used
-before its turn is revived alone, on the spot.
+opens first, and a chat is revived when it is first used (PERF-02, the
+audit of 0.5.10). Only a chat a crash cut off mid-work is revived in the
+background, so the list does not keep saying it runs.
 """
 
 from __future__ import annotations
@@ -59,7 +60,11 @@ async def test_the_port_opens_before_any_chat_is_revived(
         assert daemon.session_registry.get(ids[0]) is None  # nothing revived yet
         gate.set()
         await asyncio.wait_for(daemon._restore_done.wait(), 10)
-        assert all(daemon.session_registry.get(i) is not None for i in ids)
+        # PERF-02: nothing is revived until it is used; then only that chat.
+        assert all(daemon.session_registry.get(i) is None for i in ids)
+        await daemon._ensure_restored(ids[0])
+        assert daemon.session_registry.get(ids[0]) is not None
+        assert daemon.session_registry.get(ids[1]) is None
     finally:
         daemon._shutdown_event.set()
         gate.set()
@@ -155,8 +160,7 @@ async def test_the_scheduler_starts_once_parked_chats_are_back_not_all(
             await asyncio.sleep(0.02)
         job = get_job(data, "inbox")
         assert job is not None and job.parked_session_id is None, "the park was not closed"
-        assert revived == [parked], "only the parked chat was revived first"
-        assert not daemon._restore_done.is_set()
+        assert revived == [parked], "only the parked chat was revived"
     finally:
         daemon._shutdown_event.set()
         gate.set()
@@ -234,7 +238,11 @@ async def test_a_chat_the_background_is_reviving_is_waited_for_not_missing(
     monkeypatch.setattr("tstd.ws.serve", loopback_serve())
     daemon = Daemon(data_dir=data)
     task = asyncio.create_task(daemon.run())
+    first: asyncio.Task[None] | None = None
     try:
+        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        # A first use (here the scheduler's) is mid-way through reviving it.
+        first = asyncio.create_task(daemon._ensure_restored(wanted))
         await asyncio.wait_for(started.wait(), 5)
         assert wanted not in daemon._restore_pending
         async with window(daemon) as ws:
@@ -248,6 +256,8 @@ async def test_a_chat_the_background_is_reviving_is_waited_for_not_missing(
         assert state.get("type") != "error" and state.get("session_id") == wanted
     finally:
         release.set()
+        if first is not None:
+            await asyncio.gather(first, return_exceptions=True)
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
 
@@ -273,8 +283,125 @@ async def test_one_chat_that_cannot_be_revived_does_not_stop_the_rest(
     task = asyncio.create_task(daemon.run())
     try:
         await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        await daemon._restore_sessions()  # revive every chat, as a test or tool may
         assert daemon.session_registry.get(broken) is None
         assert all(daemon.session_registry.get(i) is not None for i in ids if i != broken)
     finally:
         daemon._shutdown_event.set()
         await asyncio.wait_for(task, 10)
+
+
+async def test_search_catches_up_a_chat_without_reviving_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # PERF-02: what a chat logged but never indexed (a crash mid-reply) is
+    # indexed at start; the chat itself waits until it is used.
+    from tstd.protocol import AssistantDelta, TurnComplete, UserTurn
+    from tstd.session_persist import SessionPersist
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    (sid,) = await _seed(data, work, 1)
+    persist = SessionPersist(data, log_max_events=10_000)
+    for seq, event in enumerate(
+        (
+            UserTurn(session_id=sid, turn_id="t9", content="walrus migration", seq=1),
+            AssistantDelta(session_id=sid, delta="the walrus plan", seq=1),
+            TurnComplete(session_id=sid, tokens=1, cost=0.0, tier="brain", duration=0.1, seq=1),
+        ),
+        start=1000,
+    ):
+        persist.append_event(sid, event.model_copy(update={"seq": seq}))
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        assert daemon.session_registry.get(sid) is None, "not revived"
+        seen = await asyncio.to_thread(daemon._session_index.indexed_seq, sid)
+        assert seen is not None and seen >= 1002, "indexed up to the last logged event"
+    finally:
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)
+
+
+async def test_a_waiting_chat_lists_as_a_revive_would_show_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of TD-5400: after a clean quit a chat is stored cancelled; until
+    # first used it listed as cancelled with no events, which broke
+    # `tst run --continue`, `--session` and the window's choice of chat.
+    from tstd.session_store import SessionStore
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    (sid,) = await _seed(data, work, 1)
+    store = SessionStore(data)
+    await store.update_state(sid, "cancelled", touch=False)
+    await store._persist()
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+        (row,) = [r for r in rows if r["session_id"] == sid]
+        last = daemon._session_persist.tail(sid)
+        assert last is not None
+        assert row["state"] == "running" and row["event_count"] == last.last_seq > 0
+        assert daemon.session_registry.get(sid) is None, "still not revived"
+    finally:
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)
+
+
+async def test_a_log_ending_in_state_events_is_not_read_at_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of TD-5400: the index commits a seq only for text, so a log
+    # ending in state events looked behind and was read whole every start.
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    await _seed(data, work, 2)
+    loads: list[str] = []
+    real = __import__("tstd.session_persist", fromlist=["SessionPersist"]).SessionPersist.load
+
+    def counting(self: object, session_id: str) -> object:
+        loads.append(session_id)
+        return real(self, session_id)
+
+    monkeypatch.setattr("tstd.session_persist.SessionPersist.load", counting)
+    monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+    daemon = Daemon(data_dir=data)
+    task = asyncio.create_task(daemon.run())
+    try:
+        await asyncio.wait_for(daemon._restore_done.wait(), 10)
+        assert loads == [], "no log was read whole"
+    finally:
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(task, 10)
+
+
+async def test_a_list_before_the_survey_shows_rows_as_a_revive_would(tmp_path: Path) -> None:
+    # Review of TD-5400: before the start survey reached a chat, it listed
+    # with its stored state; `tst run` lists right after the port opens.
+    from tstd.session_store import SessionStore
+
+    work = tmp_path / "ws"
+    work.mkdir()
+    data = tmp_path / "d"
+    (sid,) = await _seed(data, work, 1)
+    store = SessionStore(data)
+    await store.update_state(sid, "cancelled", touch=False)
+    await store._persist()
+    daemon = Daemon(data_dir=data)
+    try:
+        daemon._prepare_restore()  # waiting, not yet surveyed
+        rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+        (row,) = [r for r in rows if r["session_id"] == sid]
+        assert row["state"] == "running" and row["event_count"] > 0
+    finally:
+        await daemon._shutdown()
