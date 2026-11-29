@@ -23,6 +23,7 @@
 	class:cfg-button--on={on}
 	type="button"
 	role="switch"
+	aria-labelledby={`${id}-label`}
 	aria-checked={on}
 	{disabled}
 	onclick={() => onsave(!on)}>{on ? 'On' : 'Off'}</button

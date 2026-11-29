@@ -3,6 +3,8 @@
 	// defaults off and fails closed; the backend is the worker tier the
 	// user already runs — no external judgments API is required.
 	import { settings, setJudgments } from '../settings.svelte.js';
+	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	/** Stored keys the TypeSafe connector could send. Presence only. */
 	let storedCredentials = $derived(settings.credentials.filter((c) => c.stored));
@@ -22,8 +24,8 @@
 
 <div class="row">
 	<div>
-		<p class="title">Verify actions</p>
-		<p class="hint">
+		<p class="title" id="{uid}-switch-1">Verify actions</p>
+		<p class="hint" id="{uid}-switch-1-help">
 			After a computer-use action, check it had its intended effect from a compact text
 			before/after state — never a screenshot. A refuted action is flagged so the agent can
 			re-check or retry. On drivers that cannot describe their state, the judgment reports
@@ -35,6 +37,8 @@
 		class:choice--active={settings.judgmentsVerification}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-1"
+		aria-describedby="{uid}-switch-1-help"
 		aria-checked={settings.judgmentsVerification}
 		onclick={() => setJudgments({ verification: !settings.judgmentsVerification })}
 		>{settings.judgmentsVerification ? 'On' : 'Off'}</button
@@ -43,8 +47,8 @@
 
 <div class="row">
 	<div>
-		<p class="title">Stop spinning unattended runs</p>
-		<p class="hint">
+		<p class="title" id="{uid}-switch-2">Stop spinning unattended runs</p>
+		<p class="hint" id="{uid}-switch-2-help">
 			A run that keeps acting without approaching its objective trips a circuit breaker and
 			reports, instead of burning spend until the cap.
 		</p>
@@ -54,6 +58,8 @@
 		class:choice--active={settings.judgmentsSemanticBreaker}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-2"
+		aria-describedby="{uid}-switch-2-help"
 		aria-checked={settings.judgmentsSemanticBreaker}
 		onclick={() => setJudgments({ semanticBreaker: !settings.judgmentsSemanticBreaker })}
 		>{settings.judgmentsSemanticBreaker ? 'On' : 'Off'}</button
@@ -62,8 +68,8 @@
 
 <div class="row">
 	<div>
-		<p class="title">Pick browser elements by judgment</p>
-		<p class="hint">
+		<p class="title" id="{uid}-switch-3">Pick browser elements by judgment</p>
+		<p class="hint" id="{uid}-switch-3-help">
 			Adds a browser_pick tool: code extracts candidate elements as a fixed schema
 			(index, role, name, box) and the judgment picks one — no page text, HTML, cookies,
 			or URL crosses the boundary. No confident match falls back to coordinate clicking.
@@ -74,6 +80,8 @@
 		class:choice--active={settings.judgmentsCandidateSelection}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-3"
+		aria-describedby="{uid}-switch-3-help"
 		aria-checked={settings.judgmentsCandidateSelection}
 		onclick={() => setJudgments({ candidateSelection: !settings.judgmentsCandidateSelection })}
 		>{settings.judgmentsCandidateSelection ? 'On' : 'Off'}</button

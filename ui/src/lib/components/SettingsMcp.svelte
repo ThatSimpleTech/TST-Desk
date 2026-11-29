@@ -20,6 +20,8 @@
 	// is the list and nothing else, and the daemon refuses the rest, unless
 	// the computer switched "MCP servers" on for phones (TD-5279). The
 	// caller decides; told nothing, this is the computer's own page.
+	// A server's switch is named by its id (TD-5412, A11Y-06).
+	const uid = $props.id();
 	let { canManage = true }: { canManage?: boolean } = $props();
 	const offNote = permissionCopy("mcp_servers")?.offOnPhone ?? "";
 
@@ -106,7 +108,7 @@
 
 {#each settings.mcpServers as server (server.id)}
 	<div class="row">
-		<p class="name">{server.id}</p>
+		<p class="name" id="{uid}-server-{server.id}">{server.id}</p>
 		<p class="meta">
 			{server.transport}
 			{#if server.transport === "stdio"}
@@ -166,6 +168,7 @@
 				class:btn--on={server.enabled}
 				type="button"
 				role="switch"
+				aria-labelledby="{uid}-server-{server.id}"
 				aria-checked={server.enabled}
 				onclick={() => setMcpServerEnabled(server.id, !server.enabled)}
 				>{server.enabled ? "On" : "Off"}</button

@@ -44,6 +44,8 @@
 	import PairDeviceDialog from './PairDeviceDialog.svelte';
 	import { openPairDialog } from '../pair-device.svelte.js';
 	import Icon from './Icon.svelte';
+	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	// TD-5014: only the computer itself may pair or remove; the daemon refuses
 	// both from a phone, so a phone viewing Settings gets the list only.
@@ -139,31 +141,35 @@
 					</p>
 					<SettingsBackground />
 					<div class="keep-running">
-						<p class="keep-title">Keep running when the window closes</p>
+						<p class="keep-title" id="{uid}-switch-1">Keep running when the window closes</p>
 						<button
 							class="choice"
 							class:choice--active={settings.coworkerEnabled}
 							type="button"
 							role="switch"
+							aria-labelledby="{uid}-switch-1"
+							aria-describedby="{uid}-switch-1-help"
 							aria-checked={settings.coworkerEnabled}
 							onclick={() => setCoworker(!settings.coworkerEnabled)}
 							>{settings.coworkerEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint">Off restores close = shutdown. Quit always shuts down.</p>
+					<p class="hint" id="{uid}-switch-1-help">Off restores close = shutdown. Quit always shuts down.</p>
 					<div class="keep-running">
-						<p class="keep-title">Hold-to-talk dictation</p>
+						<p class="keep-title" id="{uid}-switch-2">Hold-to-talk dictation</p>
 						<button
 							class="choice"
 							class:choice--active={settings.voiceEnabled}
 							type="button"
 							role="switch"
+							aria-labelledby="{uid}-switch-2"
+							aria-describedby="{uid}-switch-2-help"
 							aria-checked={settings.voiceEnabled}
 							onclick={() => setVoice(!settings.voiceEnabled)}
 							>{settings.voiceEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint">
+					<p class="hint" id="{uid}-switch-2-help">
 						Off by default. No always-on mic. Hold the mic in the composer — OS dictation
 						when the system has it, or your configured voice.base_url endpoint. Works
 						with either engine; it only fills the draft.
@@ -171,18 +177,20 @@
 					<CuIndicatorToggles />
 				{:else if settings.section === 'devices'}
 					<div class="keep-running keep-running--first">
-						<p class="keep-title">Allow remote attach</p>
+						<p class="keep-title" id="{uid}-switch-3">Allow remote attach</p>
 						<button
 							class="choice"
 							class:choice--active={settings.remoteAttachEnabled}
 							type="button"
 							role="switch"
+							aria-labelledby="{uid}-switch-3"
+							aria-describedby="{uid}-switch-3-help"
 							aria-checked={settings.remoteAttachEnabled}
 							onclick={() => setRemoteAttach(!settings.remoteAttachEnabled)}
 							>{settings.remoteAttachEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint">
+					<p class="hint" id="{uid}-switch-3-help">
 						{#if settings.remoteBind}
 							Phones reach this computer over Tailscale at {settings.remoteBind}{settings.remotePort
 								? `:${settings.remotePort}`

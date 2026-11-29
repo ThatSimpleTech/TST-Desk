@@ -12,6 +12,8 @@
 		setAutomaticUpdates,
 		update,
 	} from '../update.svelte';
+	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	let status = $derived(update.status);
 	let automatic = $derived(status?.automatic ?? true);
@@ -35,8 +37,8 @@
 
 <div class="row">
 	<div>
-		<p class="title">Check online in the background</p>
-		<p class="hint">
+		<p class="title" id="{uid}-switch-1">Check online in the background</p>
+		<p class="hint" id="{uid}-switch-1-help">
 			{automatic
 				? 'On. TST Desk checks GitHub for a newer release when it opens and every four hours, and downloads it for you to restart into. Once a day it also re-reads each model\'s price and context size from that model\'s own server.'
 				: 'Off. Nothing is checked until you press Check for updates or Refresh from servers.'}
@@ -47,6 +49,8 @@
 		class:choice--active={automatic}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-1"
+		aria-describedby="{uid}-switch-1-help"
 		aria-checked={automatic}
 		onclick={() => setAutomaticUpdates(!automatic)}>{automatic ? 'On' : 'Off'}</button
 	>

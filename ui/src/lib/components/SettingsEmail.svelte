@@ -12,6 +12,8 @@
 		sendTestEmail,
 		settings,
 	} from '../settings.svelte.js';
+	// Each switch is named by its title, not its On/Off text (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	const OFF =
 		'Microsoft sign-in is off until config.yaml sets connectors.microsoft.client_id. Register a public client with no secret, allow a loopback redirect on 127.0.0.1, grant offline_access, Mail.Send, and User.Read, and paste the client id. Hosts are connectors.microsoft.login_host and connectors.microsoft.graph_host. Tenant defaults to common.';
@@ -91,12 +93,13 @@
 </p>
 
 <div class="keep">
-	<p class="keep-title">Enabled</p>
+	<p class="keep-title" id="{uid}-switch-1">Email enabled</p>
 	<button
 		class="choice"
 		class:choice--active={enabled}
 		type="button"
 		role="switch"
+		aria-labelledby="{uid}-switch-1"
 		aria-checked={enabled}
 		onclick={() => (enabled = !enabled)}>{enabled ? 'On' : 'Off'}</button
 	>
