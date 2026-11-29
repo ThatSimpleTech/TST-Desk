@@ -1009,19 +1009,29 @@ def _win_parent_alive(pid: int) -> bool:
 _TLS_HOSTS = 6
 
 
-def _tls_row(results: list[network_trust.TlsResult]) -> DiagnosticCheck:
-    """One Doctor row for the hosts the daemon reaches over TLS (TD-5424)."""
-    if not results:
+def _tls_row(
+    results: list[network_trust.TlsResult],
+    problems: Sequence[str] = (),
+    skipped: int = 0,
+) -> DiagnosticCheck:
+    """One Doctor row for the network settings and the hosts reached over TLS (TD-5424)."""
+    more = f" ({skipped} more not checked)" if skipped else ""
+    if problems:
         return DiagnosticCheck(
-            name="tls", status="skip", detail="no hosted model or service set up"
+            name="tls",
+            status="fail",
+            detail="; ".join(problems),
+            fix="Point network.ca_file in config.yaml at a PEM file of certificates.",
         )
+    if not results:
+        return DiagnosticCheck(name="tls", status="skip", detail="no hosted model set up")
     bad = [r for r in results if r.certificate]
     unreachable = [r for r in results if not r.ok and not r.certificate]
     if bad:
         return DiagnosticCheck(
             name="tls",
             status="fail",
-            detail="; ".join(r.detail for r in bad),
+            detail="; ".join(r.detail for r in bad) + more,
             fix="Add your organisation's root certificate to this computer's certificate store, "
             "or set network.ca_file in config.yaml to a PEM file that holds it.",
         )
@@ -1029,11 +1039,13 @@ def _tls_row(results: list[network_trust.TlsResult]) -> DiagnosticCheck:
         return DiagnosticCheck(
             name="tls",
             status="warn",
-            detail="; ".join(r.detail for r in unreachable),
+            detail="; ".join(r.detail for r in unreachable) + more,
             fix="If your network needs a proxy, set network.proxy in config.yaml.",
         )
     hosts = ", ".join(r.host for r in results)
-    return DiagnosticCheck(name="tls", status="ok", detail=f"certificates trusted for {hosts}")
+    return DiagnosticCheck(
+        name="tls", status="ok", detail=f"certificates trusted for {hosts}{more}"
+    )
 
 
 def _check_sandbox() -> DiagnosticCheck:
@@ -2007,6 +2019,7 @@ class Daemon:
     def _reload_user_config(self) -> None:
         """Re-read this daemon's config.yaml, keep the live preset, drop clients."""
         loaded = call_config_loader(load_config, self.config_path)
+        network_before = self.config.network
         self.config_trouble = None  # the file loads again
         live = self.config.active_preset
         # A live preset the file no longer has (or none yet, TD-5172) falls
@@ -2016,10 +2029,23 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        if self.config.network != network_before:
+            # MCP clients and stdio children took the old settings when they
+            # started: start them again (review of TD-5424). Provider
+            # clients are dropped below and rebuilt on next use.
+            self._reconnect_mcp()
         # TD-5295: the trust card judges a repo's sandbox against this.
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
         self._drop_provider_clients()
+
+    def _reconnect_mcp(self) -> None:
+        """Reload MCP servers in the background, if a loop is running."""
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop yet: servers start with the new settings
+        self._tasks.append(loop.create_task(self._mcp.reload(self.config.mcp), name="mcp-network"))
 
     async def _refresh_model_cards(
         self, preset: str, tier: str | None, *, auto: bool = False
@@ -2687,14 +2713,18 @@ class Daemon:
         ]
 
     async def _check_tls(self) -> DiagnosticCheck:
-        """One TLS request to each hosted model or service host (TD-5424)."""
-        dump = self.config.model_dump()
+        """One TLS request to each hosted model host (TD-5424).
+
+        Only the models the person added (presets and their backups), not
+        every ``base_url`` the config could name: a feature that is off is
+        not contacted (review of TD-5424). Doctor runs only when asked.
+        """
         urls: list[str] = []
 
         def walk(node: object) -> None:
             if isinstance(node, dict):
                 for key, value in node.items():
-                    if isinstance(key, str) and key.endswith("base_url") and isinstance(value, str):
+                    if key == "base_url" and isinstance(value, str):
                         urls.append(value)
                     else:
                         walk(value)
@@ -2702,10 +2732,11 @@ class Daemon:
                 for item in node:
                     walk(item)
 
-        walk(dump)
-        hosts = network_trust.https_hosts(urls)[:_TLS_HOSTS]
-        results = list(await asyncio.gather(*(network_trust.probe(h) for h in hosts)))
-        return _tls_row(results)
+        walk(self.config.model_dump()["presets"])
+        hosts = network_trust.https_hosts(urls)
+        checked = hosts[:_TLS_HOSTS]
+        results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))
+        return _tls_row(results, network_trust.problems(), len(hosts) - len(checked))
 
     async def _diagnostics_report(self) -> DiagnosticsReport:
         """Run the doctor checks (TD-1104) and return the report.

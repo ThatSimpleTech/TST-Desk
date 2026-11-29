@@ -31,8 +31,15 @@ from .logging import get_logger
 log = get_logger("tstd.network_trust")
 
 _PROXY_VARS = ("HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
-#: What this module set, so a later config without the key undoes it.
+_NO_PROXY_VARS = ("NO_PROXY", "no_proxy")
+#: Never through the proxy: this computer (children that inherit the proxy,
+#: such as MCP servers, hooks and the shell, read this).
+_LOOPBACK = ("localhost", "127.0.0.1", "::1")
+#: Each variable this module changed, and what it was before (None: unset),
+#: so removing the key puts the person's own value back (review of TD-5424).
+_before: dict[str, str | None] = {}
 _set_by_us: dict[str, str] = {}
+_problems: list[str] = []
 _injected = False
 
 
@@ -48,7 +55,7 @@ def use_os_trust_store() -> bool:
     except Exception as exc:  # the store is a must-have only behind an inspecting proxy
         log.warning(
             "could not use the OS certificate store",
-            extra={"extra_fields": {"error": str(exc)}},
+            extra={"extra_fields": {"error": type(exc).__name__}},
         )
         return False
     _injected = True
@@ -56,22 +63,67 @@ def use_os_trust_store() -> bool:
 
 
 def _set(name: str, value: str | None) -> None:
-    if value:
-        if os.environ.get(name) != value:
-            os.environ[name] = value
+    if value is not None:
+        if name not in _before:
+            _before[name] = os.environ.get(name)
+        os.environ[name] = value
         _set_by_us[name] = value
-    elif name in _set_by_us:
-        # Ours, and the config no longer asks for it.
-        if os.environ.get(name) == _set_by_us.pop(name):
-            del os.environ[name]
+        return
+    if name not in _set_by_us:
+        return  # never ours
+    ours = _set_by_us.pop(name)
+    prior = _before.pop(name, None)
+    if os.environ.get(name) != ours:
+        return  # changed since by someone else: leave it
+    if prior is None:
+        del os.environ[name]
+    else:
+        os.environ[name] = prior
+
+
+def usable_ca_file(path: str) -> tuple[str | None, str]:
+    """*path* expanded, when it is a PEM bundle a TLS context loads; else why not."""
+    full = os.path.expanduser(path)
+    if not os.path.isfile(full):
+        return None, f"network.ca_file {path} was not found"
+    try:
+        ssl.create_default_context().load_verify_locations(cafile=full)
+    except (OSError, ssl.SSLError, ValueError) as exc:
+        kind = type(exc).__name__
+        return None, f"network.ca_file {path} is not a PEM certificate bundle ({kind})"
+    return full, ""
 
 
 def apply(ca_file: str | None, proxy: str | None) -> None:
-    """Apply ``network.ca_file`` and ``network.proxy`` to this process (and its children)."""
+    """Apply ``network.ca_file`` and ``network.proxy`` to this process (and its children).
+
+    A CA file that cannot be loaded is not passed on: every client would
+    fail to start. It is a Doctor problem instead (review of TD-5424).
+    """
     use_os_trust_store()
-    _set("SSL_CERT_FILE", ca_file or None)
+    _problems.clear()
+    usable: str | None = None
+    if ca_file:
+        usable, problem = usable_ca_file(ca_file)
+        if problem:
+            _problems.append(problem)
+            log.warning("network.ca_file not used", extra={"extra_fields": {"reason": problem}})
+    _set("SSL_CERT_FILE", usable)
     for name in _PROXY_VARS:
         _set(name, proxy or None)
+    for name in _NO_PROXY_VARS:
+        if not proxy:
+            _set(name, None)
+            continue
+        # The person's own list, then this computer.
+        own = _before[name] if name in _before else os.environ.get(name)
+        listed = [p.strip() for p in (own or "").split(",") if p.strip()]
+        _set(name, ",".join(listed + [h for h in _LOOPBACK if h not in listed]))
+
+
+def problems() -> list[str]:
+    """What of ``network:`` could not be used, for Doctor."""
+    return list(_problems)
 
 
 @dataclass(frozen=True)
@@ -97,7 +149,7 @@ async def probe(host: str, wait: float = 5.0) -> TlsResult:
     try:
         async with httpx.AsyncClient(timeout=wait) as client:
             await client.head(url)
-    except httpx.HTTPError as exc:
+    except Exception as exc:  # Doctor reports; one host never ends the report
         cert = _certificate_error(exc)
         if cert is not None:
             reason = cert.verify_message or str(cert)

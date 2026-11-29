@@ -285,3 +285,17 @@ def _isolate_live_keychain(request: pytest.FixtureRequest, monkeypatch: pytest.M
     isolated: Callable[..., Awaitable[Any]] = _isolated_keychain
     for seam in _KEYCHAIN_SEAMS:
         monkeypatch.setattr(seam, isolated)
+
+
+@pytest.fixture(autouse=True)
+def _no_doctor_tls_probe(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Doctor's TLS row (TD-5424) makes a request to each hosted model host;
+    no test reaches the network for it. test_network_trust tests the probe."""
+    if request.module.__name__.endswith("test_network_trust"):
+        return
+    from tstd import network_trust
+
+    async def offline(host: str, wait: float = 5.0) -> network_trust.TlsResult:
+        return network_trust.TlsResult(host, True, False, f"{host}: ok (test)")
+
+    monkeypatch.setattr(network_trust, "probe", offline)

@@ -1881,9 +1881,20 @@ class NetworkConfig(BaseModel):
     @field_validator("proxy")
     @classmethod
     def _proxy_url(cls, value: str | None) -> str | None:
-        if value and not value.startswith(("http://", "https://", "socks5://", "socks5h://")):
-            raise ValueError("network.proxy must be a URL such as http://proxy.example:8080")
-        return value or None
+        if not value:
+            return None
+        from urllib.parse import urlsplit
+
+        if not value.startswith(("http://", "https://")):
+            raise ValueError("network.proxy must be an http:// or https:// URL")
+        # AGENTS §2.2: no secret in a config file. A proxy that needs a
+        # password takes it from HTTPS_PROXY or the system, not from here.
+        if urlsplit(value).username or urlsplit(value).password:
+            raise ValueError(
+                "network.proxy may not hold a user name or password; "
+                "set a proxy that needs one in HTTPS_PROXY instead"
+            )
+        return value
 
 
 class ModelConfig(BaseModel):

@@ -10,6 +10,7 @@ from __future__ import annotations
 import os
 import ssl
 from collections.abc import Iterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -21,9 +22,11 @@ from tstd.mcp.child_env import child_env
 
 @pytest.fixture(autouse=True)
 def _clean_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    for name in ("SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"):
+    names = ("SSL_CERT_FILE", "HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy")
+    for name in (*names, "NO_PROXY", "no_proxy"):
         monkeypatch.delenv(name, raising=False)
     network_trust._set_by_us.clear()
+    network_trust._before.clear()
     yield
     network_trust.apply(None, None)
 
@@ -35,9 +38,19 @@ def test_the_os_store_is_trusted() -> None:
     assert ssl.SSLContext is truststore.SSLContext
 
 
-def test_ca_file_and_proxy_are_applied_and_undone() -> None:
-    network_trust.apply("/etc/corp/root.pem", "http://proxy.corp:8080")
-    assert os.environ["SSL_CERT_FILE"] == "/etc/corp/root.pem"
+def _ca(tmp_path: Path) -> str:
+    """A real PEM bundle: this Python's own CA file."""
+    import certifi
+
+    path = tmp_path / "root.pem"
+    path.write_text(Path(certifi.where()).read_text(encoding="utf-8"), encoding="utf-8")
+    return str(path)
+
+
+def test_ca_file_and_proxy_are_applied_and_undone(tmp_path: Path) -> None:
+    ca = _ca(tmp_path)
+    network_trust.apply(ca, "http://proxy.corp:8080")
+    assert os.environ["SSL_CERT_FILE"] == ca
     assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"
     network_trust.apply(None, None)
     assert "SSL_CERT_FILE" not in os.environ and "HTTPS_PROXY" not in os.environ
@@ -149,3 +162,123 @@ def test_a_hosted_http_server_takes_the_proxy_unless_it_opts_out(
     assert proxied._http is not None and proxied._http._mounts
     assert direct._http is not None and not direct._http._mounts
     assert local._http is not None and not local._http._mounts
+
+
+# ── Review of TD-5424 ────────────────────────────────────────────────────
+
+
+def test_a_bad_ca_file_is_not_used_and_doctor_says_why(tmp_path: Path) -> None:
+    bad = tmp_path / "root.der"
+    bad.write_bytes(b"\x30\x82\x01\x0a")
+    network_trust.apply(str(bad), None)
+    assert "SSL_CERT_FILE" not in os.environ, "every client would fail to start"
+    assert "is not a PEM certificate bundle" in network_trust.problems()[0]
+    network_trust.apply(str(tmp_path / "missing.pem"), None)
+    assert "was not found" in network_trust.problems()[0]
+    # Every client still starts.
+    httpx.AsyncClient()
+
+
+async def test_the_probe_never_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with_transport(monkeypatch, _Failing(FileNotFoundError("ca")))
+    result = await network_trust.probe("api.example.com")
+    assert not result.ok and not result.certificate
+
+
+def test_this_computer_is_never_proxied_for_children() -> None:
+    network_trust.apply(None, "http://proxy.corp:8080")
+    for host in ("localhost", "127.0.0.1", "::1"):
+        assert host in os.environ["NO_PROXY"].split(",")
+
+
+def test_the_persons_own_settings_come_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://their.proxy:3128")
+    monkeypatch.setenv("NO_PROXY", "intranet.corp")
+    network_trust.apply(None, "http://proxy.corp:8080")
+    assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"
+    assert os.environ["NO_PROXY"].split(",")[0] == "intranet.corp"
+    network_trust.apply(None, None)
+    assert os.environ["HTTPS_PROXY"] == "http://their.proxy:3128"
+    assert os.environ["NO_PROXY"] == "intranet.corp"
+
+
+def test_a_proxy_is_http_and_holds_no_password() -> None:
+    for bad in ("socks5://p:1080", "http://user:secret@proxy.corp:8080", "http://user@proxy.corp"):
+        with pytest.raises(ValueError):
+            NetworkConfig(proxy=bad)
+
+
+async def test_a_paired_computer_is_never_proxied(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tstd import machine_pairing
+
+    seen: dict[str, object] = {}
+
+    async def fake_connect(url: str, **kwargs: object) -> object:
+        seen.update(kwargs)
+        return object()
+
+    monkeypatch.setattr(machine_pairing, "connect", fake_connect)
+    policy = machine_pairing.DialPolicy(allowed=lambda host: True)
+    await machine_pairing.dial("100.64.0.1", 7777, policy)
+    assert "proxy" in seen and seen["proxy"] is None
+
+
+def test_doctor_names_a_problem_and_what_it_left_out() -> None:
+    from tstd.daemon import _tls_row
+
+    ok = network_trust.TlsResult("a.example", True, False, "a.example: ok")
+    row = _tls_row([ok], ["network.ca_file x was not found"])
+    assert row.status == "fail" and "was not found" in row.detail
+    assert "(2 more not checked)" in _tls_row([ok], [], 2).detail
+
+
+async def test_doctor_asks_only_the_models_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    import types
+
+    import yaml
+
+    from tstd.config import ModelConfig, Preset, TierConfig, default_config_yaml
+    from tstd.daemon import Daemon
+
+    asked: list[str] = []
+
+    async def record(host: str, wait: float = 5.0) -> network_trust.TlsResult:
+        asked.append(host)
+        return network_trust.TlsResult(host, True, False, f"{host}: ok")
+
+    monkeypatch.setattr(network_trust, "probe", record)
+    shipped = ModelConfig.model_validate(yaml.safe_load(default_config_yaml()))
+    tier = TierConfig(
+        base_url="https://models.corp/v1",
+        slug="m",
+        input_price=0.0,
+        output_price=0.0,
+        cache_read_price=0.0,
+        context_window=8192,
+        max_output_tokens=1024,
+    )
+    presets = {"corp": Preset(label="Corp", brain=tier, worker=tier, validator=tier)}
+    fake = types.SimpleNamespace(config=shipped.model_copy(update={"presets": presets}))
+    row = await Daemon._check_tls(fake)  # type: ignore[arg-type]
+    assert asked == ["models.corp"], asked
+    assert row.status == "ok"
+
+
+def test_a_network_change_on_reload_reconnects_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import yaml
+
+    from tstd.daemon import Daemon
+
+    daemon = Daemon(data_dir=tmp_path)
+    reconnects: list[bool] = []
+    monkeypatch.setattr(daemon, "_reconnect_mcp", lambda: reconnects.append(True))
+    data = yaml.safe_load(daemon.config_path.read_text(encoding="utf-8"))
+    daemon._reload_user_config()
+    assert reconnects == [], "nothing changed"
+    data["network"] = {"proxy": "http://proxy.corp:8080"}
+    daemon.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    daemon._reload_user_config()
+    assert reconnects == [True]
+    assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"

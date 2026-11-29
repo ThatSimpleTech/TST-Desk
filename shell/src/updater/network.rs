@@ -4,8 +4,9 @@
 //! TLS-inspecting proxy every check failed with `UnknownIssuer`. reqwest now
 //! loads the OS certificate store as well (`rustls-tls-native-roots`), and
 //! this reads the two `network:` keys the daemon reads from `config.yaml`:
-//! `ca_file`, a PEM bundle to trust too, and `proxy`. reqwest already takes
-//! `HTTPS_PROXY` and the system proxy when `proxy` is unset.
+//! `ca_file`, a PEM bundle to trust too, and `proxy`. With `proxy` unset,
+//! reqwest takes `HTTPS_PROXY`/`HTTP_PROXY` from the environment (not the
+//! macOS or Windows system proxy: that needs a feature this build leaves off).
 
 use std::path::{Path, PathBuf};
 
@@ -58,6 +59,14 @@ pub fn apply(
                 path.display()
             )
         })?;
+        // A DER file or other text parses to no certificates at all: say so
+        // rather than trust nothing extra in silence (review of TD-5424).
+        if certs.is_empty() {
+            return Err(format!(
+                "network.ca_file {} holds no PEM certificates",
+                path.display()
+            ));
+        }
         for cert in certs {
             builder = builder.add_root_certificate(cert);
         }
@@ -105,6 +114,23 @@ mod tests {
             err.contains("network.ca_file /nonexistent/root.pem could not be read"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_ca_file_with_no_pem_certificates_says_so() {
+        let dir = std::env::temp_dir().join(format!("tst-ca-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("root.der");
+        let _ = std::fs::write(&path, [0x30u8, 0x82, 0x01, 0x0a]);
+        let settings = NetworkSettings {
+            ca_file: Some(path.clone()),
+            proxy: None,
+        };
+        let err = apply(reqwest::Client::builder(), &settings)
+            .err()
+            .unwrap_or_default();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(err.contains("holds no PEM certificates"), "{err}");
     }
 
     #[test]
