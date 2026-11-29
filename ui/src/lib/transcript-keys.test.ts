@@ -16,6 +16,10 @@ import MessageListHarness from "./components/chat/MessageList.harness.svelte";
 import Composer from "./components/chat/Composer.svelte";
 import { DEFAULT_ATTACHMENT_LIMITS } from "./attachments";
 import { composerKey, scrollTarget } from "./transcript-keys";
+import { BOTTOM_THRESHOLD_PX } from "./autoscroll.svelte";
+
+/** One arrow press, as the module sets it. */
+const LINE_PX = Math.max(56, BOTTOM_THRESHOLD_PX + 8);
 
 const HEIGHT = 4000;
 const VIEW = 400;
@@ -86,7 +90,7 @@ describe("the conversation from the keyboard", () => {
 		expect(top).toBe(MAX - 360);
 		key(scroller, { key: "PageUp" });
 		key(scroller, { key: "ArrowUp" });
-		expect(top).toBe(MAX - 760);
+		expect(top).toBe(MAX - 720 - LINE_PX);
 		expect(top).toBeGreaterThan(0);
 		key(scroller, { key: "Home" });
 		expect(top).toBe(0);
@@ -94,6 +98,11 @@ describe("the conversation from the keyboard", () => {
 		expect(top).toBe(360);
 		key(scroller, { key: "End" });
 		expect(top).toBe(MAX);
+	});
+
+	it("leaves the bottom on one Arrow Up, past the auto-scroll's pin", () => {
+		key(scroller, { key: "ArrowUp" });
+		expect(MAX - top).toBeGreaterThan(BOTTOM_THRESHOLD_PX);
 	});
 
 	it("leaves a key on a button inside a message to that button", () => {

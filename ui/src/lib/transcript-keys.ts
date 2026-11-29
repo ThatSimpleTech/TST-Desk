@@ -10,8 +10,13 @@
 
 export type ScrollAction = "line-up" | "line-down" | "page-up" | "page-down" | "top" | "bottom";
 
-/** One arrow press, in pixels: about two lines of body text. */
-const LINE = 40;
+import { BOTTOM_THRESHOLD_PX } from "./autoscroll.svelte";
+
+/** One arrow press, in pixels: about three lines of body text. It has to
+ *  clear the auto-scroll's bottom threshold, or one press up from the end
+ *  of a streaming reply stays "at the bottom" and the next token pulls the
+ *  view back (review of TD-5410). */
+const LINE = Math.max(56, BOTTOM_THRESHOLD_PX + 8);
 
 let scroller: HTMLElement | null = null;
 
