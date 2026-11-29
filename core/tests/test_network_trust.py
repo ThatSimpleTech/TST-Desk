@@ -211,7 +211,6 @@ def test_a_proxy_named_any_valid_way_is_accepted() -> None:
     for good in (
         "http://xn--bcher-kva.de:3128",
         "http://bücher.de:3128",
-        "http://[fe80::1%25eth0]:3128",
         "http://[::1]:3128",
         "https://Proxy.Corp",
         "http://proxy_1.corp:8080/path",
@@ -230,6 +229,9 @@ def test_a_proxy_is_http_and_holds_no_password() -> None:
         "http://proxy.corp:-1",
         "http://proxy.corp:0",
         "http://proxy corp:80",
+        "http://u:12/34@proxy.corp:8080",
+        "http://proxy.corp:8080/#a@b",
+        "http://[fe80::1%25eth0]:3128",
     ):
         with pytest.raises(ValueError):
             NetworkConfig(proxy=bad)
@@ -379,14 +381,20 @@ async def test_servers_still_starting_count_as_started() -> None:
     assert loader.started
     await loader.aclose()
     assert not loader.started
-    # A start that is cancelled started nothing (round 4).
+    # A start that is cancelled started nothing (round 4), and cancelling
+    # one of two callers leaves the other counted (round 5).
     gate.clear()
     second = asyncio.create_task(loader.ensure_loaded())
+    third = asyncio.create_task(loader.ensure_loaded())
     await asyncio.sleep(0)
     assert loader.started
     second.cancel()
     with contextlib.suppress(asyncio.CancelledError):
         await second
+    assert loader.started, "the other caller is still connecting"
+    third.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await third
     assert not loader.started
 
 

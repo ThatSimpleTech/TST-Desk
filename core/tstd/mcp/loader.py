@@ -100,9 +100,9 @@ class McpSupervisor:
         self._call_timeout = call_timeout
         self._lock = asyncio.Lock()
         self._loaded = False
-        # Set as ensure_loaded starts: a network change while the first
-        # servers connect restarts them (review of TD-5424).
-        self._loading = False
+        # Callers of ensure_loaded still connecting: a network change while
+        # the first servers connect restarts them (review of TD-5424).
+        self._loading = 0
         self._live: dict[str, _LiveServer] = {}
         self._statuses: list[McpServerStatus] = []
         self._attached = AttachedSessions()
@@ -121,11 +121,13 @@ class McpSupervisor:
     @property
     def started(self) -> bool:
         """Whether servers were started, or are starting (a reload waits for that)."""
-        return self._loaded or self._loading
+        return self._loaded or self._loading > 0
 
     async def ensure_loaded(self) -> list[McpServerStatus]:
         """Handshake each listed server. Never raises."""
-        self._loading = True
+        # Counted, not a flag: one cancelled caller must not hide another
+        # still connecting (review rounds 4 and 5).
+        self._loading += 1
         try:
             async with self._lock:
                 if not self._loaded:
@@ -133,8 +135,7 @@ class McpSupervisor:
                     self._loaded = True
                 return list(self._statuses)
         finally:
-            # A cancelled start started nothing (review round 4).
-            self._loading = False
+            self._loading -= 1
 
     def attach(self, registry: ToolRegistry, dispatcher: ToolDispatcher) -> None:
         """Register live MCP tools and their dispatcher handlers.
@@ -232,7 +233,6 @@ class McpSupervisor:
         async with self._lock:
             await self._reset_unlocked()
             self._loaded = False
-            self._loading = False
 
     async def _reset_unlocked(self) -> None:
         for task in list(self._refreshing.values()):

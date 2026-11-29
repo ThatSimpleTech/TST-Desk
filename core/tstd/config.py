@@ -1889,7 +1889,9 @@ class NetworkConfig(BaseModel):
             raise ValueError("network.proxy must be an http:// or https:// URL")
         # AGENTS §2.2: no secret in a config file. A proxy that needs a
         # password takes it from HTTPS_PROXY or the system, not from here.
-        if urlsplit(value).username or urlsplit(value).password:
+        # Any "@" may hide a password (http://u:12/34@proxy parses as host
+        # u, port 12): review round 5.
+        if "@" in value or urlsplit(value).username or urlsplit(value).password:
             raise ValueError(
                 "network.proxy may not hold a user name or password; "
                 "set a proxy that needs one in HTTPS_PROXY instead"
@@ -1900,15 +1902,16 @@ class NetworkConfig(BaseModel):
 
         # A URL httpx cannot parse, or one that parses but fails on every
         # request, would stop every client (review of TD-5424).
-        # The raw host is ASCII: an IDN host as punycode, an IPv6 zone
-        # as %25 (review round 4: bücher.de and fe80::1%25eth0 were refused).
+        # The raw host is ASCII: an IDN host as punycode (review round 4).
+        # An IPv6 zone is refused: neither the daemon's resolver nor the
+        # updater can use one in a proxy URL (round 5).
         try:
             host = httpx.URL(value).raw_host.decode("ascii")
             port = urlsplit(value).port
         except (httpx.InvalidURL, ValueError):
             host, port = "", None
         name = r"[A-Za-z0-9._-]+"
-        ipv6 = r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(%25[A-Za-z0-9._~-]+)?"
+        ipv6 = r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"
         if not re.fullmatch(f"{name}|{ipv6}", host) or port == 0:
             raise ValueError(
                 "network.proxy needs a host name and, if given, a port from 1 to 65535"
