@@ -31,7 +31,7 @@ from .boundary_config import (
     configured_spend_from_mapping,
 )
 from .config import ConfigError
-from .logging import REDACTED, get_logger, redact_secrets
+from .logging import get_logger, secret_spans
 from .policy import PolicyConfig, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
 from .protocol import ConfigTrust, FolderTrust, FolderTrustFile, LoosenedSetting, build_error
@@ -191,6 +191,19 @@ _CARD_TEXT_CAP = 256_000
 _CARD_FILES = 50
 
 
+def _masked_for_card(text: str) -> tuple[str, int]:
+    """*text* with each secret-shaped value replaced by a mark naming its length."""
+    spans = secret_spans(text)
+    parts: list[str] = []
+    at = 0
+    for start, end in spans:
+        parts.append(text[at:start])
+        parts.append(f"[hidden: {end - start:,} characters]")
+        at = end
+    parts.append(text[at:])
+    return "".join(parts), len(spans)
+
+
 def _card_file(
     workspace: str, item: folder_trust.ProjectFile, view: folder_trust.FolderView
 ) -> FolderTrustFile:
@@ -203,13 +216,13 @@ def _card_file(
     except OSError:
         data = None
     text = data.decode("utf-8", errors="replace") if data is not None else ""
-    whole = data is not None and len(text) <= _CARD_TEXT_CAP
-    # A secret-shaped value is masked for display only, and counted so the
-    # card says so; the hash is of the raw bytes, so the file can be trusted
-    # (audit of 0.5.11: ordinary docs text such as an ssh:// URL or a
+    # A secret-shaped value is masked for display only, each mask saying how
+    # much it hides, and the hash is of the raw bytes, so the file can be
+    # trusted (audit of 0.5.11: ordinary docs text such as an ssh:// URL or a
     # `KEY=your-key-here` example tripped the pattern and could never be).
-    shown = redact_secrets(text)
-    hidden = max(0, shown.count(REDACTED) - text.count(REDACTED))
+    shown, hidden = _masked_for_card(text)
+    # Judged on what the card shows: a mask's label can make it longer.
+    whole = data is not None and len(shown) <= _CARD_TEXT_CAP
     return FolderTrustFile(
         kind=item.kind,
         path=item.path,

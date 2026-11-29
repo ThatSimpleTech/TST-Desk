@@ -101,7 +101,7 @@ describe("the folder trust card", () => {
         {
           kind: "instructions",
           path: "AGENTS.md",
-          text: "Clone [REDACTED]@github.com/acme/app.git and set OPENAI_API_KEY=[REDACTED].",
+          text: "Clone ssh://[hidden: 3 characters]@github.com/acme/app.git and set OPENAI_API_KEY=[hidden: 13 characters].",
           hidden: 2,
           sha256: "b".repeat(64),
         },
