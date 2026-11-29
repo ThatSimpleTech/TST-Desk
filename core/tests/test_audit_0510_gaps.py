@@ -129,10 +129,24 @@ async def test_stop_ends_a_hung_distill(tmp_path: Path, monkeypatch: pytest.Monk
         ("x-request-id:42", "x-request-id:42"),
         ("retry-after:30", "retry-after:30"),
         ("gpt-4o-mini:1", "gpt-4o-mini:1"),
-        ("tstd.session:123", "tstd.session:123"),
+        # A dotted name on any port is taken for a host (the audit of 0.5.11
+        # asked for named hosts under 1024): a module and line pays for it.
+        ("tstd.session:123", "[internet]"),
         ("Cargo.lock:5", "Cargo.lock:5"),
         ("ssh user@gpu-box:22", "ssh user@[lan]"),
         ("request to http://[lan] failed", "request to http://[lan] failed"),
+        # The audit of 0.5.11: a single label on a server's port, a named
+        # host under 1024, an address with no port, a tailnet IPv6 address.
+        ("box nas:8000 down", "box [lan] down"),
+        ("mybox.lan:8080", "[lan]"),
+        ("gitea.example.com:222", "[internet]"),
+        ("host 192.168.1.50 timed out", "host [lan] timed out"),
+        ("via 100.101.102.103 then", "via [tailnet] then"),
+        ("[fd7a:115c::1]:8443 x", "[tailnet] x"),
+        ("fd7a:115c:a1e0::7 answered", "[tailnet] answered"),
+        ("at 12:30:45 today", "at 12:30:45 today"),
+        ("version 1.2.3 out", "version 1.2.3 out"),
+        ("retry-after:30", "retry-after:30"),
     ],
 )
 def test_a_host_and_port_without_a_scheme_is_logged_as_its_class(line: str, kept: str) -> None:
