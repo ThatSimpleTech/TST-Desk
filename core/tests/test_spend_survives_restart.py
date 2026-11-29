@@ -305,3 +305,35 @@ async def test_a_memory_only_run_does_not_read_spend_as_zero(tmp_path: Path) -> 
             await daemon._prior_spend("sid-x")
     finally:
         await daemon._shutdown()
+
+
+async def test_the_window_is_told_the_carried_spend_when_the_loop_starts(
+    tmp_path: Path,
+) -> None:
+    # TD-5404 (packaged check of 0.5.12): the title bar showed $0.00 for a
+    # chat paused over its budget, until a model call sent a cost update.
+    from tstd.protocol import CostUpdate
+
+    session, dispatcher = make_echo_session(
+        tmp_path, BoundaryConfig(caps=CapsSection(spend_usd=0.10))
+    )
+
+    async def spent_before() -> PriorSpend:
+        return PriorSpend(by_tier={"brain": 0.2})
+
+    session.prior_spend_loader = spent_before
+    mock = MockProvider(sequences=big_tool_call_sequence())
+    runner = await start_loop(
+        session, TierRouter(lead_turns=3), mock, make_config(), None, dispatcher
+    )
+    try:
+        for _ in range(100):
+            updates = [e for e in session.event_log.all_events if isinstance(e, CostUpdate)]
+            if updates:
+                break
+            await asyncio.sleep(0.02)
+        assert updates, "a cost update before any message"
+        assert round(updates[0].session_cost, 4) == 0.2
+        assert mock.calls == []
+    finally:
+        await runner.cancel()
