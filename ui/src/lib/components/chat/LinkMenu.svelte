@@ -4,6 +4,7 @@
 	// webview fetch the URL and write it to disk with no notice, and "Open
 	// Link", which did nothing. This menu has the two things a link needs.
 	import { tick } from "svelte";
+	import { placeMenu } from "../../link-menu.svelte";
 
 	let {
 		url,
@@ -22,9 +23,17 @@
 	} = $props();
 
 	let menu: HTMLDivElement | undefined = $state();
+	let place = $state({ left: 0, top: 0 });
 
 	$effect(() => {
-		void tick().then(() => menu?.querySelector<HTMLButtonElement>("button")?.focus());
+		place = { left: x, top: y };
+		void tick().then(() => {
+			if (menu === undefined) return;
+			// On screen near an edge (review of TD-5409).
+			const rect = menu.getBoundingClientRect();
+			place = placeMenu(x, y, rect, { width: window.innerWidth, height: window.innerHeight });
+			menu.querySelector<HTMLButtonElement>("button")?.focus();
+		});
 	});
 
 	function onKeydown(event: KeyboardEvent): void {
@@ -47,14 +56,15 @@
 	}
 </script>
 
-<svelte:document onkeydown={onKeydown} onpointerdown={onPointerDown} />
+<!-- A scroll moves the link out from under the menu: it closes. -->
+<svelte:document onkeydown={onKeydown} onpointerdown={onPointerDown} onscrollcapture={() => onclose()} />
 
 <div
 	class="link-menu"
 	role="menu"
 	aria-label="Link"
 	bind:this={menu}
-	style="left: {x}px; top: {y}px;"
+	style="left: {place.left}px; top: {place.top}px;"
 >
 	<button type="button" role="menuitem" onclick={() => (onopen(url), onclose())}>Open in browser</button>
 	<button type="button" role="menuitem" onclick={() => (oncopy(url), onclose())}>Copy link</button>

@@ -14,10 +14,14 @@ vi.mock("./external-link", () => ({ openExternal: async (url: string) => void op
 
 import Markdown from "./components/chat/Markdown.svelte";
 import { deepQuery } from "./shadow-query.test-util";
+import { resolveShortcut } from "./shortcuts";
+import { closeLinkMenu, placeMenu } from "./link-menu.svelte";
 
 let app: ReturnType<typeof mount> | null = null;
 
 afterEach(() => {
+	closeLinkMenu(false);
+	flushSync();
 	if (app !== null) unmount(app);
 	app = null;
 	opened.length = 0;
@@ -71,6 +75,53 @@ describe("a link's menu", () => {
 		flushSync();
 		expect(esc.defaultPrevented).toBe(true);
 		expect(document.querySelector('[role="menu"]')).toBeNull();
+	});
+
+	// Review of TD-5409.
+	it("takes Escape before the shell, so a running turn is not cancelled", async () => {
+		await rightClickLink();
+		let atWindow: string | null | undefined;
+		const shell = (e: KeyboardEvent): void => {
+			atWindow = resolveShortcut(
+				{ key: e.key, metaKey: false, ctrlKey: false, defaultPrevented: e.defaultPrevented },
+				{ workspaceMenuOpen: false, paletteOpen: false, modalOpen: false, turnLive: true, composerFocused: true },
+			);
+		};
+		window.addEventListener("keydown", shell);
+		document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		window.removeEventListener("keydown", shell);
+		expect(atWindow).toBeNull();
+	});
+
+	it("gives focus back to the link when it closes", async () => {
+		await rightClickLink();
+		expect(document.activeElement?.getAttribute("role")).toBe("menuitem");
+		document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		flushSync();
+		const link = deepQuery(document.body, "a[href]") as HTMLAnchorElement;
+		const root = link.getRootNode() as ShadowRoot;
+		expect(root.activeElement).toBe(link);
+	});
+
+	it("is one menu in the window, wherever it was opened", async () => {
+		await rightClickLink();
+		const second = document.createElement("div");
+		document.body.appendChild(second);
+		const other = mount(Markdown, { target: second, props: { text: "[two](https://example.org/)" } });
+		await tick();
+		await tick();
+		const link = [...second.querySelector(".markdown-host")!.shadowRoot!.querySelectorAll("a[href]")][0];
+		link.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, composed: true, clientX: 5, clientY: 5 }));
+		flushSync();
+		await tick();
+		expect(document.querySelectorAll('[role="menu"]')).toHaveLength(1);
+		unmount(other);
+	});
+
+	it("stays on screen near an edge", () => {
+		const view = { width: 800, height: 600 };
+		expect(placeMenu(790, 590, { width: 160, height: 80 }, view)).toEqual({ left: 632, top: 512 });
+		expect(placeMenu(-5, 3, { width: 160, height: 80 }, view)).toEqual({ left: 8, top: 8 });
 	});
 
 	it("leaves the menu of text that is not a link alone", async () => {

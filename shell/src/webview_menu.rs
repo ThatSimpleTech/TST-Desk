@@ -9,7 +9,9 @@
 //! - every download a webview starts is cancelled, and logged without its URL;
 //! - the engine's menu never offers to open or download a link, image, video
 //!   or audio, and a text field's menu has no emoji picker, input-method or
-//!   Unicode control-character submenus.
+//!   Unicode control-character submenus;
+//! - a text field's menu starts with Undo and Redo, which act on the
+//!   window's own field history like the Edit menu's (TD-5407).
 
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
@@ -44,39 +46,78 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
 
 #[cfg(target_os = "linux")]
 mod linux {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::cell::RefCell;
 
+    use tauri::{Emitter, Manager};
+    use webkit2gtk::gio::SimpleAction;
     use webkit2gtk::{
-        ContextMenuAction, ContextMenuExt, ContextMenuItemExt, DownloadExt, WebContextExt,
-        WebViewExt,
+        ContextMenuAction, ContextMenuExt, ContextMenuItem, ContextMenuItemExt, DownloadExt,
+        HitTestResultExt, WebContext, WebContextExt, WebViewExt,
     };
 
     use super::REMOVED;
+    use crate::edit_menu;
 
-    /// The webviews share one context: its download handler is connected once.
-    static DOWNLOADS_GUARDED: AtomicBool = AtomicBool::new(false);
+    thread_local! {
+        /// The contexts whose downloads are already guarded. Webviews share
+        /// one per data folder; a window with its own gets its own handler
+        /// (review of TD-5409). GTK runs these on its main thread.
+        static GUARDED: RefCell<Vec<WebContext>> = const { RefCell::new(Vec::new()) };
+    }
 
     fn removed(action: ContextMenuAction) -> bool {
         REMOVED.contains(&format!("{action:?}").as_str())
     }
 
+    fn guard_downloads(context: WebContext) {
+        let fresh = GUARDED.with(|seen| {
+            let mut seen = seen.borrow_mut();
+            if seen.contains(&context) {
+                return false;
+            }
+            seen.push(context.clone());
+            true
+        });
+        if fresh {
+            context.connect_download_started(|_, download| {
+                // No save flow exists, so nothing is fetched to disk.
+                download.cancel();
+                log::warn!("cancelled a download the webview started");
+            });
+        }
+    }
+
+    /// An item that sends *command* to the windows, as the Edit menu does.
+    fn edit_item<R: tauri::Runtime>(
+        app: &tauri::AppHandle<R>,
+        command: &'static str,
+        label: &str,
+    ) -> ContextMenuItem {
+        let action = SimpleAction::new(command, None);
+        let app = app.clone();
+        action.connect_activate(move |_, _| {
+            let _ = app.emit(edit_menu::EVENT, command);
+        });
+        ContextMenuItem::from_gaction(&action, label, None)
+    }
+
     pub fn guard<R: tauri::Runtime>(webview: &tauri::Webview<R>) {
-        let _ = webview.with_webview(|platform| {
+        let app = webview.app_handle().clone();
+        let _ = webview.with_webview(move |platform| {
             let view = platform.inner();
             if let Some(context) = view.context() {
-                if !DOWNLOADS_GUARDED.swap(true, Ordering::SeqCst) {
-                    context.connect_download_started(|_, download| {
-                        // No save flow exists, so nothing is fetched to disk.
-                        download.cancel();
-                        log::warn!("cancelled a download the webview started");
-                    });
-                }
+                guard_downloads(context);
             }
-            view.connect_context_menu(|_, menu, _event, _hit| {
+            view.connect_context_menu(move |_, menu, _event, hit| {
                 for item in menu.items() {
                     if removed(item.stock_action()) {
                         menu.remove(&item);
                     }
+                }
+                if hit.context_is_editable() {
+                    menu.prepend(&ContextMenuItem::new_separator());
+                    menu.prepend(&edit_item(&app, "redo", "Redo"));
+                    menu.prepend(&edit_item(&app, "undo", "Undo"));
                 }
                 false // show what is left
             });

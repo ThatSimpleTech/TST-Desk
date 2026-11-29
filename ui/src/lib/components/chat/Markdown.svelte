@@ -13,6 +13,7 @@
 	import { attachMessageRoot } from "../../message-root";
 	import { tick } from "svelte";
 	import LinkMenu from "./LinkMenu.svelte";
+	import { closeLinkMenu, linkMenu, openLinkMenu } from "../../link-menu.svelte";
 
 	let { text, live = false }: { text: string; live?: boolean } = $props();
 
@@ -57,14 +58,14 @@
 	// A right-click on a link gets the app's own menu, not the engine's
 	// (TD-5409, PKGUI-01): its "Download Linked File" fetched the URL itself
 	// and wrote the file somewhere unseen.
-	let linkMenu: { url: string; x: number; y: number } | null = $state(null);
+	const me = Symbol("message");
 
 	function handleContextMenu(event: MouseEvent): void {
-		const anchor = (event.target as HTMLElement).closest("a[href]");
+		const anchor = (event.target as HTMLElement).closest<HTMLElement>("a[href]");
 		if (anchor === null) return;
 		event.preventDefault();
 		const href = anchor.getAttribute("href");
-		if (href !== null) linkMenu = { url: href, x: event.clientX, y: event.clientY };
+		if (href !== null) openLinkMenu(me, href, anchor, event);
 	}
 
 	function copyLink(url: string): void {
@@ -105,13 +106,13 @@
 <!-- The message renders in this host's shadow root (CHAT-01). Clicks on its
      generated links and copy buttons are handled inside that root. -->
 <div class="markdown-host" bind:this={host}></div>
-{#if linkMenu !== null}
+{#if linkMenu.owner === me}
 	<LinkMenu
 		url={linkMenu.url}
 		x={linkMenu.x}
 		y={linkMenu.y}
 		onopen={(url) => void openLink(url)}
 		oncopy={copyLink}
-		onclose={() => (linkMenu = null)}
+		onclose={() => closeLinkMenu()}
 	/>
 {/if}
