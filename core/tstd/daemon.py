@@ -5161,6 +5161,15 @@ class Daemon:
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetGrokMode):
+            if msg.mode == "yolo" and self.config.policy_closed:
+                # TD-5399: nothing runs unasked while a newer version's
+                # policy setting stands.
+                return build_error(
+                    "closed_by_newer_data",
+                    "Grok cannot run unasked while this data, written by a newer TST Desk, "
+                    "keeps every tool asking.",
+                    session_id=msg.session_id,
+                )
             found = self.session_registry.get(msg.session_id)
             if found is None or found.grok_acp is None or not found.grok_session_id:
                 return build_error(

@@ -28,7 +28,7 @@ To keep using this version anyway, open **Settings → About → Continue with a
 3. It checks the copy: the same number of files and bytes. Only then does it stamp the folder as this version's. The stamp also remembers the newer version, so that version's unknown safety settings stay held as above.
 4. Restart TST Desk to carry on.
 
-If there is not enough room, or the copy does not match, nothing is stamped and the folder stays read-only.
+The copy holds the folder as it was when you asked for the size. Files written after that, such as new lines in a log, are not in it. If there is not enough room, or the copy does not match, nothing is stamped and the folder stays read-only. A failed copy is renamed `.incomplete`.
 
 ## Rolling back from the copy
 

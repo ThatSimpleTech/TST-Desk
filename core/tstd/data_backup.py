@@ -180,7 +180,15 @@ def continue_with_backup(
     if error:
         log.warning("data backup failed", extra={"extra_fields": {"error": error}})
         if target.exists():
-            target.rename(target.with_name(target.name + ".incomplete"))
+            aside = target.with_name(target.name + ".incomplete")
+            n = 1
+            while aside.exists():
+                n += 1
+                aside = target.with_name(f"{target.name}.incomplete-{n}")
+            try:
+                target.rename(aside)
+            except OSError as exc:
+                error += f" The partial copy could not be renamed: {exc}."
         return BackupResult(False, target, 0, 0, error + " Nothing was changed.")
     stamp = data_dir / STAMP_NAME
     _write_stamp(stamp, version, continued_from=written_by, carried_keys=carried_keys)

@@ -145,6 +145,35 @@ def test_a_folder_carried_on_with_a_backup_stays_tolerant(tmp_path: Path) -> Non
     assert config.remote.bind == "" and config.fail_closed
 
 
+def test_a_new_typo_in_a_carried_on_folder_is_an_error_again(tmp_path: Path) -> None:
+    # Review of TD-5399: only the newer version's keys stay tolerated.
+    data_version.set_continued_from("0.9.0", frozenset({"remote.future_switch"}))
+    with pytest.raises(ConfigError):
+        load_config(_with(tmp_path, "remote", key="bnid"))
+
+
+async def test_grok_cannot_be_switched_to_run_unasked_while_policy_is_closed(
+    tmp_path: Path,
+) -> None:
+    import json
+
+    from tstd.daemon import Daemon
+
+    daemon = Daemon(data_dir=tmp_path / "d3")
+    try:
+        _newer()
+        daemon.config = load_config(_with(tmp_path, "policy"))
+        data_version.set_read_only(None)  # past the read-only gate, to reach the handler
+        reply = json.loads(
+            await daemon._handle_message(
+                json.dumps({"type": "set_grok_mode", "session_id": "s1", "mode": "yolo"}), None
+            )
+        )
+        assert reply["code"] == "closed_by_newer_data"
+    finally:
+        await daemon._shutdown()
+
+
 # ── Review of TD-5399: the closed sections hold at runtime, not just in config ──
 
 
