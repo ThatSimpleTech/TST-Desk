@@ -207,6 +207,18 @@ def test_the_persons_own_settings_come_back(monkeypatch: pytest.MonkeyPatch) -> 
     assert os.environ["NO_PROXY"] == "intranet.corp"
 
 
+def test_a_proxy_named_any_valid_way_is_accepted() -> None:
+    for good in (
+        "http://xn--bcher-kva.de:3128",
+        "http://bücher.de:3128",
+        "http://[fe80::1%25eth0]:3128",
+        "http://[::1]:3128",
+        "https://Proxy.Corp",
+        "http://proxy_1.corp:8080/path",
+    ):
+        assert NetworkConfig(proxy=good).proxy == good
+
+
 def test_a_proxy_is_http_and_holds_no_password() -> None:
     for bad in (
         "socks5://p:1080",
@@ -346,6 +358,7 @@ async def test_servers_never_started_are_not_started_by_a_network_change(
 async def test_servers_still_starting_count_as_started() -> None:
     """A network change while the first servers connect restarts them (round 3)."""
     import asyncio
+    import contextlib
 
     from tstd.config import McpConfig
     from tstd.mcp.loader import McpSupervisor
@@ -365,6 +378,15 @@ async def test_servers_still_starting_count_as_started() -> None:
     await first
     assert loader.started
     await loader.aclose()
+    assert not loader.started
+    # A start that is cancelled started nothing (round 4).
+    gate.clear()
+    second = asyncio.create_task(loader.ensure_loaded())
+    await asyncio.sleep(0)
+    assert loader.started
+    second.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await second
     assert not loader.started
 
 

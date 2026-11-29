@@ -126,11 +126,15 @@ class McpSupervisor:
     async def ensure_loaded(self) -> list[McpServerStatus]:
         """Handshake each listed server. Never raises."""
         self._loading = True
-        async with self._lock:
-            if not self._loaded:
-                await self._connect_all()
-                self._loaded = True
-            return list(self._statuses)
+        try:
+            async with self._lock:
+                if not self._loaded:
+                    await self._connect_all()
+                    self._loaded = True
+                return list(self._statuses)
+        finally:
+            # A cancelled start started nothing (review round 4).
+            self._loading = False
 
     def attach(self, registry: ToolRegistry, dispatcher: ToolDispatcher) -> None:
         """Register live MCP tools and their dispatcher handlers.

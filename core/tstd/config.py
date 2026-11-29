@@ -1900,12 +1900,16 @@ class NetworkConfig(BaseModel):
 
         # A URL httpx cannot parse, or one that parses but fails on every
         # request, would stop every client (review of TD-5424).
+        # The raw host is ASCII: an IDN host as punycode, an IPv6 zone
+        # as %25 (review round 4: bücher.de and fe80::1%25eth0 were refused).
         try:
-            host = httpx.URL(value).host
+            host = httpx.URL(value).raw_host.decode("ascii")
             port = urlsplit(value).port
         except (httpx.InvalidURL, ValueError):
             host, port = "", None
-        if not re.fullmatch(r"[A-Za-z0-9._:-]+", host) or port == 0:
+        name = r"[A-Za-z0-9._-]+"
+        ipv6 = r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*(%25[A-Za-z0-9._~-]+)?"
+        if not re.fullmatch(f"{name}|{ipv6}", host) or port == 0:
             raise ValueError(
                 "network.proxy needs a host name and, if given, a port from 1 to 65535"
             )
