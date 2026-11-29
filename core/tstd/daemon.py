@@ -2045,7 +2045,7 @@ class Daemon:
 
     def _reconnect_mcp(self) -> None:
         """Reload MCP servers in the background, if any were started."""
-        if not self._mcp.loaded:
+        if not self._mcp.started:
             return  # none started yet: they start with the new settings
         try:
             loop = asyncio.get_running_loop()
@@ -7006,7 +7006,7 @@ class Daemon:
                 extra={"extra_fields": {"server_id": server_id, "device_id": device_id}},
             )
         try:
-            self._reload_user_config()
+            self._reload_user_config(reconnect_mcp=False)
         except ConfigError as e:
             return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         await self._mcp.reload(self.config.mcp)
@@ -7865,7 +7865,7 @@ class Daemon:
         finally:
             self._invalidate_stored_probe()
         try:
-            self._reload_user_config()
+            self._reload_user_config(reconnect_mcp=False)
         except ConfigError as e:
             return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         await self._mcp.reload(self.config.mcp)
@@ -7945,7 +7945,7 @@ class Daemon:
         finally:
             self._invalidate_stored_probe()
         try:
-            self._reload_user_config()
+            self._reload_user_config(reconnect_mcp=False)
         except ConfigError as e:
             return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         await self._mcp.reload(self.config.mcp)
@@ -8006,7 +8006,8 @@ class Daemon:
             ).model_dump_json()
         if written is not None:
             try:
-                self._reload_user_config()
+                # An mcp.* edit reloads MCP below; don't restart it twice.
+                self._reload_user_config(reconnect_mcp=path[0] != "mcp")
             except ConfigError as e:
                 reason = f"Saved, but the config no longer loads: {e}"
                 return build_error("bad_request", reason, in_reply_to=msg.type)

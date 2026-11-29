@@ -100,6 +100,9 @@ class McpSupervisor:
         self._call_timeout = call_timeout
         self._lock = asyncio.Lock()
         self._loaded = False
+        # Set as ensure_loaded starts: a network change while the first
+        # servers connect restarts them (review of TD-5424).
+        self._loading = False
         self._live: dict[str, _LiveServer] = {}
         self._statuses: list[McpServerStatus] = []
         self._attached = AttachedSessions()
@@ -116,12 +119,13 @@ class McpSupervisor:
         return list(self._statuses)
 
     @property
-    def loaded(self) -> bool:
-        """Whether servers were started (a reload restarts only those)."""
-        return self._loaded
+    def started(self) -> bool:
+        """Whether servers were started, or are starting (a reload waits for that)."""
+        return self._loaded or self._loading
 
     async def ensure_loaded(self) -> list[McpServerStatus]:
         """Handshake each listed server. Never raises."""
+        self._loading = True
         async with self._lock:
             if not self._loaded:
                 await self._connect_all()
@@ -224,6 +228,7 @@ class McpSupervisor:
         async with self._lock:
             await self._reset_unlocked()
             self._loaded = False
+            self._loading = False
 
     async def _reset_unlocked(self) -> None:
         for task in list(self._refreshing.values()):

@@ -1894,15 +1894,21 @@ class NetworkConfig(BaseModel):
                 "network.proxy may not hold a user name or password; "
                 "set a proxy that needs one in HTTPS_PROXY instead"
             )
+        import re
+
         import httpx
 
-        # A URL httpx cannot parse would stop every client (review of TD-5424).
+        # A URL httpx cannot parse, or one that parses but fails on every
+        # request, would stop every client (review of TD-5424).
         try:
             host = httpx.URL(value).host
-        except httpx.InvalidURL:
-            host = ""
-        if not host:
-            raise ValueError("network.proxy needs a host and, if given, a numeric port")
+            port = urlsplit(value).port
+        except (httpx.InvalidURL, ValueError):
+            host, port = "", None
+        if not re.fullmatch(r"[A-Za-z0-9._:-]+", host) or port == 0:
+            raise ValueError(
+                "network.proxy needs a host name and, if given, a port from 1 to 65535"
+            )
         return value
 
 

@@ -23,6 +23,7 @@ import os
 import ssl
 from collections.abc import Iterable
 from dataclasses import dataclass
+from pathlib import Path
 
 import httpx
 
@@ -81,9 +82,20 @@ def _set(name: str, value: str | None) -> None:
         os.environ[name] = prior
 
 
+def expand_home(path: str) -> str:
+    """``~`` and ``~/...`` as the home folder; nothing else (``~user`` stays).
+
+    The updater expands exactly these, so one ``ca_file`` means the same
+    file to both (review of TD-5424).
+    """
+    if path == "~" or path.startswith(("~/", "~\\")):
+        return str(Path.home()) + path[1:]
+    return path
+
+
 def usable_ca_file(path: str) -> tuple[str | None, str]:
     """*path* expanded, when it is a PEM bundle a TLS context loads; else why not."""
-    full = os.path.expanduser(path)
+    full = expand_home(path)
     if not os.path.isfile(full):
         return None, f"network.ca_file {path} was not found"
     try:

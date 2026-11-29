@@ -214,6 +214,10 @@ def test_a_proxy_is_http_and_holds_no_password() -> None:
         "http://user@proxy.corp",
         "http://proxy.corp:abc",
         "http://",
+        "http://proxy.corp:99999",
+        "http://proxy.corp:-1",
+        "http://proxy.corp:0",
+        "http://proxy corp:80",
     ):
         with pytest.raises(ValueError):
             NetworkConfig(proxy=bad)
@@ -278,8 +282,8 @@ async def test_doctor_asks_only_the_models_hosts(monkeypatch: pytest.MonkeyPatch
 class _Servers:
     """Stands in for the MCP loader: records what was restarted."""
 
-    def __init__(self, loaded: bool) -> None:
-        self.loaded = loaded
+    def __init__(self, started: bool) -> None:
+        self.started = started
         self.reloads: list[object] = []
 
     async def reload(self, config: object) -> list[object]:
@@ -297,7 +301,7 @@ async def test_a_network_change_on_reload_restarts_running_mcp_servers(
     from tstd.daemon import Daemon
 
     daemon = Daemon(data_dir=tmp_path)
-    servers = _Servers(loaded=True)
+    servers = _Servers(started=True)
     daemon._mcp = servers  # type: ignore[assignment]
 
     async def settle() -> None:
@@ -329,7 +333,7 @@ async def test_servers_never_started_are_not_started_by_a_network_change(
     from tstd.daemon import Daemon
 
     daemon = Daemon(data_dir=tmp_path)
-    servers = _Servers(loaded=False)
+    servers = _Servers(started=False)
     daemon._mcp = servers  # type: ignore[assignment]
     data = yaml.safe_load(daemon.config_path.read_text(encoding="utf-8"))
     data["network"] = {"proxy": "http://proxy.corp:8080"}
@@ -337,3 +341,34 @@ async def test_servers_never_started_are_not_started_by_a_network_change(
     daemon._reload_user_config()
     assert servers.reloads == []
     assert not [t for t in daemon._tasks if t.get_name() == "mcp-network"]
+
+
+async def test_servers_still_starting_count_as_started() -> None:
+    """A network change while the first servers connect restarts them (round 3)."""
+    import asyncio
+
+    from tstd.config import McpConfig
+    from tstd.mcp.loader import McpSupervisor
+
+    loader = McpSupervisor(McpConfig())
+    gate = asyncio.Event()
+
+    async def slow_connect_all() -> None:
+        await gate.wait()
+
+    loader._connect_all = slow_connect_all  # type: ignore[method-assign]
+    assert not loader.started
+    first = asyncio.create_task(loader.ensure_loaded())
+    await asyncio.sleep(0)
+    assert loader.started, "still connecting: a reload must follow"
+    gate.set()
+    await first
+    assert loader.started
+    await loader.aclose()
+    assert not loader.started
+
+
+def test_home_is_expanded_the_same_way_as_the_updater() -> None:
+    assert network_trust.expand_home("~/corp/root.pem") == str(Path.home() / "corp/root.pem")
+    assert network_trust.expand_home("~name/root.pem") == "~name/root.pem"
+    assert network_trust.expand_home("/etc/corp/root.pem") == "/etc/corp/root.pem"
