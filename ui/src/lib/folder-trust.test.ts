@@ -154,6 +154,29 @@ describe("the folder trust card", () => {
     expect(shown.match(/⟨U\+000D⟩/g)).toHaveLength(1);
   });
 
+  it("draws no line end on the last line of a collapsed CRLF file", () => {
+    const raw = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\r\n") + "\r\n";
+    component = mount(FolderTrustCard, { target });
+    wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: raw, sha256: "2".repeat(64) }] });
+    local([{ path: "AGENTS.md", text: raw, sha256: "2".repeat(64) }]);
+    expect(target.querySelector("pre")?.textContent).not.toContain("⟨U+000D⟩");
+  });
+
+  it("marks a value that runs to the end of the file", () => {
+    const raw = "Key: DB_PASSWORD=hunter22\n";
+    const start = raw.indexOf("hunter22");
+    component = mount(FolderTrustCard, { target });
+    wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: raw, sha256: "3".repeat(64) }] });
+    ingestEvent({
+      type: "folder_trust_local",
+      session_id: "s1",
+      seq: 1,
+      files: [{ path: "AGENTS.md", text: raw, marks: [[start, raw.length]], sha256: "3".repeat(64) }],
+    } as DaemonEventUnion);
+    flushSync();
+    expect(target.querySelector("mark.local")?.textContent).toBe("hunter22");
+  });
+
   it("offers Trust only once every line of a long file is shown", () => {
     const raw = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n") + "\n";
     component = mount(FolderTrustCard, { target });

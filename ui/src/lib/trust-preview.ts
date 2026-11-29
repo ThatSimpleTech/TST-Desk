@@ -13,7 +13,9 @@ export interface Preview {
 export function previewOf(text: string, expanded: boolean): Preview {
 	const lines = text.replace(/\r?\n$/, "").split("\n");
 	if (expanded || lines.length <= PREVIEW_LINES) return { shown: lines.join("\n"), hidden: 0 };
-	return { shown: lines.slice(0, PREVIEW_LINES).join("\n"), hidden: lines.length - PREVIEW_LINES };
+	// A cut CRLF line keeps its line end out of view (round 3 review).
+	const cut = lines.slice(0, PREVIEW_LINES).join("\n").replace(/\r$/, "");
+	return { shown: cut, hidden: lines.length - PREVIEW_LINES };
 }
 
 export interface TextPart {
@@ -57,8 +59,11 @@ function reveal(part: TextPart): TextPart[] {
 export function markedParts(shown: string, marks: number[][] | undefined): TextPart[] {
 	const parts: TextPart[] = [];
 	let at = 0;
-	for (const [start, end] of [...(marks ?? [])].sort((a, b) => a[0] - b[0])) {
-		if (start < at || end > shown.length) continue;
+	for (const [start, until] of [...(marks ?? [])].sort((a, b) => a[0] - b[0])) {
+		if (start < at || start >= shown.length) continue;
+		// A mark that ran to the end of the file still marks what is shown:
+		// the preview drops only the final line end (round 3 review).
+		const end = Math.min(until, shown.length);
 		if (start > at) parts.push({ text: shown.slice(at, start), local: false });
 		parts.push({ text: shown.slice(start, end), local: true });
 		at = end;
