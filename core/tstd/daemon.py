@@ -7047,10 +7047,11 @@ class Daemon:
             await connection.send(outbound_event(event, peer, hosts).model_dump_json())
             replayed = event.seq
         # What follows is live (TD-5411): the window announces only turns
-        # that end after this.
-        await connection.send(
-            ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json()
-        )
+        # that end after this. Only to a client that asked.
+        if peer.replay_done:
+            await connection.send(
+                ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json()
+            )
         # The card's own text, after the replay's logged copy (TD-5401).
         await self._send_local_card(connection, peer, session)
 

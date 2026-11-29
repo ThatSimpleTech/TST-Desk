@@ -426,7 +426,8 @@ a secret) and `desktop_name`, so a hub can tell "the same computer at a new addr
 is me" (TD-5015). `hello.features` is what the client opts into: `"machines"` asks to be a
 viewer, `"bridge"` says this is another computer's hub, and `"history"` asks attach for
 `conversation_history` (TD-5201: the window asks, `tst attach` does not; a hub's lanes ask and the
-hub passes it on only to a viewer that asked). Unknown names are ignored.
+hub passes it on only to a viewer that asked), and `"replay_done"` asks attach to mark the end of
+its replay with `replay_done` (TD-5411, the window). Unknown names are ignored.
 
 A phone that is not paired yet sends `pair` instead of `hello` as its first frame (TD-5014).
 The daemon checks the one-time code, mints that device a key, answers with a bare `pair_ok`
@@ -830,7 +831,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `config_value_rejected` | connection | A config edit that was not written: `code` (`invalid`, `not_editable`, `secret`, `stale`, `not_found`, `write_failed`) and a message for the field at `path`, never echoing the value. The file is untouched (TD-5203). |
 | `diagnostics_report` | connection | Doctor results: one row per check, with a fix when it failed. The `skills` row names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps, `skip` when it cannot run here (TD-5294). |
 | `folder_trust_local` | connection | The folder trust card's own text, for this computer's window only (TD-5401): each file's text as the card redactor made it, and `marks` where it shows a value the log redactor would mask. Written straight to a loopback window's connection after the card's `boundary_update`; never logged, saved, or sent to a phone, another computer or a model. |
-| `replay_done` | connection | An attach's replay is over and what follows is live (TD-5411); `seq` is the last event replayed. Written straight to the attaching connection, never logged. The window announces "Reply ready" to a screen reader only for a turn that ends after it. |
+| `replay_done` | session | An attach's replay is over and what follows is live (TD-5411); `seq` is the last event replayed. Written straight to an attaching connection that asked for it with the `replay_done` hello feature, never logged. The window announces "Reply ready" to a screen reader only for a turn that ends after it. |
 | `data_backup_plan` | connection | Where the backup would go, its size, the free space there, and which version wrote the data (TD-5399). |
 | `data_backup_done` | connection | The backup's result: `ok`, where it went, files and bytes copied, and why it failed (TD-5399). |
 | `usage_report` | connection | The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706). |

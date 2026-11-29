@@ -745,7 +745,7 @@ describe("machines (TD-5015)", () => {
       type: "hello",
       token: "t",
       version: 1,
-      features: ["machines", "history", "local_card"],
+      features: ["machines", "history", "local_card", "replay_done"],
     });
     h.client.stop();
   });

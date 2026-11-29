@@ -221,7 +221,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {
