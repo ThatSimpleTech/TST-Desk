@@ -12,6 +12,7 @@
 mod apply;
 mod drive;
 mod fetch;
+mod network;
 mod plan;
 
 use std::path::{Path, PathBuf};

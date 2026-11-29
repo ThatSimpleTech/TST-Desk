@@ -70,6 +70,7 @@ def child_env(
     *,
     environ: Mapping[str, str] | None = None,
     windows: bool | None = None,
+    use_proxy: bool = True,
 ) -> dict[str, str]:
     """A stdio server's environment: the base list, *inherit*, then *own*.
 
@@ -97,7 +98,8 @@ def child_env(
         for name in source:
             if _LOCALE_RE.fullmatch(name):
                 keep(name)
-    for proxy in PROXIES:
+    # TD-5424: a server set to use_proxy: false runs without the proxy.
+    for proxy in PROXIES if use_proxy else ():
         for name in (proxy, proxy.lower()):
             found = lookup(name)
             if found is not None and not credential_in_url(found[1]):

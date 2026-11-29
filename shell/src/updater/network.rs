@@ -1,0 +1,125 @@
+//! The updater behind an organisation's proxy (TD-5424, ENTERPRISE-01).
+//!
+//! The updater trusted only the certificates compiled into it, so behind a
+//! TLS-inspecting proxy every check failed with `UnknownIssuer`. reqwest now
+//! loads the OS certificate store as well (`rustls-tls-native-roots`), and
+//! this reads the two `network:` keys the daemon reads from `config.yaml`:
+//! `ca_file`, a PEM bundle to trust too, and `proxy`. reqwest already takes
+//! `HTTPS_PROXY` and the system proxy when `proxy` is unset.
+
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct NetworkSettings {
+    pub ca_file: Option<PathBuf>,
+    pub proxy: Option<String>,
+}
+
+/// The `network:` section of a `config.yaml`'s text; empty when absent or unreadable.
+pub fn from_yaml(text: &str) -> NetworkSettings {
+    let Ok(root) = serde_yml::from_str::<serde_yml::Value>(text) else {
+        return NetworkSettings::default();
+    };
+    let Some(section) = root.get("network").and_then(serde_yml::Value::as_mapping) else {
+        return NetworkSettings::default();
+    };
+    let text_of = |key: &str| {
+        section
+            .get(key)
+            .and_then(serde_yml::Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    NetworkSettings {
+        ca_file: text_of("ca_file").map(PathBuf::from),
+        proxy: text_of("proxy"),
+    }
+}
+
+pub fn load(data_dir: &Path) -> NetworkSettings {
+    std::fs::read_to_string(data_dir.join("config.yaml"))
+        .map(|text| from_yaml(&text))
+        .unwrap_or_default()
+}
+
+/// Apply *settings* to a client being built. A CA file that cannot be read
+/// is an error the check shows, not one skipped in silence.
+pub fn apply(
+    mut builder: reqwest::ClientBuilder,
+    settings: &NetworkSettings,
+) -> Result<reqwest::ClientBuilder, String> {
+    if let Some(path) = &settings.ca_file {
+        let pem = std::fs::read(path)
+            .map_err(|e| format!("network.ca_file {} could not be read: {e}", path.display()))?;
+        let certs = reqwest::Certificate::from_pem_bundle(&pem).map_err(|e| {
+            format!(
+                "network.ca_file {} is not a PEM bundle: {e}",
+                path.display()
+            )
+        })?;
+        for cert in certs {
+            builder = builder.add_root_certificate(cert);
+        }
+    }
+    if let Some(proxy) = &settings.proxy {
+        let proxy = reqwest::Proxy::all(proxy)
+            .map_err(|e| format!("network.proxy is not a proxy URL: {e}"))?;
+        builder = builder.proxy(proxy);
+    }
+    Ok(builder)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_two_keys_and_nothing_else() {
+        let text = "presets: {}\nnetwork:\n  ca_file: /etc/corp/root.pem\n  proxy: http://proxy.corp:8080\n";
+        assert_eq!(
+            from_yaml(text),
+            NetworkSettings {
+                ca_file: Some(PathBuf::from("/etc/corp/root.pem")),
+                proxy: Some("http://proxy.corp:8080".into()),
+            }
+        );
+        assert_eq!(from_yaml("presets: {}\n"), NetworkSettings::default());
+        assert_eq!(
+            from_yaml("network:\n  proxy: \"\"\n"),
+            NetworkSettings::default()
+        );
+        assert_eq!(from_yaml(":: not yaml"), NetworkSettings::default());
+    }
+
+    #[test]
+    fn a_ca_file_that_cannot_be_read_says_so() {
+        let settings = NetworkSettings {
+            ca_file: Some(PathBuf::from("/nonexistent/root.pem")),
+            proxy: None,
+        };
+        let err = apply(reqwest::Client::builder(), &settings)
+            .err()
+            .unwrap_or_default();
+        assert!(
+            err.contains("network.ca_file /nonexistent/root.pem could not be read"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn a_bad_proxy_says_so_and_a_good_one_builds() {
+        let bad = NetworkSettings {
+            ca_file: None,
+            proxy: Some("::".into()),
+        };
+        assert!(apply(reqwest::Client::builder(), &bad).is_err());
+        let good = NetworkSettings {
+            ca_file: None,
+            proxy: Some("http://proxy.corp:8080".into()),
+        };
+        assert!(apply(reqwest::Client::builder(), &good)
+            .and_then(|b| b.build().map_err(|e| e.to_string()))
+            .is_ok());
+    }
+}

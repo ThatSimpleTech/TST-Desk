@@ -288,6 +288,7 @@ class McpSupervisor:
                 startup_timeout=self._startup_timeout(spec),
                 env=env,
                 inherit=spec.inherit_env,
+                use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
         except Exception as e:
@@ -348,6 +349,7 @@ class McpSupervisor:
                 startup_timeout=self._startup_timeout(spec),
                 headers=headers,
                 allow_remote=spec.allow_remote,
+                use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
         except Exception as e:

@@ -274,6 +274,11 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "McpServerConfig.read_only_tools": "This server's tools that only read; plan mode lets "
     "only these run.",
     "McpServerConfig.allow_remote": "Let an http url be off this computer, over https only.",
+    "McpServerConfig.use_proxy": "Send this server through network.proxy. Off keeps it direct.",
+    "NetworkConfig.ca_file": "A PEM file of certificates to trust as well as this computer's "
+    "own store: your organisation's root, say.",
+    "NetworkConfig.proxy": "A proxy for requests that leave this computer, such as "
+    "http://proxy.example:8080. A model on this computer never uses it.",
     "McpToolSearchConfig.mode": "auto holds schemas back past threshold_percent of a tier's "
     "window; always holds them back; off sends them all.",
     "McpToolSearchConfig.threshold_percent": (

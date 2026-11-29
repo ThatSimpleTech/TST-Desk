@@ -69,9 +69,11 @@ class HttpMcpClient:
         startup_timeout: float | None = None,
         headers: Mapping[str, str] | None = None,
         allow_remote: bool = False,
+        use_proxy: bool = True,
     ) -> None:
         assert_http_url(url, allow_remote=allow_remote)
         self._url = url
+        self._use_proxy = use_proxy
         self._user_headers = dict(headers or {})
         self._timeout = timeout
         self._max_call = max(max_call_seconds, timeout)
@@ -109,8 +111,14 @@ class HttpMcpClient:
         rely on.
         """
         if self._http is None:
+            # TD-5424: a hosted server takes network.proxy unless it says
+            # use_proxy: false; a loopback one never does.
+            from ..net import is_loopback_url
+
+            proxied = self._use_proxy and not is_loopback_url(self._url)
             self._http = httpx.AsyncClient(
-                timeout=self._timeout + 5.0, transport=httpx.AsyncHTTPTransport()
+                timeout=self._timeout + 5.0,
+                transport=None if proxied else httpx.AsyncHTTPTransport(),
             )
 
     async def start(self) -> None:

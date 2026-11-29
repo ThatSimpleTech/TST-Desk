@@ -29,7 +29,7 @@ import websockets.exceptions
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
-from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp
+from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp, network_trust
 from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -1006,6 +1006,36 @@ def _win_parent_alive(pid: int) -> bool:
         return True
 
 
+_TLS_HOSTS = 6
+
+
+def _tls_row(results: list[network_trust.TlsResult]) -> DiagnosticCheck:
+    """One Doctor row for the hosts the daemon reaches over TLS (TD-5424)."""
+    if not results:
+        return DiagnosticCheck(
+            name="tls", status="skip", detail="no hosted model or service set up"
+        )
+    bad = [r for r in results if r.certificate]
+    unreachable = [r for r in results if not r.ok and not r.certificate]
+    if bad:
+        return DiagnosticCheck(
+            name="tls",
+            status="fail",
+            detail="; ".join(r.detail for r in bad),
+            fix="Add your organisation's root certificate to this computer's certificate store, "
+            "or set network.ca_file in config.yaml to a PEM file that holds it.",
+        )
+    if unreachable:
+        return DiagnosticCheck(
+            name="tls",
+            status="warn",
+            detail="; ".join(r.detail for r in unreachable),
+            fix="If your network needs a proxy, set network.proxy in config.yaml.",
+        )
+    hosts = ", ".join(r.host for r in results)
+    return DiagnosticCheck(name="tls", status="ok", detail=f"certificates trusted for {hosts}")
+
+
 def _check_sandbox() -> DiagnosticCheck:
     """The shell sandbox's backend and level, probed afresh (TD-5294).
 
@@ -1340,6 +1370,8 @@ class Daemon:
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
         self._start_step("read config.yaml")
         _name_log_hosts(self.config)
+        # TD-5424: the OS certificate store, network.ca_file, network.proxy.
+        network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -1982,6 +2014,8 @@ class Daemon:
         keep = live if live in loaded.presets else loaded.active_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
         _name_log_hosts(self.config)
+        # TD-5424: the OS certificate store, network.ca_file, network.proxy.
+        network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
         # TD-5295: the trust card judges a repo's sandbox against this.
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
@@ -2652,6 +2686,27 @@ class Daemon:
             ),
         ]
 
+    async def _check_tls(self) -> DiagnosticCheck:
+        """One TLS request to each hosted model or service host (TD-5424)."""
+        dump = self.config.model_dump()
+        urls: list[str] = []
+
+        def walk(node: object) -> None:
+            if isinstance(node, dict):
+                for key, value in node.items():
+                    if isinstance(key, str) and key.endswith("base_url") and isinstance(value, str):
+                        urls.append(value)
+                    else:
+                        walk(value)
+            elif isinstance(node, list):
+                for item in node:
+                    walk(item)
+
+        walk(dump)
+        hosts = network_trust.https_hosts(urls)[:_TLS_HOSTS]
+        results = list(await asyncio.gather(*(network_trust.probe(h) for h in hosts)))
+        return _tls_row(results)
+
     async def _diagnostics_report(self) -> DiagnosticsReport:
         """Run the doctor checks (TD-1104) and return the report.
 
@@ -2720,6 +2775,7 @@ class Daemon:
             )
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
+        checks.append(await self._check_tls())
         checks.append(
             await asyncio.to_thread(_check_grok, self.config.engine.binary, self.config.engine.kind)
         )
@@ -5494,6 +5550,8 @@ class Daemon:
                     max_call_seconds=prior.max_call_seconds if prior else None,
                     # Nor the plan-mode read-only list (TD-5123).
                     read_only_tools=list(prior.read_only_tools) if prior else [],
+                    # Nor the proxy opt-out (TD-5424), hand-set too.
+                    use_proxy=prior.use_proxy if prior else True,
                     # Nor the off-box opt-in (TD-5136), which is hand-set.
                     allow_remote=prior.allow_remote if prior and kept else False,
                     # Nor env or headers (TD-5110): only set_mcp_secret edits

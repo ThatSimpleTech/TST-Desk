@@ -15892,6 +15892,17 @@ The audit of 0.5.12 found readable instructions hidden in the card's masks, then
 
 **Size:** 3 · **Status:** Done
 
+## Item 12 — the enterprise layer (UI inspection of 2026-11-28)
+
+### TD-5424 — The OS trust store, a CA file and a proxy (ENTERPRISE-01)
+
+- [x] The shell's updater and the daemon trust the OS certificate store.
+- [x] `network.ca_file` and `network.proxy` in config.yaml, read by both; an MCP server can opt out with `use_proxy: false`.
+- [x] Doctor makes one TLS request to each configured host and names a certificate failure plainly.
+- [x] The settings and `SSL_CERT_FILE` are documented.
+
+**Size:** 5 · **Status:** In review
+
 ## 0.5.14
 
 ### TD-5416 — Every event the daemon sends outside the log reaches the window

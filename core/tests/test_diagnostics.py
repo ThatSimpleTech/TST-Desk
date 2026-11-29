@@ -146,6 +146,7 @@ class TestWithoutWorkspace:
                 "provider",
                 "git",
                 "sandbox",
+                "tls",
                 "grok_cli",
                 "workspace",
                 "steering",
