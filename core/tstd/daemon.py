@@ -41,7 +41,7 @@ from .attachments import (
 )
 from .audit import AuditStore, audit_db_path
 from .audit_open import MEMORY, open_audit_store
-from .audit_queries import UsageBucket, export_csv, export_jsonl, usage_rollup
+from .audit_queries import UsageBucket, export_csv, export_jsonl, session_spend, usage_rollup
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -119,6 +119,7 @@ from .context.prompt import PromptAssembler
 from .context.skills import list_workspace_skills_async, skills_doctor_detail
 from .context.stack import build_instruction_stack
 from .context_pins import PinOutsideError, add_pin, list_pin_cards, project_capacity, remove_pin
+from .cost import PriorSpend
 from .coworker import load_coworker, save_coworker
 from .cu_agents import set_title_lookup
 from .cu_indicators import (
@@ -2770,6 +2771,21 @@ class Daemon:
         ):
             return AuditStore(MEMORY)
         return AuditStore(audit_db_path(self.data_dir))
+
+    async def _prior_spend(self, session_id: str) -> PriorSpend:
+        """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable."""
+        writer = self._audit_writer
+        if writer is not None:
+            return await writer.read_spend(session_id)
+
+        def _query() -> PriorSpend:
+            store = self._audit_reader()
+            try:
+                return session_spend(store, session_id)
+            finally:
+                store.close()
+
+        return await asyncio.to_thread(_query)
 
     async def _usage_report(self) -> UsageReport:
         """Every usage bucket, split by tier, from the audit store."""
@@ -5746,6 +5762,8 @@ class Daemon:
 
     async def _attach_session_runtime(self, sess: Session) -> None:
         """Boundary, tools, persist hooks, and a running loop for *sess*."""
+        # JOURNEY1-14: the chat's earlier spend, for its loop's cost tracker.
+        sess.prior_spend_loader = lambda: self._prior_spend(sess.id)
         # LIVE2-08: turns before this run were distilled (or offered) then.
         self._distilled_turns.setdefault(sess.id, completed_turn_count(sess))
         sess.load_global_memory = self.load_global_memory

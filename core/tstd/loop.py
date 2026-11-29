@@ -539,6 +539,14 @@ async def _interactive_guard(
     return True
 
 
+#: JOURNEY1-14: the chat's earlier spend could not be read, so its budget
+#: cannot be checked. A pause, not $0; Resume goes on without it.
+SPEND_UNKNOWN = (
+    "TST Desk could not read this chat's earlier spend, so its budget cannot be "
+    "checked. Resume to go on without it."
+)
+
+
 def _cap_violation(
     session: Session,
     tracker: CostTracker,
@@ -1791,6 +1799,20 @@ async def agent_loop(
     # it (TD-1708).  This name is an alias — never rebind the list.
     messages = session.conversation
     tracker = CostTracker(config)
+    # JOURNEY1-14: carry what this chat spent before this loop started, so
+    # the meter and the spend cap go on across a restart. Before the tracker
+    # is published, so nothing recorded meanwhile is counted twice. A read
+    # that fails must not start the chat at $0: it pauses, and says why.
+    spend_unknown = False
+    if session.prior_spend_loader is not None:
+        try:
+            tracker.carry(await session.prior_spend_loader())
+        except Exception:
+            spend_unknown = True
+            log.exception(
+                "could not read this chat's earlier spend",
+                extra={"extra_fields": {"session_id": session.id}},
+            )
     # TD-1201: reachable from the daemon so get_instruction_stack can
     # report provider-observed cache state.
     session.cost_tracker = tracker
@@ -2682,6 +2704,10 @@ async def agent_loop(
                 violation = _cap_violation(
                     session, tracker, _session_start, _iterations + children, skip_all=skip_all
                 )
+                # As _cap_violation: skip-all is interactive; an unattended
+                # run still stops (spec §12.7).
+                if violation is None and spend_unknown and not (skip_all and not session.autonomy):
+                    violation = SPEND_UNKNOWN
                 if violation is None:
                     break
                 if session.autonomy:
@@ -2701,6 +2727,9 @@ async def agent_loop(
                 await session.wait_for_resume()
                 if session.cancel_requested or session.stop_turn_requested:
                     break
+                # The person chose to go on without the earlier spend.
+                if violation == SPEND_UNKNOWN:
+                    spend_unknown = False
                 # PERF2-07: Resume past a call or clock cap is the person
                 # granting another stretch, as the banner says. The spend
                 # cap is money, so it still waits for the cap to be raised.

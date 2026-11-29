@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from .compaction_model import CompactionSummarizer
     from .config import ModelConfig, SandboxDefaults
     from .context.memory_loader import MemoryLoad
-    from .cost import CostTracker
+    from .cost import CostTracker, PriorSpend
     from .fallback import TurnBackups
     from .router import TierName, TierRouter
     from .scheduler.proposals import ParkedSchedule
@@ -518,6 +518,9 @@ class Session:
         # TD-5127: deferred MCP tools loaded this session (tool_search, or
         # called by name), in load order. Offered on every later call.
         self.loaded_mcp_tools: list[str] = []
+        # JOURNEY1-14: what this chat spent before its loop started, read
+        # from the audit store. Set by the daemon's runtime wiring.
+        self.prior_spend_loader: Callable[[], Awaitable[PriorSpend]] | None = None
         # Fast mode status line for the toggle (TD-5176), e.g. "Switching to fast".
         self.fast_note: str = ""
         # Builtins this step's tier defers behind tool_search (TD-5173).
