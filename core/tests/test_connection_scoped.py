@@ -44,7 +44,8 @@ def _connection_scoped() -> set[str]:
     text = CLIENT.read_text(encoding="utf-8")
     block = re.search(r"CONNECTION_SCOPED: ReadonlySet<string> = new Set\(\[(.*?)\]\)", text, re.S)
     assert block is not None, "CONNECTION_SCOPED not found in client.ts"
-    return set(re.findall(r'"([a-z_]+)"', block.group(1)))
+    # One entry per line; a commented-out one does not count (review of TD-5416).
+    return set(re.findall(r'^\s*"([a-z0-9_]+)",', block.group(1), re.M))
 
 
 def test_the_walk_finds_the_events() -> None:
