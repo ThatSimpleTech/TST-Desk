@@ -15877,3 +15877,99 @@ The audit of 0.5.11, new defect 6.
 - [x] `ssh://git@…`, `OPENAI_API_KEY=your-key-here` and `postgres://app:app@localhost` can be trusted.
 
 **Size:** 3 · **Status:** Done
+
+## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
+
+The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
+
+### TD-5405 — Every modal is one dialog: focus goes in, stays in, and comes back
+
+A11Y-02. Settings, the first-run wizard, Doctor, Decisions, Restore files, Pair a phone, the command palette and the rail's delete and close-worktree confirms.
+
+- [ ] One modal primitive serves every overlay listed: on open, focus moves to its first field or its heading; Tab and Shift+Tab cycle inside it; the page behind is inert.
+- [ ] On close, focus returns to the control that opened it, or to the composer when that control is gone.
+- [ ] Each wizard step names its focus target; the delete confirm focuses Cancel.
+- [ ] A test opens each overlay from the keyboard and checks the first focus, the Tab cycle and the focus return.
+
+**Size:** 5 · **Status:** Ready
+
+### TD-5406 — Escape closes the top layer and never cancels a turn from elsewhere
+
+A11Y-03. Escape cancelled a running turn from any focus: on the context gauge, the cost meter, a row's actions, the More menu or the session filter.
+
+- [ ] Escape closes the topmost open layer (a popover, menu, row actions, the palette, a modal) and goes no further; with text in the session filter, it clears the filter first.
+- [ ] The gauge and cost popovers close on Escape.
+- [ ] Escape cancels a running turn only with focus in the composer; the Stop button still cancels from anywhere, and its hint says so.
+- [ ] A test presses Escape with each of the five focuses from the report during a live turn and checks that the turn keeps running.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5407 — Undo and Redo in every text field on Linux
+
+PKG-06. Tauri's predefined Undo and Redo menu items are dropped on Linux, and WebKitGTK binds no Ctrl+Z for web content.
+
+- [ ] On Linux the Edit menu has Undo (Ctrl+Z) and Redo (Ctrl+Shift+Z and Ctrl+Y), acting on the focused field.
+- [ ] In the composer, typing, deleting and then pressing Ctrl+Z brings the text back; Redo reapplies it.
+- [ ] A test covers the composer's undo; the packaged Linux check shows it in the real app.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5408 — Dropdowns follow the app's theme, not the desktop's
+
+PKGUI-02. With the app's theme opposite the desktop's, a native select read at 1.03:1 (Dark) or 1.44:1 (Light).
+
+- [ ] Every `<select>` uses one shared style with the app's own surface, text and chevron (`appearance: none`).
+- [ ] `color-scheme` on the root follows the chosen theme, so any other native control follows the app.
+- [ ] The packaged Linux app, set opposite the desktop's theme, shows readable selects on Settings → Model and Scheduled → New job.
+
+**Size:** 2 · **Status:** Ready
+
+### TD-5409 — A link in a reply has the app's own menu; the webview starts no download
+
+PKGUI-01. WebKit's link menu offered "Download Linked File", which fetched the URL and wrote it to the working folder with no notice.
+
+- [ ] Right-clicking a link in a message shows only "Open in browser" and "Copy link".
+- [ ] The host cancels every download the webview starts, and logs it without the URL's path or query.
+- [ ] Text fields keep Cut, Copy, Paste and Select All (and Undo and Redo, TD-5407), without the control-character submenu.
+- [ ] A host test cancels a webview download; the packaged check right-clicks a reply's link.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5410 — The conversation scrolls from the keyboard
+
+A11Y-04. The transcript was not focusable, so the middle of a long reply could not be reached without a mouse.
+
+- [ ] The transcript is a named, focusable region ("Conversation"); with it focused, arrow keys, Page Up, Page Down, Home and End scroll it.
+- [ ] From the composer, Page Up and Page Down scroll the transcript, and Ctrl+Home and Ctrl+End scroll it when the caret is at the start or the end.
+- [ ] A test scrolls a tall reply from the keyboard and checks that its middle is shown.
+
+**Size:** 2 · **Status:** Ready
+
+### TD-5411 — The transcript has structure, and a finished reply is announced
+
+A11Y-05.
+
+- [ ] The transcript is a log of messages, each an article named by its speaker ("You" or the agent), with its position in the list.
+- [ ] A polite status region says "Reply ready" (or the error) once per turn; the working line is not announced while it rotates.
+- [ ] A heading in a message does not become a heading in the app's outline; the inline edit box is named.
+- [ ] A test reads the chat's accessibility tree and the status region across a streamed reply.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5412 — Every switch is named by its label
+
+A11Y-06. 15 of 17 switches were named only "On" or "Off", including "Dangerously skip permissions".
+
+- [ ] Every `role="switch"` is named by its visible title and described by its help text; the On/Off text is not in its name.
+- [ ] A test fails on any switch without a name.
+
+**Size:** 2 · **Status:** Ready
+
+### TD-5413 — Text on the accent colour passes contrast in the dark theme
+
+A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
+
+- [ ] In the dark theme, `--color-on-accent` is the dark ink, and the accent and its hover reach 4.5:1 with it.
+- [ ] The token test checks on-accent on accent and on accent-hover in both themes, `ok`, `warn` and `err` on each surface, and muted ink on the user bubble.
+
+**Size:** 1 · **Status:** Ready
