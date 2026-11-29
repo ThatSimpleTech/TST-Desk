@@ -89,35 +89,39 @@ describe("Escape closes the layer it was pressed in", () => {
 		});
 	}
 
-	it("closes a popover open from hover alone, wherever focus is", () => {
-		app = mount(ContextGauge, { target });
-		flushSync();
-		const root = target.querySelector(".gauge")!;
-		// jsdom has no pointer: say the pointer is over the gauge.
-		const matches = Element.prototype.matches;
-		const spy = vi
-			.spyOn(Element.prototype, "matches")
-			.mockImplementation(function (this: Element, selector: string) {
-				return selector === ":hover" ? this === root : matches.call(this, selector);
-			});
-		try {
-			// What the shell's window listener sees, when it sees it.
+	for (const [name, component, wrap] of [
+		["context gauge", ContextGauge, ".gauge"],
+		["cost meter", CostMeter, ".meter"],
+	] as const) {
+		it(`closes the ${name}'s popover open from hover alone, before the shell acts`, () => {
+			// The shell's window listener is there first, as AppShell's is (re-review).
 			let atWindow: string | null | undefined;
 			const shell = (e: KeyboardEvent): void => {
 				atWindow = windowAction(e);
 			};
 			window.addEventListener("keydown", shell);
-			const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-			document.body.dispatchEvent(event);
-			window.removeEventListener("keydown", shell);
+			app = mount(component, { target });
 			flushSync();
-			expect(root.className).toContain("gauge--dismissed");
-			// Handled before the window acts, so the turn is left alone (re-review).
-			expect(atWindow).toBeNull();
-		} finally {
-			spy.mockRestore();
-		}
-	});
+			const root = target.querySelector(wrap)!;
+			// jsdom has no pointer: say the pointer is over it.
+			const matches = Element.prototype.matches;
+			const spy = vi
+				.spyOn(Element.prototype, "matches")
+				.mockImplementation(function (this: Element, selector: string) {
+					return selector === ":hover" ? this === root : matches.call(this, selector);
+				});
+			try {
+				const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+				document.body.dispatchEvent(event);
+				flushSync();
+				expect(root.className).toContain(`${wrap.slice(1)}--dismissed`);
+				expect(atWindow).toBeNull();
+			} finally {
+				spy.mockRestore();
+				window.removeEventListener("keydown", shell);
+			}
+		});
+	}
 
 	it("ignores Escape once the gauge has gone, without throwing", () => {
 		app = mount(ContextGauge, { target });
