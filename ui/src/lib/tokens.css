@@ -37,14 +37,14 @@
 	--color-sunken:         #f1eee6;
 	--color-ink:            #191817;
 	--color-ink-secondary:  #5c574d;
-	--color-ink-muted:      #706b5b;
+	--color-ink-muted:      #6a6556;
 	--color-hairline:       #e4e0d8;
 	--color-user-bubble:    #e9e3d6;
 	--color-accent:         #b4532a;
 	--color-accent-hover:   #9a4523;
 	--color-on-accent:      #ffffff;
-	--color-ok:             #3e7a4e;
-	--color-warn:           #9a6a1b;
+	--color-ok:             #3c774c;
+	--color-warn:           #8f6319;
 	--color-err:            #a0432e;
 
 	/* ---- Ambient background — "Orbit Halo" (light) ----
@@ -216,7 +216,7 @@
 		--color-user-bubble:    #2b2823;
 		--color-accent:         #e39462;
 		--color-accent-hover:   #eea67a;
-		--color-on-accent:      #ffffff;
+		--color-on-accent:      #131210;
 		/* Status hues lifted to stay legible on charcoal. */
 		--color-ok:             #7fb08c;
 		--color-warn:           #d2a45c;
@@ -300,7 +300,7 @@
 	--color-user-bubble:    #2b2823;
 	--color-accent:         #e39462;
 	--color-accent-hover:   #eea67a;
-	--color-on-accent:      #ffffff;
+	--color-on-accent:      #131210;
 	/* Status hues lifted to stay legible on charcoal. */
 	--color-ok:             #7fb08c;
 	--color-warn:           #d2a45c;

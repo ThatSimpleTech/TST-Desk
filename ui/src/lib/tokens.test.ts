@@ -92,6 +92,38 @@ describe("text contrast", () => {
 	}
 });
 
+// ── Accent and status pairs (TD-5413, A11Y-07) ─────────────────────────────
+//
+// The dark theme lifted the accent but kept white on it: 2.42:1, and 2.02:1
+// on hover, on every primary button, "On" switch and selected row. These
+// pairs were never in the test above, which is how that shipped.
+
+describe("accent and status contrast", () => {
+	const palettes = {
+		light: tokensOf(":root {"),
+		dark: tokensOf(':root[data-theme="dark"]'),
+	};
+	const surfaces = ["--color-ground", "--color-lifted", "--color-sunken"];
+
+	for (const [theme, palette] of Object.entries(palettes)) {
+		for (const fill of ["--color-accent", "--color-accent-hover", "--color-err"]) {
+			it(`${theme}: --color-on-accent reaches AA on ${fill}`, () => {
+				expect(contrast(palette["--color-on-accent"], palette[fill])).toBeGreaterThanOrEqual(4.5);
+			});
+		}
+		for (const hue of ["--color-ok", "--color-warn", "--color-err"]) {
+			for (const surface of surfaces) {
+				it(`${theme}: ${hue} reaches AA on ${surface}`, () => {
+					expect(contrast(palette[hue], palette[surface])).toBeGreaterThanOrEqual(4.5);
+				});
+			}
+		}
+		it(`${theme}: --color-ink-muted reaches AA on --color-user-bubble`, () => {
+			expect(contrast(palette["--color-ink-muted"], palette["--color-user-bubble"])).toBeGreaterThanOrEqual(4.5);
+		});
+	}
+});
+
 // ── Background veils (TD-5202) ────────────────────────────────────────────
 //
 // A picked background is quieted behind the panes by an even veil of the
