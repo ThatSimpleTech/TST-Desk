@@ -33,8 +33,22 @@ pub fn from_yaml(text: &str) -> NetworkSettings {
             .map(str::to_owned)
     };
     NetworkSettings {
-        ca_file: text_of("ca_file").map(PathBuf::from),
+        ca_file: text_of("ca_file").map(|text| expand_home(&text)),
         proxy: text_of("proxy"),
+    }
+}
+
+/// `~` as the daemon expands it, so one `ca_file` works for both (review
+/// of TD-5424: the updater read `~/corp.pem` literally).
+fn expand_home(text: &str) -> PathBuf {
+    let rest = if text == "~" {
+        Some("")
+    } else {
+        text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\"))
+    };
+    match (rest, dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => PathBuf::from(text),
     }
 }
 
@@ -99,6 +113,15 @@ mod tests {
             NetworkSettings::default()
         );
         assert_eq!(from_yaml(":: not yaml"), NetworkSettings::default());
+    }
+
+    #[test]
+    fn a_ca_file_under_home_is_expanded_like_the_daemon() {
+        let home = dirs::home_dir().expect("a home directory");
+        let settings = from_yaml("network:\n  ca_file: ~/corp/root.pem\n");
+        assert_eq!(settings.ca_file, Some(home.join("corp/root.pem")));
+        let plain = from_yaml("network:\n  ca_file: /etc/corp/root.pem\n");
+        assert_eq!(plain.ca_file, Some(PathBuf::from("/etc/corp/root.pem")));
     }
 
     #[test]

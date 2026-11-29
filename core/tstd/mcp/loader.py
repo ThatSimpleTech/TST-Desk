@@ -115,6 +115,11 @@ class McpSupervisor:
         """Last load statuses, empty when ``mcp.servers`` is empty."""
         return list(self._statuses)
 
+    @property
+    def loaded(self) -> bool:
+        """Whether servers were started (a reload restarts only those)."""
+        return self._loaded
+
     async def ensure_loaded(self) -> list[McpServerStatus]:
         """Handshake each listed server. Never raises."""
         async with self._lock:

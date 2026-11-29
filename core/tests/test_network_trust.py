@@ -196,14 +196,25 @@ def test_the_persons_own_settings_come_back(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setenv("NO_PROXY", "intranet.corp")
     network_trust.apply(None, "http://proxy.corp:8080")
     assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"
-    assert os.environ["NO_PROXY"].split(",")[0] == "intranet.corp"
+    # Both spellings carry the person's list: httpx and curl read the
+    # lowercase one first (review round 2).
+    for name in ("NO_PROXY", "no_proxy"):
+        assert os.environ[name].split(",")[0] == "intranet.corp", name
+    proxies = httpx._utils.get_environment_proxies()
+    assert "all://*intranet.corp" in proxies and proxies["all://*intranet.corp"] is None
     network_trust.apply(None, None)
     assert os.environ["HTTPS_PROXY"] == "http://their.proxy:3128"
     assert os.environ["NO_PROXY"] == "intranet.corp"
 
 
 def test_a_proxy_is_http_and_holds_no_password() -> None:
-    for bad in ("socks5://p:1080", "http://user:secret@proxy.corp:8080", "http://user@proxy.corp"):
+    for bad in (
+        "socks5://p:1080",
+        "http://user:secret@proxy.corp:8080",
+        "http://user@proxy.corp",
+        "http://proxy.corp:abc",
+        "http://",
+    ):
         with pytest.raises(ValueError):
             NetworkConfig(proxy=bad)
 
@@ -264,21 +275,65 @@ async def test_doctor_asks_only_the_models_hosts(monkeypatch: pytest.MonkeyPatch
     assert row.status == "ok"
 
 
-def test_a_network_change_on_reload_reconnects_mcp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+class _Servers:
+    """Stands in for the MCP loader: records what was restarted."""
+
+    def __init__(self, loaded: bool) -> None:
+        self.loaded = loaded
+        self.reloads: list[object] = []
+
+    async def reload(self, config: object) -> list[object]:
+        self.reloads.append(config)
+        return []
+
+
+async def test_a_network_change_on_reload_restarts_running_mcp_servers(
+    tmp_path: Path,
+) -> None:
+    import asyncio
+
+    import yaml
+
+    from tstd.daemon import Daemon
+
+    daemon = Daemon(data_dir=tmp_path)
+    servers = _Servers(loaded=True)
+    daemon._mcp = servers  # type: ignore[assignment]
+
+    async def settle() -> None:
+        await asyncio.gather(*[t for t in daemon._tasks if t.get_name() == "mcp-network"])
+
+    data = yaml.safe_load(daemon.config_path.read_text(encoding="utf-8"))
+    daemon._reload_user_config()
+    await settle()
+    assert servers.reloads == [], "nothing changed"
+    data["network"] = {"proxy": "http://proxy.corp:8080"}
+    daemon.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    daemon._reload_user_config()
+    await settle()
+    assert servers.reloads == [daemon.config.mcp]
+    assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"
+    # A caller that reloads MCP itself (an MCP save) is not doubled.
+    data["network"] = {"proxy": "http://other.corp:8080"}
+    daemon.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
+    daemon._reload_user_config(reconnect_mcp=False)
+    await settle()
+    assert len(servers.reloads) == 1
+
+
+async def test_servers_never_started_are_not_started_by_a_network_change(
+    tmp_path: Path,
 ) -> None:
     import yaml
 
     from tstd.daemon import Daemon
 
     daemon = Daemon(data_dir=tmp_path)
-    reconnects: list[bool] = []
-    monkeypatch.setattr(daemon, "_reconnect_mcp", lambda: reconnects.append(True))
+    servers = _Servers(loaded=False)
+    daemon._mcp = servers  # type: ignore[assignment]
     data = yaml.safe_load(daemon.config_path.read_text(encoding="utf-8"))
-    daemon._reload_user_config()
-    assert reconnects == [], "nothing changed"
     data["network"] = {"proxy": "http://proxy.corp:8080"}
     daemon.config_path.write_text(yaml.safe_dump(data), encoding="utf-8")
     daemon._reload_user_config()
-    assert reconnects == [True]
-    assert os.environ["HTTPS_PROXY"] == "http://proxy.corp:8080"
+    assert servers.reloads == []
+    assert not [t for t in daemon._tasks if t.get_name() == "mcp-network"]

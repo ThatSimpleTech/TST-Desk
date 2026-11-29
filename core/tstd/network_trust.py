@@ -111,14 +111,15 @@ def apply(ca_file: str | None, proxy: str | None) -> None:
     _set("SSL_CERT_FILE", usable)
     for name in _PROXY_VARS:
         _set(name, proxy or None)
+    # The person's own list from either spelling (httpx, urllib and curl
+    # read the lowercase one first: review of TD-5424), then this computer.
+    listed: list[str] = []
     for name in _NO_PROXY_VARS:
-        if not proxy:
-            _set(name, None)
-            continue
-        # The person's own list, then this computer.
         own = _before[name] if name in _before else os.environ.get(name)
-        listed = [p.strip() for p in (own or "").split(",") if p.strip()]
-        _set(name, ",".join(listed + [h for h in _LOOPBACK if h not in listed]))
+        listed += [p.strip() for p in (own or "").split(",") if p.strip() not in listed]
+    joined = ",".join([p for p in listed if p] + [h for h in _LOOPBACK if h not in listed])
+    for name in _NO_PROXY_VARS:
+        _set(name, joined if proxy else None)
 
 
 def problems() -> list[str]:

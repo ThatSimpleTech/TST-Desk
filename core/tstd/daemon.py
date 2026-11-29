@@ -2016,8 +2016,11 @@ class Daemon:
             for cid, name in items
         ]
 
-    def _reload_user_config(self) -> None:
-        """Re-read this daemon's config.yaml, keep the live preset, drop clients."""
+    def _reload_user_config(self, *, reconnect_mcp: bool = True) -> None:
+        """Re-read this daemon's config.yaml, keep the live preset, drop clients.
+
+        ``reconnect_mcp=False``: the caller reloads MCP itself right after.
+        """
         loaded = call_config_loader(load_config, self.config_path)
         network_before = self.config.network
         self.config_trouble = None  # the file loads again
@@ -2029,7 +2032,7 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
-        if self.config.network != network_before:
+        if reconnect_mcp and self.config.network != network_before:
             # MCP clients and stdio children took the old settings when they
             # started: start them again (review of TD-5424). Provider
             # clients are dropped below and rebuilt on next use.
@@ -2040,7 +2043,9 @@ class Daemon:
         self._drop_provider_clients()
 
     def _reconnect_mcp(self) -> None:
-        """Reload MCP servers in the background, if a loop is running."""
+        """Reload MCP servers in the background, if any were started."""
+        if not self._mcp.loaded:
+            return  # none started yet: they start with the new settings
         try:
             loop = asyncio.get_running_loop()
         except RuntimeError:
@@ -5604,7 +5609,7 @@ class Daemon:
                 await forget_server_secrets(msg.id, prior)
                 self._invalidate_stored_probe()
             try:
-                self._reload_user_config()
+                self._reload_user_config(reconnect_mcp=False)
             except ConfigError as e:
                 return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
             await self._mcp.reload(self.config.mcp)
@@ -5626,7 +5631,7 @@ class Daemon:
                 await forget_server_secrets(msg.id, removed)
                 self._invalidate_stored_probe()
             try:
-                self._reload_user_config()
+                self._reload_user_config(reconnect_mcp=False)
             except ConfigError as e:
                 return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
             await self._mcp.reload(self.config.mcp)
