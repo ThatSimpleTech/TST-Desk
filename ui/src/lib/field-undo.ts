@@ -141,8 +141,13 @@ export function runEditCommand(command: EditCommand, source: "menu" | "key" = "k
 	const el = document.activeElement;
 	if (!isField(el) || !document.hasFocus()) return false;
 	const echo = last !== null && last.source !== source && now - last.at < 100;
+	// A dropped echo is not a press: the next one is measured from the press
+	// it echoed (round 2 review of TD-5407).
+	if (echo) {
+		last = null;
+		return true;
+	}
 	last = { source, at: now };
-	if (echo) return true;
 	return command === "undo" ? undo(el) : redo(el);
 }
 
@@ -155,6 +160,13 @@ function onBeforeInput(event: Event): void {
 
 function onInput(event: Event): void {
 	if (isField(event.target)) afterEdit(event.target);
+}
+
+/** A finished composition ends its step; the next one is a step of its own. */
+function onCompositionEnd(event: Event): void {
+	if (!isField(event.target)) return;
+	const h = histories.get(event.target);
+	if (h !== undefined) h.run = "";
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -175,6 +187,7 @@ export async function startFieldUndo(): Promise<() => void> {
 	document.addEventListener("beforeinput", onBeforeInput, true);
 	document.addEventListener("input", onInput, true);
 	document.addEventListener("keydown", onKeydown, true);
+	document.addEventListener("compositionend", onCompositionEnd, true);
 	let unlisten = (): void => {};
 	const { isTauri } = await import("./open-file");
 	if (isTauri()) {
@@ -187,6 +200,7 @@ export async function startFieldUndo(): Promise<() => void> {
 		document.removeEventListener("beforeinput", onBeforeInput, true);
 		document.removeEventListener("input", onInput, true);
 		document.removeEventListener("keydown", onKeydown, true);
+		document.removeEventListener("compositionend", onCompositionEnd, true);
 		unlisten();
 	};
 }

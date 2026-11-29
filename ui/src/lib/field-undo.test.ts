@@ -171,6 +171,37 @@ describe("review of TD-5407", () => {
 	});
 });
 
+describe("round 2 review of TD-5407", () => {
+	it("counts every repeat when both the menu and the key report each one", () => {
+		const t0 = 8_000_000;
+		type(textarea, "a b c d", t0);
+		for (let i = 0; i < 3; i++) {
+			runEditCommand("undo", "menu", t0 + 5000 + i * 33);
+			runEditCommand("undo", "key", t0 + 5001 + i * 33);
+		}
+		expect(textarea.value).toBe("a b ");
+	});
+
+	it("makes each IME composition its own step", () => {
+		const t0 = 9_000_000;
+		vi.setSystemTime(t0);
+		for (const word of ["日本", "語"]) {
+			for (let i = 1; i <= word.length; i++) {
+				textarea.dispatchEvent(
+					new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertCompositionText", data: word.slice(0, i) }),
+				);
+				textarea.value = (textarea.dataset.base ?? "") + word.slice(0, i);
+				textarea.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertCompositionText" }));
+			}
+			textarea.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: word }));
+			textarea.dataset.base = textarea.value;
+		}
+		expect(textarea.value).toBe("日本語");
+		press(textarea, { key: "z", ctrlKey: true });
+		expect(textarea.value).toBe("日本");
+	});
+});
+
 describe("keys", () => {
 	const k = (key: string, mods: Partial<KeyboardEvent> = {}) =>
 		editCommandFor({ key, ctrlKey: true, metaKey: false, altKey: false, shiftKey: false, ...mods });
