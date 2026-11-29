@@ -19,7 +19,8 @@ vi.mock("./connection-status.svelte.js", async (original) => ({
 }));
 
 import SettingsPane from "./components/SettingsPane.svelte";
-import { openSettings, resetSettings, type SettingsSection } from "./settings.svelte.js";
+import SettingsMcp from "./components/SettingsMcp.svelte";
+import { openSettings, resetSettings, settings, type SettingsSection } from "./settings.svelte.js";
 
 /** The accessible name of an element, for the two ways this app names one. */
 function nameOf(el: Element): string {
@@ -59,9 +60,24 @@ describe("settings switches", () => {
 				const name = nameOf(el);
 				expect(name, el.outerHTML).not.toMatch(/^(On|Off)?$/);
 				expect(name).not.toMatch(/\b(On|Off)$/);
+				// A description, where there is one, points at text that exists.
+				for (const id of (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean)) {
+					expect(document.getElementById(id)?.textContent?.trim(), id).toBeTruthy();
+				}
 			}
 		});
 	}
+
+	it("names an MCP server's switch by the server's id", async () => {
+		settings.mcpServers = [
+			{ id: "gh", transport: "stdio", command: ["npx", "gh-mcp"], url: "", enabled: true },
+			{ id: "local", transport: "http", command: [], url: "http://127.0.0.1:9/mcp", enabled: false },
+		];
+		app = mount(SettingsMcp, { target: document.body });
+		await tick();
+		const names = [...document.querySelectorAll('[role="switch"]')].map(nameOf);
+		expect(names).toEqual(["gh", "local"]);
+	});
 
 	it("names skip-all by its title and describes it by its warning", async () => {
 		openSettings("policy");
@@ -99,9 +115,14 @@ describe("switch markup", () => {
 		const text = readFileSync(file, "utf-8");
 		if (!text.includes('role="switch"')) continue;
 		it(`${file.slice(root.length + 1)}: every switch carries aria-labelledby or aria-label`, () => {
-			for (const m of text.matchAll(/<(button|input)\b[^>]*?role="switch"[^>]*>/gs)) {
-				expect(m[0], m[0]).toMatch(/aria-(labelledby|label)=/);
-			}
+			// The attributes around each role="switch", up to the tag's close
+			// (an arrow function's `=>` in onclick is not one).
+			const lines = text.split("\n");
+			lines.forEach((line, at) => {
+				if (!line.includes('role="switch"')) return;
+				const tag = lines.slice(Math.max(0, at - 8), at + 10).join("\n");
+				expect(tag, `${file}:${at + 1}`).toMatch(/aria-(labelledby|label)=/);
+			});
 		});
 	}
 });

@@ -22,6 +22,8 @@
 	import { onMount } from "svelte";
 	import { sendToDaemon } from "../connection-status.svelte.js";
 	import ModelCatalog from "./ModelCatalog.svelte";
+	// The Brain switch is described by its hint (TD-5412, A11Y-06).
+	const uid = $props.id();
 
 	// TD-5197: the daemon refreshes model cards in the background, so the
 	// numbers may have changed since the window last asked. Read them fresh
@@ -174,13 +176,14 @@
 					type="checkbox"
 					role="switch"
 					aria-label="Brain opens every message"
+					aria-describedby="{uid}-brain-every-help"
 					aria-checked={roles.brainEveryMessage}
 					checked={roles.brainEveryMessage}
 					disabled={settings.savingBrainEveryMessage}
 					onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
 				/>
 			</label>
-			<p class="hint role">
+			<p class="hint role" id="{uid}-brain-every-help">
 				The Brain answers the first two model calls of every message you send, not only of the
 				chat. Adds at least one Brain call per message.
 			</p>

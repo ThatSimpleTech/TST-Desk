@@ -93,7 +93,7 @@
 </p>
 
 <div class="keep">
-	<p class="keep-title" id="{uid}-switch-1">Enabled</p>
+	<p class="keep-title" id="{uid}-switch-1">Email enabled</p>
 	<button
 		class="choice"
 		class:choice--active={enabled}

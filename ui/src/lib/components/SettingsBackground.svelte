@@ -165,6 +165,7 @@
 			type="button"
 			role="switch"
 			aria-labelledby="background-motion-title"
+			aria-describedby="background-motion-help"
 			aria-checked={background.motion}
 			disabled={isOff}
 			onclick={() => setBackgroundMotion(!background.motion)}>{background.motion ? 'On' : 'Off'}</button
@@ -178,12 +179,13 @@
 			type="button"
 			role="switch"
 			aria-labelledby="background-ripples-title"
+			aria-describedby="background-motion-help"
 			aria-checked={background.ripples}
 			disabled={isOff}
 			onclick={() => setBackgroundRipples(!background.ripples)}>{background.ripples ? 'On' : 'Off'}</button
 		>
 	</div>
-	<p class="hint">
+	<p class="hint" id="background-motion-help">
 		{#if background.reducedMotion}
 			Your system asks for less motion, so the background holds still and clicks don't ripple.
 		{:else if isOff}

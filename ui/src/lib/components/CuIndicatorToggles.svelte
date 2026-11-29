@@ -14,6 +14,7 @@
 			type="button"
 			role="switch"
 			aria-labelledby="{uid}-switch-1"
+			aria-describedby="{uid}-switch-3-help"
 			aria-checked={settings.cuGlow}
 			onclick={() => setCuIndicators({ glow: !settings.cuGlow })}
 			>{settings.cuGlow ? 'On' : 'Off'}</button
@@ -27,6 +28,7 @@
 			type="button"
 			role="switch"
 			aria-labelledby="{uid}-switch-2"
+			aria-describedby="{uid}-switch-3-help"
 			aria-checked={settings.cuAgentCursor}
 			onclick={() => setCuIndicators({ agentCursor: !settings.cuAgentCursor })}
 			>{settings.cuAgentCursor ? 'On' : 'Off'}</button
