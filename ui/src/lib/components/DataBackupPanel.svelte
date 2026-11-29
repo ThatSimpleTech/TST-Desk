@@ -26,6 +26,9 @@
 			{#if result && !result.ok}
 				<p class="error" role="alert">{result.error}</p>
 			{/if}
+			{#if dataBackup.error}
+				<p class="error" role="alert">{dataBackup.error}</p>
+			{/if}
 			{#if plan}
 				<p class="hint">
 					The copy is {formatBytes(plan.size_bytes)} in {plan.files.toLocaleString()} files, to

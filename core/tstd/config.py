@@ -35,7 +35,7 @@ from pydantic import (
     model_validator,
 )
 
-from .data_version import newer_writer
+from .data_version import newer_writer, tolerated
 from .effort import DEFAULT_EFFORT, LEGACY_ULTRACODE, EffortLevel
 from .endpoint_gate import ModelConcurrencyConfig
 from .hooks_config import HooksConfig
@@ -1089,6 +1089,13 @@ class SandboxDefaults(BaseModel):
     network: Literal["deny", "allowlist"] = "deny"
     auto_allow: bool = False
     hidden_paths: list[str] = Field(default_factory=list, max_length=100)
+    # TD-5399: closed by a newer version's unknown sandbox setting; a
+    # workspace cannot loosen it then (shell_sandbox.effective).
+    _locked: bool = PrivateAttr(default=False)
+
+    @property
+    def locked(self) -> bool:
+        return self._locked
 
     @field_validator("default", mode="before")
     @classmethod
@@ -1878,6 +1885,12 @@ class ModelConfig(BaseModel):
     def fail_closed(self) -> list[str]:
         return list(self._fail_closed)
 
+    def closed(self, section: str) -> bool:
+        """Whether a newer version's unknown *section* setting closed it (TD-5399)."""
+        return bool(self._fail_closed) and any(
+            k == section or k.startswith(section + ".") for k in self._unknown_keys
+        )
+
     @property
     def policy_closed(self) -> bool:
         """A newer version's unknown ``policy`` key: every tool asks (TD-5399)."""
@@ -2324,7 +2337,7 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
             config = ModelConfig.model_validate(candidate)
         except ValidationError as e:
             errors = e.errors()
-            extras = [err for err in errors if _ignorable(err["loc"], err["type"], newer)]
+            extras = [err for err in errors if _ignorable(err["loc"], err["type"])]
             if len(extras) < len(errors):
                 raise _config_error(e, source) from e
             stripped = copy.deepcopy(candidate)
@@ -2354,7 +2367,7 @@ _MAX_UNKNOWN_PASSES = 8
 STRICT_SECTIONS = frozenset({"shell", "sandbox", "policy", "remote"})
 
 
-def _ignorable(loc: tuple[int | str, ...], kind: str, newer: str | None = None) -> bool:
+def _ignorable(loc: tuple[int | str, ...], kind: str) -> bool:
     """An unknown key a newer build may have written, not a refusal on purpose.
 
     A preset's ``overrides`` is a whitelist (what one model entry may change)
@@ -2365,7 +2378,7 @@ def _ignorable(loc: tuple[int | str, ...], kind: str, newer: str | None = None) 
     if kind != "extra_forbidden":
         return False
     if "overrides" in loc or (loc and loc[0] in STRICT_SECTIONS):
-        return newer is not None
+        return tolerated(".".join(str(p) for p in loc))
     return True
 
 
@@ -2392,6 +2405,7 @@ def _close_sections(config: ModelConfig, unknown: list[str], newer: str) -> list
                 config.sandbox.default = "on"
             config.sandbox.auto_allow = False
             config.sandbox.network = "deny"
+            config.sandbox._locked = True
             effect = "the shell sandbox is on, with no network and nothing auto-allowed"
         elif section == "remote":
             config.remote.bind = ""

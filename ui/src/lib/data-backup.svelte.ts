@@ -10,7 +10,8 @@ export const dataBackup = $state<{
 	plan: DataBackupPlan | null;
 	busy: boolean;
 	result: DataBackupDone | null;
-}>({ writtenBy: null, plan: null, busy: false, result: null });
+	error: string | null;
+}>({ writtenBy: null, plan: null, busy: false, result: null, error: null });
 
 export function reduceDataBackup(event: DaemonEventUnion): void {
 	if (event.type === "setup_state") dataBackup.writtenBy = event.data_written_by ?? null;
@@ -19,12 +20,19 @@ export function reduceDataBackup(event: DaemonEventUnion): void {
 		dataBackup.result = event;
 		dataBackup.busy = false;
 	}
-	if (event.type === "error" && dataBackup.busy) dataBackup.busy = false;
+	if (
+		event.type === "error" &&
+		(event.in_reply_to === "plan_data_backup" || event.in_reply_to === "continue_with_backup")
+	) {
+		dataBackup.busy = false;
+		dataBackup.error = event.message;
+	}
 }
 
 /** Ask what the backup would take: where, how big, how much room. */
 export function planBackup(): void {
 	dataBackup.result = null;
+	dataBackup.error = null;
 	sendToDaemon({ type: "plan_data_backup" });
 }
 
@@ -39,6 +47,7 @@ export function resetDataBackup(): void {
 	dataBackup.plan = null;
 	dataBackup.busy = false;
 	dataBackup.result = null;
+	dataBackup.error = null;
 }
 
 /** Bytes as a person reads them. */

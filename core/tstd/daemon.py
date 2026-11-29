@@ -60,6 +60,7 @@ from .chat_history import restorable_history
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
+    STRICT_SECTIONS,
     ConfigError,
     CredentialConfig,
     JudgmentsConfig,
@@ -1354,6 +1355,8 @@ class Daemon:
         # Built when the daemon starts serving — the audit database only
         # appears on disk once the daemon actually runs (TD-902).
         self._audit_writer: AuditWriter | None = None
+        # TD-5399: the backup the person was shown, which continue copies.
+        self._backup_plan: data_backup.BackupPlan | None = None
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
         self._restore_locks: dict[str, asyncio.Lock] = {}
@@ -1403,7 +1406,8 @@ class Daemon:
         self.workspace_pins = load_workspace_pins(self.data_dir)
         self.session_stars = load_session_stars(self.data_dir)
         bind = ""
-        if self.remote_attach_enabled:
+        # TD-5399: a newer version's unknown remote setting keeps it off.
+        if self.remote_attach_enabled and not self.config.closed("remote"):
             spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
             self.config.remote.bind = spec
             try:
@@ -1761,7 +1765,7 @@ class Daemon:
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
             pinned_workspaces=list(self.workspace_pins),
-            remote_attach_enabled=self.remote_attach_enabled,
+            remote_attach_enabled=self.remote_attach_enabled and not self.config.closed("remote"),
             remote_bind=self.ws_server.extra_host,
             remote_port=self.ws_server.port if self.ws_server.extra_host else None,
             remote_devices=[
@@ -3006,6 +3010,8 @@ class Daemon:
             )
         if isinstance(msg, PlanDataBackup):
             chosen = await asyncio.to_thread(data_backup.plan, self.data_dir, newer.written_by)
+            # Continue copies exactly this: the target and files the person saw.
+            self._backup_plan = chosen
             return DataBackupPlan(
                 target=str(chosen.target),
                 files=chosen.files,
@@ -3014,8 +3020,26 @@ class Daemon:
                 enough_space=chosen.enough_space,
                 written_by=newer.written_by,
             ).model_dump_json()
+        confirmed = self._backup_plan
+        if confirmed is None:
+            return build_error(
+                "backup_not_planned",
+                "Ask for the backup's size first, then confirm it.",
+                in_reply_to=msg.type,
+            )
+        self._backup_plan = None
+        carried = frozenset(
+            k
+            for k in self.config.unknown_keys
+            if k.split(".", 1)[0] in STRICT_SECTIONS or ".overrides." in f".{k}."
+        )
         done = await asyncio.to_thread(
-            data_backup.continue_with_backup, self.data_dir, self._version(), newer.written_by
+            data_backup.continue_with_backup,
+            self.data_dir,
+            self._version(),
+            newer.written_by,
+            confirmed,
+            carried,
         )
         return DataBackupDone(
             ok=done.ok,
@@ -5938,6 +5962,10 @@ class Daemon:
         tool_dispatcher = ToolDispatcher(tool_registry)
         # TD-5263: not for the run of a job the agent proposed.
         tool_dispatcher.skip_all_fn = lambda: self.skip_all_approvals and not sess.ignores_skip_all
+        tool_dispatcher.ask_everything_fn = lambda tool: (
+            self.config.policy_closed
+            or (tool in ("shell", "shell_job") and self.config.closed("shell"))
+        )
         tool_dispatcher.autonomy_fn = lambda: sess.autonomy
         tool_dispatcher.on_class_c = sess.mark_class_c
         sess.persist_dir = self._session_persist.dir_for(sess.id)
@@ -6522,6 +6550,13 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """Persist the Settings toggle and rebind the extra listener only."""
+        if msg.enabled and self.config.closed("remote"):
+            closed = [e for e in self.config.fail_closed if e.startswith("Remote attach")]
+            return build_error(
+                "closed_by_newer_data",
+                closed[0] if closed else "Remote attach is off for data a newer version wrote.",
+                in_reply_to="set_remote_attach",
+            )
         if msg.enabled:
             spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
             self.remote_attach_last_bind = spec

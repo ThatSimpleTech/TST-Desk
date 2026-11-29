@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
@@ -296,6 +297,9 @@ class ToolDispatcher:
         # so toggling the setting mid-session does not require rewiring
         # every dispatcher.  Tests leave it None (off).
         self.skip_all_fn: Callable[[], bool] | None = None
+        # TD-5399: a newer version's unknown setting closes policy (every
+        # tool asks) or shell (every shell command asks) while it stands.
+        self.ask_everything_fn: Callable[[str], bool] | None = None
         # TD-4101: live read of the session's autonomy bit. Class C
         # marks the run to stop after this call.
         self.autonomy_fn: Callable[[], bool] | None = None
@@ -539,6 +543,16 @@ class ToolDispatcher:
         decision = self._sandbox_promotion(
             tool_call_id, name, arguments, gate_class, decision, session
         )
+        if (
+            decision.effect == "auto"
+            and self.ask_everything_fn is not None
+            and self.ask_everything_fn(name)
+        ):
+            decision = replace(
+                decision,
+                effect="ask",
+                reason="asks: this data was written by a newer TST Desk",
+            )
         if decision.effect == "never":
             log.warning(
                 "policy refusal",

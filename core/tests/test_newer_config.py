@@ -140,6 +140,115 @@ def test_an_override_is_ignored_and_named_only_in_newer_data(tmp_path: Path) -> 
 
 
 def test_a_folder_carried_on_with_a_backup_stays_tolerant(tmp_path: Path) -> None:
-    data_version.set_continued_from("0.9.0")
+    data_version.set_continued_from("0.9.0", frozenset({"remote.future_switch"}))
     config = load_config(_with(tmp_path, "remote"))
     assert config.remote.bind == "" and config.fail_closed
+
+
+# ── Review of TD-5399: the closed sections hold at runtime, not just in config ──
+
+
+def test_a_typo_in_policy_stays_an_error_in_our_own_data(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError):
+        load_config(_with(tmp_path, "policy"))
+
+
+def test_a_workspace_cannot_reopen_a_closed_sandbox(tmp_path: Path) -> None:
+    from tstd.shell_sandbox import SandboxSection, effective
+
+    _newer()
+    config = load_config(_with(tmp_path, "sandbox"))
+    loosened = SandboxSection(enabled=False, network="allowlist", auto_allow=True)
+    merged = effective(loosened, config.sandbox)
+    assert merged.enabled is True and merged.network == "deny" and merged.auto_allow is False
+
+
+async def _daemon_on(tmp_path: Path, section: str) -> object:
+    from tstd.daemon import Daemon
+
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    (data / "config.yaml").write_text(_with(tmp_path, section).read_text(), encoding="utf-8")
+    (data / "data_version.json").write_text(
+        '{"format": 1, "written_by": "0.9.0"}', encoding="utf-8"
+    )
+    return Daemon(data_dir=data)
+
+
+async def test_remote_attach_stays_off_at_start_and_cannot_be_turned_on(tmp_path: Path) -> None:
+    import json
+
+    from tstd.remote_attach import save_remote_attach
+
+    data = tmp_path / "data"
+    data.mkdir()
+    save_remote_attach(data, True, "tailscale0")  # it was on
+    daemon = await _daemon_on(tmp_path, "remote")
+    try:
+        assert daemon.config.remote.bind == ""  # type: ignore[attr-defined]
+        assert daemon.ws_server._bind == ""  # type: ignore[attr-defined]
+        state = await daemon._setup_state_event()  # type: ignore[attr-defined]
+        assert state.remote_attach_enabled is False
+        assert any("Remote attach is off" in e for e in state.config_fail_closed)
+        # Read-only refuses the toggle anyway; the handler refuses it too.
+        reply = json.loads(
+            await daemon._handle_set_remote_attach(  # type: ignore[attr-defined]
+                __import__("tstd.protocol", fromlist=["SetRemoteAttach"]).SetRemoteAttach(
+                    enabled=True
+                )
+            )
+        )
+        assert reply["code"] == "closed_by_newer_data"
+    finally:
+        await daemon._shutdown()  # type: ignore[attr-defined]
+
+
+async def test_a_closed_policy_makes_even_an_auto_tool_ask(tmp_path: Path) -> None:
+    from tests.test_dispatch import make_registry_and_dispatcher
+
+    _newer()
+    config = load_config(_with(tmp_path, "policy"))
+    from tstd.policy import PolicyConfig, PolicyRule
+
+    _registry, dispatcher = make_registry_and_dispatcher()
+    # A rule that would run it without asking: the auto path being closed.
+    dispatcher.policy = PolicyConfig(rules=[PolicyRule(tool="echo", effect="auto")])
+    asked: list[str] = []
+
+    from tstd.tools.dispatch import ApprovalOutcome
+
+    async def record(*args: object, **kwargs: object) -> ApprovalOutcome:
+        asked.append("echo")
+        return ApprovalOutcome(True)
+
+    dispatcher.approval_handler = record  # type: ignore[assignment]
+    dispatcher.ask_everything_fn = lambda tool: config.policy_closed
+    result = await dispatcher.dispatch("c1", "echo", {"message": "hi"})
+    assert asked == ["echo"], "an auto tool asked while policy is closed"
+    assert result.status == "success"
+    # Open again, the same call runs without asking.
+    asked.clear()
+    dispatcher.ask_everything_fn = lambda tool: False
+    await dispatcher.dispatch("c2", "echo", {"message": "hi"})
+    assert asked == []
+
+
+async def test_a_closed_shell_makes_every_shell_command_ask(tmp_path: Path) -> None:
+    _newer()
+    config = load_config(_with(tmp_path, "shell"))
+    assert config.closed("shell") and not config.policy_closed
+    from tstd.daemon import Daemon
+
+    daemon = Daemon(data_dir=tmp_path / "d2")
+    try:
+        daemon.config = config
+
+        # What the daemon wires into each session's dispatcher.
+        def ask(tool: str) -> bool:
+            return daemon.config.policy_closed or (
+                tool == "shell" and daemon.config.closed("shell")
+            )
+
+        assert ask("shell") and not ask("fs_read")
+    finally:
+        await daemon._shutdown()

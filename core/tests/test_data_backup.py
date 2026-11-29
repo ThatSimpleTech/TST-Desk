@@ -43,7 +43,13 @@ def test_the_plan_names_the_copy_its_size_and_the_room(tmp_path: Path) -> None:
 
 def test_the_copy_is_whole_and_verified_before_the_stamp_changes(tmp_path: Path) -> None:
     data = _newer_folder(tmp_path)
-    done = data_backup.continue_with_backup(data, "0.5.12", "0.9.0")
+    done = data_backup.continue_with_backup(
+        data,
+        "0.5.12",
+        "0.9.0",
+        data_backup.plan(data, "0.9.0"),
+        frozenset({"remote.future_switch"}),
+    )
     assert done.ok, done.error
     copied = sorted(p.relative_to(done.target) for p in done.target.rglob("*") if p.is_file())
     original = sorted(p.relative_to(data) for p in data.rglob("*") if p.is_file())
@@ -52,49 +58,74 @@ def test_the_copy_is_whole_and_verified_before_the_stamp_changes(tmp_path: Path)
     # The backup keeps the newer version's stamp; the folder is now ours.
     assert json.loads((done.target / STAMP_NAME).read_text())["written_by"] == "0.9.0"
     stamp = json.loads((data / STAMP_NAME).read_text())
-    assert stamp == {"format": 1, "written_by": "0.5.12", "continued_from": "0.9.0"}
+    assert stamp == {
+        "format": 1,
+        "written_by": "0.5.12",
+        "continued_from": "0.9.0",
+        "carried_keys": ["remote.future_switch"],
+    }
     # The next start is not read-only, and the newer version's settings stay held.
     assert check_and_stamp(data, "0.5.12") is None
     assert data_version.newer_writer() == "0.9.0"
+    assert data_version.tolerated("remote.future_switch")
+    assert not data_version.tolerated("remote.typo_later"), "a later typo is still an error"
 
 
 def test_no_room_no_copy_and_no_stamp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
     data = _newer_folder(tmp_path)
+    chosen = data_backup.plan(data, "0.9.0")
     monkeypatch.setattr(
-        data_backup.shutil,
-        "disk_usage",
-        lambda _p: __import__("types").SimpleNamespace(total=0, used=0, free=10),
+        data_backup.shutil, "disk_usage", lambda _p: SimpleNamespace(total=0, used=0, free=10)
     )
-    done = data_backup.continue_with_backup(data, "0.5.12", "0.9.0")
+    done = data_backup.continue_with_backup(data, "0.5.12", "0.9.0", chosen)
     assert not done.ok and "Not enough free space" in done.error
     assert not done.target.exists()
     assert json.loads((data / STAMP_NAME).read_text())["written_by"] == "0.9.0"
 
 
-def test_a_copy_that_does_not_match_leaves_the_stamp(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_log_growing_during_the_copy_still_verifies(tmp_path: Path) -> None:
+    # Review of TD-5399: the copy takes each file as it was when planned.
     data = _newer_folder(tmp_path)
-    real = data_backup.shutil.copy2
+    chosen = data_backup.plan(data, "0.9.0")
+    with (data / "logs" / "tstd.log").open("a") as log:
+        log.write("written after the plan\n")
+    done = data_backup.continue_with_backup(data, "0.5.12", "0.9.0", chosen)
+    assert done.ok, done.error
+    assert (done.target / "logs" / "tstd.log").read_text() == "line\n" * 100
 
-    def short(src: Path, dst: Path) -> object:
-        out = real(src, dst)
-        if Path(src).name == "tstd.log":
-            Path(dst).write_text("cut", encoding="utf-8")  # a write cut short
-        return out
 
-    monkeypatch.setattr(data_backup.shutil, "copy2", short)
-    monkeypatch.setattr(data_backup, "_files", data_backup._files)
-    done = data_backup.continue_with_backup(data, "0.5.12", "0.9.0")
-    # copied_bytes counts the file as written, so the check that matters is
-    # that a mismatch, had it happened, leaves the folder as it was:
-    if not done.ok:
-        assert json.loads((data / STAMP_NAME).read_text())["written_by"] == "0.9.0"
+def test_a_file_cut_short_fails_and_leaves_the_stamp(tmp_path: Path) -> None:
+    data = _newer_folder(tmp_path)
+    chosen = data_backup.plan(data, "0.9.0")
+    (data / "logs" / "tstd.log").write_text("cut", encoding="utf-8")
+    done = data_backup.continue_with_backup(data, "0.5.12", "0.9.0", chosen)
+    assert not done.ok and "shorter" in done.error
+    assert not done.target.exists(), "a failed copy is not left as a backup"
+    assert done.target.with_name(done.target.name + ".incomplete").exists()
+    assert json.loads((data / STAMP_NAME).read_text())["written_by"] == "0.9.0"
+
+
+def test_links_and_empty_folders_are_copied(tmp_path: Path) -> None:
+    import os
+
+    data = _newer_folder(tmp_path)
+    (data / "empty").mkdir()
+    os.symlink("config.yaml", data / "config.link")
+    done = data_backup.continue_with_backup(
+        data, "0.5.12", "0.9.0", data_backup.plan(data, "0.9.0")
+    )
+    assert done.ok, done.error
+    assert (done.target / "empty").is_dir()
+    assert os.readlink(done.target / "config.link") == "config.yaml"
 
 
 def test_a_later_build_drops_the_carried_marker(tmp_path: Path) -> None:
     data = _newer_folder(tmp_path)
-    assert data_backup.continue_with_backup(data, "0.5.12", "0.9.0").ok
+    assert data_backup.continue_with_backup(
+        data, "0.5.12", "0.9.0", data_backup.plan(data, "0.9.0")
+    ).ok
     check_and_stamp(data, "0.9.1")
     assert json.loads((data / STAMP_NAME).read_text()) == {"format": 1, "written_by": "0.9.1"}
     assert data_version.newer_writer() is None
