@@ -69,7 +69,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Decisions"
-		use:modal
+		use:modal={{ onclose: closeDecisions }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeDecisions();
 		}}

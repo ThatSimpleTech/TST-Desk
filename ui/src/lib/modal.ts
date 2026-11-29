@@ -17,6 +17,10 @@
 export interface ModalOptions {
 	/** A selector inside the dialog for the first focus. */
 	initial?: string;
+	/** How the dialog closes: Escape closes the top modal through this, so
+	 *  the one on top closes whatever their order in the shell (round 2
+	 *  review of TD-5405). */
+	onclose?: () => void;
 }
 
 const FOCUSABLE = [
@@ -40,6 +44,7 @@ export function focusables(root: HTMLElement): HTMLElement[] {
  *  (review of TD-5405). */
 interface Open {
 	node: HTMLElement;
+	onclose?: () => void;
 	opener: HTMLElement | null;
 	/** The element raised above the modal under it, and its own z-index. */
 	layer: HTMLElement;
@@ -122,7 +127,7 @@ export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(
 	const active = document.activeElement;
 	const opener = active instanceof HTMLElement && !node.contains(active) && active !== document.body ? active : null;
 	const layer = layerOf(node);
-	const entry: Open = { node, opener, layer, zIndex: layer.style.zIndex };
+	const entry: Open = { node, opener, layer, zIndex: layer.style.zIndex, onclose: options.onclose };
 	// A modal opened over another paints over it, wherever it sits in the DOM.
 	if (stack.length > 0) {
 		const below = Number.parseInt(getComputedStyle(stack.at(-1)!.layer).zIndex, 10);
@@ -141,10 +146,14 @@ export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(
 	return {
 		destroy() {
 			const index = stack.indexOf(entry);
+			// Only the top modal's close moves focus: closing one underneath
+			// leaves the person where they are in the one on top (round 2).
+			const wasTop = index === stack.length - 1;
 			if (index >= 0) stack.splice(index, 1);
 			layer.style.zIndex = entry.zIndex;
 			if (stack.length === 0) document.removeEventListener("keydown", onKeydown, true);
 			applyInert();
+			if (!wasTop) return;
 			// Back to the opener when it is still there and live (in the modal
 			// underneath, or the page); else into the modal underneath, else
 			// the composer.
@@ -154,6 +163,15 @@ export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(
 			(live && inTop ? opener : fallbackFocus())?.focus();
 		},
 	};
+}
+
+/** Close the modal on top, if it says how. False when none is open or it
+ *  closes some other way, and the caller falls back. */
+export function closeTopModal(): boolean {
+	const top = stack.at(-1);
+	if (top?.onclose === undefined) return false;
+	top.onclose();
+	return true;
 }
 
 /** An inline confirm that is not modal (a rail row's Delete or Close

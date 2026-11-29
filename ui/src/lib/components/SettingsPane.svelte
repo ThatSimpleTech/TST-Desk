@@ -92,7 +92,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Settings"
-		use:modal
+		use:modal={{ onclose: closeSettings }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeSettings();
 		}}

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { closeTopModal as closeTop } from '../modal';
 	import { startFieldUndo } from '../field-undo';
 	// Application shell: two-pane workspace layout using only design tokens.
 	// Left = chat pane, right = activity pane. The title bar (TD-1006) and
@@ -229,6 +230,8 @@
 	// Top-most first, matching DOM order at the same --z-modal (settings is
 	// last among the panes, so it paints above decisions/doctor/wizard).
 	function closeTopModal(): void {
+		// The modal on top closes, whatever order they opened in (TD-5405).
+		if (closeTop()) return;
 		if (cuPermissions.open) closeCuPermissions();
 		else if (settings.open) closeSettings();
 		else if (decisions.open) closeDecisions();

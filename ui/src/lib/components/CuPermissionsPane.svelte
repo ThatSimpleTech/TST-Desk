@@ -51,7 +51,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Computer use permissions"
-		use:modal
+		use:modal={{ onclose: closeCuPermissions }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeCuPermissions();
 		}}

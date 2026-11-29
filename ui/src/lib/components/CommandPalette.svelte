@@ -57,7 +57,7 @@
 			if (e.target === e.currentTarget) closePalette();
 		}}
 	>
-		<div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" use:modal={{ initial: "input" }}>
+		<div class="palette" role="dialog" aria-modal="true" aria-label="Command palette" use:modal={{ initial: "input", onclose: closePalette }}>
 			<div class="field">
 				<span class="field-icon" aria-hidden="true"><Icon name="search" size={15} /></span>
 				<input

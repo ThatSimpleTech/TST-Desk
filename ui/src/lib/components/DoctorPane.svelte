@@ -39,7 +39,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Doctor"
-		use:modal
+		use:modal={{ onclose: closeDoctor }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeDoctor();
 		}}

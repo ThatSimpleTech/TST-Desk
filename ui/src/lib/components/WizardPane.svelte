@@ -79,7 +79,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="First-run setup"
-		use:modal={{ initial: ".step-title" }}
+		use:modal={{ initial: ".step-title", onclose: closeWizard }}
 		onclick={(e) => {
 			if (e.target === e.currentTarget) closeWizard();
 		}}

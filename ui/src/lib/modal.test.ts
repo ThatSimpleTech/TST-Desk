@@ -23,7 +23,7 @@ import { closePairDialog, openPairDialog } from "./pair-device.svelte.js";
 import { closeSettings, openSettings, resetSettings } from "./settings.svelte.js";
 import { closePalette, openPalette } from "./palette-store.svelte.js";
 import { closeDecisions, openDecisions } from "./decisions.svelte.js";
-import { autofocus, focusables, modal } from "./modal";
+import { autofocus, closeTopModal, focusables, modal } from "./modal";
 
 let apps: ReturnType<typeof mount>[] = [];
 let page: HTMLElement;
@@ -169,6 +169,34 @@ describe("every modal", () => {
 		closeSettings();
 		await settle();
 		expect(already.inert).toBe(true);
+	});
+});
+
+describe("round 2 review of TD-5405", () => {
+	it("Escape closes the modal on top, whatever order the shell knows them in", async () => {
+		apps.push(mount(SettingsPane, { target: host }), mount(DecisionsPane, { target: host }));
+		openSettings("appearance");
+		await settle();
+		openDecisions(); // over Settings, as from the palette
+		await settle();
+		expect(closeTopModal()).toBe(true);
+		await settle();
+		expect(document.querySelector('[aria-label="Decisions"]')).toBeNull();
+		expect(document.querySelector('[aria-label="Settings"]')).not.toBeNull();
+	});
+
+	it("closing a modal underneath leaves focus where it is in the one on top", async () => {
+		apps.push(mount(SettingsPane, { target: host }), mount(DecisionsPane, { target: host }));
+		openSettings("appearance");
+		await settle();
+		openDecisions();
+		await settle();
+		const top = document.querySelector<HTMLElement>('[aria-label="Decisions"]')!;
+		const here = focusables(top).at(-1)!;
+		here.focus();
+		closeSettings();
+		await settle();
+		expect(document.activeElement).toBe(here);
 	});
 });
 
