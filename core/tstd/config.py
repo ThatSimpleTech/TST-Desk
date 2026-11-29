@@ -2398,7 +2398,7 @@ def _config_from_data(data: dict[str, Any], source: Path, policy: ManagedPolicy)
     if policy.active and policy.lock:
         candidate = copy.deepcopy(data)
         for key, value in policy.lock.items():
-            if key not in SPECIAL_LOCKS:
+            if key not in SPECIAL_LOCKS and key != "policy":
                 set_path(candidate, key.split("."), value)
     unknown: list[str] = []
     # TD-5399: a strict section's unknown key is tolerated only in data a
@@ -2525,7 +2525,10 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
         config._managed_overrides = [
             key
             for key, value in yours.items()
-            if key not in SPECIAL_LOCKS and value is not _MISSING and value != policy.lock[key]
+            if key not in SPECIAL_LOCKS
+            and key != "policy"
+            and value is not _MISSING
+            and value != policy.lock[key]
         ]
         return
     if not policy.broken:

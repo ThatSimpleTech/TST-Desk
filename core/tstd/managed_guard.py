@@ -91,7 +91,9 @@ def managed_paths(config: ModelConfig) -> list[list[str | int]]:
         return []
     from .managed_policy import SPECIAL_LOCKS
 
-    return [list(k.split(".")) for k in sorted(policy.lock) if k not in SPECIAL_LOCKS]
+    return [
+        list(k.split(".")) for k in sorted(policy.lock) if k not in SPECIAL_LOCKS and k != "policy"
+    ]
 
 
 def editor_note(config: ModelConfig) -> str:

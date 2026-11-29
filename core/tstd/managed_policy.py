@@ -297,6 +297,13 @@ def lock_problem(lock: dict[str, Any]) -> tuple[str, str] | None:
             if not isinstance(value, bool):
                 return key, "must be true or false"
             continue
+        if key == "policy":
+            # The section form of policy.skip_all, as for any section.
+            if not (isinstance(value, dict) and set(value) <= {"skip_all"}):
+                return key, "may only hold skip_all"
+            if not isinstance(value.get("skip_all", False), bool):
+                return key, "skip_all must be true or false"
+            continue
         parts = key.split(".")
         if not all(parts):
             return key, "is not a dotted config key"

@@ -206,6 +206,15 @@ def test_a_section_lock_is_read_through(monkeypatch: pytest.MonkeyPatch) -> None
     assert policy.pinned("remote.port") == (False, None)
 
 
+def test_skip_all_can_be_pinned_as_a_section_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = _policy("lock:\n  policy: {skip_all: false}\n")
+    assert policy.active and policy.pinned("policy.skip_all") == (True, False)
+    assert _policy("lock:\n  policy: {rules: []}\n").broken
+    _with(monkeypatch, "lock:\n  policy: {skip_all: false}\n")
+    config = config_from_data(_shipped(), Path("config.yaml"))
+    assert config.managed.active, "not written into config.yaml as a section"
+
+
 def test_updates_null_is_unset_as_the_updater_reads_it() -> None:
     policy = _policy("updates: null\n")
     assert policy.active and policy.updates.automatic is None
