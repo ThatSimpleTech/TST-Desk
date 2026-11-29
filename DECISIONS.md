@@ -21078,3 +21078,17 @@ Now every layer handles its own Escape and stops it there, a non-empty
 filter clears first, and Escape cancels a turn only with focus in the
 composer. The Stop button is unchanged. The report also suggests a "Turn
 stopped. Continue" undo; that is not part of this story.
+
+## 2026-11-29 — TD-5409: the host depends on webkit2gtk directly, on Linux only (Class B)
+
+The engine's link menu fetched and saved a model-chosen URL with no
+notice (PKGUI-01). Tauri has no API for a webview's context menu or for
+downloads in a window made from tauri.conf.json, so the host reaches the
+WebKitGTK view through `with_webview` and needs the crate's types. It pins
+the exact version wry already pins (`=2.0.2`, MIT), so nothing new is
+fetched and the two can never disagree. A plugin's `on_webview_ready`
+connects every webview: downloads are cancelled (no save flow exists), and
+the engine menu loses its open and download items for links and media and
+its emoji, input-method and Unicode submenus. The window shows its own menu
+on a link. macOS and Windows have no such download path from the page, and
+the window's own link menu covers them.

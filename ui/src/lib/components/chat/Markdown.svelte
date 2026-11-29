@@ -12,6 +12,7 @@
 	// shadow root (message-root.ts), not the document.
 	import { attachMessageRoot } from "../../message-root";
 	import { tick } from "svelte";
+	import LinkMenu from "./LinkMenu.svelte";
 
 	let { text, live = false }: { text: string; live?: boolean } = $props();
 
@@ -23,6 +24,7 @@
 		if (el === undefined || root !== undefined) return;
 		const body = attachMessageRoot(el);
 		body.addEventListener("click", handleClick);
+		body.addEventListener("contextmenu", handleContextMenu);
 		root = body;
 	});
 
@@ -50,6 +52,23 @@
 
 	async function openLink(url: string): Promise<void> {
 		await openExternal(url);
+	}
+
+	// A right-click on a link gets the app's own menu, not the engine's
+	// (TD-5409, PKGUI-01): its "Download Linked File" fetched the URL itself
+	// and wrote the file somewhere unseen.
+	let linkMenu: { url: string; x: number; y: number } | null = $state(null);
+
+	function handleContextMenu(event: MouseEvent): void {
+		const anchor = (event.target as HTMLElement).closest("a[href]");
+		if (anchor === null) return;
+		event.preventDefault();
+		const href = anchor.getAttribute("href");
+		if (href !== null) linkMenu = { url: href, x: event.clientX, y: event.clientY };
+	}
+
+	function copyLink(url: string): void {
+		void navigator.clipboard.writeText(url).catch(() => undefined);
 	}
 
 	function handleClick(event: MouseEvent): void {
@@ -86,3 +105,13 @@
 <!-- The message renders in this host's shadow root (CHAT-01). Clicks on its
      generated links and copy buttons are handled inside that root. -->
 <div class="markdown-host" bind:this={host}></div>
+{#if linkMenu !== null}
+	<LinkMenu
+		url={linkMenu.url}
+		x={linkMenu.x}
+		y={linkMenu.y}
+		onopen={(url) => void openLink(url)}
+		oncopy={copyLink}
+		onclose={() => (linkMenu = null)}
+	/>
+{/if}
