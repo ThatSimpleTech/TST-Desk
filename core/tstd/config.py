@@ -560,6 +560,10 @@ class Preset(BaseModel):
     brain: TierConfig | None = None
     worker: TierConfig | None = None
     validator: TierConfig | None = None
+    # JOURNEY1-10: Brain opens every message the person sends, instead of
+    # only a chat's first model calls. Off by default: it adds at least one
+    # Brain call per message.
+    brain_every_message: bool = False
     # Which agent loop a chat on this entry uses (TD-5239). None = the
     # global ``engine.kind``, what every entry meant before.
     engine: Literal["native", "grok"] | None = None

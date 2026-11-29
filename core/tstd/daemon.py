@@ -446,6 +446,7 @@ from .protocol import (
     SessionList,
     SessionSummary,
     SetApiKey,
+    SetBrainEveryMessage,
     SetBranch,
     SetConfigValue,
     SetCoworker,
@@ -1769,6 +1770,7 @@ class Daemon:
             tier_credentials={name: tiers[name].credential for name in tiers},
             tier_loopback={name: is_loopback_url(tiers[name].base_url) for name in tiers},
             tier_cards=self._tier_cards({str(name): tier for name, tier in tiers.items()}),
+            brain_every_message=self._brain_every_message(self.config.active_preset),
             engine=engine_kind,
             grok_available=grok_ok,
             grok_binary=str(grok_path) if grok_path is not None else None,
@@ -4253,6 +4255,7 @@ class Daemon:
                 tier_cards=self._tier_cards(
                     {str(name): tier for name, tier in own.items()}, msg.name
                 ),
+                brain_every_message=entry.brain_every_message,
             ).model_dump_json()
         if isinstance(msg, CheckPresets):
             # TD-5240: keys by presence, this computer's servers by a keyless
@@ -5204,6 +5207,25 @@ class Daemon:
             )
             return (await self._setup_state_event()).model_dump_json()
 
+        if isinstance(msg, SetBrainEveryMessage):
+            if msg.preset not in self.config.presets:
+                return build_error("unknown_preset", f"Unknown preset {msg.preset!r}")
+            try:
+                apply_edit(
+                    self.config_path,
+                    "set",
+                    ["presets", msg.preset, "brain_every_message"],
+                    msg.on,
+                )
+                self._reload_user_config()
+            except (ConfigEditRefused, ConfigError) as e:
+                return build_error("bad_request", str(e))
+            log.info(
+                "brain every message changed",
+                extra={"extra_fields": {"preset": msg.preset, "on": msg.on}},
+            )
+            return (await self._setup_state_event()).model_dump_json()
+
         if isinstance(msg, SetTierSlug):
             try:
                 save_tier_slug(msg.preset, msg.tier, msg.slug, self.config_path)
@@ -5460,6 +5482,10 @@ class Daemon:
         level, ultracode = read_effort_record(record.effort if record is not None else None)
         if sess.router is None:
             sess.router = TierRouter()
+        # JOURNEY1-10: the chat's model-call count, so a restart does not
+        # hand it back to brain.
+        if record is not None and record.model_calls is not None:
+            sess.router.restore_turn_count(record.model_calls)
         # A row with no stored effort starts where its model says (TD-5234).
         session_cfg = _session_model_config(sess, self.config).session
         sess.router.set_effort(level if level is not None else session_cfg.default_effort)
@@ -5762,6 +5788,13 @@ class Daemon:
 
     async def _attach_session_runtime(self, sess: Session) -> None:
         """Boundary, tools, persist hooks, and a running loop for *sess*."""
+        store = self._session_store
+
+        async def _keep_count(count: int) -> None:
+            await store.set_model_calls(sess.id, count)
+
+        sess.router_count_hook = _keep_count
+        sess.brain_every_message = lambda: self._brain_every_message(sess.preset)
         # JOURNEY1-14: the chat's earlier spend, for its loop's cost tracker.
         sess.prior_spend_loader = lambda: self._prior_spend(sess.id)
         # LIVE2-08: turns before this run were distilled (or offered) then.
@@ -6046,6 +6079,10 @@ class Daemon:
         if name in self.config.presets:
             return name
         return self.config.active_preset
+
+    def _brain_every_message(self, name: str) -> bool:
+        entry = self.config.presets.get(name)
+        return bool(entry is not None and entry.brain_every_message)
 
     def _bind_session_preset(self, sess: Session, name: str) -> str:
         """Point *sess* at a catalog snapshot. Does not write Settings.

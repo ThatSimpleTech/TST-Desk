@@ -126,6 +126,9 @@ export const settings = $state({
 	tierLoopback: {} as Record<string, boolean>,
 	/** TD-5185: stored prices and limits per tier, and the last card refresh. */
 	tierCards: {} as Record<string, TierCard>,
+	/** JOURNEY1-10: the active entry's "Brain opens every message" switch. */
+	brainEveryMessage: false,
+	savingBrainEveryMessage: false,
 	// TD-5241: the model Settings → Model is editing when it is not the one
 	// new chats use, and that model's roles as the daemon gave them
 	// (`preset_roles`). Null: the page edits the active model, above.
@@ -444,6 +447,8 @@ function reduce(event: DaemonEventUnion): void {
 	if (event.type === "error") {
 		settings.refreshingCards = false;
 		settings.savingWindowTier = null;
+		// A refused switch must not leave it greyed out (TD-5393 review).
+		settings.savingBrainEveryMessage = false;
 	}
 	if (event.type === "preset_roles" && event.preset === settings.editPreset) {
 		settings.editRoles = {
@@ -451,6 +456,7 @@ function reduce(event: DaemonEventUnion): void {
 			credentials: event.tier_credentials ?? {},
 			loopback: event.tier_loopback ?? {},
 			cards: event.tier_cards ?? {},
+			brainEveryMessage: event.brain_every_message ?? false,
 		};
 	}
 	if (event.type === "setup_state") {
@@ -474,6 +480,8 @@ function reduce(event: DaemonEventUnion): void {
 		settings.tierCredentials = event.tier_credentials ?? {};
 		settings.tierLoopback = event.tier_loopback ?? {};
 		settings.tierCards = event.tier_cards ?? {};
+		settings.brainEveryMessage = event.brain_every_message ?? false;
+		settings.savingBrainEveryMessage = false;
 		// setup_state is the ack for set_tier_slug / set_tier_credential /
 		// refresh_model_cards.
 		settings.refreshingCards = false;
@@ -649,9 +657,17 @@ export interface RoleView {
 	credentials: Record<string, string | null>;
 	loopback: Record<string, boolean>;
 	cards: Record<string, TierCard>;
+	/** JOURNEY1-10: the team's "Brain opens every message" switch. */
+	brainEveryMessage: boolean;
 }
 
-const NO_ROLES: RoleView = { slugs: {}, credentials: {}, loopback: {}, cards: {} };
+const NO_ROLES: RoleView = {
+	slugs: {},
+	credentials: {},
+	loopback: {},
+	cards: {},
+	brainEveryMessage: false,
+};
 
 /** TD-5241: the model Settings → Model edits: the chosen one, else the one
  *  new chats use. */
@@ -668,6 +684,7 @@ export function roleView(): RoleView {
 			credentials: settings.tierCredentials,
 			loopback: settings.tierLoopback,
 			cards: settings.tierCards,
+			brainEveryMessage: settings.brainEveryMessage,
 		};
 	}
 	return settings.editRoles ?? NO_ROLES;
@@ -692,6 +709,15 @@ export function saveSlug(tier: string, slug: string): void {
 	settings.savingTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_slug", preset, tier, slug: trimmed });
 	if (!sent) settings.savingTier = null;
+}
+
+/** JOURNEY1-10: turn the edited team's "Brain opens every message" on or off. */
+export function setBrainEveryMessage(on: boolean): void {
+	const preset = editTarget();
+	if (preset === null) return;
+	settings.savingBrainEveryMessage = true;
+	const sent = sendToDaemon({ type: "set_brain_every_message", preset, on });
+	if (!sent) settings.savingBrainEveryMessage = false;
 }
 
 /** SETMODEL-02: give a role that shares an entry through an anchor its own. */

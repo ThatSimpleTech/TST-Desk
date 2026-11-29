@@ -100,6 +100,10 @@ class SessionRecord:
     # row written before the field; revive then takes the newest
     # ``tier_state`` in the log.
     plan_mode: bool | None = None
+    # JOURNEY1-10: model calls this chat has made, kept while it still
+    # decides brain or worker, so a restart routes the same way. None on a
+    # row written before the field (revive then counts from zero, as before).
+    model_calls: int | None = None
     # Reasoning effort the picker chose, with "+ultracode" when the Ultracode
     # switch is on ("high+ultracode", TD-5195; effort.effort_record). The
     # switch has no key of its own because _load drops a whole row with a key
@@ -203,6 +207,7 @@ class SessionStore:
             preset=chosen_preset,
             worktree=worktree if worktree is not None or existing is None else existing.worktree,
             plan_mode=existing.plan_mode if existing else False,
+            model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
         )
         self._records[session_id] = record
@@ -318,6 +323,14 @@ class SessionStore:
         await self._persist()
         await self._keep_meta(record)
         return True
+
+    async def set_model_calls(self, session_id: str, count: int) -> None:
+        """Record the router's model-call count (JOURNEY1-10). Not use."""
+        record = self._records.get(session_id)
+        if record is None or record.model_calls == count:
+            return
+        record.model_calls = count
+        await self._persist()
 
     async def set_plan_mode(self, session_id: str, on: bool) -> bool:
         """Record whether this session is in read-only plan mode (TD-5123).

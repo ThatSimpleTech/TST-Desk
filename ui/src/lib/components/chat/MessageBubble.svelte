@@ -13,6 +13,7 @@
 	//
 	// A send_file call's cards sit right after its fold, outside it, so they
 	// stay when the fold collapses (TD-5144).
+	import { tierLabel } from '../../chat-events';
 	import type { ChatMessage } from "../../chat-store";
 	import { composing } from '../../ime';
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
@@ -136,6 +137,8 @@
 		<NoticeRow {message} />
 	{:else if message.role === "assistant"}
 		<div class="assistant-msg">
+			<!-- JOURNEY1-10: who wrote this reply, as the daemon said. -->
+			{#if message.author}<p class="author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
 			<!-- TD-1902: thinking above the answer, folded. -->
 			{#if hasReasoning(message)}<ReasoningBlock {message} />{/if}
 			{#if parts !== undefined && parts.length > 0}
@@ -452,5 +455,12 @@
 
 	.user-text + .sent-attachments {
 		margin-top: var(--space-2);
+	}
+
+	/* JOURNEY1-10: who wrote the reply. Quiet: it is a fact, not a heading. */
+	.author {
+		margin: 0 0 var(--space-1);
+		font-size: var(--text-xs);
+		color: var(--color-ink-muted);
 	}
 </style>

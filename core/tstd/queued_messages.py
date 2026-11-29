@@ -80,6 +80,8 @@ def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
         # shows them instead of the folded copy.
         if message.typed is not None:
             rows[-1]["typed"] = message.typed
+        if message.autonomy_step:
+            rows[-1]["autonomy_step"] = True
         if message.attachments:
             rows[-1]["attachments"] = [a.model_dump() for a in message.attachments]
         # TD-5161: a restart drops a run's allow rules (they would widen the
@@ -163,6 +165,7 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
                 run_permissions=permissions,
                 typed=row["typed"] if isinstance(row.get("typed"), str) else None,
                 attachments=_attachments(row),
+                autonomy_step=row.get("autonomy_step") is True,
             )
         )
     return messages
