@@ -243,9 +243,7 @@ def session_spend_from_file(path: Path, session_id: str) -> PriorSpend:
     For a run whose own audit log is in memory (TD-5403 review): the chat's
     spend is still in the file. Raises ``sqlite3.Error`` if it cannot be read.
     """
-    import sqlite3
-
-    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
     try:
         return _spend(conn, session_id)
     finally:
