@@ -207,7 +207,10 @@ def recheck() -> None:
             _problems.clear()
             return
         if ours is None:
-            _problems[:] = [why]  # not in use before either: the plain reason
+            # Not in use now: keep a note that already gives this reason
+            # (with when it changed, round 14); else the plain reason.
+            if not (_problems and _problems[0].startswith(why)):
+                _problems[:] = [why]
             return
         if os.environ.get("SSL_CERT_FILE") == ours:
             _set("SSL_CERT_FILE", None)

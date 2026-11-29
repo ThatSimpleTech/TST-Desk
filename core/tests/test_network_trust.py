@@ -435,6 +435,9 @@ def test_a_ca_file_removed_while_running_is_dropped(tmp_path: Path) -> None:
     assert "SSL_CERT_FILE" not in os.environ
     assert "was not found" in network_trust.problems()[0]
     assert "changed while TST Desk was running" in network_trust.problems()[0]
+    network_trust.recheck()  # again, as Doctor and every client build do (round 14)
+    assert network_trust.problems() == [network_trust.problems()[0]]
+    assert "changed while TST Desk was running" in network_trust.problems()[0]
     httpx.AsyncClient()
 
 
