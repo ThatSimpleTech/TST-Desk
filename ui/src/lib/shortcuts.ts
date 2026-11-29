@@ -7,6 +7,8 @@
 
 export interface ShortcutEvent {
 	key: string;
+	/** The key is held and this is an auto-repeat (TD-5417, INTERACT-01 b). */
+	repeat?: boolean;
 	/** A layer below the window (a popover, the slash list, a filter) already
 	 *  handled the key with preventDefault (TD-5406). */
 	defaultPrevented?: boolean;
@@ -91,6 +93,9 @@ export function resolveShortcut(
 	context: ShortcutContext,
 ): ShortcutAction | null {
 	if (event.key === "Escape" && !event.metaKey && !event.ctrlKey) {
+		// A held Escape is one press: its repeats peeled every layer, then the
+		// turn, in under half a second (INTERACT-01 b).
+		if (event.repeat === true) return null;
 		if (event.defaultPrevented === true) return null;
 		if (context.workspaceMenuOpen) return "close-menu";
 		// The palette dismisses itself (TD-1707) — it is a modal layer, so it

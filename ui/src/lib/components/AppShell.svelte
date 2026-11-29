@@ -145,6 +145,7 @@
 		const action = resolveShortcut(
 			{
 				key: event.key,
+				repeat: event.repeat,
 				defaultPrevented: event.defaultPrevented,
 				metaKey: event.metaKey,
 				ctrlKey: event.ctrlKey,

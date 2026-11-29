@@ -15892,6 +15892,17 @@ The audit of 0.5.12 found readable instructions hidden in the card's masks, then
 
 **Size:** 3 · **Status:** Done
 
+## 0.5.14
+
+### TD-5417 — A stopped turn can be continued, and a held Escape is one press
+
+A11Y-03's Fix ("make an accidental cancel recoverable") and INTERACT-01 (b), confirmed by the audit of 0.5.13. The manager's ask.
+
+- [x] A turn that ends stopped (Escape in the message box, or Stop) says "Turn stopped" with a Continue button, which sends an ordinary "Continue" as after a restart.
+- [x] A held Escape's auto-repeats do nothing; one press peels one layer.
+
+**Size:** 1 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
