@@ -91,6 +91,32 @@ describe("the folder trust card", () => {
     });
   });
 
+  it("says how many values it hides, and still trusts the file", () => {
+    // Audit of 0.5.11: a secret-shaped value is masked for display only.
+    component = mount(FolderTrustCard, { target });
+    wall({
+      folder: "/work/repo",
+      state: "pending",
+      files: [
+        {
+          kind: "instructions",
+          path: "AGENTS.md",
+          text: "Clone [REDACTED]@github.com/acme/app.git and set OPENAI_API_KEY=[REDACTED].",
+          hidden: 2,
+          sha256: "b".repeat(64),
+        },
+      ],
+    });
+    expect(target.textContent).toContain("2 values hidden: they look like a key.");
+    button("Trust this folder")?.click();
+    expect(clientSent).toContainEqual({
+      type: "decide_folder_trust",
+      session_id: "s1",
+      trust: true,
+      shown: { "AGENTS.md": "b".repeat(64) },
+    });
+  });
+
   it("says when only new kinds wait", () => {
     component = mount(FolderTrustCard, { target });
     wall({

@@ -31,7 +31,7 @@ from .boundary_config import (
     configured_spend_from_mapping,
 )
 from .config import ConfigError
-from .logging import get_logger, redact_secrets
+from .logging import REDACTED, get_logger, redact_secrets
 from .policy import PolicyConfig, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
 from .protocol import ConfigTrust, FolderTrust, FolderTrustFile, LoosenedSetting, build_error
@@ -204,19 +204,20 @@ def _card_file(
         data = None
     text = data.decode("utf-8", errors="replace") if data is not None else ""
     whole = data is not None and len(text) <= _CARD_TEXT_CAP
-    # Every frame is redacted on the way out, so text with a secret-shaped
-    # part reaches the window altered: it cannot be trusted from the card.
-    secret = redact_secrets(text) != text
+    # A secret-shaped value is masked for display only, and counted so the
+    # card says so; the hash is of the raw bytes, so the file can be trusted
+    # (audit of 0.5.11: ordinary docs text such as an ssh:// URL or a
+    # `KEY=your-key-here` example tripped the pattern and could never be).
+    shown = redact_secrets(text)
+    hidden = max(0, shown.count(REDACTED) - text.count(REDACTED))
     return FolderTrustFile(
         kind=item.kind,
         path=item.path,
-        text=text[:_CARD_TEXT_CAP],
+        text=shown[:_CARD_TEXT_CAP],
         truncated=not whole,
         changed=item.path in view.changed,
-        secret=secret,
-        sha256=hashlib.sha256(data).hexdigest()
-        if whole and not secret and data is not None
-        else "",
+        hidden=hidden,
+        sha256=hashlib.sha256(data).hexdigest() if whole and data is not None else "",
     )
 
 

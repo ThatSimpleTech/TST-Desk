@@ -60,11 +60,14 @@
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
 								{/if}
-								{#if file.secret}
+								{#if (file.hidden ?? 0) > 0}
 									<span class="lede"
-										>Part of this file looks like a key or token, so it is hidden here and trusting the folder does not cover the file; take the secret out of the file to load it.</span
+										>{file.hidden} value{file.hidden === 1 ? '' : 's'} hidden: {file.hidden === 1
+											? 'it looks'
+											: 'they look'} like a key. Trusting the folder covers the file as it is, hidden values included.</span
 									>
-								{:else if file.truncated && preview.hidden === 0}
+								{/if}
+								{#if file.truncated && preview.hidden === 0}
 									<span class="lede"
 										>This file is too long to show here, so trusting the folder does not cover it; split it into smaller files to load it.</span
 									>

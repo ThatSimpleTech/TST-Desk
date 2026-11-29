@@ -210,16 +210,33 @@ def test_a_steering_accept_trusts_the_texts_it_held_not_the_disk_between(
     assert not store.allows_file(repo, "instructions", agents)
 
 
-def test_a_card_file_with_a_secret_is_not_trusted_from_the_card(
-    tmp_path: Path, store: FolderTrustStore
+@pytest.mark.parametrize(
+    "line",
+    [
+        "Clone with ssh://git@github.com/acme/app.git first.",
+        "Set OPENAI_API_KEY=your-key-here in .env.",
+        "The test database is postgres://app:app@localhost:5432/app.",
+    ],
+)
+def test_a_file_with_secret_shaped_docs_text_can_be_trusted_from_the_card(
+    tmp_path: Path, store: FolderTrustStore, line: str
 ) -> None:
+    # Audit of 0.5.11: ordinary docs text tripped the secret pattern, and such
+    # a file got no hash, so it could never be trusted. Masking is for display.
     repo = tmp_path / "repo"
     repo.mkdir()
-    (repo / "AGENTS.md").write_text("Use key sk-abcdefghijklmnopqrstuvwx1234.\n", encoding="utf-8")
+    agents = repo / "AGENTS.md"
+    agents.write_text(f"Be brief.\n{line}\n", encoding="utf-8")
     payload = folder_trust_payload(str(repo))
     assert payload is not None
     (shown,) = payload.files
-    assert shown.secret and shown.sha256 == ""
+    import hashlib
+
+    assert shown.hidden >= 1, "the card says something is hidden"
+    assert "[REDACTED]" in shown.text
+    assert shown.sha256 == hashlib.sha256(agents.read_bytes()).hexdigest()
+    store.decide(repo, True, {shown.path: shown.sha256})
+    assert store.allows_file(repo, "instructions", agents)
 
 
 def test_a_rule_the_person_makes_in_tst_desk_stays_trusted(
