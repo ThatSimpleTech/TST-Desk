@@ -146,6 +146,19 @@ def effective(section: SandboxSection, defaults: SandboxDefaults | None) -> Sand
     if defaults is None:
         # Off the daemon: nothing to merge; None already reads as off.
         return section
+    if defaults.locked:
+        # A newer version's sandbox setting held it at its safest (TD-5399):
+        # a workspace may add hidden paths, never loosen it.
+        return section.model_copy(
+            update={
+                "enabled": True,
+                "network": "deny",
+                "auto_allow": False,
+                "hidden_paths": list(
+                    dict.fromkeys([*defaults.hidden_paths, *section.hidden_paths])
+                ),
+            }
+        )
     enabled = section.enabled if section.enabled is not None else defaults.default != "off"
     network = section.network if section.network is not None else defaults.network
     return section.model_copy(

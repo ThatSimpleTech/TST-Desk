@@ -64,6 +64,10 @@ class PhoneStore:
         perms.save_grants(self._data_dir, after)
         self._grants = after
 
+    def saved_by_newer(self) -> bool:
+        """The permissions file is a newer version's: all off, none changeable here."""
+        return perms.newer_file(self._data_dir)
+
     def states(self) -> dict[str, PhonePermissionState]:
         """Every capability, on or off, as ``setup_state`` shows it."""
         now = perms.utc_now()
@@ -124,6 +128,9 @@ class PhoneStore:
         # written must not turn that into an error. It is logged instead.
         try:
             perms.save_origins(self._data_dir, after)
+        except perms.NewerFile:
+            log.warning("MCP origins file is a newer version's; left as it is")
+            return
         except OSError:
             log.exception("could not write the MCP origins file")
             return

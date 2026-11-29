@@ -17,9 +17,10 @@ import random
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
 from typing import Any, Literal, Protocol
+from urllib.parse import urlsplit
 
 import httpx
 from httpx_sse import aconnect_sse
@@ -43,7 +44,37 @@ _STATUS_CODE_MAP: dict[int, str] = {
     502: "bad_gateway",
     503: "service_unavailable",
     504: "gateway_timeout",
+    529: "overloaded",
 }
+
+# 529 is Anthropic-style "overloaded": as transient as a 503.
+_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504, 529})
+
+_NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})
+
+_QUOTA_WORDS = ("quota", "billing", "credit balance")
+
+
+def _status_code(status: int) -> str:
+    """The turn's code for an HTTP status, never an unrecognised one."""
+    named = _STATUS_CODE_MAP.get(status)
+    if named is not None:
+        return named
+    return "provider_unavailable" if status >= 500 else "request_refused"
+
+
+def _looks_like_html(response: httpx.Response, body: str) -> bool:
+    """True for an error body that is a web page rather than JSON."""
+    if "html" in response.headers.get("content-type", "").lower():
+        return True
+    head = body.lstrip()[:15].lower()
+    return head.startswith(("<!doctype html", "<html"))
+
+
+def _says_quota(code: str, kind: str, message: str) -> bool:
+    """True when a 429 is an exhausted quota or balance, not a rate limit."""
+    text = f"{code} {kind} {message}".lower()
+    return any(word in text for word in _QUOTA_WORDS)
 
 
 def _coerce_reasoning_details(raw: Any) -> list[dict[str, Any]] | None:
@@ -510,6 +541,10 @@ class ProviderError:
     """Seconds to wait before retrying, from a ``Retry-After`` header."""
     detail: str = ""
     """Upstream body, for logs only. Never copy this into assistant text."""
+    provider_code: str = ""
+    """The provider's own ``error.code`` (ERR2A-01), kept as a detail. The
+    turn's ``code`` comes from the HTTP status, so a provider's word for a
+    429 or 404 never lands on the unknown-code copy."""
     endpoint_failed: bool = False
     """A reply cut off partway by the endpoint, not the request (TD-5120).
 
@@ -584,7 +619,8 @@ def retry_delay(attempt: int, config: RetryConfig, retry_after: float | None = N
     Uses exponential backoff (*initial_delay* * 2**n) capped at *max_delay*,
     plus uniform jitter of up to *jitter_factor* of the base.  If
     *retry_after* is given (from a ``Retry-After`` header), the delay is at
-    least *retry_after*.
+    least *retry_after*. A header longer than *max_delay* is never waited
+    out: the retry loops fail the call instead (ERR2A-06).
 
     Parameters
     ----------
@@ -603,6 +639,58 @@ def retry_delay(attempt: int, config: RetryConfig, retry_after: float | None = N
     if retry_after is not None:
         base = max(base, retry_after)
     return base * (1 + config.jitter_factor * random.random())
+
+
+def _client_closed(error: RuntimeError) -> bool:
+    """True for httpx's "the client has been closed" RuntimeError."""
+    return "client has been closed" in str(error)
+
+
+def _closed_client_error() -> ProviderError:
+    """ERR2A-09: a call on a closed client fails the call, never the session."""
+    log.warning("provider client was closed under a call")
+    return ProviderError(
+        code="connection_error",
+        message="The connection to the provider was closed. Resend to try again.",
+        retryable=True,
+    )
+
+
+def _asks_too_long(error: ProviderError, config: RetryConfig) -> bool:
+    """True when the provider's Retry-After is past what a turn will wait.
+
+    ERR2A-06: the header was obeyed with no ceiling, so ``Retry-After:
+    600`` parked a turn for over ten minutes per retry, and a daily quota's
+    86400 for a day, behind "No response yet". ``max_delay`` caps the
+    app's own backoff; it caps the provider's request too.
+    """
+    return (
+        error.retryable and error.retry_after is not None and error.retry_after > config.max_delay
+    )
+
+
+def _wait_refused(error: ProviderError) -> ProviderError:
+    """The failure for a wait too long to sit through, saying how long."""
+    wait = error.retry_after or 0.0
+    until = datetime.now().astimezone() + timedelta(seconds=wait)
+    return replace(
+        error,
+        code="asked_to_wait",
+        retryable=False,
+        message=(
+            f"The provider is limiting requests and asked TST Desk to wait {_duration(wait)} "
+            f"(until {until:%H:%M}). Send again then, or switch this chat to another model."
+        ),
+    )
+
+
+def _duration(seconds: float) -> str:
+    """A wait in words: "45 seconds", "10 minutes", "about 24 hours"."""
+    if seconds < 90:
+        return f"{round(seconds)} seconds"
+    if seconds < 90 * 60:
+        return f"{round(seconds / 60)} minutes"
+    return f"about {round(seconds / 3600)} hours"
 
 
 def _should_retry(
@@ -666,6 +754,8 @@ async def retry_call(
             return result
 
         # ProviderError
+        if _asks_too_long(result, config):
+            return _wait_refused(result)
         if not _should_retry(result, attempts, config, retry_if):
             return result
 
@@ -719,6 +809,9 @@ async def retry_stream(
             except StopAsyncIteration:
                 return
 
+            if isinstance(first, ProviderError) and _asks_too_long(first, config):
+                yield _wait_refused(first)
+                return
             if isinstance(first, ProviderError) and _should_retry(
                 first, attempts, config, retry_if
             ):
@@ -1202,6 +1295,10 @@ class ProviderClient:
                     message=str(e),
                     retryable=True,
                 )
+            except RuntimeError as e:
+                if not _client_closed(e):
+                    raise
+                return _closed_client_error()
 
             if response.is_success:
                 try:
@@ -1487,6 +1584,10 @@ class ProviderClient:
                     message=str(e),
                     retryable=True,
                 )
+            except RuntimeError as e:
+                if not _client_closed(e):
+                    raise
+                yield _closed_client_error()
 
         attempts = retry_stream(_stream_once, self.retry_config, _retry_filter(request))
         try:
@@ -1738,6 +1839,7 @@ class ProviderClient:
         # Extract provider message and code
         provider_msg = ""
         provider_code = ""
+        provider_type = ""
         provider_hint = ""
         try:
             data = response.json() if body is None else __import__("json").loads(body)
@@ -1746,6 +1848,7 @@ class ProviderClient:
                 if isinstance(err, dict):
                     provider_msg = str(err.get("message", "") or "")
                     provider_code = str(err.get("code", "") or "")
+                    provider_type = str(err.get("type", "") or "")
                     # A gateway's own ``message`` is often a placeholder —
                     # OpenRouter sends the literal "Provider returned error"
                     # while the upstream reason ("temporarily rate-limited
@@ -1761,17 +1864,26 @@ class ProviderClient:
         except (ValueError, KeyError, TypeError):
             pass
 
-        if not provider_msg:
+        if _looks_like_html(response, body_text):
+            # ERR2A-02: a web page instead of the provider's JSON means a
+            # proxy, firewall or gateway answered. Its markup is no reason.
+            host = urlsplit(self.base_url).hostname or "the provider"
+            provider_msg = (
+                f"Something between TST Desk and {host} answered instead of the "
+                f"provider (a web page, HTTP {status}): usually a proxy, firewall or "
+                "gateway. Check the network or ask whoever runs it."
+            )
+        elif not provider_msg:
             provider_msg = body_text[:300]
 
-        # Determine code: use provider code if meaningful, else map from status.
-        # A purely numeric provider code restates the HTTP status rather than
-        # naming a cause — OpenRouter sends {"code": 429} alongside its 429 —
-        # and taking it verbatim shadows the map below, stranding every
-        # consumer on the unknown-code path for the most common failures.
-        code = provider_code
-        if not code or code.startswith("http_") or code.lstrip("-").isdigit():
-            code = _STATUS_CODE_MAP.get(status, f"http_{status}")
+        # ERR2A-01: the code comes from the HTTP status; the provider's own
+        # word (rate_limit_exceeded, model_not_found, …) is a detail. Taking
+        # it as the code sent the most common failures to the unknown-code
+        # copy. A 429 that says the account is out of quota is its own code:
+        # waiting does not fix it, so it is not retried.
+        code = _status_code(status)
+        if status == 429 and _says_quota(provider_code, provider_type, provider_msg):
+            code = "quota_exhausted"
 
         # A 400 whose body is a window refusal is its own code, checked
         # before the 413 override. Gateways label the same refusal
@@ -1792,7 +1904,7 @@ class ProviderClient:
         elif status == 413:
             code = "context_length_exceeded"
 
-        retryable = status in (429, 500, 502, 503, 504) and code != "template_error"
+        retryable = status in _RETRYABLE_STATUS and code not in _NOT_RETRIED
         retry_after = _parse_retry_after(response.headers.get("retry-after"))
 
         # Build actionable messages for known error types. Overflow copy
@@ -1818,6 +1930,7 @@ class ProviderClient:
             retryable=retryable,
             retry_after=retry_after,
             detail=body_text,
+            provider_code=provider_code,
         )
 
     def _parse_stream_chunk(self, raw: str) -> StreamChunk | None:

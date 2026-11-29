@@ -3,7 +3,9 @@
 		settings,
 		isDiscovered,
 		saveSlug,
+		splitSharedRole,
 		saveTierCredential,
+		setBrainEveryMessage,
 		selectedCredential,
 		credentialHost,
 		closeSettings,
@@ -58,9 +60,16 @@
 	}
 
 	const ROLE: Record<(typeof TIERS)[number], { name: string; job: string }> = {
-		brain: { name: "Brain", job: "Plans the work and talks with you." },
-		worker: { name: "Worker", job: "Does the edits, searches and commands." },
-		validator: { name: "Validator", job: "Checks the work before a turn ends." },
+		// JOURNEY1-10: what each role really does, where the choice is made.
+		brain: {
+			name: "Brain",
+			job: "Answers the first two model calls of each chat, and any plan-mode turn. On TST Desk's own engine, every reply names the model that wrote it.",
+		},
+		worker: {
+			name: "Worker",
+			job: "Answers everything after that: tool calls, edits, the rest of each answer, plain questions too.",
+		},
+		validator: { name: "Validator", job: "Checks the work once after a turn that wrote a file." },
 	};
 
 	let drafts = $state<Record<string, string>>({});
@@ -158,6 +167,24 @@
 			/>
 		</label>
 		<p class="hint role">{ROLE[tier].job}</p>
+		{#if tier === "brain"}
+			<label class="field">
+				<span class="field-name">Brain opens every message</span>
+				<input
+					type="checkbox"
+					role="switch"
+					aria-label="Brain opens every message"
+					aria-checked={roles.brainEveryMessage}
+					checked={roles.brainEveryMessage}
+					disabled={settings.savingBrainEveryMessage}
+					onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
+				/>
+			</label>
+			<p class="hint role">
+				The Brain answers the first two model calls of every message you send, not only of the
+				chat. Adds at least one Brain call per message.
+			</p>
+		{/if}
 		<label class="field">
 			<span class="field-name">Key</span>
 			<select
@@ -203,6 +230,16 @@
 				Tokens this role can hold before older turns are summarised. Refresh reads it from the
 				server when the server says what it serves.
 			</p>
+			{#if (roles.cards[tier].shared_with ?? []).length > 0}
+				<p class="hint role shared">
+					Shared entry: in config.yaml this role uses the same entry as
+					{(roles.cards[tier].shared_with ?? []).join(", ")}. A change here gives it its own entry
+					first, so the others keep theirs.
+					<button class="btn btn--link" type="button" onclick={() => splitSharedRole(tier)}
+						>Give this role its own entry</button
+					>
+				</p>
+			{/if}
 			<p class="hint role card">{cardLine(roles.cards[tier])}</p>
 			{#if cardNote(roles.cards[tier])}
 				<p class="hint role">{cardNote(roles.cards[tier])}</p>

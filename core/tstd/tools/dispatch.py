@@ -11,14 +11,16 @@ import asyncio
 import contextlib
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 from jsonschema import ValidationError as SchemaError
-from jsonschema import validate as validate_schema
+from jsonschema.validators import validator_for
+from referencing import Registry
 
-from .. import shell_sandbox
+from .. import cu_gate, shell_sandbox
 from ..after_write import WRITE_TOOLS, run_after_write
 from ..autonomy import (
     AmbiguousClassifier,
@@ -31,7 +33,7 @@ from ..autonomy import (
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
 from ..hooks import after_tool, before_tool, hook_runner
-from ..logging import get_logger
+from ..logging import get_logger, redact_secrets
 from ..memory_commit import MemoryCommitter
 from ..plan_mode import PLAN_MODE_REFUSED, planning_refusal
 from ..policy import (
@@ -62,6 +64,7 @@ from .results import (
     ValidationError,
     truncate_output,
 )
+from .typed_text import mask_typed_text
 
 __all__ = [
     "ToolDispatcher",
@@ -294,6 +297,9 @@ class ToolDispatcher:
         # so toggling the setting mid-session does not require rewiring
         # every dispatcher.  Tests leave it None (off).
         self.skip_all_fn: Callable[[], bool] | None = None
+        # TD-5399: a newer version's unknown setting closes policy (every
+        # tool asks) or shell (every shell command asks) while it stands.
+        self.ask_everything_fn: Callable[[str], bool] | None = None
         # TD-4101: live read of the session's autonomy bit. Class C
         # marks the run to stop after this call.
         self.autonomy_fn: Callable[[], bool] | None = None
@@ -387,6 +393,19 @@ class ToolDispatcher:
                 status="error",
                 output=validation_error,
                 error_code="invalid_arguments",
+            )
+
+        # CU-01 / CU-07: computer use switched off, or stopped, runs nothing,
+        # capture included, whatever the model still asks for.
+        if cu_gate.is_gated_tool(name) and (why := cu_gate.closed_reason()) is not None:
+            return ToolResult(
+                tool_call_id=tool_call_id,
+                name=name,
+                status="error",
+                output=(
+                    f"Refused: {why}. Do not try other desktop or browser tools; tell the person."
+                ),
+                error_code="computer_use_closed",
             )
 
         # 3. Execute handler
@@ -524,6 +543,16 @@ class ToolDispatcher:
         decision = self._sandbox_promotion(
             tool_call_id, name, arguments, gate_class, decision, session
         )
+        if (
+            decision.effect == "auto"
+            and self.ask_everything_fn is not None
+            and self.ask_everything_fn(name)
+        ):
+            decision = replace(
+                decision,
+                effect="ask",
+                reason="asks: this data was written by a newer TST Desk",
+            )
         if decision.effect == "never":
             log.warning(
                 "policy refusal",
@@ -859,7 +888,11 @@ class ToolDispatcher:
         ):
             try:
                 dc = cast(Literal["A", "B"], decision_class.value)
-                what = f"{name} {json.dumps(arguments, sort_keys=True)[:200]}"
+                # CU-08: the ledger in the workspace gets the length of typed
+                # text. SECUX-01: redacted before the cut, or a key cut short at
+                # 200 characters would no longer match its pattern.
+                shown = json.dumps(mask_typed_text(name, arguments), sort_keys=True)
+                what = f"{name} {redact_secrets(shown)[:200]}"
                 why = (
                     classification.reason
                     or (classification.rule.id if classification.rule else "")
@@ -1050,7 +1083,9 @@ class ToolDispatcher:
             return None
 
         try:
-            validate_schema(instance=arguments, schema=tool.parameters)
+            _validator(tool.parameters).validate(arguments)
+        except _RefusedRef as e:
+            return f"Invalid schema for '{tool.name}': {e}"
         except SchemaError as e:
             path = " → ".join(str(p) for p in e.path) if e.path else "(root)"
             return (
@@ -1068,3 +1103,35 @@ def _hook_note(context: str) -> str:
     returns early, so the note is added here instead of being dropped.
     """
     return f"\n\n[hooks]\n{context}" if context else ""
+
+
+class _RefusedRef(Exception):
+    """A schema pointed outside itself; nothing was fetched (SUPPLY-02)."""
+
+
+# An empty registry retrieves nothing: its default ``retrieve`` refuses every
+# URI. Without one, jsonschema's deprecated default registry opens the URI
+# (http, https or file) with no timeout, on the event loop, before the
+# classifier sees the call.
+_NO_FETCH: Registry[Any] = Registry()
+
+
+def _validator(schema: dict[str, Any]) -> Any:
+    cls = validator_for(schema)
+    cls.check_schema(schema)
+    return _CheckedValidator(cls(schema, registry=_NO_FETCH))
+
+
+class _CheckedValidator:
+    """Turns a refused reference into ``_RefusedRef`` instead of a crash."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def validate(self, instance: Any) -> None:
+        from referencing.exceptions import Unresolvable
+
+        try:
+            self._inner.validate(instance)
+        except Unresolvable as e:
+            raise _RefusedRef(f"it refers to {e} outside itself, which is not fetched") from e

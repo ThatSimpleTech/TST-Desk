@@ -9,8 +9,8 @@ from __future__ import annotations
 import pytest
 
 from tst_cu_mcp.backends.windows import (
-    WindowsBackend,
     _SECURE_DESKTOP_ERROR,
+    WindowsBackend,
     input_desktop_is_ours,
 )
 

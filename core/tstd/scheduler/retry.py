@@ -43,11 +43,17 @@ TRANSIENT_RULES: tuple[tuple[Literal["exact", "prefix", "contains", "http"], str
     # is this code now), so a later try is worth it (TD-5154).
     ("exact", "stream_stalled", True),
     ("exact", "rate_limited", True),
+    ("exact", "asked_to_wait", True),
     ("exact", "rate_limit", True),
     ("exact", "server_error", True),
     ("exact", "bad_gateway", True),
     ("exact", "service_unavailable", True),
     ("exact", "gateway_timeout", True),
+    ("exact", "overloaded", True),
+    ("exact", "provider_unavailable", True),
+    # ERR2A-01: an exhausted quota or balance does not come back by waiting.
+    ("exact", "quota_exhausted", False),
+    ("exact", "request_refused", False),
     ("exact", "context_overflow", False),
     ("exact", "context_length_exceeded", False),
     ("exact", "template_error", False),

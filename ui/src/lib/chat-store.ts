@@ -11,13 +11,14 @@
 
 import { toChips, toWireAttachments, type NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
-import type { ChatMessage } from "./chat-message";
+import type { ChatMessage, ReplyAuthor } from "./chat-message";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
 import { nextUserIndex } from "./chat-history";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
 import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
+import { noteSentFiles, type SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
 import { resetDisclosures } from "./reasoning-disclosure.svelte.js";
 import { applyBind } from "./session-binding";
@@ -34,6 +35,10 @@ export type { ChatMessage, ChatPart, ToolBlock } from "./chat-message";
 
 export interface ChatState {
   sessionId: string | null;
+  /** Who writes each response, by response id (JOURNEY1-10). */
+  authors: Record<string, ReplyAuthor>;
+  /** The tier of the last response: a change shows a hand-over line. */
+  lastTier: ReplyAuthor["tier"] | null;
   turnState: SessionState["state"] | null;
   messages: ChatMessage[];
   /** Messages typed while a turn was live (TD-1704), drained one per turn
@@ -72,6 +77,10 @@ export interface ChatState {
   /** The composer's text. Here rather than in the pane so each session keeps
    *  its own and a send the daemon refuses can come back to it (TD-5019). */
   draft: string;
+  /** COMPOSER-04: a send the daemon refused, given back to the composer:
+   *  its files and the reason, shown under the composer. The composer takes
+   *  it and sets this back to null. */
+  refusedSend: RefusedSend | null;
   /** An after-write review is running (TD-5158): `verify_started` with no
    *  `verify_result` yet. It runs after turn_complete, so the turn state
    *  says idle, but it holds the loop and Stop ends it (TD-5151). */
@@ -81,6 +90,12 @@ export interface ChatState {
    *  session's start, and Edit and Retry fork by that number. Null when the
    *  daemon could not line its history up: no row gets a number then. */
   userTurnBase: number | null;
+}
+
+export interface RefusedSend {
+  files: NewAttachment[];
+  code: string;
+  message: string;
 }
 
 export interface ChatDeps {
@@ -153,6 +168,8 @@ export interface ChatStore {
 export function createChatState(): ChatState {
   return {
     sessionId: null,
+    authors: {},
+    lastTier: null,
     turnState: null,
     messages: [],
     queued: [],
@@ -165,6 +182,7 @@ export function createChatState(): ChatState {
     lastTurnDuration: null,
     lastTurnError: null,
     draft: "",
+    refusedSend: null,
     reviewRunning: false,
     userTurnBase: 0,
   };
@@ -209,6 +227,15 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   const drafts = deps.drafts ?? createDraftStore();
   // Texts on their way to the daemon, until it starts or refuses each one.
   const sending: string[] = [];
+  // The files of each send on its way, newest last (COMPOSER-04), so a
+  // refused send gives them back. Bounded like `sending`.
+  const sendingFiles: SentFiles[] = [];
+  // COMPOSER-05: each chat's queued rows while another chat is on screen,
+  // with the last seq this window saw for it. Only a turn_complete newer
+  // than that drains them, so a replayed old turn never sends one.
+  const parked = new Map<string, { rows: QueuedMessage[]; seq: number }>();
+  let lastSeq = -1;
+  let drainFloor = -1;
 
   /** Write the bound session's waiting draft save now, not after the debounce. */
   function flushDraft(): void {
@@ -241,6 +268,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     const sent = deps.send(message);
     if (!sent) return false;
     noteSent(sending, content);
+    noteSentFiles(sendingFiles, content, attachments);
     if (mode === "steer") return true;
     nextId += 1;
     const userIndex = nextUserIndex(state);
@@ -306,12 +334,26 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     const moving = state.sessionId !== sessionId;
     // Saved before the bind clears the queue, so the rows leave with it.
     if (moving) flushDraft();
+    if (moving && state.sessionId !== null) {
+      // A row already handed to the daemon (Send now) is the daemon's.
+      const rows = state.queued.filter((row) => row.waiting !== true);
+      if (rows.length > 0) parked.set(state.sessionId, { rows, seq: lastSeq });
+    }
     applyBind(state, { queue, wait, deps, onUnbind: resetDisclosures }, sessionId, turnState);
     forks.clear();
     if (moving) {
+      state.authors = {};
+      state.lastTier = null;
       earlyFiles.clear();
       sending.length = 0;
-      state.draft = sessionId === null ? "" : drafts.restore(sessionId);
+      sendingFiles.length = 0;
+      state.refusedSend = null;
+      lastSeq = -1;
+      const back = sessionId === null ? undefined : parked.get(sessionId);
+      if (sessionId !== null) parked.delete(sessionId);
+      state.draft = sessionId === null ? "" : drafts.restore(sessionId, back === undefined);
+      state.queued = back?.rows ?? [];
+      drainFloor = back?.seq ?? -1;
     }
     // A session on another computer that the last list didn't name (a new
     // one made there just now) is held until a list does (TD-5015).
@@ -355,6 +397,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     onAutoBind: (session: SessionSummary) => deps.onAutoBind?.(session),
     hold,
     sending,
+    sendingFiles,
+    drainsAt: (seq: number | null | undefined) => typeof seq !== "number" || seq > drainFloor,
     flushDraft,
     earlyFiles,
   };
@@ -364,6 +408,10 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
 
     applyEvent(event: DaemonEventUnion): void {
       applyChatEvent(eventCtx, event);
+      const seq = "seq" in event ? event.seq : undefined;
+      if (typeof seq === "number" && "session_id" in event && event.session_id === state.sessionId) {
+        lastSeq = Math.max(lastSeq, seq);
+      }
     },
 
     sendUserMessage,

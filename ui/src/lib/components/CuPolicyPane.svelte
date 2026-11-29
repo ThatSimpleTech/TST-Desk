@@ -116,8 +116,11 @@
 <div class="denied">
 	<p class="title">Denied apps</p>
 	<p class="hint">
-		Any request the agent makes to access these apps is automatically rejected. It may still
-		affect them indirectly through actions in allowed apps.
+		The agent cannot click, scroll or point at one of these apps' windows, even behind another
+		app, or type while one is in front. Screenshots show their windows blacked out, and its
+		requests to read or open them are rejected. Where the desktop cannot say which window is
+		where (Wayland), the agent's pointer, keys and screenshots stop while this list has an app.
+		It can still affect them through actions in allowed apps.
 	</p>
 	{#if settings.cuDeniedApps.length === 0}
 		<p class="empty">No apps denied. Add an app to automatically reject requests for it.</p>

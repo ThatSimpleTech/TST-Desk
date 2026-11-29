@@ -27,6 +27,11 @@ import {
 	turnFailureCopy,
 	type NoticeSpec,
 	storeRecoveredNotice,
+	eventUnreadableNotice,
+	configBrokenNotice,
+	unknownConfigKeysNotice,
+	newerDataNotice,
+	failClosedNotice,
 } from "./error-copy";
 import { claimedInline } from "./inline-errors";
 import { phoneChangeNotice, phoneLapseNotice } from "./phone-permissions";
@@ -118,6 +123,11 @@ function startToastTimer(id: number): void {
  * irrelevant events are ignored, and a user-initiated result (a cancelled
  * turn) never raises anything.
  */
+/** Chats this window has already told about unreadable history (ERR2B-05). */
+const unreadableTold = new Set<string>();
+/** Whether this window has named config.yaml's unknown keys yet (UPGRADE-02). */
+let unknownKeysTold = false;
+
 export function notifyEvent(event: DaemonEventUnion): void {
 	recentEvents.push({ type: event.type, seq: "seq" in event ? event.seq : null });
 	if (recentEvents.length > MAX_RECENT_EVENTS) recentEvents.shift();
@@ -163,6 +173,38 @@ export function notifyEvent(event: DaemonEventUnion): void {
 		case "checkpoint_notice":
 			notify(`checkpoint:${event.code}`, checkpointNoticeCopy(event.code, event.message));
 			break;
+		case "event_unreadable":
+			// ERR2B-05: once per chat in this window, however many lines were
+			// unreadable and however often the chat is replayed.
+			if (!unreadableTold.has(event.session_id)) {
+				unreadableTold.add(event.session_id);
+				notify(`unreadable:${event.session_id}`, eventUnreadableNotice(event.kind));
+			}
+			break;
+		case "setup_state": {
+			// SETMODEL-04: config.yaml did not load at start. Standing until it does.
+			const shown = banners.find((n) => n.key === "config:broken");
+			if (event.config_error) {
+				notify("config:broken", configBrokenNotice(event.config_running_on ?? "defaults"));
+			} else if (shown) {
+				dismiss(shown.id);
+			}
+			// UPGRADE-02: once per window, so a typo in config.yaml is never silent.
+			if (!unknownKeysTold && event.config_unknown_keys && event.config_unknown_keys.length > 0) {
+				unknownKeysTold = true;
+				notify("config:unknown_keys", unknownConfigKeysNotice(event.config_unknown_keys));
+			}
+			// UPGRADE-02: standing for as long as this version runs on the folder.
+			if (event.data_written_by) notify("data:newer", newerDataNotice(event.data_written_by));
+			// TD-5399: each section a newer version's setting closed, standing;
+			// one no longer closed goes.
+			const closed = event.config_fail_closed ?? [];
+			for (const [n, effect] of closed.entries()) notify(`config:closed:${n}`, failClosedNotice(effect));
+			for (const old of banners.filter((b) => b.key.startsWith("config:closed:"))) {
+				if (Number(old.key.slice("config:closed:".length)) >= closed.length) dismiss(old.id);
+			}
+			break;
+		}
 		case "store_recovered":
 			// ERR2B-04: once per store and file, kept until dismissed.
 			notify(`store:${event.store}:${event.kept_as}`, storeRecoveredNotice(event));

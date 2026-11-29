@@ -10,6 +10,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from . import folder_trust
+from .data_version import guard_write, read_only
+
 MEMORY_DIRNAME = Path(".tst") / "memory"
 
 #: The three files spec §5 names. Distill or the user may add others;
@@ -116,11 +119,17 @@ def check_memory_write(
         )
 
 
-def replace_memory_file(path: Path, content: str, max_lines: int) -> None:
-    """Distill (E23) write: may replace a file at cap; still cannot exceed it."""
+def replace_memory_file(path: Path, content: str, max_lines: int, *, by_user: bool) -> None:
+    """Distill (E23) write: may replace a file at cap; still cannot exceed it.
+
+    *by_user* is true only for a write the person made (the Memory pane, an
+    accepted or edited distill proposal): only that records trust.
+    """
+    guard_write("replace_memory_file")
     check_memory_write(path, content, max_lines, replace_at_cap=True)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(content, encoding="utf-8")
+    folder_trust.note_written(path.parent.parent.parent, path, by_user=by_user)
 
 
 class MemorySaveError(Exception):
@@ -149,7 +158,7 @@ def save_workspace_memory(
     path = memory_dir(root) / name if name is not None else memory_dir(root)
     if name is None or not path_is_memory_file(path, root) or not path.is_file():
         raise MemorySaveError(_PANE_SAVE_REFUSED)
-    replace_memory_file(path, content, max_lines)
+    replace_memory_file(path, content, max_lines, by_user=True)
     return path
 
 
@@ -161,6 +170,8 @@ def scaffold_workspace_memory(workspace: str | Path) -> list[Path]:
     (or a user-edited file) is left alone. Returns the paths written —
     empty when everything already existed.
     """
+    if read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return []
     root = memory_dir(workspace)
     root.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -168,6 +179,7 @@ def scaffold_workspace_memory(workspace: str | Path) -> list[Path]:
         path = root / name
         if path.exists():
             continue
+        # A shipped template loads by its content; nothing to record.
         path.write_text(_TEMPLATES[name], encoding="utf-8")
         written.append(path)
     return written

@@ -89,6 +89,8 @@ class TestDurableLogRestart:
 
         second, second_task = await _start_daemon(data_dir)
         try:
+            # PERF-02: a chat revives when first used; attach is that use.
+            await second._ensure_restored(session_id)
             revived = second.session_registry.get(session_id)
             assert revived is not None
             expected = [event.seq for event in revived.event_log.events_from(1)]
@@ -134,6 +136,9 @@ class TestDurableLogRestart:
 
         daemon, task = await _start_daemon(data_dir, log_max_events=3)
         try:
+            await asyncio.wait_for(daemon._restore_done.wait(), 10)
+            # PERF-02: a chat revives when first used; this is that use.
+            await daemon._ensure_restored("sid-trim")
             sess = daemon.session_registry.get("sid-trim")
             assert sess is not None
             assert sess.state == "interrupted"

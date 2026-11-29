@@ -308,6 +308,24 @@ def audit_db_path(data_dir: Path | None = None) -> Path:
     return root / "audit.db"
 
 
+def _wal(conn: sqlite3.Connection, wait: float = 5.0) -> None:
+    """Switch to WAL, waiting for a second opener as sqlite's busy wait would.
+
+    The journal-mode switch on a new file answers "database is locked" at
+    once instead of waiting, so two openers racing on a fresh audit.db had
+    one fail (TD-5403 review). It is retried for the connect timeout.
+    """
+    deadline = time.monotonic() + wait
+    while True:
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            return
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.05)
+
+
 class AuditStore:
     """INSERT-only handle over the audit database.
 
@@ -327,7 +345,7 @@ class AuditStore:
         for path in (db_path, db_path.with_name(db_path.name + "-wal")):
             with contextlib.suppress(OSError):
                 os.chmod(path, 0o600)
-        self._conn.execute("PRAGMA journal_mode=WAL")
+        _wal(self._conn)
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._migrate(self._conn, MIGRATIONS)
 
@@ -369,12 +387,20 @@ class AuditStore:
                 "INSERT INTO schema_migrations (version, applied_at) "
                 f"VALUES ({version}, {time.time()});"
             )
-            script = f"BEGIN;\n{sql}\n{stamp}\nCOMMIT;"
+            # IMMEDIATE takes the write lock first, so a second opener waits
+            # for this step instead of running it again (TD-5403 review).
+            script = f"BEGIN IMMEDIATE;\n{sql}\n{stamp}\nCOMMIT;"
             try:
                 conn.executescript(script)
             except sqlite3.Error:
                 conn.rollback()
-                raise
+                # Another connection applied this step while this one waited:
+                # not damage, nothing to do.
+                done = conn.execute(
+                    "SELECT 1 FROM schema_migrations WHERE version = ?", (version,)
+                ).fetchone()
+                if done is None:
+                    raise
 
     def close(self) -> None:
         self._conn.close()
@@ -463,7 +489,9 @@ class AuditStore:
         call run without asking (TD-5103). They go in ``allowed_calls`` in
         the same transaction, against this row's id.
         """
-        scrubbed = redact_structure(dict(arguments))
+        from .tools.typed_text import mask_typed_text
+
+        scrubbed = redact_structure(mask_typed_text(name, dict(arguments)))
         cur = self._conn.execute(
             "INSERT INTO tool_calls (session_id, tool_call_id, name, arguments,"
             " decision_class, status, result_hash, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",

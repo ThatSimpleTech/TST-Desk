@@ -20,7 +20,7 @@
 	// holds. Deliberately no `accept` filter on the picker: a file the
 	// user cannot even select produces no copy explaining why, and the
 	// copy is the point.
-	import { onMount } from "svelte";
+	import { onMount, untrack } from "svelte";
 	import {
 		acceptAttachment,
 		applyExtracted,
@@ -30,7 +30,7 @@
 		type AttachmentDraft,
 		type AttachmentRefusal,
 	} from "../../attachments";
-	import { shouldSubmit } from "../../chat-store";
+	import { shouldSubmit, type RefusedSend } from "../../chat-store";
 	import { composing } from "../../ime";
 	import { capturePhoto, captureRoute, photoName } from "../../camera";
 	import { detectPlatform } from "../../sent-files";
@@ -66,6 +66,7 @@
 		allowImages = false,
 		onsubmit,
 		oncancel,
+		returned = $bindable(null),
 	}: {
 		disabled?: boolean;
 		/** A turn is in flight; the send button becomes stop. */
@@ -79,6 +80,9 @@
 		allowImages?: boolean;
 		onsubmit: (text: string, attachments: readonly AttachmentDraft[]) => void;
 		oncancel?: () => void;
+		/** COMPOSER-04: a refused send's files and reason, given back by the
+		    chat store. Taken once, then set back to null. */
+		returned?: RefusedSend | null;
 	} = $props();
 
 	const MAX_ROWS = 8;
@@ -200,6 +204,44 @@
 			if (result.refusal !== null) refusal = result.refusal;
 		}),
 	);
+
+	// COMPOSER-04: the daemon refused a send. Its files come back ahead of
+	// anything staged since, and the reason stays under the composer.
+	$effect(() => {
+		const back = returned;
+		if (back === null) return;
+		untrack(() => {
+			const files = back.files.map((file) => ({ ...file, id: `a${++nextAttachmentId}` }));
+			attachments = [...files, ...attachments];
+			if (back.message !== "") {
+				refusal = { name: files[0]?.name ?? "", code: back.code, message: back.message };
+			}
+			returned = null;
+		});
+	});
+
+	// COMPOSER-02: staged files belong to the chat they were staged in. The
+	// composer stays mounted when the chat changes, so they are parked under
+	// that chat and the new chat's own come back; a file meant for a local
+	// model is never sent to the next chat, which may be a hosted one.
+	const stagedByChat = new Map<string | null, { files: AttachmentDraft[]; refusal: AttachmentRefusal | null }>();
+	let stagedFor: string | null = untrack(() => session.sessionId);
+	$effect(() => {
+		const id = session.sessionId;
+		untrack(() => {
+			if (id === stagedFor) return;
+			if (attachments.length > 0 || refusal !== null) {
+				stagedByChat.set(stagedFor, { files: attachments, refusal });
+			}
+			const back = stagedByChat.get(id);
+			stagedByChat.delete(id);
+			// An answer to a read sent from the other chat may have been missed.
+			const files = back?.files ?? [];
+			attachments = unmeasurePending(files) ?? files;
+			refusal = back?.refusal ?? null;
+			stagedFor = id;
+		});
+	});
 
 	// TD-5161: a dropped connection never answers; don't leave "reading…".
 	$effect(() =>

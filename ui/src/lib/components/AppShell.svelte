@@ -24,12 +24,16 @@
 	import PreviewPane from './PreviewPane.svelte';
 	import PlanPane from './PlanPane.svelte';
 	import ApprovalBar from './ApprovalBar.svelte';
+	import ApprovalWaitingNotice from './ApprovalWaitingNotice.svelte';
+	import SafeStartNotice from './SafeStartNotice.svelte';
+	import { restartSafely } from '../safe-start.svelte.js';
 	import QuestionBar from './QuestionBar.svelte';
 	import PlanReviewBar from './PlanReviewBar.svelte';
 	import ScheduleProposalBar from './ScheduleProposalBar.svelte';
 	import SteeringProposalBar from './SteeringProposalBar.svelte';
 	import MemoryProposalBar from './MemoryProposalBar.svelte';
 	import WorkspaceTrustCard from './WorkspaceTrustCard.svelte';
+	import FolderTrustCard from './FolderTrustCard.svelte';
 	import { onEvent } from '../connection-status.svelte.js';
 	import { entries, push } from '../timeline-store.svelte.js';
 	import { inspectorCounts, tabCount } from '../inspector';
@@ -169,6 +173,7 @@
 		else if (action === 'toggle-design') {
 			if (toggleDesign()) showRightPane('screen');
 		} else if (action === 'stop-computer-use') engageFromShortcut();
+		else if (action === 'safe-restart') restartSafely();
 		else if (action === 'next-session' || action === 'prev-session') {
 			const id = stepSessionId(sessionOrder(), chat.sessionId, action === 'next-session' ? 1 : -1);
 			if (id !== null) selectRow(id);
@@ -437,6 +442,7 @@
 	     while connected, a labelled pill for anything else. -->
 	<ConnectionBanner />
 	<TitleBar />
+	<SafeStartNotice />
 	<span class="shell-spacer"></span>
 	<!-- Command palette (TD-1707) — also ⌘K. The title is how the shortcut is
 	     discovered, the same way the gear announces ⌘, (TD-1609). -->
@@ -581,7 +587,16 @@
 					</div>
 				</div>
 				{#if rightPane.tab === 'activity'}
-					<ActivityTimeline />
+					<!-- SHELL-03: a render failure stays in this pane; toasts and the chat carry on. -->
+					<svelte:boundary>
+						<ActivityTimeline />
+						{#snippet failed(_error, reset)}
+							<p class="pane-failed">
+								Activity couldn't show this chat's events.
+								<button type="button" onclick={reset}>Try again</button>
+							</p>
+						{/snippet}
+					</svelte:boundary>
 				{:else if rightPane.tab === 'files'}
 					<FilesPanel />
 				{:else if rightPane.tab === 'work'}
@@ -605,11 +620,13 @@
 </div>
 
 <ApprovalBar />
+<ApprovalWaitingNotice />
 <QuestionBar />
 <PlanReviewBar />
 <SteeringProposalBar />
 <ScheduleProposalBar />
 <WorkspaceTrustCard />
+<FolderTrustCard />
 {#if projects.surface === 'home'}
 	<MemoryProposalBar />
 {/if}
@@ -624,6 +641,11 @@
 <RemoteConnectForm />
 
 <style>
+	.pane-failed {
+		padding: var(--space-4) var(--space-6);
+		color: var(--color-ink-secondary);
+	}
+
 	.shell-header {
 		display: flex;
 		align-items: center;

@@ -187,3 +187,45 @@ describe("the rules", () => {
     expect(cardKey(newArming(), { ...base, key: "Escape" })).toBe("swallow");
   });
 });
+
+describe("two stacked cards (INTERACT-02, audit)", () => {
+  it("a card that slides under the pointer re-arms before a click counts", () => {
+    emit(request("tc-1", "echo first"));
+    emit(request("tc-2", "echo second"));
+    // jsdom has no layout: each card reports its place in the bar.
+    const tops: Record<string, number> = { "tc-1": 0, "tc-2": 120 };
+    const cards = () => [...target.querySelectorAll<HTMLElement>("[data-approval-card]")];
+    for (const el of cards()) {
+      const id = el.getAttribute("data-approval-card") ?? "";
+      Object.defineProperty(el, "offsetTop", { get: () => tops[id], configurable: true });
+    }
+    arm(); // both arm where they are
+    const button = (id: string) =>
+      target.querySelector<HTMLButtonElement>(`[data-approval-card="${id}"] .btn--approve`)!;
+    realClick(button("tc-1")); // the first is approved and leaves
+    expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
+    tops["tc-2"] = 0; // the second slides up into its place
+    realClick(button("tc-2"), 2); // the double-click's second click
+    expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
+    arm(); // armed again where it is now
+    realClick(button("tc-2"));
+    expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1", "tc-2"]);
+  });
+
+  it("scrolling the bar does not disarm a card", () => {
+    emit(request("tc-1", "echo scroll"));
+    const el = target.querySelector<HTMLElement>("[data-approval-card]")!;
+    el.getBoundingClientRect = () => ({ left: 0, top: 300 }) as DOMRect;
+    arm();
+    el.getBoundingClientRect = () => ({ left: 0, top: 80 }) as DOMRect; // scrolled
+    realClick(approveButton());
+    expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
+  });
+
+  it("a card that did not move stays armed", () => {
+    let state = notePress({ armed: true, pressed: false, at: { x: 0, y: 100 } }, { x: 1, y: 101 });
+    expect(state.armed && state.pressed).toBe(true);
+    state = notePress({ armed: true, pressed: false, at: { x: 0, y: 100 } }, { x: 0, y: 140 });
+    expect(state.armed).toBe(false);
+  });
+});

@@ -59,6 +59,11 @@ def _enforce_memory_cap(path: Path, proposed: str, session: object | None) -> No
     check_memory_write(path, proposed, memory_max_lines(session))
 
 
+# The agent's writes never record folder trust (audit of 0.5.10): a memory,
+# command or instruction file it creates or changes waits for the trust card,
+# so a prompt injection cannot make itself load in the next session.
+
+
 def _fs_write(path: Path, content: str, append: bool, session: object | None) -> str:
     existed = path.exists()
     old = ""

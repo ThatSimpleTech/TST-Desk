@@ -99,7 +99,16 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	forbidden: {
 		severity: "banner",
 		title: "Access denied",
-		body: "The provider refused the request (403). Check that the API key has access to this model and endpoint.",
+		// ERR2A-02: a 403 is not a key rejection (that is 401). The provider's
+		// own reason (region, model access, a proxy's page) is in the chat.
+		body: "The provider refused access (403). Its reason is in the chat: often a region the provider does not serve, a model this account cannot use, or a network proxy.",
+	},
+	// ERR2A-06: a Retry-After longer than TST Desk waits out (max_delay).
+	// The chat says how long and until when.
+	asked_to_wait: {
+		severity: "toast",
+		title: "Provider asked to wait",
+		body: "The provider is limiting requests and asked for a longer wait than TST Desk sits through. The chat says until when: send again then, or switch this chat to another model.",
 	},
 	rate_limited: {
 		severity: "toast",
@@ -135,6 +144,28 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	},
 	gateway_timeout: { severity: "toast", title: "Provider timed out", body: "The provider gateway timed out (504). Resend in a moment." },
 	bad_request: { severity: "toast", title: "Request rejected", body: "The provider rejected the request (400). If this repeats, report it with copy diagnostics." },
+	// ERR2A-01: codes now come from the HTTP status, so every provider
+	// failure has copy; the provider's own reason is in the chat.
+	quota_exhausted: {
+		severity: "banner",
+		title: "Out of quota",
+		body: "The provider says this account has used its quota or has no balance left (429). Waiting won't fix it: add credit or raise the limit with the provider, or switch this chat to another model.",
+	},
+	overloaded: {
+		severity: "toast",
+		title: "Provider overloaded",
+		body: "The provider is overloaded right now (529). TST Desk retried; resend in a moment.",
+	},
+	provider_unavailable: {
+		severity: "toast",
+		title: "Provider error",
+		body: "The provider failed to answer (5xx). Resend in a moment; if it repeats, try another model.",
+	},
+	request_refused: {
+		severity: "toast",
+		title: "Request refused",
+		body: "The provider refused the request. Its reason is in the chat. If this repeats, copy diagnostics and report it.",
+	},
 	not_found: { severity: "toast", title: "Model not found", body: "The provider does not serve this model (404). Check the tier model slugs in config.yaml." },
 	// Transport/parse failures — live codes emitted by provider.py exception
 	// paths (verify against _STATUS_CODE_MAP alone and you'd miss these).
@@ -396,6 +427,11 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 		// nothing in this chat can run until it points at a real folder.
 		return { severity: "banner", title: "This chat's folder is gone", body: message };
 	}
+	if (code === "data_read_only") {
+		// UPGRADE-02: a newer version's data folder. The daemon's sentence
+		// names the version; the banner from setup_state is already up.
+		return { severity: "toast", title: "Not saved: update TST Desk", body: message };
+	}
 	if (code === "workspace_not_found") {
 		// TD-1103: the user tried to open a path that doesn't exist (usually
 		// from the recents menu — the folder was moved or deleted). The fix
@@ -404,6 +440,23 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 			severity: "toast",
 			title: "Workspace not found",
 			body: `${message} If it moved, open the new location with the folder picker and remove the stale entry from the workspace menu.`,
+		};
+	}
+	if (code === "workspace_not_writable") {
+		// ERRORS-01: TST Desk keeps a .tst folder in every workspace.
+		return {
+			severity: "toast",
+			title: "Can't open this folder",
+			body: `${message} Choose a folder you can write to, or change this folder's permissions.`,
+		};
+	}
+	if (code === "internal_error") {
+		// ERRORS-01: one request failed inside the daemon; the connection
+		// and every other chat carry on.
+		return {
+			severity: "toast",
+			title: "That didn't work",
+			body: `${message} Copy diagnostics and report it if this repeats.`,
 		};
 	}
 	if (code === "policy_rule_stricter") {
@@ -416,6 +469,56 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 
 /** A store file the daemon could not read at start (ERR2B-04). A banner:
  *  the person needs to know their list may be short, and where the file is. */
+/** ERR2B-05: part of a chat's saved history could not be read. Once per chat. */
+export function eventUnreadableNotice(kind: string): NoticeSpec {
+  const why = kind
+    ? `It was written by a newer version of TST Desk ("${kind}").`
+    : "The file was damaged, for example by a crash in the middle of a save.";
+  return {
+    severity: "toast",
+    title: "Part of this chat's history could not be read",
+    body: `${why} The rest of the chat is shown and keeps working.`,
+  };
+}
+
+/** SETMODEL-04: config.yaml did not load at start; the app runs on a fallback. */
+export function configBrokenNotice(runningOn: "last_good" | "defaults"): NoticeSpec {
+  const on = runningOn === "last_good" ? "the last copy that worked" : "the shipped defaults";
+  const restore = runningOn === "last_good" ? " and can put the last working copy back" : "";
+  return {
+    severity: "banner",
+    title: "config.yaml could not be loaded",
+    body: `TST Desk started on ${on}. Settings, Configuration says what is wrong${restore}.`,
+  };
+}
+
+/** UPGRADE-02: config.yaml keys this version ignores. One line, at start. */
+export function unknownConfigKeysNotice(keys: string[]): NoticeSpec {
+  const shown = keys.length > 3 ? `${keys.slice(0, 3).join(", ")} and ${keys.length - 3} more` : keys.join(", ");
+  return {
+    severity: "toast",
+    title: "Some config.yaml settings are ignored",
+    body: `This version does not know ${shown}. A newer version may use them; otherwise check for a typo. Doctor lists them.`,
+  };
+}
+
+/** UPGRADE-02: this data folder was written by a newer version; read-only here. */
+export function newerDataNotice(version: string): NoticeSpec {
+  return {
+    severity: "banner",
+    title: "Your data was written by a newer TST Desk",
+    body: `Data was written by ${version}. Update TST Desk to keep working; nothing will be changed until then. You can still read and copy your chats, or carry on with this version after a backup in Settings → About.`,
+  };
+}
+
+export function failClosedNotice(effect: string): NoticeSpec {
+  return {
+    severity: "banner",
+    title: "A setting from a newer TST Desk is held at its safest",
+    body: effect,
+  };
+}
+
 export function storeRecoveredNotice(event: {
   store: "sessions" | "jobs" | "audit";
   kept_as: string;

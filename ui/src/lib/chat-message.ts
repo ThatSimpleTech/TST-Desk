@@ -12,7 +12,13 @@ import type { StopCheck, StopCheckItem, WorkerStep } from "./protocol";
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
  *  history small, or folded into a compaction summary. */
-export type NoticeKind = "trimmed" | "truncated" | "summarized";
+export type NoticeKind = "trimmed" | "truncated" | "summarized" | "handover";
+
+/** The tier and model that wrote a reply (JOURNEY1-10), from `assistant_model`. */
+export interface ReplyAuthor {
+  tier: "brain" | "worker" | "validator";
+  model: string;
+}
 
 export interface ChatMessage {
   id: string;
@@ -22,6 +28,8 @@ export interface ChatMessage {
   text: string;
   /** On a notice row: which one. */
   notice?: NoticeKind;
+  /** On an assistant row: who wrote its text, as the daemon said. */
+  author?: ReplyAuthor;
   /** On a "summarized" notice: the user turns the summary stands for. */
   foldedTurns?: number;
   /** Rebuilt from the saved conversation, not replayed from the log

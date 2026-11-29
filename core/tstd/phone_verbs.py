@@ -191,6 +191,8 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "set_tier",
         "set_tier_context_window",
         "set_tier_slug",
+        "split_shared_role",
+        "set_brain_every_message",
         "set_ultracode",
         "set_voice",
         "set_workspace_pin",

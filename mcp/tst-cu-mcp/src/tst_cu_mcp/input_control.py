@@ -6,7 +6,8 @@ does the same four things in the same order before the OS is touched at all:
 1. ask the kill-switch (:func:`tst_cu_mcp.safety.ensure_actuation_allowed`),
 2. validate arguments and bounds,
 3. check the foreground window against ``expect_window``, if given,
-4. delegate to the active backend.
+4. refuse a denied app under the point, or in front for keys (CU-02),
+5. delegate to the active backend.
 
 Keeping that order here, rather than in each backend, is deliberate: a new
 platform cannot ship without the kill-switch, the off-screen check or the focus
@@ -40,7 +41,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from tst_cu_mcp import safety
+from tst_cu_mcp import denied, safety
 from tst_cu_mcp.backends import get_backend
 from tst_cu_mcp.displays import list_displays
 from tst_cu_mcp.focus import assert_foreground
@@ -136,6 +137,7 @@ def move_mouse(x: float, y: float, expect_window: str | None = None) -> None:
     get_overlay().activity()
     assert_on_screen(x, y)
     assert_foreground(expect_window)
+    denied.refuse_at(x, y, "point at")
     get_overlay().pointer(x, y)
     _actuate(get_backend().move_mouse, float(x), float(y))
 
@@ -159,6 +161,7 @@ def click(
         raise ValueError(f"click count too large ({count} > {MAX_CLICK_COUNT})")
     assert_on_screen(x, y)
     assert_foreground(expect_window)
+    denied.refuse_at(x, y, "click")
     get_overlay().pointer(x, y, click=True)
     _actuate(get_backend().click, float(x), float(y), button, count)
 
@@ -194,6 +197,7 @@ def type_text(text: str, expect_window: str | None = None) -> None:
     if units > MAX_TEXT_LEN:
         raise ValueError(f"text too long ({units} UTF-16 units > {MAX_TEXT_LEN})")
     assert_foreground(expect_window)
+    denied.refuse_foreground()
     if text:
         _actuate(get_backend().type_text, text)
 
@@ -207,6 +211,7 @@ def press_keys(combo: str, expect_window: str | None = None) -> None:
     # half-pressed modifier left down on the user's keyboard.
     backend.parse_key_combo(combo)
     assert_foreground(expect_window)
+    denied.refuse_foreground()
     _actuate(backend.press_keys, combo)
 
 
@@ -218,4 +223,6 @@ def scroll(dx: int, dy: int, expect_window: str | None = None) -> None:
         raise ValueError(f"scroll magnitude too large (max {MAX_SCROLL_LINES} lines)")
     assert_foreground(expect_window)
     if dx or dy:
+        # A wheel event goes to the window under the pointer, not the one in front.
+        denied.refuse_under_pointer("scroll")
         _actuate(get_backend().scroll, int(dx), int(dy))

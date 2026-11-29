@@ -4,17 +4,19 @@
 // queue, wait — and this file is the reducer. It knows events and the
 // message list; it does not own the socket.
 
+import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import type { ChatMessage, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
-import { toChips } from "./attachments";
+import { toChips, type AttachmentChip } from "./attachments";
 import { dropSent, prependDraft, refusedSend, returnToDraft, takeSentText } from "./draft-store";
+import { forgetSentFiles, takeSentFiles, type SentFiles } from "./sent-files-held";
 import type { FirstTokenWait } from "./first-token-wait";
 import { machineOf } from "./bridged-id";
-import type { DaemonEventUnion, SessionState, SessionSummary } from "./protocol";
+import type { DaemonEventUnion, SessionState, SessionSummary, TurnAttachment } from "./protocol";
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 import { checkFromEvent } from "./stop-check";
 import { chooseBoundSession, isTerminal } from "./session-binding";
@@ -46,6 +48,11 @@ export interface ChatEventContext {
   hold: BindHold;
   /** Texts sent and not yet started or refused (TD-5023, draft-store.ts). */
   sending: string[];
+  /** Their files, so a refused send gives them back (COMPOSER-04). */
+  sendingFiles: SentFiles[];
+  /** COMPOSER-05: false for a turn_complete at or before the point this
+   *  chat's queue was set aside: a replayed old turn must not send a row. */
+  drainsAt: (seq: number | null | undefined) => boolean;
   /** Write the bound session's waiting draft save now (TD-5019). */
   flushDraft: () => void;
   /** Sent files whose send_file call the pane has not seen yet, by
@@ -53,9 +60,23 @@ export interface ChatEventContext {
   earlyFiles: Map<string, SentFileRef[]>;
 }
 
+/** A row's author is whoever wrote its latest response (JOURNEY1-10). */
+function authorFrom(state: ChatState, row: ChatMessage, responseId: string | null | undefined): void {
+  if (!responseId) return;
+  const author = state.authors[responseId];
+  if (author !== undefined) row.author = author;
+}
+
+/** The role's name as Settings shows it. */
+export function tierLabel(tier: "brain" | "worker" | "validator"): string {
+  return tier === "brain" ? "Brain" : tier === "worker" ? "Worker" : "Validator";
+}
+
 /** Re-decide the pane's session from a list and apply the choice. */
 function rebindFrom(ctx: ChatEventContext, summaries: readonly SessionSummary[]): void {
   const { state, hold } = ctx;
+  // A chat is open (the person picked one): safe start is over (CHAT-01).
+  if (state.sessionId !== null) endSafeStart();
   const choice = chooseBoundSession(
     summaries,
     state.sessionId,
@@ -64,6 +85,9 @@ function rebindFrom(ctx: ChatEventContext, summaries: readonly SessionSummary[])
     hold.boundArchived,
   );
   if (choice.action === "bind") {
+    // CHAT-01: a safe start opens on New chat; the person picks a chat.
+    // A window opened for one chat still shows it.
+    if (holdsAutoBind(state.sessionId) && windowBindSessionId() === null) return;
     ctx.switchSession(choice.sessionId, choice.turnState);
     const bound = summaries.find((s) => s.session_id === choice.sessionId);
     if (bound !== undefined) ctx.onAutoBind(bound);
@@ -190,13 +214,52 @@ function refusesSend(event: Extract<DaemonEventUnion, { type: "error" }>): boole
  *  refused send's. The newest send on its way is the refused one. When the
  *  refusal crossed turn_complete, no turn is live and the clock started for
  *  it stops; a turn that is live keeps its own. */
-function giveBackWaiting(ctx: ChatEventContext): void {
+function giveBackWaiting(ctx: ChatEventContext): boolean {
   const { state } = ctx;
   const newest = ctx.sending[ctx.sending.length - 1];
-  if (newest === undefined || ctx.queue.settle(newest) === undefined) return;
+  if (newest === undefined || ctx.queue.settle(newest) === undefined) return false;
   refusedSend(ctx.sending);
   prependDraft(state, newest);
+  giveBackFiles(ctx, newest, null);
   if (state.turnState === null) ctx.wait.end();
+  return true;
+}
+
+/** COMPOSER-04: a send from the composer the daemon refused (a file the
+ *  chat's model cannot take, any cap). It looked sent: its bubble stayed,
+ *  the draft and files were gone and the pane sat on Working. Now the
+ *  bubble goes, the text and files go back to the composer with the
+ *  reason under it, and the wait ends unless a turn is live. */
+function giveBackSend(ctx: ChatEventContext, event: Extract<DaemonEventUnion, { type: "error" }>): void {
+  const refused = refusedSend(ctx.sending);
+  if (refused === null) return;
+  returnToDraft(ctx.state, refused);
+  giveBackFiles(ctx, refused, event);
+  // The turn it was waiting for never starts. One already running keeps
+  // its own clock.
+  const live = ctx.state.turnState === "running" || ctx.state.turnState === "awaiting_approval";
+  if (!live) ctx.wait.end();
+}
+
+function giveBackFiles(
+  ctx: ChatEventContext,
+  text: string,
+  event: Extract<DaemonEventUnion, { type: "error" }> | null,
+): void {
+  const files = takeSentFiles(ctx.sendingFiles, text);
+  if (files.length === 0 && event === null) return;
+  ctx.state.refusedSend = {
+    files,
+    code: event?.code ?? "",
+    message: event?.message ?? "",
+  };
+}
+
+/** Chips for a user_turn from another window or a replay (CHAT-02). */
+function turnChips(files: readonly TurnAttachment[] | null | undefined): AttachmentChip[] {
+  return (files ?? []).map((f) =>
+    f.document == null ? { name: f.name, size: f.size } : { name: f.name, size: f.size, document: f.document },
+  );
 }
 
 export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): void {
@@ -215,8 +278,13 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.begin();
       // The daemon took one of our sends: the composer it emptied is saved
       // now, not after the debounce (TD-5019).
-      const sentText = takeSentText(ctx.sending, event.content);
-      if (sentText !== null) ctx.flushDraft();
+      // CHAT-02: the text as typed, not the copy with a file's body in it.
+      const shown = event.typed ?? event.content;
+      const sentText = takeSentText(ctx.sending, shown);
+      if (sentText !== null) {
+        forgetSentFiles(ctx.sendingFiles, sentText);
+        ctx.flushDraft();
+      }
       // A Send now row waiting for this (TD-5112) leaves the queue strip; its
       // row lands below, where the model read it.
       const steered = sentText === null ? undefined : ctx.queue.settle(sentText);
@@ -236,18 +304,18 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         last.role === "user" &&
         last.turnId === undefined &&
         last.restored !== true &&
-        last.text === event.content
+        (last.text === shown || (sentText !== null && last.text === sentText))
       ) {
         last.turnId = event.turn_id;
         return;
       }
       const userIndex = nextUserIndex(state);
-      const chips = steered === undefined ? [] : toChips(steered.attachments);
+      const chips = steered === undefined ? turnChips(event.attachments) : toChips(steered.attachments);
       state.messages.push({
         id: ctx.allocateId(),
         role: "user",
         // Our own steer reads as typed, with its chips, as an echo would.
-        text: steered?.text ?? event.content,
+        text: steered?.text ?? shown,
         complete: true,
         at: Date.now(),
         attachments: chips.length === 0 ? undefined : chips,
@@ -302,6 +370,28 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       }
       return;
     }
+    case "assistant_model": {
+      if (event.session_id !== state.sessionId) return;
+      // JOURNEY1-10: who writes this response. A change of tier mid-chat is
+      // the hand-over the person should see, in both routing modes.
+      const author = { tier: event.tier, model: event.model };
+      state.authors[event.response_id] = author;
+      if (state.lastTier !== null && state.lastTier !== event.tier) {
+        // A hand-over mid-turn: the reply so far is the other tier's and
+        // is done, or it would stay open under the notice (TD-5393 review).
+        sealInFlightAssistant(state);
+        state.messages.push({
+          id: ctx.allocateId(),
+          role: "notice",
+          notice: "handover",
+          text: `Now on ${tierLabel(event.tier)} · ${event.model}`,
+          complete: true,
+          at: Date.now(),
+        });
+      }
+      state.lastTier = event.tier;
+      return;
+    }
     case "assistant_delta": {
       if (event.session_id !== state.sessionId) return;
       // A delta is proof a turn is in flight (TD-1714) — the only honest
@@ -315,6 +405,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // Append in place: the message object keeps its identity so the
         // keyed list never re-mounts the row while streaming.
         markResponse(last, event.response_id);
+        authorFrom(state, last, event.response_id);
         appendText(last, event.delta);
         // The first content token seals the thinking phase: stamp the
         // elapsed once, so the disclosure can stop counting (TD-1902).
@@ -333,6 +424,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // Marked while still empty, which is where its response began.
         const row = state.messages[state.messages.length - 1];
         markResponse(row, event.response_id);
+        authorFrom(state, row, event.response_id);
         appendText(row, event.delta);
       }
       return;
@@ -366,6 +458,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // queued behind a reply that never came, and sending one would answer
       // for the user. They wait for Continue or a send of their own.
       if (event.error_code === "interrupted_by_restart") return;
+      if (!ctx.drainsAt(event.seq)) return;
       ctx.queue.flushHead();
       // A Send now that no tool batch took (TD-5112) is the daemon's next
       // turn: its first-token clock starts now, as a send's does. Whether a
@@ -452,7 +545,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         event.code !== "message_not_saved"
       ) {
         if (refusesSend(event) && (event.session_id == null || event.session_id === state.sessionId)) {
-          giveBackWaiting(ctx);
+          if (!giveBackWaiting(ctx)) giveBackSend(ctx, event);
         }
         return;
       }

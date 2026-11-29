@@ -28,12 +28,14 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    PrivateAttr,
     ValidationError,
     ValidationInfo,
     field_validator,
     model_validator,
 )
 
+from .data_version import newer_writer, tolerated
 from .effort import DEFAULT_EFFORT, LEGACY_ULTRACODE, EffortLevel
 from .endpoint_gate import ModelConcurrencyConfig
 from .hooks_config import HooksConfig
@@ -155,18 +157,48 @@ def allocate_credential_id(name: str, existing: set[str]) -> str:
     raise ConfigError(f"Could not allocate a credential id for {name!r}")
 
 
-def resolve_credential_id(tier: TierConfig) -> str | None:
+def resolve_credential_id(tier: TierConfig, config: ModelConfig | None = None) -> str | None:
     """Keychain account a tier will send, or None when it sends no key.
 
     A bound id always wins, including on loopback (a local server can
     require ``--api-key``). Unbound loopback stays keyless (TD-1801).
-    Unbound remote keeps the historical ``openrouter`` account.
+    Unbound remote sends the historical ``openrouter`` key only when its
+    ``base_url`` is that key's own host (DOCS2-05): a company gateway written
+    without ``credential`` gets no key and keeps its own URL, instead of
+    being sent to OpenRouter with the person's OpenRouter key. The host is
+    *config*'s ``credentials.openrouter.base_url``, or the shipped one.
     """
     if tier.credential:
         return tier.credential
     if is_loopback_url(tier.base_url):
         return None
-    return DEFAULT_CREDENTIAL_ID
+    if _same_host(tier.base_url, _default_credential_url(config)):
+        return DEFAULT_CREDENTIAL_ID
+    return None
+
+
+def _default_credential_url(config: ModelConfig | None) -> str:
+    if config is not None:
+        cred = config.credentials.get(DEFAULT_CREDENTIAL_ID)
+        if cred is not None and cred.base_url:
+            return cred.base_url
+    return _shipped_default_credential_url()
+
+
+@lru_cache(maxsize=1)
+def _shipped_default_credential_url() -> str:
+    loaded = yaml.safe_load(default_config_yaml())
+    creds = loaded.get("credentials") if isinstance(loaded, dict) else None
+    entry = creds.get(DEFAULT_CREDENTIAL_ID) if isinstance(creds, dict) else None
+    url = entry.get("base_url") if isinstance(entry, dict) else None
+    return url if isinstance(url, str) else ""
+
+
+def _same_host(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    left, right = urlsplit(a.strip()), urlsplit(b.strip())
+    return (left.scheme, left.hostname, left.port) == (right.scheme, right.hostname, right.port)
 
 
 def is_openrouter_family(credential_id: str) -> bool:
@@ -199,7 +231,7 @@ def resolve_base_url(config: ModelConfig, tier: TierConfig) -> str:
 
     Bound (or implicit) credential host first; otherwise the tier URL.
     """
-    return credential_base_url(config, resolve_credential_id(tier)) or tier.base_url
+    return credential_base_url(config, resolve_credential_id(tier, config)) or tier.base_url
 
 
 def apply_credential_host(config: ModelConfig, tier: TierConfig) -> TierConfig:
@@ -529,6 +561,10 @@ class Preset(BaseModel):
     brain: TierConfig | None = None
     worker: TierConfig | None = None
     validator: TierConfig | None = None
+    # JOURNEY1-10: Brain opens every message the person sends, instead of
+    # only a chat's first model calls. Off by default: it adds at least one
+    # Brain call per message.
+    brain_every_message: bool = False
     # Which agent loop a chat on this entry uses (TD-5239). None = the
     # global ``engine.kind``, what every entry meant before.
     engine: Literal["native", "grok"] | None = None
@@ -1053,6 +1089,13 @@ class SandboxDefaults(BaseModel):
     network: Literal["deny", "allowlist"] = "deny"
     auto_allow: bool = False
     hidden_paths: list[str] = Field(default_factory=list, max_length=100)
+    # TD-5399: closed by a newer version's unknown sandbox setting; a
+    # workspace cannot loosen it then (shell_sandbox.effective).
+    _locked: bool = PrivateAttr(default=False)
+
+    @property
+    def locked(self) -> bool:
+        return self._locked
 
     @field_validator("default", mode="before")
     @classmethod
@@ -1084,6 +1127,10 @@ class EmbeddingsConfig(BaseModel):
     filled ``base_url`` never causes a spawn.
     """
 
+    #: ENT2-03: off unless the person turns it on. Each turn sends the message
+    #: and every memory note to ``base_url``, so a filled URL alone (every
+    #: install's copied config.yaml has one) sends nothing.
+    enabled: bool = False
     base_url: str = ""
     model: str = ""
     timeout_seconds: float = Field(default=2.0, gt=0)
@@ -1526,7 +1573,11 @@ class RemoteConfig(BaseModel):
 
     ``port`` pins the listener port (TD-5005). 0 means the port the
     listener last used while remote attach was on, else a random one.
+    Unknown keys are refused (TD-5160, TD-5399): ignored, a misspelt key
+    here was dropped without a word.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     bind: str = ""
     port: int = 0
@@ -1813,6 +1864,40 @@ class JudgmentsConfig(BaseModel):
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
+    # TD-5399: a top-level key this build does not know is caught, then
+    # ignored and named (or, for a safety section, handled as one), not
+    # dropped without a word.
+    model_config = ConfigDict(extra="forbid")
+
+    # UPGRADE-02: keys this build does not know (a newer build's settings,
+    # or a typo), ignored at load and named in the window. Dotted paths.
+    _unknown_keys: list[str] = PrivateAttr(default_factory=list)
+
+    # TD-5399: what a newer version's unknown safety settings turned off or
+    # on here, each a sentence for the banner and Doctor.
+    _fail_closed: list[str] = PrivateAttr(default_factory=list)
+
+    @property
+    def unknown_keys(self) -> list[str]:
+        return list(self._unknown_keys)
+
+    @property
+    def fail_closed(self) -> list[str]:
+        return list(self._fail_closed)
+
+    def closed(self, section: str) -> bool:
+        """Whether a newer version's unknown *section* setting closed it (TD-5399)."""
+        return bool(self._fail_closed) and any(
+            k == section or k.startswith(section + ".") for k in self._unknown_keys
+        )
+
+    @property
+    def policy_closed(self) -> bool:
+        """A newer version's unknown ``policy`` key: every tool asks (TD-5399)."""
+        return bool(self._fail_closed) and any(
+            k == "policy" or k.startswith("policy.") for k in self._unknown_keys
+        )
+
     # Empty is a valid catalog (TD-5172): a new install has no model yet,
     # and the first-run walkthrough adds one.
     presets: dict[str, Preset] = Field(default_factory=dict)
@@ -2029,16 +2114,17 @@ class ModelConfig(BaseModel):
         when there is none.
         """
 
-        def local(name: str) -> bool:
-            entry = self.presets.get(name)
-            if entry is None or not entry.has_tiers:
-                return False
-            tiers = [t for tier in entry.tier_map().values() for t in (tier, *tier.fallbacks)]
-            return all(is_loopback_url(resolve_base_url(self, tier)) for tier in tiers)
-
-        if local(self.active_preset):
+        if self.entry_is_local(self.active_preset):
             return self.active_preset
-        return next((name for name in self.presets if local(name)), None)
+        return next((name for name in self.presets if self.entry_is_local(name)), None)
+
+    def entry_is_local(self, name: str) -> bool:
+        """Every role of entry *name*, and every backup, calls a server on this computer."""
+        entry = self.presets.get(name)
+        if entry is None or not entry.has_tiers:
+            return False
+        tiers = [t for tier in entry.tier_map().values() for t in (tier, *tier.fallbacks)]
+        return all(is_loopback_url(resolve_base_url(self, tier)) for tier in tiers)
 
     def requires_api_key(self) -> bool:
         """Whether the active preset will send at least one key (TD-1801, TD-1717).
@@ -2050,7 +2136,7 @@ class ModelConfig(BaseModel):
         """
         if not self.has_model():
             return False
-        return any(resolve_credential_id(t) is not None for t in self.tiers().values())
+        return any(resolve_credential_id(t, self) is not None for t in self.tiers().values())
 
 
 class ConfigError(Exception):
@@ -2238,16 +2324,121 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
 
     _merge_shipped_credential_hosts(data, _shipped())
 
-    try:
-        config = ModelConfig.model_validate(data)
-    except ValidationError as e:
-        # Convert pydantic errors into actionable messages naming the key.
-        details = "; ".join(
-            f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()
-        )
-        raise ConfigError(f"Invalid model configuration in {source}: {details}") from e
+    # UPGRADE-02: a key this build does not know is ignored and named, not
+    # a refusal to start; every key it does know keeps its full validation.
+    # The file itself is never changed here, so the key survives.
+    candidate: dict[str, Any] = data
+    unknown: list[str] = []
+    # TD-5399: a strict section's unknown key is tolerated only in data a
+    # newer version wrote, and then the section fails closed.
+    newer = newer_writer()
+    for _ in range(_MAX_UNKNOWN_PASSES):
+        try:
+            config = ModelConfig.model_validate(candidate)
+        except ValidationError as e:
+            errors = e.errors()
+            extras = [err for err in errors if _ignorable(err["loc"], err["type"])]
+            if len(extras) < len(errors):
+                raise _config_error(e, source) from e
+            stripped = copy.deepcopy(candidate)
+            if not all(_drop_path(stripped, err["loc"]) for err in extras):
+                raise _config_error(e, source) from e
+            unknown += [".".join(str(p) for p in err["loc"]) for err in extras]
+            candidate = stripped
+            continue
+        config._unknown_keys = unknown
+        if newer is not None:
+            config._fail_closed = _close_sections(config, unknown, newer)
+        if unknown:
+            _config_log.warning(
+                "config.yaml has keys this version does not know; they are ignored",
+                extra={"extra_fields": {"keys": unknown}},
+            )
+        return config
+    raise ConfigError(f"Invalid model configuration in {source}: too many unknown keys")
 
-    return config
+
+_MAX_UNKNOWN_PASSES = 8
+
+
+#: Sections where an ignored, misspelt off switch would leave something on
+#: that the person meant to turn off (TD-5160), so an unknown key there stays
+#: an error at load.
+STRICT_SECTIONS = frozenset({"shell", "sandbox", "policy", "remote"})
+
+
+def _ignorable(loc: tuple[int | str, ...], kind: str) -> bool:
+    """An unknown key a newer build may have written, not a refusal on purpose.
+
+    A preset's ``overrides`` is a whitelist (what one model entry may change)
+    and a :data:`STRICT_SECTIONS` key may be a misspelt off switch, so both
+    stay errors (TD-5160), unless a newer version wrote this data (TD-5399):
+    then an override is ignored and named, and a strict section fails closed.
+    """
+    if kind != "extra_forbidden":
+        return False
+    if "overrides" in loc or (loc and loc[0] in STRICT_SECTIONS):
+        return tolerated(".".join(str(p) for p in loc))
+    return True
+
+
+def _close_sections(config: ModelConfig, unknown: list[str], newer: str) -> list[str]:
+    """Run each strict section with an unknown key at its most restrictive setting.
+
+    The manager's rule for TD-5399: ignoring a newer version's key there could
+    drop a restriction it added, so the section closes instead. Returns one
+    sentence per section, naming the key and the effect.
+    """
+    by_section: dict[str, list[str]] = {}
+    for key in unknown:
+        head = key.split(".", 1)[0]
+        if head in STRICT_SECTIONS:
+            by_section.setdefault(head, []).append(key)
+    effects: list[str] = []
+    for section, keys in sorted(by_section.items()):
+        named = ", ".join(keys)
+        if section == "shell":
+            config.shell.read_only.enabled = False
+            effect = "no shell command runs without asking"
+        elif section == "sandbox":
+            if config.sandbox.default != "require":
+                config.sandbox.default = "on"
+            config.sandbox.auto_allow = False
+            config.sandbox.network = "deny"
+            config.sandbox._locked = True
+            effect = "the shell sandbox is on, with no network and nothing auto-allowed"
+        elif section == "remote":
+            config.remote.bind = ""
+            effect = "remote attach is off"
+        else:  # policy: no user-level section here; the daemon reads this list
+            effect = "every tool asks for approval (skip all approvals is off)"
+        effects.append(
+            f"{effect[0].upper()}{effect[1:]} because this data was written by TST Desk "
+            f"{newer}, whose setting {named} this version does not know."
+        )
+    return effects
+
+
+def _config_error(e: ValidationError, source: Path) -> ConfigError:
+    """Pydantic errors as an actionable message naming each key."""
+    details = "; ".join(
+        f"{'.'.join(str(p) for p in err['loc'])}: {err['msg']}" for err in e.errors()
+    )
+    return ConfigError(f"Invalid model configuration in {source}: {details}")
+
+
+def _drop_path(data: Any, loc: tuple[int | str, ...]) -> bool:
+    """Remove the key at *loc* from nested dicts and lists; False when it is not there."""
+    node = data
+    for part in loc[:-1]:
+        try:
+            node = node[part]
+        except (KeyError, IndexError, TypeError):
+            return False
+    if loc and isinstance(node, dict) and loc[-1] in node:
+        del node[loc[-1]]
+        return True
+    return False
 
 
 @lru_cache(maxsize=1)

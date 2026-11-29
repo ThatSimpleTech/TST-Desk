@@ -100,6 +100,8 @@ async def inject_steers(
                 steer=point,
                 # Line comments sent mid-turn keep their anchors (TD-5132).
                 line_comments=queued.line_comments,
+                typed=queued.typed,
+                attachments=queued.attachments,
                 seq=1,
             )
         )

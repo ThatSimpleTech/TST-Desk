@@ -7,6 +7,7 @@
 	import { startBackground } from '$lib/backgrounds/store.svelte.js';
 	import { connect, disconnect } from '$lib/connection-status.svelte.js';
 	import { startMachines } from '$lib/machines.svelte.js';
+	import { beginSafeStart } from '$lib/safe-start.svelte.js';
 
 	let { children } = $props();
 
@@ -19,6 +20,8 @@
 		// The picked background (TD-5202) follows the OS reduced-motion
 		// setting and choices made in the app's other windows.
 		const offBackground = startBackground();
+		// CHAT-01: a safe start, if one was asked for, before the first list.
+		if (!isQuickEntry) beginSafeStart();
 		connect();
 		return () => {
 			offMachines();

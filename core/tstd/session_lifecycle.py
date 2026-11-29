@@ -18,9 +18,11 @@ the loop still owes the user a turn.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
+from . import folder_trust
 from .boundary_config import (
     BoundaryConfig,
     CapsSection,
@@ -28,11 +30,20 @@ from .boundary_config import (
     boundary_source,
     configured_spend_from_mapping,
 )
+from .card_masks import redact_for_card
 from .config import ConfigError
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .policy import PolicyConfig, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
-from .protocol import ConfigTrust, LoosenedSetting, build_error
+from .protocol import (
+    ConfigTrust,
+    FolderTrust,
+    FolderTrustFile,
+    FolderTrustLocal,
+    FolderTrustLocalFile,
+    LoosenedSetting,
+    build_error,
+)
 from .session import Session, SessionRegistry
 from .session_persist import SessionPersist
 from .session_store import SessionStore
@@ -183,6 +194,96 @@ async def move_session(
     return None
 
 
+# The card shows each file's text up to this many characters, and this many
+# files (SECUX2-01). Anything it cannot show is not trusted by it.
+_CARD_TEXT_CAP = 256_000
+_CARD_FILES = 50
+
+
+def _card_file(
+    workspace: str, item: folder_trust.ProjectFile, view: folder_trust.FolderView
+) -> FolderTrustFile:
+    path = Path(folder_trust.real(workspace)) / item.path
+    # Read once: the hash is of the very bytes the card shows. Reading the
+    # text and hashing the file apart let a change in between be trusted
+    # unseen (audit of 0.5.10).
+    try:
+        data = path.read_bytes()
+    except OSError:
+        data = None
+    text = data.decode("utf-8", errors="replace") if data is not None else ""
+    # A secret-shaped value is masked for display only, each mask saying how
+    # much it hides, and the hash is of the raw bytes, so the file can be
+    # trusted (audit of 0.5.11: ordinary docs text such as an ssh:// URL or a
+    # `KEY=your-key-here` example tripped the pattern and could never be).
+    card = redact_for_card(text)
+    # Judged on what the card shows: a mask's label can make it longer.
+    whole = data is not None and len(card.text) <= _CARD_TEXT_CAP
+    return FolderTrustFile(
+        kind=item.kind,
+        path=item.path,
+        # What is logged, saved and sent to a phone or another computer: the
+        # log redactor's version. This computer's window also gets the card's
+        # own text, in memory only (folder_trust_local, TD-5401).
+        text=redact_secrets(card.text[:_CARD_TEXT_CAP]),
+        truncated=not whole,
+        changed=item.path in view.changed,
+        hidden=card.hidden,
+        refusal=card.refusal,
+        sha256=hashlib.sha256(data).hexdigest()
+        if whole and not card.refusal and data is not None
+        else "",
+    )
+
+
+def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | None:
+    """The card's own text for this computer's window only, or None (TD-5401).
+
+    Never logged, saved or sent elsewhere: the daemon writes it straight to
+    a loopback window's connection. Each file's ``marks`` are where it shows
+    a value the log redactor would mask.
+    """
+    payload = folder_trust_payload(workspace)
+    if payload is None:
+        return None
+    root = Path(folder_trust.real(workspace))
+    files: list[FolderTrustLocalFile] = []
+    for item in payload.files:
+        try:
+            data = (root / item.path).read_bytes()
+        except OSError:
+            continue
+        card = redact_for_card(data.decode("utf-8", errors="replace"))
+        text = card.text[:_CARD_TEXT_CAP]
+        marks = [[a, b] for a, b in card.marks if b <= len(text)]
+        files.append(
+            FolderTrustLocalFile(
+                path=item.path,
+                text=text,
+                marks=marks,
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+        )
+    return FolderTrustLocal(session_id=session_id, files=files)
+
+
+def folder_trust_payload(workspace: str) -> FolderTrust | None:
+    """The folder trust card's payload, or None when nothing waits (SECUX2-01)."""
+    store = folder_trust.bound()
+    if store is None:
+        return None
+    view = store.recent_view(workspace)
+    if view.state not in ("pending", "declined"):
+        return None
+    return FolderTrust(
+        folder=view.folder,
+        state=view.state,
+        files=[_card_file(workspace, f, view) for f in view.files[:_CARD_FILES]],
+        more=max(0, len(view.files) - _CARD_FILES),
+        trusted_kinds=sorted(view.trusted_kinds),
+    )
+
+
 def _config_trust(session: Session) -> ConfigTrust | None:
     """The trust card's payload: only when the daemon gates and there is something to ask."""
     view = session.config_view
@@ -197,6 +298,9 @@ def _config_trust(session: Session) -> ConfigTrust | None:
             LoosenedSetting(key=item.key, value=item.value, default=item.default)
             for item in view.loosened
         ],
+        setup_command=next(
+            (item.value for item in view.loosened if item.key == "worktree.setup"), None
+        ),
     )
 
 
@@ -237,6 +341,7 @@ def boundary_update_event(session: Session, source: str) -> BoundaryUpdateEvent:
         attachments=cfg.attachments,
         spend_configured=configured,
         config_trust=_config_trust(session),
+        folder_trust=folder_trust_payload(session.workspace_path),
         seq=1,
     )
 

@@ -17,9 +17,12 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from .audit import AuditStore
+
+if TYPE_CHECKING:
+    from .cost import PriorSpend
 
 Scope = Literal["turn", "session", "day", "tier"]
 UsageBucket = Literal["session", "day", "week"]
@@ -223,3 +226,57 @@ def export_csv(store: AuditStore, path: Path) -> int:
         writer.writeheader()
         writer.writerows(rows)
     return len(rows)
+
+
+def session_spend(store: AuditStore, session_id: str) -> PriorSpend:
+    """Everything *session_id* has spent, from its model calls (JOURNEY1-14).
+
+    Classifier calls count apart, as the tracker counts them. "Today" is the
+    local day, as the ``costs`` view and the tracker reckon it.
+    """
+    return _spend(store._conn, session_id)
+
+
+def session_spend_from_file(path: Path, session_id: str) -> PriorSpend:
+    """:func:`session_spend` read straight from the file, read-only, migrating nothing.
+
+    For a run whose own audit log is in memory (TD-5403 review): the chat's
+    spend is still in the file. Raises ``sqlite3.Error`` if it cannot be read.
+    """
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        return _spend(conn, session_id)
+    finally:
+        conn.close()
+
+
+def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:
+    from .cost import PriorSpend
+
+    rows = conn.execute(
+        "SELECT tier, is_classifier, SUM(cost), SUM(prompt_tokens + completion_tokens),"
+        " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
+        " = date('now', 'localtime') THEN cost ELSE 0 END),"
+        " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
+        " = date('now', 'localtime') THEN prompt_tokens + completion_tokens ELSE 0 END)"
+        " FROM model_calls WHERE session_id = ? GROUP BY tier, is_classifier",
+        (session_id,),
+    ).fetchall()
+    by_tier: dict[str, float] = {}
+    tokens = today_tokens = 0
+    today = classifier = 0.0
+    for tier, is_classifier, cost, toks, day_cost, day_toks in rows:
+        if is_classifier:
+            classifier += float(cost or 0.0)
+            continue
+        by_tier[str(tier)] = by_tier.get(str(tier), 0.0) + float(cost or 0.0)
+        tokens += int(toks or 0)
+        today += float(day_cost or 0.0)
+        today_tokens += int(day_toks or 0)
+    return PriorSpend(
+        by_tier=by_tier,
+        tokens=tokens,
+        today_cost=today,
+        today_tokens=today_tokens,
+        classifier_cost=classifier,
+    )

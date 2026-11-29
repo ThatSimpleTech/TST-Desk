@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 
 from ..cu_indicators import hide_real_display_for_screenshot
 from ..desktop import DesktopDriver, DesktopError
+from ..desktop.denied import refuse_if_denied
 from ..desktop.grounding_client import GroundingLocator, GroundingResult
 from ..desktop.settle import (
     AFTER_MS_SCHEMA,
@@ -128,7 +129,8 @@ def register_desktop_tools(registry: ToolRegistry) -> None:
             name="desktop_type",
             description=(
                 "Type Unicode at the current keyboard focus. Does not move "
-                "focus — click a field first. The typed text is never logged. "
+                "focus — click a field first. The typed text is not kept: logs, "
+                "history and the audit log record only how many characters were typed. "
                 "settle_ms (0-5000) waits, then the result includes foreground_window."
             ),
             parameters={
@@ -227,6 +229,7 @@ async def desktop_screenshot(
     # wait twice — the sidecar tool has its own after_ms (TD-4847).
     wait_ms = bound_ms(after_ms, name="after_ms")
     await pause(wait_ms)
+    await refuse_if_denied(driver)  # CU-02
     with hide_real_display_for_screenshot():
         raw = await driver.screenshot(display=display)
     png = _png_from_driver_json(raw)
@@ -248,6 +251,7 @@ async def desktop_move(
     expect_window: str | None = None,
     tool_call_id: str = "",
 ) -> str:
+    await refuse_if_denied(driver)  # CU-02
     return await driver.move(x=x, y=y, expect_window=expect_window)
 
 
@@ -266,6 +270,7 @@ async def desktop_click(
 ) -> str:
     # Bound before aiming so a bad settle_ms does not capture or click.
     wait_ms = bound_ms(settle_ms, name="settle_ms")
+    await refuse_if_denied(driver)  # CU-02
     aimed_x, aimed_y, grounding = await aim_desktop_click(
         driver,
         x,
@@ -273,6 +278,10 @@ async def desktop_click(
         target=target or "",
         client=grounding_client,
     )
+    # The grounding call takes seconds; the window in front may have changed
+    # since the check above, so ask again right before the click (CU-02).
+    # The driver checks the window under the point itself, last of all.
+    await refuse_if_denied(driver)
     raw = await driver.click(
         x=aimed_x,
         y=aimed_y,
@@ -292,6 +301,7 @@ async def desktop_type(
     settle_ms: int | None = None,
 ) -> str:
     wait_ms = bound_ms(settle_ms, name="settle_ms")
+    await refuse_if_denied(driver)  # CU-02
     raw = await driver.type_text(text=text, expect_window=expect_window)
     return await with_foreground(raw, driver, wait_ms)
 
@@ -308,6 +318,7 @@ async def desktop_scroll(
     settle_ms: int | None = None,
 ) -> str:
     wait_ms = bound_ms(settle_ms, name="settle_ms")
+    await refuse_if_denied(driver)  # CU-02
     raw = await driver.scroll(dx=dx, dy=dy, x=x, y=y, expect_window=expect_window)
     return await with_foreground(raw, driver, wait_ms)
 

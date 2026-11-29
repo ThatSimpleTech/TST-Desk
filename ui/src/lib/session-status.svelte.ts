@@ -21,6 +21,8 @@ import type {
   AttachmentLimits,
   BoundaryUpdate,
   ConfigTrust,
+  FolderTrust,
+  FolderTrustLocalFile,
   DaemonEventUnion,
   EffortLevel,
 } from "./protocol";
@@ -62,6 +64,11 @@ export const session = $state({
    *  Null when there is nothing to ask. Pending and declined mean the
    *  session runs on the packaged defaults. */
   configTrust: null as ConfigTrust | null,
+  /** SECUX2-01: the project's own files waiting on the folder's trust. */
+  folderTrust: null as FolderTrust | null,
+  // TD-5401: the card's own text, for this computer's window only. Held in
+  // memory here and never saved; the logged card above is redacted.
+  folderTrustLocal: null as Record<string, FolderTrustLocalFile> | null,
   /** Attachment caps for the composer (TD-1709). Held separately from
    *  `boundary` because it is never null: the composer has to judge a
    *  dropped file before any session is bound, and the shipped defaults are
@@ -121,6 +128,8 @@ export function resetSession(): void {
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;
+  session.folderTrust = null;
+  session.folderTrustLocal = null;
   session.attachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS };
   session.tier = "brain";
   session.tierOverride = null;
@@ -189,6 +198,12 @@ export function ingestEvent(event: DaemonEventUnion): void {
       if (event.attachments !== undefined) session.attachmentLimits = event.attachments;
       session.spendConfigured = event.spend_configured === true;
       session.configTrust = event.config_trust ?? null;
+      session.folderTrust = event.folder_trust ?? null;
+      if (session.folderTrust === null) session.folderTrustLocal = null;
+      break;
+    case "folder_trust_local":
+      // Only for the chat this window shows; never written anywhere.
+      session.folderTrustLocal = Object.fromEntries(event.files.map((f) => [f.path, f]));
       break;
     case "tier_state":
       session.tier = event.tier;
@@ -250,6 +265,15 @@ export function openWorkspace(path: string): void {
 /** Trust or decline the followed session's workspace config (TD-5113).
  *  Only this computer decides: a session on another computer is refused
  *  here, as the daemon would. False when nothing was sent. */
+/** SECUX2-01: trust, or not, this chat's project's own instructions. */
+export function decideFolderTrust(trust: boolean): boolean {
+  if (session.sessionId === null || session.folderTrust === null || isBridged(session.sessionId)) return false;
+  // Trust covers the text the card showed, file by file (review of TD-5380).
+  const shown: Record<string, string> = {};
+  for (const file of session.folderTrust.files) if (file.sha256) shown[file.path] = file.sha256;
+  return client?.send({ type: "decide_folder_trust", session_id: session.sessionId, trust, shown }) ?? false;
+}
+
 export function decideWorkspaceTrust(accept: boolean): boolean {
   const trust = session.configTrust;
   if (session.sessionId === null || trust === null || isBridged(session.sessionId)) return false;
@@ -283,6 +307,8 @@ export function focusSession(
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;
+  session.folderTrust = null;
+  session.folderTrustLocal = null;
   session.attachmentLimits = { ...DEFAULT_ATTACHMENT_LIMITS };
   session.tier = "brain";
   session.tierOverride = null;

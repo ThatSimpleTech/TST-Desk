@@ -100,11 +100,14 @@ export function nextUserIndex(state: ChatState): number | undefined {
 }
 
 /** What a notice row says. The summary's own text sits behind its fold. */
-export function noticeCopy(row: Pick<ChatMessage, "notice" | "foldedTurns">): string {
+export function noticeCopy(
+  row: Pick<ChatMessage, "notice" | "foldedTurns"> & { text?: string },
+): string {
   if (row.notice === "summarized") {
     const turns = row.foldedTurns ?? 0;
     return `${turns} earlier ${turns === 1 ? "turn was" : "turns were"} summarized to save room.`;
   }
+  if (row.notice === "handover") return row.text ?? "";
   if (row.notice === "truncated") return "Older messages in this chat are not shown.";
   return "Earlier messages in this chat can't be shown.";
 }

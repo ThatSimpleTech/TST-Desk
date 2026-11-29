@@ -28,7 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from .abortable import until_abort
+from . import cu_gate
+from .abortable import call_until_abort, until_abort
 from .audit_writer import ModelCallSink, forward_classifier_judgment
 from .autonomy import (
     AmbiguousClassifier,
@@ -129,6 +130,7 @@ from .progress_guard import (
 from .prompt_images import cap_prompt_images
 from .protocol import (
     AssistantDelta,
+    AssistantModel,
     AssistantReasoning,
     ContextCompacted,
     DaemonEvent,
@@ -179,6 +181,7 @@ from .tools.consult import offered_tools
 from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.tool_search import TOOL_SEARCH_NAME
+from .tools.typed_text import mask_typed_text
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -537,6 +540,14 @@ async def _interactive_guard(
     return True
 
 
+#: JOURNEY1-14: the chat's earlier spend could not be read, so its budget
+#: cannot be checked. A pause, not $0; Resume goes on without it.
+SPEND_UNKNOWN = (
+    "TST Desk could not read this chat's earlier spend, so its budget cannot be "
+    "checked. Resume to go on without it."
+)
+
+
 def _cap_violation(
     session: Session,
     tracker: CostTracker,
@@ -657,6 +668,8 @@ async def _refuse_prompt(
             content=queued.display,
             run_permissions=queued.run_permissions,
             line_comments=queued.line_comments,
+            typed=queued.typed,
+            attachments=queued.attachments,
             seq=1,
         )
     )
@@ -664,6 +677,24 @@ async def _refuse_prompt(
     note = f"{HOOK_BLOCKED_NOTE}{reason}"
     await session.event_log.add(AssistantDelta(session_id=session.id, delta=note, seq=1))
     await _emit_turn_complete(session, tier, turn_start, tracker, error_code="hook_blocked")
+
+
+def brain_opens_this_message(
+    session: Session, config: ModelConfig, queued: QueuedUserMessage
+) -> bool:
+    """Whether the team's "Brain opens every message" applies to this turn.
+
+    An unattended run's continue prompts are not the person's messages: the
+    Brain opens the run, and its steps go on with the chat's count (TD-5393
+    review), or every step would be a Brain call. The mark is on the queued
+    message itself, so the person's own message is never taken for one.
+    """
+    if queued.autonomy_step:
+        return False
+    if session.brain_every_message is not None:
+        return session.brain_every_message()
+    team = config.presets.get(config.active_preset)
+    return bool(team is not None and team.brain_every_message)
 
 
 async def _finish_stopped_turn(
@@ -1009,6 +1040,16 @@ async def _stream_turn_reply(
                 )
 
         async def run() -> StreamResult:
+            # JOURNEY1-10: say who writes this response, before its text.
+            await session.event_log.add(
+                AssistantModel(
+                    session_id=session.id,
+                    response_id=response_id,
+                    tier=tier,
+                    model=model_slug,
+                    seq=1,
+                )
+            )
             result = await _stream_and_parse(
                 provider,
                 model_slug,
@@ -1295,7 +1336,8 @@ async def _build_assistant_tool_call(
                 session_id=session.id,
                 tool_call_id=tc_id,
                 name=tc_name,
-                arguments=parsed_args,
+                # CU-08: the log and the screen get the length of typed text.
+                arguments=mask_typed_text(tc_name, parsed_args),
                 decision_class=decision_class,
                 seq=1,
             )
@@ -1304,6 +1346,17 @@ async def _build_assistant_tool_call(
         await session.open_cu_session(tc_name)
 
     return provider_tool_calls
+
+
+def _cu_offered(
+    definitions: list[ProviderToolDefinition] | None,
+) -> list[ProviderToolDefinition] | None:
+    """CU-01: desktop and browser tools are not offered while computer use is off or stopped."""
+    if definitions is None or cu_gate.closed_reason() is None:
+        return definitions
+    return [
+        d for d in definitions if d.function is None or not cu_gate.is_gated_tool(d.function.name)
+    ]
 
 
 def _image_part(mime: str, data: bytes) -> dict[str, Any]:
@@ -1602,6 +1655,7 @@ async def _fit_prompt(
         tool_definitions,
         carry=carry_for(session),
         summarizer=summarizer,
+        abort=session,
     )
     if compaction is not None:
         messages[:] = compacted
@@ -1774,9 +1828,28 @@ async def agent_loop(
     # it (TD-1708).  This name is an alias — never rebind the list.
     messages = session.conversation
     tracker = CostTracker(config)
+    # JOURNEY1-14: carry what this chat spent before this loop started, so
+    # the meter and the spend cap go on across a restart. Before the tracker
+    # is published, so nothing recorded meanwhile is counted twice. A read
+    # that fails must not start the chat at $0: it pauses, and says why.
+    spend_unknown = False
+    if session.prior_spend_loader is not None:
+        try:
+            tracker.carry(await session.prior_spend_loader())
+        except Exception:
+            spend_unknown = True
+            log.exception(
+                "could not read this chat's earlier spend",
+                extra={"extra_fields": {"session_id": session.id}},
+            )
     # TD-1201: reachable from the daemon so get_instruction_stack can
     # report provider-observed cache state.
     session.cost_tracker = tracker
+    if tracker.session_cost() > 0 or tracker.session_tokens() > 0 or tracker.classifier_cost() > 0:
+        # TD-5404, found in the packaged check of 0.5.12: the window learned
+        # the carried spend only from the next model call, so a chat paused
+        # for being over budget showed $0.00 against its cap.
+        await session.event_log.add(tracker.emit_cost_update(session.id))
     # TD-902: feed every recorded model call to the audit writer. The
     # sink only enqueues — it can never block or fail the loop.
     if audit_sink is not None:
@@ -1823,7 +1896,8 @@ async def agent_loop(
             temperature=0.0,
             extra_body=worker_cfg.verdict_extras(),
         )
-        resp = await worker_client.chat_completion(request)
+        # ERR2A-05: a verdict still waiting when Stop lands ends with it.
+        resp = await call_until_abort(worker_client.chat_completion(request), session)
         if isinstance(resp, ProviderError):
             raise RuntimeError(f"worker call failed: {resp.message}")
         cost = 0.0
@@ -2191,7 +2265,7 @@ async def agent_loop(
         # so a definition the user just saved is listed; ``@name`` in the
         # message points the turn at that worker.
         workers = await load_workers_async(session.workspace_path)
-        turn_tool_definitions = with_named_workers(all_tool_definitions, workers)
+        turn_tool_definitions = with_named_workers(_cu_offered(all_tool_definitions), workers)
         if turn_tool_definitions is not None and any(
             d.function is not None and d.function.name == "delegate" for d in turn_tool_definitions
         ):
@@ -2224,6 +2298,8 @@ async def agent_loop(
                 content=queued.display,
                 run_permissions=queued.run_permissions,
                 line_comments=queued.line_comments,
+                typed=queued.typed,
+                attachments=queued.attachments,
                 seq=1,
             )
         )
@@ -2241,6 +2317,12 @@ async def agent_loop(
         #     accounting is untouched — the ledger row and the cost_update
         #     ride on ``record()``, once per call (TD-1804).
         tracker.begin_turn()
+        # JOURNEY1-10: a team with "Brain opens every message" starts its
+        # lead count again here; otherwise the chat's count goes on.
+        # Read live, so a switch flipped in Settings applies from the next
+        # message, not only to chats opened after it.
+        router.set_per_message(brain_opens_this_message(session, config, queued))
+        router.begin_user_turn()
         # consult's per-turn cap (TD-5119) counts from here.
         session.consult_tally.used = 0
         clear_turn_writes(session)
@@ -2340,10 +2422,14 @@ async def agent_loop(
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
             session.acting_tier = tier
+            # JOURNEY1-10: keep the chat's count while it still decides the
+            # tier, so a restart does not hand the chat back to brain.
+            if router.turn_count <= router.lead_turns and session.router_count_hook is not None:
+                await session.router_count_hook(router.turn_count)
             # TD-5136: pick up a tools/list_changed swap; TD-5133: keep
             # this turn's named workers on ``delegate``.
             _read_tool_definitions()
-            turn_tool_definitions = with_named_workers(all_tool_definitions, workers)
+            turn_tool_definitions = with_named_workers(_cu_offered(all_tool_definitions), workers)
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
             cu_heavy = session_is_cu_heavy(session)
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
@@ -2662,6 +2748,10 @@ async def agent_loop(
                 violation = _cap_violation(
                     session, tracker, _session_start, _iterations + children, skip_all=skip_all
                 )
+                # As _cap_violation: skip-all is interactive; an unattended
+                # run still stops (spec §12.7).
+                if violation is None and spend_unknown and not (skip_all and not session.autonomy):
+                    violation = SPEND_UNKNOWN
                 if violation is None:
                     break
                 if session.autonomy:
@@ -2681,6 +2771,9 @@ async def agent_loop(
                 await session.wait_for_resume()
                 if session.cancel_requested or session.stop_turn_requested:
                     break
+                # The person chose to go on without the earlier spend.
+                if violation == SPEND_UNKNOWN:
+                    spend_unknown = False
                 # PERF2-07: Resume past a call or clock cap is the person
                 # granting another stretch, as the banner says. The spend
                 # cap is money, so it still waits for the cap to be raised.

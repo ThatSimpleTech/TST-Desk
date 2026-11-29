@@ -54,6 +54,15 @@ and the default applies. `writeable_paths` (with the extra `e`) leaves you with 
 `["**"]` and no warning. Check spelling against the tables below when a setting seems to have
 no effect.
 
+**Going back a version (UPGRADE-02).** `data_version.json` in the data folder names the
+data format and the TST Desk version that last ran on it. A build that finds a newer
+format, or a newer version, starts read-only: chats can be read and copied, a banner says
+to update, and nothing in the folder is changed, not even a copy of an unreadable file.
+Files a newer version saved are left as they are: job templates and phone permissions
+from a newer version are not overwritten (saving them is refused with that reason, and
+phone permissions read as all off until you update), and fields or rows this version
+cannot show are carried through when it does save.
+
 ---
 
 ## 2. `config.yaml` — the model plane
@@ -110,7 +119,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `credentials` | mapping of id → `{ name, base_url? }` | empty | Named API keys. The `name` is what Settings shows. Optional `base_url` is the host that key talks to (TD-1718). The secret is never here — it lives in the OS keychain as `tst-<id>`. Omitted in an older user copy is filled from the shipped file at load. |
 | `local_servers` | list of `{ name, base_url }` | Ollama, LM Studio, vLLM and llama.cpp on their usual ports | Servers on this computer that **Find models on this computer** in the "Add a model" walkthrough asks for `/models`, only when the user clicks it (TD-5180). Each `base_url` must be loopback (`127.0.0.1`, `::1`, `localhost`); anything else fails the load. No key is sent, proxy settings are ignored, and nothing is written until the user picks a model. Add your own server's port, or set `[]` to turn the search off. Omitted in an older user copy is filled from the shipped file at load. |
 | `search` | mapping | see below | Destination for the `web_search` tool. Omitted in an older user copy is filled from the shipped file at load. |
-| `embeddings` | mapping | see below | Local embeddings sidecar for memory ranking. Omitted in an older user copy is filled from the shipped file at load. Empty `base_url` disables the client. Empty `command` is attach-only — the host never spawns on `base_url` alone. |
+| `embeddings` | mapping | see below | Local embeddings sidecar for memory ranking, off unless `enabled: true`. Omitted in an older user copy is filled from the shipped file at load. Empty `base_url` disables the client. Empty `command` is attach-only — the host never spawns on `base_url` alone. |
 | `computer_use` | mapping | see below | Desktop computer-use sidecar. Omitted in an older user copy is filled from the shipped file at load. Empty `command` is mock-only — the daemon never spawns `mcp/tst-cu-mcp`. Empty `grounding.base_url` leaves click targeting on the intended (x, y). |
 | `session` | mapping | see below | On-disk session event-log window. Omitted in an older user copy is filled from the shipped file at load. Zero is invalid, not unbounded. |
 | `clear_tool_results` | mapping | see below | Clear stale tool results before whole turns are compacted (TD-5115). Omitted in an older user copy is filled from the shipped file at load, which turns it on. |
@@ -119,7 +128,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `delegate` | mapping | see below | How many model calls one `delegate` child may make (TD-5265). Omitted in an older user copy defaults to 8, what it was before the key existed. |
 | `model_concurrency` | mapping | no limits | How many calls one model server answers at once, across the whole daemon (TD-5269). Omitted in an older user copy means no limit, as before. A new install's `config.yaml` sets `loopback_default: 2` (TD-5282). |
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
-| `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197). Omitted means on, every 24 hours. |
+| `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
 | `notify` | mapping | see below | Outbound notification channels. Omitted in an older user copy is filled from the shipped file at load. Slack and ntfy are off until their `enabled` flag is true and a destination URL is stored in the OS keychain. |
@@ -256,15 +265,18 @@ cached or not.
 
 ### `embeddings`
 
-Memory ranking (TD-2202). The client sends OpenAI `POST /v1/embeddings` to
-`base_url`. The host is configuration, never a Python literal. Empty
-`base_url` disables the client; a down loopback endpoint falls back to
+Memory ranking (TD-2202). Off unless `enabled` is `true` (ENT2-03): when
+on, each turn sends your message and every memory note in the project to
+`base_url`, so a filled `base_url` alone sends nothing. The client sends
+OpenAI `POST /v1/embeddings`. The host is configuration, never a Python
+literal. Empty `base_url` disables the client too; a down loopback endpoint falls back to
 heading-match (TD-2201) and does not fail the turn. Do not point this at
 Ollama `/api/embed`. The Tauri host spawns a sidecar only when `command`
 is set (TD-2204). A filled `base_url` with no `command` is attach-only.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
+| `enabled` | bool | `false` | Turns memory ranking on. Nothing is sent and the host starts nothing while it is `false` or missing. |
 | `base_url` | string | *shipped* | Embeddings endpoint, including the `/v1` suffix. Empty string disables. |
 | `model` | string | *shipped* | Embeddings model slug. Empty disables even when `base_url` is set. |
 | `timeout_seconds` | float > 0 | `2` | How long a probe may run before heading-match takes over. |
@@ -296,8 +308,29 @@ second (TD-5223).
 Settings → Computer use (TD-4830) writes `~/.tst-cu-mcp/config.yaml`
 (or `$TST_CU_MCP_CONFIG`): `actuation.enabled`, `mode` (`background` or
 `full_control`), `scoping.denied_apps`, `scoping.unhide_on_finish`. The
-MCP server re-reads that file on each background tool call, and the real-display
-ring follows `mode` whenever the file changes (TD-5226).
+MCP server and the packaged in-process driver read that file again on every
+call, so turning computer use Off stops one that is already running; a file
+that cannot be read or parsed counts as Off (CU-01). With computer use Off the
+daemon does not offer, and refuses, every built-in `desktop_*` and `browser_*`
+tool, and the title bar shows "CU off". The MCP server then also refuses
+screenshots, `hit_test`, `list_apps` and `ui_snapshot`, so an engine that
+talks to it directly reads nothing from the screen either. The real-display ring follows `mode`
+whenever the file changes (TD-5226).
+
+`scoping.denied_apps` covers the pointer, keyboard and screenshot (CU-02).
+A click, scroll or pointer move is refused when the topmost window under
+its point belongs to a denied app, in front or not; typing and key presses
+are refused while a denied app is in front. Each check runs right before
+the action, so a click is checked after its grounding call, not only before
+it. A screenshot blacks out every visible
+part of a denied app's windows, listed both before and after the grab.
+A window counts with its frame (title bar and buttons), and a denied app's
+menus, popovers and overlays count too; a translucent, click-through or
+menu-level window never shields a denied window behind it. `hit_test` on a
+denied window is refused. An entry matches a window's process name or
+title, case-insensitively (a number is a pid). Where the desktop cannot list
+windows (Wayland), those actions and screenshots are refused while the list
+is not empty.
 
 Browser computer-use (TD-1710): `browser` selects the in-process mock
 (CI, never launches Chrome) or Playwright with a persistent profile
@@ -306,7 +339,7 @@ under the user data dir. Playwright missing always falls back to mock.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. |
-| `browser` | `mock` or `playwright` | `mock` | Browser driver. `mock` never launches Chrome. `playwright` uses a persistent profile under the user data dir when Playwright is installed; otherwise the mock. |
+| `browser` | `mock` or `playwright` | `mock` | Browser driver. `mock` never launches Chrome. `playwright` uses a persistent profile under the user data dir when Playwright is installed. Otherwise there is no real browser, and every browser tool refuses with `no_real_browser` instead of reporting a page it never opened (CU-09). |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
@@ -1020,6 +1053,12 @@ for it, and a server that is down leaves that model's numbers as they were.
 When it changes something, Settings says so under the role ("Updated
 automatically: input price, output price.") and the log has a
 `model card refreshed` line with `auto: true`.
+
+It runs only while **Settings → About → Check online in the background** is
+on (ENTERPRISE-04), the one switch for the app's own background calls, which
+also covers the release check. That switch is `automatic` in the data
+folder's `update.yaml`, read before every pass. `auto: false` here turns off
+only this refresh.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
@@ -2076,9 +2115,10 @@ it may leave all three out. It is all three or none.
 
 | Key | Type | Effect |
 |---|---|---|
-| `brain` | tier | Planning turns. The router opens every session here for the first two turns, and escalates back to it after three consecutive worker failures. |
-| `worker` | tier | Token-heavy execution — edits, and the tool-call classifier. Where turns land once the lead turns are spent. |
-| `validator` | tier | Reviewing diffs and tests. Interactive mode may call it once after a write turn (`autonomy.verify`, TD-4204). Autonomy supervision is a later story. |
+| `brain` | tier | Opens a chat: the router sends a chat's first two model calls here, then hands over to `worker` for good. Plan mode, and three consecutive worker failures, bring it back. The count is kept with the chat, so a restart does not reset it (JOURNEY1-10). With `brain_every_message`, the count starts again at each message you send. |
+| `worker` | tier | Everything after the brain's first two calls: tool calls, edits, the rest of each answer, plain questions included, plus the tool-call classifier, compaction and summaries. |
+| `validator` | tier | Reviewing diffs and tests. Interactive mode may call it once after a turn that wrote a file (`autonomy.verify`, TD-4204), not before the turn ends. Autonomy supervision is a later story. |
+| `brain_every_message` | bool | A team's "Brain opens every message" switch: the brain's two calls count from each message you send instead of from the chat's start, so it answers plain questions and plans each task. Adds at least one Brain call per message. Default `false` (JOURNEY1-10). |
 | `engine` | `native` \| `grok` | Which agent loop a chat on this preset uses (TD-5239): TST Desk's own three-tier loop, or the installed Grok CLI. Default: none, which means the `engine.kind` setting, as before. A chat takes its engine when it is created and keeps it: switching an open chat to a preset that names the other engine is refused with `engine_mismatch`, and so is a chat on TST Desk's own loop switching to a preset with no tiers. A scheduled job's own `engine` pin wins over the preset's; a job that pins none takes the preset's. With `grok`, `overrides` and `fast` are a load error: both act on TST Desk's own loop. While the active preset has no tiers, memory distill runs on the first preset that has them, and is skipped when none does. |
 | `label` | string | The name the composer's model picker, its chip and the account row show for this preset. A preset with no label is left out of the picker (unless it is the current one). Default: none. |
 | `description` | string, up to 120 characters | One line under the label in the picker: what this model is for. Default: none. |
@@ -2088,8 +2128,9 @@ it may leave all three out. It is all three or none.
 | `fast` | map | The model's Fast mode: the picker shows a Fast switch under Effort only for a preset with this block. `hook_url` is a loopback switch for a local model that gets faster by borrowing hardware: the daemon POSTs `{"model": hook_model, "on": true\|false, "by": "tst-desk"}` and reads the reply (409 with `error` = it will not switch now, and the switch stays off); at the start of each turn it GETs the same URL and turns the toggle off if the switch already ended Fast. `hook_model` names this model at that switch. `extra_body` is merged into every request while Fast is on, for an API model with a priority or fast tier. Either or both. `note` is one line the switch shows while it turns on, e.g. "Borrows all four GPUs; about 2 min to switch". `hook_url` must be loopback. Default: none. The Ultracode switch after Fast is not a preset key: every model has it (§2 `session` `default_ultracode`, §2 `workflow`). |
 | `overrides` | map | Context settings for chats on this model, in place of the global ones of the same names (TD-5234). Six sections may appear, each with any of the keys listed: `session` (`default_effort`, `default_ultracode`), `clear_tool_results` (`enabled`, `keep_recent_tool_results`, `clear_at_least_tokens`, `exclude_tools`), `compaction` (`summary`, `summary_prompt`, `summary_max_tokens`, `summary_timeout_seconds`, `background_percent`, `reinject_files`, `reinject_tokens`), `consult` (`tiers`, `max_per_turn`), `workflow` (`max_parallel`, `max_tasks`) and `computer_use` (`max_prompt_images`). Each key means what it means in its §2 section and has the same limits. A key the model sets wins; a key left out, or `null`, keeps the global value; a list replaces the global list whole. A chat takes these when it is opened on the model or switched to it, like the model itself, and keeps them until it is switched again. Switching a chat to a model that sets `session.default_effort` or `session.default_ultracode` sets that chat's effort or Ultracode switch to it; a model that leaves them out leaves the chat's own choice alone. Any other section or key is an error at load: approvals, shell rules, MCP servers, hooks, remote attach, notifications, autonomy and keys cannot be set per model. Default: none. |
 
-Routing is turn-count and failure driven; it does not read anything from this file beyond the
-three tier definitions. The composer has no tier chip (TD-5172); a client can still pin a tier
+Routing is turn-count and failure driven; it reads nothing from this file beyond the three tier
+definitions and `brain_every_message`. Every reply in the chat names the role and model that
+wrote it, and a line marks each hand-over from one role to another. The composer has no tier chip (TD-5172); a client can still pin a tier
 for a session with the `set_tier` message.
 
 ### A tier
@@ -2098,7 +2139,7 @@ for a session with the `set_tier` message.
 |---|---|---|---|
 | `slug` | string, non-empty | none | The model identifier sent as `model` on every request. Optional **only** when `base_url` is on loopback — see §3.4. `slug:` with no value means the same as leaving it out; `slug: ""` is an error. |
 | `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`. A credential `base_url` wins (TD-1718). |
-| `credential` | string | none | Named key from `credentials`. A bound id is sent even on loopback, and that key's host is used when set. Unbound loopback sends no key. Unbound remote uses `openrouter`. |
+| `credential` | string | none | Named key from `credentials`. A bound id is sent even on loopback, and that key's host is used when set. Unbound loopback sends no key. Unbound remote sends the `openrouter` key only when its `base_url` is that key's own host; any other host gets no key and keeps its own URL (DOCS2-05). |
 | `input_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens that were not served from cache. |
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
@@ -2976,7 +3017,7 @@ sent while it writes is refused with a note to send it again (TD-5161). There is
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
+| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14); if that log cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
 | `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |

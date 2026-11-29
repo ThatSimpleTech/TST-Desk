@@ -21,13 +21,17 @@ from pathlib import Path
 from typing import Any, cast
 
 from .config import DEFAULT_LOG_MAX_EVENTS
+from .data_version import read_only
 from .logging import get_logger
-from .protocol import DaemonEvent, HandshakeError, parse_daemon_event
+from .protocol import DaemonEvent, EventUnreadable, HandshakeError, parse_daemon_event
 from .provider import ChatMessage, FunctionCall, MessageContent, ToolCall
+from .tools.typed_text import mask_typed_json
 
 log = get_logger("tstd.session_persist")
 
 _EVENTS = "events.jsonl"
+# How much of a log's end the start-up check reads (PERF-02).
+_TAIL_BYTES = 64 * 1024
 _CONVERSATION = "conversation.json"
 # Messages the daemon accepted that no turn has started yet (TD-5155).
 _QUEUED = "queued.json"
@@ -55,6 +59,8 @@ def _replace_with(path: Path, text: str) -> None:
     creates the file 0600 in the same syscall: no world-readable instant.
     A failed write removes its own temp file before the error goes up.
     """
+    if read_only() is not None:  # UPGRADE-02: a newer version's folder
+        return
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         try:
@@ -142,6 +148,11 @@ def chat_message_to_dict(message: ChatMessage) -> dict[str, Any]:
     from .provider import ChatCompletionRequest
 
     row = ChatCompletionRequest._message_to_dict(message)
+    # CU-08: the saved conversation keeps the length of typed text, not the text.
+    for call in row.get("tool_calls") or ():
+        fn = call.get("function") if isinstance(call, dict) else None
+        if isinstance(fn, dict) and isinstance(fn.get("arguments"), str):
+            fn["arguments"] = mask_typed_json(str(fn.get("name", "")), fn["arguments"])
     if message.steer:
         row["steer"] = True
     if message.check:
@@ -232,6 +243,19 @@ def chat_message_from_dict(data: dict[str, Any]) -> ChatMessage:
     )
 
 
+@dataclass(frozen=True)
+class LogTail:
+    """The end of a chat's log (PERF-02): (seq, type) per line, oldest first."""
+
+    events: tuple[tuple[int, str], ...]
+    # The tail reaches the start of the log: nothing older is missing.
+    whole: bool
+
+    @property
+    def last_seq(self) -> int:
+        return self.events[-1][0] if self.events else 0
+
+
 class SessionPersist:
     """One directory per session under ``data_dir/sessions/<id>/``."""
 
@@ -284,6 +308,8 @@ class SessionPersist:
         append lands out of seq order, or when the window must be trimmed;
         a trim goes a tenth below the cap so the next one is far off.
         """
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return AppendResult(earliest_seq=1, trimmed=False)
         path = self.dir_for(session_id)
         path.mkdir(parents=True, exist_ok=True)
         events_path = path / _EVENTS
@@ -447,6 +473,47 @@ class SessionPersist:
         conversation = self._load_conversation(path / _CONVERSATION)
         return LoadedSession(events=events, conversation=conversation)
 
+    def tail(self, session_id: str) -> LogTail | None:
+        """The end of the chat's log: (seq, type) of each line, read from its tail only.
+
+        PERF-02: what start-up needs to know about a chat it does not revive
+        (its last seq, whether a turn was cut off, whether search is behind)
+        without reading the whole log. ``None`` when it cannot tell (no
+        complete line in the tail, a line it cannot read): read the log.
+        """
+        path = self.dir_for(session_id) / _EVENTS
+        try:
+            with path.open("rb") as handle:
+                size = handle.seek(0, os.SEEK_END)
+                start = max(0, size - _TAIL_BYTES)
+                handle.seek(start)
+                data = handle.read()
+        except FileNotFoundError:
+            return LogTail(events=(), whole=True)
+        except OSError:
+            return None
+        lines = data.split(b"\n")
+        if start > 0:
+            lines = lines[1:]  # the first may be cut
+        events: list[tuple[int, str]] = []
+        for raw in lines:
+            if not raw.strip():
+                continue
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                return None
+            seq, kind = (row.get("seq"), row.get("type")) if isinstance(row, dict) else (None, None)
+            if isinstance(seq, int) and not isinstance(seq, bool) and isinstance(kind, str):
+                events.append((seq, kind))
+        if not events and size > 0:
+            return None
+        return LogTail(events=tuple(sorted(events)), whole=start == 0)
+
+    def has_conversation(self, session_id: str) -> bool:
+        """Whether the chat has a saved conversation (a revive would start its loop)."""
+        return (self.dir_for(session_id) / _CONVERSATION).is_file()
+
     def remove(self, session_id: str) -> None:
         path = self.dir_for(session_id)
         with self._write_lock:
@@ -460,10 +527,12 @@ class SessionPersist:
 
     @staticmethod
     def _read_events(path: Path) -> list[DaemonEvent] | None:
-        """The events in the file, malformed lines dropped; None if it cannot be read.
+        """The events in the file; None if it cannot be read.
 
         Bytes that are not UTF-8 (a write cut short mid-character) spoil
-        only their own line, which is then dropped as malformed.
+        only their own line. A line that cannot be read, or names an event
+        this build does not know, is replaced by an ``event_unreadable``
+        at its seq, so a replay has no hole (ERR2B-05).
         """
         if not path.is_file():
             return []
@@ -476,16 +545,25 @@ class SessionPersist:
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},
             )
             return None
+        dropped: list[tuple[int | None, str]] = []  # (seq if known, kind) since the last event
         for i, line in enumerate(text.splitlines(), start=1):
             if not line.strip():
                 continue
             try:
-                events.append(cast(DaemonEvent, parse_daemon_event(line)))
+                event = cast(DaemonEvent, parse_daemon_event(line))
             except (HandshakeError, ValueError) as e:
                 log.warning(
-                    "dropping malformed session event",
+                    "unreadable session event kept as a placeholder",
                     extra={"extra_fields": {"path": str(path), "line": i, "error": str(e)}},
                 )
+                dropped.append(_salvage(line))
+                continue
+            if dropped:
+                events.extend(_placeholders(events, dropped, event.seq, path))
+                dropped = []
+            events.append(event)
+        if dropped:
+            events.extend(_placeholders(events, dropped, None, path))
         return events
 
     def _window(self, events: list[DaemonEvent]) -> list[DaemonEvent]:
@@ -543,3 +621,46 @@ class SessionPersist:
                 "failed to write session snapshot",
                 extra={"extra_fields": {"path": str(path), "error": str(e)}},
             )
+
+
+def _salvage(line: str) -> tuple[int | None, str]:
+    """The seq and type an unreadable line still shows, if any."""
+    try:
+        raw = json.loads(line)
+    except json.JSONDecodeError:
+        return None, ""
+    if not isinstance(raw, dict):
+        return None, ""
+    seq = raw.get("seq")
+    kind = raw.get("type")
+    return (
+        seq if isinstance(seq, int) and not isinstance(seq, bool) and seq > 0 else None,
+        kind if isinstance(kind, str) else "",
+    )
+
+
+def _placeholders(
+    events: list[DaemonEvent],
+    dropped: list[tuple[int | None, str]],
+    next_seq: int | None,
+    path: Path,
+) -> list[DaemonEvent]:
+    """One ``event_unreadable`` per seq the dropped lines held.
+
+    Between the last good event and the next one, every missing seq gets a
+    placeholder; a line that still shows its seq lends it its type. After
+    the last good event, only lines whose seq can be read are filled.
+    """
+    last = events[-1].seq if events else 0
+    session_id = next(
+        (str(e.session_id) for e in reversed(events) if hasattr(e, "session_id")),
+        path.parent.name,
+    )
+    kinds = {seq: kind for seq, kind in dropped if seq is not None}
+    if next_seq is None:
+        wanted = sorted(s for s in kinds if s > last)
+    else:
+        wanted = list(range(last + 1, next_seq))
+    return [
+        EventUnreadable(seq=seq, session_id=session_id, kind=kinds.get(seq, "")) for seq in wanted
+    ]

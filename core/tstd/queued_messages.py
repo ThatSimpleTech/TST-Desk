@@ -27,6 +27,7 @@ from .protocol import (
     QueuedMessages,
     RunPermissions,
     RunRule,
+    TurnAttachment,
     UserTurn,
 )
 from .session import QueuedUserMessage, Session
@@ -34,6 +35,7 @@ from .session import QueuedUserMessage, Session
 log = get_logger("tstd.queued_messages")
 
 _ANCHORS: TypeAdapter[list[LineCommentAnchor]] = TypeAdapter(list[LineCommentAnchor])
+_CHIPS: TypeAdapter[list[TurnAttachment]] = TypeAdapter(list[TurnAttachment])
 _RULES: TypeAdapter[list[RunRule]] = TypeAdapter(list[RunRule])
 
 
@@ -74,6 +76,14 @@ def queue_rows(messages: Sequence[QueuedUserMessage]) -> list[dict[str, Any]]:
         # starts after a restart still carries them.
         if message.line_comments:
             rows[-1]["line_comments"] = [c.model_dump() for c in message.line_comments]
+        # CHAT-02: the typed text and chips, so a held message's turn still
+        # shows them instead of the folded copy.
+        if message.typed is not None:
+            rows[-1]["typed"] = message.typed
+        if message.autonomy_step:
+            rows[-1]["autonomy_step"] = True
+        if message.attachments:
+            rows[-1]["attachments"] = [a.model_dump() for a in message.attachments]
         # TD-5161: a restart drops a run's allow rules (they would widen the
         # gate for a person's later Send) but keeps its deny rules: dropping
         # those widens it too, so a write the run refused would run unasked.
@@ -110,6 +120,18 @@ def _line_comments(row: dict[str, Any]) -> list[LineCommentAnchor] | None:
         return None
 
 
+def _attachments(row: dict[str, Any]) -> list[TurnAttachment] | None:
+    """A row's chips (CHAT-02); a malformed list is dropped, the text stays."""
+    raw = row.get("attachments")
+    if raw is None:
+        return None
+    try:
+        return _CHIPS.validate_python(raw) or None
+    except ValidationError:
+        log.warning("dropping malformed queued attachment chips")
+        return None
+
+
 def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage]:
     """Rows back as messages. A row missing a field is skipped and logged."""
     messages: list[QueuedUserMessage] = []
@@ -141,6 +163,9 @@ def messages_from_rows(rows: Sequence[dict[str, Any]]) -> list[QueuedUserMessage
                 images_dropped=dropped,
                 line_comments=_line_comments(row),
                 run_permissions=permissions,
+                typed=row["typed"] if isinstance(row.get("typed"), str) else None,
+                attachments=_attachments(row),
+                autonomy_step=row.get("autonomy_step") is True,
             )
         )
     return messages

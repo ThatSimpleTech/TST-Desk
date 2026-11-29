@@ -7,7 +7,15 @@
 	// gesture (INTERACT-02, APPROVE-01): it is announced, it is inert for
 	// ARM_MS, Ctrl/⌘+Enter approves and Esc denies from inside it.
 	import { onMount } from 'svelte';
-	import { ARM_MS, cardKey, clickDecides, newArming, notePress } from '../approval-arming';
+	import {
+		ARM_MS,
+		armAt,
+		cardKey,
+		clickDecides,
+		newArming,
+		notePress,
+		type Place
+	} from '../approval-arming';
 	import Icon from './Icon.svelte';
 	import { alwaysAllowLabel, diffHeadline, isAlwaysAllowable, isDangerous, workerLine } from '../approval';
 	import { alwaysAllow, approve, canDecide, deny } from '../approval-store.svelte.js';
@@ -38,13 +46,36 @@
 	const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 	const chord = mac ? '⌘⏎' : 'Ctrl ⏎';
 
+	let armTimer: ReturnType<typeof setTimeout> | null = null;
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+
+	// Its place in the bar, not on screen: scrolling the bar or the window
+	// moves every card and is not a card sliding under the pointer.
+	function place(): Place | null {
+		if (!cardEl) return null;
+		return { x: cardEl.offsetLeft, y: cardEl.offsetTop };
+	}
+
+	function armLater(): void {
+		if (armTimer) clearTimeout(armTimer);
+		armTimer = setTimeout(() => (arming = armAt(arming, place())), ARM_MS);
+	}
+
 	onMount(() => {
-		const timer = setTimeout(() => (arming = { ...arming, armed: true }), ARM_MS);
-		return () => clearTimeout(timer);
+		announced = true;
+		armLater();
+		return () => {
+			if (armTimer) clearTimeout(armTimer);
+		};
 	});
 
 	function press(): void {
-		arming = notePress(arming);
+		const before = arming.armed;
+		arming = notePress(arming, place());
+		// INTERACT-02: it moved under the pointer since it armed; arm again
+		// in its new place, so only a press made after that decides.
+		if (before && !arming.armed) armLater();
 	}
 
 	function clicked(event: MouseEvent, act: () => void): void {
@@ -115,7 +146,7 @@
 	aria-label={`Approval required${chat ? ` in ${chat}` : ''}: ${summary}`}
 	onkeydowncapture={onKeydown}
 >
-	<p class="announce" role="status">Approval needed{chat ? ` in ${chat}` : ''}: {summary}</p>
+	<p class="announce" role="status">{#if announced}Approval needed{chat ? ` in ${chat}` : ''}: {summary}{/if}</p>
 	<header class="head">
 		<span class="head-icon" aria-hidden="true"><Icon name="alert" size={16} /></span>
 		<div class="head-text">

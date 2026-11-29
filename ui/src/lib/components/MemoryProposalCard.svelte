@@ -1,7 +1,7 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	// Memory proposal card (TD-2402 / TD-2403): unified diff per file,
 	// editable markdown, Accept writes via the store, Reject writes nothing.
-	import { onMount } from 'svelte';
 	import { classifyDiffLine, diffLines } from '../entry-view';
 	import { accept, reject } from '../memory-proposal-store.svelte.js';
 	import type { PendingMemoryProposal } from '../memory-proposal';
@@ -12,7 +12,6 @@
 
 	let { proposal }: Props = $props();
 
-	let cardEl: HTMLElement | null = null;
 
 	// What the user has typed, per file path — not the whole draft. The
 	// proposal supplies the rest, so a card handed a different proposal
@@ -35,7 +34,13 @@
 		edits = { id: proposal.proposalId, text: { ...typedText(), [path]: value } };
 	}
 
-	onMount(() => cardEl?.focus());
+	// The live region is on the page before its text, so it is read.
+	let announced = $state(false);
+	onMount(() => {
+		announced = true;
+	});
+	// APPROVE-01: a new card never takes focus; the composer keeps it while
+	// the person types. Tab or a click reaches the card.
 
 	function actionLabel(action: string): string {
 		if (action === 'create') return 'Create';
@@ -54,9 +59,9 @@
 <article
 	class="card"
 	tabindex="-1"
-	bind:this={cardEl}
 	aria-label="Memory proposal"
 >
+	<p class="announce" role="status">{#if announced}The agent proposes a change to memory{/if}</p>
 	<header class="card-head">
 		<span class="card-title">Remember this?</span>
 		<span class="badge">{proposal.files.length} file{proposal.files.length === 1 ? '' : 's'}</span>
@@ -253,5 +258,14 @@
 	.btn--reject:hover {
 		background: var(--color-err);
 		color: var(--color-on-accent);
+	}
+	/* APPROVE-01: the card no longer takes focus, so it says it arrived. */
+	.announce {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
 	}
 </style>

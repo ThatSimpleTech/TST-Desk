@@ -30,7 +30,8 @@ export type PaletteCommand =
 	| { kind: "toggle-design" }
 	| { kind: "quit-app" }
 	| { kind: "new-window" }
-	| { kind: "check-for-updates" };
+	| { kind: "check-for-updates" }
+	| { kind: "safe-restart" };
 
 export interface PaletteEntry {
 	/** Stable key for the rendered list. */
@@ -146,7 +147,7 @@ export const ACTION_ENTRIES: readonly PaletteEntry[] = [
 	{
 		id: "action:stop-computer-use",
 		title: "Stop computer use",
-		subtitle: "Halt all desktop actuation immediately. Capture still works.",
+		subtitle: "Halt all computer use immediately, screenshots included.",
 		icon: "stop",
 		keywords: "kill switch cu actuation emergency halt",
 		command: { kind: "stop-computer-use" },
@@ -190,6 +191,14 @@ export const ACTION_ENTRIES: readonly PaletteEntry[] = [
 		icon: "power",
 		keywords: "exit shutdown stop quit",
 		command: { kind: "quit-app" },
+	},
+	{
+		id: "action:safe-restart",
+		title: "Safe start: restart without reopening the last chat",
+		subtitle: "The window reloads on New chat (⌘⌥⇧R / Ctrl+Alt+Shift+R)",
+		icon: "power",
+		keywords: "safe mode restart reload blank broken window",
+		command: { kind: "safe-restart" },
 	},
 ];
 

@@ -23,12 +23,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, cast
+from urllib.parse import urlsplit
 
 import websockets.exceptions
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
-from . import cu_stopfile, fast_switch, keychain_mcp
+from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp
+from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
 from .attachments import (
@@ -39,12 +41,20 @@ from .attachments import (
 )
 from .audit import AuditStore, audit_db_path
 from .audit_open import MEMORY, open_audit_store
-from .audit_queries import UsageBucket, export_csv, export_jsonl, usage_rollup
+from .audit_queries import (
+    UsageBucket,
+    export_csv,
+    export_jsonl,
+    session_spend,
+    session_spend_from_file,
+    usage_rollup,
+)
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
 from .autonomy.runner import first_prompt, notify_autonomy_stop
 from .autonomy.start import run_autonomy_start
+from .background_checks import background_checks_on
 from .boundary_config import (
     boundary_from_mapping,
     save_spend_cap,
@@ -57,6 +67,7 @@ from .chat_history import restorable_history
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
+    STRICT_SECTIONS,
     ConfigError,
     CredentialConfig,
     JudgmentsConfig,
@@ -79,10 +90,11 @@ from .config_bind import call_config_loader
 from .config_editor import apply_edit, build_view, shipped_defaults
 from .config_editor_checks import ConfigEditRefused, dotted
 from .config_editor_wire import ConfigEdit
+from .config_recovery import load_with_recovery, restore_last_good
 from .config_schema import ROOT_MODEL, editor_defs
 from .config_write import (
-    delete_credential_entry,
     delete_mcp_server_entry,
+    remove_credential,
     save_active_preset,
     save_credential,
     save_engine_kind,
@@ -91,6 +103,8 @@ from .config_write import (
     save_model_preset,
     save_tier_credential,
     save_tier_slug,
+    shared_with,
+    split_role,
 )
 from .connectors.github_session import GithubCoordinator
 from .connectors.google_session import GoogleCoordinator
@@ -113,6 +127,7 @@ from .context.prompt import PromptAssembler
 from .context.skills import list_workspace_skills_async, skills_doctor_detail
 from .context.stack import build_instruction_stack
 from .context_pins import PinOutsideError, add_pin, list_pin_cards, project_capacity, remove_pin
+from .cost import PriorSpend
 from .coworker import load_coworker, save_coworker
 from .cu_agents import set_title_lookup
 from .cu_indicators import (
@@ -123,6 +138,7 @@ from .cu_indicators import (
 )
 from .cu_policy import CuPolicy, load_cu_policy, save_cu_policy, save_overlay_prefs
 from .data_dir_lock import acquire_data_dir_lock
+from .data_version import READ_ONLY_MESSAGES, check_and_stamp, read_only, set_read_only
 from .desktop import (
     AccessibilityDriver,
     DesktopDriver,
@@ -144,6 +160,10 @@ from .desktop.protocol import DesktopError
 from .discovery import resolve_tier_slugs
 from .effort import effort_record, read_effort_record
 from .endpoint_gate import EndpointGates
+from .folder_trust import FolderTrustStore
+from .folder_trust import bind as bind_folder_trust
+from .folder_trust import bound as folder_trust_bound
+from .folder_trust import real as real_path
 from .grok_acp import GrokEngineError, find_grok_binary
 from .grok_home import (
     grok_configured_model,
@@ -170,7 +190,14 @@ from .local_worker import (
     session_is_cu_heavy,
     tier_state_event,
 )
-from .logging import get_logger, log_directory, redact_structure, setup_logging, user_data_dir
+from .logging import (
+    get_logger,
+    log_directory,
+    redact_structure,
+    scrub_old_logs,
+    setup_logging,
+    user_data_dir,
+)
 from .loop import ProviderLike, agent_loop, brain_manifest_config
 from .machine_pairing import DialPolicy
 from .mcp.loader import McpSupervisor
@@ -207,13 +234,14 @@ from .model_setup import (
     list_endpoint_models,
     preset_name_for,
 )
+from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
 from .notify.ntfy import send as send_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
-from .peer_policy import outbound_event, service_hosts
+from .peer_policy import PeerView, outbound_event, service_hosts
 from .phone_never import never_refusal
 from .phone_permissions import (
     APPROVAL_SWITCHES,
@@ -285,12 +313,16 @@ from .protocol import (
     ConfigValueRejected,
     ContextPinEntry,
     ContextPins,
+    ContinueWithBackup,
     CreateRule,
     CredentialSummary,
     CuKillState,
     CuPermissions,
     CuSession,
     DaemonEvent,
+    DataBackupDone,
+    DataBackupPlan,
+    DecideFolderTrust,
     DeleteApiKey,
     DeleteCredential,
     DeleteJob,
@@ -389,6 +421,7 @@ from .protocol import (
     PhoneChange,
     PhonePermissionLapsed,
     PhonePermissionState,
+    PlanDataBackup,
     PolicyRules,
     PresetReadiness,
     PresetRoles,
@@ -404,8 +437,10 @@ from .protocol import (
     ResetConfigValue,
     ResetCuPermissions,
     RestoreFiles,
+    RestoreLastGoodConfig,
     Resume,
     ReviewPlan,
+    RevokeFolderTrust,
     RevokePolicyRule,
     RotateRemoteToken,
     RunDiagnostics,
@@ -423,6 +458,7 @@ from .protocol import (
     SessionList,
     SessionSummary,
     SetApiKey,
+    SetBrainEveryMessage,
     SetBranch,
     SetConfigValue,
     SetCoworker,
@@ -457,6 +493,7 @@ from .protocol import (
     SetVoice,
     SetWorkspacePin,
     Shutdown,
+    SplitSharedRole,
     StartAutonomy,
     StartPairing,
     SteeringAccept,
@@ -472,6 +509,7 @@ from .protocol import (
     TierState,
     Transcribe,
     Transcript,
+    TrustedFolder,
     TrustWorkspaceConfig,
     TurnComplete,
     UsageExported,
@@ -486,6 +524,7 @@ from .protocol import (
     parse_client_message,
     scrub_wire_json,
 )
+from .protocol import BoundaryUpdate as BoundaryUpdateMsg
 from .protocol import (
     SessionState as SessionStateEvent,
 )
@@ -568,6 +607,9 @@ from .scheduler.templates import (
     list_templates,
     save_template,
 )
+from .scheduler.templates import (
+    saved_by_newer as templates_saved_by_newer,
+)
 from .scheduler.workspace import require_folder, resolve_workspace_name
 from .sent_files import SentFiles, read_chunk
 from .session import (
@@ -587,15 +629,16 @@ from .session_lifecycle import (
     boundary_update_event,
     config_source,
     delete_session,
+    folder_trust_local,
     move_session,
     reload_session_boundary,
     reload_session_policy,
     rename_session,
 )
-from .session_persist import LoadedSession, SessionPersist
+from .session_persist import LoadedSession, LogTail, SessionPersist
 from .session_search_handler import search_sessions_reply
 from .session_stars import load_session_stars, save_session_stars
-from .session_store import SessionStore
+from .session_store import SessionRecord, SessionStore
 from .shown_artifacts import ShownArtifacts
 from .shutdown_budget import (
     ShutdownBudget,
@@ -609,6 +652,7 @@ from .shutdown_phases import (
     reap_shutdown_distill,
 )
 from .speech import transcribe as transcribe_speech
+from .start_heartbeat import StartHeartbeat
 from .steering_proposals import decide as decide_steering
 from .steering_proposals import expire_restored as expire_restored_steering
 from .store_recovery import Recovery
@@ -616,6 +660,7 @@ from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 from .task_list import keep_task_list_visible, restore_task_list
 from .tools import ToolDispatcher, create_registry, register_builtin_handlers
 from .tools.session_search import SessionRecall
+from .turn_attachments import turn_attachments
 from .turn_seal import (
     INTERRUPTED_BY_RESTART,
     REVIEW_CUT_BY_RESTART,
@@ -640,7 +685,7 @@ from .workspace_trust import (
     same_workspace,
     trusted_imports,
 )
-from .worktree import SessionWorktree, WorktreeError
+from .worktree import CHECK_OUT_LIMIT, SessionWorktree, WorktreeError
 from .worktree_config import config_home, refresh_config, same_config_folders
 from .worktree_session import (
     WorktreeHasChanges,
@@ -657,6 +702,11 @@ from .worktree_session import (
 from .worktree_session import close as close_worktree
 from .worktree_session import info as worktree_info
 from .ws import WebSocketServer
+
+#: PERF-02: log events that add text to the search index.
+_INDEXED_KINDS = frozenset(
+    {"user_turn", "assistant_delta", "assistant_retract", "conversation_reset"}
+)
 
 log = get_logger("tstd.daemon")
 
@@ -704,6 +754,7 @@ _COMPACT_REFUSALS: dict[str, str] = {
     "user_turn_not_found": "That message is not in this conversation.",
     "compaction_in_progress": "A compaction is already running. It will finish on its own.",
     "compaction_failed": "Compaction failed. The conversation is unchanged; try again.",
+    "compaction_stopped": "Compaction stopped. The conversation is unchanged.",
 }
 
 # The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
@@ -784,6 +835,16 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
         return kind, None
     ids = [c["id"] for c in comments if isinstance(c, dict) and isinstance(c.get("id"), str)]
     return kind, ids
+
+
+def _name_log_hosts(config: ModelConfig) -> None:
+    """LIVE2-01: the request log names a configured key's host by the key's name."""
+    hosts: dict[str, str] = {}
+    for cred in config.credentials.values():
+        host = urlsplit(cred.base_url).hostname if cred.base_url else None
+        if host:
+            hosts[host] = cred.name
+    name_log_hosts(hosts)
 
 
 def _snapshot_slugs(config: ModelConfig) -> dict[str, dict[str, str | None]]:
@@ -1176,9 +1237,10 @@ def _job_runs_event(job_id: str, runs: list[JobRun]) -> str:
     ).model_dump_json()
 
 
-def _job_templates_event(views: list[TemplateView]) -> str:
+def _job_templates_event(views: list[TemplateView], *, saved_by_newer: bool = False) -> str:
     """Wire shape for built-in and user templates. Built-ins are listed first."""
     return JobTemplates(
+        saved_by_newer=saved_by_newer,
         templates=[
             JobTemplateEntry(
                 id=view.id,
@@ -1198,7 +1260,7 @@ def _job_templates_event(views: list[TemplateView]) -> str:
                 email_to=view.email_to,
             )
             for view in views
-        ]
+        ],
     ).model_dump_json()
 
 
@@ -1216,6 +1278,13 @@ def _recovery_detail(event: StoreRecovered) -> str:
         f"{name} could not be read and was kept as {event.kept_as}. Read back from the "
         f"backup: {event.from_backup}; rebuilt from their folders: {event.rebuilt}."
     )
+
+
+def _parked_session_ids(data_dir: Path) -> list[str]:
+    """Chats a scheduled job's unanswered approval waits in."""
+    from .scheduler.store import list_jobs
+
+    return [job.parked_session_id for job in list_jobs(data_dir) if job.parked_session_id]
 
 
 class Daemon:
@@ -1236,8 +1305,16 @@ class Daemon:
         interfaces: InterfaceEnumerator | None = None,
         shutdown_budget: ShutdownBudget | None = None,
         dial_policy: DialPolicy | None = None,
+        start_heartbeat: StartHeartbeat | None = None,
     ) -> None:
+        # TD-5396: the start count moves only when a start step finishes
+        # (each store opened, each MCP server started, each chat revived),
+        # so a step stuck on an await reads as a stall to the host.
+        self.start_heartbeat = start_heartbeat
         self.data_dir = data_dir or user_data_dir()
+        # UPGRADE-02: first, before any store opens. A folder a newer version
+        # wrote is read-only for this process: nothing in it changes.
+        set_read_only(check_and_stamp(self.data_dir, self._version()))
         self.state = DaemonState()
         self._shutdown_event = asyncio.Event()
         self._shutdown_budget = shutdown_budget if shutdown_budget is not None else ShutdownBudget()
@@ -1252,12 +1329,16 @@ class Daemon:
         self._tasks: list[asyncio.Task[Any]] = []
         self.session_registry = SessionRegistry()
         self._session_store = SessionStore(self.data_dir)
+        self._start_step("opened the chat list")
         set_title_lookup(self._session_title)
         # The path is this daemon's file, never the no-arg library cache.
         # A zero-arg test double still injects; a real loader is not caught
         # and retried against the default path (TD-4843).
         self.config_path = config_yaml_path(self.data_dir)
-        self.config = call_config_loader(cached_config, self.config_path)
+        # SETMODEL-04: a config.yaml that does not load never stops the start.
+        self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
+        self._start_step("read config.yaml")
+        _name_log_hosts(self.config)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -1270,6 +1351,7 @@ class Daemon:
         # TD-5129: the full-text index the rail and session_search read,
         # fed from the same redacted events events.jsonl gets.
         self._session_index = SessionIndex(self.data_dir)
+        self._start_step("opened the chat index")
         self._artifacts = ArtifactStore(
             self._session_persist,
             known_session=lambda sid: self.session_registry.get(sid) is not None,
@@ -1287,6 +1369,32 @@ class Daemon:
         # Built when the daemon starts serving — the audit database only
         # appears on disk once the daemon actually runs (TD-902).
         self._audit_writer: AuditWriter | None = None
+        # TD-5399: the backup the person was shown, which continue copies.
+        self._backup_plan: data_backup.BackupPlan | None = None
+        # The 0.5.4 start-up fix: chats revive after the port opens.
+        self._restore_pending: dict[str, SessionRecord] = {}
+        # PERF-02: (state, event_count) a revive would give each waiting chat,
+        # from its log tail, for the list until it is first used.
+        self._waiting_rows: dict[str, tuple[str, int]] = {}
+        self._restore_locks: dict[str, asyncio.Lock] = {}
+        self._restore_progress: tuple[int, int] = (0, 0)
+        self._restore_done = asyncio.Event()
+        self._restore_started = False
+        # CU-05: why the last Stop could not write the stop-file, or None.
+        self._cu_file_error: str | None = None
+
+        # CU-01 / CU-07: Off and Stop close the desktop tools.
+        cu_gate.bind(self._cu_closed_reason)
+        # LIVE2-08: per chat, turns already distilled, and entries its turns ran on.
+        self._distilled_turns: dict[str, int] = {}
+        self._turn_entries: dict[str, set[str]] = {}
+
+        # SECUX2-01: which folders' own instructions load. A chat's worktree
+        # reads its project's decision.
+        self.folder_trust = FolderTrustStore(self.data_dir)
+        self._start_step("opened folder trust")
+        self.folder_trust.set_project_lookup(self._project_of_workspace)
+        bind_folder_trust(self.folder_trust)
         self._audit_recovery: Recovery | None = None
         # When set, a watchdog task shuts the daemon down if this host dies.
         self._parent_pid = parent_pid
@@ -1299,10 +1407,11 @@ class Daemon:
         self._extractions = Extractions()
         # TD-804: machine-wide skip-all.  Loaded from the user data dir so
         # a workspace file cannot carry it into someone else's clone.
-        self.skip_all_approvals = load_skip_all(self.data_dir)
+        self._skip_all_saved = load_skip_all(self.data_dir)
         # TD-5113: per-workspace trust in repo-supplied config. Same rule:
         # the decisions live here, never in the workspace.
         self.workspace_trust = TrustStore(self.data_dir, self.config.sandbox.default)
+        self._start_step("opened workspace trust")
         self.load_global_memory = load_global_memory(self.data_dir)
         self.coworker_enabled = load_coworker(self.data_dir)
         self.voice_enabled = load_voice(self.data_dir)
@@ -1314,7 +1423,8 @@ class Daemon:
         self.workspace_pins = load_workspace_pins(self.data_dir)
         self.session_stars = load_session_stars(self.data_dir)
         bind = ""
-        if self.remote_attach_enabled:
+        # TD-5399: a newer version's unknown remote setting keeps it off.
+        if self.remote_attach_enabled and not self.config.closed("remote"):
             spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
             self.config.remote.bind = spec
             try:
@@ -1331,6 +1441,7 @@ class Daemon:
         # TD-5014: paired devices outlive remote attach being off; the
         # pairing code is memory only.
         self.remote_devices = RemoteDeviceRegistry(self.data_dir)
+        self._start_step("opened paired devices")
         self.remote_devices.load()
         self.pairing = PairingCodes()
         self.ws_server = WebSocketServer(
@@ -1351,6 +1462,7 @@ class Daemon:
         # TD-5279: what a paired phone may change. Off unless the person at
         # this computer switched it on; the hub asks on every message.
         self.phone_store = PhoneStore(self.data_dir)
+        self._start_step("opened the phone store")
         self._phone_expiry_task: asyncio.Task[None] | None = None
         self.hub = Hub(
             self.data_dir,
@@ -1387,6 +1499,7 @@ class Daemon:
         # User-listed MCP servers (TD-4401). Handshake is lazy; a dead
         # server is a doctor row, never a failed Daemon.run.
         self._mcp = McpSupervisor(self.config.mcp)
+        self._mcp.start_step = self._start_within
         self._github: GithubCoordinator | None = None
         self._microsoft: MicrosoftCoordinator | None = None
         self._google: GoogleCoordinator | None = None
@@ -1410,7 +1523,7 @@ class Daemon:
         self._cu_killed = False
 
     def set_computer_use_killed(self, killed: bool, *, write_file: bool = True) -> None:
-        """Stop or resume desktop actuation. Capture still works (TD-3301).
+        """Stop or resume computer use, capture included (CU-07).
 
         TD-5223: also creates or removes the tst-cu-mcp stop-file, so Stop
         halts every agent on the machine, not only this daemon's drivers.
@@ -1420,16 +1533,32 @@ class Daemon:
         self.desktop_driver.set_killed(killed)
         if self.ax_driver is not None:
             self.ax_driver.set_killed(killed)
+        if not killed:
+            self._cu_file_error = None
         if not write_file:
             return
         try:
             path = cu_stopfile.engage() if killed else cu_stopfile.clear()
-        except OSError:
+        except OSError as exc:
             log.exception(
                 "computer-use stop-file could not be %s", "created" if killed else "removed"
             )
+            if killed:
+                # CU-05: Stop fails closed. The latch stays engaged here, and
+                # the watcher must not read the missing file as "cleared
+                # outside TST Desk" and let it go a second later.
+                self._cu_file_error = f"{exc.strerror or exc}"
             return
+        self._cu_file_error = None
         log.info("computer-use stop-file %s: %s", "created" if killed else "removed", path)
+
+    def _cu_closed_reason(self) -> str | None:
+        """Why the daemon's own desktop and browser tools may not run now, or None."""
+        if self._cu_killed:
+            return "computer use is stopped (Stop CU)"
+        if not self.cu_policy.enabled:
+            return "computer use is switched off in Settings"
+        return None
 
     def _agent_cursor_wanted(self) -> bool:
         """Each agent's real-display cursor: both switches on and not stopped."""
@@ -1476,6 +1605,10 @@ class Daemon:
                 continue
             if engaged == self._cu_killed:
                 continue
+            # CU-05: the file is missing because writing it failed, not
+            # because someone cleared it: Stop stays on.
+            if self._cu_killed and not engaged and self._cu_file_error is not None:
+                continue
             log.info(
                 "computer-use stop-file %s outside TST Desk", "engaged" if engaged else "cleared"
             )
@@ -1494,7 +1627,7 @@ class Daemon:
             initial_delay=self.config.provider_retry.initial_delay,
             max_delay=self.config.provider_retry.max_delay,
         )
-        cred_id = resolve_credential_id(tier_cfg)
+        cred_id = resolve_credential_id(tier_cfg, self.config)
         base_url = resolve_base_url(self.config, tier_cfg)
         timeouts = tier_cfg.timeouts()
         if cred_id is None:
@@ -1548,7 +1681,7 @@ class Daemon:
         if self._provider is not None:
             return self._provider
         base_url = resolve_base_url(self.config, tier_cfg)
-        cred_id = resolve_credential_id(tier_cfg) or ""
+        cred_id = resolve_credential_id(tier_cfg, self.config) or ""
         # The client carries its timeouts, so a tier or backup (TD-5120)
         # with other timeouts on the same host and key gets its own.
         cache_key = (base_url, cred_id, tier_cfg.timeout_key())
@@ -1649,7 +1782,7 @@ class Daemon:
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
             pinned_workspaces=list(self.workspace_pins),
-            remote_attach_enabled=self.remote_attach_enabled,
+            remote_attach_enabled=self.remote_attach_enabled and not self.config.closed("remote"),
             remote_bind=self.ws_server.extra_host,
             remote_port=self.ws_server.port if self.ws_server.extra_host else None,
             remote_devices=[
@@ -1657,10 +1790,12 @@ class Daemon:
                 for device in self.remote_devices.summaries(self.ws_server.connected_device_ids())
             ],
             phone_permissions=self.phone_store.states(),
+            phone_permissions_newer=self.phone_store.saved_by_newer(),
             credentials=credentials,
             tier_credentials={name: tiers[name].credential for name in tiers},
             tier_loopback={name: is_loopback_url(tiers[name].base_url) for name in tiers},
             tier_cards=self._tier_cards({str(name): tier for name, tier in tiers.items()}),
+            brain_every_message=self._brain_every_message(self.config.active_preset),
             engine=engine_kind,
             grok_available=grok_ok,
             grok_binary=str(grok_path) if grok_path is not None else None,
@@ -1670,7 +1805,16 @@ class Daemon:
             cu_mode=self.cu_policy.mode,
             cu_unhide_on_finish=self.cu_policy.unhide_on_finish,
             cu_denied_apps=list(self.cu_policy.denied_apps),
+            trusted_folders=[
+                TrustedFolder(folder=folder, kinds=kinds)
+                for folder, kinds in self.folder_trust.trusted_folders()
+            ],
+            config_unknown_keys=self.config.unknown_keys,
+            config_fail_closed=self.config.fail_closed,
+            data_written_by=newer.written_by if (newer := read_only()) else None,
             cu_policy_damaged=self.cu_policy.damaged,
+            config_error=self.config_trouble.error if self.config_trouble else None,
+            config_running_on=self.config_trouble.running_on if self.config_trouble else None,
             judgments_verification=self.config.judgments.verification,
             judgments_semantic_breaker=self.config.judgments.semantic_breaker,
             judgments_candidate_selection=self.config.judgments.candidate_selection,
@@ -1830,11 +1974,13 @@ class Daemon:
     def _reload_user_config(self) -> None:
         """Re-read this daemon's config.yaml, keep the live preset, drop clients."""
         loaded = call_config_loader(load_config, self.config_path)
+        self.config_trouble = None  # the file loads again
         live = self.config.active_preset
         # A live preset the file no longer has (or none yet, TD-5172) falls
         # back to what the loader chose.
         keep = live if live in loaded.presets else loaded.active_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
+        _name_log_hosts(self.config)
         # TD-5295: the trust card judges a repo's sandbox against this.
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
@@ -1915,7 +2061,9 @@ class Daemon:
                 return
             except TimeoutError:
                 pass
-            if self.config.model_refresh.auto:
+            # The one background-calls switch (Settings, About), read each
+            # time so turning it off applies at once (ENTERPRISE-04).
+            if self.config.model_refresh.auto and background_checks_on(self.data_dir):
                 await self._auto_refresh_cards()
             delay = self.config.model_refresh.every_hours * CARD_REFRESH_HOUR
 
@@ -1977,6 +2125,10 @@ class Daemon:
         """An entry's stored numbers and last refresh, per tier. Default: the active one."""
         owner = self.config.active_preset if preset is None else preset
         cards: dict[str, TierCard] = {}
+        try:
+            text = self.config_path.read_text(encoding="utf-8")
+        except OSError:
+            text = ""
         for name, tier in tiers.items():
             last = self._card_results.get((owner, name))
             cards[name] = TierCard(
@@ -1987,6 +2139,7 @@ class Daemon:
                 max_output_tokens=tier.max_output_tokens,
                 card=last.status if last is not None else None,
                 detail=last.detail if last is not None else None,
+                shared_with=shared_with(text, owner, name) if text else [],
             )
         return cards
 
@@ -2096,10 +2249,9 @@ class Daemon:
                 f"{', '.join(hosted)} {'uses' if len(hosted) == 1 else 'use'} this key. "
                 "Remove that model or give it another key first."
             )
-        for bound_preset, bound_tier in local:
-            save_tier_credential(bound_preset, bound_tier, None, self.config_path)
-        if cred_id in self.config.credentials:
-            delete_credential_entry(cred_id, self.config_path)
+        # ONBOARD-01: every unbind and the entry go in one write, or none do.
+        # The daemon's copy is reloaded only once that write has landed.
+        remove_credential(cred_id, local, self.config_path)
         self._reload_user_config()
         try:
             await delete_api_key(cred_id)
@@ -2200,7 +2352,7 @@ class Daemon:
             tier_cfg = self.config.tier("brain")
             if credential:
                 for candidate in self.config.tiers().values():
-                    if resolve_credential_id(candidate) == credential:
+                    if resolve_credential_id(candidate, self.config) == credential:
                         tier_cfg = candidate
                         break
             tier_cfg = apply_credential_host(self.config, tier_cfg)
@@ -2521,7 +2673,7 @@ class Daemon:
         # API key presence first — presence is free, validity needs the probe.
         needed: list[str] = []
         for tier in self.config.tiers().values():
-            cid = resolve_credential_id(tier)
+            cid = resolve_credential_id(tier, self.config)
             if cid and cid not in needed:
                 needed.append(cid)
         missing = [cid for cid in needed if not await self._credential_is_stored(cid)]
@@ -2556,6 +2708,15 @@ class Daemon:
                 )
             )
 
+        # TD-5399: what a newer version's unknown safety setting closed.
+        for n, effect in enumerate(self.config.fail_closed, start=1):
+            checks.append(
+                DiagnosticCheck(
+                    name=f"newer-data-{n}",
+                    status="warn",
+                    detail=f"{effect} Update TST Desk to that version to lift it.",
+                )
+            )
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
         checks.append(
@@ -2593,6 +2754,20 @@ class Daemon:
                     )
                 )
 
+        # UPGRADE-02: keys config.yaml holds that this version ignores.
+        if self.config.unknown_keys:
+            checks.append(
+                DiagnosticCheck(
+                    name="config:unknown_keys",
+                    status="warn",
+                    detail=(
+                        "config.yaml has keys this version does not know, so they are "
+                        f"ignored: {', '.join(self.config.unknown_keys)}. A newer version "
+                        "may use them; otherwise check them for a typo."
+                    ),
+                )
+            )
+
         # ERR2B-04: a store that could not be read stays visible here too.
         for event in self._store_recoveries():
             checks.append(
@@ -2619,14 +2794,50 @@ class Daemon:
     # way to ask, not a workaround.
 
     def _open_audit(self) -> AuditStore:
+        # UPGRADE-02: a newer version's folder keeps the log in memory, so no
+        # migration or write ever reaches its audit.db.
+        if read_only() is not None:
+            return AuditStore(MEMORY)
         store, self._audit_recovery = open_audit_store(self.data_dir)
         return store
 
     def _audit_reader(self) -> AuditStore:
         # A run whose audit log is in memory has nothing on disk to read.
-        if self._audit_recovery is not None and self._audit_recovery.memory_only:
+        if read_only() is not None or (
+            self._audit_recovery is not None and self._audit_recovery.memory_only
+        ):
             return AuditStore(MEMORY)
         return AuditStore(audit_db_path(self.data_dir))
+
+    async def _prior_spend(self, session_id: str) -> PriorSpend:
+        """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable."""
+        recovery = self._audit_recovery
+        if recovery is not None and recovery.memory_only and audit_db_path(self.data_dir).exists():
+            # This run's log is in memory (the file was locked or not
+            # writable); the chat's spend is in the file, read read-only. If
+            # that fails too it is unknown, not $0: the chat pauses rather
+            # than get its budget back (TD-5403 review).
+            path = audit_db_path(self.data_dir)
+            return await asyncio.to_thread(session_spend_from_file, path, session_id)
+        writer = self._audit_writer
+        if writer is not None:
+            return await writer.read_spend(session_id)
+        # No writer yet, and no log: nothing was spent. Opening one here
+        # created it in a thread nothing waits for, racing the writer's own
+        # open; the loser saw a half-done migration and the whole log was set
+        # aside as damaged (found while checking TD-5400). Only tests and
+        # harnesses start a chat before the writer opens.
+        if not audit_db_path(self.data_dir).exists():
+            return PriorSpend()
+
+        def _query() -> PriorSpend:
+            store = self._audit_reader()
+            try:
+                return session_spend(store, session_id)
+            finally:
+                store.close()
+
+        return await asyncio.to_thread(_query)
 
     async def _usage_report(self) -> UsageReport:
         """Every usage bucket, split by tier, from the audit store."""
@@ -2765,20 +2976,26 @@ class Daemon:
             # Learned token ratios outlive a restart (TD-5013). Before
             # revive, so a restored loop's first call is already scaled and
             # its workspace map sized from the brain's ratio. Never raises.
-            enable_calibration_persistence(self.data_dir)
+            # Off the loop, like the audit open below, so a slow disk never
+            # blocks it; the start count moves when each step ends (TD-5396).
+            await asyncio.to_thread(enable_calibration_persistence, self.data_dir)
+            self._start_step("read token ratios")
 
             # Audit writer before revive so restored loops can record calls.
             # A damaged or unwritable audit.db never stops the start (ERR2B-06).
-            self._audit_writer = AuditWriter(self._open_audit())
+            self._audit_writer = AuditWriter(await asyncio.to_thread(self._open_audit))
+            self._start_step("opened the audit log")
             self._audit_writer.start()
             self._record_sandbox_egress()
 
             # Rehydrate sessions from the registry plus any persisted
-            # transcript. A session with a conversation snapshot is revived
-            # for real; one without is an interrupted tombstone.
-            await self._restore_sessions()
+            # transcript, in the background once the port is open (the 0.5.4
+            # start-up fix): a long-used install took longer than the host's
+            # wait to revive every chat before it listened. A chat that is
+            # used first is revived first, alone.
+            self._prepare_restore()
 
-            # A signal during restore already requested shutdown. Do not
+            # A signal during start already requested shutdown. Do not
             # bind a port just to tear it down.
             if not self._shutdown_event.is_set():
                 # If the host told us its PID, watch it: if the host dies
@@ -2795,11 +3012,89 @@ class Daemon:
                 self._shutdown_budget.finish()
                 remove_posix_shutdown_signals()
                 remove_windows_console_shutdown()
+                cu_gate.unbind()
+                if folder_trust_bound() is self.folder_trust:
+                    bind_folder_trust(None)
 
         log.info(
             "stopped",
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
+
+    async def _send_local_card(self, connection: Any, peer: PeerView, session: Session) -> None:
+        """The folder trust card's own text, to this computer's window only (TD-5401).
+
+        Not through the event log or the wire scrub, by design: it is built
+        here, written to the one connection and kept nowhere. A phone,
+        another computer or a bridge gets only the logged, redacted copy.
+        """
+        # Only the window, which asked for it: not a phone, another computer,
+        # a bridge, or a loopback CLI that may write what it gets to a file.
+        if not peer.local_card or peer.remote or peer.machine or peer.phone:
+            return
+        local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
+        if local is not None and local.files:
+            await connection.send(local.model_dump_json())
+
+    @property
+    def skip_all_approvals(self) -> bool:
+        """Skip-all as saved, unless a newer version's policy key closed it (TD-5399)."""
+        return self._skip_all_saved and not self.config.policy_closed
+
+    @skip_all_approvals.setter
+    def skip_all_approvals(self, enabled: bool) -> None:
+        self._skip_all_saved = enabled
+
+    async def _handle_data_backup(self, msg: PlanDataBackup | ContinueWithBackup) -> str:
+        """Plan, or make, the backup that lets this version carry on (TD-5399)."""
+        newer = read_only()
+        if newer is None:
+            kind = msg.type
+            return build_error(
+                "not_read_only",
+                "This data folder is this version's already; there is nothing to carry on from.",
+                in_reply_to=kind,
+            )
+        if isinstance(msg, PlanDataBackup):
+            chosen = await asyncio.to_thread(data_backup.plan, self.data_dir, newer.written_by)
+            # Continue copies exactly this: the target and files the person saw.
+            self._backup_plan = chosen
+            return DataBackupPlan(
+                target=str(chosen.target),
+                files=chosen.files,
+                size_bytes=chosen.size_bytes,
+                free_bytes=chosen.free_bytes,
+                enough_space=chosen.enough_space,
+                written_by=newer.written_by,
+            ).model_dump_json()
+        confirmed = self._backup_plan
+        if confirmed is None:
+            return build_error(
+                "backup_not_planned",
+                "Ask for the backup's size first, then confirm it.",
+                in_reply_to=msg.type,
+            )
+        self._backup_plan = None
+        carried = frozenset(
+            k
+            for k in self.config.unknown_keys
+            if k.split(".", 1)[0] in STRICT_SECTIONS or ".overrides." in f".{k}."
+        )
+        done = await asyncio.to_thread(
+            data_backup.continue_with_backup,
+            self.data_dir,
+            self._version(),
+            newer.written_by,
+            confirmed,
+            carried,
+        )
+        return DataBackupDone(
+            ok=done.ok,
+            target=str(done.target),
+            files=done.files,
+            size_bytes=done.size_bytes,
+            error=done.error,
+        ).model_dump_json()
 
     def _record_sandbox_egress(self) -> None:
         """Every sandbox proxy allow and deny goes to this daemon's audit log (TD-5306)."""
@@ -2820,6 +3115,12 @@ class Daemon:
             self._record_sandbox_egress()
         await self.ws_server.start()
         self._remember_remote_port()
+        if self.start_heartbeat is not None:
+            # Listening now; the beat goes on, from the event loop, until
+            # every chat is revived (the audit of 0.5.8).
+            self.start_heartbeat.advance("listening")
+        self._restore_started = True
+        self._tasks.append(asyncio.create_task(self._restore_in_background(), name="revive"))
         if sys.platform == "darwin":
             from .cu_host import start_cu_socket
 
@@ -2880,6 +3181,9 @@ class Daemon:
         flight = ProviderFlight()
 
         async def _distill() -> None:
+            # UPGRADE-02: nothing is distilled into a newer version's folder.
+            if read_only() is not None:
+                return
             await phases.run("distill", self._distill_live_sessions(flight))
 
         distill = asyncio.create_task(_distill(), name="shutdown-distill")
@@ -3087,58 +3391,221 @@ class Daemon:
         can show what was saved — the session stays ``interrupted`` and
         will not accept a new message. That is the honest reading: we
         have a transcript, not a model context.
+
+        Newest first, so the chats a person is likely to open are ready
+        soonest; one already revived on demand is skipped.
         """
-        for record in self._session_store.records():
-            chosen = self._resolved_preset(record.preset)
-            if record.preset != chosen:
-                await self._session_store.set_preset(record.session_id, chosen, touch=False)
-            loaded = await asyncio.to_thread(self._session_persist.load, record.session_id)
-            if loaded is not None and loaded.events:
-                # TD-5129: index what the last process logged but never
-                # indexed (a crash mid-reply, or a log older than the index).
-                await asyncio.to_thread(
-                    self._session_index.catch_up, record.session_id, loaded.events
+        if not self._restore_pending:
+            self._prepare_restore()
+        total = len(self._restore_pending)
+        order = sorted(self._restore_pending.values(), key=lambda r: r.updated_at, reverse=True)
+        for done, record in enumerate(order, start=1):
+            if self._shutdown_event.is_set():
+                return
+            # One chat that cannot be revived must not stop the rest
+            # (review of TD-5390): it is logged and skipped.
+            try:
+                await self._restore_one(record)
+            except Exception:
+                log.exception(
+                    "chat revive failed",
+                    extra={"extra_fields": {"session_id": record.session_id}},
                 )
-            root, worktree = record_root(record.workspace_path, record.worktree)
-            if worktree is not None and not worktree.filled:
-                # TD-5187: a restart cut the checkout off. Finish it now.
+            self._restore_progress = (done, total)
+            self._start_step(f"reviving {done}/{total}")
+
+    def _prepare_restore(self) -> None:
+        """Every stored chat waits to be revived; nothing is read yet."""
+        self._restore_pending = {r.session_id: r for r in self._session_store.records()}
+        self._restore_progress = (0, len(self._restore_pending))
+
+    def _start_step(self, phase: str) -> None:
+        """A start step finished: the host's start count moves (TD-5396)."""
+        beat = self.start_heartbeat
+        if beat is not None and not beat.stopped:
+            beat.advance(phase)
+
+    def _start_within(
+        self, phase: str, limit: float
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """A start step bounded by its own timeout (see ``StartHeartbeat.within``)."""
+        beat = self.start_heartbeat
+        if beat is None or beat.stopped:
+            return contextlib.nullcontext()
+        return beat.within(phase, limit)
+
+    async def _restore_in_background(self) -> None:
+        """After the port opens: read each waiting chat's log tail, revive nothing.
+
+        PERF-02 (the audit of 0.5.10): every chat was revived here, eagerly,
+        about 16 s at 400 chats of disk and CPU at every start. A chat now
+        revives when it is first used (``_ensure_restored`` on any message
+        naming it, and the scheduler for a chat with a parked approval).
+        From the tail alone, each waiting chat gets the list row a revive
+        would give it (``_waiting_rows``), and a chat whose log holds text
+        the search index has not seen is read and indexed.
+        """
+        caught = 0
+        try:
+            caught = await self._survey_waiting()
+        finally:
+            self._restore_done.set()
+            if self.start_heartbeat is not None:
+                self.start_heartbeat.stop()
+        log.info(
+            "waiting chats surveyed",
+            extra={"extra_fields": {"chats": len(self._restore_pending), "caught_up": caught}},
+        )
+
+    async def _survey_waiting(self) -> int:
+        """Note each waiting chat's row, and index what search missed. Returns how many."""
+        order = sorted(self._restore_pending.values(), key=lambda r: r.updated_at, reverse=True)
+        caught = 0
+        for done, record in enumerate(order, start=1):
+            if self._shutdown_event.is_set():
+                break
+            sid = record.session_id
+            try:
+                tail = await asyncio.to_thread(self._session_persist.tail, sid)
+                if sid in self._restore_pending:
+                    self._waiting_rows[sid] = await self._waiting_row(record, tail)
+                if await self._index_behind(sid, tail):
+                    loaded = await asyncio.to_thread(self._session_persist.load, sid)
+                    # Re-checked after the read: a chat used meanwhile is
+                    # indexed by its own revive and live log (review).
+                    if sid in self._restore_pending and loaded is not None and loaded.events:
+                        await asyncio.to_thread(self._session_index.catch_up, sid, loaded.events)
+                        caught += 1
+            except Exception:
+                # One chat that cannot be read must not stop the rest.
+                log.exception(
+                    "waiting chat survey failed", extra={"extra_fields": {"session_id": sid}}
+                )
+            self._start_step(f"checked {done}/{len(order)} chats")
+        return caught
+
+    async def _waiting_row(self, record: SessionRecord, tail: LogTail | None) -> tuple[str, int]:
+        """The state and event count a revive would give a chat, from its tail.
+
+        Revive starts the loop of a chat with a saved conversation, so it
+        lists as running; a chat without one stays at a terminal state, or is
+        interrupted. A crash mid-turn reads the same: the turn is sealed when
+        the chat is first used.
+        """
+        has_conversation = await asyncio.to_thread(
+            self._session_persist.has_conversation, record.session_id
+        )
+        if has_conversation:
+            state = "running"
+        elif record.state in TERMINAL_STATES:
+            state = record.state
+        else:
+            state = "interrupted"
+        return state, tail.last_seq if tail is not None else 0
+
+    async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
+        """Whether the chat's log holds text the search index has not seen.
+
+        The index records a seq only when an event adds text, so a log that
+        ends in state events is not behind (review of TD-5400): only an event
+        that would index, past the index's mark, counts.
+        """
+        seen = await asyncio.to_thread(self._session_index.indexed_seq, session_id)
+        if seen is None:
+            return False  # no index to catch up
+        if tail is None:
+            return True
+        if not tail.whole and (not tail.events or tail.events[0][0] > seen + 1):
+            return True  # the tail does not reach the index's mark
+        return any(seq > seen and kind in _INDEXED_KINDS for seq, kind in tail.events)
+
+    def _restore_waiting(self, session_id: str) -> bool:
+        """True while *session_id* is still to be revived, or being revived now."""
+        return session_id in self._restore_pending or session_id in self._restore_locks
+
+    async def _ensure_restored(self, session_id: str) -> None:
+        """Revive *session_id* now if it is still waiting: its first use waits for it alone.
+
+        A chat the background revive is in the middle of is waited for: it
+        is off the waiting list by then but not registered yet, and a window
+        that attached in that gap was told the chat did not exist.
+        """
+        record = self._restore_pending.get(session_id)
+        if record is not None:
+            await self._restore_one(record)
+            return
+        lock = self._restore_locks.get(session_id)
+        if lock is not None:
+            async with lock:
+                pass
+
+    async def _restore_one(self, record: SessionRecord) -> None:
+        lock = self._restore_locks.setdefault(record.session_id, asyncio.Lock())
+        try:
+            async with lock:
+                if self._restore_pending.pop(record.session_id, None) is None:
+                    return
+                await self._restore_record(record)
+        finally:
+            # A waiter still queued keeps its own reference and only waits;
+            # nothing makes a second lock, since the chat is no longer pending.
+            if not lock.locked():
+                self._restore_locks.pop(record.session_id, None)
+
+    async def _restore_record(self, record: SessionRecord) -> None:
+        chosen = self._resolved_preset(record.preset)
+        if record.preset != chosen:
+            await self._session_store.set_preset(record.session_id, chosen, touch=False)
+        loaded = await asyncio.to_thread(self._session_persist.load, record.session_id)
+        self._start_step("read a chat")
+        if loaded is not None and loaded.events:
+            # TD-5129: index what the last process logged but never
+            # indexed (a crash mid-reply, or a log older than the index).
+            await asyncio.to_thread(self._session_index.catch_up, record.session_id, loaded.events)
+            self._start_step("indexed a chat")
+        root, worktree = record_root(record.workspace_path, record.worktree)
+        if worktree is not None and not worktree.filled:
+            # TD-5187: a restart cut the checkout off. Finish it now; its git
+            # calls have their own timeouts, so it may outlast the host's
+            # stall window and still be working (TD-5396 review).
+            async with self._start_within("checking out a worktree", CHECK_OUT_LIMIT):
                 await finish_checkout(worktree)
-                await self._session_store.set_worktree(record.session_id, worktree.to_record())
-            if loaded is not None and loaded.conversation is not None:
-                await self._revive_session(record.session_id, root, loaded)
-                continue
-            final_state = "interrupted"
-            if record.state in {"complete", "failed", "cancelled"} and (
-                loaded is None or loaded.conversation is None
-            ):
-                # Terminal with no snapshot stays terminal. Same as before.
-                final_state = record.state
-            sess = await self.session_registry.restore(record.session_id, root, final_state)
-            sess.worktree = worktree
-            sess.preset = chosen
-            # A tombstone never gets a runtime, but Resume, a spend cap and
-            # a move still reload its wall: gated too, or a loosening file
-            # read as trusted (TD-5158).
-            sess.trust_store = self.workspace_trust
-            sess.sandbox_defaults = self.config.sandbox
-            if loaded is not None and loaded.events:
-                sess.event_log.replace(loaded.events)
-                # TD-5140: a replay-only session holds no proposal either.
-                await expire_restored_steering(sess, loaded.events)
-                await expire_restored_schedule(sess, loaded.events)
-                await self._seal_cut_review(sess, loaded.events)
-            if final_state != record.state:
-                await self._session_store.update_state(record.session_id, final_state, touch=False)
-            log.info(
-                "restored session",
-                extra={
-                    "extra_fields": {
-                        "session_id": record.session_id,
-                        "state": final_state,
-                        "revived": False,
-                    }
-                },
-            )
+            await self._session_store.set_worktree(record.session_id, worktree.to_record())
+        if loaded is not None and loaded.conversation is not None:
+            await self._revive_session(record.session_id, root, loaded)
+            return
+        final_state = "interrupted"
+        if record.state in {"complete", "failed", "cancelled"} and (
+            loaded is None or loaded.conversation is None
+        ):
+            # Terminal with no snapshot stays terminal. Same as before.
+            final_state = record.state
+        sess = await self.session_registry.restore(record.session_id, root, final_state)
+        sess.worktree = worktree
+        sess.preset = chosen
+        # A tombstone never gets a runtime, but Resume, a spend cap and
+        # a move still reload its wall: gated too, or a loosening file
+        # read as trusted (TD-5158).
+        sess.trust_store = self.workspace_trust
+        sess.sandbox_defaults = self.config.sandbox
+        if loaded is not None and loaded.events:
+            sess.event_log.replace(loaded.events)
+            # TD-5140: a replay-only session holds no proposal either.
+            await expire_restored_steering(sess, loaded.events)
+            await expire_restored_schedule(sess, loaded.events)
+            await self._seal_cut_review(sess, loaded.events)
+        if final_state != record.state:
+            await self._session_store.update_state(record.session_id, final_state, touch=False)
+        log.info(
+            "restored session",
+            extra={
+                "extra_fields": {
+                    "session_id": record.session_id,
+                    "state": final_state,
+                    "revived": False,
+                }
+            },
+        )
 
     async def _scheduler_loop(self) -> None:
         """Close approvals the last process left parked, then fire due jobs.
@@ -3148,6 +3615,29 @@ class Daemon:
         a park this process just opened.
         """
         from .scheduler.email_delivery import bind_email_sender, reset_email_sender
+
+        # UPGRADE-02: a newer version's folder runs no scheduled jobs here.
+        if read_only() is not None:
+            return
+        # PERF-02: the scheduler waited for every chat to be revived (34 s
+        # at 400 chats). Only a parked approval's chat must be back before
+        # its park is closed; each job run opens a chat of its own. So those
+        # chats are revived first, alone, and the tick starts.
+        if self._restore_started:
+            try:
+                parked = await asyncio.to_thread(_parked_session_ids, self.data_dir)
+            except Exception:
+                log.exception("scheduler could not list parked chats")
+                parked = []
+            for session_id in parked:
+                # One chat that cannot be revived must not stop every job.
+                try:
+                    await self._ensure_restored(session_id)
+                except Exception:
+                    log.exception(
+                        "parked chat revive failed",
+                        extra={"extra_fields": {"session_id": session_id}},
+                    )
 
         token = bind_email_sender(self._send_job_email)
         try:
@@ -3333,6 +3823,13 @@ class Daemon:
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
+        if isinstance(event, UserTurn) and isinstance(session_id, str):
+            # SECUX2-01 (review of TD-5380): a project file changed since the
+            # chat opened was left out of this turn; bring the card back. Its
+            # own `if`: the chain below has a UserTurn branch of its own.
+            sess = self.session_registry.get(session_id)
+            if sess is not None and folder_trust_bound() is not None:
+                await self._emit_working_context(sess, config_source(sess), unless_logged=True)
         if isinstance(event, SessionStateEvent):
             # ``running`` is liveness (TD-1714): a revive's loop logs it on
             # every start, as the stop logs its cancel. Stamped as use, each
@@ -3340,6 +3837,10 @@ class Daemon:
             used = event.state != "running" and event.reason != SHUTDOWN_REASON
             await self._session_store.update_state(event.session_id, event.state, touch=used)
         elif isinstance(event, TurnComplete) and isinstance(session_id, str):
+            # LIVE2-08: the entry this turn ran on has seen the conversation.
+            ran = self.session_registry.get(session_id)
+            if ran is not None and not event.failed:
+                self._turn_entries.setdefault(session_id, set()).add(ran.preset)
             await self._apply_pending_preset(session_id)
         elif isinstance(event, UserTurn):
             # A turn is use: the rail's newest-first order, quick entry and
@@ -3470,6 +3971,25 @@ class Daemon:
             kind, comment_ids = _refused_frame(raw)
             return build_error(e.code, e.message, in_reply_to=kind, comment_ids=comment_ids)
 
+        # A chat used before the background revive reached it is revived
+        # now, alone; nothing else waits for the rest.
+        sid = getattr(msg, "session_id", None)
+        if isinstance(sid, str) and self._restore_waiting(sid):
+            await self._ensure_restored(sid)
+
+        # UPGRADE-02: a newer version's data folder is read-only here. What
+        # reads, quits or stops still works; anything that would change the
+        # folder (or start a turn that would) is refused, before the hub.
+        if (newer := read_only()) is not None and msg.type not in READ_ONLY_MESSAGES:
+            return build_error(
+                "data_read_only",
+                f"This data folder was written by TST Desk {newer.written_by}. Update TST "
+                "Desk to keep working; nothing is changed until then.",
+                session_id=getattr(msg, "session_id", None),
+                in_reply_to=msg.type,
+                comment_ids=_comment_ids(msg),
+            )
+
         # TD-5015: peer policy, machine verbs, bridged ids. Never awaits
         # the network.
         handled = await self.hub.intercept(msg, _connection)
@@ -3505,7 +4025,17 @@ class Daemon:
                 )
             # Plant the commented config template on first open (TD-1103) —
             # never overwrites an existing config.
-            await asyncio.to_thread(scaffold_workspace_config, workspace_path)
+            try:
+                await asyncio.to_thread(scaffold_workspace_config, workspace_path)
+            except OSError as e:
+                # ERRORS-01: a read-only folder used to end the window's
+                # connection with no message at all.
+                return build_error(
+                    "workspace_not_writable",
+                    f"TST Desk cannot write its settings folder (.tst) in {msg.path}: "
+                    f"{e.strerror or e}.",
+                    in_reply_to="open_workspace",
+                )
             return await self._start_session(msg.path)
 
         if isinstance(msg, NewSession):
@@ -3661,7 +4191,11 @@ class Daemon:
             try:
                 await found.add_user_message(
                     QueuedUserMessage(
-                        display=display, provider=provider, run_permissions=msg.run_permissions
+                        display=display,
+                        provider=provider,
+                        run_permissions=msg.run_permissions,
+                        typed=msg.content if decoded else None,
+                        attachments=turn_attachments(decoded),
                     ),
                     refuse_unsaved=True,
                     steer=msg.steer,
@@ -3921,6 +4455,7 @@ class Daemon:
                 tier_cards=self._tier_cards(
                     {str(name): tier for name, tier in own.items()}, msg.name
                 ),
+                brain_every_message=entry.brain_every_message,
             ).model_dump_json()
         if isinstance(msg, CheckPresets):
             # TD-5240: keys by presence, this computer's servers by a keyless
@@ -4333,6 +4868,15 @@ class Daemon:
                 )
             return (await self._setup_state_event()).model_dump_json()
 
+        if isinstance(msg, DecideFolderTrust):
+            return await self._handle_decide_folder_trust(msg)
+
+        if isinstance(msg, RevokeFolderTrust):
+            return await self._handle_revoke_folder_trust(msg)
+
+        if isinstance(msg, RestoreLastGoodConfig):
+            return await self._handle_restore_config()
+
         if isinstance(msg, SetCuPolicy):
             denied = tuple(item.strip() for item in msg.denied_apps if item.strip())
             self.cu_policy = CuPolicy(
@@ -4739,6 +5283,15 @@ class Daemon:
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetGrokMode):
+            if msg.mode not in ("plan", "default") and self.config.policy_closed:
+                # TD-5399: nothing runs unasked while a newer version's
+                # policy setting stands.
+                return build_error(
+                    "closed_by_newer_data",
+                    "Grok cannot run unasked while this data, written by a newer TST Desk, "
+                    "keeps every tool asking.",
+                    session_id=msg.session_id,
+                )
             found = self.session_registry.get(msg.session_id)
             if found is None or found.grok_acp is None or not found.grok_session_id:
                 return build_error(
@@ -4849,6 +5402,38 @@ class Daemon:
 
         if isinstance(msg, DuplicatePreset | SetPresetLabel | DeletePreset | AddGrokPreset):
             return await self._handle_catalog_edit(msg)
+
+        if isinstance(msg, SplitSharedRole):
+            # SETMODEL-02: the role gets its own entry; nothing it means changes.
+            try:
+                split_role(msg.preset, msg.tier, self.config_path)
+                self._reload_user_config()
+            except ConfigError as e:
+                return build_error("bad_request", str(e), in_reply_to=msg.type)
+            log.info(
+                "shared role split",
+                extra={"extra_fields": {"preset": msg.preset, "tier": msg.tier}},
+            )
+            return (await self._setup_state_event()).model_dump_json()
+
+        if isinstance(msg, SetBrainEveryMessage):
+            if msg.preset not in self.config.presets:
+                return build_error("unknown_preset", f"Unknown preset {msg.preset!r}")
+            try:
+                apply_edit(
+                    self.config_path,
+                    "set",
+                    ["presets", msg.preset, "brain_every_message"],
+                    msg.on,
+                )
+                self._reload_user_config()
+            except (ConfigEditRefused, ConfigError) as e:
+                return build_error("bad_request", str(e))
+            log.info(
+                "brain every message changed",
+                extra={"extra_fields": {"preset": msg.preset, "on": msg.on}},
+            )
+            return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetTierSlug):
             try:
@@ -4974,6 +5559,10 @@ class Daemon:
         if isinstance(msg, RunDiagnostics):
             return (await self._diagnostics_report()).model_dump_json()
 
+        # ── Carry on with a newer version's data (TD-5399) ─────────────
+        if isinstance(msg, PlanDataBackup | ContinueWithBackup):
+            return await self._handle_data_backup(msg)
+
         # ── Usage and cost (TD-1706) ─────────────────────────────────
         if isinstance(msg, GetUsage):
             return (await self._usage_report()).model_dump_json()
@@ -5055,7 +5644,9 @@ class Daemon:
                 self.set_computer_use_killed(killed, write_file=False)
             # Connection-scoped: the switch is process-wide, so this is
             # not written to any session log (TD-3404).
-            return CuKillState(killed=killed).model_dump_json()
+            return CuKillState(
+                killed=killed, file_error=self._cu_file_error if killed else None
+            ).model_dump_json()
 
         return None
 
@@ -5104,6 +5695,10 @@ class Daemon:
         level, ultracode = read_effort_record(record.effort if record is not None else None)
         if sess.router is None:
             sess.router = TierRouter()
+        # JOURNEY1-10: the chat's model-call count, so a restart does not
+        # hand it back to brain.
+        if record is not None and record.model_calls is not None:
+            sess.router.restore_turn_count(record.model_calls)
         # A row with no stored effort starts where its model says (TD-5234).
         session_cfg = _session_model_config(sess, self.config).session
         sess.router.set_effort(level if level is not None else session_cfg.default_effort)
@@ -5314,8 +5909,16 @@ class Daemon:
         flight: ProviderFlight | None = None,
     ) -> None:
         """Park a proposal and emit ``memory_proposal`` when memory changed."""
-        if session.turn_in_flight or completed_turn_count(session) < 1:
+        done = completed_turn_count(session)
+        if session.turn_in_flight or done < 1:
             return
+        # LIVE2-08: only a chat with a turn since its last distill, counted
+        # from this run's start, so a quit after a run with no turns sends
+        # nothing, and a distill cut short at quit is not tried at every quit.
+        distilled_before = self._distilled_turns.get(session.id, 0)
+        if done <= distilled_before:
+            return
+        self._distilled_turns[session.id] = done
         native = self._distill_entry(session)
         if native is None:
             log.info(
@@ -5329,7 +5932,20 @@ class Daemon:
         try:
             provider = await self._ensure_provider(config)
             distill_provider = provider if flight is None else SignalingProvider(provider, flight)
-            emitted = await distill_if_due(session, distill_provider, config)
+            work = distill_if_due(session, distill_provider, config)
+            if flight is None:
+                # Stop and Cancel end it at once (audit of 0.5.10, ERR2A-05).
+                # Not at quit: shutdown cancels every session, and the quit
+                # distill has a budget of its own (``reap_shutdown_distill``).
+                with session.side_work_open():
+                    emitted = await call_until_abort(work, session)
+            else:
+                emitted = await work
+        except TurnAborted:
+            # Not done: the next completed turn tries these turns again.
+            self._distilled_turns[session.id] = distilled_before
+            log.info("distill stopped", extra={"extra_fields": {"session_id": session.id}})
+            return
         except Exception as exc:
             log.warning(
                 "distill skipped; provider failed",
@@ -5360,9 +5976,18 @@ class Daemon:
         one for this. With no such model it is skipped.
         """
         if session.engine == "grok":
-            return self.config.native_default()
+            # The manager's rule: never a hosted model unless this chat used
+            # it. Grok's own model is not an entry here, so only a local one.
+            return self.config.local_default()
         entry = self.config.presets.get(session.preset)
-        if entry is not None and entry.has_tiers:
+        # A hosted entry only when a turn of this chat ran on it this run; one
+        # picked since the last turn has not seen the conversation.
+        seen = session.preset in self._turn_entries.get(session.id, set())
+        if (
+            entry is not None
+            and entry.has_tiers
+            and (seen or self.config.entry_is_local(session.preset))
+        ):
             return session.preset
         return self.config.local_default()
 
@@ -5376,6 +6001,17 @@ class Daemon:
 
     async def _attach_session_runtime(self, sess: Session) -> None:
         """Boundary, tools, persist hooks, and a running loop for *sess*."""
+        store = self._session_store
+
+        async def _keep_count(count: int) -> None:
+            await store.set_model_calls(sess.id, count)
+
+        sess.router_count_hook = _keep_count
+        sess.brain_every_message = lambda: self._brain_every_message(sess.preset)
+        # JOURNEY1-14: the chat's earlier spend, for its loop's cost tracker.
+        sess.prior_spend_loader = lambda: self._prior_spend(sess.id)
+        # LIVE2-08: turns before this run were distilled (or offered) then.
+        self._distilled_turns.setdefault(sess.id, completed_turn_count(sess))
         sess.load_global_memory = self.load_global_memory
         # TD-5126: a delegate child's worktree goes here too.
         sess.worktree_folder = (
@@ -5457,6 +6093,10 @@ class Daemon:
         tool_dispatcher = ToolDispatcher(tool_registry)
         # TD-5263: not for the run of a job the agent proposed.
         tool_dispatcher.skip_all_fn = lambda: self.skip_all_approvals and not sess.ignores_skip_all
+        tool_dispatcher.ask_everything_fn = lambda tool: (
+            self.config.policy_closed
+            or (tool in ("shell", "shell_job") and self.config.closed("shell"))
+        )
         tool_dispatcher.autonomy_fn = lambda: sess.autonomy
         tool_dispatcher.on_class_c = sess.mark_class_c
         sess.persist_dir = self._session_persist.dir_for(sess.id)
@@ -5656,6 +6296,10 @@ class Daemon:
         if name in self.config.presets:
             return name
         return self.config.active_preset
+
+    def _brain_every_message(self, name: str) -> bool:
+        entry = self.config.presets.get(name)
+        return bool(entry is not None and entry.brain_every_message)
 
     def _bind_session_preset(self, sess: Session, name: str) -> str:
         """Point *sess* at a catalog snapshot. Does not write Settings.
@@ -6037,6 +6681,13 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """Persist the Settings toggle and rebind the extra listener only."""
+        if msg.enabled and self.config.closed("remote"):
+            closed = [e for e in self.config.fail_closed if e.startswith("Remote attach")]
+            return build_error(
+                "closed_by_newer_data",
+                closed[0] if closed else "Remote attach is off for data a newer version wrote.",
+                in_reply_to="set_remote_attach",
+            )
         if msg.enabled:
             spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
             self.remote_attach_last_bind = spec
@@ -6392,6 +7043,8 @@ class Daemon:
         replay_from = max(msg.from_seq, earliest)
         for event in session.event_log.events_from(replay_from):
             await connection.send(outbound_event(event, peer, hosts).model_dump_json())
+        # The card's own text, after the replay's logged copy (TD-5401).
+        await self._send_local_card(connection, peer, session)
 
         # Register as attached
         if session_id not in self._attached_clients:
@@ -6407,6 +7060,8 @@ class Daemon:
                     live = service_hosts(self.config.model_dump()) if peer.machine else ()
                     for event in session.event_log.events_from(seen_seq + 1):
                         await connection.send(outbound_event(event, peer, live).model_dump_json())
+                        if isinstance(event, BoundaryUpdateMsg) and event.folder_trust:
+                            await self._send_local_card(connection, peer, session)
                     seen_seq = new_seq
             except websockets.exceptions.ConnectionClosed:
                 pass
@@ -6587,16 +7242,32 @@ class Daemon:
         """Build the durable session list as a ``session_list`` event."""
         starred = set(self.session_stars)
         summaries: list[SessionSummary] = []
+        # A waiting chat the start survey has not reached yet gets its row now
+        # (review of TD-5400): a cold `tst run --continue` lists at once.
+        for record in self._session_store.records():
+            sid = record.session_id
+            if (
+                sid in self._restore_pending
+                and sid not in self._waiting_rows
+                and self.session_registry.get(sid) is None
+            ):
+                tail = await asyncio.to_thread(self._session_persist.tail, sid)
+                self._waiting_rows[sid] = await self._waiting_row(record, tail)
         for record in self._session_store.records():
             sess = self.session_registry.get(record.session_id)
+            waiting = (
+                self._waiting_rows.get(record.session_id)
+                if sess is None and record.session_id in self._restore_pending
+                else None
+            )
             summaries.append(
                 SessionSummary(
                     session_id=record.session_id,
                     workspace_path=record.workspace_path,
-                    state=cast(Any, record.state),
+                    state=cast(Any, record.state if sess or not waiting else waiting[0]),
                     created_at=record.created_at,
                     updated_at=record.updated_at,
-                    event_count=sess.event_log.last_seq if sess else 0,
+                    event_count=sess.event_log.last_seq if sess else (waiting[1] if waiting else 0),
                     archived=record.archived,
                     starred=record.session_id in starred,
                     title=record.title,
@@ -6949,11 +7620,16 @@ class Daemon:
 
     async def _handle_list_job_templates(self) -> str:
         views = await asyncio.to_thread(list_templates, self.data_dir)
-        return _job_templates_event(views)
+        newer = await asyncio.to_thread(templates_saved_by_newer, self.data_dir)
+        return _job_templates_event(views, saved_by_newer=newer)
 
     async def _handle_save_job_template(self, msg: SaveJobTemplate) -> str:
         try:
             views = await asyncio.to_thread(self._save_job_template, msg)
+        except TemplateError as exc:
+            # Review of UPGRADE-02: not a JobValidationError, so it escaped
+            # as internal_error and the pane never heard why.
+            return build_error(exc.code, exc.message)
         except JobValidationError as exc:
             return build_error("template_invalid", str(exc))
         return _job_templates_event(views)
@@ -7283,6 +7959,78 @@ class Daemon:
                 "half of an emoji written as an escape); fix it by hand",
                 in_reply_to=in_reply_to,
             )
+
+    async def _handle_restore_config(self) -> str:
+        """SETMODEL-04: put config.yaml's last working copy back and run on it."""
+        if self.config_trouble is None:
+            return build_error(
+                "config_loads",
+                "config.yaml loads; there is nothing to restore",
+                in_reply_to="restore_last_good_config",
+            )
+        try:
+            kept = await asyncio.to_thread(restore_last_good, self.config_path)
+            if kept is None:
+                return build_error(
+                    "no_last_good_config",
+                    "There is no last working copy of config.yaml to restore. Fix the "
+                    "file by hand; the app runs on the shipped defaults until then.",
+                    in_reply_to="restore_last_good_config",
+                )
+            self._reload_user_config()
+        except (ConfigError, OSError) as exc:
+            return build_error("config_invalid", str(exc), in_reply_to="restore_last_good_config")
+        log.info(
+            "config.yaml restored from its last working copy",
+            extra={"extra_fields": {"kept_as": kept}},
+        )
+        return (await self._setup_state_event()).model_dump_json()
+
+    def _project_of_workspace(self, real_workspace: str) -> str | None:
+        for sess in self.session_registry.all_sessions():
+            if sess.worktree is not None and real_path(sess.workspace_path) == real_workspace:
+                return sess.project_path
+        # A chat not revived yet (PERF-02) still names its worktree's project.
+        for record in self._session_store.records():
+            root, worktree = record_root(record.workspace_path, record.worktree)
+            if worktree is not None and real_path(root) == real_workspace:
+                return record.workspace_path
+        return None
+
+    async def _handle_decide_folder_trust(self, msg: DecideFolderTrust) -> str | None:
+        """SECUX2-01: trust (or not) this chat's project's own instructions."""
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error("session_not_found", f"Session {msg.session_id!r} not found")
+        if msg.trust and msg.shown is None:
+            # Review of TD-5380: an answer that does not say what it saw
+            # (an older window, a peer) would trust whatever is on disk.
+            return build_error(
+                "update_needed",
+                "Update TST Desk on this device to trust a folder: this version "
+                "cannot show what it would trust.",
+                in_reply_to=msg.type,
+            )
+        view = await asyncio.to_thread(
+            self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
+        )
+        log.info(
+            "folder trust decided",
+            extra={"extra_fields": {"folder": view.folder, "trust": msg.trust}},
+        )
+        await self._reannounce_folder(view.folder)
+        return None
+
+    async def _handle_revoke_folder_trust(self, msg: RevokeFolderTrust) -> str:
+        await asyncio.to_thread(self.folder_trust.revoke, msg.folder)
+        await self._reannounce_folder(real_path(msg.folder))
+        return (await self._setup_state_event()).model_dump_json()
+
+    async def _reannounce_folder(self, folder: str) -> None:
+        """Every live chat in *folder* re-sends its wall, which carries the card."""
+        for sess in self.session_registry.all_sessions():
+            if self.folder_trust.project_of(sess.workspace_path) == folder:
+                await apply_workspace_config(sess)
 
     async def _handle_test_email(self, msg: TestEmail) -> str:
         from .notify.email_settings import send_test_email
@@ -7723,14 +8471,24 @@ def main() -> None:
         )
         raise SystemExit(1)
 
+    # LIVE2-01: clean what an older build logged, now that this daemon alone
+    # owns the folder (a second start never touches the first one's log).
+    scrub_old_logs(log_directory(data_dir))
+
+    # The host waits on this beat, not a fixed clock, until the port opens.
+    heartbeat = StartHeartbeat(data_dir).start()
+
     async def _run() -> None:
-        daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid)
+        heartbeat.advance("loading")
+        daemon = Daemon(data_dir=data_dir, parent_pid=args.parent_pid, start_heartbeat=heartbeat)
+        heartbeat.advance("loaded")
         await daemon.run()
 
     try:
         with contextlib.suppress(KeyboardInterrupt):
             asyncio.run(_run())
     finally:
+        heartbeat.stop()
         lock.release()
 
 

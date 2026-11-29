@@ -20829,3 +20829,240 @@ A static rule in `autonomy/destructive.py`, like the redirect table, not model
 judgment. Unplaceable targets (`~`, `$VAR`) count as outside: the error can
 only withhold Always allow, never grant it. Class C still asks under the
 default `class_c_default: ask`.
+
+## 2026-11-28 — TD-5333: unreadable job rows are carried, not dropped (Class B)
+
+`job_list` gains `unreadable`. The rows are kept in memory from the last read
+and appended unchanged to every write, so a newer build's job survives this
+one. They are not shown or run; the pane says how many there are.
+
+## 2026-11-28 — TD-5335: holes in a chat's log are filled with `event_unreadable` (Class B)
+
+A new session event made only on load, at the seq of the line that could not
+be read. Chosen over renumbering, which would have moved every seq another
+record points at (forks, line comments, edits).
+
+## 2026-11-28 — TD-5336: config.yaml has a last-good copy and a restore verb (Class B)
+
+`config.yaml.last-good` beside the file, refreshed by every good load and
+landed write; `restore_last_good_config` (loopback only) and two
+`setup_state` fields. The broken file is never changed at start, because the
+person may want to fix it by hand.
+
+## 2026-11-28 — TD-5337: unknown config keys are warnings, except where a typo loosens safety (Class B)
+
+Manager's call. Strict stays for a preset's `overrides` (a whitelist) and the
+`shell`, `sandbox`, `policy` and `remote` sections, where an ignored, misspelt
+off switch would leave something on (TD-5160's `shell.read_only.enable`).
+
+## 2026-11-28 — TD-5338: a newer data folder is read-only, refused at the protocol chokepoint (Class B)
+
+Manager's call (read-only over refusing to start). Two layers: the dispatcher
+refuses every client message outside `READ_ONLY_MESSAGES`, and every
+data-folder writer skips. `data_version.json` holds `format` (raised only
+when an older build would misread a store) and `written_by`.
+
+## 2026-11-28 — TD-5339: memory ranking is opt-in (`embeddings.enabled`) (Class B)
+
+Manager's rule: the embeddings call runs only when configured. A filled
+`base_url` cannot mean "configured", because every install copied one, so an
+explicit switch, default off, gates both the daemon and the host spawn.
+
+## 2026-11-28 — TD-5340: distill only new turns, only where the chat went (Class B)
+
+The baseline is in memory, set when a run attaches a chat, so no new file is
+needed: turns from earlier runs were distilled (or offered) then. A Grok chat
+is distilled only locally, replacing TD-5239's active-entry rule.
+
+## 2026-11-28 — TD-5341: one switch for background calls is update.yaml's `automatic` (Class B)
+
+Manager's decision: prime directive 3 stays and the features change. The host
+already owned `update.yaml`; the daemon reads the same key the same way, so
+one Settings switch governs both calls without a new protocol message.
+
+## 2026-11-28 — TD-5342: the implicit OpenRouter key is bound to OpenRouter's host only (Class B)
+
+`resolve_credential_id` gains an optional config; the host compared is config's
+`credentials.openrouter.base_url` or the shipped one, never a literal.
+
+## 2026-11-28 — TD-5349: folder trust is per real path and per kind of file (Class B)
+
+Manager's calls: per folder, no grandfathering, a new kind asks again, unattended
+runs never wait. Stored as `folder_trust.yaml` in the data folder. The gate is a
+module-level store the daemon binds; unbound (library callers, ordinary tests)
+loads everything as before.
+
+## 2026-11-28 — TD-5350: chat HTML is an allow-list; navigation is refused in the host (Class B)
+
+The manager's item 5 asked for an allow-list with the CSP as the second wall.
+`ALLOWED_TAGS`/`ALLOWED_ATTRS` in `markdown.ts` name what markdown produces;
+`class` is filtered to the renderer's own names so a message cannot wear app
+styles. Navigation is refused by a host plugin (`nav_guard.rs`) rather than in
+the page, so it holds whatever in the page starts it.
+
+## 2026-11-28 — TD-5351: user messages render as plain text (Class A, noted)
+
+The transcript shows what was sent. A user who wants formatting gets it in
+the reply, not in their own bubble.
+
+## 2026-11-28 — TD-5354: one computer-use gate; a screen capture is Class B (Class B)
+
+`cu_gate` is a module-level reason function the daemon binds: Off, a damaged
+policy and Stop close it. Closed, the loop drops `desktop_*` definitions per
+turn and the dispatcher refuses before any driver. Capture moves from A to B
+(CU-07), keyed on "not a `browser_` tool" so an MCP server's screenshot asks too.
+
+## 2026-11-28 — TD-5357: the deny list is checked against the front window only (Class B)
+
+The OS gives no owner for the window under a point without acting, so the
+check is the foreground window's process and title, failing closed when it
+cannot be read. The pane states the limit instead of the old blanket promise.
+
+## 2026-11-28 — TD-5358: revive in the background, on demand per chat (Class B)
+
+Serving first means a client can reach a chat before it is revived. Rather
+than refuse, the dispatcher revives that one chat (a per-chat lock, so the
+background pass and the request never revive it twice) and then handles the
+message. Newest first, so the chats people open are ready soonest. The
+scheduler waits for the whole pass so a parked approval is never re-asked.
+The snapshot's folder-trust view may be up to 15 s old; loading never uses
+it, so a new kind of file still waits for the card.
+
+## 2026-11-28 — TD-5359: a start heartbeat file, not a longer fixed timeout (Class B)
+
+A longer fixed limit would leave a hung daemon unnoticed for as long. A file
+the daemon rewrites every 2 s, carrying its pid, lets the host tell slow from
+stuck and ignore a beat from another process. The 30 s limit still applies to
+a daemon that never beats, so an older daemon behaves as before.
+
+## 2026-11-28 — TD-5363: the turn's error code comes from the HTTP status (Class B)
+
+Providers' own `error.code` words are open-ended, and the window can only
+have copy for a closed set. The status is that set; the provider's word
+travels as `provider_code`. The one split worth making by text is a 429
+that is an exhausted quota, because waiting cannot fix it.
+
+## 2026-11-28 — TD-5365: max_delay caps a Retry-After too (Class B)
+
+One ceiling, already in config, for every wait inside a turn. A longer
+request ends the call with the time it asked for rather than parking the
+turn behind "No response yet"; the user decides whether to wait.
+
+## 2026-11-28 — TD-5366: the shared provider handle counts calls per client (Class B)
+
+Chats on one server and key share a handle, so closing its client is only
+safe once no call holds it. A replaced client is retired and closed by its
+last call. A rejected key that did not change keeps the client: closing it
+fixed nothing and broke every other chat.
+
+## 2026-11-28 — TD-5368: a parked queue drains only past the seq it was parked at (Class B)
+
+The attach replay has no end marker, and replayed `turn_complete`s would
+send queued rows. The last seq the window saw when it left is the line: a
+turn that ended after it ended while you were away, so its next row goes.
+
+## 2026-11-28 — TD-5369: user_turn carries the typed text and chips (Class B)
+
+`content` stays what the model read, for the log, memory and older windows.
+`typed` and `attachments` are additive and set only when files went with
+the message, so a plain turn's frame is unchanged.
+
+## 2026-11-28 — TD-5384: tst-cu-mcp reads its policy on every call; the deny list is enforced at the policy layer (Class B)
+
+The sidecar used to pin the file it read at start, and the packaged
+in-process driver never read it, so Off reached neither. `active_config()`
+now reads the file each call behind a stat check. A file that cannot be
+read or parsed counts as Off, because a safety switch must never fail open.
+
+The deny check lives in `tst_cu_mcp.input_control` and `capture`, the code
+every driver and both engines go through. It runs last, right before the
+OS is touched. The `Backend` protocol gains `visible_windows()` (front to
+back, `None` when the desktop cannot say). With a non-empty list and no
+window list (Wayland), pointer, keys and screenshots refuse rather than
+guess. The allowlist still applies only to the app-scoped tools; widening
+it to the pointer would refuse clicks on the desktop and panels.
+
+## 2026-11-29 — TD-5395: trust records only the person's own writes; 0.5.10's list is dropped (Class B)
+
+`note_written` takes `by_user`; only the Memory pane, distill accepts and
+edits, steering accepts and a new rule pass true. The agent's `fs_write`
+and `fs_edit` record nothing, so a prompt injection cannot persist itself.
+The person's edits are kept under a new key, `edited`, read only while the
+folder is trusted: 0.5.10's `own` mixed the agent's writes in and cannot
+be told apart, so it is never read. The cost is one more card for an edit
+made in 0.5.10. A steering accept keeps the before-trusted check because
+its card shows a diff, not the file.
+
+## 2026-11-29 — TD-5396: a start step with its own deadline is a bounded timer (Class B)
+
+The count moves only when a start step ends. A resumed worktree checkout
+(three git calls of up to 300 s) and an MCP handshake (start plus
+list_tools, each bounded by the server's startup timeout) may rightly
+outlast the host's 30 s window, so inside them the count moves once a
+second until their own deadline and then holds. A hung checkout therefore
+looks busy for up to 900 s; past that it is a stall like any other.
+
+## 2026-11-29 — TD-5397: Stop reaches side work; an unreadable stamp is left alone (Class B)
+
+`Session.side_work_open()` marks a model call outside a turn (drift check,
+semantic breaker, live distill, manual /compact). Stop is taken while it
+runs, even on an idle chat, and the flag is cleared when it ends so it
+cannot stop the next turn. The quit-time distill is not raced: shutdown
+cancels every session, and it has its own budget. An unreadable or
+non-object data_version.json is left as it is and this build runs: a
+read-only start for a damaged stamp would strand the person until the
+backup-continue choice exists.
+
+## 2026-11-29 — TD-5394: a chat's spend is read back from the audit log when its loop starts (Class B)
+
+The spend cap compared against an in-memory tracker that every loop start
+built empty, so a restart lifted a tripped budget. The audit store already
+holds every model call by session; the tracker now starts from those totals
+(by tier, today, classifier apart) instead of a second ledger. The writer
+flushes a chat's queued calls first, so a loop that restarts in the same run
+counts them too. Budgets beyond one chat (per day, per workspace) remain
+separate work (DOCS-03).
+
+## 2026-11-29 — TD-5393: Brain routing stays per chat, is kept across a restart, and is visible (Class B)
+
+JOURNEY1-10, decided with the release manager: keep the spec's cost model
+(the Brain answers a chat's first `lead_turns` model calls, then the
+Worker) and say so where the roles are chosen, instead of moving every
+message onto the Brain. A team may opt in with `brain_every_message`, whose
+help states the cost: at least one Brain call per message. The router's
+count is stored on the session row (`model_calls`) while it still decides
+the tier, so a restart routes the same way. A new `assistant_model` event
+names the tier and model of each response before its text; the window
+labels replies with it and shows a hand-over line when the tier changes.
+`set_brain_every_message` is a narrow message, like `set_tier_slug`.
+
+## 2026-11-29 — TD-5399: a newer version's safety settings fail closed; carrying on needs a verified backup (Class B)
+
+The manager's rules. An unknown key in a strict section (`shell`, `sandbox`,
+`remote`, `policy`) or in `overrides` is tolerated only when
+`data_version.newer_writer()` names a newer version: read-only mode, or a
+folder carried on after a backup, whose stamp keeps `continued_from` until a
+build at least that new runs. Then `shell` turns its read-only list off,
+`sandbox` runs on (or `require`) with network denied and no auto-allow,
+`remote` binds nothing, and `policy` turns skip-all off for the run (a
+property over the saved switch, which is not rewritten); each effect is a
+sentence in `setup_state.config_fail_closed` and a Doctor row. `ModelConfig`
+and `RemoteConfig` now refuse unknown keys: before, a top-level key or a
+`remote:` typo was dropped without a word, against TD-5160 and TD-5337. The
+backup (`data_backup.py`) copies every regular file, links not followed,
+checks free space first, verifies count and bytes against what it copied,
+and re-reads the stamp after writing it; a failure leaves the folder
+read-only.
+
+## 2026-11-29 — TD-5401: the trust card masks for display only, within the manager's limits (Class B)
+
+`FolderTrustFile` loses 0.5.11's `secret` flag for `hidden` (a count) and
+`refusal` (why Trust does not cover a file). The hash is of the raw bytes
+again. The limits are the manager's: a mask covers only
+`[A-Za-z0-9_\-./+=]`; a private key only as a whole BEGIN … END block of
+base64 lines of 64 or fewer; a mask over 200 characters, a block over 8 KB,
+a header with no END, or card text the outbound redaction would still
+change, gets no hash. A 0.5.11 window with this daemon trusts such files
+without saying how many values it hides; this window with a 0.5.11 daemon
+gets no hash for them, as before.
+

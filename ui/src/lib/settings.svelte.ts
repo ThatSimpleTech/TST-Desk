@@ -15,6 +15,7 @@ import { isBridged } from "./bridged-id";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
+import { reduceDataBackup } from "./data-backup.svelte.js";
 import type {
 	DaemonEventUnion,
 	GithubPhase,
@@ -24,6 +25,7 @@ import type {
 	PhonePermissionState,
 	RemoteDeviceSummary,
 	TierCard,
+	TrustedFolder,
 } from "./protocol";
 
 export type SettingsSection =
@@ -125,6 +127,9 @@ export const settings = $state({
 	tierLoopback: {} as Record<string, boolean>,
 	/** TD-5185: stored prices and limits per tier, and the last card refresh. */
 	tierCards: {} as Record<string, TierCard>,
+	/** JOURNEY1-10: the active entry's "Brain opens every message" switch. */
+	brainEveryMessage: false,
+	savingBrainEveryMessage: false,
 	// TD-5241: the model Settings → Model is editing when it is not the one
 	// new chats use, and that model's roles as the daemon gave them
 	// (`preset_roles`). Null: the page edits the active model, above.
@@ -160,6 +165,8 @@ export const settings = $state({
 	remoteDevices: [] as RemoteDeviceSummary[],
 	/** What a paired phone may change (TD-5279). From setup_state; off when absent. */
 	phonePermissions: {} as Record<string, PhonePermissionState>,
+	/** UPGRADE-02: the permissions file is a newer version's. */
+	phonePermissionsNewer: false,
 	/** Agent engine for new sessions. */
 	engine: "native" as "native" | "grok",
 	grokAvailable: false,
@@ -174,7 +181,12 @@ export const settings = $state({
 	cuMode: "background" as CuMode,
 	cuUnhideOnFinish: true,
 	cuDeniedApps: [] as string[],
+	/** SECUX2-01: folders whose own instructions load. */
+	trustedFolders: [] as TrustedFolder[],
 	cuPolicyDamaged: null as string | null,
+
+	configError: null as string | null,
+	configRunningOn: null as "last_good" | "defaults" | null,
 	/** TD-708 dev: judgment-seam toggles. All default off; from setup_state. */
 	judgmentsVerification: false,
 	judgmentsSemanticBreaker: false,
@@ -283,6 +295,7 @@ export function resetSettings(): void {
 	settings.remotePort = null;
 	settings.remoteDevices = [];
 	settings.phonePermissions = {};
+	settings.phonePermissionsNewer = false;
 	settings.engine = "native";
 	settings.grokAvailable = false;
 	settings.grokBinary = null;
@@ -293,7 +306,11 @@ export function resetSettings(): void {
 	settings.cuMode = "background";
 	settings.cuUnhideOnFinish = true;
 	settings.cuDeniedApps = [];
+	settings.trustedFolders = [];
 	settings.cuPolicyDamaged = null;
+
+	settings.configError = null;
+	settings.configRunningOn = null;
 	settings.judgmentsVerification = false;
 	settings.judgmentsSemanticBreaker = false;
 	settings.judgmentsCandidateSelection = false;
@@ -427,10 +444,13 @@ function applyGoogle(google: {
 
 function reduce(event: DaemonEventUnion): void {
 	reducePairing(event);
+	reduceDataBackup(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {
 		settings.refreshingCards = false;
 		settings.savingWindowTier = null;
+		// A refused switch must not leave it greyed out (TD-5393 review).
+		settings.savingBrainEveryMessage = false;
 	}
 	if (event.type === "preset_roles" && event.preset === settings.editPreset) {
 		settings.editRoles = {
@@ -438,6 +458,7 @@ function reduce(event: DaemonEventUnion): void {
 			credentials: event.tier_credentials ?? {},
 			loopback: event.tier_loopback ?? {},
 			cards: event.tier_cards ?? {},
+			brainEveryMessage: event.brain_every_message ?? false,
 		};
 	}
 	if (event.type === "setup_state") {
@@ -461,6 +482,8 @@ function reduce(event: DaemonEventUnion): void {
 		settings.tierCredentials = event.tier_credentials ?? {};
 		settings.tierLoopback = event.tier_loopback ?? {};
 		settings.tierCards = event.tier_cards ?? {};
+		settings.brainEveryMessage = event.brain_every_message ?? false;
+		settings.savingBrainEveryMessage = false;
 		// setup_state is the ack for set_tier_slug / set_tier_credential /
 		// refresh_model_cards.
 		settings.refreshingCards = false;
@@ -487,6 +510,7 @@ function reduce(event: DaemonEventUnion): void {
 		settings.remotePort = event.remote_port ?? null;
 		settings.remoteDevices = event.remote_devices ?? [];
 		settings.phonePermissions = event.phone_permissions ?? {};
+		settings.phonePermissionsNewer = event.phone_permissions_newer ?? false;
 		settings.engine = event.engine ?? "native";
 		settings.grokAvailable = event.grok_available ?? false;
 		settings.grokBinary = event.grok_binary ?? null;
@@ -497,7 +521,11 @@ function reduce(event: DaemonEventUnion): void {
 		settings.cuMode = event.cu_mode === "full_control" ? "full_control" : "background";
 		settings.cuUnhideOnFinish = event.cu_unhide_on_finish ?? true;
 		settings.cuDeniedApps = event.cu_denied_apps ?? [];
+		settings.trustedFolders = event.trusted_folders ?? [];
 		settings.cuPolicyDamaged = event.cu_policy_damaged ?? null;
+
+		settings.configError = event.config_error ?? null;
+		settings.configRunningOn = event.config_running_on ?? null;
 		settings.judgmentsVerification = event.judgments_verification ?? false;
 		settings.judgmentsSemanticBreaker = event.judgments_semantic_breaker ?? false;
 		settings.judgmentsCandidateSelection = event.judgments_candidate_selection ?? false;
@@ -631,9 +659,17 @@ export interface RoleView {
 	credentials: Record<string, string | null>;
 	loopback: Record<string, boolean>;
 	cards: Record<string, TierCard>;
+	/** JOURNEY1-10: the team's "Brain opens every message" switch. */
+	brainEveryMessage: boolean;
 }
 
-const NO_ROLES: RoleView = { slugs: {}, credentials: {}, loopback: {}, cards: {} };
+const NO_ROLES: RoleView = {
+	slugs: {},
+	credentials: {},
+	loopback: {},
+	cards: {},
+	brainEveryMessage: false,
+};
 
 /** TD-5241: the model Settings → Model edits: the chosen one, else the one
  *  new chats use. */
@@ -650,6 +686,7 @@ export function roleView(): RoleView {
 			credentials: settings.tierCredentials,
 			loopback: settings.tierLoopback,
 			cards: settings.tierCards,
+			brainEveryMessage: settings.brainEveryMessage,
 		};
 	}
 	return settings.editRoles ?? NO_ROLES;
@@ -674,6 +711,22 @@ export function saveSlug(tier: string, slug: string): void {
 	settings.savingTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_slug", preset, tier, slug: trimmed });
 	if (!sent) settings.savingTier = null;
+}
+
+/** JOURNEY1-10: turn the edited team's "Brain opens every message" on or off. */
+export function setBrainEveryMessage(on: boolean): void {
+	const preset = editTarget();
+	if (preset === null) return;
+	settings.savingBrainEveryMessage = true;
+	const sent = sendToDaemon({ type: "set_brain_every_message", preset, on });
+	if (!sent) settings.savingBrainEveryMessage = false;
+}
+
+/** SETMODEL-02: give a role that shares an entry through an anchor its own. */
+export function splitSharedRole(tier: string): void {
+	const preset = editTarget();
+	if (preset === null) return;
+	sendToDaemon({ type: "split_shared_role", preset, tier });
 }
 
 /** TD-5185: re-read the active preset's prices and limits from each host. */
@@ -866,6 +919,16 @@ export function setCuIndicators(next: {
 }
 
 /** Persist computer-use policy (TD-4830). Acked with setup_state. */
+/** SETMODEL-04: put config.yaml's last working copy back. */
+export function restoreLastGoodConfig(): void {
+	sendToDaemon({ type: "restore_last_good_config" });
+}
+
+/** SECUX2-01: forget a folder's trust; its own instructions stop loading. */
+export function revokeFolderTrust(folder: string): void {
+	sendToDaemon({ type: "revoke_folder_trust", folder });
+}
+
 export function setCuPolicy(next: {
 	enabled?: boolean;
 	mode?: CuMode;

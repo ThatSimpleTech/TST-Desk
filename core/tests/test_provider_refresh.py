@@ -35,6 +35,7 @@ from tstd.provider import (
 from tstd.provider_refresh import (
     API_KEY_REJECTED,
     RefreshingProvider,
+    _same_digest,
     auth_status,
     host_label,
     is_auth_failure,
@@ -183,28 +184,28 @@ class TestLabels:
         assert "http://" not in EXACT_401
         assert "/v1" not in EXACT_401
 
-    def test_digest_is_not_the_key(self) -> None:
-        digest = key_digest(OLD)
-        assert len(digest) == 64
-        assert digest != OLD
+    def test_keys_compare_in_constant_time_and_never_as_empty(self) -> None:
+        # The comparison token is the key itself, compared with
+        # hmac.compare_digest; a hash of it protected nothing the client
+        # does not already hold. The log check above keeps it out of logs.
+        assert _same_digest(key_digest(OLD), key_digest(OLD))
+        assert not _same_digest(key_digest(OLD), key_digest(NEW))
         assert key_digest(None) == ""
         assert key_digest("") == ""
-        assert key_digest(OLD) != key_digest(NEW)
 
     @pytest.mark.parametrize(
         ("status", "code", "auth"),
         [
             (401, "auth_failed", True),
-            (403, "forbidden", True),
             (0, "auth_failed", True),
-            (0, "forbidden", True),
+            # ERR2A-02: a 403 is the provider refusing, not the key failing.
+            (403, "forbidden", False),
+            (0, "forbidden", False),
             (500, "server_error", False),
             (402, "insufficient_credits", False),
         ],
     )
-    def test_auth_failure_is_401_403_or_those_codes(
-        self, status: int, code: str, auth: bool
-    ) -> None:
+    def test_auth_failure_is_401_or_its_code(self, status: int, code: str, auth: bool) -> None:
         error = _auth(status, code)
         assert is_auth_failure(error) is auth
 
@@ -212,9 +213,7 @@ class TestLabels:
         ("status", "code", "shown"),
         [
             (401, "auth_failed", 401),
-            (403, "forbidden", 403),
             (0, "auth_failed", 401),
-            (0, "forbidden", 403),
         ],
     )
     def test_auth_status_names_a_code_that_arrived_without_one(
@@ -243,9 +242,7 @@ class TestHandleRefresh:
         ("status", "code", "sentence"),
         [
             (401, "auth_failed", EXACT_401),
-            (403, "forbidden", EXACT_403),
             (0, "auth_failed", EXACT_401),
-            (0, "forbidden", EXACT_403),
         ],
     )
     async def test_unchanged_key_is_not_retried(
@@ -262,7 +259,10 @@ class TestHandleRefresh:
         assert result.message == sentence
         assert result.detail == ""
         assert result.retryable is False
-        assert first.closed is True
+        # ERR2A-09: the same key keeps the client other chats share; the
+        # copy built to compare digests is the one closed.
+        assert first.closed is False
+        assert second.closed is True
         assert first.calls == 1
         assert second.calls == 0
         await handle.close()
@@ -290,8 +290,8 @@ class TestHandleRefresh:
         await handle.close()
 
     async def test_second_stream_rejection_uses_the_rejected_key_sentence(self) -> None:
-        first = _Box(OLD, _auth(403, "forbidden"))
-        second = _Box(NEW, _auth(403, "forbidden"))
+        first = _Box(OLD, _auth(401, "auth_failed"))
+        second = _Box(NEW, _auth(401, "auth_failed"))
         handle = _handle(first, [second])
 
         items = [item async for item in handle.chat_completion_stream(_request())]
@@ -300,7 +300,7 @@ class TestHandleRefresh:
         result = items[0]
         assert isinstance(result, ProviderError)
         assert result.code == API_KEY_REJECTED
-        assert result.message == EXACT_403
+        assert result.message == EXACT_401
         assert result.detail == ""
         assert second.calls == 1
         assert first.closed is True
@@ -451,8 +451,9 @@ class TestHttpxClose:
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
         caplog.set_level(logging.DEBUG, logger="tstd")
-        # The replacement client is built so the digests can be compared,
-        # then left unused until the handle itself is closed.
+        # The replacement client is built so the digests can be compared.
+        # The key is the same, so it is closed and the shared one is kept
+        # (ERR2A-09).
         seen, clients, result, handle = await self._run(rotated=OLD, statuses={OLD: 401})
         try:
             assert seen == [f"Bearer {OLD}"]
@@ -461,21 +462,23 @@ class TestHttpxClose:
             assert result.message == EXACT_401
             assert result.detail == ""
             assert len(clients) == 2
-            assert clients[0].is_closed is True
-            assert clients[1].is_closed is False
+            assert clients[0].is_closed is False
+            assert clients[1].is_closed is True
             _assert_secret_free(result.message, _log_blob(caplog))
         finally:
             await handle.close()
-        assert clients[1].is_closed is True
+        assert clients[0].is_closed is True
 
-    async def test_forbidden_names_403(self) -> None:
+    async def test_a_403_keeps_the_providers_reason_and_the_client(self) -> None:
+        # ERR2A-02: a region block or a model the account can't use is not
+        # a bad key. The provider's words reach the user; nothing is closed.
         seen, clients, result, handle = await self._run(rotated=OLD, statuses={OLD: 403})
         try:
             assert seen == [f"Bearer {OLD}"]
             assert isinstance(result, ProviderError)
-            assert result.message == EXACT_403
-            assert clients[0].is_closed is True
-            assert clients[1].is_closed is False
+            assert result.code == "forbidden"
+            assert "rejected the API key" not in result.message
+            assert clients[0].is_closed is False
         finally:
             await handle.close()
 
@@ -880,7 +883,7 @@ class TestLoop:
 
     @pytest.mark.parametrize(
         ("status", "sentence"),
-        [(401, EXACT_401), (403, EXACT_403)],
+        [(401, EXACT_401)],
     )
     async def test_unchanged_key_fails_the_turn_without_a_retry(
         self,
@@ -908,7 +911,8 @@ class TestLoop:
             assert "TOWER (" in shown
             assert "tower (" not in shown
             assert len(harness.built) == 2
-            assert harness.built[0].closed is True
+            assert harness.built[0].closed is False
+            assert harness.built[1].closed is True
             assert harness.built[0].stream_calls == 2
             assert harness.built[1].stream_calls == 0
             assert harness.session.state == "running"

@@ -297,6 +297,14 @@ class RemoveQueued(ClientMessage):
 LINE_COMMENT_MAX_LINES = 200
 
 
+class TurnAttachment(BaseModel):
+    """One file a user message carried, as its chip shows it (CHAT-02)."""
+
+    name: str
+    size: int
+    document: Literal["pdf", "docx", "xlsx"] | None = None
+
+
 class LineCommentAnchor(BaseModel):
     """Where one diff comment points, and what it says (TD-5132).
 
@@ -629,6 +637,41 @@ class SetCuIndicators(ClientMessage):
     glow: bool
     agent_cursor: bool
     show_on_real_display: bool
+
+
+class DecideFolderTrust(ClientMessage):
+    """Trust, or not, the project's own instructions for this chat's folder (SECUX2-01).
+
+    Answered by a fresh ``boundary_update`` on every chat in that folder.
+    """
+
+    type: Literal["decide_folder_trust"] = "decide_folder_trust"
+    session_id: str
+    trust: bool
+    # The card's files and the hash of the text it showed for each. Only a
+    # file still holding that text is trusted (review of TD-5380). Absent
+    # (an older window): what is on disk now.
+    shown: dict[str, str] | None = None
+
+
+class RevokeFolderTrust(ClientMessage):
+    """Forget a folder's trust; its instructions stop loading (SECUX2-01).
+
+    Answered with ``setup_state``.
+    """
+
+    type: Literal["revoke_folder_trust"] = "revoke_folder_trust"
+    folder: str
+
+
+class RestoreLastGoodConfig(ClientMessage):
+    """Put config.yaml's last working copy back (SETMODEL-04).
+
+    Only while config.yaml does not load. The broken file is kept as
+    ``config.yaml.damaged-<stamp>``. Answered with ``setup_state``.
+    """
+
+    type: Literal["restore_last_good_config"] = "restore_last_good_config"
 
 
 class SetCuPolicy(ClientMessage):
@@ -1571,6 +1614,34 @@ class SetTierSlug(ClientMessage):
     slug: str = Field(min_length=1)
 
 
+class SplitSharedRole(ClientMessage):
+    """Give one role its own entry where it shares one through a YAML anchor.
+
+    SETMODEL-02, as the audit of 0.5.8 found it: the window could neither
+    show that a role shared its entry nor split it. The split changes no
+    value the file means; it only stops the next edit spreading. Acked with
+    ``setup_state``.
+    """
+
+    type: Literal["split_shared_role"] = "split_shared_role"
+    preset: str = Field(min_length=1)
+    tier: str = Field(min_length=1)
+
+
+class SetBrainEveryMessage(ClientMessage):
+    """A team's "Brain opens every message" switch (JOURNEY1-10).
+
+    Narrow like ``set_tier_slug``: one entry name and a boolean. Written to
+    ``presets.<preset>.brain_every_message`` through the config editor's
+    checked write; acked with ``setup_state``. Applies from a chat's next
+    message.
+    """
+
+    type: Literal["set_brain_every_message"] = "set_brain_every_message"
+    preset: str = Field(min_length=1)
+    on: bool
+
+
 class SetCredential(ClientMessage):
     """Create or rename a named API key without touching the secret (TD-1717).
 
@@ -1786,6 +1857,24 @@ class RunDiagnostics(ClientMessage):
     """
 
     type: Literal["run_diagnostics"] = "run_diagnostics"
+
+
+class PlanDataBackup(ClientMessage):
+    """Ask what a backup of a newer version's data folder would take (TD-5399).
+
+    Answered by ``data_backup_plan``. Works in read-only mode.
+    """
+
+    type: Literal["plan_data_backup"] = "plan_data_backup"
+
+
+class ContinueWithBackup(ClientMessage):
+    """Copy the whole data folder, verify it, then carry on with this version (TD-5399).
+
+    Answered by ``data_backup_done``. Works in read-only mode: it is the way out.
+    """
+
+    type: Literal["continue_with_backup"] = "continue_with_backup"
 
 
 class GetUsage(ClientMessage):
@@ -2493,6 +2582,12 @@ class UserTurn(DaemonEvent):
     steer: SteerPoint | None = None
     run_permissions: RunPermissions | None = None
     line_comments: list[LineCommentAnchor] | None = None
+    # CHAT-02: ``content`` folds a text file's body in for the model. The
+    # window shows ``typed`` and a chip per ``attachments`` instead, and
+    # matches its own echo on ``typed``. Additive; None when there were no
+    # files or the daemon predates it.
+    typed: str | None = None
+    attachments: list[TurnAttachment] | None = None
 
 
 class QueuedMessageEntry(BaseModel):
@@ -2535,6 +2630,21 @@ class AssistantDelta(DaemonEvent):
     session_id: str
     delta: str
     response_id: str | None = None
+
+
+class AssistantModel(DaemonEvent):
+    """Which tier and model write the response ``response_id`` (JOURNEY1-10).
+
+    Sent once per model response, before its text. The window labels each
+    reply with it and marks the point where a chat moves from one tier to
+    another, so the person can see who is answering.
+    """
+
+    type: Literal["assistant_model"] = "assistant_model"
+    session_id: str
+    response_id: str
+    tier: Literal["brain", "worker", "validator"]
+    model: str
 
 
 class AssistantReasoning(DaemonEvent):
@@ -2904,6 +3014,20 @@ class CheckpointNotice(DaemonEvent):
     message: str
 
 
+class EventUnreadable(DaemonEvent):
+    """A line of a chat's saved log could not be read; it stands in its place (ERR2B-05).
+
+    Written only on load, at the seq the unreadable line held, so a replay
+    has no hole: a window read the hole as a lost frame and re-attached
+    for ever. ``kind`` is the event's type when the line still names one
+    (a newer build's event), else empty. Session-scoped, in the log.
+    """
+
+    type: Literal["event_unreadable"] = "event_unreadable"
+    session_id: str
+    kind: str = ""
+
+
 class StoreRecovered(DaemonEvent):
     """A store file could not be read at start and was kept aside (ERR2B-04).
 
@@ -3047,6 +3171,72 @@ class ConfigTrust(BaseModel):
     state: Literal["pending", "trusted", "declined"]
     sha256: str
     loosened: list[LoosenedSetting]
+    # STATES1-08: the repository's ``worktree.setup`` command, which trusting
+    # runs at once in this chat's worktree and again in every new chat in
+    # the project. None: the file names none.
+    setup_command: str | None = None
+
+
+class FolderTrustFile(BaseModel):
+    """One project file the folder trust card names (SECUX2-01).
+
+    ``text`` is the file as the agent would read it, up to a cap
+    (``truncated`` says the rest was left off), so the card shows what is
+    being trusted rather than a path. ``changed`` marks a file trusted
+    before whose content has changed since. Additive.
+    """
+
+    kind: Literal["instructions", "rules", "skills", "workers", "memory", "commands"]
+    path: str
+    text: str = ""
+    truncated: bool = False
+    changed: bool = False
+    # How many secret-shaped values ``text`` shows masked (audit of 0.5.11).
+    # Masking is for display only: Trust covers the file as it is on disk.
+    hidden: int = 0
+    # Why Trust does not cover this file, for the card to say; empty when it
+    # does (TD-5401: a mask too long, a key header with no end).
+    refusal: str = ""
+    # Hash of the file's bytes; sent back with Trust. Empty when the file is
+    # too long to show in full, and then Trust does not cover it.
+    sha256: str = ""
+
+
+class FolderTrustLocalFile(BaseModel):
+    """One card file's own text, for this computer's window (TD-5401)."""
+
+    path: str
+    text: str
+    # (start, end) in ``text`` of each value shown here that the log
+    # redactor would mask: marked "shown only on this computer".
+    marks: list[list[int]] = Field(default_factory=list)
+    # The hash of the bytes this text was made from: the window shows it
+    # only when it matches the card's ``sha256``, the bytes Trust covers.
+    sha256: str = ""
+
+
+class FolderTrust(BaseModel):
+    """Whether this project's own instructions load (SECUX2-01).
+
+    ``pending``: there are files the person has not trusted (all of them, or
+    only kinds new since they trusted the folder); ``declined``: they chose
+    not to load them. ``files`` is what the card asks about.
+    """
+
+    folder: str
+    state: Literal["pending", "declined"]
+    files: list[FolderTrustFile]
+    # Files past the card's limit, not listed and so not trusted by this card.
+    more: int = 0
+    # Kinds already trusted here, which keep loading while new ones wait.
+    trusted_kinds: list[str] = Field(default_factory=list)
+
+
+class TrustedFolder(BaseModel):
+    """One folder whose own instructions load, for Settings (SECUX2-01)."""
+
+    folder: str
+    kinds: list[str]
 
 
 class BoundaryUpdate(DaemonEvent):
@@ -3077,6 +3267,9 @@ class BoundaryUpdate(DaemonEvent):
     # TD-5113: set when the workspace config loosens anything, so the
     # window can ask before it applies. None when there is nothing to ask.
     config_trust: ConfigTrust | None = None
+    # SECUX2-01: set while the project has instructions, rules, skills or
+    # workers that do not load because the folder is not trusted for them.
+    folder_trust: FolderTrust | None = None
 
 
 class TurnComplete(DaemonEvent):
@@ -3931,6 +4124,9 @@ class TierCard(BaseModel):
         Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"] | None
     ) = None
     detail: str | None = None
+    # SETMODEL-02: the other entries this role shares through a YAML anchor
+    # ("preset.role", or "preset" for a whole model). Additive.
+    shared_with: list[str] = Field(default_factory=list)
 
 
 class CredentialSummary(BaseModel):
@@ -4157,6 +4353,8 @@ class SetupState(DaemonEvent):
     # TD-5185: the active preset's stored prices and limits per tier, and
     # the last model-card refresh. Additive; an older client ignores it.
     tier_cards: dict[str, TierCard] = Field(default_factory=dict)
+    # JOURNEY1-10: the entry's "Brain opens every message" switch.
+    brain_every_message: bool = False
     # Agent engine for new sessions. Additive; older clients ignore it.
     # grok_available is a PATH probe, never a credential.
     engine: Literal["native", "grok"] = "native"
@@ -4171,8 +4369,24 @@ class SetupState(DaemonEvent):
     cu_mode: Literal["background", "full_control"] = "background"
     cu_unhide_on_finish: bool = True
     cu_denied_apps: list[str] = Field(default_factory=list)
+    # SECUX2-01: folders whose own instructions load, for Settings' Revoke.
+    trusted_folders: list[TrustedFolder] = Field(default_factory=list)
+    # UPGRADE-02: config.yaml keys this version does not know, ignored at load
+    # (a newer version's setting, or a typo). Dotted paths.
+    config_unknown_keys: list[str] = Field(default_factory=list)
+    # TD-5399: a newer version's unknown safety setting closed a section;
+    # one sentence each, naming the key and the effect.
+    config_fail_closed: list[str] = Field(default_factory=list)
+    # UPGRADE-02: a newer version wrote this data folder (its version), so
+    # this one runs read-only and changes nothing in it. None: not so.
+    data_written_by: str | None = None
     # CU-20: why the policy file could not be trusted (it reads as Off), or None.
     cu_policy_damaged: str | None = None
+
+    # SETMODEL-04: config.yaml did not load at start. The loader's message,
+    # and what the daemon runs on instead ("last_good" or "defaults").
+    config_error: str | None = None
+    config_running_on: Literal["last_good", "defaults"] | None = None
     # TD-708/709/710/711 (dev): judgment-seam toggles. Additive; the
     # defaults match the shipped config (everything off), so an older
     # client that ignores them reads the product as unchanged.
@@ -4193,6 +4407,9 @@ class SetupState(DaemonEvent):
     # capability is listed, on or off. A phone reads it too, so its pages
     # can say why a control is unavailable. Additive, default empty.
     phone_permissions: dict[str, PhonePermissionState] = Field(default_factory=dict)
+    # UPGRADE-02: phone-permissions.yaml was saved by a newer TST Desk, so
+    # every permission reads as off and none can be changed here.
+    phone_permissions_newer: bool = False
     # TD-4701: hold-to-talk. Additive, default off. ``speech_ready`` is
     # enabled plus a configured base_url — the URL itself never leaves
     # the daemon. An older client ignores both fields.
@@ -4553,6 +4770,8 @@ class PresetRoles(DaemonEvent):
     tier_credentials: dict[str, str | None] = Field(default_factory=dict)
     tier_loopback: dict[str, bool] = Field(default_factory=dict)
     tier_cards: dict[str, TierCard] = Field(default_factory=dict)
+    # JOURNEY1-10: the entry's "Brain opens every message" switch.
+    brain_every_message: bool = False
 
 
 class PresetReady(BaseModel):
@@ -4668,6 +4887,45 @@ class UsageRollup(BaseModel):
     completion_tokens: int = Field(ge=0)
     cost: float = Field(ge=0)
     classifier_cost: float = Field(default=0.0, ge=0)
+
+
+class FolderTrustLocal(DaemonEvent):
+    """The folder trust card's own text, for this computer's window only (TD-5401).
+
+    Sent straight to a loopback window's connection, never logged, saved, or
+    sent to a phone or another computer. The card's ``boundary_update`` copy
+    carries the log redactor's text everywhere else.
+    """
+
+    type: Literal["folder_trust_local"] = "folder_trust_local"
+    seq: int = 1
+    session_id: str
+    files: list[FolderTrustLocalFile] = Field(default_factory=list)
+
+
+class DataBackupPlan(DaemonEvent):
+    """Where the backup would go, its size, and the free space there (TD-5399)."""
+
+    type: Literal["data_backup_plan"] = "data_backup_plan"
+    seq: int = 1
+    target: str
+    files: int
+    size_bytes: int
+    free_bytes: int
+    enough_space: bool
+    written_by: str
+
+
+class DataBackupDone(DaemonEvent):
+    """The backup's result; on success, restart to carry on (TD-5399)."""
+
+    type: Literal["data_backup_done"] = "data_backup_done"
+    seq: int = 1
+    ok: bool
+    target: str
+    files: int
+    size_bytes: int
+    error: str = ""
 
 
 class UsageReport(DaemonEvent):
@@ -4930,14 +5188,18 @@ class CuKillState(DaemonEvent):
 
     Connection-scoped with ``seq`` fixed at 1: the flag is process-wide,
     not a fact in any session's event log. Replaying it from a session
-    log would desync every other viewer. Capture still runs when
-    ``killed`` is true. ``killed=true`` also clears Screen-pane glow
-    and cursor (TD-3402).
+    log would desync every other viewer. Capture stops too when
+    ``killed`` is true (CU-07). ``killed=true`` also clears Screen-pane
+    glow and cursor (TD-3402).
     """
 
     type: Literal["cu_kill_state"] = "cu_kill_state"
     seq: int = 1
     killed: bool
+    # CU-05: Stop held in TST Desk, but the machine-wide stop-file could not
+    # be written, so other agents on this computer may not have stopped. None
+    # when the file is in place (or the switch is off).
+    file_error: str | None = None
 
 
 class CuSession(DaemonEvent):
@@ -5223,6 +5485,9 @@ class JobTemplates(DaemonEvent):
     type: Literal["job_templates"] = "job_templates"
     seq: int = 1
     templates: list[JobTemplateEntry] = Field(default_factory=list)
+    # UPGRADE-02: the user's templates were saved by a newer TST Desk. They
+    # are not listed and cannot be changed here; the pane says why.
+    saved_by_newer: bool = False
 
 
 class SessionJobSource(DaemonEvent):
@@ -5353,6 +5618,9 @@ ClientMessageT = Annotated[
     | SetVoice
     | SetCuIndicators
     | SetCuPolicy
+    | RestoreLastGoodConfig
+    | DecideFolderTrust
+    | RevokeFolderTrust
     | SetJudgments
     | SetWorkspacePin
     | Resume
@@ -5424,6 +5692,8 @@ ClientMessageT = Annotated[
     | SetSpendCap
     | TrustWorkspaceConfig
     | SetTierSlug
+    | SplitSharedRole
+    | SetBrainEveryMessage
     | RefreshModelCards
     | SetTierContextWindow
     | SetCredential
@@ -5435,6 +5705,8 @@ ClientMessageT = Annotated[
     | DeleteMcpSecret
     | RunDiagnostics
     | GetUsage
+    | PlanDataBackup
+    | ContinueWithBackup
     | ExportUsage
     | DeleteApiKey
     | ListArtifacts
@@ -5493,6 +5765,7 @@ DaemonEventT = Annotated[
     | UserTurn
     | QueuedMessages
     | AssistantDelta
+    | AssistantModel
     | AssistantReasoning
     | AssistantRetract
     | ToolCall
@@ -5549,6 +5822,7 @@ DaemonEventT = Annotated[
     | PairingCompleted
     | PhoneChange
     | StoreRecovered
+    | EventUnreadable
     | PhonePermissionLapsed
     | McpImportPreview
     | MachineList
@@ -5563,6 +5837,9 @@ DaemonEventT = Annotated[
     | ConfigValueRejected
     | DiagnosticsReport
     | UsageReport
+    | FolderTrustLocal
+    | DataBackupPlan
+    | DataBackupDone
     | UsageExported
     | LogTrimmed
     | ConversationHistory
@@ -5630,6 +5907,9 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_voice",
         "set_cu_indicators",
         "set_cu_policy",
+        "restore_last_good_config",
+        "decide_folder_trust",
+        "revoke_folder_trust",
         "set_workspace_pin",
         "resume",
         "cancel",
@@ -5701,6 +5981,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_spend_cap",
         "trust_workspace_config",
         "set_tier_slug",
+        "split_shared_role",
+        "set_brain_every_message",
         "refresh_model_cards",
         "set_tier_context_window",
         "set_credential",
@@ -5712,6 +5994,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "delete_mcp_secret",
         "run_diagnostics",
         "get_usage",
+        "plan_data_backup",
+        "continue_with_backup",
         "export_usage",
         "list_artifacts",
         "open_artifact",
@@ -5769,6 +6053,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "user_turn",
         "queued_messages",
         "assistant_delta",
+        "assistant_model",
         "assistant_reasoning",
         "assistant_retract",
         "tool_call",
@@ -5825,6 +6110,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "pairing_completed",
         "phone_change",
         "store_recovered",
+        "event_unreadable",
         "phone_permission_lapsed",
         "mcp_import_preview",
         "machine_list",
@@ -5838,6 +6124,9 @@ _KNOWN_EVENT_TYPES = frozenset(
         "config_editor",
         "config_value_rejected",
         "diagnostics_report",
+        "folder_trust_local",
+        "data_backup_plan",
+        "data_backup_done",
         "usage_report",
         "usage_exported",
         "log_trimmed",

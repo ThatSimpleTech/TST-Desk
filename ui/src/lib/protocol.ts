@@ -103,6 +103,13 @@ export interface RemoveQueued extends ClientMessage {
  *  absolute path of the diff's `+++ b/` header; `start_line`..`end_line`
  *  (from 1, inclusive) count lines of the file after that write. `id` is the
  *  window's own, echoed on the `user_turn` that carried it. */
+/** One file a user message carried, as its chip shows it (CHAT-02). */
+export interface TurnAttachment {
+  name: string;
+  size: number;
+  document?: "pdf" | "docx" | "xlsx" | null;
+}
+
 export interface LineCommentAnchor {
   id: string;
   path: string;
@@ -272,6 +279,27 @@ export interface SetCuIndicators extends ClientMessage {
   glow: boolean;
   agent_cursor: boolean;
   show_on_real_display: boolean;
+}
+
+/** SECUX2-01: trust (or not) this chat's project's own instructions. */
+export interface DecideFolderTrust extends ClientMessage {
+  type: "decide_folder_trust";
+  session_id: string;
+  trust: boolean;
+  /** The card's files and the hash of the text shown for each (review of
+   *  TD-5380): only a file still holding that text is trusted. */
+  shown?: Record<string, string>;
+}
+
+/** SECUX2-01: forget a folder's trust. Answered with setup_state. */
+export interface RevokeFolderTrust extends ClientMessage {
+  type: "revoke_folder_trust";
+  folder: string;
+}
+
+/** SETMODEL-04: put config.yaml's last working copy back. Answered with setup_state. */
+export interface RestoreLastGoodConfig extends ClientMessage {
+  type: "restore_last_good_config";
 }
 
 /** Background vs full-control computer use, denylist, master switch (TD-4830). */
@@ -911,6 +939,13 @@ export interface TrustWorkspaceConfig extends ClientMessage {
   trust: boolean;
 }
 
+/** SETMODEL-02: give one role its own entry where it shares one. */
+export interface SplitSharedRole extends ClientMessage {
+  type: "split_shared_role";
+  preset: string;
+  tier: string;
+}
+
 export interface SetTierSlug extends ClientMessage {
   type: "set_tier_slug";
   preset: string;
@@ -1202,6 +1237,16 @@ export interface RunDiagnostics extends ClientMessage {
 
 // TD-1706: ask for the audit store's usage rollups. Connection-scoped —
 // the audit database spans every session, so it carries no session id.
+/** TD-5399: what a backup of a newer version's data would take. */
+export interface PlanDataBackup extends ClientMessage {
+  type: "plan_data_backup";
+}
+
+/** TD-5399: copy the data folder whole, verify it, then carry on with this version. */
+export interface ContinueWithBackup extends ClientMessage {
+  type: "continue_with_backup";
+}
+
 export interface GetUsage extends ClientMessage {
   type: "get_usage";
 }
@@ -1423,6 +1468,9 @@ export type ClientMessageUnion =
   | Transcribe
   | SetCuIndicators
   | SetCuPolicy
+  | RestoreLastGoodConfig
+  | DecideFolderTrust
+  | RevokeFolderTrust
   | SetWorkspacePin
   | Resume
   | Cancel
@@ -1494,6 +1542,8 @@ export type ClientMessageUnion =
   | SetSpendCap
   | TrustWorkspaceConfig
   | SetTierSlug
+  | SplitSharedRole
+  | SetBrainEveryMessage
   | RefreshModelCards
   | SetTierContextWindow
   | SetCredential
@@ -1505,6 +1555,8 @@ export type ClientMessageUnion =
   | DeleteMcpSecret
   | RunDiagnostics
   | GetUsage
+  | PlanDataBackup
+  | ContinueWithBackup
   | ExportUsage
   | ListArtifacts
   | OpenArtifact
@@ -1710,6 +1762,11 @@ export interface UserTurn extends DaemonEvent {
   /** The diff comments this message carried (TD-5132), so the window can
    *  mark each resolved once a later write touches its lines. Additive. */
   line_comments?: LineCommentAnchor[] | null;
+  /** CHAT-02: `content` folds a text file's body in for the model. The
+   *  window shows `typed` with a chip per `attachments` instead. Additive:
+   *  null when there were no files, or from an older daemon. */
+  typed?: string | null;
+  attachments?: TurnAttachment[] | null;
 }
 
 /** One message a restart left held (TD-5155). `content` is what its user
@@ -1728,6 +1785,22 @@ export interface QueuedMessages extends DaemonEvent {
   type: "queued_messages";
   session_id: string;
   messages: QueuedMessageEntry[];
+}
+
+/** Which tier and model write a response, before its text (JOURNEY1-10). */
+/** A team's "Brain opens every message" switch (JOURNEY1-10). Acked with setup_state. */
+export interface SetBrainEveryMessage extends ClientMessage {
+  type: "set_brain_every_message";
+  preset: string;
+  on: boolean;
+}
+
+export interface AssistantModel extends DaemonEvent {
+  type: "assistant_model";
+  session_id: string;
+  response_id: string;
+  tier: "brain" | "worker" | "validator";
+  model: string;
 }
 
 export interface AssistantDelta extends DaemonEvent {
@@ -2032,6 +2105,61 @@ export interface ConfigTrust {
   state: "pending" | "trusted" | "declined";
   sha256: string;
   loosened: LoosenedSetting[];
+  /** STATES1-08: the repo's worktree.setup, which trusting runs now and in every new chat. */
+  setup_command?: string | null;
+}
+
+/** One project file the folder trust card names (SECUX2-01). */
+export interface FolderTrustFile {
+  kind: "instructions" | "rules" | "skills" | "workers" | "memory" | "commands";
+  path: string;
+  /** The file's text as the agent would read it, up to a cap (audit of 0.5.8).
+   *  Additive: older daemons send paths only. */
+  text?: string;
+  truncated?: boolean;
+  /** Trusted before, and new or changed since. */
+  changed?: boolean;
+  /** How many secret-shaped values the text shows masked, for display only
+   *  (audit of 0.5.11). Trust covers the file as it is. */
+  hidden?: number;
+  /** Why Trust does not cover this file; empty or absent when it does (TD-5401). */
+  refusal?: string;
+  /** Hash of the file's bytes, sent back with Trust; empty when the file was
+   *  too long to show in full (Trust does not cover it then). */
+  sha256?: string;
+}
+
+/** Whether a project's own instructions load (SECUX2-01). */
+/** TD-5401: one card file's own text, for this computer's window only. */
+export interface FolderTrustLocalFile {
+  path: string;
+  text: string;
+  /** [start, end) in text of values the log redactor would mask. */
+  marks?: number[][];
+  /** Hash of the bytes this text came from; used only if it matches the card's. */
+  sha256?: string;
+}
+
+/** TD-5401: the folder trust card's own text; this computer only, kept in memory. */
+export interface FolderTrustLocal extends DaemonEvent {
+  type: "folder_trust_local";
+  session_id: string;
+  files: FolderTrustLocalFile[];
+}
+
+export interface FolderTrust {
+  folder: string;
+  state: "pending" | "declined";
+  files: FolderTrustFile[];
+  trusted_kinds?: string[];
+  /** Files past the card's limit: not listed, so not trusted by it. */
+  more?: number;
+}
+
+/** A folder whose own instructions load, for Settings (SECUX2-01). */
+export interface TrustedFolder {
+  folder: string;
+  kinds: string[];
 }
 
 export interface BoundaryUpdate extends DaemonEvent {
@@ -2052,6 +2180,8 @@ export interface BoundaryUpdate extends DaemonEvent {
   /** TD-5113: set when the workspace config loosens anything. Omitted or
    *  null when there is nothing to ask (and by older daemons). */
   config_trust?: ConfigTrust | null;
+  /** SECUX2-01: the project's own files that wait on the folder's trust, or null. */
+  folder_trust?: FolderTrust | null;
 }
 
 export interface TurnComplete extends DaemonEvent {
@@ -2425,6 +2555,8 @@ export interface SetupState extends DaemonEvent {
   tier_credentials?: Record<string, string | null>;
   tier_loopback?: Record<string, boolean>;
   tier_cards?: Record<string, TierCard>;
+  /** JOURNEY1-10: the entry's "Brain opens every message" switch. */
+  brain_every_message?: boolean;
   /** Agent engine for new sessions. Additive; older daemons omit it. */
   engine?: "native" | "grok";
   grok_available?: boolean;
@@ -2438,8 +2570,22 @@ export interface SetupState extends DaemonEvent {
   cu_mode?: "background" | "full_control";
   cu_unhide_on_finish?: boolean;
   cu_denied_apps?: string[];
+  /** SECUX2-01: folders whose own instructions load. */
+  trusted_folders?: TrustedFolder[];
+  /** UPGRADE-02: config.yaml keys this version ignores (a newer version's, or a typo). */
+  config_unknown_keys?: string[];
+  /** A newer version's unknown safety setting closed a section (TD-5399):
+   *  one sentence each, naming the key and the effect. */
+  config_fail_closed?: string[];
+  /** UPGRADE-02: a newer version wrote this data folder (its version); this one is read-only. */
+  data_written_by?: string | null;
   /** CU-20: why the policy file could not be trusted (it reads as Off). */
   cu_policy_damaged?: string | null;
+
+  /** SETMODEL-04: config.yaml did not load at start; the loader's message. */
+  config_error?: string | null;
+  /** What the daemon runs on meanwhile. */
+  config_running_on?: "last_good" | "defaults" | null;
   /** TD-708 dev: judgment-seam toggles. Additive; defaults all off. */
   judgments_verification?: boolean;
   judgments_semantic_breaker?: boolean;
@@ -2454,6 +2600,8 @@ export interface SetupState extends DaemonEvent {
   mcp_servers?: McpServerSummary[];
   // TD-5279: what a paired phone may change, by capability. Additive.
   phone_permissions?: Record<string, PhonePermissionState>;
+  /** UPGRADE-02: the permissions file was saved by a newer TST Desk. */
+  phone_permissions_newer?: boolean;
   // TD-4701: hold-to-talk. Additive, default off. The URL never arrives.
   speech_enabled?: boolean;
   speech_ready?: boolean;
@@ -2665,6 +2813,14 @@ export interface ScheduleProposalDecision extends DaemonEvent {
 }
 
 /** A store file could not be read at start and was kept aside (ERR2B-04). */
+/** A saved log line that could not be read, standing at its seq (ERR2B-05). */
+export interface EventUnreadable extends DaemonEvent {
+  type: "event_unreadable";
+  session_id: string;
+  /** The event's type when the line still names one (a newer build's event), else "". */
+  kind: string;
+}
+
 export interface StoreRecovered extends DaemonEvent {
   type: "store_recovered";
   store: "sessions" | "jobs" | "audit";
@@ -2734,6 +2890,9 @@ export interface TierCard {
   max_output_tokens: number;
   card?: CardStatus | null;
   detail?: string | null;
+  /** SETMODEL-02: the other entries this role shares through a YAML anchor
+   *  ("preset.role", or "preset" for a whole model). Additive. */
+  shared_with?: string[];
 }
 
 export interface CredentialSummary {
@@ -2793,6 +2952,8 @@ export interface PresetRoles extends DaemonEvent {
   tier_credentials?: Record<string, string | null>;
   tier_loopback?: Record<string, boolean>;
   tier_cards?: Record<string, TierCard>;
+  /** JOURNEY1-10: the entry's "Brain opens every message" switch. */
+  brain_every_message?: boolean;
 }
 
 /** TD-5240: whether one model can run right now. `detail` is one sentence
@@ -2904,6 +3065,27 @@ export interface UsageRollup {
   completion_tokens: number;
   cost: number;
   classifier_cost: number;
+}
+
+/** TD-5399: where the backup would go, its size, and the free space there. */
+export interface DataBackupPlan extends DaemonEvent {
+  type: "data_backup_plan";
+  target: string;
+  files: number;
+  size_bytes: number;
+  free_bytes: number;
+  enough_space: boolean;
+  written_by: string;
+}
+
+/** TD-5399: the backup's result; on success, restart to carry on. */
+export interface DataBackupDone extends DaemonEvent {
+  type: "data_backup_done";
+  ok: boolean;
+  target: string;
+  files: number;
+  size_bytes: number;
+  error?: string;
 }
 
 export interface UsageReport extends DaemonEvent {
@@ -3076,6 +3258,8 @@ export interface ScreenFrame extends DaemonEvent {
 export interface CuKillState extends DaemonEvent {
   type: "cu_kill_state";
   killed: boolean;
+  /** CU-05: Stop held here, but the machine-wide stop-file could not be written. */
+  file_error?: string | null;
 }
 
 /** Computer-use episode open/close (TD-3407). Glow follows this tag. */
@@ -3574,6 +3758,8 @@ export interface JobTemplateEntry {
 export interface JobTemplates extends DaemonEvent {
   type: "job_templates";
   templates: JobTemplateEntry[];
+  /** UPGRADE-02: the user's templates were saved by a newer TST Desk. */
+  saved_by_newer?: boolean;
 }
 
 /** Response to get_session_job_source (TD-3816). Connection-scoped. Not saved. */
@@ -3646,6 +3832,7 @@ export type DaemonEventUnion =
   | UserTurn
   | QueuedMessages
   | AssistantDelta
+  | AssistantModel
   | AssistantReasoning
   | AssistantRetract
   | ToolCall
@@ -3698,6 +3885,7 @@ export type DaemonEventUnion =
   | PairingCompleted
   | PhoneChange
   | StoreRecovered
+  | EventUnreadable
   | PhonePermissionLapsed
   | ScheduleProposal
   | ScheduleProposalDecision
@@ -3715,6 +3903,9 @@ export type DaemonEventUnion =
   | ConfigValueRejected
   | DiagnosticsReport
   | UsageReport
+  | FolderTrustLocal
+  | DataBackupPlan
+  | DataBackupDone
   | UsageExported
   | LogTrimmed
   | ConversationHistory

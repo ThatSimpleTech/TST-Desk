@@ -199,3 +199,15 @@ describe("QuestionCard", () => {
     expect(target.querySelector("article")).toBeNull();
   });
 });
+
+describe("a new question card (APPROVE-01, audit)", () => {
+  it("does not take focus from the composer", () => {
+    const composer = document.createElement("textarea");
+    document.body.appendChild(composer);
+    composer.focus();
+    emit(ONE);
+    expect(target.querySelector('[data-question-card="tc-one"]')).not.toBeNull();
+    expect(document.activeElement).toBe(composer);
+    composer.remove();
+  });
+});

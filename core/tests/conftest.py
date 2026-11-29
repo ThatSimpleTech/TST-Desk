@@ -43,6 +43,7 @@ _KEEP_REAL_PING_INTERVAL = {
 # test_embeddings owns from_config against the shipped sidecar URL.
 _KEEP_EMBEDDINGS_FROM_CONFIG = {
     "test_embeddings",
+    "test_embeddings_opt_in",
 }
 
 
@@ -72,6 +73,32 @@ def _seeded_config(tmp_path_factory: pytest.TempPathFactory) -> Path:
     path = tmp_path_factory.mktemp("seed") / "config.yaml"
     path.write_text(catalog_config_yaml(), encoding="utf-8")
     return path
+
+
+@pytest.fixture(autouse=True)
+def _folder_trust_gate(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[None]:
+    """A daemon binds the folder trust gate (SECUX2-01) only in tests marked ``folder_trust``.
+
+    Every other test's workspace AGENTS.md, rules, skills and workers load as
+    they did, and no gate a daemon bound outlives its test.
+    """
+    import tstd.folder_trust as folder_trust
+
+    if request.node.get_closest_marker("folder_trust") is None:
+        monkeypatch.setattr("tstd.daemon.bind_folder_trust", lambda _store: None)
+    yield
+    folder_trust.bind(None)
+
+
+@pytest.fixture(autouse=True)
+def _cu_gate_unbound() -> Iterator[None]:
+    """No daemon's computer-use gate (CU-01) outlives its test."""
+    yield
+    import tstd.cu_gate as cu_gate
+
+    cu_gate.unbind()
 
 
 @pytest.fixture(autouse=True)

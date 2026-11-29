@@ -87,8 +87,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.search": "Where web_search sends queries, and how web_fetch reads pages.",
     "ModelConfig.local_servers": "Model servers on this computer that Add a model's search "
     "asks for their models. Loopback only; no key is sent.",
-    "ModelConfig.embeddings": "Local embeddings server that ranks memory files. Empty base_url "
-    "turns it off.",
+    "ModelConfig.embeddings": "Local embeddings server that ranks memory files. Off unless "
+    "enabled is true; when on, each turn sends your message and the memory notes to base_url.",
     "ModelConfig.project_context": "Budget for pinned project files on the brain prompt.",
     "ModelConfig.steering": "Which steering files are read besides ~/.tstdesk/AGENTS.md.",
     "ModelConfig.session": "The session event log, sent-file caps, and what a new session "
@@ -144,9 +144,13 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "writes a file.",
     "ModelConfig.lsp": "Language servers: errors after a write, and definition, reference "
     "and symbol lookups.",
-    "Preset.brain": "Plans and talks to you. A session opens on it for its first turns.",
-    "Preset.worker": "Runs the steps: edits, the tool-call classifier, compaction and summaries.",
-    "Preset.validator": "Reviews diffs and tests, including the review after writes.",
+    "Preset.brain": "Opens a chat: its first two model calls, plan mode, and a rescue after "
+    "repeated worker failures.",
+    "Preset.brain_every_message": "Brain opens every message you send, not only a chat's first "
+    "two calls. Adds at least one Brain call per message.",
+    "Preset.worker": "Everything after the brain's first two calls: tool calls, edits, the rest "
+    "of each answer, the tool-call classifier, compaction and summaries.",
+    "Preset.validator": "Reviews diffs and tests: once after a turn that wrote a file.",
     "Preset.engine": "Which agent loop a chat on this one uses: TST Desk's own, or the Grok "
     "CLI. Empty uses the Engine setting. With grok, the three roles may be left out.",
     "Preset.label": "The name on the model picker. A model with no label is left off the "

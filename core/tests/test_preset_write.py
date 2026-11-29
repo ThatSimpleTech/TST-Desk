@@ -215,11 +215,17 @@ class TestDelete:
         assert cfg.has_model() is False
         assert "\npresets: {}\n" in path.read_text(encoding="utf-8")
 
-    def test_an_entry_another_one_borrows_from_is_refused(self, tmp_path: Path) -> None:
+    def test_an_entry_another_one_borrows_from_leaves_the_borrower_its_own_copy(
+        self, tmp_path: Path
+    ) -> None:
+        # The audit of 0.5.8: a shared entry is split, not refused. The model
+        # that borrowed from the deleted one keeps every value it had.
         path = _write(tmp_path, ANCHORED)
-        with pytest.raises(ConfigError, match="reuses part of it"):
-            delete_preset("shared", path)
-        assert path.read_text(encoding="utf-8") == ANCHORED
+        before = load_config(path).presets["borrower"]
+        delete_preset("shared", path)
+        after = load_config(path)
+        assert set(after.presets) == {"borrower"}
+        assert after.presets["borrower"] == before
 
     def test_the_computer_use_helper_model_is_refused(self, tmp_path: Path) -> None:
         text = catalog_config_yaml().replace(

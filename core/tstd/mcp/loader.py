@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -104,6 +105,11 @@ class McpSupervisor:
         self._attached = AttachedSessions()
         self._refreshing: dict[str, asyncio.Task[None]] = {}
         self._refresh_again: set[str] = set()
+        # Wraps each enabled server's handshake, with the most it may take:
+        # the daemon's start count moves through it (TD-5396).
+        self.start_step: (
+            Callable[[str, float], contextlib.AbstractAsyncContextManager[None]] | None
+        ) = None
 
     def doctor_rows(self) -> list[McpServerStatus]:
         """Last load statuses, empty when ``mcp.servers`` is empty."""
@@ -373,8 +379,15 @@ class McpSupervisor:
         # ``start`` may probe for the era first (TD-5136).
         startup = self._startup_timeout(spec)
         client.on_tools_changed = lambda: self._tools_changed(server_id)
-        await asyncio.wait_for(client.start(), timeout=client.startup_seconds)
-        listed = await asyncio.wait_for(client.list_tools(), timeout=startup)
+        # The most this handshake may take is its two timeouts (TD-5396).
+        step = self.start_step
+        async with (
+            step(f"starting {server_id}", client.startup_seconds + startup)
+            if step is not None
+            else contextlib.nullcontext()
+        ):
+            await asyncio.wait_for(client.start(), timeout=client.startup_seconds)
+            listed = await asyncio.wait_for(client.list_tools(), timeout=startup)
         tools, excluded = sanitize_remote_tools(server_id, listed)
         excluded = [*client.excluded, *excluded]
         for item in excluded:

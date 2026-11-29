@@ -17,6 +17,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
 
+from .abortable import TurnAborted, call_until_abort
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
@@ -42,6 +43,7 @@ from .protocol import (
     ShellJobInfo,
     TaskListItem,
     ToolResult,
+    TurnAttachment,
     WorkerJobInfo,
     WorkerResult,
 )
@@ -60,7 +62,7 @@ if TYPE_CHECKING:
     from .compaction_model import CompactionSummarizer
     from .config import ModelConfig, SandboxDefaults
     from .context.memory_loader import MemoryLoad
-    from .cost import CostTracker
+    from .cost import CostTracker, PriorSpend
     from .fallback import TurnBackups
     from .router import TierName, TierRouter
     from .scheduler.proposals import ParkedSchedule
@@ -99,6 +101,13 @@ class QueuedUserMessage:
     # TD-5132: the diff comments this message carries. The loop logs them
     # on the user_turn, so the window can tell when a write resolves one.
     line_comments: list[LineCommentAnchor] | None = None
+    # CHAT-02: the text as typed and the files it carried, when it carried
+    # any. ``display`` folds text files in; the window shows these instead.
+    typed: str | None = None
+    attachments: list[TurnAttachment] | None = None
+    # JOURNEY1-10: an unattended run's continue prompt, not the person's
+    # message. Kept in the queue file, so it stays one after a restart.
+    autonomy_step: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -496,6 +505,7 @@ class Session:
         # After-write reviews running now (TD-5151). A review starts after
         # ``turn_complete``, when no turn is open, so Stop counts these too.
         self._open_reviews = 0
+        self._open_side_work = 0
         self.event_log.subscribe(self._observe_turn_end)  # type: ignore[arg-type]
         # Set by the daemon when a persist backend is attached. The loop
         # calls conversation_changed after it mutates ``conversation``.
@@ -511,6 +521,13 @@ class Session:
         # TD-5127: deferred MCP tools loaded this session (tool_search, or
         # called by name), in load order. Offered on every later call.
         self.loaded_mcp_tools: list[str] = []
+        # JOURNEY1-10: saves the router's model-call count with the chat.
+        self.router_count_hook: Callable[[int], Awaitable[None]] | None = None
+        # JOURNEY1-10: the team's "Brain opens every message" switch, live.
+        self.brain_every_message: Callable[[], bool] | None = None
+        # JOURNEY1-14: what this chat spent before its loop started, read
+        # from the audit store. Set by the daemon's runtime wiring.
+        self.prior_spend_loader: Callable[[], Awaitable[PriorSpend]] | None = None
         # Fast mode status line for the toggle (TD-5176), e.g. "Switching to fast".
         self.fast_note: str = ""
         # Builtins this step's tier defers behind tool_search (TD-5173).
@@ -819,9 +836,10 @@ class Session:
         """
         if self.cancel_requested:
             return
-        if self._state == "running" and not (self.turn_in_flight or self.review_in_flight):
+        side = self.side_work_in_flight
+        if self._state == "running" and not (self.turn_in_flight or self.review_in_flight or side):
             return
-        if self._state not in ("running", "awaiting_approval", "paused"):
+        if self._state not in ("running", "awaiting_approval", "paused") and not side:
             return
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
@@ -868,6 +886,29 @@ class Session:
     def review_in_flight(self) -> bool:
         """True while an after-write review runs, so Stop reaches it."""
         return self._open_reviews > 0
+
+    @property
+    def side_work_in_flight(self) -> bool:
+        """True while a model call outside a turn runs, so Stop reaches it.
+
+        The audit of 0.5.10 (ERR2A-05): an autonomous run's drift check and
+        semantic breaker between turns, memory distill and a manual /compact
+        were not raced against Stop, so a server that never answered held
+        them for the call's whole timeout.
+        """
+        return self._open_side_work > 0
+
+    @contextlib.contextmanager
+    def side_work_open(self) -> Iterator[None]:
+        """Mark side work as running; a Stop it took is cleared when it ends."""
+        self._open_side_work += 1
+        try:
+            yield
+        finally:
+            self._open_side_work -= 1
+            if not (self._open_side_work or self.turn_in_flight or self.review_in_flight):
+                # A Stop meant for this work must not end the next turn.
+                self.acknowledge_stop_turn()
 
     @contextlib.contextmanager
     def review_open(self) -> Iterator[None]:
@@ -930,6 +971,11 @@ class Session:
         denial = self.unattended_denial(reason)
         if denial is not None:
             return denial
+        # Review of ERR2A-05: a verdict cut short by Stop fails closed into
+        # "ask". A stopped turn must not raise a card and park again; it is
+        # answered the way Stop answers the cards already open.
+        if self.stop_turn_requested or self.cancel_requested:
+            return ApprovalOutcome(False, "Denied by user: stopped")
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
         self._pending_approvals[tool_call_id] = PendingApproval(
             future=fut,
@@ -1592,16 +1638,25 @@ class Session:
         # dropped if a turn started or the conversation changed meanwhile:
         # the turn owns the conversation then.
         before = list(self.conversation)
-        result = await compact_manual(
-            before,
-            meter.tier_cfg,
-            meter.counter,
-            meter.tools,
-            guidance=guidance,
-            from_position=position,
-            carry=carry_for(self),
-            summarizer=self.compaction_summarizer,
-        )
+        # Only the summary is raced against Stop and Cancel (audit of 0.5.10,
+        # ERR2A-05); folding it in and saving are not cut off half way.
+        try:
+            with self.side_work_open():
+                result = await call_until_abort(
+                    compact_manual(
+                        before,
+                        meter.tier_cfg,
+                        meter.counter,
+                        meter.tools,
+                        guidance=guidance,
+                        from_position=position,
+                        carry=carry_for(self),
+                        summarizer=self.compaction_summarizer,
+                    ),
+                    self,
+                )
+        except TurnAborted:
+            return "compaction_stopped"
         if result is None:
             return "nothing_to_compact"
         if self.turn_in_flight or not _same_messages(before, self.conversation):
@@ -1902,3 +1957,7 @@ class SessionRegistry:
     @property
     def count(self) -> int:
         return len(self._sessions)
+
+    def all_sessions(self) -> list[Session]:
+        """A snapshot without the lock, for synchronous readers (a dict copy is atomic)."""
+        return list(self._sessions.values())

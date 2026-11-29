@@ -15311,3 +15311,569 @@ reach a paired phone's card, one tap from the installer, unasked.
       for app and installer suffixes in any case.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5331 — A damaged computer-use policy reads as Off and is kept
+
+Inspection finding CU-20 (medium). A YAML error, a non-mapping file or a value
+the loader did not understand read as "enabled, nothing denied", and the next
+Settings change wrote that over the file.
+
+- [x] Only a missing or empty file is a fresh install; anything else unclear
+      reads as Off with a reason, shown in Settings (`cu_policy_damaged`).
+- [x] The next save keeps the damaged file as `config.yaml.damaged-<stamp>`.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5332 — A chat whose folder is gone runs nothing and recreates nothing
+
+Inspection finding ERRORS-02 (high). With the folder moved, `fs_write`
+recreated the old path and wrote into an empty ghost folder.
+
+- [x] `user_message` to such a chat is refused (`workspace_missing`); every
+      path tool and the shell are refused too when the root vanishes mid-turn.
+- [x] The window shows a standing banner.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** the sidebar does not mark such a chat yet.
+
+### TD-5333 — A scheduled job this version cannot read is kept, not erased
+
+Inspection finding ARTSCHED-32 (high). An invalid row vanished from the list
+and the next save removed it from disk.
+
+- [x] Such rows are written back unchanged by every save; `job_list` carries
+      the count (`unreadable`) and the Scheduled pane states it.
+
+**Size:** 1 · **Depends on:** TD-5315 · **Status:** Done
+
+### TD-5334 — A damaged or unwritable audit.db never stops the daemon
+
+Inspection finding ERR2B-06 (high). Garbage, a cut file or a read-only folder
+ended the process before it bound a port.
+
+- [x] A damaged file is kept as `audit.db.damaged-<stamp>` and a new log is
+      started; a read-only folder keeps this run's log in memory.
+- [x] `store_recovered` names it (`audit`, `memory_only`); banner and Doctor row.
+
+**Size:** 2 · **Depends on:** TD-5315 · **Status:** Done
+
+### TD-5335 — An unreadable line in a chat's log leaves no hole in the replay
+
+Inspection finding ERR2B-05 (high). A dropped line left a seq hole, and the
+window re-attached about 90 times a second for ever.
+
+- [x] Each unreadable line loads as an `event_unreadable` at its seq, keeping
+      its type when the line still names one; the window says so once per chat.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** a lost `turn_complete` can still leave an earlier turn looking unfinished.
+
+### TD-5336 — A config.yaml that no longer loads never stops the start
+
+Inspection finding SETMODEL-04 (high). A typo or a zero-byte file made the
+sidecar exit, with no backup and no way back.
+
+- [x] Every good load and every landed write keeps `config.yaml.last-good`.
+- [x] A file that does not load runs on that copy, or on the shipped defaults,
+      and is left as it is; Settings shows the error and can restore the copy
+      (`restore_last_good_config`), keeping the broken one aside.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5337 — A config.yaml key this version does not know is ignored and named
+
+Inspection finding UPGRADE-02 (high), part 1. One key a newer build wrote
+stopped an older daemon from starting.
+
+- [x] An unknown key is ignored and named in `setup_state`, a Doctor row and a
+      toast at start; known keys keep full validation; writes keep it verbatim.
+- [x] A preset's `overrides` and the shell, sandbox, policy and remote
+      sections stay strict.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5338 — A data folder a newer version wrote is opened read-only
+
+Inspection finding UPGRADE-02 (high), part 2. An older build opened newer data
+and wrote over what it could not read.
+
+- [x] `data_version.json` names the folder's format and its last version; a
+      newer format makes this build read-only: changes are refused
+      (`data_read_only`), every data-folder writer is skipped, no scheduled
+      job or quit distill runs, and the audit log stays in memory.
+- [x] A banner says which version wrote the data and to update.
+- [x] A test drives a newer stamp through a start, a send attempt and a quit,
+      and no store file's content or mtime changes.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5339 — Memory ranking sends nothing unless it is turned on
+
+Inspection finding ENT2-03 (high), and the manager's network rule. Every
+install's copied config posted each message and every memory note to
+127.0.0.1:8080.
+
+- [x] `embeddings.enabled` (default and missing: off) gates the client and the
+      host's spawn of `embeddings.command`.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5340 — Quitting distils only what is new, and only where the chat went
+
+Inspection finding LIVE2-08 (medium), and the manager's network rule.
+
+- [x] Only a chat with a turn since its last distill, counted from this run.
+- [x] A hosted entry only when a turn of this chat ran on it this run; else a
+      local model or nothing. A Grok-engine chat: a local model only.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5341 — One switch for the app's own background calls, on and stated
+
+Inspection findings DOCS-28 and ENTERPRISE-04 (medium), with the manager's
+decision: keep prime directive 3 and change the features.
+
+- [x] The release check and the daily price refresh both follow Settings →
+      About → Check online in the background (`update.yaml`), on by default;
+      the README states both and the switch.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5342 — A remote model without `credential` goes only to its own base_url
+
+Inspection finding DOCS2-05 (high).
+
+- [x] An unbound remote tier sends the `openrouter` key only to that key's own
+      host; any other host gets no key and keeps its URL.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5343 — A key typed into Add a model never goes to the next server
+
+Inspection finding ONBOARD-02 (high).
+
+- [x] The field is the store's key, cleared when the wizard closes and when the
+      server URL changes.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5344 — Staged files stay with the chat they were staged in
+
+Inspection finding COMPOSER-02 (high).
+
+- [x] Staged files and refusals are parked per chat and come back with it.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5345 — The ledger is redacted, and redaction knows the common shapes
+
+Inspection findings SECUX-01 and SECUX-02 (high).
+
+- [x] The workspace decisions ledger is redacted before its 200-character cut.
+- [x] Stripe, Slack, Google, GitLab and Hugging Face keys, JWTs, Bearer
+      tokens, env-style secret assignments, connection-string passwords and
+      whole PEM blocks are redacted; ordinary code is left alone.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5346 — Text the agent types is never kept, only its length
+
+Inspection finding CU-08 (high).
+
+- [x] `desktop_type`, `browser_type` and an MCP `type_text` are recorded as
+      `[N characters typed]` in the event log, conversation, audit log and ledger.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5347 — An MCP tool's schema can make the daemon fetch nothing
+
+Inspection finding SUPPLY-02 (high).
+
+- [x] A tool whose schema refers outside itself is left out at load, and every
+      validation uses a registry that retrieves nothing.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5348 — The trust card names the setup command trusting runs
+
+Inspection finding STATES1-08 (medium).
+
+- [x] `ConfigTrust.setup_command`; the card says it runs at once and in every
+      new chat in the project.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5349 — A project's own instructions load only once its folder is trusted
+
+Inspection finding SECUX2-01 (high), with the manager's rules.
+
+- [x] One decision per folder by real path, covering edits to the kinds present;
+      a new kind asks again with only its files; nothing grandfathered.
+- [x] Unattended runs go ahead without the files and say so in one line.
+- [x] Settings → Policy lists trusted folders with Revoke.
+
+**Size:** 5 · **Status:** Done
+
+### TD-5350 — Chat HTML goes through an allow-list, and no webview leaves the app
+
+Inspection findings CHAT-01 (critical), RENDERSEC-01 (high), RENDERSEC-03,
+RENDERSEC-04 and RENDERSEC-05 (medium): wave 2 item 5.
+
+- [x] An allow-list of tags and attributes: no style, SVG, image maps, id,
+      name, role, aria-*, src, srcset, poster, background or base; `class`
+      keeps only the renderer's own names.
+- [x] A host plugin refuses every webview navigation outside the app's origin.
+- [x] The CSP stays as the second wall.
+
+**Size:** 3 · **Depends on:** TD-5308 · **Status:** Done
+
+### TD-5351 — Your own message is shown exactly as you typed it
+
+Inspection finding CHAT-04 (high).
+
+- [x] User bubbles are plain text with their line breaks, never markdown.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5352 — The macOS Screen Recording prompt says where screenshots go
+
+Inspection finding HOST-11 (high).
+
+- [x] `NSScreenCaptureUsageDescription` says each screenshot goes to the chat's model.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5353 — Stop holds when its stop-file cannot be written
+
+Inspection finding CU-05 (high).
+
+- [x] A failed create keeps the latch; the watcher does not read the missing
+      file as a clear; `cu_kill_state.file_error` and a banner say so.
+- [x] The shortcut's failed create makes the daemon hold Stop.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5354 — Off and Stop close computer use, and a screen capture asks first
+
+Inspection findings CU-01 and CU-07 (high).
+
+- [x] Off and Stop close one gate: desktop tools are not offered, and a call is
+      refused (`computer_use_closed`), capture included.
+- [x] A screen capture is Class B; only the agent's own browser page is Class A.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5355 — Browser tools say when no real browser is behind them
+
+Inspection finding CU-09 (high).
+
+- [x] The fallback mock refuses every browser tool with `no_real_browser`.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5356 — Clicks land where the model pointed on the screenshot it saw
+
+Inspection finding CU-10 (high).
+
+- [x] Both drivers map points from the last screenshot's pixels to the screen.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5357 — The denied apps list holds for the pointer, keyboard and screenshots
+
+Inspection finding CU-02 (high).
+
+- [x] The five desktop tools refuse while a denied app (process or title) is in
+      front, and fail closed when the front window cannot be read.
+
+**Size:** 1 · **Status:** Done
+
+**Notes:** a click on a denied app's window behind another app is not caught; the pane says so.
+
+### TD-5358 — tstd listens before it revives any chat
+
+A long-used install (183 chats) failed to start on 0.5.4 and 0.5.5.
+
+- [x] `port.json` and the WebSocket come before any chat is revived; revive runs in
+      the background, newest first.
+- [x] A message for a chat not yet revived waits only for that chat.
+- [x] The scheduler starts once the background revive is done.
+- [x] Folder trust's nested walk is bounded, and the chat snapshot reuses a recent view.
+- [x] Release gate: the packaged Linux app connects within 10 s on a 300-chat data folder.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5359 — The host waits on a start heartbeat, not a fixed 30 s
+
+- [x] Until `port.json` exists, tstd writes `starting.json` (pid, phase, time) every 2 s.
+- [x] The host keeps waiting while its own daemon's beat is fresh (15 s), up to 5 minutes;
+      a daemon that never beats still fails after 30 s.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5361 — A request that fails is answered, and the connection lives
+
+Inspection finding ERRORS-01 (high).
+
+- [x] A handler exception is logged and answered with `internal_error`; the socket keeps reading.
+- [x] Opening a folder TST Desk cannot write `.tst` into is `workspace_not_writable`, naming it.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5362 — Two daemon errors no longer share a timeline key
+
+Inspection finding SHELL-03 (high).
+
+- [x] A timeline entry without a seq gets a local id, stable across re-renders.
+- [x] The Activity pane sits in an error boundary, so a render failure never takes a toast.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5363 — A provider failure is named by its HTTP status
+
+Inspection finding ERR2A-01 (high).
+
+- [x] The code comes from the status; the provider's word is `provider_code`. No status is unnamed.
+- [x] A 429 that says quota or balance is `quota_exhausted`, not retried; 529 is `overloaded`, retried.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5364 — A 403 is the provider's refusal, not a rejected key
+
+Inspection finding ERR2A-02 (high).
+
+- [x] Only a 401 is a key rejection; a 403 keeps the provider's message and the client.
+- [x] An HTML error body is reported as a proxy, firewall or gateway answering, never as markup.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5365 — A long Retry-After fails the turn and says until when
+
+Inspection finding ERR2A-06 (high).
+
+- [x] A Retry-After up to `provider_retry.max_delay` is honoured; past it the call ends with
+      `asked_to_wait`, naming the wait and the clock time.
+
+**Size:** 1 · **Status:** Done
+
+**Notes:** a countdown while a short wait runs is not built.
+
+### TD-5366 — A rejected key in one chat never closes another chat's client
+
+Inspection finding ERR2A-09 (high).
+
+- [x] A shared client is closed only when no call holds it; an unchanged key keeps it.
+- [x] httpx's closed-client error ends a call as `connection_error`, never a session.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5367 — A send the daemon refuses comes back to the composer
+
+Inspection finding COMPOSER-04 (high).
+
+- [x] A refused `user_message` removes its bubble, returns its text and files to the composer
+      with the reason under it, and ends the wait unless a turn is live.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5368 — Queued messages stay with their chat across a switch
+
+Inspection finding COMPOSER-05 (high).
+
+- [x] Switching chats parks the queue, files included, and restores it as rows.
+- [x] Only a `turn_complete` newer than the park drains it; a replayed older turn sends nothing.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** a reload still folds saved text rows into the draft; files are never stored.
+
+### TD-5369 — A message with a text file shows once, as typed, with its chip
+
+Inspection findings CHAT-02, COMPOSER-01 (high).
+
+- [x] `user_turn` carries `typed` and `attachments` apart from the folded `content`.
+- [x] The window matches its echo on the typed text and shows chips on replay.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** `fork_from` does not yet carry the original turn's files.
+
+### TD-5371 — Liveness writes are batched, the plugin scan is cached, jobs start before revive ends
+
+Inspection finding PERF-02 (high), the audit's remainder.
+
+- [x] A loop's `running` state and other no-touch liveness writes join one store write.
+- [x] The plugin entry-point scan runs once per process.
+- [x] The scheduler starts once the chats a job's approval waits in are revived, not every chat.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5380 — Memory and commands wait for folder trust; trust is by content
+
+Inspection finding SECUX2-01 (critical), the audit's gaps.
+
+- [x] `.tst/memory/MEMORY.md` and `.tst/commands/` are gated like instruction files.
+- [x] Trust records each file's hash; a change from outside asks again; TST Desk's own writes stay trusted.
+- [x] The trust card shows each file's text (about 40 lines, then Show all).
+
+**Size:** 5 · **Status:** Done
+
+### TD-5381 — A config change is one checked write; a shared entry is split, not refused
+
+Inspection findings SETMODEL-01/02 (critical, high), ONBOARD-01 (critical), the audit's gaps.
+
+- [x] Every config writer goes through one transaction: parsed trees are diffed and only the intended paths may change.
+- [x] A write through an anchor splits the entry; docs-style `brain: &x` configs work.
+- [x] Settings marks a shared entry and offers "Give this role its own entry".
+
+**Size:** 5 · **Status:** Done
+
+### TD-5382 — The request log names a host class only
+
+Inspection finding LIVE2-01 (high), the audit's gap.
+
+- [x] `tstd.http` logs local / lan / tailnet / a configured name / internet, never the host or path.
+- [x] Rotated `tstd.log.N` files are made owner-only and scrubbed at start.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5383 — The start heartbeat counts progress; 30 s without it is a hang
+
+The audit's new problem with TD-5359.
+
+- [x] The beat carries a progress count from the event loop; the host restarts a daemon whose count stalls for 30 s, before or after it listens.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5384 — Off stops every driver; denied apps hold for the pointer, keys and screenshots
+
+Inspection findings CU-01, CU-02 (high), the audit's gaps.
+
+- [x] tst-cu-mcp and the in-process driver read the policy on every call; a damaged file reads as Off.
+- [x] Off gates `browser_*` too, and screenshots, hit-tests and accessibility reads; the title bar shows "CU off".
+- [x] A pointer action on a denied window is refused, in front or not; keys while one is in front.
+- [x] Screenshots black out what shows of denied windows; the front window is checked again after grounding.
+
+**Size:** 8 · **Status:** Done
+
+**Notes:** No OS-level hit-test on macOS and X11; X11 popups with no pid or title are not attributed.
+
+### TD-5385 — Stop ends a waiting compaction summary and worker verdict
+
+Inspection finding ERR2A-05 (high), the audit's gap.
+
+- [x] The worker verdict, the auto fold's summary and `web_fetch`'s question pass are raced against Stop.
+- [x] A stopped turn raises no new approval card and folds nothing.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5386 — A newer version's data is left alone
+
+Inspection findings UPGRADE-01 (critical), UPGRADE-02 (high), the audit's gaps in scope.
+
+- [x] The data stamp compares the app version as well as the format.
+- [x] Newer templates and phone permissions are neither read as empty nor overwritten, and the window says why.
+- [x] Read-only mode writes no copy of the session store.
+
+**Size:** 3 · **Status:** Done
+
+**Notes:** No "continue with a backup" choice; strict config sections and the user-triggered rebuild remain.
+
+### TD-5387 — A rebuilt chat list keeps workspace, title, archive state and preset
+
+Inspection finding ERR2B-04 (high), the audit's gaps.
+
+- [x] The rebuild finds the workspace in the event log when the conversation has no `Workspace root:` line.
+- [x] Each session folder keeps `meta.json`; a rebuild and a `.bak` restore read it.
+- [x] `.damaged` copies never replace one another.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5388 — No card takes focus; a waiting card is said over modals; a moved card re-arms
+
+Inspection findings APPROVE-01 (critical), INTERACT-02 (high), the audit's gaps.
+
+- [x] Question, plan, memory, schedule and steering cards never take focus and announce themselves.
+- [x] An approval waiting behind an open modal is said above it.
+- [x] A card that moved since it armed ignores the press and arms again in its new place.
+
+**Size:** 3 · **Status:** Done
+
+### TD-5389 — A safe start that does not reopen the last chat
+
+Inspection finding CHAT-01 (critical), the audit's gap.
+
+- [x] ⌘⌥⇧R / Ctrl+Alt+Shift+R, the palette's "Safe start…", or `?safe` reload on New chat.
+- [x] Safe start ends when a chat is picked; storage failures never block a start.
+
+**Size:** 2 · **Status:** Done
+
+**Notes:** No shadow root around chat HTML (optional; the allow-list strips style).
+
+### TD-5390 — A chat being revived is waited for, not "not found"
+
+Found while checking 0.5.10.
+
+- [x] A message for a chat the background revive is in the middle of waits for it.
+- [x] One chat that cannot be revived does not stop the background revive.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5395 — Only the person's own edits record folder trust
+
+The audit of 0.5.10, new defects 1–3.
+
+- [x] A Memory-pane save, an accepted or edited distill proposal and a rule made in TST Desk record their content as trusted in a trusted folder, over a template an older version planted too.
+- [x] The agent's own writes never record trust; a declined or undecided folder stays untrusted whoever writes, and a decline withholds the person's own edits.
+- [x] 0.5.10's own-trust list is not read.
+- [x] A steering accept is trusted only when the text it changed was; both hashes are of the texts held, not the disk.
+- [x] The trust card hashes the bytes it shows, read once. (A file with a secret-shaped part got no hash; TD-5401 replaces that.)
+
+**Size:** 3 · **Status:** Done
+
+**Notes:** No notice for a Memory-pane save in an undecided folder.
+
+### TD-5396 — The start count moves only on real start steps
+
+The audit of 0.5.10, start heartbeat (PARTIAL).
+
+- [x] No timer: each store opened, each MCP handshake, each chat read and revived is a step.
+- [x] A step with its own timeout (a resumed worktree checkout, an MCP handshake) moves the count until that timeout, then holds.
+- [x] A revive hung on an await, with the loop free, holds the count.
+
+**Size:** 3 · **Status:** Done
+
+**Notes:** Token ratios and the audit log open as one step each.
+
+### TD-5397 — The audit of 0.5.10's small gaps
+
+- [x] Stop and Cancel end an autonomous run's drift check and semantic breaker between turns, a live memory distill and a manual /compact.
+- [x] The ws connect line logs the remote client's host class; a scheme-less host:port is logged as its class.
+- [x] An unreadable data_version.json is left as it is.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5399 — A newer version's data: safety settings held at their safest, and a way on with a backup
+
+UPGRADE-02, the remaining PARTIAL from the audit of 0.5.10; the manager's rules.
+
+- [x] An unknown key in `shell`, `sandbox`, `remote` or `policy`, or in a preset's `overrides`, stays a load error in data this version wrote (TD-5160).
+- [x] In data a newer version wrote, a safety section runs at its most restrictive setting (shell asks for everything, sandbox on with no network and nothing auto-allowed, remote attach off, skip-all approvals off), named in a banner and in Doctor; an unknown override is ignored and named.
+- [x] The top level and `remote` refuse unknown keys like the other strict sections, so none is dropped without a word.
+- [x] Settings → About → Continue with a backup: free space is checked and the copy's size shown before confirming; the whole folder is copied; the stamp changes only after the copy's file count and bytes match; the stamp remembers the newer version.
+- [x] `docs/upgrade-rollback.md` covers rolling back from the copy and that the newer version may not expect what this one changed.
+
+**Size:** 5 · **Status:** Done
+
+### TD-5401 — A file with secret-shaped text can be trusted from the card
+
+The audit of 0.5.11, new defect 6.
+
+- [x] The hash is of the file's bytes; a secret-shaped value is masked for display only, with a mark naming its length, and the card counts them.
+- [x] A mask covers only a secret's own alphabet; a private key only as a whole BEGIN … END block of base64 lines; prose is never hidden.
+- [x] Trust is refused, and the card says why, for a mask over 200 characters, a key block over 8 KB, a key header with no END, or text the window would receive altered.
+- [x] `ssh://git@…`, `OPENAI_API_KEY=your-key-here` and `postgres://app:app@localhost` can be trusted.
+
+**Size:** 3 · **Status:** Done

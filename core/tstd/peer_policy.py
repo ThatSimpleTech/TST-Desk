@@ -38,6 +38,9 @@ BRIDGE_FEATURE = "bridge"
 # A window that rebuilds chats: attach sends it ``conversation_history``
 # (TD-5201). Orthogonal to the peer kind; a hub's lanes ask for it too.
 HISTORY_FEATURE = "history"
+# TD-5401: a client that shows the folder trust card and keeps its own text
+# in memory only: the window. A CLI or a script never asks for it.
+LOCAL_CARD_FEATURE = "local_card"
 
 # What another computer's hub may ask of this one. Each was checked for a
 # way to turn approvals off (DECISIONS TD-5015): presets carry only tier
@@ -152,6 +155,9 @@ VIEWER_MACHINE_VERBS: frozenset[str] = frozenset({"list_machines"})
 LOOPBACK_VERBS: frozenset[str] = frozenset(
     {
         "set_phone_permission",
+        # TD-5399: carrying on with a newer version's data is this computer's call.
+        "plan_data_backup",
+        "continue_with_backup",
         "delete_preset",
         "drain",
         "trust_workspace_config",
@@ -161,6 +167,12 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         "get_config_editor",
         "set_config_value",
         "reset_config_value",
+        # SETMODEL-04: putting config.yaml's last copy back is the computer's call.
+        "restore_last_good_config",
+        # SECUX2-01: what a folder's own files may tell the agent is the
+        # computer's call, as for its config (trust_workspace_config).
+        "decide_folder_trust",
+        "revoke_folder_trust",
     }
 )
 
@@ -176,6 +188,8 @@ class PeerView:
     # A paired phone: remote, with a device record of ``kind: phone``. Not
     # the legacy remote token, which is no device, and never a machine.
     phone: bool = False
+    # This computer's window, which asked for the card's own text (TD-5401).
+    local_card: bool = False
 
     @property
     def loopback(self) -> bool:
@@ -196,7 +210,15 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
     viewer = not machine and VIEWER_FEATURE in wanted and (not remote or device_kind == "phone")
     history = HISTORY_FEATURE in wanted
     phone = remote and not machine and device_kind == "phone"
-    return PeerView(remote=remote, machine=machine, viewer=viewer, history=history, phone=phone)
+    local_card = LOCAL_CARD_FEATURE in wanted and not remote and not machine
+    return PeerView(
+        remote=remote,
+        machine=machine,
+        viewer=viewer,
+        history=history,
+        phone=phone,
+        local_card=local_card,
+    )
 
 
 def placed_for_a_phone(kind: str) -> bool:

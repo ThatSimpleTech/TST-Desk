@@ -40,7 +40,7 @@ export interface DraftStore {
   flush(sessionId: string): void;
   /** The composer text a session comes back with: its queued rows, then its
    *  draft, a blank line apart. "" when nothing was kept or it can't be read. */
-  restore(sessionId: string): string;
+  restore(sessionId: string, withQueued?: boolean): string;
 }
 
 function browserStorage(): Storage | null {
@@ -64,7 +64,7 @@ function isSavedDraft(value: unknown): value is SavedDraft {
 }
 
 /** A session's saved rows then its draft, as one composer text. */
-function readDraft(storage: () => Storage | null, sessionId: string): string {
+function readDraft(storage: () => Storage | null, sessionId: string, withQueued: boolean): string {
   let saved: unknown;
   try {
     const raw = storage()?.getItem(draftKey(sessionId)) ?? null;
@@ -73,7 +73,9 @@ function readDraft(storage: () => Storage | null, sessionId: string): string {
     return "";
   }
   if (!isSavedDraft(saved)) return "";
-  return [...saved.queued.map((row) => row.trim()), saved.text].filter((part) => part.trim() !== "").join("\n\n");
+  // COMPOSER-05: rows this window still holds come back as rows, not text.
+  const queued = withQueued ? saved.queued.map((row) => row.trim()) : [];
+  return [...queued, saved.text].filter((part) => part.trim() !== "").join("\n\n");
 }
 
 /** `storage` is a getter, not a Storage: reading `localStorage` itself
@@ -133,9 +135,9 @@ export function createDraftStore(storage: () => Storage | null = browserStorage)
       if (pending?.sessionId === sessionId) writePending();
     },
 
-    restore(sessionId) {
+    restore(sessionId, withQueued = true) {
       if (pending?.sessionId === sessionId) writePending();
-      const text = readDraft(storage, sessionId);
+      const text = readDraft(storage, sessionId, withQueued);
       // The composer comes back holding this, so a save of it is no change.
       held.set(sessionId, JSON.stringify({ text, queued: [] } satisfies SavedDraft));
       return text;

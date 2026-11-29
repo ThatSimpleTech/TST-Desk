@@ -19,8 +19,21 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .data_version import read_only
 from .logging import get_logger
-from .store_recovery import Recovery, folder_rows, keep_backup, read_backup, set_aside
+from .store_recovery import (
+    Recovery,
+    apply_meta,
+    folder_rows,
+    keep_backup,
+    meta_of,
+    read_backup,
+    set_aside,
+    write_meta,
+)
+
+# How long a liveness change waits for company before it is written.
+_SOON_SECONDS = 0.25
 
 log = get_logger("tstd.session_store")
 
@@ -87,6 +100,10 @@ class SessionRecord:
     # row written before the field; revive then takes the newest
     # ``tier_state`` in the log.
     plan_mode: bool | None = None
+    # JOURNEY1-10: model calls this chat has made, kept while it still
+    # decides brain or worker, so a restart routes the same way. None on a
+    # row written before the field (revive then counts from zero, as before).
+    model_calls: int | None = None
     # Reasoning effort the picker chose, with "+ultracode" when the Ultracode
     # switch is on ("high+ultracode", TD-5195; effort.effort_record). The
     # switch has no key of its own because _load drops a whole row with a key
@@ -136,8 +153,14 @@ class SessionStore:
         # In-flight writes. The loop holds tasks weakly, and one whose
         # caller was cancelled has no other owner until it lands.
         self._writes: set[asyncio.Task[None]] = set()
+        # A write that has not taken its snapshot yet; a change may join it.
+        self._queued: asyncio.Task[None] | None = None
+        # PERF-02: a liveness write waiting to be made with others.
+        self._soon: asyncio.Task[None] | None = None
         #: Set when the store file could not be read at start (ERR2B-04).
         self.recovery: Recovery | None = None
+        #: The meta.json last written per session this run (ERR2B-04).
+        self._meta: dict[str, dict[str, Any]] = {}
         self._load()
 
     async def upsert(
@@ -184,10 +207,12 @@ class SessionStore:
             preset=chosen_preset,
             worktree=worktree if worktree is not None or existing is None else existing.worktree,
             plan_mode=existing.plan_mode if existing else False,
+            model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
         )
         self._records[session_id] = record
         await self._persist()
+        await self._keep_meta(record)
 
     async def update_state(self, session_id: str, state: str, *, touch: bool = True) -> None:
         """Refresh a session's state, keeping created_at unchanged.
@@ -200,9 +225,21 @@ class SessionStore:
         if record is None:
             return
         record.state = state
+        if state == "running" and not touch:
+            # PERF-02: a loop starting is liveness, not use, and a revive is
+            # every chat's loop starting at once: one write each was 300
+            # fsyncs (3.7 s) for 300 chats. It rides the next write instead,
+            # made at most _SOON_SECONDS from now; revive works it out again
+            # after a crash, and a stop is always written at once.
+            self._persist_soon()
+            return
         if touch:
             record.updated_at = _now_iso()
         await self._persist()
+        if touch:
+            # Use, not the daemon's own lifecycle: a shutdown changes every
+            # chat's state at once and must not write a meta for each.
+            await self._keep_meta(record)
 
     async def touch(self, session_id: str) -> None:
         """Mark a session used now: a turn started in it (TD-5111)."""
@@ -211,6 +248,7 @@ class SessionStore:
             return
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
 
     async def set_archived(self, session_id: str, archived: bool) -> bool:
         """File a session away, or restore it (TD-1715).
@@ -224,6 +262,7 @@ class SessionStore:
         record.archived = archived
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def maybe_set_title(self, session_id: str, content: str) -> bool:
@@ -246,6 +285,7 @@ class SessionStore:
             record.title = title
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_title(self, session_id: str, title: str | None) -> bool:
@@ -264,6 +304,7 @@ class SessionStore:
         record.title = normalized if normalized is not None else record.auto_title
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_preset(self, session_id: str, preset: str, *, touch: bool = True) -> bool:
@@ -280,7 +321,16 @@ class SessionStore:
         if touch:
             record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
+
+    async def set_model_calls(self, session_id: str, count: int) -> None:
+        """Record the router's model-call count (JOURNEY1-10). Not use."""
+        record = self._records.get(session_id)
+        if record is None or record.model_calls == count:
+            return
+        record.model_calls = count
+        await self._persist()
 
     async def set_plan_mode(self, session_id: str, on: bool) -> bool:
         """Record whether this session is in read-only plan mode (TD-5123).
@@ -325,6 +375,7 @@ class SessionStore:
         record.workspace_path = workspace_path
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def set_worktree(self, session_id: str, worktree: dict[str, Any] | None) -> bool:
@@ -335,13 +386,31 @@ class SessionStore:
         record.worktree = worktree
         record.updated_at = _now_iso()
         await self._persist()
+        await self._keep_meta(record)
         return True
 
     async def remove(self, session_id: str) -> None:
         """Drop a session from the store and persist."""
+        self._meta.pop(session_id, None)
         if session_id in self._records:
             del self._records[session_id]
             await self._persist()
+
+    async def _keep_meta(self, record: SessionRecord) -> None:
+        """ERR2B-04: the session folder keeps what a rebuild would lose.
+
+        Workspace, title, archive state and preset live only in this list;
+        a rebuild from the folders used to drop them. Written when one of
+        them changes, never on a turn, so it costs nothing per message.
+        """
+        meta = meta_of(record.to_row())
+        if self._meta.get(record.session_id) == meta:
+            return
+        sessions = self._path.parent / "sessions"
+        # Cached only once it landed: a chat is created before its folder,
+        # so the next touch or state change writes it (review of TD-5387).
+        if await asyncio.to_thread(write_meta, sessions, record.session_id, meta):
+            self._meta[record.session_id] = meta
 
     def records(self) -> list[SessionRecord]:
         """Return the current in-memory records (read-mostly cheap)."""
@@ -375,12 +444,26 @@ class SessionStore:
         backup = read_backup(self._path)
         from_backup = 0
         if isinstance(backup, list):
-            self._load_rows(backup)
+            # .bak is one save behind; each folder's meta.json is newer.
+            sessions = self._path.parent / "sessions"
+            self._load_rows(
+                [
+                    apply_meta(row, sessions / str(row.get("session_id")))
+                    if isinstance(row, dict)
+                    else row
+                    for row in backup
+                ]
+            )
             from_backup = len(self._records)
         rebuilt = folder_rows(self._path.parent / "sessions", set(self._records))
         for row in rebuilt:
             record = SessionRecord.from_row(row)
             self._records[record.session_id] = record
+        # Written back at once (review of TD-5387): kept only in memory, a
+        # stop before the next save left no list at all, and the start after
+        # that found nothing to recover from.
+        if self._records and read_only() is None:
+            self._persist_sync([r.to_row() for r in self._records.values()])
         self.recovery = Recovery(
             store="sessions",
             kept_as=kept.name if kept is not None else self._path.name,
@@ -430,8 +513,11 @@ class SessionStore:
         """A dated copy of a store with rows this build could not read.
 
         The next save writes only the rows that loaded; the copy is what
-        lets the rest be found again.
+        lets the rest be found again. Read-only mode writes nothing, a copy
+        included (the audit of UPGRADE-02): the folder is a newer version's.
         """
+        if read_only() is not None:
+            return
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         copy = self._path.with_name(f"{self._path.name}.unread-{stamp}")
         try:
@@ -448,6 +534,14 @@ class SessionStore:
             extra={"extra_fields": {"path": str(copy)}},
         )
 
+    def _persist_soon(self) -> None:
+        if self._soon is None or self._soon.done():
+            self._soon = asyncio.get_running_loop().create_task(self._write_soon())
+
+    async def _write_soon(self) -> None:
+        await asyncio.sleep(_SOON_SECONDS)
+        await self._persist()
+
     async def _persist(self) -> None:
         """Write records atomically off the event loop, one write at a time.
 
@@ -456,20 +550,37 @@ class SessionStore:
         until the thread is done; otherwise a later write could land first
         and then be overwritten by this older payload.
         """
-        write = asyncio.create_task(self._write_in_order())
-        self._writes.add(write)
-        write.add_done_callback(self._writes.discard)
+        # PERF-02: join a write still waiting for the lock. It takes its
+        # snapshot after this change, so the change is in it; every revived
+        # chat's runner logging "running" at once shares a few writes.
+        write = self._queued
+        if write is None or write.done():
+            write = asyncio.create_task(self._write_in_order())
+            self._queued = write
+            self._writes.add(write)
+            write.add_done_callback(self._writes.discard)
+            # A write cancelled while it waited must not be joined again.
+            write.add_done_callback(self._forget_queued)
         await asyncio.shield(write)
+
+    def _forget_queued(self, write: asyncio.Task[None]) -> None:
+        if self._queued is write:
+            self._queued = None
 
     async def _write_in_order(self) -> None:
         # The payload is built on the loop under the lock, so the thread
         # never reads ``_records`` while the loop changes it, and the last
         # write to land holds every change made before it took the lock.
         async with self._write_lock:
+            # From here a change needs a write of its own.
+            if self._queued is asyncio.current_task():
+                self._queued = None
             payload = [r.to_row() for r in self._records.values()]
             await asyncio.to_thread(self._persist_sync, payload)
 
     def _persist_sync(self, payload: list[dict[str, object]]) -> None:
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
         tmp: str | None = None
         try:
             self._path.parent.mkdir(parents=True, exist_ok=True)

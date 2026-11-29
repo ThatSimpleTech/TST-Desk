@@ -42,6 +42,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
+from .data_version import read_only
 from .logging import get_logger
 from .protocol import (
     AssistantDelta,
@@ -248,6 +249,14 @@ class SessionIndex:
                     "session index write failed",
                     extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
                 )
+
+    def indexed_seq(self, session_id: str) -> int | None:
+        """The last seq indexed for *session_id* (0 for none), or None if the index is down."""
+        with self._lock:
+            try:
+                return self._live_for(self._db(), session_id).seen_seq
+            except (IndexUnavailable, sqlite3.Error):
+                return None
 
     def catch_up(self, session_id: str, events: Iterable[DaemonEvent]) -> int:
         """Index the logged events this index has not seen yet; one transaction.
@@ -560,6 +569,8 @@ class SessionIndex:
 
     @staticmethod
     def _write(conn: sqlite3.Connection, session_id: str, live: _Live, ops: _Ops) -> None:
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
         for response_id in ops.retract:
             conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND response_id = ?",

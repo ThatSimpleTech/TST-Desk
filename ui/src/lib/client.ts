@@ -51,6 +51,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "user_turn",
   "queued_messages",
   "assistant_delta",
+  "assistant_model",
   "assistant_reasoning", // TD-1901
   "assistant_retract", // TD-5159
   "tool_call",
@@ -103,6 +104,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "pairing_completed", // TD-5014
   "phone_change", // TD-5279
   "store_recovered", // ERR2B-04
+  "event_unreadable", // ERR2B-05
   "phone_permission_lapsed", // TD-5302
   "schedule_proposal", // TD-5263
   "schedule_proposal_decision",
@@ -120,6 +122,9 @@ const KNOWN_EVENT_TYPES = new Set([
   "config_value_rejected", // TD-5203
   "diagnostics_report", // TD-1104 doctor
   "usage_report", // TD-1706: was missing; the usage panel never loaded
+  "folder_trust_local", // TD-5401
+  "data_backup_plan", // TD-5399
+  "data_backup_done", // TD-5399
   "usage_exported", // TD-1706
   "log_trimmed", // TD-2901: attach from a rotated seq
   "conversation_history", // TD-5201: what that rotated prefix held
@@ -215,7 +220,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {

@@ -21,6 +21,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import folder_trust
+
 # Regex for import directives: a line starting with optional whitespace,
 # ``@``, then a non-whitespace path, then optional trailing whitespace.
 _IMPORT_RE = re.compile(r"^\s*@(?P<path>\S+)\s*$")
@@ -247,6 +249,24 @@ def process_imports(
             else:
                 pending.add(resolved_path)
                 issue = f"external import awaiting approval: {resolved_path}"
+            import_list.append(
+                ImportDirective(path=resolved_path, content=None, issue=issue, depth=depth)
+            )
+            all_issues.append(issue)
+            out_lines.append(f"<!-- {issue} -->")
+            continue
+
+        # ── Trust (SECUX2-01, review of TD-5380) ───────────────────
+        # An import inside the project is part of its instructions: it loads
+        # only as the person trusted it, and the trust card lists it.
+        if (
+            workspace_path is not None
+            and resolved_path.exists()
+            and not _is_outside(resolved_path, workspace_path)
+            and not _under_user_steering(resolved_path, home_dir)
+            and not folder_trust.allows_file(workspace_path, "instructions", resolved_path)
+        ):
+            issue = f"import not loaded until the folder is trusted: {resolved_path}"
             import_list.append(
                 ImportDirective(path=resolved_path, content=None, issue=issue, depth=depth)
             )

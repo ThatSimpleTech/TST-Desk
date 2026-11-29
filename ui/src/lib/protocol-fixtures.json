@@ -1469,7 +1469,8 @@
       "max_total_bytes": 8000000,
       "max_count": 10
     },
-    "config_trust": null
+    "config_trust": null,
+    "folder_trust": null
   },
   "boundary_update_config_trust": {
     "type": "boundary_update",
@@ -1504,8 +1505,10 @@
           "value": "registry.npmjs.org",
           "default": "deny"
         }
-      ]
-    }
+      ],
+      "setup_command": null
+    },
+    "folder_trust": null
   },
   "turn_complete": {
     "type": "turn_complete",
@@ -2302,7 +2305,12 @@
     "cu_mode": "background",
     "cu_unhide_on_finish": true,
     "cu_denied_apps": [],
+    "trusted_folders": [],
+    "config_unknown_keys": [],
+    "data_written_by": null,
     "cu_policy_damaged": null,
+    "config_error": null,
+    "config_running_on": null,
     "judgments_verification": false,
     "judgments_semantic_breaker": false,
     "judgments_candidate_selection": false,
@@ -2500,6 +2508,12 @@
     ],
     "branch": "tst/child-1",
     "stopped": null
+  },
+  "event_unreadable": {
+    "type": "event_unreadable",
+    "seq": 10,
+    "session_id": "s1",
+    "kind": "a_newer_event"
   },
   "store_recovered": {
     "type": "store_recovered",
@@ -3165,7 +3179,8 @@
   "cu_kill_state": {
     "type": "cu_kill_state",
     "seq": 1,
-    "killed": true
+    "killed": true,
+    "file_error": null
   },
   "cu_session": {
     "type": "cu_session",

@@ -92,6 +92,10 @@ class WaylandBackend:
         """
         return WindowInfo(title="", process="", pid=0, x=0, y=0, width=0, height=0)
 
+    def visible_windows(self) -> list[WindowInfo] | None:
+        """Unknown: Wayland gives a client no other app's windows or stacking."""
+        return None
+
     def check_permissions(self, *, request: bool = False) -> dict[str, Any]:
         del request
         return build_linux_report(

@@ -41,7 +41,9 @@ def test_checkout_spawns_module(spawned: list[list[str]], monkeypatch: pytest.Mo
     assert spawned[0][1:] == ["-m", "tst_cu_mcp.overlay.darwin_helper"]
 
 
-def test_frozen_reexecs_with_flag(spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_frozen_reexecs_with_flag(
+    spawned: list[list[str]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     darwin.default_spawn()
     assert spawned[0][1:] == ["--cu-overlay"]
