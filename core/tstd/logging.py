@@ -228,8 +228,54 @@ _LOG_HOST_PORT = re.compile(
     r"(?<![\w./:-])"
     r"(?P<host>(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:.]+\]|localhost"
     r"|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
-    r"|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)"
-    r":(?P<port>\d{1,5})(?![\w.:-])"
+    r"|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)"
+    r":(?P<port>\d{1,5})(?![\w-]|[.:][\w\[])"
+)
+# An address with no port (the audit of 0.5.11): a dotted IPv4, or an IPv6
+# address checked by ``ipaddress`` so a clock time is never taken for one.
+_LOG_BARE_IP = re.compile(
+    r"(?<![\w.:\[-])"
+    r"(?P<ip>(?:[0-9A-Fa-f]{0,4}:){2,6}(?:\d{1,3}\.){3}\d{1,3}"
+    r"|(?:\d{1,3}\.){3}\d{1,3}"
+    r"|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})"
+    r"(?P<zone>%[\w.]+)?"
+    # A full stop or colon that ends a sentence still ends the address.
+    r"(?![\w\]-]|[.:][\w\[])"
+)
+#: Words a number follows in a log line that are never hosts.
+_NOT_HOSTS = frozenset(
+    {
+        "pid",
+        "tid",
+        "port",
+        "tokens",
+        "token",
+        "step",
+        "steps",
+        "size",
+        "bytes",
+        "count",
+        "len",
+        "length",
+        "line",
+        "offset",
+        "timeout",
+        "retry",
+        "retries",
+        "status",
+        "code",
+        "seq",
+        "ms",
+        "id",
+        "n",
+        "turn",
+        "turns",
+        "limit",
+        "max",
+        "min",
+        "total",
+        "batch",
+    }
 )
 _IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 _CODE_SUFFIXES = frozenset(
@@ -257,6 +303,7 @@ _CODE_SUFFIXES = frozenset(
         "c",
         "h",
         "go",
+        "lock",
     }
 )
 
@@ -265,17 +312,39 @@ def _host_port_class(match: re.Match[str]) -> str:
     from .net_log import host_class
 
     host = match.group("host")
-    if not (_IPV4.match(host) or host.startswith("[") or host == "localhost"):
-        # A name with a small number after it is usually not a host
-        # (``retry-after:30``, ``tstd.session:123``); a server's port is.
-        port = int(match.group("port"))
+    port = int(match.group("port"))
+    if not 0 < port < 65536:
+        return match.group(0)
+    if "." not in host and not (host.startswith("[") or host == "localhost"):
+        # A single label is a host on a server's port (``nas:8000``, the
+        # audit of 0.5.11), not a small number after a word: ``retry-after:30``.
         if port < 1024 and port not in (22, 80, 443):
             return match.group(0)
+        if host.isdigit() or host.lower() in _NOT_HOSTS:
+            return match.group(0)  # a clock time, ``12:30``; ``pid:12345``
     last = host.rsplit(".", 1)[-1].lower()
-    if "." in host and not _IPV4.match(host) and (not last.isalpha() or last in _CODE_SUFFIXES):
+    if (
+        "." in host
+        and not _IPV4.match(host)
+        and not host.startswith("[")
+        and (not last.isalpha() or last in _CODE_SUFFIXES)
+    ):
         # A file and line, or a version (``v0.5.10:1``): a real name ends in letters.
         return match.group(0)
     return f"[{host_class(host)}]"
+
+
+def _bare_ip_class(match: re.Match[str]) -> str:
+    import ipaddress
+
+    from .net_log import host_class
+
+    text = match.group("ip")
+    try:
+        ipaddress.ip_address(text)
+    except ValueError:
+        return match.group(0)
+    return f"[{host_class(text)}]"
 
 
 def _for_log(value: Any) -> Any:
@@ -285,7 +354,10 @@ def _for_log(value: Any) -> Any:
     a LAN or tailnet model server's address, or a token in a path, survived.
     """
     if isinstance(value, str):
-        return _LOG_HOST_PORT.sub(_host_port_class, _LOG_URL.sub(_url_class, redact_secrets(value)))
+        cleaned = _LOG_HOST_PORT.sub(
+            _host_port_class, _LOG_URL.sub(_url_class, redact_secrets(value))
+        )
+        return _LOG_BARE_IP.sub(_bare_ip_class, cleaned)
     if isinstance(value, dict):
         return {
             _for_log(k): (
@@ -471,7 +543,7 @@ def _address_class(value: str) -> str:
 
 
 # Bumped when what a log line may hold gets stricter, so old files are cleaned again.
-_SCRUB_VERSION = "3"
+_SCRUB_VERSION = "4"
 _SCRUB_MARKER = ".scrubbed"
 
 
