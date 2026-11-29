@@ -1802,6 +1802,16 @@ async def agent_loop(
             audit_sink.record_model_call(session.id, rec, is_classifier)
 
         tracker.add_listener(_forward)
+    # JOURNEY1-14: carry what this chat spent before this loop started, so
+    # the meter and the spend cap go on across a restart.
+    if session.prior_spend_loader is not None:
+        try:
+            tracker.carry(await session.prior_spend_loader())
+        except Exception:
+            log.exception(
+                "could not read this chat's earlier spend",
+                extra={"extra_fields": {"session_id": session.id}},
+            )
     # Clients keyed by base_url so a remapped local worker (TD-3903) does
     # not reuse the remote brain client.  Resolved lazily on first use.
     # The key and timeouts are part of the key too, as in the daemon's own

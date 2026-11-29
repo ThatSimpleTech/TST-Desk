@@ -143,6 +143,27 @@ def compute_call_details(usage: Usage, tier_cfg: TierConfig) -> dict[str, float]
 # ── Cost tracker ──────────────────────────────────────────────────────
 
 
+@dataclass(frozen=True)
+class PriorSpend:
+    """What a chat spent before this loop started, from the audit store.
+
+    JOURNEY1-14: each loop start built an empty tracker, so a restart (or an
+    update, or a crash) gave every chat its full budget again and "this
+    session" quietly meant "since the app started". A tracker that carries
+    this keeps the meter and the spend cap going across restarts.
+    """
+
+    by_tier: dict[str, float] = field(default_factory=dict)
+    tokens: int = 0
+    today_cost: float = 0.0
+    today_tokens: int = 0
+    classifier_cost: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return sum(self.by_tier.values())
+
+
 class CostTracker:
     """Per-session cost tracker.
 
@@ -164,6 +185,11 @@ class CostTracker:
         self._classifier_calls: list[CallRecord] = []
         self._session_start = datetime.now()
         self._listeners: list[Callable[[CallRecord, bool], None]] = []
+        self._prior = PriorSpend()
+
+    def carry(self, prior: PriorSpend) -> None:
+        """Count what this chat spent before this loop started (JOURNEY1-14)."""
+        self._prior = prior
 
     def bind_config(self, config: ModelConfig) -> None:
         """Use a new catalog snapshot after a session preset switch (TD-1721)."""
@@ -394,7 +420,7 @@ class CostTracker:
 
     def session_cost(self) -> float:
         """Total cost of this session (dollars)."""
-        return round(sum(c.cost for c in self._calls), 6)
+        return round(self._prior.total + sum(c.cost for c in self._calls), 6)
 
     def cost_by_tier(self) -> dict[str, float]:
         """Session spend per tier (dollars), tiers with spend only (TD-1006).
@@ -402,27 +428,28 @@ class CostTracker:
         Classifier calls are excluded — they surface via
         :meth:`classifier_cost`.
         """
-        by_tier: dict[str, float] = {}
+        by_tier: dict[str, float] = dict(self._prior.by_tier)
         for c in self._calls:
             by_tier[c.tier] = by_tier.get(c.tier, 0.0) + c.cost
         return {tier: round(cost, 6) for tier, cost in by_tier.items()}
 
     def session_tokens(self) -> int:
         """Total tokens consumed in this session."""
-        return sum(c.prompt_tokens + c.completion_tokens for c in self._calls)
+        return self._prior.tokens + sum(c.prompt_tokens + c.completion_tokens for c in self._calls)
 
     def day_cost(self) -> float:
         """Total cost of calls made today (dollars)."""
         today = date.today()
         return round(
-            sum(c.cost for c in self._calls if c.timestamp.date() == today),
+            self._prior.today_cost
+            + sum(c.cost for c in self._calls if c.timestamp.date() == today),
             6,
         )
 
     def day_tokens(self) -> int:
         """Total tokens consumed today."""
         today = date.today()
-        return sum(
+        return self._prior.today_tokens + sum(
             c.prompt_tokens + c.completion_tokens
             for c in self._calls
             if c.timestamp.date() == today
@@ -432,7 +459,7 @@ class CostTracker:
 
     def classifier_cost(self) -> float:
         """Total cost of decision-classifier worker calls (dollars)."""
-        return round(sum(c.cost for c in self._classifier_calls), 6)
+        return round(self._prior.classifier_cost + sum(c.cost for c in self._classifier_calls), 6)
 
     def classifier_call_count(self) -> int:
         """Number of decision-classifier worker calls made."""

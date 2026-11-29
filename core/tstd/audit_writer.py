@@ -153,6 +153,17 @@ class AuditWriter:
             self._drain_task = None
         await asyncio.to_thread(self._store.close)
 
+    async def flush_session(self, session_id: str) -> None:
+        """Write what *session_id* has buffered or queued, and wait for it.
+
+        JOURNEY1-14: a chat's loop that starts again in the same run reads
+        its earlier spend from the store; calls still in this writer would
+        be missing from it.
+        """
+        self._flush_pending_model_calls(session_id)
+        if self._drain_task is not None and not self._drain_task.done():
+            await self._queue.join()
+
     # ── Producers (event loop thread, never block) ─────────────────────
 
     def attach_session(self, session: Session) -> None:

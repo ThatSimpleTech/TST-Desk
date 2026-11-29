@@ -20981,3 +20981,13 @@ back, `None` when the desktop cannot say). With a non-empty list and no
 window list (Wayland), pointer, keys and screenshots refuse rather than
 guess. The allowlist still applies only to the app-scoped tools; widening
 it to the pointer would refuse clicks on the desktop and panels.
+
+## 2026-11-29 — TD-5394: a chat's spend is read back from the audit log when its loop starts (Class B)
+
+The spend cap compared against an in-memory tracker that every loop start
+built empty, so a restart lifted a tripped budget. The audit store already
+holds every model call by session; the tracker now starts from those totals
+(by tier, today, classifier apart) instead of a second ledger. The writer
+flushes a chat's queued calls first, so a loop that restarts in the same run
+counts them too. Budgets beyond one chat (per day, per workspace) remain
+separate work (DOCS-03).
