@@ -59,7 +59,7 @@ class CardText:
 
 def card_text(text: str) -> CardText:
     """*text* as the card shows it, how many values it masks, and why it may not be trusted."""
-    pems = [m.span() for m in _PEM_BLOCK.finditer(text)]
+    pems = [m.span() for m in _PEM_BLOCK.finditer(text) if _is_der(m.group(0))]
     refusal = ""
     if any(not _inside(m.start(), pems) for m in _PEM_BEGIN.finditer(text)):
         refusal = NO_END
@@ -83,6 +83,33 @@ def card_text(text: str) -> CardText:
     if not refusal and redact_secrets(shown) != shown:
         refusal = UNSHOWABLE
     return CardText(text=shown, hidden=len(spans), refusal=refusal)
+
+
+def _is_der(block: str) -> bool:
+    """Whether a key block's body decodes to DER: well-formed, not words in base64's alphabet.
+
+    Review of TD-5401: a body of CamelCase words joined by ``/`` and ``+``
+    passed the line rule. A real key decodes to an ASN.1 SEQUENCE (0x30)
+    whose stated length is what follows.
+    """
+    import base64
+    import binascii
+
+    body = "".join(block.splitlines()[1:-1])
+    try:
+        der = base64.b64decode(body, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    if len(der) < 2 or der[0] != 0x30:
+        return False
+    first = der[1]
+    if first < 0x80:
+        return 2 + first == len(der)
+    count = first & 0x7F
+    if count == 0 or count > 4 or len(der) < 2 + count:
+        return False
+    length = int.from_bytes(der[2 : 2 + count], "big")
+    return 2 + count + length == len(der)
 
 
 def _inside(at: int, spans: list[tuple[int, int]]) -> bool:
