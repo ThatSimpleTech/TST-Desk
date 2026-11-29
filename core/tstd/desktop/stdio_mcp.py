@@ -83,7 +83,7 @@ class StdioMcpClient:
             {
                 "protocolVersion": _PROTOCOL_VERSION,
                 "capabilities": {},
-                "clientInfo": {"name": "tstd", "version": "0.5.11"},
+                "clientInfo": {"name": "tstd", "version": "0.5.12"},
             },
         )
         await self.notify("notifications/initialized")
