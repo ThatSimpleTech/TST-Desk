@@ -20,6 +20,17 @@
 	const trust = $derived(session.folderTrust);
 	const remote = $derived(followingRemoteSession());
 	const added = $derived((trust?.trusted_kinds?.length ?? 0) > 0);
+	// Trust is given only to text this window was shown in full: the
+	// computer's own window gets each file's raw text, in memory only. A
+	// phone or another viewer gets the redacted card and decides nothing here
+	// (audit of 0.5.12).
+	const seenInFull = $derived(
+		trust !== null &&
+			trust.files.every((file) => {
+				const found = session.folderTrustLocal?.[file.path];
+				return !file.sha256 || (found !== undefined && found.sha256 === file.sha256);
+			}),
+	);
 	let reviewing = $state(false);
 	$effect(() => {
 		void session.folderTrust;
@@ -72,15 +83,6 @@
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
 								{/if}
-								{#if file.refusal}
-									<span class="lede">{file.refusal}</span>
-								{:else if (file.hidden ?? 0) > 0}
-									<span class="lede"
-										>{file.hidden} value{file.hidden === 1 ? '' : 's'} hidden: {file.hidden === 1
-											? 'it looks'
-											: 'they look'} like a key. Trusting the folder covers the file as it is, hidden values included.</span
-									>
-								{/if}
 								{#if file.truncated && preview.hidden === 0}
 									<span class="lede"
 										>This file is too long to show here, so trusting the folder does not cover it; split it into smaller files to load it.</span
@@ -98,6 +100,9 @@
 				{/if}
 				{#if remote}
 					<p class="lede">Decide on the computer this session runs on.</p>
+				{:else if !seenInFull}
+					<!-- Deciding is the computer's (decide_folder_trust is loopback-only). -->
+					<p class="lede">Review on the computer to trust. Values that look like keys are hidden here.</p>
 				{:else}
 					<footer class="card-actions">
 						<button class="btn btn--accept" type="button" onclick={() => decideFolderTrust(true)}

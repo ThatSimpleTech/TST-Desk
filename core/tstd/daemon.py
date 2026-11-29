@@ -8011,6 +8011,19 @@ class Daemon:
                 "cannot show what it would trust.",
                 in_reply_to=msg.type,
             )
+        # Audit of 0.5.12: trust is given only where the file's whole text was
+        # shown, this computer's own window (it asked for the local card). A
+        # phone, another computer or a script sees the redacted card and is
+        # refused; peer_policy already keeps remote peers out.
+        connection = _ANSWERING.get(None)
+        if msg.trust and connection is not None:
+            peer = self.ws_server.peer_view(cast(Any, connection))
+            if not peer.local_card or peer.remote or peer.machine:
+                return build_error(
+                    "review_on_computer",
+                    "Review this folder's instructions on the computer it is on to trust it.",
+                    in_reply_to=msg.type,
+                )
         view = await asyncio.to_thread(
             self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
         )

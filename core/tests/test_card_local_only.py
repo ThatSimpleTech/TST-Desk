@@ -62,6 +62,24 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
             return frame.get("type") == "folder_trust_local"
 
         local = await recv_until(ws, got)
+        # Audit of 0.5.12: trust it from this window and run a turn, then
+        # look for the value everywhere the daemon writes.
+        (shown,) = local["files"]
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "decide_folder_trust",
+                    "session_id": sid,
+                    "trust": True,
+                    "shown": {shown["path"]: shown["sha256"]},
+                }
+            )
+        )
+        await recv_until(
+            ws, lambda f: f.get("type") == "boundary_update" and f.get("folder_trust") is None
+        )
+        await ws.send(json.dumps({"type": "user_message", "session_id": sid, "content": "hi"}))
+        await recv_until(ws, lambda f: f.get("type") == "turn_complete")
     (card,) = local["files"]
     assert SECRET in card["text"], "this computer's window sees the file as it is"
     import hashlib
