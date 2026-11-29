@@ -12,6 +12,8 @@ import asyncio
 import time
 from pathlib import Path
 
+import pytest
+
 from tests.test_cap_enforcement import (
     big_tool_call_sequence,
     make_echo_session,
@@ -248,3 +250,27 @@ def test_two_openers_of_a_new_audit_log_both_succeed(tmp_path: Path) -> None:
         for t in threads:
             t.join()
         assert errors == [], errors
+
+
+def test_a_log_held_locked_is_not_set_aside_as_damaged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import sqlite3
+
+    from tstd import audit_open
+    from tstd.audit import audit_db_path
+
+    data = tmp_path / "data"
+    AuditStore(audit_db_path(data)).close()
+    real = audit_open.AuditStore
+
+    def locked(path: Path) -> AuditStore:
+        if str(path) == str(audit_db_path(data)):
+            raise sqlite3.OperationalError("database is locked")
+        return real(path)
+
+    monkeypatch.setattr(audit_open, "AuditStore", locked)
+    store, recovery = audit_open.open_audit_store(data)
+    store.close()
+    assert recovery is not None and recovery.memory_only and recovery.kept_as == ""
+    assert audit_db_path(data).exists(), "the log is left where it is"
