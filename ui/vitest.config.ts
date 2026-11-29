@@ -8,7 +8,10 @@ export default defineConfig({
 	plugins: [svelte()],
 	test: {
 		include: ['src/**/*.test.ts'],
-		environment: 'node'
+		environment: 'node',
+		// A chat message's own styles are read as text (`?inline`) into its
+		// shadow root (CHAT-01); processed here so tests see what ships.
+		css: { include: [/markdown-body\.css/, /hljs-theme\.css/, /katex\.min\.css/] }
 	},
 	// Test-mode component mounting (TD-1404 bench) needs svelte's client
 	// build: the default node resolution picks the server build, whose

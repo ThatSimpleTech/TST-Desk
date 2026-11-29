@@ -24,8 +24,18 @@ MEMORY = Path(":memory:")
 
 
 def _cannot_write(exc: sqlite3.Error) -> bool:
+    """The log could not be written now; it is not damaged, so it is not set aside.
+
+    A lock held past the wait (another process writing for a long time) is
+    one of these (TD-5403 review): this run keeps its log in memory.
+    """
     text = str(exc).lower()
-    return "readonly" in text or "read-only" in text or "unable to open" in text
+    return (
+        "readonly" in text
+        or "read-only" in text
+        or "unable to open" in text
+        or "database is locked" in text
+    )
 
 
 def open_audit_store(data_dir: Path) -> tuple[AuditStore, Recovery | None]:
