@@ -183,9 +183,18 @@ class AuditWriter:
             elif found is not None:
                 done.set_result(found)
 
-        if self._drain_task is None or self._drain_task.done():
+        drain = self._drain_task
+        if drain is None or drain.done():
             await asyncio.to_thread(_op)
         else:
+            # A writer that stops before reaching the read fails it, never hangs.
+            drain.add_done_callback(
+                lambda _t: (
+                    None
+                    if done.done()
+                    else done.set_exception(RuntimeError("the audit writer stopped"))
+                )
+            )
             self._enqueue(session_id, _op)
         return await done
 

@@ -2704,7 +2704,9 @@ async def agent_loop(
                 violation = _cap_violation(
                     session, tracker, _session_start, _iterations + children, skip_all=skip_all
                 )
-                if violation is None and spend_unknown and not skip_all:
+                # As _cap_violation: skip-all is interactive; an unattended
+                # run still stops (spec §12.7).
+                if violation is None and spend_unknown and not (skip_all and not session.autonomy):
                     violation = SPEND_UNKNOWN
                 if violation is None:
                     break
