@@ -234,9 +234,26 @@ def session_spend(store: AuditStore, session_id: str) -> PriorSpend:
     Classifier calls count apart, as the tracker counts them. "Today" is the
     local day, as the ``costs`` view and the tracker reckon it.
     """
+    return _spend(store._conn, session_id)
+
+
+def session_spend_from_file(path: Path, session_id: str) -> PriorSpend:
+    """:func:`session_spend` read straight from the file, read-only, migrating nothing.
+
+    For a run whose own audit log is in memory (TD-5403 review): the chat's
+    spend is still in the file. Raises ``sqlite3.Error`` if it cannot be read.
+    """
+    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
+    try:
+        return _spend(conn, session_id)
+    finally:
+        conn.close()
+
+
+def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:
     from .cost import PriorSpend
 
-    rows = store._conn.execute(
+    rows = conn.execute(
         "SELECT tier, is_classifier, SUM(cost), SUM(prompt_tokens + completion_tokens),"
         " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
         " = date('now', 'localtime') THEN cost ELSE 0 END),"

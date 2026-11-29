@@ -30,7 +30,9 @@ log = get_logger("tstd.http")
 _named_hosts: dict[str, str] = {}
 
 _TAILNET = ipaddress.ip_network("100.64.0.0/10")
-_TAILNET_V6 = ipaddress.ip_network("fd7a:115c:a1e0::/48")
+# Tailscale's addresses sit in fd7a:115c:a1e0::/48; the wider /32 is taken
+# as tailnet too (the audit of 0.5.11 found fd7a:115c::1 logged as lan).
+_TAILNET_V6 = ipaddress.ip_network("fd7a:115c::/32")
 
 
 def name_hosts(hosts: dict[str, str]) -> None:

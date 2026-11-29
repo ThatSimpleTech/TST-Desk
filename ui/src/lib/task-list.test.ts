@@ -29,6 +29,7 @@ import TaskStrip from "./components/chat/TaskStrip.svelte";
 import { resetRightPane, rightPane } from "./right-pane.svelte.js";
 import { ingestEvent, resetSession } from "./session-status.svelte.js";
 import { currentTask, progressLabel, showTaskStrip, statusLabel } from "./task-list";
+import { deepQuery, deepText } from "./shadow-query.test-util";
 import {
 	pinnedPlanFor,
 	resetTaskLists,
@@ -191,10 +192,10 @@ describe("pinned plan (TD-5123)", () => {
 		const sections = [...target.querySelectorAll("section")].map((s) => s.getAttribute("aria-label"));
 		expect(sections).toEqual(["Approved plan", "Task list"]);
 		const plan = target.querySelector('section[aria-label="Approved plan"]');
-		expect(plan?.textContent).toContain("Approved plan · pinned");
-		expect(plan?.querySelector("h2")?.textContent).toBe("Plan");
-		expect(plan?.textContent).toContain("greet()");
-		expect(target.textContent).not.toContain("another chat's plan");
+		expect(deepText(plan)).toContain("Approved plan · pinned");
+		expect(plan ? deepQuery(plan, "h2")?.textContent : undefined).toBe("Plan");
+		expect(deepText(plan)).toContain("greet()");
+		expect(deepText(target)).not.toContain("another chat's plan");
 		expect(target.querySelector("button")).toBeNull();
 	});
 });

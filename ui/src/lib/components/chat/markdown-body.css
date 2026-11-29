@@ -1,0 +1,189 @@
+/* A chat message's own styles (CHAT-01). The message renders in a shadow
+   root, so nothing outside it styles it and nothing in it styles the app;
+   these rules are adopted by that root alone. Design tokens are custom
+   properties, which inherit through the boundary. The app's reset, focus
+   ring and reduced motion (app.css) stop at the boundary, so they are
+   repeated here. */
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}
+
+.markdown {
+	font-size: var(--text-base);
+	line-height: var(--leading-normal);
+	word-break: break-word;
+}
+
+.markdown p {
+	margin: var(--space-2) 0;
+}
+
+.markdown ul,
+.markdown ol {
+	margin: var(--space-2) 0;
+	padding-left: var(--space-6);
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+	margin: var(--space-4) 0 var(--space-2);
+	font-family: var(--font-display);
+	font-weight: var(--weight-medium);
+	letter-spacing: var(--tracking-display);
+	line-height: var(--leading-tight);
+}
+
+.markdown h1 {
+	font-size: var(--text-xl);
+}
+
+.markdown h2 {
+	font-size: var(--text-lg);
+}
+
+.markdown h3,
+.markdown h4 {
+	font-size: var(--text-base);
+}
+
+/* Links wear the accent and an underline in the accent's own tint: the
+   underline is what says "link"; the colour just agrees with it. */
+.markdown a {
+	color: var(--color-accent);
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.15em;
+	text-decoration-color: color-mix(in srgb, var(--color-accent) 45%, transparent);
+}
+
+.markdown a:hover {
+	color: var(--color-accent-hover);
+	text-decoration-color: currentColor;
+}
+
+.markdown code {
+	font-family: var(--font-mono);
+	font-size: var(--text-sm);
+	background: var(--color-sunken);
+	border-radius: var(--radius-sm);
+	padding: 0 var(--space-1);
+}
+
+.markdown .code-block {
+	position: relative;
+	margin: var(--space-3) 0;
+}
+
+.markdown .code-block pre {
+	margin: 0;
+	padding: var(--space-4);
+	overflow-x: auto;
+	background: var(--color-sunken);
+	border: var(--border-width) solid var(--color-hairline);
+	border-radius: var(--radius-md);
+}
+
+.markdown .code-block pre code {
+	display: block;
+	padding: 0;
+	background: transparent;
+}
+
+.markdown .copy-btn {
+	position: absolute;
+	top: var(--space-2);
+	right: var(--space-2);
+	padding: var(--space-1) var(--space-2);
+	font-size: var(--text-xs);
+	color: var(--color-ink-secondary);
+	background: var(--color-lifted);
+	border: var(--border-width) solid var(--color-hairline);
+	border-radius: var(--radius-sm);
+	cursor: pointer;
+	opacity: 0;
+	transition: opacity var(--transition-fast);
+}
+
+.markdown .code-block:hover .copy-btn,
+.markdown .copy-btn:focus-visible {
+	opacity: 1;
+}
+
+.markdown .md-katex-display {
+	display: block;
+	overflow-x: auto;
+	margin: var(--space-3) 0;
+}
+
+.markdown .md-mermaid {
+	margin: var(--space-3) 0;
+	overflow-x: auto;
+}
+
+.markdown .md-mermaid svg {
+	max-width: 100%;
+	height: auto;
+}
+
+.markdown blockquote {
+	margin: var(--space-3) 0;
+	padding-left: var(--space-4);
+	border-left: var(--space-1) solid var(--color-hairline);
+	color: var(--color-ink-secondary);
+}
+
+/* A wide table scrolls inside its own box; the bubble never does. */
+.markdown table {
+	display: block;
+	max-width: 100%;
+	overflow-x: auto;
+	border-collapse: collapse;
+	margin: var(--space-3) 0;
+	font-size: var(--text-sm);
+}
+
+.markdown th,
+.markdown td {
+	border: var(--border-width) solid var(--color-hairline);
+	padding: var(--space-1) var(--space-3);
+	text-align: left;
+	vertical-align: top;
+}
+
+.markdown th {
+	background: var(--color-sunken);
+	font-weight: var(--weight-semibold);
+}
+
+.markdown hr {
+	border: 0;
+	border-top: var(--border-width) solid var(--color-hairline);
+	margin: var(--space-4) 0;
+}
+
+.markdown img {
+	max-width: 100%;
+	height: auto;
+	border-radius: var(--radius-sm);
+}

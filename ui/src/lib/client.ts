@@ -51,6 +51,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "user_turn",
   "queued_messages",
   "assistant_delta",
+  "assistant_model",
   "assistant_reasoning", // TD-1901
   "assistant_retract", // TD-5159
   "tool_call",

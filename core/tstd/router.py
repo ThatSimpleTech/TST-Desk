@@ -1,7 +1,11 @@
 """Tier routing policy — determines which model handles each turn.
 
 Routing rules (TD-303):
-- Brain tier handles the first ``lead_turns`` (default 2), then worker takes over.
+- Brain tier handles the first ``lead_turns`` (default 2) model calls of a chat,
+  then worker takes over. The count is kept with the chat, so a restart does
+  not hand the chat back to brain (JOURNEY1-10).
+- A team with ``brain_every_message`` counts from each message the person
+  sends instead: brain opens every message (JOURNEY1-10).
 - Validator is invoked on demand only (never scheduled in v0.1).
 - Worker may escalate back to brain after ``failure_threshold`` consecutive failures.
 - Runtime override via ``set_tier`` persists until changed or cleared.
@@ -70,6 +74,8 @@ class TierRouter:
         # Ultracode (TD-5195): the workflow switch, separate from effort so it
         # works with any level. Persisted with effort and set again on revive.
         self._ultracode: bool = False
+        # JOURNEY1-10: the team's "Brain opens every message" switch.
+        self._per_message: bool = False
 
     # ── Public API ─────────────────────────────────────────────────────
 
@@ -118,6 +124,27 @@ class TierRouter:
     @property
     def failure_threshold(self) -> int:
         return self._failure_threshold
+
+    def set_per_message(self, on: bool) -> None:
+        """Brain opens every message the person sends (a team's choice)."""
+        self._per_message = on
+
+    @property
+    def per_message(self) -> bool:
+        return self._per_message
+
+    def restore_turn_count(self, count: int) -> None:
+        """Carry the chat's model-call count across a restart (JOURNEY1-10)."""
+        self._turn_count = max(0, count)
+
+    def begin_user_turn(self) -> None:
+        """A message from the person starts a turn.
+
+        With ``per_message`` the lead count starts again, so brain opens it;
+        otherwise the chat's count goes on.
+        """
+        if self._per_message:
+            self._turn_count = 0
 
     def record_turn_start(self) -> TierName:
         """Record the start of a new turn.
