@@ -2774,6 +2774,12 @@ class Daemon:
 
     async def _prior_spend(self, session_id: str) -> PriorSpend:
         """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable."""
+        recovery = self._audit_recovery
+        if recovery is not None and recovery.memory_only and audit_db_path(self.data_dir).exists():
+            # This run's log is in memory (the file was locked or not
+            # writable); the chat's spend is in the file. Unknown, not $0:
+            # the chat pauses rather than get its budget back (TD-5403 review).
+            raise OSError("the audit log on disk could not be opened this run")
         writer = self._audit_writer
         if writer is not None:
             return await writer.read_spend(session_id)

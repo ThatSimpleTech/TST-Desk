@@ -274,3 +274,27 @@ def test_a_log_held_locked_is_not_set_aside_as_damaged(
     store.close()
     assert recovery is not None and recovery.memory_only and recovery.kept_as == ""
     assert audit_db_path(data).exists(), "the log is left where it is"
+
+
+async def test_a_memory_only_run_does_not_read_spend_as_zero(tmp_path: Path) -> None:
+    from tstd.audit import audit_db_path
+    from tstd.store_recovery import Recovery
+
+    data = tmp_path / "data"
+    store = AuditStore(audit_db_path(data))
+    _call(store, "sid-x", "brain", 0.07, ts=time.time())
+    store.close()
+    daemon = Daemon(data_dir=data)
+    daemon._audit_recovery = Recovery(
+        store="audit",
+        kept_as="",
+        from_backup=0,
+        rebuilt=0,
+        error="database is locked",
+        memory_only=True,
+    )
+    try:
+        with pytest.raises(OSError):
+            await daemon._prior_spend("sid-x")
+    finally:
+        await daemon._shutdown()
