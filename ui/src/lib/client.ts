@@ -122,6 +122,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "config_value_rejected", // TD-5203
   "diagnostics_report", // TD-1104 doctor
   "usage_report", // TD-1706: was missing; the usage panel never loaded
+  "folder_trust_local", // TD-5401
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
   "usage_exported", // TD-1706
@@ -219,7 +220,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {

@@ -193,6 +193,35 @@ def redact_secrets(text: str) -> str:
     return _URL_USERINFO.sub(_masked_userinfo, text)
 
 
+def secret_spans(text: str) -> list[tuple[int, int]]:
+    """Where :func:`redact_secrets` would mask *text*, as merged (start, end) spans.
+
+    The same patterns, found on the original text, so a caller can say how
+    much each mask hides (the folder trust card, audit of 0.5.11).
+    """
+    found: list[tuple[int, int]] = []
+    for known in _KNOWN_SECRETS:
+        start = text.find(known)
+        while known and start != -1:
+            found.append((start, start + len(known)))
+            start = text.find(known, start + len(known))
+    for pattern in SECRET_PATTERNS:
+        found += [m.span() for m in pattern.finditer(text)]
+    found += [m.span(2) for m in _SECRET_ASSIGNMENT.finditer(text)]
+    for m in _URL_USERINFO.finditer(text):
+        if m.group(3) is None:
+            found.append(m.span(2))
+        elif len(m.group(3)) > 1:
+            found.append((m.start(3) + 1, m.end(3)))
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(s for s in found if s[1] > s[0]):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
 def _masked_userinfo(match: re.Match[str]) -> str:
     """``user:password@`` keeps the user; a bare ``token@`` is all secret."""
     scheme, user, password = match.group(1), match.group(2), match.group(3)

@@ -241,7 +241,7 @@ from .notify.ntfy import send as send_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
-from .peer_policy import outbound_event, service_hosts
+from .peer_policy import PeerView, outbound_event, service_hosts
 from .phone_never import never_refusal
 from .phone_permissions import (
     APPROVAL_SWITCHES,
@@ -524,6 +524,7 @@ from .protocol import (
     parse_client_message,
     scrub_wire_json,
 )
+from .protocol import BoundaryUpdate as BoundaryUpdateMsg
 from .protocol import (
     SessionState as SessionStateEvent,
 )
@@ -628,6 +629,7 @@ from .session_lifecycle import (
     boundary_update_event,
     config_source,
     delete_session,
+    folder_trust_local,
     move_session,
     reload_session_boundary,
     reload_session_policy,
@@ -3010,6 +3012,21 @@ class Daemon:
             "stopped",
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
+
+    async def _send_local_card(self, connection: Any, peer: PeerView, session: Session) -> None:
+        """The folder trust card's own text, to this computer's window only (TD-5401).
+
+        Not through the event log or the wire scrub, by design: it is built
+        here, written to the one connection and kept nowhere. A phone,
+        another computer or a bridge gets only the logged, redacted copy.
+        """
+        # Only the window, which asked for it: not a phone, another computer,
+        # a bridge, or a loopback CLI that may write what it gets to a file.
+        if not peer.local_card or peer.remote or peer.machine or peer.phone:
+            return
+        local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
+        if local is not None and local.files:
+            await connection.send(local.model_dump_json())
 
     @property
     def skip_all_approvals(self) -> bool:
@@ -6943,6 +6960,8 @@ class Daemon:
         replay_from = max(msg.from_seq, earliest)
         for event in session.event_log.events_from(replay_from):
             await connection.send(outbound_event(event, peer, hosts).model_dump_json())
+        # The card's own text, after the replay's logged copy (TD-5401).
+        await self._send_local_card(connection, peer, session)
 
         # Register as attached
         if session_id not in self._attached_clients:
@@ -6958,6 +6977,8 @@ class Daemon:
                     live = service_hosts(self.config.model_dump()) if peer.machine else ()
                     for event in session.event_log.events_from(seen_seq + 1):
                         await connection.send(outbound_event(event, peer, live).model_dump_json())
+                        if isinstance(event, BoundaryUpdateMsg) and event.folder_trust:
+                            await self._send_local_card(connection, peer, session)
                     seen_seq = new_seq
             except websockets.exceptions.ConnectionClosed:
                 pass

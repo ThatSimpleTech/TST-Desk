@@ -2119,15 +2119,34 @@ export interface FolderTrustFile {
   truncated?: boolean;
   /** Trusted before, and new or changed since. */
   changed?: boolean;
-  /** Part of the text looks like a key or token, so it reaches the window
-   *  redacted and Trust does not cover the file (TD-5395). */
-  secret?: boolean;
-  /** Hash of the text shown, sent back with Trust; empty when the file was
-   *  too long to show in full or has a secret (Trust does not cover it then). */
+  /** How many secret-shaped values the text shows masked, for display only
+   *  (audit of 0.5.11). Trust covers the file as it is. */
+  hidden?: number;
+  /** Why Trust does not cover this file; empty or absent when it does (TD-5401). */
+  refusal?: string;
+  /** Hash of the file's bytes, sent back with Trust; empty when the file was
+   *  too long to show in full (Trust does not cover it then). */
   sha256?: string;
 }
 
 /** Whether a project's own instructions load (SECUX2-01). */
+/** TD-5401: one card file's own text, for this computer's window only. */
+export interface FolderTrustLocalFile {
+  path: string;
+  text: string;
+  /** [start, end) in text of values the log redactor would mask. */
+  marks?: number[][];
+  /** Hash of the bytes this text came from; used only if it matches the card's. */
+  sha256?: string;
+}
+
+/** TD-5401: the folder trust card's own text; this computer only, kept in memory. */
+export interface FolderTrustLocal extends DaemonEvent {
+  type: "folder_trust_local";
+  session_id: string;
+  files: FolderTrustLocalFile[];
+}
+
 export interface FolderTrust {
   folder: string;
   state: "pending" | "declined";
@@ -3884,6 +3903,7 @@ export type DaemonEventUnion =
   | ConfigValueRejected
   | DiagnosticsReport
   | UsageReport
+  | FolderTrustLocal
   | DataBackupPlan
   | DataBackupDone
   | UsageExported

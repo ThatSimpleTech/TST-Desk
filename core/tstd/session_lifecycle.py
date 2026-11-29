@@ -30,11 +30,20 @@ from .boundary_config import (
     boundary_source,
     configured_spend_from_mapping,
 )
+from .card_masks import redact_for_card
 from .config import ConfigError
 from .logging import get_logger, redact_secrets
 from .policy import PolicyConfig, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
-from .protocol import ConfigTrust, FolderTrust, FolderTrustFile, LoosenedSetting, build_error
+from .protocol import (
+    ConfigTrust,
+    FolderTrust,
+    FolderTrustFile,
+    FolderTrustLocal,
+    FolderTrustLocalFile,
+    LoosenedSetting,
+    build_error,
+)
 from .session import Session, SessionRegistry
 from .session_persist import SessionPersist
 from .session_store import SessionStore
@@ -203,21 +212,59 @@ def _card_file(
     except OSError:
         data = None
     text = data.decode("utf-8", errors="replace") if data is not None else ""
-    whole = data is not None and len(text) <= _CARD_TEXT_CAP
-    # Every frame is redacted on the way out, so text with a secret-shaped
-    # part reaches the window altered: it cannot be trusted from the card.
-    secret = redact_secrets(text) != text
+    # A secret-shaped value is masked for display only, each mask saying how
+    # much it hides, and the hash is of the raw bytes, so the file can be
+    # trusted (audit of 0.5.11: ordinary docs text such as an ssh:// URL or a
+    # `KEY=your-key-here` example tripped the pattern and could never be).
+    card = redact_for_card(text)
+    # Judged on what the card shows: a mask's label can make it longer.
+    whole = data is not None and len(card.text) <= _CARD_TEXT_CAP
     return FolderTrustFile(
         kind=item.kind,
         path=item.path,
-        text=text[:_CARD_TEXT_CAP],
+        # What is logged, saved and sent to a phone or another computer: the
+        # log redactor's version. This computer's window also gets the card's
+        # own text, in memory only (folder_trust_local, TD-5401).
+        text=redact_secrets(card.text[:_CARD_TEXT_CAP]),
         truncated=not whole,
         changed=item.path in view.changed,
-        secret=secret,
+        hidden=card.hidden,
+        refusal=card.refusal,
         sha256=hashlib.sha256(data).hexdigest()
-        if whole and not secret and data is not None
+        if whole and not card.refusal and data is not None
         else "",
     )
+
+
+def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | None:
+    """The card's own text for this computer's window only, or None (TD-5401).
+
+    Never logged, saved or sent elsewhere: the daemon writes it straight to
+    a loopback window's connection. Each file's ``marks`` are where it shows
+    a value the log redactor would mask.
+    """
+    payload = folder_trust_payload(workspace)
+    if payload is None:
+        return None
+    root = Path(folder_trust.real(workspace))
+    files: list[FolderTrustLocalFile] = []
+    for item in payload.files:
+        try:
+            data = (root / item.path).read_bytes()
+        except OSError:
+            continue
+        card = redact_for_card(data.decode("utf-8", errors="replace"))
+        text = card.text[:_CARD_TEXT_CAP]
+        marks = [[a, b] for a, b in card.marks if b <= len(text)]
+        files.append(
+            FolderTrustLocalFile(
+                path=item.path,
+                text=text,
+                marks=marks,
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+        )
+    return FolderTrustLocal(session_id=session_id, files=files)
 
 
 def folder_trust_payload(workspace: str) -> FolderTrust | None:
