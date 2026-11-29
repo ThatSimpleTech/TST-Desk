@@ -71,9 +71,6 @@ export default defineConfig(({ mode }) => ({
 			}),
 
 			csp: contentSecurityPolicy(mode),
-
-			// Kit 3 dropped `$lib` for `#lib`; the routes still import `$lib`.
-			alias: { $lib: 'src/lib' }
 		})
 	]
 }));

@@ -5,9 +5,9 @@
 		dismissQuickEntry,
 		quickEntry,
 		sendQuickEntry,
-	} from '$lib/quick-entry.svelte.js';
-	import { ws } from '$lib/connection-status.svelte.js';
-	import { workspaceName } from '$lib/session-status.svelte.js';
+	} from '#lib/quick-entry.svelte.js';
+	import { ws } from '#lib/connection-status.svelte.js';
+	import { workspaceName } from '#lib/session-status.svelte.js';
 
 	let textarea: HTMLTextAreaElement | null = $state(null);
 

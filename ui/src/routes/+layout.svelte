@@ -2,12 +2,12 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import '../app.css';
-	import favicon from '$lib/assets/favicon.svg';
-	import BackgroundHost from '$lib/components/backgrounds/BackgroundHost.svelte';
-	import { startBackground } from '$lib/backgrounds/store.svelte.js';
-	import { connect, disconnect } from '$lib/connection-status.svelte.js';
-	import { startMachines } from '$lib/machines.svelte.js';
-	import { beginSafeStart } from '$lib/safe-start.svelte.js';
+	import favicon from '#lib/assets/favicon.svg';
+	import BackgroundHost from '#lib/components/backgrounds/BackgroundHost.svelte';
+	import { startBackground } from '#lib/backgrounds/store.svelte.js';
+	import { connect, disconnect } from '#lib/connection-status.svelte.js';
+	import { startMachines } from '#lib/machines.svelte.js';
+	import { beginSafeStart } from '#lib/safe-start.svelte.js';
 
 	let { children } = $props();
 
