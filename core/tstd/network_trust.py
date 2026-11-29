@@ -41,6 +41,8 @@ _LOOPBACK = ("localhost", "127.0.0.1", "::1")
 _before: dict[str, str | None] = {}
 _set_by_us: dict[str, str] = {}
 _problems: list[str] = []
+# network.ca_file as configured, so a file that loads again is used again.
+_ca_wanted: list[str] = []
 _injected = False
 
 
@@ -114,6 +116,7 @@ def apply(ca_file: str | None, proxy: str | None) -> None:
     """
     use_os_trust_store()
     _problems.clear()
+    _ca_wanted[:] = [ca_file] if ca_file else []
     usable: str | None = None
     if ca_file:
         usable, problem = usable_ca_file(ca_file)
@@ -168,20 +171,24 @@ def _httpx_takes(entry: str) -> bool:
 
 
 def recheck() -> None:
-    """Stop passing on a ``network.ca_file`` removed or broken since it was applied.
+    """Follow ``network.ca_file`` as it is now: drop it while it does not load,
+    use it again once it does.
 
-    Every client reads ``SSL_CERT_FILE`` when it is built; a file deleted
-    while the daemon runs would make each one fail (review round 9).
+    Every client reads ``SSL_CERT_FILE`` when it is built; a file removed or
+    rewritten while the daemon runs would make each one fail (review rounds
+    9 to 11). Blocking: callers on the event loop run it in a thread.
     """
-    path = _set_by_us.get("SSL_CERT_FILE")
-    if not path or os.environ.get("SSL_CERT_FILE") != path:
+    if not _ca_wanted:
         return
-    # Loaded again, not just found: a file rewritten empty or not PEM fails
-    # every client too (review round 10).
-    usable, why = usable_ca_file(path)
+    usable, why = usable_ca_file(_ca_wanted[0])
+    ours = _set_by_us.get("SSL_CERT_FILE")
     if usable:
+        if ours != usable:
+            _set("SSL_CERT_FILE", usable)
+        _problems[:] = [p for p in _problems if "changed while TST Desk was running" not in p]
         return
-    _set("SSL_CERT_FILE", None)
+    if ours is not None and os.environ.get("SSL_CERT_FILE") == ours:
+        _set("SSL_CERT_FILE", None)
     problem = f"{why} (it changed while TST Desk was running)"
     if problem not in _problems:
         _problems.append(problem)

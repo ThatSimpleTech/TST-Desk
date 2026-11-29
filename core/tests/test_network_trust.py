@@ -27,6 +27,7 @@ def _clean_env(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
         monkeypatch.delenv(name, raising=False)
     network_trust._set_by_us.clear()
     network_trust._before.clear()
+    network_trust._ca_wanted.clear()
     yield
     network_trust.apply(None, None)
 
@@ -445,3 +446,10 @@ def test_a_ca_file_rewritten_empty_while_running_is_dropped(tmp_path: Path) -> N
     assert "SSL_CERT_FILE" not in os.environ
     assert "not a PEM certificate bundle" in network_trust.problems()[0]
     httpx.AsyncClient()
+    # Good again: used again, and Doctor no longer names it (round 11).
+    import certifi
+
+    Path(ca).write_text(Path(certifi.where()).read_text(encoding="utf-8"), encoding="utf-8")
+    network_trust.recheck()
+    assert os.environ["SSL_CERT_FILE"] == ca
+    assert network_trust.problems() == []

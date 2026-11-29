@@ -1669,7 +1669,7 @@ class Daemon:
         the historical ``openrouter`` keychain account.
         """
         # TD-5424: a CA file removed since start is no longer passed on.
-        network_trust.recheck()
+        await asyncio.to_thread(network_trust.recheck)
         retry_cfg = RetryConfig(
             max_retries=self.config.provider_retry.max_retries,
             initial_delay=self.config.provider_retry.initial_delay,
@@ -2411,6 +2411,8 @@ class Daemon:
         the caller already chose it.
         """
         await resolve_tier_slugs(self.config)
+        # TD-5424: a CA file changed since start is followed before a client.
+        await asyncio.to_thread(network_trust.recheck)
         if credential and api_key is None:
             # TD-5182: a saved key is tested only where it is already sent.
             target = probe or key_probe(self.config, credential)
@@ -2756,7 +2758,7 @@ class Daemon:
         token, worst case the provider timeout).
         """
         # TD-5424: a CA file removed since start is named, not raised.
-        network_trust.recheck()
+        await asyncio.to_thread(network_trust.recheck)
         checks: list[DiagnosticCheck] = [
             # The reply itself proves reachability; the row carries versions
             # so a pasted report is self-describing.
