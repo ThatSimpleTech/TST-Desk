@@ -41,7 +41,14 @@ from .attachments import (
 )
 from .audit import AuditStore, audit_db_path
 from .audit_open import MEMORY, open_audit_store
-from .audit_queries import UsageBucket, export_csv, export_jsonl, session_spend, usage_rollup
+from .audit_queries import (
+    UsageBucket,
+    export_csv,
+    export_jsonl,
+    session_spend,
+    session_spend_from_file,
+    usage_rollup,
+)
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -2776,9 +2783,24 @@ class Daemon:
 
     async def _prior_spend(self, session_id: str) -> PriorSpend:
         """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable."""
+        recovery = self._audit_recovery
+        if recovery is not None and recovery.memory_only and audit_db_path(self.data_dir).exists():
+            # This run's log is in memory (the file was locked or not
+            # writable); the chat's spend is in the file, read read-only. If
+            # that fails too it is unknown, not $0: the chat pauses rather
+            # than get its budget back (TD-5403 review).
+            path = audit_db_path(self.data_dir)
+            return await asyncio.to_thread(session_spend_from_file, path, session_id)
         writer = self._audit_writer
         if writer is not None:
             return await writer.read_spend(session_id)
+        # No writer yet, and no log: nothing was spent. Opening one here
+        # created it in a thread nothing waits for, racing the writer's own
+        # open; the loser saw a half-done migration and the whole log was set
+        # aside as damaged (found while checking TD-5400). Only tests and
+        # harnesses start a chat before the writer opens.
+        if not audit_db_path(self.data_dir).exists():
+            return PriorSpend()
 
         def _query() -> PriorSpend:
             store = self._audit_reader()
