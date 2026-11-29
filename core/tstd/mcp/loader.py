@@ -243,13 +243,7 @@ class McpSupervisor:
         self._statuses = []
         for server_id in sorted(self._config.servers):
             spec = self._config.servers[server_id]
-            step = self.start_step
-            if step is None or not spec.enabled:
-                status, live = await self._connect_one(server_id, spec)
-            else:
-                # start() and list_tools() are each bounded by this timeout.
-                async with step(f"starting {server_id}", 2 * self._startup_timeout(spec)):
-                    status, live = await self._connect_one(server_id, spec)
+            status, live = await self._connect_one(server_id, spec)
             self._statuses.append(status)
             if live is not None:
                 self._live[server_id] = live
@@ -385,8 +379,15 @@ class McpSupervisor:
         # ``start`` may probe for the era first (TD-5136).
         startup = self._startup_timeout(spec)
         client.on_tools_changed = lambda: self._tools_changed(server_id)
-        await asyncio.wait_for(client.start(), timeout=client.startup_seconds)
-        listed = await asyncio.wait_for(client.list_tools(), timeout=startup)
+        # The most this handshake may take is its two timeouts (TD-5396).
+        step = self.start_step
+        async with (
+            step(f"starting {server_id}", client.startup_seconds + startup)
+            if step is not None
+            else contextlib.nullcontext()
+        ):
+            await asyncio.wait_for(client.start(), timeout=client.startup_seconds)
+            listed = await asyncio.wait_for(client.list_tools(), timeout=startup)
         tools, excluded = sanitize_remote_tools(server_id, listed)
         excluded = [*client.excluded, *excluded]
         for item in excluded:

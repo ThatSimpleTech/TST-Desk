@@ -189,7 +189,9 @@ async def test_each_mcp_handshake_is_a_step_bounded_by_its_own_timeout() -> None
         McpConfig(
             servers={
                 "a": McpServerConfig(
-                    transport="stdio", command=["sh", "-c", "sleep 30"], startup_timeout_seconds=0.5
+                    transport="stdio",
+                    command=["sh", "-c", "exec sleep 30"],
+                    startup_timeout_seconds=0.5,
                 ),
                 "off": McpServerConfig(transport="stdio", command=["x"], enabled=False),
             }
@@ -207,4 +209,4 @@ async def test_each_mcp_handshake_is_a_step_bounded_by_its_own_timeout() -> None
         await sup.ensure_loaded()
     finally:
         await sup.aclose()
-    assert steps == [("starting a", 1.0)], "a disabled server starts nothing"
+    assert steps == [("starting a", 1.5)], "a disabled server starts nothing"

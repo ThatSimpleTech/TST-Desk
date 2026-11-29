@@ -79,8 +79,9 @@ class StartHeartbeat:
             yield
         finally:
             ticker.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await ticker
+            # Wait without awaiting the ticker itself: a cancel meant for
+            # this step must not be swallowed here (TD-5396 review).
+            await asyncio.wait({ticker})
             if not self.stopped:
                 self.advance(phase)
 
