@@ -159,7 +159,7 @@ async def test_the_window_is_asked_and_the_answer_loads_them(tmp_path: Path, fle
     daemon = await fleet.start(
         tmp_path / "d", provider=MockProvider(default=Script(kind="stream", content="ok"))
     )
-    async with window(daemon) as ws:
+    async with window(daemon, ["local_card"]) as ws:
         opened = await ask(ws, {"type": "open_workspace", "path": str(project)}, "session_state")
         sid = str(opened["session_id"])
         await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
@@ -236,7 +236,7 @@ async def test_a_trust_answer_that_does_not_say_what_it_saw_is_refused(
     daemon = await fleet.start(
         tmp_path / "d", provider=MockProvider(default=Script(kind="stream", content="ok"))
     )
-    async with window(daemon) as ws:
+    async with window(daemon, ["local_card"]) as ws:
         opened = await ask(ws, {"type": "open_workspace", "path": str(project)}, "session_state")
         sid = str(opened["session_id"])
         reply = await ask(

@@ -79,15 +79,16 @@ def test_sandbox_closes_when_a_newer_version_wrote_it(tmp_path: Path) -> None:
     path = _with(tmp_path, "sandbox")
     text = path.read_text(encoding="utf-8").replace(
         "  future_switch: true\n",
-        "  future_switch: true\n  auto_allow: true\n  network: allowlist\n",
+        "  future_switch: true\n  auto_allow: true\n  network: allowlist\n  on_partial: ask\n",
         1,
     )
     path.write_text(text, encoding="utf-8")
     config = load_config(path)
-    assert config.sandbox.default == "on"
+    # Audit of 0.5.12: its strictest is require, and a partial sandbox refuses.
+    assert config.sandbox.default == "require" and config.sandbox.on_partial == "refuse"
     assert config.sandbox.auto_allow is False and config.sandbox.network == "deny"
     (effect,) = config.fail_closed
-    assert "sandbox is on" in effect and "sandbox.future_switch" in effect
+    assert "sandbox is required" in effect and "sandbox.future_switch" in effect
 
 
 def test_remote_closes_when_a_newer_version_wrote_it(tmp_path: Path) -> None:
@@ -281,3 +282,16 @@ async def test_a_closed_shell_makes_every_shell_command_ask(tmp_path: Path) -> N
         assert ask("shell") and not ask("fs_read")
     finally:
         await daemon._shutdown()
+
+
+def test_a_partial_sandbox_refuses_when_a_newer_version_wrote_the_settings(tmp_path: Path) -> None:
+    # Audit of 0.5.12: closed to require, a command a partial sandbox would
+    # only partly hold is refused, not asked about.
+    from tests.test_sandbox_defaults import PARTIAL
+    from tstd.policy import PolicyDecision
+    from tstd.shell_sandbox import partial_decision
+
+    _newer()
+    config = load_config(_with(tmp_path, "sandbox"))
+    got = partial_decision(config.sandbox, PolicyDecision("ask", "", None), PARTIAL)
+    assert got is not None and got.effect == "never"
