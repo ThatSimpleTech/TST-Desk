@@ -84,6 +84,8 @@
 		};
 		const onKey = (event: KeyboardEvent): void => {
 			if (event.key !== "Escape") return;
+			// The picker is the layer: the key stops here (TD-5406).
+			event.preventDefault();
 			if (view === "main") close();
 			else view = "main";
 		};

@@ -96,7 +96,9 @@
 <svelte:window
 	onclick={closeMenu}
 	onkeydown={(e) => {
-		if (e.key === "Escape") menuOpen = false;
+		if (e.key !== "Escape" || !menuOpen) return;
+		e.preventDefault(); // the menu is the layer (TD-5406)
+		menuOpen = false;
 	}}
 />
 

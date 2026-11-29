@@ -34,15 +34,26 @@
 		event.preventDefault();
 		event.stopPropagation();
 	}
+	// A popover open from hover alone is closed by Escape too, wherever focus
+	// is (review of TD-5406, WCAG 1.4.13).
+	let root: HTMLElement | undefined = $state();
+	function onWindowKeydown(event: KeyboardEvent): void {
+		if (event.key !== 'Escape' || dismissed || event.defaultPrevented) return;
+		if (root === undefined || !root.matches(':hover')) return;
+		dismissed = true;
+		event.preventDefault();
+	}
 	function onFocusout(event: FocusEvent): void {
 		const next = event.relatedTarget;
 		if (!(next instanceof Node) || !(event.currentTarget as Node).contains(next)) dismissed = false;
 	}
 </script>
 
+<svelte:window onkeydown={onWindowKeydown} />
+
 {#if reading !== null}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="gauge gauge--{level}" class:gauge--backup={onBackup} class:gauge--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
+	<div class="gauge gauge--{level}" class:gauge--backup={onBackup} bind:this={root} class:gauge--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
 		<button class="label" type="button" title="Context window" aria-haspopup="true">
 			<span class="bar" aria-hidden="true">
 				<span class="fill" style={`width: ${percent}%`}></span>

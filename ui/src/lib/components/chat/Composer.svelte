@@ -283,7 +283,10 @@
 			}
 		};
 		const onKey = (event: KeyboardEvent): void => {
-			if (event.key === "Escape") attachMenuOpen = false;
+			if (event.key !== "Escape" || !attachMenuOpen) return;
+			// The menu is the layer: the key stops here, not at the turn (TD-5406).
+			event.preventDefault();
+			attachMenuOpen = false;
 		};
 		document.addEventListener("pointerdown", onPointerDown);
 		document.addEventListener("keydown", onKey);

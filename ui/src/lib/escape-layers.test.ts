@@ -89,6 +89,29 @@ describe("Escape closes the layer it was pressed in", () => {
 		});
 	}
 
+	it("closes a popover open from hover alone, wherever focus is", () => {
+		app = mount(ContextGauge, { target });
+		flushSync();
+		const root = target.querySelector(".gauge")!;
+		// jsdom has no pointer: say the pointer is over the gauge.
+		const matches = Element.prototype.matches;
+		const spy = vi
+			.spyOn(Element.prototype, "matches")
+			.mockImplementation(function (this: Element, selector: string) {
+				return selector === ":hover" ? this === root : matches.call(this, selector);
+			});
+		try {
+			const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+			document.body.dispatchEvent(event);
+			flushSync();
+			expect(event.defaultPrevented).toBe(true);
+			expect(root.className).toContain("gauge--dismissed");
+			expect(windowAction(event)).toBeNull();
+		} finally {
+			spy.mockRestore();
+		}
+	});
+
 	it("clears the session filter first, and goes no further", () => {
 		app = mount(SessionRail, { target });
 		flushSync();
