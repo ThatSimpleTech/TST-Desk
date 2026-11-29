@@ -15922,7 +15922,7 @@ PKGUI-02. With the app's theme opposite the desktop's, a native select read at 1
 - [ ] `color-scheme` on the root follows the chosen theme, so any other native control follows the app.
 - [ ] The packaged Linux app, set opposite the desktop's theme, shows readable selects on Settings → Model and Scheduled → New job.
 
-**Size:** 2 · **Status:** Ready
+**Size:** 2 · **Status:** In review
 
 ### TD-5409 — A link in a reply has the app's own menu; the webview starts no download
 
