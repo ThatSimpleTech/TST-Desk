@@ -180,7 +180,10 @@
 		if (action === null) return;
 		event.preventDefault();
 		if (action === 'close-menu') closeWorkspaceMenu();
-		else if (action === 'close-palette') closePalette();
+		// A modal opened over the palette (⌘, from it) closes first (round 3).
+		else if (action === 'close-palette') {
+			if (!closeTop()) closePalette();
+		}
 		else if (action === 'close-modal') closeTopModal();
 		else if (action === 'close-row-menu') closeRowMenus();
 		else if (action === 'close-more') moreOpen = false;

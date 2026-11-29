@@ -200,6 +200,35 @@ describe("round 2 review of TD-5405", () => {
 	});
 });
 
+describe("round 3 review of TD-5405", () => {
+	it("closes Pair a phone, not Settings under it, when the shell closes the top modal", async () => {
+		apps.push(mount(SettingsPane, { target: host }));
+		openSettings("appearance");
+		await settle();
+		// Settings renders it on the computer only; here it opens over Settings.
+		apps.push(mount(PairDeviceDialog, { target: host }));
+		openPairDialog();
+		await settle();
+		expect(document.querySelector('[aria-label="Pair a phone"]')).not.toBeNull();
+		expect(closeTopModal()).toBe(true);
+		await settle();
+		expect(document.querySelector('[aria-label="Pair a phone"]')).toBeNull();
+		expect(document.querySelector('[aria-label="Settings"]')).not.toBeNull();
+	});
+
+	it("closes Settings opened over the palette before the palette", async () => {
+		apps.push(mount(CommandPalette, { target: host }), mount(SettingsPane, { target: host }));
+		openPalette();
+		await settle();
+		openSettings("appearance");
+		await settle();
+		expect(closeTopModal()).toBe(true);
+		await settle();
+		expect(document.querySelector('[aria-label="Settings"]')).toBeNull();
+		expect(document.querySelector('[aria-label="Command palette"]')).not.toBeNull();
+	});
+});
+
 describe("an inline confirm", () => {
 	it("takes focus on its safe button, and gives it back on close", async () => {
 		const button = document.createElement("button");

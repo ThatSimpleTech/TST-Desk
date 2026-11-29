@@ -36,7 +36,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Restore files to here"
-		use:modal
+		use:modal={{ onclose: closeRestore }}
 		onkeydown={onKeydown}
 	>
 		<div class="card">

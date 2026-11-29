@@ -71,7 +71,7 @@
 		tabindex="-1"
 		aria-modal="true"
 		aria-label="Pair a phone"
-		use:modal
+		use:modal={{ onclose: cancelPairDialog }}
 		onkeydown={onKeydown}
 	>
 		<div class="card">
