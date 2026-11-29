@@ -250,6 +250,14 @@
 				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
+			{:else if chat.lastTurnError === "stopped"}
+				<!-- TD-5417 (A11Y-03's Fix): a stopped turn, from Stop or Escape in
+				     the message box, can be picked up again in one press. Continue
+				     is an ordinary message, as after a restart. -->
+				<span class="cut">Turn stopped</span>
+				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
+					Continue
+				</button>
 			{:else if chat.lastTurnDuration !== null}
 				<span class="duration">Worked for {formatTurnDuration(chat.lastTurnDuration)}</span>
 			{/if}

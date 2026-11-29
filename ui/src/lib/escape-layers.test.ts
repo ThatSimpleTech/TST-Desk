@@ -158,3 +158,24 @@ describe("Escape closes the layer it was pressed in", () => {
 		expect(second.defaultPrevented).toBe(false);
 	});
 });
+
+// TD-5417 (INTERACT-01 b, review): every layer handles its own Escape before
+// the shell, so a held Escape closed them one by one. Its repeats are
+// swallowed before any of them.
+describe("a held Escape", () => {
+	it("reaches no layer after the first press", async () => {
+		const { swallowEscapeRepeats } = await import("./shortcuts");
+		const off = swallowEscapeRepeats();
+		const seen: boolean[] = [];
+		const layer = document.createElement("div");
+		document.body.appendChild(layer);
+		layer.addEventListener("keydown", (e) => seen.push((e as KeyboardEvent).repeat));
+		for (const repeat of [false, true, true]) {
+			layer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", repeat, bubbles: true, cancelable: true }));
+		}
+		layer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", repeat: true, bubbles: true }));
+		off();
+		layer.remove();
+		expect(seen).toEqual([false, true]);
+	});
+});

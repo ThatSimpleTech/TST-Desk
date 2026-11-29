@@ -11,7 +11,9 @@ import type { ClientMessageUnion, DaemonEventUnion } from "./protocol";
 
 const mocks = vi.hoisted(() => ({
   handlers: new Set<(event: DaemonEventUnion) => void>(),
+  sent: [] as Record<string, unknown>[],
 }));
+const sentMessages = mocks.sent;
 
 vi.mock("./connection-status.svelte.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("./connection-status.svelte.js")>();
@@ -21,7 +23,7 @@ vi.mock("./connection-status.svelte.js", async (importOriginal) => {
       mocks.handlers.add(handler);
       return () => mocks.handlers.delete(handler);
     },
-    sendToDaemon: (_msg: ClientMessageUnion) => true,
+    sendToDaemon: (msg: ClientMessageUnion) => (mocks.sent.push(msg as unknown as Record<string, unknown>), true),
     attachToSession: () => {},
     detachFromSession: () => {},
   };
@@ -118,6 +120,25 @@ describe("the Working line while a withdrawn reply is asked again", () => {
 
     expect(status()).toContain("Reply interrupted. Asking again…");
     expect(status()).not.toContain("Out of room to think");
+  });
+});
+
+// TD-5417 (A11Y-03's Fix): an accidental Escape in the message box, or Stop,
+// lost the turn with no way back but retyping.
+describe("a stopped turn", () => {
+  it("says so and offers Continue, which sends an ordinary message", () => {
+    startTurn();
+    emit({ type: "session_state", state: "running" });
+    emit({ type: "turn_complete", duration: 2, error_code: "stopped", failed: false });
+    expect(status()).toContain("Turn stopped");
+    const button = [...document.querySelectorAll<HTMLButtonElement>(".turn-status button")].find(
+      (b) => b.textContent?.trim() === "Continue",
+    );
+    expect(button).toBeDefined();
+    sentMessages.length = 0;
+    button!.click();
+    flushSync();
+    expect(sentMessages.some((m) => m.type === "user_message" && m.content === "Continue")).toBe(true);
   });
 });
 

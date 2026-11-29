@@ -29,6 +29,14 @@ describe("resolveShortcut — Escape", () => {
 		expect(resolveShortcut(esc(), { ...IDLE, turnLive: true })).toBeNull();
 	});
 
+	// TD-5417 (INTERACT-01 b): a held Escape's repeats peeled every layer and
+	// then the turn in one press.
+	it("ignores the repeats of a held Escape", () => {
+		expect(resolveShortcut({ ...esc(), repeat: true }, LIVE)).toBeNull();
+		expect(resolveShortcut({ ...esc(), repeat: true }, { ...LIVE, modalOpen: true })).toBeNull();
+		expect(resolveShortcut({ ...esc(), repeat: false }, LIVE)).toBe("cancel-turn");
+	});
+
 	it("leaves a key a layer already handled", () => {
 		expect(resolveShortcut({ ...esc(), defaultPrevented: true }, LIVE)).toBeNull();
 	});
