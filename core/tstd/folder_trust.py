@@ -132,17 +132,24 @@ def project_files(folder: str | Path) -> list[ProjectFile]:
     return found
 
 
-def _shipped_template(path: Path) -> bool:
+def _shipped_template(path: Path, content: bytes | None = None) -> bool:
     """A memory file still exactly as TST Desk planted it: nothing to trust."""
     from .memory_store import _TEMPLATES
 
     template = _TEMPLATES.get(path.name)
     if template is None:
         return False
+    if content is not None:
+        return content == template.encode("utf-8")
     try:
         return path.read_text(encoding="utf-8") == template
     except (OSError, UnicodeDecodeError):
         return False
+
+
+def _digest(path: str | Path, content: bytes | None) -> str | None:
+    """The hash of *content* when the caller holds it, else of the file now."""
+    return hashlib.sha256(content).hexdigest() if content is not None else file_hash(path)
 
 
 def file_hash(path: str | Path) -> str | None:
@@ -321,18 +328,20 @@ class FolderTrustStore:
             return True
         return kind in kinds and current in files.get(rel, [])
 
-    def trusts_content(self, workspace: str | Path, path: str | Path) -> bool:
-        """Whether *path* now holds content trusted in this folder, of any kind.
+    def trusts_content(
+        self, workspace: str | Path, path: str | Path, content: bytes | None = None
+    ) -> bool:
+        """Whether *content* (else *path*'s bytes now) is trusted there, of any kind.
 
         A steering proposal's card shows a diff, not the whole file, so its
         accept may trust the result only when what it changed was trusted
         (review of TD-5380, kept by TD-5395).
         """
-        if _shipped_template(Path(path)):
+        if _shipped_template(Path(path), content):
             return True
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
-        current = file_hash(path) if rel is not None else None
+        current = _digest(path, content) if rel is not None else None
         if rel is None or current is None:
             return False
         decision, _, files = self._full_record(folder)
@@ -340,7 +349,14 @@ class FolderTrustStore:
             return False
         return current in self._own(folder).get(rel, []) or current in files.get(rel, [])
 
-    def note_written(self, workspace: str | Path, path: str | Path, *, by_user: bool) -> None:
+    def note_written(
+        self,
+        workspace: str | Path,
+        path: str | Path,
+        *,
+        by_user: bool,
+        content: bytes | None = None,
+    ) -> None:
         """TST Desk wrote *path*: record its new content as trusted, or nothing.
 
         Only a write the person made in TST Desk records trust (the Memory
@@ -356,7 +372,7 @@ class FolderTrustStore:
             return
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
-        current = file_hash(path) if rel is not None else None
+        current = _digest(path, content) if rel is not None else None
         if rel is None or current is None or not _gated(rel):
             return
         with self._lock:
@@ -515,15 +531,17 @@ def allows_file(workspace: str | Path, kind: Kind, path: str | Path) -> bool:
     return True if _store is None else _store.allows_file(workspace, kind, path)
 
 
-def trusts_content(workspace: str | Path, path: str | Path) -> bool:
-    """Whether *path* holds trusted content now (see the store)."""
-    return True if _store is None else _store.trusts_content(workspace, path)
+def trusts_content(workspace: str | Path, path: str | Path, content: bytes | None = None) -> bool:
+    """Whether *path* holds trusted content (see the store)."""
+    return True if _store is None else _store.trusts_content(workspace, path, content)
 
 
-def note_written(workspace: str | Path, path: str | Path, *, by_user: bool) -> None:
+def note_written(
+    workspace: str | Path, path: str | Path, *, by_user: bool, content: bytes | None = None
+) -> None:
     """TST Desk wrote this project file; trusted only if the person made the write."""
     if _store is not None:
-        _store.note_written(workspace, path, by_user=by_user)
+        _store.note_written(workspace, path, by_user=by_user, content=content)
 
 
 _GATED = (

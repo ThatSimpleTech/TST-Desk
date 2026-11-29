@@ -278,16 +278,23 @@ def hidden_part(diff: SteeringFileDiff) -> Literal["path", "before", "after"] | 
     return None
 
 
-def write_steering_file(root: Path, relative: str, text: str) -> None:
-    """Write an accepted proposal (see ``_write_steering_file``); it stays trusted."""
+def write_steering_file(root: Path, relative: str, text: str, before: str | None) -> None:
+    """Write an accepted proposal (see ``_write_steering_file``); it stays trusted.
+
+    *before* is the text the diff was made against (None: a new file).
+    """
     target = root / relative
     # The card shows a diff, not the whole file: the result is trusted only
     # if what it changed was, or the file is new (review of TD-5380, kept by
-    # TD-5395). Text from outside beside the hunks never rides in.
-    before_trusted = not target.exists() or folder_trust.trusts_content(root, target)
+    # TD-5395). Text from outside beside the hunks never rides in. Both
+    # hashes are of the texts held here, not the disk, which a shell command
+    # could change in between.
+    before_trusted = before is None or folder_trust.trusts_content(
+        root, target, before.encode("utf-8")
+    )
     _write_steering_file(root, relative, text)
     if before_trusted:
-        folder_trust.note_written(root, target, by_user=True)
+        folder_trust.note_written(root, target, by_user=True, content=text.encode("utf-8"))
 
 
 def _write_steering_file(root: Path, relative: str, text: str) -> None:
@@ -562,7 +569,7 @@ def _write_if_unchanged(session: Session, parked: ParkedSteering, text: str) -> 
     current = read_current(target)
     if current != parked.before:
         raise _Stale(current)
-    write_steering_file(canonical_path(root), parked.relative, text)
+    write_steering_file(canonical_path(root), parked.relative, text, parked.before)
 
 
 async def _offer_fresh(
