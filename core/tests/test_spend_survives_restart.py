@@ -239,7 +239,7 @@ def test_two_openers_of_a_new_audit_log_both_succeed(tmp_path: Path) -> None:
         def open_it(p: Path = path, errs: list[str] = errors) -> None:
             try:
                 AuditStore(p).close()
-            except Exception as exc:  # noqa: BLE001 — the test reports any
+            except Exception as exc:
                 errs.append(repr(exc))
 
         threads = [threading.Thread(target=open_it) for _ in range(3)]
