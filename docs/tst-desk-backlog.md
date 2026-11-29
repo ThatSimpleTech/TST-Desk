@@ -15820,3 +15820,37 @@ Found while checking 0.5.10.
 - [x] One chat that cannot be revived does not stop the background revive.
 
 **Size:** 2 · **Status:** Done
+
+### TD-5395 — Only the person's own edits record folder trust
+
+The audit of 0.5.10, new defects 1–3.
+
+- [x] A Memory-pane save, an accepted or edited distill proposal and a rule made in TST Desk record their content as trusted in a trusted folder, over a template an older version planted too.
+- [x] The agent's own writes never record trust; a declined or undecided folder stays untrusted whoever writes, and a decline withholds the person's own edits.
+- [x] 0.5.10's own-trust list is not read.
+- [x] A steering accept is trusted only when the text it changed was; both hashes are of the texts held, not the disk.
+- [x] The trust card hashes the bytes it shows, read once; a file with a secret-shaped part gets no hash and says why.
+
+**Size:** 3 · **Status:** Done
+
+**Notes:** No notice for a Memory-pane save in an undecided folder.
+
+### TD-5396 — The start count moves only on real start steps
+
+The audit of 0.5.10, start heartbeat (PARTIAL).
+
+- [x] No timer: each store opened, each MCP handshake, each chat read and revived is a step.
+- [x] A step with its own timeout (a resumed worktree checkout, an MCP handshake) moves the count until that timeout, then holds.
+- [x] A revive hung on an await, with the loop free, holds the count.
+
+**Size:** 3 · **Status:** Done
+
+**Notes:** Token ratios and the audit log open as one step each.
+
+### TD-5397 — The audit of 0.5.10's small gaps
+
+- [x] Stop and Cancel end an autonomous run's drift check and semantic breaker between turns, a live memory distill and a manual /compact.
+- [x] The ws connect line logs the remote client's host class; a scheme-less host:port is logged as its class.
+- [x] An unreadable data_version.json is left as it is.
+
+**Size:** 2 · **Status:** Done

@@ -42,6 +42,7 @@ from websockets.asyncio.server import Server, ServerConnection, serve
 from .attachments import WS_MAX_FRAME_BYTES
 from .identity import load_or_mint_machine_id
 from .logging import get_logger
+from .net_log import host_class
 from .peer_policy import LOOPBACK_PLAIN, PeerView, classify
 from .port_file import PORT_FILE_NAME as _PORT_FILE
 from .port_file import release_port_file, write_port_file
@@ -602,7 +603,9 @@ class WebSocketServer:
         self._connections.add(websocket)
         log.info(
             "client connected",
-            extra={"extra_fields": {"remote": str(websocket.remote_address)}},
+            # A host class only, never the phone's or remote client's IP
+            # (audit of 0.5.10, LIVE2-01).
+            extra={"extra_fields": {"remote": host_class(_peer_host(websocket.remote_address))}},
         )
 
         # Handshake: the first message must be a valid `hello`, or a
@@ -814,3 +817,10 @@ def _message_type(raw: str) -> str | None:
         return None
     kind = data.get("type") if isinstance(data, dict) else None
     return kind if isinstance(kind, str) else None
+
+
+def _peer_host(address: object) -> str:
+    """The host part of a socket peer address (a tuple), or ``""``."""
+    if isinstance(address, tuple) and address and isinstance(address[0], str):
+        return address[0]
+    return ""

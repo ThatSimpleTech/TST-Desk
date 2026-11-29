@@ -20981,3 +20981,34 @@ back, `None` when the desktop cannot say). With a non-empty list and no
 window list (Wayland), pointer, keys and screenshots refuse rather than
 guess. The allowlist still applies only to the app-scoped tools; widening
 it to the pointer would refuse clicks on the desktop and panels.
+
+## 2026-11-29 — TD-5395: trust records only the person's own writes; 0.5.10's list is dropped (Class B)
+
+`note_written` takes `by_user`; only the Memory pane, distill accepts and
+edits, steering accepts and a new rule pass true. The agent's `fs_write`
+and `fs_edit` record nothing, so a prompt injection cannot persist itself.
+The person's edits are kept under a new key, `edited`, read only while the
+folder is trusted: 0.5.10's `own` mixed the agent's writes in and cannot
+be told apart, so it is never read. The cost is one more card for an edit
+made in 0.5.10. A steering accept keeps the before-trusted check because
+its card shows a diff, not the file.
+
+## 2026-11-29 — TD-5396: a start step with its own deadline is a bounded timer (Class B)
+
+The count moves only when a start step ends. A resumed worktree checkout
+(three git calls of up to 300 s) and an MCP handshake (start plus
+list_tools, each bounded by the server's startup timeout) may rightly
+outlast the host's 30 s window, so inside them the count moves once a
+second until their own deadline and then holds. A hung checkout therefore
+looks busy for up to 900 s; past that it is a stall like any other.
+
+## 2026-11-29 — TD-5397: Stop reaches side work; an unreadable stamp is left alone (Class B)
+
+`Session.side_work_open()` marks a model call outside a turn (drift check,
+semantic breaker, live distill, manual /compact). Stop is taken while it
+runs, even on an idle chat, and the flag is cleared when it ends so it
+cannot stop the next turn. The quit-time distill is not raced: shutdown
+cancels every session, and it has its own budget. An unreadable or
+non-object data_version.json is left as it is and this build runs: a
+read-only start for a damaged stamp would strand the person until the
+backup-continue choice exists.
