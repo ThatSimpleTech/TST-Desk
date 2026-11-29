@@ -21013,6 +21013,16 @@ non-object data_version.json is left as it is and this build runs: a
 read-only start for a damaged stamp would strand the person until the
 backup-continue choice exists.
 
+## 2026-11-29 — TD-5394: a chat's spend is read back from the audit log when its loop starts (Class B)
+
+The spend cap compared against an in-memory tracker that every loop start
+built empty, so a restart lifted a tripped budget. The audit store already
+holds every model call by session; the tracker now starts from those totals
+(by tier, today, classifier apart) instead of a second ledger. The writer
+flushes a chat's queued calls first, so a loop that restarts in the same run
+counts them too. Budgets beyond one chat (per day, per workspace) remain
+separate work (DOCS-03).
+
 ## 2026-11-29 — TD-5393: Brain routing stays per chat, is kept across a restart, and is visible (Class B)
 
 JOURNEY1-10, decided with the release manager: keep the spec's cost model
