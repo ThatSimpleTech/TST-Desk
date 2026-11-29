@@ -77,6 +77,9 @@ def test_hosts_are_the_hosted_https_ones() -> None:
     assert v6 == ["[2001:db8::1]:8443", "[2001:db8::2]"]
     for host in v6:
         httpx.URL(f"https://{host}/")
+    # A malformed URL is left out, never raised into Doctor (round 8).
+    bad = ["https://[2001:db8::1/v1", "https://models.corp:99999/v1", "https://host:abc/v1"]
+    assert network_trust.https_hosts([*bad, "https://ok.example/v1"]) == ["ok.example"]
 
 
 class _Failing(httpx.AsyncBaseTransport):

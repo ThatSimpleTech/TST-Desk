@@ -215,13 +215,20 @@ def https_hosts(base_urls: Iterable[str]) -> list[str]:
     for url in base_urls:
         if not url or is_loopback_url(url):
             continue
-        parts = urlsplit(url)
+        try:
+            parts = urlsplit(url)
+            port = parts.port
+        except ValueError:
+            # A malformed URL (an unclosed bracket, a port out of range) is
+            # not probed; it must not stop the whole report (review round 8).
+            continue
         if parts.scheme != "https" or not parts.hostname:
             continue
-        # An IPv6 address keeps its brackets, or the probe's URL is invalid
+        # A bracketed host keeps its brackets, or the probe's URL is invalid
         # (review round 7).
-        name = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
-        host = name + (f":{parts.port}" if parts.port else "")
+        bracketed = parts.netloc.rsplit("@", 1)[-1].startswith("[")
+        name = f"[{parts.hostname}]" if bracketed else parts.hostname
+        host = name + (f":{port}" if port else "")
         if host not in found:
             found.append(host)
     return found
