@@ -17,6 +17,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
 
+from .abortable import TurnAborted, call_until_abort
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
@@ -501,6 +502,7 @@ class Session:
         # After-write reviews running now (TD-5151). A review starts after
         # ``turn_complete``, when no turn is open, so Stop counts these too.
         self._open_reviews = 0
+        self._open_side_work = 0
         self.event_log.subscribe(self._observe_turn_end)  # type: ignore[arg-type]
         # Set by the daemon when a persist backend is attached. The loop
         # calls conversation_changed after it mutates ``conversation``.
@@ -828,9 +830,10 @@ class Session:
         """
         if self.cancel_requested:
             return
-        if self._state == "running" and not (self.turn_in_flight or self.review_in_flight):
+        side = self.side_work_in_flight
+        if self._state == "running" and not (self.turn_in_flight or self.review_in_flight or side):
             return
-        if self._state not in ("running", "awaiting_approval", "paused"):
+        if self._state not in ("running", "awaiting_approval", "paused") and not side:
             return
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
@@ -877,6 +880,29 @@ class Session:
     def review_in_flight(self) -> bool:
         """True while an after-write review runs, so Stop reaches it."""
         return self._open_reviews > 0
+
+    @property
+    def side_work_in_flight(self) -> bool:
+        """True while a model call outside a turn runs, so Stop reaches it.
+
+        The audit of 0.5.10 (ERR2A-05): an autonomous run's drift check and
+        semantic breaker between turns, memory distill and a manual /compact
+        were not raced against Stop, so a server that never answered held
+        them for the call's whole timeout.
+        """
+        return self._open_side_work > 0
+
+    @contextlib.contextmanager
+    def side_work_open(self) -> Iterator[None]:
+        """Mark side work as running; a Stop it took is cleared when it ends."""
+        self._open_side_work += 1
+        try:
+            yield
+        finally:
+            self._open_side_work -= 1
+            if not (self._open_side_work or self.turn_in_flight or self.review_in_flight):
+                # A Stop meant for this work must not end the next turn.
+                self.acknowledge_stop_turn()
 
     @contextlib.contextmanager
     def review_open(self) -> Iterator[None]:
@@ -1606,16 +1632,25 @@ class Session:
         # dropped if a turn started or the conversation changed meanwhile:
         # the turn owns the conversation then.
         before = list(self.conversation)
-        result = await compact_manual(
-            before,
-            meter.tier_cfg,
-            meter.counter,
-            meter.tools,
-            guidance=guidance,
-            from_position=position,
-            carry=carry_for(self),
-            summarizer=self.compaction_summarizer,
-        )
+        # Only the summary is raced against Stop and Cancel (audit of 0.5.10,
+        # ERR2A-05); folding it in and saving are not cut off half way.
+        try:
+            with self.side_work_open():
+                result = await call_until_abort(
+                    compact_manual(
+                        before,
+                        meter.tier_cfg,
+                        meter.counter,
+                        meter.tools,
+                        guidance=guidance,
+                        from_position=position,
+                        carry=carry_for(self),
+                        summarizer=self.compaction_summarizer,
+                    ),
+                    self,
+                )
+        except TurnAborted:
+            return "compaction_stopped"
         if result is None:
             return "nothing_to_compact"
         if self.turn_in_flight or not _same_messages(before, self.conversation):

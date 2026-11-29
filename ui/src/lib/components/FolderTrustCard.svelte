@@ -2,7 +2,8 @@
 	// Folder trust card (SECUX2-01). A project's own AGENTS.md or CLAUDE.md,
 	// .tst/rules, skills, workers, memory and commands load only once the
 	// person trusts the folder. Trust is given to the text shown here: a file
-	// changed from outside TST Desk (a git pull, another editor) asks again.
+	// changed by anything but the person's own edits in TST Desk (a git pull,
+	// another editor, the agent's own writes) asks again (audit of 0.5.10).
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
 	import { previewOf } from '../trust-preview';
 
@@ -40,8 +41,8 @@
 				<p class="lede">
 					This folder has its own instructions for the agent. They go into every prompt and can
 					steer what it does, so they load only once you trust the folder. Until then this chat
-					runs without them. You trust the text shown here: if a file changes outside TST
-					Desk, this asks again.
+					runs without them. You trust the text shown here: if a file changes by anything but
+					your own edits in TST Desk, the agent's included, this asks again.
 				</p>
 				<ul class="rules">
 					{#each trust.files as file (file.path)}
@@ -58,7 +59,12 @@
 									<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
-								{:else if file.truncated}
+								{/if}
+								{#if file.secret}
+									<span class="lede"
+										>Part of this file looks like a key or token, so it is hidden here and trusting the folder does not cover the file; take the secret out of the file to load it.</span
+									>
+								{:else if file.truncated && preview.hidden === 0}
 									<span class="lede"
 										>This file is too long to show here, so trusting the folder does not cover it; split it into smaller files to load it.</span
 									>

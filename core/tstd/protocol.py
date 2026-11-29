@@ -3173,8 +3173,11 @@ class FolderTrustFile(BaseModel):
     text: str = ""
     truncated: bool = False
     changed: bool = False
+    # Part of the text looks like a key or token, so the window gets it
+    # redacted: not what is on disk, and Trust does not cover it (TD-5395).
+    secret: bool = False
     # Hash of the text shown; sent back with Trust. Empty when the file is
-    # too long to show in full, and then Trust does not cover it.
+    # too long to show in full or has a secret, and then Trust does not cover it.
     sha256: str = ""
 
 
