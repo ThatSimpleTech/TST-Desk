@@ -22,12 +22,16 @@ import { daemonWsUrl } from "./remote-connect";
  * not in any session's log, so they never touch the replay cursor:
  * design_hit (TD-3403), transcript (TD-4701), artifact_list and artifact
  * (TD-3201), artifact_chunk (TD-5143), files_restore_preview (TD-5125),
- * attachment_extracted (TD-5131), conversation_history (TD-5201) and
+ * attachment_extracted (TD-5131), conversation_history (TD-5201),
  * folder_trust_local (TD-5401: sent after the replay, seq 1, so taken as
  * sequenced it was always dropped and the window never had the card's own
- * text, packaged check of 0.5.13).
+ * text, packaged check of 0.5.13), session_job_source and autonomy_start
+ * (TD-5416: the same, found in review of that fix).
+ *
+ * core/tests/test_connection_scoped.py walks every event the daemon sends
+ * with a fixed seq and fails on one that names a chat but is not here.
  */
-const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
+export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "design_hit",
   "transcript",
   "artifact_list",
@@ -37,6 +41,8 @@ const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "attachment_extracted",
   "conversation_history",
   "folder_trust_local",
+  "session_job_source",
+  "autonomy_start",
 ]);
 
 /**

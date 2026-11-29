@@ -15894,6 +15894,16 @@ The audit of 0.5.12 found readable instructions hidden in the card's masks, then
 
 ## 0.5.14
 
+### TD-5416 — Every event the daemon sends outside the log reaches the window
+
+Review of #283 (folder_trust_local was dropped as a seq duplicate, packaged check of 0.5.13). The manager's ask: fix the others, and test the whole class.
+
+- [x] `session_job_source` and `autonomy_start`, sent with a fixed seq of 1 and a chat's id, are connection-scoped in the client, so they are not dropped once that chat has history.
+- [x] A test walks every event the daemon sends with a fixed seq and fails on one that names a chat but is not connection-scoped (or handled apart, as `log_trimmed`).
+- [x] A client test delivers each connection-scoped type behind the cursor without moving it, and a fixed-seq event that names no chat.
+
+**Size:** 2 · **Status:** In review
+
 ### TD-5417 — A stopped turn can be continued, and a held Escape is one press
 
 A11Y-03's Fix ("make an accidental cancel recoverable") and INTERACT-01 (b), confirmed by the audit of 0.5.13. The manager's ask.
