@@ -2124,6 +2124,8 @@ export interface FolderTrustLocalFile {
   text: string;
   /** [start, end) in text of values the log redactor would mask. */
   marks?: number[][];
+  /** Hash of the bytes this text came from; used only if it matches the card's. */
+  sha256?: string;
 }
 
 /** TD-5401: the folder trust card's own text; this computer only, kept in memory. */

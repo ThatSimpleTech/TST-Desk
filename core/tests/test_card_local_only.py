@@ -51,7 +51,7 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
     daemon = await fleet.start(
         data, provider=MockProvider(default=Script(kind="stream", content="ok"))
     )
-    async with window(daemon) as ws:
+    async with window(daemon, ["local_card"]) as ws:
         opened = await ask(ws, {"type": "open_workspace", "path": str(work)}, "session_state")
         sid = str(opened["session_id"])
         await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
@@ -64,6 +64,9 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
         local = await recv_until(ws, got)
     (card,) = local["files"]
     assert SECRET in card["text"], "this computer's window sees the file as it is"
+    import hashlib
+
+    assert card["sha256"] == hashlib.sha256((work / "AGENTS.md").read_bytes()).hexdigest()
     start = card["text"].index("hunter22")
     assert [start, start + len("hunter22")] in card["marks"], "marked: shown only here"
     logged = [f for f in frames if f.get("type") == "boundary_update" and f.get("folder_trust")]
@@ -72,6 +75,14 @@ async def test_the_local_card_lives_only_in_the_window(tmp_path: Path, fleet: Fl
     # Nothing in the data folder holds it: event logs, audit db, logs, all of it.
     hits = [p for p in data.rglob("*") if p.is_file() and b"hunter22" in p.read_bytes()]
     assert hits == []
+
+
+async def test_a_peer_asks_for_the_local_card_only_from_loopback() -> None:
+    from tstd.peer_policy import classify
+
+    assert classify(False, None, ["local_card"]).local_card
+    assert not classify(True, "phone", ["local_card"]).local_card
+    assert not classify(False, None, []).local_card
 
 
 async def test_a_phone_or_another_computer_gets_only_the_redacted_card(
@@ -97,7 +108,12 @@ async def test_a_phone_or_another_computer_gets_only_the_redacted_card(
         ):
             await daemon._send_local_card(Conn(), peer, session)
         assert sent == [], "no phone, remote or bridge gets the card's own text"
+        # A loopback client that did not ask (tst run, a script) gets nothing:
+        # it may write what it receives to a file.
         await daemon._send_local_card(Conn(), LOOPBACK_PLAIN, session)
+        assert sent == []
+        window_peer = PeerView(remote=False, machine=False, viewer=True, local_card=True)
+        await daemon._send_local_card(Conn(), window_peer, session)
         assert sent and "hunter22" in sent[0]
     finally:
         await daemon._shutdown()

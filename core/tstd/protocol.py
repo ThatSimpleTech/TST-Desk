@@ -3192,6 +3192,9 @@ class FolderTrustLocalFile(BaseModel):
     # (start, end) in ``text`` of each value shown here that the log
     # redactor would mask: marked "shown only on this computer".
     marks: list[list[int]] = Field(default_factory=list)
+    # The hash of the bytes this text was made from: the window shows it
+    # only when it matches the card's ``sha256``, the bytes Trust covers.
+    sha256: str = ""
 
 
 class FolderTrust(BaseModel):

@@ -156,13 +156,34 @@ describe("the folder trust card", () => {
       type: "folder_trust_local",
       session_id: "s1",
       seq: 1,
-      files: [{ path: "AGENTS.md", text: "DB_PASSWORD=hunter22\n", marks: [[12, 20]] }],
+      files: [
+        { path: "AGENTS.md", text: "DB_PASSWORD=hunter22\n", marks: [[12, 20]], sha256: "c".repeat(64) },
+      ],
     } as DaemonEventUnion);
     flushSync();
     const mark = target.querySelector("mark.local");
     expect(mark?.textContent).toBe("hunter22");
     expect(mark?.getAttribute("title")).toBe("Shown only on this computer");
     expect(target.textContent).toContain("Marked values are shown only on this computer");
+  });
+
+  it("ignores this computer's text when it is not the bytes the card hashed", () => {
+    // Review of TD-5401: the local text comes from its own read of the file.
+    component = mount(FolderTrustCard, { target });
+    wall({
+      folder: "/work/repo",
+      state: "pending",
+      files: [{ kind: "instructions", path: "AGENTS.md", text: "DB_PASSWORD=[REDACTED]\n", sha256: "c".repeat(64) }],
+    });
+    ingestEvent({
+      type: "folder_trust_local",
+      session_id: "s1",
+      seq: 1,
+      files: [{ path: "AGENTS.md", text: "Something else\n", marks: [], sha256: "d".repeat(64) }],
+    } as DaemonEventUnion);
+    flushSync();
+    expect(target.textContent).toContain("DB_PASSWORD=[REDACTED]");
+    expect(target.textContent).not.toContain("Something else");
   });
 
   it("says when only new kinds wait", () => {

@@ -52,7 +52,8 @@
 							{#if file.changed}<span class="badge">Changed since you trusted it</span>{/if}
 						</li>
 						{#if file.text}
-							{@const local = session.folderTrustLocal?.[file.path]}
+							{@const found = session.folderTrustLocal?.[file.path]}
+							{@const local = found && file.sha256 && found.sha256 === file.sha256 ? found : undefined}
 							{@const preview = previewOf(local?.text ?? file.text, expanded[file.path] === true)}
 							{@const parts = markedParts(preview.shown, local?.marks)}
 							<li class="file-text">

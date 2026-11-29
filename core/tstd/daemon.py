@@ -3002,7 +3002,9 @@ class Daemon:
         here, written to the one connection and kept nowhere. A phone,
         another computer or a bridge gets only the logged, redacted copy.
         """
-        if peer.remote or peer.machine or peer.phone:
+        # Only the window, which asked for it: not a phone, another computer,
+        # a bridge, or a loopback CLI that may write what it gets to a file.
+        if not peer.local_card or peer.remote or peer.machine or peer.phone:
             return
         local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
         if local is not None and local.files:

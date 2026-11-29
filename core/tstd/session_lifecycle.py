@@ -250,13 +250,20 @@ def folder_trust_local(session_id: str, workspace: str) -> FolderTrustLocal | No
     files: list[FolderTrustLocalFile] = []
     for item in payload.files:
         try:
-            raw = (root / item.path).read_bytes().decode("utf-8", errors="replace")
+            data = (root / item.path).read_bytes()
         except OSError:
             continue
-        card = redact_for_card(raw)
+        card = redact_for_card(data.decode("utf-8", errors="replace"))
         text = card.text[:_CARD_TEXT_CAP]
         marks = [[a, b] for a, b in card.marks if b <= len(text)]
-        files.append(FolderTrustLocalFile(path=item.path, text=text, marks=marks))
+        files.append(
+            FolderTrustLocalFile(
+                path=item.path,
+                text=text,
+                marks=marks,
+                sha256=hashlib.sha256(data).hexdigest(),
+            )
+        )
     return FolderTrustLocal(session_id=session_id, files=files)
 
 
