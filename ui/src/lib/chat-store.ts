@@ -74,6 +74,9 @@ export interface ChatState {
    *  sealed after a restart cut it off, and the pane offers Continue for it
    *  (TD-5019). */
   lastTurnError: string | null;
+  /** The daemon's replay_done for this chat has come since it was bound: what
+   *  arrives now is live, not the log replayed (TD-5411). */
+  caughtUp: boolean;
   /** The composer's text. Here rather than in the pane so each session keeps
    *  its own and a send the daemon refuses can come back to it (TD-5019). */
   draft: string;
@@ -181,6 +184,7 @@ export function createChatState(): ChatState {
     retryReason: null,
     lastTurnDuration: null,
     lastTurnError: null,
+    caughtUp: false,
     draft: "",
     refusedSend: null,
     reviewRunning: false,
@@ -348,6 +352,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       sending.length = 0;
       sendingFiles.length = 0;
       state.refusedSend = null;
+      state.caughtUp = false;
       lastSeq = -1;
       const back = sessionId === null ? undefined : parked.get(sessionId);
       if (sessionId !== null) parked.delete(sessionId);

@@ -168,7 +168,13 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			error: chat.lastTurnError,
+			caughtUp: chat.caughtUp && ws.state === "connected",
 		});
+	});
+	// A dropped socket replays the gap on reconnect: live again only after
+	// that replay's replay_done (TD-5411).
+	$effect(() => {
+		if (ws.state !== "connected") chat.caughtUp = false;
 	});
 </script>
 

@@ -65,7 +65,7 @@ describe("the transcript's structure", () => {
 });
 
 describe("what a screen reader is told about a turn", () => {
-	const base: TurnSnapshot = { sessionId: "s1", live: false, stalled: false, error: null };
+	const base: TurnSnapshot = { sessionId: "s1", live: false, stalled: false, error: null, caughtUp: true };
 
 	function run(steps: Partial<TurnSnapshot>[]): string[] {
 		const announce = createAnnouncer();
@@ -100,5 +100,31 @@ describe("what a screen reader is told about a turn", () => {
 
 	it("says nothing on opening another chat, even one whose last turn finished", () => {
 		expect(run([{ live: true }, { sessionId: "s2" }])).toEqual(["", ""]);
+	});
+
+	// Review of TD-5411: an attach replays the chat's log, one frame at a
+	// time, so its old turns start and end again before replay_done.
+	it("says nothing for the turns an attach replays", () => {
+		const replay: Partial<TurnSnapshot>[] = [
+			{ sessionId: "s2", caughtUp: false },
+			{ sessionId: "s2", caughtUp: false, live: true },
+			{ sessionId: "s2", caughtUp: false, live: false, error: "interrupted_by_restart" },
+			{ sessionId: "s2", caughtUp: true, error: "interrupted_by_restart" },
+		];
+		expect(run(replay)).toEqual(["", "", "", ""]);
+	});
+
+	it("announces the end of a turn that was running when the chat was opened", () => {
+		expect(
+			run([
+				{ caughtUp: false, live: true },
+				{ caughtUp: true, live: true },
+				{ caughtUp: true, live: false },
+			]),
+		).toEqual(["", "", "Reply ready"]);
+	});
+
+	it("says Turn stopped for the daemon's stopped code", () => {
+		expect(run([{}, { live: true }, { live: false, error: "stopped" }])[2]).toBe("Turn stopped");
 	});
 });

@@ -4903,6 +4903,19 @@ class FolderTrustLocal(DaemonEvent):
     files: list[FolderTrustLocalFile] = Field(default_factory=list)
 
 
+class ReplayDone(DaemonEvent):
+    """An attach's replay is over: what follows on this connection is live (TD-5411).
+
+    Sent straight to the attaching connection after the replayed events,
+    never logged. ``seq`` is the last one replayed. The window tells a
+    screen reader that a reply is ready only for a turn that ends after it,
+    so opening an old chat says nothing.
+    """
+
+    type: Literal["replay_done"] = "replay_done"
+    session_id: str
+
+
 class DataBackupPlan(DaemonEvent):
     """Where the backup would go, its size, and the free space there (TD-5399)."""
 
@@ -5838,6 +5851,7 @@ DaemonEventT = Annotated[
     | DiagnosticsReport
     | UsageReport
     | FolderTrustLocal
+    | ReplayDone
     | DataBackupPlan
     | DataBackupDone
     | UsageExported
@@ -6125,6 +6139,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "config_value_rejected",
         "diagnostics_report",
         "folder_trust_local",
+        "replay_done",
         "data_backup_plan",
         "data_backup_done",
         "usage_report",

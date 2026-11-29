@@ -124,3 +124,18 @@ async def test_a_client_that_did_not_ask_gets_only_the_replay(tmp_path: Path) ->
     assert frames[0]["type"] == "log_trimmed"
     assert frames[1]["seq"] == 500
     assert all(f["type"] != "conversation_history" for f in frames)
+
+
+@pytest.mark.asyncio
+async def test_the_replay_ends_with_replay_done(tmp_path: Path) -> None:
+    # TD-5411: the window says "Reply ready" only for a turn that ends after
+    # this, so opening an old chat announces nothing.
+    frames = await _attach(tmp_path, 503, [], 6)
+    seen = [(f["type"], f.get("seq")) for f in frames]
+    assert seen[:2] == [("assistant_delta", 503), ("turn_complete", 504)]
+    done = [f for f in frames if f["type"] == "replay_done"]
+    assert len(done) == 1 and done[0]["session_id"] == SID
+    # It follows every event replayed, and names the last one.
+    at = frames.index(done[0])
+    assert all(f["seq"] <= done[0]["seq"] for f in frames[:at])
+    assert done[0]["seq"] == frames[at - 1]["seq"]

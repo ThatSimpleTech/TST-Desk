@@ -130,6 +130,7 @@ describe("what the chat tells a screen reader", () => {
 
   it("does not announce the working line, and says Reply ready when the turn ends", () => {
     startTurn();
+    emit({ type: "replay_done" });
     emit({ type: "session_state", state: "running" });
     expect(document.querySelector(".turn-status")?.getAttribute("aria-live")).toBeNull();
     expect(announced()).toBe("");
@@ -137,5 +138,13 @@ describe("what the chat tells a screen reader", () => {
     expect(announced()).toBe("");
     emit({ type: "turn_complete", duration: 3 });
     expect(announced()).toBe("Reply ready");
+  });
+
+  it("says nothing for a turn the attach replays", () => {
+    startTurn();
+    emit({ type: "session_state", state: "running" });
+    emit({ type: "turn_complete", duration: 3 });
+    emit({ type: "replay_done" });
+    expect(announced()).toBe("");
   });
 });
