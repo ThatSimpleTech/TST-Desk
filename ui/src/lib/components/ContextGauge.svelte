@@ -36,10 +36,10 @@
 	}
 	// A popover open from hover alone is closed by Escape too, wherever focus
 	// is (review of TD-5406, WCAG 1.4.13).
-	let root: HTMLElement | undefined = $state();
+	let root: HTMLElement | null = $state(null);
 	function onWindowKeydown(event: KeyboardEvent): void {
 		if (event.key !== 'Escape' || dismissed || event.defaultPrevented) return;
-		if (root === undefined || !root.matches(':hover')) return;
+		if (root == null || !root.matches(':hover')) return;
 		dismissed = true;
 		event.preventDefault();
 	}
@@ -49,7 +49,8 @@
 	}
 </script>
 
-<svelte:window onkeydown={onWindowKeydown} />
+<!-- On document, so it runs before the shell's window listener sees Escape (TD-5406). -->
+<svelte:document onkeydown={onWindowKeydown} />
 
 {#if reading !== null}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->

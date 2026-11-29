@@ -101,15 +101,42 @@ describe("Escape closes the layer it was pressed in", () => {
 				return selector === ":hover" ? this === root : matches.call(this, selector);
 			});
 		try {
+			// What the shell's window listener sees, when it sees it.
+			let atWindow: string | null | undefined;
+			const shell = (e: KeyboardEvent): void => {
+				atWindow = windowAction(e);
+			};
+			window.addEventListener("keydown", shell);
 			const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
 			document.body.dispatchEvent(event);
+			window.removeEventListener("keydown", shell);
 			flushSync();
-			expect(event.defaultPrevented).toBe(true);
 			expect(root.className).toContain("gauge--dismissed");
-			expect(windowAction(event)).toBeNull();
+			// Handled before the window acts, so the turn is left alone (re-review).
+			expect(atWindow).toBeNull();
 		} finally {
 			spy.mockRestore();
 		}
+	});
+
+	it("ignores Escape once the gauge has gone, without throwing", () => {
+		app = mount(ContextGauge, { target });
+		flushSync();
+		resetSession();
+		flushSync();
+		expect(target.querySelector(".gauge")).toBeNull();
+		// A listener's throw is reported on window, not to the dispatcher.
+		const errors: unknown[] = [];
+		const record = (e: ErrorEvent): void => {
+			errors.push(e.error);
+			e.preventDefault();
+		};
+		window.addEventListener("error", record);
+		const event = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+		document.body.dispatchEvent(event);
+		window.removeEventListener("error", record);
+		expect(errors).toEqual([]);
+		expect(event.defaultPrevented).toBe(false);
 	});
 
 	it("clears the session filter first, and goes no further", () => {
