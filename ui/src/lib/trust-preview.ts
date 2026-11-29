@@ -11,7 +11,7 @@ export interface Preview {
 }
 
 export function previewOf(text: string, expanded: boolean): Preview {
-	const lines = text.replace(/\n$/, "").split("\n");
+	const lines = text.replace(/\r?\n$/, "").split("\n");
 	if (expanded || lines.length <= PREVIEW_LINES) return { shown: lines.join("\n"), hidden: 0 };
 	return { shown: lines.slice(0, PREVIEW_LINES).join("\n"), hidden: lines.length - PREVIEW_LINES };
 }
@@ -24,9 +24,14 @@ export interface TextPart {
 	invisible?: boolean;
 }
 
-// Format characters (zero-width, bidi controls, Unicode tags) and controls
-// other than tab and newline. The model reads them; a screen does not.
-const INVISIBLE = /[\p{Cf}\p{Co}\u0000-\u0008\u000B-\u001F\u007F-\u009F]/u;
+// Format characters (zero-width, bidi controls, Unicode tags), every
+// default-ignorable code point (variation selectors, the grapheme joiner,
+// Hangul fillers: round 2 review of TD-5414), private use, and controls
+// other than tab and newline; a carriage return only when no newline
+// follows it, so a CRLF file reads as it is. The model reads them all; a
+// screen shows none of them.
+const INVISIBLE =
+	/[\p{Cf}\p{Co}\p{Default_Ignorable_Code_Point}\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]|\r(?!\n)/u;
 const INVISIBLE_ALL = new RegExp(INVISIBLE.source, "gu");
 
 /** Whether *text* holds a character the card has to draw as its code point. */

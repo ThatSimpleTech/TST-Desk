@@ -143,6 +143,17 @@ describe("the folder trust card", () => {
     expect(shown).not.toMatch(/[\u200b\u202e]/u);
   });
 
+  it("draws variation selectors, joiners and fillers too, and leaves a CRLF line end alone", () => {
+    const raw = "Line one\r\nok\u{FE0F}\u{E0100}\u034F\u3164\u115F\rlast\r\n";
+    component = mount(FolderTrustCard, { target });
+    wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: raw, sha256: "1".repeat(64) }] });
+    local([{ path: "AGENTS.md", text: raw, sha256: "1".repeat(64) }]);
+    const shown = target.querySelector("pre")?.textContent ?? "";
+    for (const code of ["FE0F", "E0100", "034F", "3164", "115F", "000D"]) expect(shown).toContain(`⟨U+${code}⟩`);
+    // One lone carriage return is drawn; the CRLF line ends are not.
+    expect(shown.match(/⟨U\+000D⟩/g)).toHaveLength(1);
+  });
+
   it("offers Trust only once every line of a long file is shown", () => {
     const raw = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n") + "\n";
     component = mount(FolderTrustCard, { target });
