@@ -48,9 +48,12 @@ async def test_stop_ends_a_hung_drift_check_between_turns(tmp_path: Path) -> Non
     session.validator_call = _never
     started = time.monotonic()
     stopper = asyncio.create_task(_stop_after(session))
-    assert await asyncio.wait_for(advance_autonomy(session), 5) is False, "no next turn"
+    queued = len(session.conversation)
+    assert await asyncio.wait_for(advance_autonomy(session), 5) is True, "the chat stays open"
     await stopper
     assert time.monotonic() - started < 2
+    assert len(session.conversation) == queued, "no next turn is queued"
+    assert session.autonomy_stop_reason is None
     assert not session.stop_turn_requested, "the next message is not stopped"
 
 
@@ -59,7 +62,7 @@ async def test_stop_ends_a_hung_semantic_breaker(tmp_path: Path) -> None:
     session.judgment_backend = SimpleNamespace(judge=_never)  # type: ignore[assignment]
     started = time.monotonic()
     stopper = asyncio.create_task(_stop_after(session))
-    assert await asyncio.wait_for(advance_autonomy(session), 5) is False
+    assert await asyncio.wait_for(advance_autonomy(session), 5) is True
     await stopper
     assert time.monotonic() - started < 2
     assert not session.stop_turn_requested
@@ -123,6 +126,13 @@ async def test_stop_ends_a_hung_distill(tmp_path: Path, monkeypatch: pytest.Monk
         ("see daemon.py:605", "see daemon.py:605"),
         ("at 12:30 today", "at 12:30 today"),
         ("v0.5.10:1", "v0.5.10:1"),
+        ("x-request-id:42", "x-request-id:42"),
+        ("retry-after:30", "retry-after:30"),
+        ("gpt-4o-mini:1", "gpt-4o-mini:1"),
+        ("tstd.session:123", "tstd.session:123"),
+        ("Cargo.lock:5", "Cargo.lock:5"),
+        ("ssh user@gpu-box:22", "ssh user@[lan]"),
+        ("request to http://[lan] failed", "request to http://[lan] failed"),
     ],
 )
 def test_a_host_and_port_without_a_scheme_is_logged_as_its_class(line: str, kept: str) -> None:
@@ -151,6 +161,20 @@ def test_an_old_log_line_with_a_remote_ip_is_scrubbed(tmp_path: Path) -> None:
     (entry,) = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
     assert entry["remote"] == "lan"
     assert "192.168" not in log.read_text(encoding="utf-8")
+
+
+def test_a_line_0_5_10_already_cleaned_is_cleaned_again(tmp_path: Path) -> None:
+    # Review of TD-5397: urlsplit raises on "http://[lan]", which stopped
+    # the start-time clean at the first such line.
+    log = tmp_path / "tstd.log.2"
+    line = {
+        "message": "request to http://[lan] failed",
+        "remote": "('192.168.1.7', 5)",
+    }
+    log.write_text(json.dumps(line) + "\n", encoding="utf-8")
+    _scrub_file(log)
+    (entry,) = [json.loads(row) for row in log.read_text(encoding="utf-8").splitlines()]
+    assert entry == {"message": "request to http://[lan] failed", "remote": "lan"}
 
 
 def test_the_ws_connect_line_names_a_class_only() -> None:

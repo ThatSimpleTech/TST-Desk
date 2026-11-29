@@ -121,8 +121,10 @@ async def advance_autonomy(session: Session) -> bool:
                         session,
                     )
             except TurnAborted:
+                # As a Stop during a turn: the run waits for the person,
+                # the chat stays open (review of TD-5397).
                 log.info("autonomous run stopped during the progress check")
-                return False
+                return True
             except Exception:
                 log.exception("semantic breaker raised; continuing unattended run")
                 reason = None
@@ -141,7 +143,7 @@ async def advance_autonomy(session: Session) -> bool:
                         result = await call_until_abort(maybe_check_drift(session), session)
                 except TurnAborted:
                     log.info("autonomous run stopped during the drift check")
-                    return False
+                    return True
                 except Exception:
                     log.exception("validator drift check failed")
                 if not await apply_drift_result(session, result):

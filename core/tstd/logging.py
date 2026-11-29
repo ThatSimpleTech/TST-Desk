@@ -208,7 +208,14 @@ _LOG_URL = re.compile(r"(?i)\b(https?|wss?)://[^\s\"'<>]*[^\s\"'<>).,;:!?]")
 def _url_class(match: re.Match[str]) -> str:
     from .net_log import host_class
 
-    host = urlsplit(match.group(0)).hostname or ""
+    try:
+        host = urlsplit(match.group(0)).hostname or ""
+    except ValueError:
+        # Already cleaned (``http://[lan]``), or not a URL urlsplit reads.
+        inner = re.match(r"(?i)[a-z]+://\[([^\]]*)\]", match.group(0))
+        if inner is not None and inner.group(1) in _HOST_CLASSES:
+            return f"{match.group(1)}://[{inner.group(1)}]"
+        return f"{match.group(1)}://[internet]"
     return f"{match.group(1)}://[{host_class(host)}]"
 
 
@@ -216,7 +223,7 @@ def _url_class(match: re.Match[str]) -> str:
 # dotted IPv4, a bracketed IPv6, localhost, a dotted name, or a hyphenated
 # single label (``gpu-box``). A file and line (``daemon.py:605``) is not a host.
 _LOG_HOST_PORT = re.compile(
-    r"(?<![\w./:@-])"
+    r"(?<![\w./:-])"
     r"(?P<host>(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:.]+\]|localhost"
     r"|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
     r"|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)+)"
@@ -256,6 +263,12 @@ def _host_port_class(match: re.Match[str]) -> str:
     from .net_log import host_class
 
     host = match.group("host")
+    if not (_IPV4.match(host) or host.startswith("[") or host == "localhost"):
+        # A name with a small number after it is usually not a host
+        # (``retry-after:30``, ``tstd.session:123``); a server's port is.
+        port = int(match.group("port"))
+        if port < 1024 and port not in (22, 80, 443):
+            return match.group(0)
     last = host.rsplit(".", 1)[-1].lower()
     if "." in host and not _IPV4.match(host) and (not last.isalpha() or last in _CODE_SUFFIXES):
         # A file and line, or a version (``v0.5.10:1``): a real name ends in letters.
@@ -532,7 +545,8 @@ def scrub_old_logs(log_dir: Path) -> None:
                         else contextlib.nullcontext()
                     ):
                         _scrub_file(path)
-                except (OSError, UnicodeDecodeError):
+                except (OSError, UnicodeDecodeError, ValueError):
+                    # One file that cannot be cleaned never stops the rest.
                     clean = False
         if clean:
             with contextlib.suppress(OSError):

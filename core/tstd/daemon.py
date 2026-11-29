@@ -5641,7 +5641,8 @@ class Daemon:
         # LIVE2-08: only a chat with a turn since its last distill, counted
         # from this run's start, so a quit after a run with no turns sends
         # nothing, and a distill cut short at quit is not tried at every quit.
-        if done <= self._distilled_turns.get(session.id, 0):
+        distilled_before = self._distilled_turns.get(session.id, 0)
+        if done <= distilled_before:
             return
         self._distilled_turns[session.id] = done
         native = self._distill_entry(session)
@@ -5667,6 +5668,8 @@ class Daemon:
             else:
                 emitted = await work
         except TurnAborted:
+            # Not done: the next completed turn tries these turns again.
+            self._distilled_turns[session.id] = distilled_before
             log.info("distill stopped", extra={"extra_fields": {"session_id": session.id}})
             return
         except Exception as exc:
