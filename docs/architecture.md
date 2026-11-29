@@ -699,6 +699,8 @@ Every message in `ClientMessageT`. "Session" says whether the message carries a 
 | `set_mcp_secret` | — | Store one env var (stdio) or header (http) of a listed MCP server (`server_id`, `target`, `name`, `value`) in the keychain item `tst-mcp.<server_id>.<entry>`; `config.yaml` gets only `keychain:<entry>`. The value never appears in any event, log or audit record. Acked with `setup_state` (TD-5110). |
 | `delete_mcp_secret` | — | Remove one env var or header from a listed MCP server, and the keychain item it named. Acked with `setup_state` (TD-5110). |
 | `run_diagnostics` | — | Run the doctor checks. |
+| `plan_data_backup` | — | Ask what carrying on with a newer version's data folder would take (TD-5399): answered by `data_backup_plan`. Works in read-only mode. |
+| `continue_with_backup` | — | Copy the whole data folder next to it, verify file count and bytes, then stamp it as this version's (TD-5399): answered by `data_backup_done`. Works in read-only mode; restart to carry on. |
 | `get_usage` | — | Ask for token and cost rollups by session, day and week (TD-1706). |
 | `export_usage` | — | Write a usage export; the daemon chooses the path and reports it back, so the verb cannot write anywhere the client names (TD-1706). |
 | `list_artifacts` | yes | List artifacts persisted with the session (TD-3201). Acked with `artifact_list`. |
@@ -827,6 +829,8 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `config_editor` | connection | Reply to `get_config_editor`, and the ack of each config edit (TD-5203). `defs` (every config model and its fields: kind, bounds, choices, default, description, unit) and `defaults` (reset values by JSON-encoded path) come on the reply to `get_config_editor` only; an edit's ack leaves both empty. `values` is the effective config with each `secrets` map's values replaced by where they live (`keychain` or `config`), never the value, and a password in a URL masked. `set_paths` lists every key path the file sets, and `locked_paths` each one it writes through a YAML anchor, alias or merge (those, and the keys under them, are edited in the file by hand); `version` identifies its bytes; `edit` names the edit acknowledged. |
 | `config_value_rejected` | connection | A config edit that was not written: `code` (`invalid`, `not_editable`, `secret`, `stale`, `not_found`, `write_failed`) and a message for the field at `path`, never echoing the value. The file is untouched (TD-5203). |
 | `diagnostics_report` | connection | Doctor results: one row per check, with a fix when it failed. The `skills` row names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps, `skip` when it cannot run here (TD-5294). |
+| `data_backup_plan` | connection | Where the backup would go, its size, the free space there, and which version wrote the data (TD-5399). |
+| `data_backup_done` | connection | The backup's result: `ok`, where it went, files and bytes copied, and why it failed (TD-5399). |
 | `usage_report` | connection | The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706). |
 | `usage_exported` | connection | Where `export_usage` wrote, and how many rows (TD-1706). |
 | `log_trimmed` | connection | Attach asked for a seq the on-disk window dropped. Replay continues from `earliest_seq` (TD-2901). |

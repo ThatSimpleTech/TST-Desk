@@ -29,7 +29,7 @@ import websockets.exceptions
 from pydantic import ValidationError
 from pydantic_core import PydanticSerializationError
 
-from . import cu_gate, cu_stopfile, fast_switch, keychain_mcp
+from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp
 from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -67,6 +67,7 @@ from .chat_history import restorable_history
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
+    STRICT_SECTIONS,
     ConfigError,
     CredentialConfig,
     JudgmentsConfig,
@@ -312,12 +313,15 @@ from .protocol import (
     ConfigValueRejected,
     ContextPinEntry,
     ContextPins,
+    ContinueWithBackup,
     CreateRule,
     CredentialSummary,
     CuKillState,
     CuPermissions,
     CuSession,
     DaemonEvent,
+    DataBackupDone,
+    DataBackupPlan,
     DecideFolderTrust,
     DeleteApiKey,
     DeleteCredential,
@@ -417,6 +421,7 @@ from .protocol import (
     PhoneChange,
     PhonePermissionLapsed,
     PhonePermissionState,
+    PlanDataBackup,
     PolicyRules,
     PresetReadiness,
     PresetRoles,
@@ -1357,6 +1362,8 @@ class Daemon:
         # Built when the daemon starts serving — the audit database only
         # appears on disk once the daemon actually runs (TD-902).
         self._audit_writer: AuditWriter | None = None
+        # TD-5399: the backup the person was shown, which continue copies.
+        self._backup_plan: data_backup.BackupPlan | None = None
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
         self._restore_locks: dict[str, asyncio.Lock] = {}
@@ -1390,7 +1397,7 @@ class Daemon:
         self._extractions = Extractions()
         # TD-804: machine-wide skip-all.  Loaded from the user data dir so
         # a workspace file cannot carry it into someone else's clone.
-        self.skip_all_approvals = load_skip_all(self.data_dir)
+        self._skip_all_saved = load_skip_all(self.data_dir)
         # TD-5113: per-workspace trust in repo-supplied config. Same rule:
         # the decisions live here, never in the workspace.
         self.workspace_trust = TrustStore(self.data_dir, self.config.sandbox.default)
@@ -1406,7 +1413,8 @@ class Daemon:
         self.workspace_pins = load_workspace_pins(self.data_dir)
         self.session_stars = load_session_stars(self.data_dir)
         bind = ""
-        if self.remote_attach_enabled:
+        # TD-5399: a newer version's unknown remote setting keeps it off.
+        if self.remote_attach_enabled and not self.config.closed("remote"):
             spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
             self.config.remote.bind = spec
             try:
@@ -1764,7 +1772,7 @@ class Daemon:
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
             pinned_workspaces=list(self.workspace_pins),
-            remote_attach_enabled=self.remote_attach_enabled,
+            remote_attach_enabled=self.remote_attach_enabled and not self.config.closed("remote"),
             remote_bind=self.ws_server.extra_host,
             remote_port=self.ws_server.port if self.ws_server.extra_host else None,
             remote_devices=[
@@ -1792,6 +1800,7 @@ class Daemon:
                 for folder, kinds in self.folder_trust.trusted_folders()
             ],
             config_unknown_keys=self.config.unknown_keys,
+            config_fail_closed=self.config.fail_closed,
             data_written_by=newer.written_by if (newer := read_only()) else None,
             cu_policy_damaged=self.cu_policy.damaged,
             config_error=self.config_trouble.error if self.config_trouble else None,
@@ -2689,6 +2698,15 @@ class Daemon:
                 )
             )
 
+        # TD-5399: what a newer version's unknown safety setting closed.
+        for n, effect in enumerate(self.config.fail_closed, start=1):
+            checks.append(
+                DiagnosticCheck(
+                    name=f"newer-data-{n}",
+                    status="warn",
+                    detail=f"{effect} Update TST Desk to that version to lift it.",
+                )
+            )
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
         checks.append(
@@ -2992,6 +3010,66 @@ class Daemon:
             "stopped",
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
+
+    @property
+    def skip_all_approvals(self) -> bool:
+        """Skip-all as saved, unless a newer version's policy key closed it (TD-5399)."""
+        return self._skip_all_saved and not self.config.policy_closed
+
+    @skip_all_approvals.setter
+    def skip_all_approvals(self, enabled: bool) -> None:
+        self._skip_all_saved = enabled
+
+    async def _handle_data_backup(self, msg: PlanDataBackup | ContinueWithBackup) -> str:
+        """Plan, or make, the backup that lets this version carry on (TD-5399)."""
+        newer = read_only()
+        if newer is None:
+            kind = msg.type
+            return build_error(
+                "not_read_only",
+                "This data folder is this version's already; there is nothing to carry on from.",
+                in_reply_to=kind,
+            )
+        if isinstance(msg, PlanDataBackup):
+            chosen = await asyncio.to_thread(data_backup.plan, self.data_dir, newer.written_by)
+            # Continue copies exactly this: the target and files the person saw.
+            self._backup_plan = chosen
+            return DataBackupPlan(
+                target=str(chosen.target),
+                files=chosen.files,
+                size_bytes=chosen.size_bytes,
+                free_bytes=chosen.free_bytes,
+                enough_space=chosen.enough_space,
+                written_by=newer.written_by,
+            ).model_dump_json()
+        confirmed = self._backup_plan
+        if confirmed is None:
+            return build_error(
+                "backup_not_planned",
+                "Ask for the backup's size first, then confirm it.",
+                in_reply_to=msg.type,
+            )
+        self._backup_plan = None
+        carried = frozenset(
+            k
+            for k in self.config.unknown_keys
+            if k.split(".", 1)[0] in STRICT_SECTIONS or ".overrides." in f".{k}."
+        )
+        done = await asyncio.to_thread(
+            data_backup.continue_with_backup,
+            self.data_dir,
+            self._version(),
+            newer.written_by,
+            confirmed,
+            carried,
+        )
+        return DataBackupDone(
+            ok=done.ok,
+            target=str(done.target),
+            files=done.files,
+            size_bytes=done.size_bytes,
+            error=done.error,
+        ).model_dump_json()
 
     def _record_sandbox_egress(self) -> None:
         """Every sandbox proxy allow and deny goes to this daemon's audit log (TD-5306)."""
@@ -5105,6 +5183,15 @@ class Daemon:
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetGrokMode):
+            if msg.mode not in ("plan", "default") and self.config.policy_closed:
+                # TD-5399: nothing runs unasked while a newer version's
+                # policy setting stands.
+                return build_error(
+                    "closed_by_newer_data",
+                    "Grok cannot run unasked while this data, written by a newer TST Desk, "
+                    "keeps every tool asking.",
+                    session_id=msg.session_id,
+                )
             found = self.session_registry.get(msg.session_id)
             if found is None or found.grok_acp is None or not found.grok_session_id:
                 return build_error(
@@ -5371,6 +5458,10 @@ class Daemon:
         # ── Diagnostics (TD-1104 doctor) ─────────────────────────────
         if isinstance(msg, RunDiagnostics):
             return (await self._diagnostics_report()).model_dump_json()
+
+        # ── Carry on with a newer version's data (TD-5399) ─────────────
+        if isinstance(msg, PlanDataBackup | ContinueWithBackup):
+            return await self._handle_data_backup(msg)
 
         # ── Usage and cost (TD-1706) ─────────────────────────────────
         if isinstance(msg, GetUsage):
@@ -5902,6 +5993,10 @@ class Daemon:
         tool_dispatcher = ToolDispatcher(tool_registry)
         # TD-5263: not for the run of a job the agent proposed.
         tool_dispatcher.skip_all_fn = lambda: self.skip_all_approvals and not sess.ignores_skip_all
+        tool_dispatcher.ask_everything_fn = lambda tool: (
+            self.config.policy_closed
+            or (tool in ("shell", "shell_job") and self.config.closed("shell"))
+        )
         tool_dispatcher.autonomy_fn = lambda: sess.autonomy
         tool_dispatcher.on_class_c = sess.mark_class_c
         sess.persist_dir = self._session_persist.dir_for(sess.id)
@@ -6486,6 +6581,13 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """Persist the Settings toggle and rebind the extra listener only."""
+        if msg.enabled and self.config.closed("remote"):
+            closed = [e for e in self.config.fail_closed if e.startswith("Remote attach")]
+            return build_error(
+                "closed_by_newer_data",
+                closed[0] if closed else "Remote attach is off for data a newer version wrote.",
+                in_reply_to="set_remote_attach",
+            )
         if msg.enabled:
             spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
             self.remote_attach_last_bind = spec

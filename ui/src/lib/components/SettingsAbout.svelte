@@ -3,6 +3,7 @@
 	// snapshot come from the host. Automatic checks are on until this
 	// switch says otherwise.
 	import pkg from '../../../package.json';
+	import DataBackupPanel from './DataBackupPanel.svelte';
 	import {
 		checkForUpdates,
 		openReleasePage,
@@ -73,6 +74,8 @@
 {#if status?.release_url && status.phase !== 'up_to_date' && status.phase !== 'idle'}
 	<button class="choice" type="button" onclick={openReleasePage}>Open releases page</button>
 {/if}
+
+<DataBackupPanel />
 
 <style>
 	.version {
