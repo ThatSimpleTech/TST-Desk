@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { composerKey, scrollBy } from "../../transcript-keys";
 	// Message composer (TD-1004, restyled TD-1604): a lifted card — ≈24px
 	// radius, hairline border, whisper shadow — holding the textarea and one
 	// circular accent button that morphs send → stop while a turn runs
@@ -392,6 +393,12 @@
 
 	function handleKeydown(event: KeyboardEvent): void {
 		if (composing(event, imeActive)) return;
+		// Page Up and Page Down read the conversation from here (TD-5410).
+		const scroll = textarea ? composerKey(event, textarea) : null;
+		if (scroll !== null && scrollBy(scroll)) {
+			event.preventDefault();
+			return;
+		}
 		if (slashHits.length > 0 && event.key === "Tab") {
 			event.preventDefault();
 			pickSlash(slashHits[0].name);

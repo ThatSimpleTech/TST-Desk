@@ -12,6 +12,7 @@
 	import MessageBubble from "./MessageBubble.svelte";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
+	import { registerTranscript, scrollBy, transcriptKey } from "../../transcript-keys";
 
 	let {
 		messages,
@@ -119,10 +120,32 @@
 		}, 1800);
 		return () => clearTimeout(timer);
 	});
+
+	$effect(() => registerTranscript(scrollEl));
+
+	// The focused transcript scrolls itself (TD-5410): WebKit on macOS and
+	// Linux gives a focused scroller no keys of its own when it holds
+	// focusable children. A key pressed on a button inside a message is that
+	// button's.
+	function onScrollKey(event: KeyboardEvent): void {
+		if (event.target !== scrollEl) return;
+		const action = transcriptKey(event);
+		if (action !== null && scrollBy(action, scrollEl)) event.preventDefault();
+	}
 </script>
 
 <div class="list-wrap">
-	<div class="scroll" bind:this={scrollEl}>
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions
+	     -- a scroll region is focusable, and scrolls on its keys, so the
+	     keyboard can read it (WCAG 2.1.1, TD-5410). -->
+	<div
+		class="scroll"
+		bind:this={scrollEl}
+		role="region"
+		aria-label="Conversation"
+		tabindex="0"
+		onkeydown={onScrollKey}
+	>
 		<div class="sizer" style="height: {$virtualizer.getTotalSize()}px;">
 			<!-- A fork or a branch switch shortens the list before the effect
 			     above re-counts the virtualizer, so for one render it can still
