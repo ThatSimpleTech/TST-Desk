@@ -1,0 +1,88 @@
+"""Which Settings messages a machine policy refuses, checked once at dispatch (TD-5419).
+
+Each message that writes config.yaml (or the data folder's skip-all and
+remote-attach switches) names the keys it writes; a pinned key refuses it
+with the policy's note, before any handler runs. Messages that name a
+model host or an MCP server are checked against the allow-lists too, so
+Settings cannot add what the policy would refuse at use. The generic
+config editor checks its own path (``set_config_value``), where its
+refusal has a reply of its own.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from . import protocol as p
+from .managed_guard import MANAGED, host_refusal, locked_refusal
+
+if TYPE_CHECKING:
+    from .config import ModelConfig
+
+
+def _keys(msg: p.ClientMessage) -> list[str]:
+    """The config keys *msg* writes, dotted; [] for none."""
+    if isinstance(msg, p.SetApiKey | p.SetCredential | p.DeleteCredential):
+        return [f"credentials.{msg.credential}" if msg.credential else "credentials"]
+    if isinstance(msg, p.SetPreset):
+        return ["active_preset"]
+    if isinstance(msg, p.SwitchPreset) and msg.make_default:
+        return ["active_preset"]
+    if isinstance(msg, p.SetPresetLabel | p.DeletePreset):
+        return [f"presets.{msg.name}"]
+    if isinstance(
+        msg,
+        p.SetTierSlug
+        | p.SplitSharedRole
+        | p.SetTierCredential
+        | p.RefreshModelCards
+        | p.SetTierContextWindow,
+    ):
+        tier = getattr(msg, "tier", None)
+        return [f"presets.{msg.preset}.{tier}" if tier else f"presets.{msg.preset}"]
+    if isinstance(msg, p.SetEngine):
+        return ["engine.kind"]
+    if isinstance(msg, p.SetJudgments):
+        return ["judgments"]
+    if isinstance(msg, p.SetMcpServer | p.DeleteMcpServer):
+        return [f"mcp.servers.{msg.id}"]
+    if isinstance(msg, p.SetMcpSecret | p.DeleteMcpSecret):
+        return [f"mcp.servers.{msg.server_id}"]
+    if isinstance(msg, p.ImportMcpServers):
+        return ["mcp.servers"]
+    if isinstance(msg, p.SetEmailNotify):
+        return ["notify.email"]
+    if isinstance(msg, p.SetSkipAllApprovals):
+        return ["policy.skip_all"]
+    return []
+
+
+def message_refusal(config: ModelConfig, msg: p.ClientMessage) -> str | None:
+    """Why the machine policy refuses *msg*, or None."""
+    policy = config.managed
+    if policy.state not in ("active", "broken"):
+        return None
+    keys = _keys(msg)
+    if keys and (reason := locked_refusal(config, keys)) is not None:
+        return reason
+    remote_off = policy.broken or policy.lock.get("remote.bind") == ""
+    if isinstance(msg, p.SetRemoteAttach) and msg.enabled and remote_off:
+        return locked_refusal(config, ["remote.bind"]) or f"{MANAGED}: remote attach is off."
+    base_url = getattr(msg, "base_url", None)
+    if (
+        isinstance(msg, p.AddModel | p.ListEndpointModels | p.SetApiKey | p.SetCredential)
+        and isinstance(base_url, str)
+        and base_url
+    ):
+        return host_refusal(policy, base_url)
+    if isinstance(msg, p.SetMcpServer):
+        return _new_server_refusal(config, msg)
+    return None
+
+
+def _new_server_refusal(config: ModelConfig, msg: p.SetMcpServer) -> str | None:
+    from .config import McpServerConfig
+    from .managed_guard import mcp_refusal
+
+    spec = McpServerConfig.model_construct(command=list(msg.command or []), url=msg.url or "")
+    return mcp_refusal(config.managed, msg.id, spec)

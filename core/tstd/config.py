@@ -1817,6 +1817,13 @@ class McpConfig(BaseModel):
 
     servers: dict[str, McpServerConfig] = Field(default_factory=dict)
     tool_search: McpToolSearchConfig = Field(default_factory=McpToolSearchConfig)
+    # TD-5419: the machine policy, so the supervisor refuses what it does
+    # not allow. None: loaded outside config_from_data (tests).
+    _managed: ManagedPolicy | None = PrivateAttr(default=None)
+
+    @property
+    def managed(self) -> ManagedPolicy | None:
+        return self._managed
 
     @field_validator("servers")
     @classmethod
@@ -2471,6 +2478,7 @@ def _close_section(config: ModelConfig, section: str) -> str:
 def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, Any]) -> None:
     """Record the machine policy on *config*; close everything when it is unreadable."""
     config._managed = policy
+    config.mcp._managed = policy
     if policy.active:
         config._managed_overrides = [
             key

@@ -14,6 +14,7 @@ from typing import Literal
 
 from ..config import McpConfig, McpServerConfig
 from ..logging import get_logger
+from ..managed_guard import mcp_refusal
 from ..tools.dispatch import ToolDispatcher
 from ..tools.registry import ToolRegistry
 from .attach import (
@@ -258,6 +259,13 @@ class McpSupervisor:
                     status="skip",
                     detail="disabled in config",
                 ),
+                None,
+            )
+        # TD-5419: a server the machine policy does not allow never starts.
+        policy = self._config.managed
+        if policy is not None and (refused := mcp_refusal(policy, server_id, spec)) is not None:
+            return (
+                McpServerStatus(server_id=server_id, status="fail", detail=refused),
                 None,
             )
         if spec.transport == "stdio":

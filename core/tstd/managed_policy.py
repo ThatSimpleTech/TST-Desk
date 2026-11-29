@@ -51,6 +51,13 @@ SPECIAL_LOCKS = frozenset({"policy.skip_all"})
 State = Literal["none", "active", "ignored", "broken"]
 
 
+def expand_home(path: str) -> str:
+    """A leading ``~`` as the home folder; ``~name`` stays as written."""
+    if path == "~" or path.startswith(("~/", "~\\")):
+        return str(Path.home()) + path[1:]
+    return path
+
+
 def machine_policy_path() -> Path:
     """Where this OS keeps the policy file. Tests point this elsewhere."""
     if sys.platform == "win32":

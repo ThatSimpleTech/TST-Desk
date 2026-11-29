@@ -2503,6 +2503,27 @@ export interface PolicyRules extends DaemonEvent {
 // first-run signal — probed from the keychain, never from disk.
 // key_required (TD-1801) is false when the active preset runs entirely
 // on loopback endpoints, which send no key at all.
+/** TD-5419: a managed policy's allow-lists. null: not restricted. */
+export interface ManagedAllow {
+  mcp_servers?: string[] | null;
+  model_hosts?: string[] | null;
+  workspace_roots?: string[] | null;
+}
+
+/** TD-5419: the machine policy file as the daemon read it (SETREST-36). */
+export interface ManagedState {
+  path: string;
+  state: "active" | "ignored" | "broken";
+  reason?: string;
+  line?: number | null;
+  locked_keys?: string[];
+  overridden?: string[];
+  allow?: ManagedAllow;
+  automatic_updates?: boolean | null;
+  channel_pin?: string | null;
+  closed?: string[];
+}
+
 export interface SetupState extends DaemonEvent {
   type: "setup_state";
   seq: number;
@@ -2580,6 +2601,8 @@ export interface SetupState extends DaemonEvent {
   config_fail_closed?: string[];
   /** UPGRADE-02: a newer version wrote this data folder (its version); this one is read-only. */
   data_written_by?: string | null;
+  // TD-5419: the machine policy file, when there is one.
+  managed?: ManagedState | null;
   /** CU-20: why the policy file could not be trusted (it reads as Off). */
   cu_policy_damaged?: string | null;
 
@@ -2999,6 +3022,9 @@ export interface ConfigEditor extends DaemonEvent {
    * under them, are edited in the file by hand.
    */
   locked_paths: ConfigPathPart[][];
+  // TD-5419: keys the machine policy pins, shown disabled with managed_note.
+  managed_paths?: ConfigPathPart[][];
+  managed_note?: string;
   /** Reset value of each key at a fixed place, by JSON.stringify(path). */
   defaults: Record<string, JsonValue>;
   version: string;
@@ -3012,7 +3038,8 @@ export type ConfigRejectCode =
   | "secret"
   | "stale"
   | "not_found"
-  | "write_failed";
+  | "write_failed"
+  | "managed";
 
 /** TD-5203: an edit that was not written; the file is untouched. */
 export interface ConfigValueRejected extends DaemonEvent {

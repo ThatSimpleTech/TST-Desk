@@ -1093,13 +1093,18 @@ class _BackupReply:
 
 
 def _keychain_failure(error: KeychainError) -> StreamResult:
-    """A backup whose key is not stored fails the turn saying so (TD-1008)."""
+    """A backup whose key is not stored fails the turn saying so (TD-1008).
+
+    So does a host the machine policy does not allow (TD-5419), by name.
+    """
+    from .managed_guard import PolicyRefusal
+
     return StreamResult(
         content="",
         tool_calls={},
         failed=True,
         error_msg=str(error),
-        error_code="missing_api_key",
+        error_code="managed_by_policy" if isinstance(error, PolicyRefusal) else "missing_api_key",
         raw_detail="",
         finish_reason=None,
         reasoning_details=None,
