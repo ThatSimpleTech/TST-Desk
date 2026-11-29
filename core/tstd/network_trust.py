@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import os
 import ssl
+import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +44,8 @@ _set_by_us: dict[str, str] = {}
 _problems: list[str] = []
 # network.ca_file as configured, so a file that loads again is used again.
 _ca_wanted: list[str] = []
+# apply() runs on the event loop, recheck() in a thread (review round 12).
+_lock = threading.Lock()
 _injected = False
 
 
@@ -115,9 +118,15 @@ def apply(ca_file: str | None, proxy: str | None) -> None:
     fail to start. It is a Doctor problem instead (review of TD-5424).
     """
     use_os_trust_store()
-    _problems.clear()
+    with _lock:
+        _apply(ca_file, proxy)
+
+
+def _apply(ca_file: str | None, proxy: str | None) -> None:
     _ca_wanted[:] = [ca_file] if ca_file else []
     usable: str | None = None
+    # One note at most: what is wrong with the CA file now (round 12).
+    _problems.clear()
     if ca_file:
         usable, problem = usable_ca_file(ca_file)
         if problem:
@@ -178,20 +187,23 @@ def recheck() -> None:
     rewritten while the daemon runs would make each one fail (review rounds
     9 to 11). Blocking: callers on the event loop run it in a thread.
     """
-    if not _ca_wanted:
+    with _lock:
+        wanted = list(_ca_wanted)
+    if not wanted:
         return
-    usable, why = usable_ca_file(_ca_wanted[0])
-    ours = _set_by_us.get("SSL_CERT_FILE")
-    if usable:
-        if ours != usable:
-            _set("SSL_CERT_FILE", usable)
-        _problems[:] = [p for p in _problems if "changed while TST Desk was running" not in p]
-        return
-    if ours is not None and os.environ.get("SSL_CERT_FILE") == ours:
-        _set("SSL_CERT_FILE", None)
-    problem = f"{why} (it changed while TST Desk was running)"
-    if problem not in _problems:
-        _problems.append(problem)
+    usable, why = usable_ca_file(wanted[0])
+    with _lock:
+        if _ca_wanted != wanted:
+            return  # a reload applied newer settings meanwhile
+        ours = _set_by_us.get("SSL_CERT_FILE")
+        if usable:
+            if ours != usable:
+                _set("SSL_CERT_FILE", usable)
+            _problems.clear()
+            return
+        if ours is not None and os.environ.get("SSL_CERT_FILE") == ours:
+            _set("SSL_CERT_FILE", None)
+        _problems[:] = [f"{why} (it changed while TST Desk was running)"]
 
 
 def proxy_problem(value: str) -> str:

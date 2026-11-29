@@ -453,3 +453,38 @@ def test_a_ca_file_rewritten_empty_while_running_is_dropped(tmp_path: Path) -> N
     network_trust.recheck()
     assert os.environ["SSL_CERT_FILE"] == ca
     assert network_trust.problems() == []
+
+
+def test_a_ca_file_that_appears_later_is_used_and_doctor_stops_naming_it(
+    tmp_path: Path,
+) -> None:
+    """Round 12: no stale note, and only the latest one."""
+    import certifi
+
+    later = tmp_path / "later.pem"
+    network_trust.apply(str(later), None)
+    assert "was not found" in network_trust.problems()[0]
+    later.write_text("not a certificate", encoding="utf-8")
+    network_trust.recheck()
+    assert len(network_trust.problems()) == 1
+    later.write_text(Path(certifi.where()).read_text(encoding="utf-8"), encoding="utf-8")
+    network_trust.recheck()
+    assert os.environ["SSL_CERT_FILE"] == str(later)
+    assert network_trust.problems() == []
+
+
+def test_a_recheck_that_loses_the_race_to_a_reload_changes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ca = _ca(tmp_path)
+    network_trust.apply(ca, None)
+    real = network_trust.usable_ca_file
+
+    def reload_meanwhile(path: str) -> tuple[str | None, str]:
+        network_trust.apply(None, None)  # the person removed ca_file
+        return real(path)
+
+    monkeypatch.setattr(network_trust, "usable_ca_file", reload_meanwhile)
+    network_trust.recheck()
+    assert "SSL_CERT_FILE" not in os.environ, "the newer settings stand"
+    assert network_trust.problems() == []
