@@ -18,6 +18,7 @@ the loop still owes the user a turn.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
@@ -30,7 +31,7 @@ from .boundary_config import (
     configured_spend_from_mapping,
 )
 from .config import ConfigError
-from .logging import get_logger
+from .logging import get_logger, redact_secrets
 from .policy import PolicyConfig, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
 from .protocol import ConfigTrust, FolderTrust, FolderTrustFile, LoosenedSetting, build_error
@@ -194,18 +195,28 @@ def _card_file(
     workspace: str, item: folder_trust.ProjectFile, view: folder_trust.FolderView
 ) -> FolderTrustFile:
     path = Path(folder_trust.real(workspace)) / item.path
+    # Read once: the hash is of the very bytes the card shows. Reading the
+    # text and hashing the file apart let a change in between be trusted
+    # unseen (audit of 0.5.10).
     try:
-        text = path.read_text(encoding="utf-8", errors="replace")
+        data = path.read_bytes()
     except OSError:
-        text = ""
-    whole = len(text) <= _CARD_TEXT_CAP
+        data = None
+    text = data.decode("utf-8", errors="replace") if data is not None else ""
+    whole = data is not None and len(text) <= _CARD_TEXT_CAP
+    # Every frame is redacted on the way out, so text with a secret-shaped
+    # part reaches the window altered: it cannot be trusted from the card.
+    secret = redact_secrets(text) != text
     return FolderTrustFile(
         kind=item.kind,
         path=item.path,
         text=text[:_CARD_TEXT_CAP],
         truncated=not whole,
         changed=item.path in view.changed,
-        sha256=(folder_trust.file_hash(path) or "") if whole else "",
+        secret=secret,
+        sha256=hashlib.sha256(data).hexdigest()
+        if whole and not secret and data is not None
+        else "",
     )
 
 

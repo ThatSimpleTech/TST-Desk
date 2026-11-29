@@ -7,6 +7,7 @@ it, so they write nothing. Unchanged memory yields no event.
 from __future__ import annotations
 
 import asyncio
+import functools
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -116,7 +117,13 @@ async def apply_proposal(
                 await asyncio.to_thread(path.unlink)
                 written.append(path)
             continue
-        await asyncio.to_thread(replace_memory_file, path, change.after or "", max_lines)
+        # The person accepted this proposal: their write.
+        await asyncio.to_thread(
+            functools.partial(replace_memory_file, by_user=True),
+            path,
+            change.after or "",
+            max_lines,
+        )
         written.append(path)
     return written
 
@@ -148,6 +155,9 @@ async def apply_edits(
                 await asyncio.to_thread(path.unlink)
             written.append(path)
             continue
-        await asyncio.to_thread(replace_memory_file, path, edit.content, max_lines)
+        # The person edited and saved this proposal: their write.
+        await asyncio.to_thread(
+            functools.partial(replace_memory_file, by_user=True), path, edit.content, max_lines
+        )
         written.append(path)
     return written
