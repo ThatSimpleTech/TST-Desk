@@ -1533,6 +1533,7 @@ export type ClientMessageUnion =
   | TrustWorkspaceConfig
   | SetTierSlug
   | SplitSharedRole
+  | SetBrainEveryMessage
   | RefreshModelCards
   | SetTierContextWindow
   | SetCredential
@@ -1772,6 +1773,22 @@ export interface QueuedMessages extends DaemonEvent {
   type: "queued_messages";
   session_id: string;
   messages: QueuedMessageEntry[];
+}
+
+/** Which tier and model write a response, before its text (JOURNEY1-10). */
+/** A team's "Brain opens every message" switch (JOURNEY1-10). Acked with setup_state. */
+export interface SetBrainEveryMessage extends ClientMessage {
+  type: "set_brain_every_message";
+  preset: string;
+  on: boolean;
+}
+
+export interface AssistantModel extends DaemonEvent {
+  type: "assistant_model";
+  session_id: string;
+  response_id: string;
+  tier: "brain" | "worker" | "validator";
+  model: string;
 }
 
 export interface AssistantDelta extends DaemonEvent {
@@ -2507,6 +2524,8 @@ export interface SetupState extends DaemonEvent {
   tier_credentials?: Record<string, string | null>;
   tier_loopback?: Record<string, boolean>;
   tier_cards?: Record<string, TierCard>;
+  /** JOURNEY1-10: the entry's "Brain opens every message" switch. */
+  brain_every_message?: boolean;
   /** Agent engine for new sessions. Additive; older daemons omit it. */
   engine?: "native" | "grok";
   grok_available?: boolean;
@@ -2899,6 +2918,8 @@ export interface PresetRoles extends DaemonEvent {
   tier_credentials?: Record<string, string | null>;
   tier_loopback?: Record<string, boolean>;
   tier_cards?: Record<string, TierCard>;
+  /** JOURNEY1-10: the entry's "Brain opens every message" switch. */
+  brain_every_message?: boolean;
 }
 
 /** TD-5240: whether one model can run right now. `detail` is one sentence
@@ -3756,6 +3777,7 @@ export type DaemonEventUnion =
   | UserTurn
   | QueuedMessages
   | AssistantDelta
+  | AssistantModel
   | AssistantReasoning
   | AssistantRetract
   | ToolCall

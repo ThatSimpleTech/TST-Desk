@@ -105,6 +105,9 @@ class QueuedUserMessage:
     # any. ``display`` folds text files in; the window shows these instead.
     typed: str | None = None
     attachments: list[TurnAttachment] | None = None
+    # JOURNEY1-10: an unattended run's continue prompt, not the person's
+    # message. Kept in the queue file, so it stays one after a restart.
+    autonomy_step: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -518,6 +521,10 @@ class Session:
         # TD-5127: deferred MCP tools loaded this session (tool_search, or
         # called by name), in load order. Offered on every later call.
         self.loaded_mcp_tools: list[str] = []
+        # JOURNEY1-10: saves the router's model-call count with the chat.
+        self.router_count_hook: Callable[[int], Awaitable[None]] | None = None
+        # JOURNEY1-10: the team's "Brain opens every message" switch, live.
+        self.brain_every_message: Callable[[], bool] | None = None
         # JOURNEY1-14: what this chat spent before its loop started, read
         # from the audit store. Set by the daemon's runtime wiring.
         self.prior_spend_loader: Callable[[], Awaitable[PriorSpend]] | None = None

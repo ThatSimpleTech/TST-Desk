@@ -130,6 +130,7 @@ from .progress_guard import (
 from .prompt_images import cap_prompt_images
 from .protocol import (
     AssistantDelta,
+    AssistantModel,
     AssistantReasoning,
     ContextCompacted,
     DaemonEvent,
@@ -678,6 +679,24 @@ async def _refuse_prompt(
     await _emit_turn_complete(session, tier, turn_start, tracker, error_code="hook_blocked")
 
 
+def brain_opens_this_message(
+    session: Session, config: ModelConfig, queued: QueuedUserMessage
+) -> bool:
+    """Whether the team's "Brain opens every message" applies to this turn.
+
+    An unattended run's continue prompts are not the person's messages: the
+    Brain opens the run, and its steps go on with the chat's count (TD-5393
+    review), or every step would be a Brain call. The mark is on the queued
+    message itself, so the person's own message is never taken for one.
+    """
+    if queued.autonomy_step:
+        return False
+    if session.brain_every_message is not None:
+        return session.brain_every_message()
+    team = config.presets.get(config.active_preset)
+    return bool(team is not None and team.brain_every_message)
+
+
 async def _finish_stopped_turn(
     session: Session,
     tier: TierName,
@@ -1021,6 +1040,16 @@ async def _stream_turn_reply(
                 )
 
         async def run() -> StreamResult:
+            # JOURNEY1-10: say who writes this response, before its text.
+            await session.event_log.add(
+                AssistantModel(
+                    session_id=session.id,
+                    response_id=response_id,
+                    tier=tier,
+                    model=model_slug,
+                    seq=1,
+                )
+            )
             result = await _stream_and_parse(
                 provider,
                 model_slug,
@@ -2283,6 +2312,12 @@ async def agent_loop(
         #     accounting is untouched — the ledger row and the cost_update
         #     ride on ``record()``, once per call (TD-1804).
         tracker.begin_turn()
+        # JOURNEY1-10: a team with "Brain opens every message" starts its
+        # lead count again here; otherwise the chat's count goes on.
+        # Read live, so a switch flipped in Settings applies from the next
+        # message, not only to chats opened after it.
+        router.set_per_message(brain_opens_this_message(session, config, queued))
+        router.begin_user_turn()
         # consult's per-turn cap (TD-5119) counts from here.
         session.consult_tally.used = 0
         clear_turn_writes(session)
@@ -2382,6 +2417,10 @@ async def agent_loop(
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
             session.acting_tier = tier
+            # JOURNEY1-10: keep the chat's count while it still decides the
+            # tier, so a restart does not hand the chat back to brain.
+            if router.turn_count <= router.lead_turns and session.router_count_hook is not None:
+                await session.router_count_hook(router.turn_count)
             # TD-5136: pick up a tools/list_changed swap; TD-5133: keep
             # this turn's named workers on ``delegate``.
             _read_tool_definitions()
