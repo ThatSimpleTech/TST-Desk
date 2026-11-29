@@ -56,6 +56,7 @@ class _Hub:
         clock: Any,
         link_sleep: Sleep = _fast_sleep,
         wants_history: Any = None,
+        wants_replay_done: Any = None,
     ) -> None:
         self.registry = MachineRegistry(tmp)
         self.registry.load()
@@ -82,6 +83,7 @@ class _Hub:
             link_sleep=link_sleep,
             timings=timings,
             wants_history=wants_history,
+            wants_replay_done=wants_replay_done,
         )
 
     async def _deliver(self, viewer: _Viewer, payload: str) -> None:
@@ -197,6 +199,33 @@ async def test_restored_history_reaches_only_a_viewer_that_asked(
             "assistant_delta",
         ]
         assert (await plain.next())["type"] == "assistant_delta"
+        await plain.nothing()
+    finally:
+        await made.bridge.stop()
+
+
+async def test_replay_done_reaches_only_a_viewer_that_asked(
+    tmp_path: Path, remote: FakeRemote
+) -> None:
+    """TD-5411: the lane asks the other computer for it on every viewer's behalf."""
+    await remote.emit("s1")
+    await remote.emit("s1", type="replay_done")
+    await remote.emit("s1")
+    asked, plain = _Viewer(), _Viewer()
+    made = _Hub(tmp_path, remote, FAST, time.monotonic, wants_replay_done=lambda v: v is asked)
+    try:
+        for viewer in (asked, plain):
+            await _connected(made, viewer)
+            made.forward(viewer, type="attach", session_id=S1, from_seq=1)
+        assert [(await asked.next())["type"] for _ in range(3)] == [
+            "assistant_delta",
+            "replay_done",
+            "assistant_delta",
+        ]
+        assert [(await plain.next())["type"] for _ in range(2)] == [
+            "assistant_delta",
+            "assistant_delta",
+        ]
         await plain.nothing()
     finally:
         await made.bridge.stop()

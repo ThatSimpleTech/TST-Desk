@@ -26,7 +26,8 @@ import { daemonWsUrl } from "./remote-connect";
  * folder_trust_local (TD-5401: sent after the replay, seq 1, so taken as
  * sequenced it was always dropped and the window never had the card's own
  * text, packaged check of 0.5.13), session_job_source and autonomy_start
- * (TD-5416: the same, found in review of that fix).
+ * (TD-5416: the same, found in review of that fix), and replay_done
+ * (TD-5411), whose seq is the last one replayed: already seen.
  *
  * core/tests/test_connection_scoped.py walks every event the daemon sends
  * with a fixed seq and fails on one that names a chat but is not here.
@@ -43,6 +44,7 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "folder_trust_local",
   "session_job_source",
   "autonomy_start",
+  "replay_done",
 ]);
 
 /**
@@ -133,6 +135,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "diagnostics_report", // TD-1104 doctor
   "usage_report", // TD-1706: was missing; the usage panel never loaded
   "folder_trust_local", // TD-5401
+  "replay_done", // TD-5411
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
   "usage_exported", // TD-1706
@@ -230,7 +233,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {
@@ -647,6 +650,13 @@ export class ProtocolClient {
     // would drop them after attach the way it dropped instruction_stack
     // snapshots before TD-1204, or take seq 1 as the log's first event
     // before attach and then drop the real one as a duplicate.
+    // TD-5411: replay_done names the last seq its replay sent. One from a
+    // replay this window let go, or left by switching away and back, comes
+    // before the new replay's frames, so the cursor is behind it: dropped.
+    if (type === "replay_done" && sessionId !== undefined) {
+      if (this.detachedSessions.has(sessionId)) return;
+      if (seq !== undefined && seq > this.lastSeq(sessionId)) return;
+    }
     if (CONNECTION_SCOPED.has(type)) {
       this.dispatch(msg as DaemonEventUnion);
       return;

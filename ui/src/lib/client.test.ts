@@ -484,6 +484,54 @@ describe("from_seq replay — no gaps, no duplicates", () => {
     h.client.stop();
   });
 
+  // TD-5411: replay_done carries the last seq replayed, which the cursor
+  // already holds; taken as sequenced it was dropped as a duplicate.
+  it("delivers replay_done stamped with the last replayed seq", async () => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "session_state", session_id: "sess-1", state: "idle", seq: 1 }));
+    h.servers[0].push(JSON.stringify({ type: "assistant_delta", session_id: "sess-1", delta: "Hi", seq: 2 }));
+    const before = h.onEvent.mock.calls.length;
+    h.servers[0].push(JSON.stringify({ type: "replay_done", session_id: "sess-1", seq: 2 }));
+    expect(h.onEvent).toHaveBeenCalledTimes(before + 1);
+    expect(h.onEvent.mock.calls[before][0].type).toBe("replay_done");
+    expect(h.client.lastSeq("sess-1")).toBe(2);
+    h.client.stop();
+  });
+
+  it("drops a replay_done left from a replay the window let go", async () => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "session_state", session_id: "sess-1", state: "idle", seq: 1 }));
+    // Switched away and back before the replay was through.
+    h.client.detach("sess-1");
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "assistant_delta", session_id: "sess-1", delta: "old", seq: 2 }));
+    const before = h.onEvent.mock.calls.length;
+    h.servers[0].push(JSON.stringify({ type: "replay_done", session_id: "sess-1", seq: 2 }));
+    expect(h.onEvent.mock.calls.slice(before).map((c) => c[0].type)).not.toContain("replay_done");
+    // The new replay, then its own replay_done, which counts.
+    h.servers[0].push(JSON.stringify({ type: "session_state", session_id: "sess-1", state: "idle", seq: 1 }));
+    h.servers[0].push(JSON.stringify({ type: "assistant_delta", session_id: "sess-1", delta: "old", seq: 2 }));
+    h.servers[0].push(JSON.stringify({ type: "replay_done", session_id: "sess-1", seq: 2 }));
+    expect(h.onEvent.mock.calls.at(-1)?.[0].type).toBe("replay_done");
+    h.client.stop();
+  });
+
+  it("accepts the replay_done of a chat with nothing logged yet", async () => {
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    h.client.attach("sess-1");
+    h.servers[0].push(JSON.stringify({ type: "replay_done", session_id: "sess-1", seq: 0 }));
+    expect(h.onEvent.mock.calls.at(-1)?.[0].type).toBe("replay_done");
+    h.client.stop();
+  });
+
   it("an artifact_chunk before the first logged event leaves the log's seq 1 deliverable", async () => {
     // Taken as sequenced, the chunk's fixed seq=1 would claim the cursor and
     // the session's real first event would then be dropped as a duplicate.
@@ -795,7 +843,7 @@ describe("machines (TD-5015)", () => {
       type: "hello",
       token: "t",
       version: 1,
-      features: ["machines", "history", "local_card"],
+      features: ["machines", "history", "local_card", "replay_done"],
     });
     h.client.stop();
   });

@@ -210,6 +210,7 @@
 			{#if editing}
 				<textarea
 					class="edit"
+					aria-label="Edit message"
 					bind:value={editDraft}
 					onkeydown={(e) => {
 						if (composing(e)) return;

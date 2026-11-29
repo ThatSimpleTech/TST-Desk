@@ -434,6 +434,7 @@ from .protocol import (
     RemoveQueued,
     RemoveRemoteDevice,
     RenameSession,
+    ReplayDone,
     ResetConfigValue,
     ResetCuPermissions,
     RestoreFiles,
@@ -7042,8 +7043,16 @@ class Daemon:
                 )
                 await connection.send(outbound_event(history, peer, hosts).model_dump_json())
         replay_from = max(msg.from_seq, earliest)
+        replayed = replay_from - 1
         for event in session.event_log.events_from(replay_from):
             await connection.send(outbound_event(event, peer, hosts).model_dump_json())
+            replayed = event.seq
+        # What follows is live (TD-5411): the window announces only turns
+        # that end after this. Only to a client that asked.
+        if peer.replay_done:
+            await connection.send(
+                ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json()
+            )
         # The card's own text, after the replay's logged copy (TD-5401).
         await self._send_local_card(connection, peer, session)
 
