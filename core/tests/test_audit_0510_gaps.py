@@ -147,6 +147,16 @@ async def test_stop_ends_a_hung_distill(tmp_path: Path, monkeypatch: pytest.Monk
         ("at 12:30:45 today", "at 12:30:45 today"),
         ("version 1.2.3 out", "version 1.2.3 out"),
         ("retry-after:30", "retry-after:30"),
+        # Review of TD-5402: a sentence's full stop or colon, mapped IPv6,
+        # zone ids, and words a number follows that are not hosts.
+        ("Connected to 192.168.1.5.", "Connected to [lan]."),
+        ("connect 10.0.0.2: refused", "connect [lan]: refused"),
+        ("peer=::ffff:10.0.0.2", "peer=[lan]"),
+        ("[::ffff:10.0.0.2]:8080 x", "[lan] x"),
+        ("fe80::1%eth0 up", "[lan] up"),
+        ("pid:12345 tokens:4096", "pid:12345 tokens:4096"),
+        ("std::fmt::Display", "std::fmt::Display"),
+        ("aa:bb:cc:dd:ee:ff", "aa:bb:cc:dd:ee:ff"),
     ],
 )
 def test_a_host_and_port_without_a_scheme_is_logged_as_its_class(line: str, kept: str) -> None:
@@ -189,6 +199,13 @@ def test_a_line_0_5_10_already_cleaned_is_cleaned_again(tmp_path: Path) -> None:
     _scrub_file(log)
     (entry,) = [json.loads(row) for row in log.read_text(encoding="utf-8").splitlines()]
     assert entry == {"message": "request to http://[lan] failed", "remote": "lan"}
+
+
+def test_an_old_log_with_a_bare_address_is_cleaned_again(tmp_path: Path) -> None:
+    log = tmp_path / "tstd.log.3"
+    log.write_text(json.dumps({"message": "host 192.168.1.50 timed out"}) + "\n", encoding="utf-8")
+    _scrub_file(log)
+    assert "192.168" not in log.read_text(encoding="utf-8")
 
 
 def test_the_ws_connect_line_names_a_class_only() -> None:

@@ -229,14 +229,53 @@ _LOG_HOST_PORT = re.compile(
     r"(?P<host>(?:\d{1,3}\.){3}\d{1,3}|\[[0-9A-Fa-f:.]+\]|localhost"
     r"|[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+"
     r"|[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*)"
-    r":(?P<port>\d{1,5})(?![\w.:-])"
+    r":(?P<port>\d{1,5})(?![\w-]|[.:][\w\[])"
 )
 # An address with no port (the audit of 0.5.11): a dotted IPv4, or an IPv6
 # address checked by ``ipaddress`` so a clock time is never taken for one.
 _LOG_BARE_IP = re.compile(
     r"(?<![\w.:\[-])"
-    r"(?P<ip>(?:\d{1,3}\.){3}\d{1,3}|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})"
-    r"(?![\w.:\]-])"
+    r"(?P<ip>(?:[0-9A-Fa-f]{0,4}:){2,6}(?:\d{1,3}\.){3}\d{1,3}"
+    r"|(?:\d{1,3}\.){3}\d{1,3}"
+    r"|[0-9A-Fa-f]{0,4}(?::[0-9A-Fa-f]{0,4}){2,7})"
+    r"(?P<zone>%[\w.]+)?"
+    # A full stop or colon that ends a sentence still ends the address.
+    r"(?![\w\]-]|[.:][\w\[])"
+)
+#: Words a number follows in a log line that are never hosts.
+_NOT_HOSTS = frozenset(
+    {
+        "pid",
+        "tid",
+        "port",
+        "tokens",
+        "token",
+        "step",
+        "steps",
+        "size",
+        "bytes",
+        "count",
+        "len",
+        "length",
+        "line",
+        "offset",
+        "timeout",
+        "retry",
+        "retries",
+        "status",
+        "code",
+        "seq",
+        "ms",
+        "id",
+        "n",
+        "turn",
+        "turns",
+        "limit",
+        "max",
+        "min",
+        "total",
+        "batch",
+    }
 )
 _IPV4 = re.compile(r"^(?:\d{1,3}\.){3}\d{1,3}$")
 _CODE_SUFFIXES = frozenset(
@@ -281,10 +320,15 @@ def _host_port_class(match: re.Match[str]) -> str:
         # audit of 0.5.11), not a small number after a word: ``retry-after:30``.
         if port < 1024 and port not in (22, 80, 443):
             return match.group(0)
-        if host.isdigit():
-            return match.group(0)  # a clock time, ``12:30``
+        if host.isdigit() or host.lower() in _NOT_HOSTS:
+            return match.group(0)  # a clock time, ``12:30``; ``pid:12345``
     last = host.rsplit(".", 1)[-1].lower()
-    if "." in host and not _IPV4.match(host) and (not last.isalpha() or last in _CODE_SUFFIXES):
+    if (
+        "." in host
+        and not _IPV4.match(host)
+        and not host.startswith("[")
+        and (not last.isalpha() or last in _CODE_SUFFIXES)
+    ):
         # A file and line, or a version (``v0.5.10:1``): a real name ends in letters.
         return match.group(0)
     return f"[{host_class(host)}]"
@@ -299,7 +343,7 @@ def _bare_ip_class(match: re.Match[str]) -> str:
     try:
         ipaddress.ip_address(text)
     except ValueError:
-        return text
+        return match.group(0)
     return f"[{host_class(text)}]"
 
 
