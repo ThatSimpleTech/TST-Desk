@@ -676,10 +676,15 @@ def brain_opens_this_message(session: Session, config: ModelConfig) -> bool:
 
     An unattended run's continue prompts are not the person's messages: the
     Brain opens the run, and its steps go on with the chat's count (TD-5393
-    review), or every step would be a Brain call.
+    review), or every step would be a Brain call. A message the person types
+    after the run stopped is theirs again. Each call takes one turn.
     """
-    if session.autonomy and session.autonomy_turns > 0:
-        return False
+    if session.autonomy_steps_queued > 0:
+        session.autonomy_steps_queued -= 1
+        if session.autonomy and session.autonomy_stop_reason is None:
+            return False
+        # The run ended with a prompt never taken: nothing else is the run's.
+        session.autonomy_steps_queued = 0
     if session.brain_every_message is not None:
         return session.brain_every_message()
     team = config.presets.get(config.active_preset)

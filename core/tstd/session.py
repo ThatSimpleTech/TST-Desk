@@ -597,6 +597,9 @@ class Session:
         self.ignores_skip_all = False
         self.charter: Charter | None = None
         self.autonomy_turns = 0
+        # Continue prompts the runner queued and no turn has taken yet
+        # (JOURNEY1-10): they are not the person's messages.
+        self.autonomy_steps_queued = 0
         self.autonomy_class_c = False
         self.autonomy_class_b = False
         self.autonomy_stop_reason: str | None = None

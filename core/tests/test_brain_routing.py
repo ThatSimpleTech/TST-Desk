@@ -52,11 +52,25 @@ def test_an_unattended_runs_steps_are_not_new_messages() -> None:
     session = Session("/tmp/ws")
     session.brain_every_message = lambda: True
     config = object()
-    assert brain_opens_this_message(session, config) is True  # type: ignore[arg-type]
     session.autonomy = True
     assert brain_opens_this_message(session, config) is True, "the run's first message"  # type: ignore[arg-type]
     session.autonomy_turns = 1
+    session.autonomy_steps_queued = 1  # the runner queued a continue prompt
     assert brain_opens_this_message(session, config) is False, "a continue prompt"  # type: ignore[arg-type]
+    # The run stopped; the person types: their message, the Brain opens it.
+    session.autonomy_stop_reason = "breaker:tool_loop"
+    assert brain_opens_this_message(session, config) is True  # type: ignore[arg-type]
+
+
+async def test_the_runner_marks_its_continue_prompt(tmp_path: Path) -> None:
+    from tests.test_autonomy_loop import _wire_autonomy, make_charter
+    from tstd.autonomy.runner import advance_autonomy
+    from tstd.session import Session
+
+    session = Session(str(tmp_path))
+    _wire_autonomy(session, make_charter())
+    assert await advance_autonomy(session) is True
+    assert session.autonomy_steps_queued == 1
 
 
 @pytest.fixture
