@@ -12,7 +12,7 @@ config.yaml may hold settings this version does not know:
 
 - **Safety sections** (`shell`, `sandbox`, `remote`, `policy`): the section runs at its most restrictive setting while this version reads that data. A banner and Doctor name the setting and the effect:
   - the shell runs nothing without asking;
-  - the sandbox is on, with no network and nothing auto-allowed;
+  - the sandbox is required, with no network and nothing auto-allowed, and a sandbox that only partly holds refuses the command;
   - remote attach is off;
   - every tool asks for approval.
 - **Other sections and preset `overrides`**: the setting is ignored and named.

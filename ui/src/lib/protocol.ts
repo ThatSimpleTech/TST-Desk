@@ -2119,11 +2119,6 @@ export interface FolderTrustFile {
   truncated?: boolean;
   /** Trusted before, and new or changed since. */
   changed?: boolean;
-  /** How many secret-shaped values the text shows masked, for display only
-   *  (audit of 0.5.11). Trust covers the file as it is. */
-  hidden?: number;
-  /** Why Trust does not cover this file; empty or absent when it does (TD-5401). */
-  refusal?: string;
   /** Hash of the file's bytes, sent back with Trust; empty when the file was
    *  too long to show in full (Trust does not cover it then). */
   sha256?: string;

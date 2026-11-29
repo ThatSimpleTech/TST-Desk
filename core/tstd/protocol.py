@@ -3191,12 +3191,6 @@ class FolderTrustFile(BaseModel):
     text: str = ""
     truncated: bool = False
     changed: bool = False
-    # How many secret-shaped values ``text`` shows masked (audit of 0.5.11).
-    # Masking is for display only: Trust covers the file as it is on disk.
-    hidden: int = 0
-    # Why Trust does not cover this file, for the card to say; empty when it
-    # does (TD-5401: a mask too long, a key header with no end).
-    refusal: str = ""
     # Hash of the file's bytes; sent back with Trust. Empty when the file is
     # too long to show in full, and then Trust does not cover it.
     sha256: str = ""
