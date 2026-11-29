@@ -16,6 +16,10 @@ vi.mock("./connection-status.svelte.js", async (orig) => ({
 import SettingsPane from "./components/SettingsPane.svelte";
 import CommandPalette from "./components/CommandPalette.svelte";
 import DecisionsPane from "./components/DecisionsPane.svelte";
+import DoctorPane from "./components/DoctorPane.svelte";
+import PairDeviceDialog from "./components/PairDeviceDialog.svelte";
+import { closeDoctor, runDoctor } from "./doctor.svelte.js";
+import { closePairDialog, openPairDialog } from "./pair-device.svelte.js";
 import { closeSettings, openSettings, resetSettings } from "./settings.svelte.js";
 import { closePalette, openPalette } from "./palette-store.svelte.js";
 import { closeDecisions, openDecisions } from "./decisions.svelte.js";
@@ -45,6 +49,8 @@ afterEach(() => {
 	resetSettings();
 	closePalette();
 	closeDecisions();
+	closeDoctor();
+	closePairDialog();
 	document.body.replaceChildren();
 });
 
@@ -63,6 +69,8 @@ const overlays = [
 	{ name: "Settings", component: SettingsPane, open: () => openSettings("appearance"), close: closeSettings },
 	{ name: "Command palette", component: CommandPalette, open: openPalette, close: closePalette },
 	{ name: "Decisions", component: DecisionsPane, open: openDecisions, close: closeDecisions },
+	{ name: "Doctor", component: DoctorPane, open: runDoctor, close: closeDoctor },
+	{ name: "Pair a phone", component: PairDeviceDialog, open: openPairDialog, close: closePairDialog },
 ];
 
 describe("every modal", () => {
@@ -106,27 +114,61 @@ describe("every modal", () => {
 		expect(document.activeElement).toBe(page.querySelector(".composer textarea"));
 	});
 
-	it("restores only what it made inert, and the modal under a nested one keeps focus", async () => {
-		const already = document.createElement("aside");
-		already.inert = true;
-		document.body.appendChild(already);
+	// Review of TD-5405.
+	it("gives focus back to the opener inside the modal underneath", async () => {
 		apps.push(mount(SettingsPane, { target: host }));
 		openSettings("appearance");
 		await settle();
 		const settingsDialog = document.querySelector<HTMLElement>('[aria-label="Settings"]')!;
+		const inside = focusables(settingsDialog)[0];
+		inside.focus();
 		const inner = document.createElement("div");
 		inner.innerHTML = "<button>Inner</button>";
 		document.body.appendChild(inner);
 		const action = modal(inner);
 		await settle();
+		expect(inner.contains(document.activeElement)).toBe(true);
 		expect(host.inert).toBe(true);
 		action.destroy();
 		inner.remove();
+		expect(document.activeElement).toBe(inside);
 		expect(host.inert).toBe(false);
+		expect(page.inert).toBe(true);
+	});
+
+	it("keeps the page inert when the older of two overlapping modals closes first", async () => {
+		apps.push(mount(SettingsPane, { target: host }));
+		openSettings("appearance");
+		await settle();
+		const later = document.createElement("div");
+		later.innerHTML = "<button>Later</button>";
+		document.body.prepend(later); // mounted earlier in the DOM, opened later
+		const action = modal(later);
+		await settle();
+		closeSettings();
+		await settle();
+		expect(page.inert).toBe(true);
+		expect(later.inert).toBeFalsy();
+		expect(later.contains(document.activeElement)).toBe(true);
+		action.destroy();
+		later.remove();
+		expect(page.inert).toBe(false);
+	});
+
+	it("leaves an approval notice and the toasts live, and restores only what it made inert", async () => {
+		const notice = document.createElement("p");
+		notice.setAttribute("data-modal-live", "");
+		const already = document.createElement("aside");
+		already.inert = true;
+		document.body.append(notice, already);
+		apps.push(mount(SettingsPane, { target: host }));
+		openSettings("appearance");
+		await settle();
+		expect(notice.inert).toBeFalsy();
+		expect(page.inert).toBe(true);
 		closeSettings();
 		await settle();
 		expect(already.inert).toBe(true);
-		expect(settingsDialog.isConnected).toBe(false);
 	});
 });
 

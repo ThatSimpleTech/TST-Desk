@@ -35,22 +35,41 @@ export function focusables(root: HTMLElement): HTMLElement[] {
 	);
 }
 
-/** Open modals, innermost last: only the top one traps and restores. */
-const stack: HTMLElement[] = [];
+/** Open modals, newest last. Only the top one traps Tab; inert is always
+ *  worked out from it, so modals that overlap in time hand over cleanly
+ *  (review of TD-5405). */
+interface Open {
+	node: HTMLElement;
+	opener: HTMLElement | null;
+	/** The element raised above the modal under it, and its own z-index. */
+	layer: HTMLElement;
+	zIndex: string;
+}
+const stack: Open[] = [];
+/** What the stack made inert, so only that is undone. */
+let inerted: HTMLElement[] = [];
 
-function inertOutside(node: HTMLElement): HTMLElement[] {
-	const changed: HTMLElement[] = [];
-	let at: HTMLElement | null = node;
+/** A live region that must stay live over a modal (an approval waiting
+ *  behind it, a toast): marked `data-modal-live` where it is mounted. */
+function exempt(el: HTMLElement): boolean {
+	return el.hasAttribute("data-modal-live");
+}
+
+function applyInert(): void {
+	for (const el of inerted) el.inert = false;
+	inerted = [];
+	const top = stack.at(-1);
+	if (top === undefined) return;
+	let at: HTMLElement | null = top.node;
 	while (at !== null && at !== document.body && at.parentElement !== null) {
 		for (const sibling of at.parentElement.children) {
 			if (sibling === at || !(sibling instanceof HTMLElement)) continue;
-			if (sibling.inert || sibling.tagName === "SCRIPT" || sibling.tagName === "STYLE") continue;
+			if (sibling.inert || exempt(sibling) || sibling.tagName === "SCRIPT" || sibling.tagName === "STYLE") continue;
 			sibling.inert = true;
-			changed.push(sibling);
+			inerted.push(sibling);
 		}
 		at = at.parentElement;
 	}
-	return changed;
 }
 
 function firstFocus(node: HTMLElement, initial: string | undefined): HTMLElement {
@@ -67,35 +86,52 @@ function firstFocus(node: HTMLElement, initial: string | undefined): HTMLElement
 }
 
 function fallbackFocus(): HTMLElement | null {
+	const top = stack.at(-1);
+	if (top !== undefined) return firstFocus(top.node, undefined);
 	return document.querySelector<HTMLElement>(".composer textarea");
+}
+
+/** The positioned box a modal paints in: itself, or its overlay. */
+function layerOf(node: HTMLElement): HTMLElement {
+	const position = getComputedStyle(node).position;
+	return position === "fixed" || position === "absolute" || node.parentElement === null ? node : node.parentElement;
+}
+
+function onKeydown(event: KeyboardEvent): void {
+	const top = stack.at(-1);
+	if (event.key !== "Tab" || top === undefined) return;
+	const node = top.node;
+	const items = focusables(node);
+	if (items.length === 0) {
+		event.preventDefault();
+		return;
+	}
+	const first = items[0];
+	const last = items[items.length - 1];
+	const here = document.activeElement;
+	if (event.shiftKey && (here === first || !node.contains(here))) {
+		event.preventDefault();
+		last.focus();
+	} else if (!event.shiftKey && (here === last || !node.contains(here))) {
+		event.preventDefault();
+		first.focus();
+	}
 }
 
 export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(): void } {
 	const active = document.activeElement;
 	const opener = active instanceof HTMLElement && !node.contains(active) && active !== document.body ? active : null;
-	const changed = inertOutside(node);
-	stack.push(node);
-
-	const onKeydown = (event: KeyboardEvent): void => {
-		if (event.key !== "Tab" || stack.at(-1) !== node) return;
-		const items = focusables(node);
-		if (items.length === 0) {
-			event.preventDefault();
-			return;
-		}
-		const first = items[0];
-		const last = items[items.length - 1];
-		const here = document.activeElement;
-		if (event.shiftKey && (here === first || !node.contains(here))) {
-			event.preventDefault();
-			last.focus();
-		} else if (!event.shiftKey && (here === last || !node.contains(here))) {
-			event.preventDefault();
-			first.focus();
-		}
-	};
-	node.addEventListener("keydown", onKeydown);
-	document.addEventListener("keydown", onKeydown, true);
+	const layer = layerOf(node);
+	const entry: Open = { node, opener, layer, zIndex: layer.style.zIndex };
+	// A modal opened over another paints over it, wherever it sits in the DOM.
+	if (stack.length > 0) {
+		const below = Number.parseInt(getComputedStyle(stack.at(-1)!.layer).zIndex, 10);
+		const own = Number.parseInt(getComputedStyle(layer).zIndex, 10);
+		if (Number.isFinite(below) && (!Number.isFinite(own) || own <= below)) layer.style.zIndex = String(below + 1);
+	}
+	if (stack.length === 0) document.addEventListener("keydown", onKeydown, true);
+	stack.push(entry);
+	applyInert();
 
 	// The dialog's children render with it; focus once they are in.
 	queueMicrotask(() => {
@@ -104,14 +140,18 @@ export function modal(node: HTMLElement, options: ModalOptions = {}): { destroy(
 
 	return {
 		destroy() {
-			node.removeEventListener("keydown", onKeydown);
-			document.removeEventListener("keydown", onKeydown, true);
-			for (const el of changed) el.inert = false;
-			const index = stack.lastIndexOf(node);
+			const index = stack.indexOf(entry);
 			if (index >= 0) stack.splice(index, 1);
-			if (stack.length > 0) return; // the modal underneath keeps focus
-			const back = opener !== null && opener.isConnected && !opener.closest("[inert]") ? opener : fallbackFocus();
-			back?.focus();
+			layer.style.zIndex = entry.zIndex;
+			if (stack.length === 0) document.removeEventListener("keydown", onKeydown, true);
+			applyInert();
+			// Back to the opener when it is still there and live (in the modal
+			// underneath, or the page); else into the modal underneath, else
+			// the composer.
+			const live = opener !== null && opener.isConnected && !opener.closest("[inert]");
+			const top = stack.at(-1);
+			const inTop = top === undefined || (opener !== null && top.node.contains(opener));
+			(live && inTop ? opener : fallbackFocus())?.focus();
 		},
 	};
 }
