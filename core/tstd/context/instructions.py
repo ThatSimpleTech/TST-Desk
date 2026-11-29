@@ -93,4 +93,9 @@ def create_rule_file(workspace: str | Path, name: str) -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
     if not dest.exists():
         dest.write_text(RULE_TEMPLATE, encoding="utf-8")
+        # The person made this rule in TST Desk (TD-5395). An existing file
+        # is someone else's and is left to the card.
+        from .. import folder_trust
+
+        folder_trust.note_written(root, dest, by_user=True)
     return dest

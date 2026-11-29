@@ -59,7 +59,12 @@
 									<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
-								{:else if file.truncated}
+								{/if}
+								{#if file.secret}
+									<span class="lede"
+										>Part of this file looks like a key or token, so it is hidden here and trusting the folder does not cover the file; take the secret out of the file to load it.</span
+									>
+								{:else if file.truncated && preview.hidden === 0}
 									<span class="lede"
 										>This file is too long to show here, so trusting the folder does not cover it; split it into smaller files to load it.</span
 									>

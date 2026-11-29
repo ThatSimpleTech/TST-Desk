@@ -281,10 +281,13 @@ def hidden_part(diff: SteeringFileDiff) -> Literal["path", "before", "after"] | 
 def write_steering_file(root: Path, relative: str, text: str) -> None:
     """Write an accepted proposal (see ``_write_steering_file``); it stays trusted."""
     target = root / relative
+    # The card shows a diff, not the whole file: the result is trusted only
+    # if what it changed was, or the file is new (review of TD-5380, kept by
+    # TD-5395). Text from outside beside the hunks never rides in.
+    before_trusted = not target.exists() or folder_trust.trusts_content(root, target)
     _write_steering_file(root, relative, text)
-    # The person accepted this exact change in TST Desk (SECUX2-01): its
-    # content is trusted in a trusted folder.
-    folder_trust.note_written(root, target, by_user=True)
+    if before_trusted:
+        folder_trust.note_written(root, target, by_user=True)
 
 
 def _write_steering_file(root: Path, relative: str, text: str) -> None:

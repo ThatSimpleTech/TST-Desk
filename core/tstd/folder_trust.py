@@ -304,8 +304,8 @@ class FolderTrustStore:
 
         Trust is given to what the card showed. A file changed from outside
         TST Desk (a git pull, another editor) or new since then waits for the
-        card again. Content TST Desk itself wrote over trusted content
-        (``note_written``) loads with or without a decision.
+        card again. Content the person wrote in TST Desk (``note_written``)
+        loads while the folder is trusted; a decline withholds it too.
         """
         if kind == "memory" and _shipped_template(Path(path)):
             return True
@@ -314,10 +314,31 @@ class FolderTrustStore:
         current = file_hash(path) if rel is not None else None
         if rel is None or current is None:
             return False
+        decision, kinds, files = self._full_record(folder)
+        if decision != "trusted":
+            return False
         if current in self._own(folder).get(rel, []):
             return True
-        decision, kinds, files = self._full_record(folder)
-        return decision == "trusted" and kind in kinds and current in files.get(rel, [])
+        return kind in kinds and current in files.get(rel, [])
+
+    def trusts_content(self, workspace: str | Path, path: str | Path) -> bool:
+        """Whether *path* now holds content trusted in this folder, of any kind.
+
+        A steering proposal's card shows a diff, not the whole file, so its
+        accept may trust the result only when what it changed was trusted
+        (review of TD-5380, kept by TD-5395).
+        """
+        if _shipped_template(Path(path)):
+            return True
+        folder = self.project_of(workspace)
+        rel = _relative(workspace, path)
+        current = file_hash(path) if rel is not None else None
+        if rel is None or current is None:
+            return False
+        decision, _, files = self._full_record(folder)
+        if decision != "trusted":
+            return False
+        return current in self._own(folder).get(rel, []) or current in files.get(rel, [])
 
     def note_written(self, workspace: str | Path, path: str | Path, *, by_user: bool) -> None:
         """TST Desk wrote *path*: record its new content as trusted, or nothing.
@@ -346,13 +367,14 @@ class FolderTrustStore:
             own = self._own(folder)
             own[rel] = [*(h for h in own.get(rel, []) if h != current), current][-_HASHES_PER_FILE:]
             rec = dict(records.get(folder) or {})
-            rec["own"] = own
+            rec.pop(_LEGACY_OWN, None)
+            rec[_OWN] = own
             records[folder] = rec
             self._save(records)
         self._forget_views(folder)
 
     def _own(self, folder: str) -> dict[str, list[str]]:
-        raw = (self._load().get(folder) or {}).get("own")
+        raw = (self._load().get(folder) or {}).get(_OWN)
         if not isinstance(raw, dict):
             return {}
         return {str(r): [str(h) for h in hs] for r, hs in raw.items() if isinstance(hs, list)}
@@ -427,7 +449,7 @@ class FolderTrustStore:
         root = real(workspace)
         with self._lock:
             records = self._load()
-            kept_own = (records.get(folder) or {}).get("own")
+            kept_own = (records.get(folder) or {}).get(_OWN) if trusted else None
             if trusted:
                 present = project_files(root)
                 _, old_kinds, files = self._full_record(folder)
@@ -444,7 +466,7 @@ class FolderTrustStore:
             else:
                 record = {"decision": "declined", "kinds": []}
             if isinstance(kept_own, dict):
-                record["own"] = kept_own
+                record[_OWN] = kept_own
             records[folder] = record
             self._save(records)
         self._forget_views(folder)
@@ -493,6 +515,11 @@ def allows_file(workspace: str | Path, kind: Kind, path: str | Path) -> bool:
     return True if _store is None else _store.allows_file(workspace, kind, path)
 
 
+def trusts_content(workspace: str | Path, path: str | Path) -> bool:
+    """Whether *path* holds trusted content now (see the store)."""
+    return True if _store is None else _store.trusts_content(workspace, path)
+
+
 def note_written(workspace: str | Path, path: str | Path, *, by_user: bool) -> None:
     """TST Desk wrote this project file; trusted only if the person made the write."""
     if _store is not None:
@@ -505,6 +532,13 @@ _GATED = (
     re.compile(r"^\.claude/commands/[^/]+\.md$"),
     re.compile(r"^\.(tst|claude)/skills/[^/]+/SKILL\.md$"),
 )
+
+
+# The person's own TST Desk writes. 0.5.10 kept them under "own" with the
+# agent's fs_write results mixed in, so those are never read (TD-5395): a
+# 0.5.10 edit asks once more on the card instead.
+_OWN = "edited"
+_LEGACY_OWN = "own"
 
 
 def _gated(rel: str) -> bool:

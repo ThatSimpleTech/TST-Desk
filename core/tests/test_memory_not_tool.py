@@ -58,9 +58,10 @@ class TestDistillIsNotAToolWrite:
         store_writes: list[Path] = []
         real = __import__("tstd.memory_store", fromlist=["replace_memory_file"]).replace_memory_file
 
-        def wrap(path: Path, content: str, max_lines: int) -> None:
+        def wrap(path: Path, content: str, max_lines: int, *, by_user: bool) -> None:
+            assert by_user, "an accepted proposal is the person's write"
             store_writes.append(Path(path))
-            real(path, content, max_lines)
+            real(path, content, max_lines, by_user=by_user)
 
         monkeypatch.setattr("tstd.memory_trigger.replace_memory_file", wrap)
 
