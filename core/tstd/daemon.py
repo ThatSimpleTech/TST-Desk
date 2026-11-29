@@ -5161,7 +5161,7 @@ class Daemon:
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetGrokMode):
-            if msg.mode == "yolo" and self.config.policy_closed:
+            if msg.mode not in ("plan", "default") and self.config.policy_closed:
                 # TD-5399: nothing runs unasked while a newer version's
                 # policy setting stands.
                 return build_error(
