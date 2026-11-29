@@ -7,6 +7,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from tstd.start_heartbeat import FILE_NAME, StartHeartbeat
 
 
@@ -105,19 +107,104 @@ async def test_the_count_moves_once_per_revived_chat_and_never_on_a_clock(
         beat.stop()
 
 
-async def test_each_mcp_server_started_is_a_step() -> None:
+async def test_a_step_with_its_own_deadline_moves_until_that_deadline(tmp_path: Path) -> None:
+    # Review of TD-5396: a worktree checkout or an MCP handshake may rightly
+    # outlast the host's stall window, but each has its own timeout.
+    import asyncio
+
+    beat = StartHeartbeat(tmp_path).start()
+    try:
+        release = asyncio.Event()
+
+        async def step() -> None:
+            async with beat.within("checking out a worktree", limit=2.0):
+                await release.wait()
+
+        task = asyncio.create_task(step())
+        start = beat.progress
+        await asyncio.sleep(1.5)
+        assert beat.progress > start, "inside its deadline the step is working"
+        await asyncio.sleep(1.0)
+        held = beat.progress
+        await asyncio.sleep(2.0)
+        assert beat.progress == held, "past its deadline a step still running is a stall"
+        release.set()
+        await task
+        assert beat.progress == held + 1, "its end is a step"
+    finally:
+        beat.stop()
+
+
+async def test_a_resumed_checkout_keeps_the_count_moving(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+
+    from tstd import daemon as daemon_mod
+    from tstd.daemon import Daemon
+
+    await _chats(tmp_path, 1)
+    beat = StartHeartbeat(tmp_path).start()
+    daemon = Daemon(data_dir=tmp_path, start_heartbeat=beat)
+    moved: list[int] = []
+
+    class Unfilled:
+        filled = False
+
+        def to_record(self) -> dict[str, object]:
+            return {}
+
+    async def slow_checkout(worktree: object) -> None:
+        start = beat.progress
+        await asyncio.sleep(2.5)  # a large repo, still within git's own timeout
+        moved.append(beat.progress - start)
+        raise _Done
+
+    real_root = daemon_mod.record_root
+    monkeypatch.setattr(daemon_mod, "record_root", lambda p, w: (real_root(p, None)[0], Unfilled()))
+    monkeypatch.setattr(daemon_mod, "finish_checkout", slow_checkout)
+    (record,) = daemon._session_store.records()
+    daemon._restore_pending = {record.session_id: record}
+    try:
+        with pytest.raises(_Done):
+            await daemon._restore_one(record)
+    finally:
+        beat.stop()
+        await daemon._shutdown()
+    assert moved and moved[0] >= 2, "the checkout ticked while it worked"
+
+
+class _Done(Exception):
+    """The checkout under test ran; the rest of the revive is not this test's."""
+
+
+async def test_each_mcp_handshake_is_a_step_bounded_by_its_own_timeout() -> None:
+    import contextlib
+    from collections.abc import AsyncIterator
+
     from tstd.config import McpConfig, McpServerConfig
     from tstd.mcp.loader import McpSupervisor
 
     sup = McpSupervisor(
         McpConfig(
             servers={
-                "a": McpServerConfig(transport="stdio", command=["x"], enabled=False),
-                "b": McpServerConfig(transport="stdio", command=["x"], enabled=False),
+                "a": McpServerConfig(
+                    transport="stdio", command=["sh", "-c", "sleep 30"], startup_timeout_seconds=0.5
+                ),
+                "off": McpServerConfig(transport="stdio", command=["x"], enabled=False),
             }
         )
     )
-    started: list[str] = []
-    sup.on_server_started = started.append
-    await sup.ensure_loaded()
-    assert started == ["a", "b"]
+    steps: list[tuple[str, float]] = []
+
+    @contextlib.asynccontextmanager
+    async def step(phase: str, limit: float) -> AsyncIterator[None]:
+        steps.append((phase, limit))
+        yield
+
+    sup.start_step = step
+    try:
+        await sup.ensure_loaded()
+    finally:
+        await sup.aclose()
+    assert steps == [("starting a", 1.0)], "a disabled server starts nothing"

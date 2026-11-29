@@ -10,20 +10,24 @@ up to a generous ceiling, and still fails fast on a daemon that never beats.
 The audit of 0.5.8: the beat came from its own thread, so it said only that
 the process existed. A daemon stuck before listening was waited on for the
 whole ceiling. It now carries ``progress``, a count the daemon's own work
-advances, and only when a start step ends: each store opened, each MCP
-server started, each chat revived (TD-5396; 0.5.10 also ticked it once a
-second, which a start stuck on an await kept doing). It lasts until every
+advances, and only on real start work: each store opened, each MCP server
+started, each chat revived, and inside a step with a deadline of its own
+(a worktree checkout, an MCP handshake) once a second until that deadline
+(TD-5396; 0.5.10 ticked it once a second whatever the daemon was doing, so
+a start stuck on an await looked busy). It lasts until every
 chat is revived, and the host treats 30 seconds without the count moving
 as a hang, before the port opens or after.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
 import threading
 import time
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 FILE_NAME = "starting.json"
@@ -48,6 +52,37 @@ class StartHeartbeat:
         self.progress += 1
         if phase is not None:
             self.phase = phase
+
+    @contextlib.asynccontextmanager
+    async def within(self, phase: str, limit: float) -> AsyncIterator[None]:
+        """A step with its own deadline: the count moves while it is inside it.
+
+        A git checkout or an MCP handshake may rightly take longer than the
+        host's stall window, but each has a timeout of its own. Until *limit*
+        (that timeout) has passed the step is working, and the count moves
+        once a second; past it, a step still running holds the count still
+        and reads as the hang it is. The end of the step is a step too.
+        """
+        if self.stopped:
+            yield
+            return
+
+        async def tick() -> None:
+            end = time.monotonic() + limit
+            while time.monotonic() < end and not self.stopped:
+                await asyncio.sleep(min(BEAT_SECONDS, max(0.0, end - time.monotonic())))
+                if time.monotonic() < end and not self.stopped:
+                    self.advance(phase)
+
+        ticker = asyncio.create_task(tick(), name="start-step")
+        try:
+            yield
+        finally:
+            ticker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await ticker
+            if not self.stopped:
+                self.advance(phase)
 
     @property
     def stopped(self) -> bool:

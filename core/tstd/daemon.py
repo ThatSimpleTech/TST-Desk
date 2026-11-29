@@ -668,7 +668,7 @@ from .workspace_trust import (
     same_workspace,
     trusted_imports,
 )
-from .worktree import SessionWorktree, WorktreeError
+from .worktree import CHECK_OUT_LIMIT, SessionWorktree, WorktreeError
 from .worktree_config import config_home, refresh_config, same_config_folders
 from .worktree_session import (
     WorktreeHasChanges,
@@ -1470,7 +1470,7 @@ class Daemon:
         # User-listed MCP servers (TD-4401). Handshake is lazy; a dead
         # server is a doctor row, never a failed Daemon.run.
         self._mcp = McpSupervisor(self.config.mcp)
-        self._mcp.on_server_started = lambda server_id: self._start_step(f"started {server_id}")
+        self._mcp.start_step = self._start_within
         self._github: GithubCoordinator | None = None
         self._microsoft: MicrosoftCoordinator | None = None
         self._google: GoogleCoordinator | None = None
@@ -3280,6 +3280,15 @@ class Daemon:
         if beat is not None and not beat.stopped:
             beat.advance(phase)
 
+    def _start_within(
+        self, phase: str, limit: float
+    ) -> contextlib.AbstractAsyncContextManager[None]:
+        """A start step bounded by its own timeout (see ``StartHeartbeat.within``)."""
+        beat = self.start_heartbeat
+        if beat is None or beat.stopped:
+            return contextlib.nullcontext()
+        return beat.within(phase, limit)
+
     async def _restore_in_background(self) -> None:
         try:
             await self._restore_sessions()
@@ -3328,14 +3337,19 @@ class Daemon:
         if record.preset != chosen:
             await self._session_store.set_preset(record.session_id, chosen, touch=False)
         loaded = await asyncio.to_thread(self._session_persist.load, record.session_id)
+        self._start_step("read a chat")
         if loaded is not None and loaded.events:
             # TD-5129: index what the last process logged but never
             # indexed (a crash mid-reply, or a log older than the index).
             await asyncio.to_thread(self._session_index.catch_up, record.session_id, loaded.events)
+            self._start_step("indexed a chat")
         root, worktree = record_root(record.workspace_path, record.worktree)
         if worktree is not None and not worktree.filled:
-            # TD-5187: a restart cut the checkout off. Finish it now.
-            await finish_checkout(worktree)
+            # TD-5187: a restart cut the checkout off. Finish it now; its git
+            # calls have their own timeouts, so it may outlast the host's
+            # stall window and still be working (TD-5396 review).
+            async with self._start_within("checking out a worktree", CHECK_OUT_LIMIT):
+                await finish_checkout(worktree)
             await self._session_store.set_worktree(record.session_id, worktree.to_record())
         if loaded is not None and loaded.conversation is not None:
             await self._revive_session(record.session_id, root, loaded)
