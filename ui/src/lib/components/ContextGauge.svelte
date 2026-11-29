@@ -23,10 +23,26 @@
 	let tierLine = $derived(reading === null ? '' : gaugeTierLine(reading, session.modelSlugs));
 	let onBackup = $derived(reading !== null && reading.fallback > 0);
 	let busy = $derived(showCancel(chat.turnState));
+
+	// Escape closes the popover and goes no further (TD-5406, A11Y-03, WCAG
+	// 1.4.13): it shows on hover and focus, so "closed" lasts until the
+	// pointer leaves or focus moves out.
+	let dismissed = $state(false);
+	function onKeydown(event: KeyboardEvent): void {
+		if (event.key !== 'Escape' || dismissed) return;
+		dismissed = true;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+	function onFocusout(event: FocusEvent): void {
+		const next = event.relatedTarget;
+		if (!(next instanceof Node) || !(event.currentTarget as Node).contains(next)) dismissed = false;
+	}
 </script>
 
 {#if reading !== null}
-	<div class="gauge gauge--{level}" class:gauge--backup={onBackup}>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div class="gauge gauge--{level}" class:gauge--backup={onBackup} class:gauge--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
 		<button class="label" type="button" title="Context window" aria-haspopup="true">
 			<span class="bar" aria-hidden="true">
 				<span class="fill" style={`width: ${percent}%`}></span>
@@ -168,6 +184,11 @@
 	.gauge:hover .popover,
 	.gauge:focus-within .popover {
 		display: block;
+	}
+
+	.gauge.gauge--dismissed:hover .popover,
+	.gauge.gauge--dismissed:focus-within .popover {
+		display: none;
 	}
 
 	.hero {

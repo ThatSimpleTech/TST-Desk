@@ -16,9 +16,25 @@
 	// Per-tier bars are relative to the largest tier, so the shape of the
 	// spend reads at a glance even when every number is small.
 	let largest = $derived(costBreakdown[0]?.[1] ?? 0);
+
+	// Escape closes the popover and goes no further (TD-5406, A11Y-03, WCAG
+	// 1.4.13): it shows on hover and focus, so "closed" lasts until the
+	// pointer leaves or focus moves out.
+	let dismissed = $state(false);
+	function onKeydown(event: KeyboardEvent): void {
+		if (event.key !== 'Escape' || dismissed) return;
+		dismissed = true;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+	function onFocusout(event: FocusEvent): void {
+		const next = event.relatedTarget;
+		if (!(next instanceof Node) || !(event.currentTarget as Node).contains(next)) dismissed = false;
+	}
 </script>
 
-<div class="meter">
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div class="meter" class:meter--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
 	<button class="cost" type="button" title="Cost breakdown" aria-haspopup="true">
 		{formatUsd(session.cost.session)}
 	</button>
@@ -91,6 +107,11 @@
 	.meter:hover .popover,
 	.meter:focus-within .popover {
 		display: block;
+	}
+
+	.meter.meter--dismissed:hover .popover,
+	.meter.meter--dismissed:focus-within .popover {
+		display: none;
 	}
 
 	/* The number is the point of the popover; it gets the display face. */

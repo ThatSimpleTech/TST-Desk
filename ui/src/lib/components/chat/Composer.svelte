@@ -579,7 +579,7 @@
 						<button
 							type="button"
 							class="send"
-							title="Stop this turn (Esc)"
+							title="Stop this turn (Esc in the message box)"
 							onclick={() => oncancel?.()}
 							aria-label="Stop this turn"
 						>

@@ -245,6 +245,13 @@
 					aria-label="Filter sessions"
 					value={sessions.filter}
 					oninput={(e) => setFilter(e.currentTarget.value)}
+					onkeydown={(e) => {
+						// Escape clears a filter first, and goes no further (TD-5406).
+						if (e.key !== 'Escape' || sessions.filter === '') return;
+						e.preventDefault();
+						e.stopPropagation();
+						setFilter('');
+					}}
 				/>
 			</div>
 			<button

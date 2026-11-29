@@ -11,15 +11,31 @@ const IDLE: ShortcutContext = {
 	modalOpen: false,
 	turnLive: false,
 };
-const LIVE: ShortcutContext = { ...IDLE, turnLive: true };
+// A live turn with focus in the composer: the one place Escape cancels (TD-5406).
+const LIVE: ShortcutContext = { ...IDLE, turnLive: true, composerFocused: true };
 
 function esc(metaKey = false, ctrlKey = false) {
 	return { key: "Escape", metaKey, ctrlKey };
 }
 
 describe("resolveShortcut — Escape", () => {
-	it("cancels the running turn when nothing is layered above it", () => {
+	it("cancels the running turn from the composer when nothing is layered above it", () => {
 		expect(resolveShortcut(esc(), LIVE)).toBe("cancel-turn");
+	});
+
+	// TD-5406 (A11Y-03): Escape pressed anywhere else is a dismissal key.
+	it("never cancels a turn with focus outside the composer", () => {
+		expect(resolveShortcut(esc(), { ...LIVE, composerFocused: false })).toBeNull();
+		expect(resolveShortcut(esc(), { ...IDLE, turnLive: true })).toBeNull();
+	});
+
+	it("leaves a key a layer already handled", () => {
+		expect(resolveShortcut({ ...esc(), defaultPrevented: true }, LIVE)).toBeNull();
+	});
+
+	it("closes a rail row's actions, then the More menu, before the turn", () => {
+		expect(resolveShortcut(esc(), { ...LIVE, rowMenuOpen: true, moreOpen: true })).toBe("close-row-menu");
+		expect(resolveShortcut(esc(), { ...LIVE, moreOpen: true })).toBe("close-more");
 	});
 
 	it("closes the workspace menu before touching the turn", () => {
