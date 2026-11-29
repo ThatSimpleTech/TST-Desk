@@ -134,6 +134,40 @@ def apply(ca_file: str | None, proxy: str | None) -> None:
         _set(name, joined if proxy else None)
 
 
+def proxy_problem(value: str) -> str:
+    """Why *value* cannot be ``network.proxy``; "" when it can.
+
+    Parsed as the clients will parse it: a URL httpx cannot use, or one it
+    parses but fails on every request, would stop every client (review of
+    TD-5424).
+    """
+    import re
+    from urllib.parse import urlsplit
+
+    if not value.startswith(("http://", "https://")):
+        return "network.proxy must be an http:// or https:// URL"
+    # AGENTS §2.2: no secret in a config file. A proxy that needs a password
+    # takes it from HTTPS_PROXY or the system. Any "@" may hide one
+    # (http://u:12/34@proxy parses as host u, port 12): review round 5.
+    if "@" in value or urlsplit(value).username or urlsplit(value).password:
+        return (
+            "network.proxy may not hold a user name or password; "
+            "set a proxy that needs one in HTTPS_PROXY instead"
+        )
+    # The raw host is ASCII: an IDN host as punycode (round 4). An IPv6
+    # zone is refused: neither resolver can use one in a proxy URL (round 5).
+    try:
+        host = httpx.URL(value).raw_host.decode("ascii")
+        port = urlsplit(value).port
+    except (httpx.InvalidURL, ValueError):
+        host, port = "", None
+    name = r"[A-Za-z0-9._-]+"
+    ipv6 = r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"
+    if not re.fullmatch(f"{name}|{ipv6}", host) or port == 0:
+        return "network.proxy needs a host name and, if given, a port from 1 to 65535"
+    return ""
+
+
 def problems() -> list[str]:
     """What of ``network:`` could not be used, for Doctor."""
     return list(_problems)

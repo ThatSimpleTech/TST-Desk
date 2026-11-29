@@ -1869,7 +1869,8 @@ class NetworkConfig(BaseModel):
 
     The OS certificate store is always trusted. ``ca_file`` adds a PEM bundle
     (an inspecting proxy's root, say); ``proxy`` sends outbound requests
-    through a proxy (``http://host:port``). A loopback address never takes
+    through a proxy (an ``http`` or ``https`` address with a host and port). A
+    loopback address never takes
     the proxy. The desktop shell's updater reads the same two keys.
     """
 
@@ -1883,39 +1884,13 @@ class NetworkConfig(BaseModel):
     def _proxy_url(cls, value: str | None) -> str | None:
         if not value:
             return None
-        from urllib.parse import urlsplit
+        # The check parses the URL as the clients will; it lives with them,
+        # so this module never imports an HTTP client (§2.3).
+        from .network_trust import proxy_problem
 
-        if not value.startswith(("http://", "https://")):
-            raise ValueError("network.proxy must be an http:// or https:// URL")
-        # AGENTS §2.2: no secret in a config file. A proxy that needs a
-        # password takes it from HTTPS_PROXY or the system, not from here.
-        # Any "@" may hide a password (http://u:12/34@proxy parses as host
-        # u, port 12): review round 5.
-        if "@" in value or urlsplit(value).username or urlsplit(value).password:
-            raise ValueError(
-                "network.proxy may not hold a user name or password; "
-                "set a proxy that needs one in HTTPS_PROXY instead"
-            )
-        import re
-
-        import httpx
-
-        # A URL httpx cannot parse, or one that parses but fails on every
-        # request, would stop every client (review of TD-5424).
-        # The raw host is ASCII: an IDN host as punycode (review round 4).
-        # An IPv6 zone is refused: neither the daemon's resolver nor the
-        # updater can use one in a proxy URL (round 5).
-        try:
-            host = httpx.URL(value).raw_host.decode("ascii")
-            port = urlsplit(value).port
-        except (httpx.InvalidURL, ValueError):
-            host, port = "", None
-        name = r"[A-Za-z0-9._-]+"
-        ipv6 = r"[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*"
-        if not re.fullmatch(f"{name}|{ipv6}", host) or port == 0:
-            raise ValueError(
-                "network.proxy needs a host name and, if given, a port from 1 to 65535"
-            )
+        problem = proxy_problem(value)
+        if problem:
+            raise ValueError(problem)
         return value
 
 

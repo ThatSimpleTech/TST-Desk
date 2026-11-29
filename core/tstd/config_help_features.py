@@ -277,8 +277,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "McpServerConfig.use_proxy": "Send this server through network.proxy. Off keeps it direct.",
     "NetworkConfig.ca_file": "A PEM file of certificates to trust as well as this computer's "
     "own store: your organisation's root, say.",
-    "NetworkConfig.proxy": "A proxy for requests that leave this computer, such as "
-    "http://proxy.example:8080. A model on this computer never uses it.",
+    "NetworkConfig.proxy": "A proxy for requests that leave this computer: an http or "
+    "https address with its host and port, and no password. A model on this computer "
+    "never uses it.",
     "McpToolSearchConfig.mode": "auto holds schemas back past threshold_percent of a tier's "
     "window; always holds them back; off sends them all.",
     "McpToolSearchConfig.threshold_percent": (
