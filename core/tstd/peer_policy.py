@@ -152,6 +152,9 @@ VIEWER_MACHINE_VERBS: frozenset[str] = frozenset({"list_machines"})
 LOOPBACK_VERBS: frozenset[str] = frozenset(
     {
         "set_phone_permission",
+        # TD-5399: carrying on with a newer version's data is this computer's call.
+        "plan_data_backup",
+        "continue_with_backup",
         "delete_preset",
         "drain",
         "trust_workspace_config",
