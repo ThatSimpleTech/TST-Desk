@@ -15,7 +15,7 @@ const APP = readFileSync(resolve(process.cwd(), "src/app.css"), "utf-8");
 
 /** The declarations of the first top-level rule whose selector is exactly *selector*. */
 function rule(selector: string): string {
-	const re = new RegExp(`(^|\\n)${selector.replace(/[[\]().*"=]/g, "\\$&")}\\s*\\{([^}]*)\\}`);
+	const re = new RegExp(`(^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\{([^}]*)\\}`);
 	const m = re.exec(APP);
 	if (!m) throw new Error(`no rule for ${selector}`);
 	return m[2];
