@@ -381,3 +381,23 @@ def test_the_card_text_reaches_the_window_as_counted(
     (shown,) = payload.files
     assert shown.hidden >= 1
     assert redact_structure(shown.text) == shown.text
+
+
+def _token(n: int) -> str:
+    import random
+
+    rng = random.Random(n)
+    return "ghp_" + "".join(
+        rng.choice("abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(36)
+    )
+
+
+def test_eleven_real_tokens_are_refused(tmp_path: Path, store: FolderTrustStore) -> None:
+    shown = _card_for(tmp_path, "".join(f"Token {n}: {_token(n)}\n" for n in range(11)))
+    assert shown.hidden == 11 and shown.sha256 == ""
+    assert "11 values that look like keys" in shown.refusal
+
+
+def test_three_real_tokens_can_be_trusted(tmp_path: Path, store: FolderTrustStore) -> None:
+    shown = _card_for(tmp_path, "".join(f"Token {n}: {_token(n)}\n" for n in range(3)))
+    assert shown.hidden == 3 and shown.sha256 and not shown.refusal

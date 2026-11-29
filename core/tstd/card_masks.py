@@ -33,6 +33,9 @@ _PEM_BEGIN = re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
 
 SPAN_LIMIT = 200
 PEM_LIMIT = 8 * 1024
+#: Per file, valid key blocks not counted (the manager's rule, TD-5401).
+COUNT_LIMIT = 10
+TOTAL_LIMIT = 1000
 
 TOO_LONG = (
     "A value in it that looks like a key is over 200 characters: too long to "
@@ -77,6 +80,14 @@ def card_text(text: str) -> CardText:
             refusal = PEM_TOO_LONG
         if not refusal and not is_pem and end - start > SPAN_LIMIT:
             refusal = TOO_LONG
+    plain = [(s, e) for s, e in spans if (s, e) not in pems]
+    total = sum(e - s for s, e in plain)
+    if not refusal and (len(plain) > COUNT_LIMIT or total > TOTAL_LIMIT):
+        refusal = (
+            f"{len(plain)} values that look like keys are hidden in it, {total:,} characters "
+            f"in all: more than {COUNT_LIMIT} values or {TOTAL_LIMIT:,} characters is too much "
+            "to trust unseen, so trusting the folder does not cover this file."
+        )
     shown = _masked(text, spans)
     # The window gets every frame redacted again; if that would change the
     # card's text, the person would see less than the card claims.
