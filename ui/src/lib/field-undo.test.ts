@@ -200,6 +200,23 @@ describe("round 2 review of TD-5407", () => {
 		press(textarea, { key: "z", ctrlKey: true });
 		expect(textarea.value).toBe("日本");
 	});
+
+	it("folds WebKit's commit of a composition into its step", () => {
+		const t0 = 9_500_000;
+		vi.setSystemTime(t0);
+		const step = (inputType: string, value: string): void => {
+			textarea.dispatchEvent(new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType, data: value }));
+			textarea.value = value;
+			textarea.dispatchEvent(new InputEvent("input", { bubbles: true, inputType }));
+		};
+		step("insertCompositionText", "か");
+		step("insertCompositionText", "かな");
+		step("deleteCompositionText", "");
+		step("insertFromComposition", "仮名");
+		textarea.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "仮名" }));
+		press(textarea, { key: "z", ctrlKey: true });
+		expect(textarea.value).toBe("");
+	});
 });
 
 describe("keys", () => {

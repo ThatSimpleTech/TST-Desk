@@ -66,6 +66,12 @@ function historyOf(el: Field): History {
 /** Record the field as it is, before the edit *event* describes. */
 export function beforeEdit(el: Field, inputType: string, data: string | null, now = Date.now()): void {
 	const h = historyOf(el);
+	// WebKit commits or cancels a composition with these: they belong to the
+	// composition's own step, never one of their own (round 3 review).
+	if ((inputType === "insertFromComposition" || inputType === "deleteCompositionText") && h.run === "insertCompositionText") {
+		h.redo = [];
+		return;
+	}
 	// Typing a word, or deleting a run of characters, is one step, as in a
 	// browser's own undo; a space or a pause ends it.
 	const runnable =
