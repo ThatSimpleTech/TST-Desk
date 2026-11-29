@@ -63,7 +63,7 @@
 		// JOURNEY1-10: what each role really does, where the choice is made.
 		brain: {
 			name: "Brain",
-			job: "Answers the first two model calls of each chat, and any plan-mode turn. Every reply names the model that wrote it.",
+			job: "Answers the first two model calls of each chat, and any plan-mode turn. On TST Desk's own engine, every reply names the model that wrote it.",
 		},
 		worker: {
 			name: "Worker",

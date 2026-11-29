@@ -45,6 +45,20 @@ def test_a_restored_count_routes_as_before_the_restart() -> None:
     assert router.record_turn_start() == "worker"
 
 
+def test_an_unattended_runs_steps_are_not_new_messages() -> None:
+    from tstd.loop import brain_opens_this_message
+    from tstd.session import Session
+
+    session = Session("/tmp/ws")
+    session.brain_every_message = lambda: True
+    config = object()
+    assert brain_opens_this_message(session, config) is True  # type: ignore[arg-type]
+    session.autonomy = True
+    assert brain_opens_this_message(session, config) is True, "the run's first message"  # type: ignore[arg-type]
+    session.autonomy_turns = 1
+    assert brain_opens_this_message(session, config) is False, "a continue prompt"  # type: ignore[arg-type]
+
+
 @pytest.fixture
 async def fleet(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Fleet]:
     made = Fleet(monkeypatch)

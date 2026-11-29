@@ -447,6 +447,8 @@ function reduce(event: DaemonEventUnion): void {
 	if (event.type === "error") {
 		settings.refreshingCards = false;
 		settings.savingWindowTier = null;
+		// A refused switch must not leave it greyed out (TD-5393 review).
+		settings.savingBrainEveryMessage = false;
 	}
 	if (event.type === "preset_roles" && event.preset === settings.editPreset) {
 		settings.editRoles = {

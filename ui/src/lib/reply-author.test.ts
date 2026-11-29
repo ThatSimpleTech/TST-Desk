@@ -64,4 +64,22 @@ describe("who wrote each reply", () => {
     store.applyEvent(text("r2", "b"));
     expect(state.messages.some((m) => m.role === "notice")).toBe(false);
   });
+
+  it("seals the Brain's reply when the Worker takes over mid-turn", () => {
+    // TD-5393 review: the notice was pushed under the open Brain row, which
+    // then never completed.
+    const { store, state } = chat();
+    store.applyEvent(said("r1", "brain", "acme/sonnet-large"));
+    store.applyEvent(text("r1", "Plan: two steps."));
+    store.applyEvent(said("r2", "worker", "acme/haiku-small"));
+    store.applyEvent(text("r2", "Step one done."));
+    store.applyEvent(done());
+    const rows = state.messages.map((m) => [m.role, m.complete]);
+    expect(rows).toEqual([
+      ["assistant", true],
+      ["notice", true],
+      ["assistant", true],
+    ]);
+    expect(state.messages[2].text).toBe("Step one done.");
+  });
 });

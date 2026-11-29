@@ -377,6 +377,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       const author = { tier: event.tier, model: event.model };
       state.authors[event.response_id] = author;
       if (state.lastTier !== null && state.lastTier !== event.tier) {
+        // A hand-over mid-turn: the reply so far is the other tier's and
+        // is done, or it would stay open under the notice (TD-5393 review).
+        sealInFlightAssistant(state);
         state.messages.push({
           id: ctx.allocateId(),
           role: "notice",
