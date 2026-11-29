@@ -7,43 +7,48 @@
 
 import bodyCss from "./components/chat/markdown-body.css?inline";
 import hljsCss from "./hljs-theme.css?inline";
-import katexCss from "katex/dist/katex.min.css?inline";
 
-// KaTeX's @font-face rules name fonts by relative URL, which a stylesheet
-// built from a string cannot resolve. The document-level import in
-// markdown-katex.ts declares the same faces, and font faces reach into a
-// shadow root from the document, so the copy here drops them.
-const FONT_FACE = /@font-face\s*\{[^}]*\}/g;
-const MESSAGE_CSS = [bodyCss, hljsCss, katexCss.replace(FONT_FACE, "")].join("\n");
+const MESSAGE_CSS = [bodyCss, hljsCss].join("\n");
 
-let shared: CSSStyleSheet | null | undefined;
+const sheets = new Map<string, CSSStyleSheet | null>();
 
-/** One stylesheet every message root adopts, or null where that is unsupported. */
-function sharedSheet(): CSSStyleSheet | null {
-	if (shared !== undefined) return shared;
+/** One stylesheet per CSS text, shared by every root; null where unsupported. */
+function sharedSheet(css: string): CSSStyleSheet | null {
+	if (sheets.has(css)) return sheets.get(css) ?? null;
+	let sheet: CSSStyleSheet | null = null;
 	try {
-		const sheet = new CSSStyleSheet();
-		sheet.replaceSync(MESSAGE_CSS);
-		shared = sheet;
+		sheet = new CSSStyleSheet();
+		sheet.replaceSync(css);
 	} catch {
 		// No constructable stylesheets (an older WebKit, jsdom): each root
 		// carries its own <style> instead.
-		shared = null;
+		sheet = null;
 	}
-	return shared;
+	sheets.set(css, sheet);
+	return sheet;
+}
+
+/** Add *css* to the shadow root *root* once, adopted where it can be. */
+export function addRootStyles(root: ShadowRoot, css: string): void {
+	const sheet = sharedSheet(css);
+	if (sheet !== null && "adoptedStyleSheets" in root) {
+		if (!root.adoptedStyleSheets.includes(sheet)) {
+			root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+		}
+		return;
+	}
+	const mark = String(css.length) + ":" + css.slice(0, 40);
+	if ([...root.querySelectorAll("style")].some((s) => s.dataset.css === mark)) return;
+	const style = document.createElement("style");
+	style.dataset.css = mark;
+	style.textContent = css;
+	root.prepend(style);
 }
 
 /** Give *host* an open shadow root with the message styles; return the element to render into. */
 export function attachMessageRoot(host: HTMLElement): HTMLDivElement {
 	const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-	const sheet = sharedSheet();
-	if (sheet !== null && "adoptedStyleSheets" in root) {
-		root.adoptedStyleSheets = [sheet];
-	} else {
-		const style = document.createElement("style");
-		style.textContent = MESSAGE_CSS;
-		root.append(style);
-	}
+	addRootStyles(root, MESSAGE_CSS);
 	const body = document.createElement("div");
 	body.className = "markdown";
 	root.append(body);

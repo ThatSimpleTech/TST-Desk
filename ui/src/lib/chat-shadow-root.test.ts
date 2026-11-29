@@ -4,8 +4,9 @@
 // a reply's markup was reachable by the app's selectors and inside reach of
 // its styles. Each message now renders in its own shadow root.
 
-import { afterEach, describe, expect, it } from "vitest";
-import { mount, tick, unmount } from "svelte";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { flushSync, mount, tick, unmount } from "svelte";
+import { markdownProps } from "./test-markdown-props.svelte";
 import Markdown from "./components/chat/Markdown.svelte";
 import { deepQuery, deepText } from "./shadow-query.test-util";
 
@@ -44,9 +45,43 @@ describe("a chat message in its own shadow root", () => {
 		const root = host?.shadowRoot;
 		expect(root).toBeTruthy();
 		const kinds = [...root!.children].map((el) => el.tagName.toLowerCase());
-		// jsdom has no constructable stylesheets, so the styles ride as <style>.
+		// Styles are adopted, or ride as <style> where that is unsupported.
 		expect(kinds.filter((k) => k !== "style")).toEqual(["div"]);
 		expect(root!.querySelector(".markdown strong")?.textContent).toBe("hello");
+		// The app's reset, focus ring and reduced motion stop at the boundary;
+		// the message's own styles carry them (review of TD-5398).
+		const css = [
+			...[...root!.querySelectorAll("style")].map((s) => s.textContent ?? ""),
+			...(root!.adoptedStyleSheets ?? []).flatMap((sheet) => [...sheet.cssRules].map((r) => r.cssText)),
+		].join("\n");
+		expect(css).toContain("box-sizing: border-box");
+		expect(css).toContain(":focus-visible");
+		expect(css).toContain("prefers-reduced-motion");
+		expect(css).not.toContain(".katex"); // only once math is in the message
 	});
 
+	it("streams in place, then hydrates math inside its own root when the stream ends", async () => {
+		const props = markdownProps("Euler:", true);
+		app = mount(Markdown, { target: document.body, props });
+		await tick();
+		props.text = "Euler:\n\n```math\nE = mc^2\n```";
+		flushSync();
+		await tick();
+		const host = document.body.querySelector(".markdown-host");
+		expect(document.body.querySelectorAll(".markdown-host")).toHaveLength(1);
+		// Live: the placeholder is there, not yet KaTeX.
+		expect(deepQuery(document.body, ".md-katex-ph")).not.toBeNull();
+		props.live = false;
+		flushSync();
+		await vi.waitFor(() => expect(deepQuery(document.body, ".katex")).not.toBeNull());
+		// The math and its styles are in the message's root, not the app's.
+		expect(document.querySelector(".katex")).toBeNull();
+		const root = host!.shadowRoot!;
+		const adopted = (root.adoptedStyleSheets ?? []).map((sheet) =>
+			[...sheet.cssRules].map((rule) => rule.cssText).join("\n"),
+		);
+		const styles = [...[...root.querySelectorAll("style")].map((s) => s.textContent ?? ""), ...adopted];
+		expect(styles.some((css) => css.includes(".katex"))).toBe(true);
+		expect(styles.some((css) => css.includes("@font-face"))).toBe(false);
+	});
 });

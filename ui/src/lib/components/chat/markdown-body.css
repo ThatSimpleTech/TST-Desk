@@ -1,7 +1,32 @@
 /* A chat message's own styles (CHAT-01). The message renders in a shadow
    root, so nothing outside it styles it and nothing in it styles the app;
    these rules are adopted by that root alone. Design tokens are custom
-   properties, which inherit through the boundary. */
+   properties, which inherit through the boundary. The app's reset, focus
+   ring and reduced motion (app.css) stop at the boundary, so they are
+   repeated here. */
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+	margin: 0;
+	padding: 0;
+}
+
+:focus-visible {
+	outline: 2px solid var(--color-accent);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	*,
+	*::before,
+	*::after {
+		animation-duration: 0.01ms !important;
+		animation-iteration-count: 1 !important;
+		transition-duration: 0.01ms !important;
+	}
+}
+
 .markdown {
 	font-size: var(--text-base);
 	line-height: var(--leading-normal);
