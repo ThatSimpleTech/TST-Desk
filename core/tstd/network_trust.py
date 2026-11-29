@@ -168,17 +168,23 @@ def _httpx_takes(entry: str) -> bool:
 
 
 def recheck() -> None:
-    """Stop passing on a ``network.ca_file`` removed since it was applied.
+    """Stop passing on a ``network.ca_file`` removed or broken since it was applied.
 
     Every client reads ``SSL_CERT_FILE`` when it is built; a file deleted
     while the daemon runs would make each one fail (review round 9).
     """
     path = _set_by_us.get("SSL_CERT_FILE")
-    if path and os.environ.get("SSL_CERT_FILE") == path and not os.path.isfile(path):
-        _set("SSL_CERT_FILE", None)
-        problem = f"network.ca_file {path} was removed while TST Desk was running"
-        if problem not in _problems:
-            _problems.append(problem)
+    if not path or os.environ.get("SSL_CERT_FILE") != path:
+        return
+    # Loaded again, not just found: a file rewritten empty or not PEM fails
+    # every client too (review round 10).
+    usable, why = usable_ca_file(path)
+    if usable:
+        return
+    _set("SSL_CERT_FILE", None)
+    problem = f"{why} (it changed while TST Desk was running)"
+    if problem not in _problems:
+        _problems.append(problem)
 
 
 def proxy_problem(value: str) -> str:

@@ -432,5 +432,16 @@ def test_a_ca_file_removed_while_running_is_dropped(tmp_path: Path) -> None:
     Path(ca).unlink()
     network_trust.recheck()
     assert "SSL_CERT_FILE" not in os.environ
-    assert "was removed" in network_trust.problems()[0]
+    assert "was not found" in network_trust.problems()[0]
+    assert "changed while TST Desk was running" in network_trust.problems()[0]
+    httpx.AsyncClient()
+
+
+def test_a_ca_file_rewritten_empty_while_running_is_dropped(tmp_path: Path) -> None:
+    ca = _ca(tmp_path)
+    network_trust.apply(ca, None)
+    Path(ca).write_text("", encoding="utf-8")
+    network_trust.recheck()
+    assert "SSL_CERT_FILE" not in os.environ
+    assert "not a PEM certificate bundle" in network_trust.problems()[0]
     httpx.AsyncClient()
