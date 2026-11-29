@@ -117,6 +117,32 @@ describe("the folder trust card", () => {
     });
   });
 
+  it("says why a file is not covered, and sends no hash for it", () => {
+    component = mount(FolderTrustCard, { target });
+    wall({
+      folder: "/work/repo",
+      state: "pending",
+      files: [
+        {
+          kind: "instructions",
+          path: "AGENTS.md",
+          text: "Token: [hidden: 300 characters]",
+          hidden: 1,
+          refusal: "A value in it that looks like a key is over 200 characters.",
+        },
+      ],
+    });
+    expect(target.textContent).toContain("over 200 characters");
+    expect(target.textContent).not.toContain("value hidden");
+    button("Trust this folder")?.click();
+    expect(clientSent).toContainEqual({
+      type: "decide_folder_trust",
+      session_id: "s1",
+      trust: true,
+      shown: {},
+    });
+  });
+
   it("says when only new kinds wait", () => {
     component = mount(FolderTrustCard, { target });
     wall({

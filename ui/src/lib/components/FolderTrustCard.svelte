@@ -60,7 +60,9 @@
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
 								{/if}
-								{#if (file.hidden ?? 0) > 0}
+								{#if file.refusal}
+									<span class="lede">{file.refusal}</span>
+								{:else if (file.hidden ?? 0) > 0}
 									<span class="lede"
 										>{file.hidden} value{file.hidden === 1 ? '' : 's'} hidden: {file.hidden === 1
 											? 'it looks'

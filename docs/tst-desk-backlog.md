@@ -15829,7 +15829,7 @@ The audit of 0.5.10, new defects 1–3.
 - [x] The agent's own writes never record trust; a declined or undecided folder stays untrusted whoever writes, and a decline withholds the person's own edits.
 - [x] 0.5.10's own-trust list is not read.
 - [x] A steering accept is trusted only when the text it changed was; both hashes are of the texts held, not the disk.
-- [x] The trust card hashes the bytes it shows, read once; a file with a secret-shaped part gets no hash and says why.
+- [x] The trust card hashes the bytes it shows, read once. (A file with a secret-shaped part got no hash; TD-5401 replaces that.)
 
 **Size:** 3 · **Status:** Done
 
@@ -15854,3 +15854,14 @@ The audit of 0.5.10, start heartbeat (PARTIAL).
 - [x] An unreadable data_version.json is left as it is.
 
 **Size:** 2 · **Status:** Done
+
+### TD-5401 — A file with secret-shaped text can be trusted from the card
+
+The audit of 0.5.11, new defect 6.
+
+- [x] The hash is of the file's bytes; a secret-shaped value is masked for display only, with a mark naming its length, and the card counts them.
+- [x] A mask covers only a secret's own alphabet; a private key only as a whole BEGIN … END block of base64 lines; prose is never hidden.
+- [x] Trust is refused, and the card says why, for a mask over 200 characters, a key block over 8 KB, a key header with no END, or text the window would receive altered.
+- [x] `ssh://git@…`, `OPENAI_API_KEY=your-key-here` and `postgres://app:app@localhost` can be trusted.
+
+**Size:** 3 · **Status:** Done

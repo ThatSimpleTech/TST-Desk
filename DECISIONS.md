@@ -21022,3 +21022,16 @@ holds every model call by session; the tracker now starts from those totals
 flushes a chat's queued calls first, so a loop that restarts in the same run
 counts them too. Budgets beyond one chat (per day, per workspace) remain
 separate work (DOCS-03).
+
+## 2026-11-29 — TD-5401: the trust card masks for display only, within the manager's limits (Class B)
+
+`FolderTrustFile` loses 0.5.11's `secret` flag for `hidden` (a count) and
+`refusal` (why Trust does not cover a file). The hash is of the raw bytes
+again. The limits are the manager's: a mask covers only
+`[A-Za-z0-9_\-./+=]`; a private key only as a whole BEGIN … END block of
+base64 lines of 64 or fewer; a mask over 200 characters, a block over 8 KB,
+a header with no END, or card text the outbound redaction would still
+change, gets no hash. A 0.5.11 window with this daemon trusts such files
+without saying how many values it hides; this window with a 0.5.11 daemon
+gets no hash for them, as before.
+
