@@ -72,6 +72,11 @@ def test_hosts_are_the_hosted_https_ones() -> None:
         "",
     ]
     assert network_trust.https_hosts(urls) == ["api.example.com", "models.corp:8443"]
+    # An IPv6 host keeps its brackets, so the probe's URL parses (round 7).
+    v6 = network_trust.https_hosts(["https://[2001:db8::1]:8443/v1", "https://[2001:db8::2]/v1"])
+    assert v6 == ["[2001:db8::1]:8443", "[2001:db8::2]"]
+    for host in v6:
+        httpx.URL(f"https://{host}/")
 
 
 class _Failing(httpx.AsyncBaseTransport):

@@ -1869,9 +1869,9 @@ class NetworkConfig(BaseModel):
 
     The OS certificate store is always trusted. ``ca_file`` adds a PEM bundle
     (an inspecting proxy's root, say); ``proxy`` sends outbound requests
-    through a proxy (an ``http`` or ``https`` address with a host and port). A
-    loopback address never takes
-    the proxy. The desktop shell's updater reads the same two keys.
+    through a proxy (an ``http`` or ``https`` address with a host and port).
+    A loopback address never takes the proxy. The desktop shell's updater
+    reads the same two keys.
     """
 
     model_config = ConfigDict(extra="forbid")

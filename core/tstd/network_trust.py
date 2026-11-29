@@ -218,7 +218,10 @@ def https_hosts(base_urls: Iterable[str]) -> list[str]:
         parts = urlsplit(url)
         if parts.scheme != "https" or not parts.hostname:
             continue
-        host = parts.hostname + (f":{parts.port}" if parts.port else "")
+        # An IPv6 address keeps its brackets, or the probe's URL is invalid
+        # (review round 7).
+        name = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        host = name + (f":{parts.port}" if parts.port else "")
         if host not in found:
             found.append(host)
     return found
