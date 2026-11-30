@@ -276,9 +276,11 @@ export function sentComments(entries: readonly TimelineEntry[]): SentComment[] {
       live.push({ comment, from, start: a.start_line, end: a.end_line });
     }
   }
-  // Every write with a diff, in log order.
+  // Every write of the session's own with a diff, in log order. A worker's
+  // (TD-5423) is left out: in a worktree its diff names the worker's copy,
+  // and the folder the person commented on did not change.
   for (const entry of entries) {
-    if (entry.kind !== "tool_result") continue;
+    if (entry.kind !== "tool_result" || entry.workerId !== undefined) continue;
     const diff = entry.details.diff;
     if (typeof diff !== "string" || diff === "") continue;
     for (const section of parseDiffSections(diff)) {

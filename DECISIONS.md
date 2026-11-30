@@ -22149,3 +22149,17 @@ own events are not relayed and keep the log's behaviour, and the guarantee is
 needed only where a cancel of another task (the worker) can land mid-add. The
 cost: a cancel waits for the slowest subscriber of one event, which is bounded
 by the save it waits on.
+
+**Review comments skip a worker's writes.** `sentComments`
+(`ui/src/lib/review-comments.ts`) resolved, outdated or moved a person's
+comment on any `tool_result` diff naming its file, a worker's too. A worktree
+worker's diff names its own copy (worktrees are on by default), so a comment
+on the main folder's file read "resolved" though that file never changed. It
+now reads only the session's own writes, as the Files pane does. The other UI
+readers of tool results were checked: the chat, the Files pane and the Work
+stack (which folds the Files pane) already skip worker entries; the approval,
+question and plan stores pair a result with its own call id, which is unique
+to the run; the screen, cursor and design-pick stores pair a computer-use
+call with its own result by id and are about this computer's screen, which a
+worker's call drives too; the permissions panel opens on a refusal of this
+computer's grants, which is accurate for a worker's call.
