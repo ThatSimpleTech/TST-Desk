@@ -21788,3 +21788,240 @@ optional `model_calls`). Its v1 fixture now builds the whole
 v1 schema, since v9 alters every v1 table. Round 3 moved the round-2
 column tests to a `Chain` over the changed file, and through `AuditStore`
 they now expect the file set aside.
+
+## 2026-11-30 — TD-5421: the Audit view's rows, pages and export (Class B)
+
+**Protocol.** Four messages: `get_audit_rows` → `audit_rows` (one page) and
+`export_audit` → `audit_exported` (a file in the daemon's exports folder,
+never a client path, as `export_usage`). The plan named only the first pair;
+the window's Export button needs the whole filtered set, which the window
+must not assemble itself from pages (AGENTS §6: it shows what the daemon
+sent), so the export is its own verb. Both are in `peer_policy.LOOPBACK_VERBS`
+and `data_version.READ_ONLY_MESSAGES`. `export_usage` was not the gate to copy:
+it is in `PHONE_OPEN`, so a phone may export usage; the audit verbs refuse a
+phone, the legacy remote token and another computer (`loopback_only`), and
+answer only the connection that asked. Wire models are in
+`core/tstd/audit_wire.py` (filters, one row, the chain check), imported by
+`protocol.py`.
+
+**One flat row.** Every kind (tool call, decision, judgment, hook run,
+network egress, model call) is one `AuditRow`: `source`, `kind`, `id`, `ts`,
+`session_id`, `tool`, `decision_class`, `decision` (the outcome: status,
+label, result, verdict), `approver`, `tool_call_id`, `summary`, and `detail`
+for the rest. So a table, a filter and a CSV header all read the same fields;
+TD-5423 adds `worker_id` and `parent_call_id` as two more optional fields and
+to `ROW_COLUMNS`. A set filter a kind has no field for drops that kind.
+Steers and questions are not in the story's list and are not shown.
+
+**Approvals: what is recorded, and what is not.** The audit log has no record
+of who approved a call or from which device: `allowed_calls` holds only the
+shell allow list entries that let a call run without asking (TD-5103).
+`approver` is that entry, labelled "Allowed by" in the view. Recording real
+approvals (a new chained table, schema v10, a data-format question for older
+builds) is not decided here: it changes the audit schema and the chain, so it
+is put to the manager, and the story's first criterion stays open.
+
+**Reading.** Through `audit_spend.sources` with `every_table=True`: the
+store's connection, the kept writes (now every table, `audit_ops.kept_tables`,
+not only model calls), audit.db read-only when the run records in memory, and
+every kept file read-only and checked by `check_values`. A file that cannot be
+read (or holds a value of the wrong kind) raises `AuditUnreadable` naming it:
+the view and the export answer with an error rather than a short list. Every
+text value is redacted again on the way out (a kept file need not have been
+written by TST Desk).
+
+**Pages.** Keyset, newest first by (time, file, kind, id); the cursor is that
+tuple as opaque JSON, so rows recorded while someone pages never shift a page.
+Each table of each file is asked for one page plus one, merged and cut, which
+also says whether more follow. Default 100, at most 200 rows; text over 2,000
+characters is cut in a page with "(N more characters)", whole in the export.
+The chain check (one `verify_chain`, in the writer's turn with the rows) is on
+the first page only.
+
+**Export.** Unlike the usage export (TD-5420 refuses when Doctor's row
+fails), a broken chain still exports: the rows are the evidence, and the
+header says `broken` and names the first bad row. Status from the
+`ChainReport`: `unchecked` for a log not checked just now, a missing marker
+the keychain could not confirm, rows whose key is not here, or a run in
+memory; `broken` for a bad row, a set-aside or an unreadable kept file;
+`unsigned` for unsigned rows; else `ok`. Lost or waiting writes are left to
+Doctor, as the usage export's gate leaves them. JSONL leads with
+`{"chain": …}`; CSV with a header row and a value row for the check, then the
+rows' header (no `#` comment: spreadsheets have no comment syntax). CSV cells
+a spreadsheet would run as a formula get a leading `'`: tool arguments are
+text a model wrote. The file is created 0600. `tst audit export` sends
+`export_audit` over loopback and copies the daemon's file to `-o` (0600) or
+stdout, rather than paging `get_audit_rows`, so the CLI and the window export
+the same bytes and no page has to fit the client's frame limit.
+
+## 2026-11-30 — TD-5421, review round 1: what the view checks, and what the header says (Class B)
+
+**A file is checked before it is filtered.** The view filters in SQL, so a
+value of the wrong kind in a file no chain covers (a text time under `until`,
+a BLOB session under a session filter) was dropped, not named. Every table a
+read touches is now checked first (`audit_rows_check`): there as a table
+unless the file's own `schema_migrations` version predates the step that made
+it (worked out from `MIGRATIONS`, not a hand list), no column shadowing the
+rowid, and every value one the view can show and the filters can match. Every
+file but the in-memory kept writes is checked, `audit.db` too: it costs a scan
+per table per page, and a hand edit there is otherwise dropped by a filter
+while the chain only says "broken".
+
+**The header names what was chain-checked.** `AuditChainCheck` gains
+`checked_sources` (audit.db, the log recording now) and `unchecked_sources`
+(every other file the rows came from). With any unchecked source the status is
+never `ok` (`ok` and `unsigned` become `unchecked`, the detail names the
+files): once the set-aside note is deleted, a forged row in a kept file was
+exported under "intact". The status order is the documented one: a bad row, a
+set-aside or an unreadable kept file is `broken` before an unanchored marker
+is `unchecked`.
+
+**Kept writes sort where they will land.** A write a lock kept is shown under
+source `kept audit writes` but numbered and ordered as the `audit.db` row it
+will become (the table's next AUTOINCREMENT number, in landing order), so a
+cursor past it still holds when it lands between pages. If the numbers cannot
+be read, they start at 1 as before: a page may then repeat a row, never skip one.
+
+**Scrubbing and files.** `audit_conn.said` scrubs before it shortens (a token
+cut in half no longer matches its pattern); the export scrubs every text it
+writes, header included, and the kept file's name in each row; the CLI scrubs
+what it prints. Export files are `audit-<UTC time to the microsecond>-<8 hex>`
+and opened with `O_EXCL`; `tst audit export -o` narrows an existing file to
+0600 before writing.
+
+**The window.** The store frees a page and an export when the connection drops
+(and asks again for a lost page once it is back), clears rows, cursor and
+check when the filters change, offers no Load more after a failed reload, and
+lists a row once. The date inputs show the dates the store filters by.
+
+## 2026-11-30 — TD-5421: an approvals table, schema v10 (Class B, the manager's decision)
+
+The manager decided the open question: TD-5421 adds the table criterion 1
+needs. "Record the approver as a device kind plus name or id ... Never store a
+token or key in it. Cover it in the chain check and the export."
+
+**The table.** `approvals` (chained, insert-only): `session_id` (references
+`sessions`), `tool_call_id`, `outcome`, `approver_kind`, `approver`, `reason`,
+`ts`, and the chain columns, made in the table from the start. One row per
+decided approval, written by the session's audit writer (the same chained
+insert, kept on a lock like every write). Covered by every part of TD-5420:
+`DATA_COLUMNS` / `ROWID_ALIAS` / `CHAINED_TABLES`, the expected structure from
+`MIGRATIONS`, verification, kept writes, set-aside files, Doctor, the view
+and the export.
+
+**Outcome values**, the ones the daemon really has: `approved`, `denied`
+(Approve, Deny, or Always allow refused by a stricter `never` rule, with that
+rule as the reason), `always_allowed` (a rule was saved; Always allow that
+saved none, for a worker's call or an untrusted config, is `approved`),
+`skip_all` (the skip-all switch released it), `stopped` (Stop answered the
+card), `timed_out` (`approval_timeout_seconds`). A cancelled session's parked
+call is not recorded: it was never decided, and the call never ran.
+
+**Approver kinds**, the ones the daemon can tell apart from the connection:
+`window` (loopback with the window's `local_card` hello feature),
+`os_notification` (the window's Approve or Deny with `via: "os_notification"`,
+which the main window adds for the notification's buttons, TD-5320; believed
+only from the window), `cli` (any other loopback client: `tst run`, `tst attach`,
+a script), `phone` and `paired_computer` (named by the paired-device record;
+its id when the record is gone), `remote_token` (the legacy token, no device),
+and `tst_desk` (no person: a timeout, or a Stop with no connection). The
+manager's list named the first five; the last two exist in the daemon, so they
+are recorded as what they are rather than folded into another kind. Review
+round 2: `phone` and `paired_computer` are the kind of the device record the
+connection authenticated with (read from the registry at the handshake,
+`WSServer.device_kind_of`), never the peer's `machine` flag, which a hello's
+`bridge` feature sets: a modified phone, the legacy token or a loopback client
+saying `bridge` was recorded as a paired computer. Without a device record a
+remote connection is `remote_token` and a loopback one `window` or `cli` (the
+window is still told apart by `local_card`: the window and the CLI present the
+same loopback token, so nothing authenticated tells them apart). Questions
+(`ask_user`) and plan reviews are not approvals in the code and are not
+recorded here; questions keep their own `questions` table.
+
+**Join.** Revised in review round 2. Joined by session and tool call id, the
+newest approval attached to any call with that id: models repeat ids across
+turns (`call_0`), so a phone approval at t=500 showed on an unasked `fs_read`
+at t=10, and the approver filter returned both. A time bound would not fix it
+(an earlier approval would attach to a later unasked call). Now `approvals`
+has `tool_call` (v10 is unreleased, so the table changed in place), the
+`tool_calls` row it decided: the audit writer holds the decision of a call
+still waiting on its result and writes it in the same op as that call's row,
+by `Insert.refs` as `allowed_calls` does, so the id is that file's and cannot
+be another call's. The view joins by that id alone. A decision with no
+waiting call (an external import's synthetic id, a worker's prefixed id, a
+Grok permission asked before its call; review round 3: one whose call is
+already waiting under the same id is linked like any call) is written at
+once naming none, and so is one for an id two waiting calls share (round 3); so is a held one when the
+turn ends without the result, the same id is called again first, or TST Desk
+quits. The cost: an approval's row lands when its call finishes, not when it
+is decided (its `ts` is still the decision's), and a crash in between loses it
+along with the call's own row, which was never written either. `tool_calls`
+is unchanged: a column added there would need every older kept file's reader
+to know it.
+
+**The view.** The allow-list text, called `approver` before, is now
+`allowed_by`, with its own filter; `approver` is the device name, and the
+approver filter matches the kind or the name. New row fields:
+`approval_outcome`, `approver_kind`, `approver`, `approval_ts`; a new kind,
+`approval`, lists each decision; an ordinary denied call has its tool call
+row too (its result is the refusal), with the approval linked (review rounds
+5 and 6; the cases the Join paragraph lists, such as a worker's call before
+TD-5423, name none).
+
+**The genesis of a table added after v9.** "A table a later migration adds must
+insert its own genesis row in that migration" could not hold: a migration
+cannot sign, and an unsigned genesis fails Doctor. Instead the chain makes a
+signed genesis, the first time it is used, for a table a step after v9 added,
+while that table is empty (`Chain._late_genesis`). One with rows and no
+genesis is still reported removed. It opens no gap: such a table starts empty,
+so its genesis covers no row, and emptying it is removing its newest rows,
+which the chain does not claim to detect. `SCHEMA_V9` now alters only the
+eleven tables it always did, so its SQL, and every v9 database, stay the same.
+
+**DATA_FORMAT stays 2.** By the manager's decision, schema v9 (the chain), v10
+(this) and v11 (TD-5423) ship together in 0.5.14 under DATA_FORMAT 2: no
+release has v9 without v10, so there is no older build to protect with a
+format bump.
+
+## 2026-11-30 — TD-5421: a newer audit schema is set aside as "newer", not tampered (Class B, the manager's decision, revised in review round 2)
+
+"A build that meets a newer audit schema than it knows should open the log
+read-only and say so, not set it aside as 'tampered'. Tampered should mean a
+broken chain, not an older build."
+
+**First rule, replaced.** An `audit.db` whose `schema_migrations` held a
+version greater than `len(MIGRATIONS)` was opened the way a newer data folder
+is: this run recorded in memory, and Doctor's row said "not checked" (warn).
+Review round 2 found it wrong twice over. For a folder that is still
+writable, after a downgrade and "Continue with a backup" (TD-5399) audit.db
+keeps its newer schema, so every later start recorded audit and spend in
+memory only, gone after a restart, with no window notice. And one
+`INSERT INTO schema_migrations` by someone who can write the folder did the
+same while the app kept working, turned a set-aside's failing Doctor row into
+a warning and the export into "unchecked".
+
+**The rule now.** When audit.db's schema version is one this build does not
+know and the folder is not marked newer (`data_version.json`; that path stays
+read-only as it is), the file is set aside like a tampered one but as
+`audit.db.newer-<stamp>` (0600, with its `-wal`/`-shm`, never deleted),
+noted in `audit.tampered.json` with why "written by a newer TST Desk (schema
+vN); this version cannot check it", and a new audit.db is started on disk at
+once, so recording to disk never stops. At open, after a failed write and for
+a file put at the path mid-run alike (`GuardedStore._problem` returns a
+`StructureMismatch` of kind `newer`). Spend, budgets, the usage report and the
+Audit view read it read-only like every kept file (`KEPT_PREFIXES`). It keeps
+the manager's intent: the file is never called tampered or changed.
+
+**A version bump now fails Doctor like any set-aside.** This build cannot
+vouch for the rows of a file it cannot check, so Doctor's audit row fails for
+it as for every set-aside, in its own words ("written by a newer TST Desk,
+which this version cannot check"; never "changed outside TST Desk"; a mix of
+files names both), and the view's and export's check is `broken` and names it
+among the unchecked sources. So bumping the version to hide an edit no
+longer turns a failure into a warning. The same round closed the sibling
+path: Doctor's in-memory row, the view's in-memory check and the usage
+export's gate now fail while the note names a set-aside, so marking the
+folder newer in `data_version.json` does not hide one either.
+
+TD-5420's test that a claimed newer version is "not believed" is restored,
+adapted: it is set aside as `newer`, not `tampered`, and Doctor fails.

@@ -19,7 +19,7 @@ import pytest
 
 from tests.audit_chain_helpers import FakeKeychain, fill, raw
 from tstd.audit import MIGRATIONS, AuditStore
-from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES
+from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, V9_TABLES
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_marker import MARKER_FILE, chain_begun_account
 from tstd.audit_verify import REMOVED_WHY
@@ -50,7 +50,9 @@ def _assert_removed_and_still_recording(db: Path) -> None:
             "SELECT prev_hash FROM turns ORDER BY id DESC LIMIT 1"
         ).fetchone()[0]
         assert prev == "removed"
-        assert store._conn.execute("SELECT COUNT(*) FROM chain_genesis").fetchone()[0] == 0
+        # No genesis over rows that exist: only an empty table may get one.
+        named = [r[0] for r in store._conn.execute("SELECT table_name FROM chain_genesis")]
+        assert [t for t in named if store._conn.execute(f"SELECT 1 FROM {t}").fetchone()] == []
         report = store.verify_chain()
         assert report.first_bad is not None
         assert report.first_bad.why == REMOVED_WHY
@@ -88,14 +90,13 @@ def test_without_a_keychain_the_marker_is_a_0600_file(db: Path) -> None:
 
 def test_a_downgraded_schema_running_v9_again_is_reported(db: Path) -> None:
     _chained_log(db)
-    drops = "".join(
-        f"ALTER TABLE {t} DROP COLUMN {c};" for t in CHAINED_TABLES for c in CHAIN_COLUMNS
-    )
+    drops = "".join(f"ALTER TABLE {t} DROP COLUMN {c};" for t in V9_TABLES for c in CHAIN_COLUMNS)
     raw(
         db,
         "UPDATE turns SET tokens = 999 WHERE id = 2;"
         + drops
-        + "DROP TABLE chain_genesis; DELETE FROM schema_migrations WHERE version = 9;",
+        + "DROP TABLE chain_genesis; DROP TABLE approvals;"
+        " DELETE FROM schema_migrations WHERE version >= 9;",
     )
     _assert_removed_and_still_recording(db)
 

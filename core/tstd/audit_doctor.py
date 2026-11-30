@@ -23,6 +23,19 @@ SET_ASIDE_FIX = (
     f"delete {NOTE_FILE} in the data folder and Doctor stops reporting it."
 )
 
+NEWER_FIX = (
+    "Keep each file set aside as newer as it is: it holds a newer TST Desk's records, which "
+    "this version reads for spend and the Audit view but cannot check. Update TST Desk to "
+    "check it; if no newer TST Desk ever used this data folder, find out who could write to "
+    "it. TST Desk records in the new audit.db. Once this is dealt with, delete "
+    f"{NOTE_FILE} in the data folder and Doctor stops reporting it."
+)
+
+#: For a newer log set aside beside a changed one (TD-5421, review round 2).
+_NEWER_TOO = (
+    "A file set aside as newer is read but cannot be checked here: update TST Desk to check it."
+)
+
 UNREADABLE_FIX = (
     "Move each file named out of the data folder and keep it somewhere else: it is the "
     "evidence. Until then every chat pauses when it starts, and Resume goes on without "
@@ -102,30 +115,56 @@ def _named(note: TamperNote) -> str:
     return f"{text} ({note.count} times, the last at {note.at})" if note.count > 1 else text
 
 
+def _set_aside_lead(notes: tuple[TamperNote, ...]) -> tuple[str, str]:
+    """Why the logs were set aside, and the fix: a newer TST Desk's is never "changed".
+
+    TD-5421, review round 2: a log whose schema version this build does not
+    know is set aside too, and fails Doctor like any set-aside (its rows
+    cannot be vouched for here), in words that do not accuse anyone.
+    """
+    newer = sum(1 for n in notes if n.newer)
+    if not newer:
+        return (
+            "The audit log was changed outside TST Desk or could not be read, so it was set "
+            "aside and a new log started",
+            SET_ASIDE_FIX,
+        )
+    if newer == len(notes):
+        return (
+            "The audit log was written by a newer TST Desk, which this version cannot check, "
+            "so its rows cannot be vouched for here; it was set aside and a new log started",
+            NEWER_FIX,
+        )
+    return (
+        "Audit logs were set aside and a new log started: some were changed outside TST "
+        "Desk or could not be read, and some were written by a newer TST Desk, which this "
+        "version cannot check",
+        f"{SET_ASIDE_FIX} {_NEWER_TOO}",
+    )
+
+
 def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
-    """An audit.db was set aside (changed or unreadable): fails until the note goes."""
+    """An audit.db was set aside (changed, unreadable or newer): fails until the note goes."""
     kept = [_named(n) for n in report.set_aside]
-    fix = SET_ASIDE_FIX
+    lead, base = _set_aside_lead(report.set_aside)
+    fix = base
     if report.first_bad is not None:
         now = f"the new log: {report.first_bad.describe()}"
     elif report.not_checked is not None:
         # Never "intact" for a log a lock kept from being read (review round 13).
         now = f"the new log {_not_checked_text(report.not_checked)}"
-        fix = f"{SET_ASIDE_FIX} {NOT_CHECKED_FIX}."
+        fix = f"{base} {NOT_CHECKED_FIX}."
     elif (failures := _failures(report))[0]:
         # Nor for one whose rows cannot be vouched for (review round 14).
         details, fixes = failures
         now = "in the new log, " + "; ".join(details)
-        fix = f"{SET_ASIDE_FIX} " + ". ".join(fixes) + "."
+        fix = f"{base} " + ". ".join(fixes) + "."
     else:
         now = f"the new log is intact: {rows}"
     return DiagnosticCheck(
         name="audit",
         status="fail",
-        detail=(
-            "The audit log was changed outside TST Desk or could not be read, so it was set "
-            f"aside and a new log started: {'; '.join(kept)}. Then {now}."
-        ),
+        detail=f"{lead}: {'; '.join(kept)}. Then {now}.",
         fix=fix,
     )
 
@@ -308,12 +347,16 @@ def audit_unreadable_row(error: Exception) -> DiagnosticCheck:
 
 
 def audit_in_memory_row(
-    unreadable: list[tuple[str, str]] | None = None, lost_at_quit: LostAtQuit | None = None
+    unreadable: list[tuple[str, str]] | None = None,
+    lost_at_quit: LostAtQuit | None = None,
+    set_aside: tuple[TamperNote, ...] = (),
 ) -> DiagnosticCheck:
     """This run's log is in memory: the file on disk was not read, so nothing is vouched for.
 
     It fails when a file whose spend is read cannot be (``unreadable``): every chat pauses;
-    and when writes could not be saved at a quit (``lost_at_quit``).
+    when writes could not be saved at a quit (``lost_at_quit``); and when the note names a
+    set-aside (``set_aside``), as the row of a run on disk does: a folder marked newer (or
+    unwritable) must not turn that failure into a warning (TD-5421, review round 2).
     """
     detail = (
         f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because the "
@@ -321,6 +364,10 @@ def audit_in_memory_row(
     )
     fix = "Make the data folder writable (or update TST Desk), restart, and run Doctor again."
     row = DiagnosticCheck(name="audit", status="warn", detail=detail, fix=fix)
+    if set_aside:
+        lead, set_aside_fix = _set_aside_lead(set_aside)
+        kept = "; ".join(_named(n) for n in set_aside)
+        row = _failing(row, f"{lead}: {kept}.", set_aside_fix)
     if unreadable:
         row = _failing(row, unreadable_text(unreadable), UNREADABLE_FIX)
     if lost_at_quit is not None:

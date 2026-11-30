@@ -164,11 +164,13 @@ export function shouldNotify(focused: boolean): boolean {
 	return !focused;
 }
 
-/** Map a notification action onto the existing approve/deny verbs. */
+/** Map a notification action onto the existing approve/deny verbs. `via`
+ *  tells the audit log the answer came from the notification, not the card
+ *  (TD-5421); the daemon believes it only from this computer's window. */
 export function noticeActionMessage(
 	action: "approve" | "deny",
 	sessionId: string,
 	toolCallId: string,
-): { type: "approve" | "deny"; session_id: string; tool_call_id: string } {
-	return { type: action, session_id: sessionId, tool_call_id: toolCallId };
+): { type: "approve" | "deny"; session_id: string; tool_call_id: string; via: "os_notification" } {
+	return { type: action, session_id: sessionId, tool_call_id: toolCallId, via: "os_notification" };
 }

@@ -217,9 +217,30 @@ def test_a_folder_a_newer_version_wrote_is_not_set_aside(
     assert not (db.parent / NOTE_FILE).exists()
 
 
-def test_a_claimed_newer_schema_in_our_folder_is_not_believed(db: Path) -> None:
+def test_a_claimed_newer_schema_in_our_folder_is_set_aside_as_newer(db: Path) -> None:
+    """TD-5420 set it aside as tampered; TD-5421 (review round 2) as ``newer``.
+
+    Only data_version.json marks a folder newer. A log whose own version
+    row says so is kept as evidence all the same, noted, and fails Doctor
+    (this build cannot vouch for it), in words that accuse no one; recording
+    goes on in a new audit.db on disk.
+    """
     raw(db, "INSERT INTO schema_migrations VALUES (99, 0); CREATE TABLE extra (x);")
-    assert_set_aside(db, "claims schema version 99")
+    store = AuditStore(db)
+    try:
+        (kept,) = [
+            p for p in db.parent.glob("audit.db.newer-*") if not p.name.endswith(("-wal", "-shm"))
+        ]
+        assert not kept_files(db) and store._live == db
+        store.append_session("s9", "/ws", 3000.0)
+        report = store.verify_chain()
+        assert report.first_bad is None and report.set_aside, report
+        row = audit_doctor_row(report)
+        assert row.status == "fail" and kept.name in row.detail
+        assert "written by a newer TST Desk (schema v99)" in row.detail
+        assert "changed outside TST Desk" not in row.detail
+    finally:
+        store.close()
 
 
 def test_a_file_that_cannot_be_moved_leaves_the_run_recording_in_memory(

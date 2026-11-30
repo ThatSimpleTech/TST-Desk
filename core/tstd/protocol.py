@@ -28,6 +28,7 @@ from pydantic import (
 )
 
 from .attachments import AttachmentLimits
+from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
 from .autonomy.charter import Charter
 from .config_editor_wire import ConfigEdit, ConfigModelDef
 from .effort import LEGACY_ULTRACODE, EffortLevel
@@ -444,20 +445,28 @@ class RestoreFiles(ClientMessage):
 
 
 class Approve(ClientMessage):
-    """Approve a pending tool call."""
+    """Approve a pending tool call.
+
+    ``via`` (TD-5421): the window says ``os_notification`` for the OS
+    notification's Approve button, so the audit log can tell it from a click
+    on the card. Believed only from this computer's window; absent means the
+    card. An older daemon ignores it.
+    """
 
     type: Literal["approve"] = "approve"
     session_id: str
     tool_call_id: str
+    via: Literal["card", "os_notification"] | None = None
 
 
 class Deny(ClientMessage):
-    """Deny a pending tool call."""
+    """Deny a pending tool call. ``via`` as for :class:`Approve`."""
 
     type: Literal["deny"] = "deny"
     session_id: str
     tool_call_id: str
     reason: str | None = None
+    via: Literal["card", "os_notification"] | None = None
 
 
 class AlwaysAllow(ClientMessage):
@@ -1901,6 +1910,34 @@ class ExportUsage(ClientMessage):
 
     type: Literal["export_usage"] = "export_usage"
     format: Literal["jsonl", "csv"] = "jsonl"
+
+
+class GetAuditRows(ClientMessage):
+    """One page of the audit log for the Audit view (TD-5421).
+
+    Read-only and loopback-only: this computer's window and ``tst`` ask; a
+    phone or a paired computer is refused (``peer_policy.LOOPBACK_VERBS``).
+    ``cursor`` is the ``next_cursor`` of the page before, None for the first.
+    The answer is ``audit_rows``.
+    """
+
+    type: Literal["get_audit_rows"] = "get_audit_rows"
+    filters: AuditFilters = Field(default_factory=AuditFilters)
+    cursor: str | None = Field(default=None, max_length=1000)
+    page_size: int = Field(default=100, ge=1, le=MAX_PAGE_SIZE)
+
+
+class ExportAudit(ClientMessage):
+    """Write the filtered audit rows, headed by the chain check, to a file (TD-5421).
+
+    As ``export_usage``: the daemon's own exports folder, never a path the
+    client names. Loopback-only, like ``get_audit_rows``. The answer is
+    ``audit_exported``; ``tst audit export`` copies the file from there.
+    """
+
+    type: Literal["export_audit"] = "export_audit"
+    format: Literal["jsonl", "csv"] = "jsonl"
+    filters: AuditFilters = Field(default_factory=AuditFilters)
 
 
 class ListArtifacts(ClientMessage):
@@ -5011,6 +5048,36 @@ class UsageExported(DaemonEvent):
     rows: int = Field(ge=0)
 
 
+class AuditRows(DaemonEvent):
+    """Response to ``get_audit_rows`` (TD-5421): one page, newest first.
+
+    ``chain`` is the hash chain check, on the first page only (``cursor``
+    None). ``next_cursor`` is None on the last page. ``sources`` names the
+    files read: audit.db, any kept (set-aside) file, the kept writes.
+    ``cursor`` echoes the request's, so a late page is not taken for a new
+    first page. Connection-scoped: seq is fixed at 1.
+    """
+
+    type: Literal["audit_rows"] = "audit_rows"
+    seq: int = 1
+    rows: list[AuditRow] = Field(default_factory=list)
+    next_cursor: str | None = None
+    cursor: str | None = None
+    chain: AuditChainCheck | None = None
+    sources: list[str] = Field(default_factory=list)
+
+
+class AuditExported(DaemonEvent):
+    """Response to ``export_audit`` (TD-5421): where the file landed and its chain check."""
+
+    type: Literal["audit_exported"] = "audit_exported"
+    seq: int = 1
+    format: Literal["jsonl", "csv"]
+    path: str
+    rows: int = Field(ge=0)
+    chain: AuditChainCheck
+
+
 class LogTrimmed(DaemonEvent):
     """Attach asked for a seq the on-disk window has dropped (TD-2901).
 
@@ -5762,6 +5829,8 @@ ClientMessageT = Annotated[
     | PlanDataBackup
     | ContinueWithBackup
     | ExportUsage
+    | GetAuditRows
+    | ExportAudit
     | DeleteApiKey
     | ListArtifacts
     | OpenArtifact
@@ -5896,6 +5965,8 @@ DaemonEventT = Annotated[
     | DataBackupPlan
     | DataBackupDone
     | UsageExported
+    | AuditRows
+    | AuditExported
     | LogTrimmed
     | ConversationHistory
     | ArtifactReady
@@ -6052,6 +6123,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "plan_data_backup",
         "continue_with_backup",
         "export_usage",
+        "get_audit_rows",
+        "export_audit",
         "list_artifacts",
         "open_artifact",
         "read_artifact_chunk",
@@ -6185,6 +6258,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "data_backup_done",
         "usage_report",
         "usage_exported",
+        "audit_rows",
+        "audit_exported",
         "log_trimmed",
         "conversation_history",
         "artifact_ready",

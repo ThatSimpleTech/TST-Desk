@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlsplit
 
 import websockets.exceptions
@@ -40,6 +40,7 @@ from . import (
     network_trust,
 )
 from .abortable import TurnAborted, call_until_abort
+from .approval_record import TST_DESK, Approver, Via, approver_of
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
 from .attachments import (
@@ -51,6 +52,7 @@ from .attachments import (
 from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
+from .audit_handlers import export_audit, get_audit_rows
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -61,7 +63,7 @@ from .audit_queries import (
     write_jsonl,
 )
 from .audit_spend import unreadable_files
-from .audit_tamper import read_lost_at_quit
+from .audit_tamper import read_lost_at_quit, read_notes
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -367,10 +369,12 @@ from .protocol import (
     EmailNotifyState,
     EndpointModels,
     EndSession,
+    ExportAudit,
     ExportUsage,
     ExtractAttachment,
     FocusWindow,
     ForkFrom,
+    GetAuditRows,
     GetCharter,
     GetConfigEditor,
     GetHooks,
@@ -732,6 +736,7 @@ _INDEXED_KINDS = frozenset(
 )
 
 log = get_logger("tstd.daemon")
+_R = TypeVar("_R")
 
 #: Seconds after start before the first background card refresh (TD-5197):
 #: revived sessions and the first turns go first.
@@ -2990,6 +2995,7 @@ class Daemon:
             return audit_in_memory_row(
                 await asyncio.to_thread(unreadable_files, self.data_dir, True),
                 await asyncio.to_thread(read_lost_at_quit, self.data_dir),
+                await asyncio.to_thread(read_notes, self.data_dir),
             )
         try:
             if self._audit_writer is not None:
@@ -3007,6 +3013,20 @@ class Daemon:
         except (sqlite3.Error, OSError, RuntimeError) as e:
             return audit_unreadable_row(e)
         return audit_doctor_row(report)
+
+    def _approver(self, connection: Any, via: Via | None = None) -> Approver:
+        """Who a connection is, as the audit log records an approver (TD-5421).
+
+        A paired device's kind from the record it authenticated with, and its
+        display name from the registry (never a hello feature, its key, its
+        token or its address); else loopback or the legacy remote token.
+        """
+        if connection is None:
+            return TST_DESK
+        device = self.ws_server.device_of(connection)
+        kind = self.ws_server.device_kind_of(connection)
+        name = self.ws_server.devices.name_of(device) if device is not None else None
+        return approver_of(self.ws_server.peer_view(connection), device, kind, name, via)
 
     def _audit_in_memory(self) -> bool:
         return read_only() is not None or (
@@ -3075,6 +3095,21 @@ class Daemon:
                 store.close()
 
         return UsageReport(seq=1, rows=await asyncio.to_thread(_query))
+
+    async def _read_audit(self, read: Callable[[AuditStore], _R]) -> _R:
+        """``read`` on the writer's own store in its turn, or on a reader with no writer."""
+        writer = self._audit_writer
+        if writer is not None:
+            return await writer.read_store(read)
+
+        def _query() -> _R:
+            store = self._audit_reader()
+            try:
+                return read(store)
+            finally:
+                store.close()
+
+        return await asyncio.to_thread(_query)
 
     async def _usage_export(self, fmt: Literal["jsonl", "csv"]) -> str:
         """Write the TD-903 export to the daemon's exports directory.
@@ -4653,7 +4688,8 @@ class Daemon:
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
                 )
-            await found.stop_turn()
+            # Stop answers its open approval cards: recorded as this connection's.
+            await found.stop_turn(by=self._approver(_connection))
             return None
 
         if isinstance(msg, (RunVerify, DenyVerify)):
@@ -4845,7 +4881,9 @@ class Daemon:
             # of which client (or none) is attached (TD-802).
             approved = isinstance(msg, Approve)
             detail = msg.reason if isinstance(msg, Deny) else None
-            if not found.resolve_approval(msg.tool_call_id, approved, detail):
+            # TD-5421: who decided, from the connection it came on.
+            by = self._approver(_connection, msg.via)
+            if not found.resolve_approval(msg.tool_call_id, approved, detail, by=by):
                 return build_error(
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
@@ -4889,6 +4927,7 @@ class Daemon:
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
                 )
+            by = self._approver(_connection)
             # External-import approvals (TD-505) have no tool; they are
             # class-C reads and can never be always-allowed (TD-803 c4).
             if pending.tool is None:
@@ -4900,7 +4939,7 @@ class Daemon:
             # older window or a hand-made frame. The person did say yes to
             # this call, so it runs once; no rule is saved for the workspace.
             if pending.from_worker:
-                found.resolve_approval(msg.tool_call_id, True)
+                found.resolve_approval(msg.tool_call_id, True, by=by)
                 return build_error(
                     "not_always_allowable",
                     "Approved once. A worker's request can't be always-allowed: the rule "
@@ -4968,7 +5007,7 @@ class Daemon:
                 named = f"`{stricter.tool}: {stricter.args}` → {stricter.effect}"
                 allowed = stricter.effect == "ask"
                 found.resolve_approval(
-                    msg.tool_call_id, allowed, None if allowed else f"policy rule {named}"
+                    msg.tool_call_id, allowed, None if allowed else f"policy rule {named}", by=by
                 )
                 return build_error(
                     "policy_rule_stricter",
@@ -4979,7 +5018,7 @@ class Daemon:
                     session_id=found.id,
                 )
             if saved is None:
-                found.resolve_approval(msg.tool_call_id, True)
+                found.resolve_approval(msg.tool_call_id, True, by=by)
                 return gate_error
             saved = add_rule(saved, rule)
             try:
@@ -4992,7 +5031,7 @@ class Daemon:
             # hand included, in the object the dispatcher already holds.
             adopt_policy(found.policy, saved)
             # Resolve the parked call as approved so the loop proceeds.
-            found.resolve_approval(msg.tool_call_id, True)
+            found.resolve_approval(msg.tool_call_id, True, by=by, outcome="always_allowed")
             if not after.applies:
                 await self._reapply_workspace_configs(home, found.workspace_path)
             return None
@@ -5059,9 +5098,10 @@ class Daemon:
             self.skip_all_approvals = msg.enabled
             save_skip_all(self.data_dir, msg.enabled)
             if msg.enabled:
+                by = self._approver(_connection)
                 for session in await self.session_registry.list_sessions():
                     if not session.ignores_skip_all:
-                        session.resolve_skippable_approvals()
+                        session.resolve_skippable_approvals(by)
                 # TD-5283: from a phone this is a phone permission in use.
                 await self._note_phone_change(
                     APPROVAL_SWITCHES,
@@ -5858,6 +5898,15 @@ class Daemon:
 
         if isinstance(msg, ExportUsage):
             return await self._usage_export(msg.format)
+
+        # ── The audit view and export (TD-5421); loopback-only in peer_policy ──
+        if isinstance(msg, GetAuditRows):
+            return await get_audit_rows(
+                msg, self._read_audit, self.data_dir, self._audit_in_memory()
+            )
+
+        if isinstance(msg, ExportAudit):
+            return await export_audit(msg, self._read_audit, self.data_dir, self._audit_in_memory())
 
         if isinstance(msg, CheckCuPermissions):
             return (await self._cu_permissions_event(first_run=False)).model_dump_json()

@@ -37,6 +37,7 @@ export type SettingsSection =
 	| "engine"
 	| "model"
 	| "budget"
+	| "audit"
 	| "policy"
 	| "mcp"
 	| "key"
@@ -52,6 +53,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	"engine",
 	"model",
 	"budget",
+	"audit",
 	"policy",
 	"mcp",
 	"key",

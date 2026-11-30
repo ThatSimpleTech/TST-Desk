@@ -510,6 +510,11 @@ class RemoteDeviceRegistry:
         self._last_written[device_id] = now
         return True
 
+    def name_of(self, device_id: str) -> str | None:
+        """The device's display name, or None when the id is unknown. Never its key."""
+        device = self._devices.get(device_id)
+        return None if device is None else device.name
+
     def kind_of(self, device_id: str) -> DeviceKind | None:
         """The device's kind, or None when the id is unknown."""
         device = self._devices.get(device_id)

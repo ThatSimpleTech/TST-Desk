@@ -1654,7 +1654,9 @@ naming every kept file and what differed, until you delete
 `audit.tampered.json` from the data folder; no kept file's name is ever
 dropped from it, and repeated "could not be moved" entries are one entry with a
 count and the last time. A file that cannot be moved leaves that run recording
-in memory. A folder written by a newer TST Desk is not checked.
+in memory. A folder written by a newer TST Desk is not checked; an `audit.db`
+alone whose schema version this build does not know is set aside as
+`audit.db.newer-<stamp>` (below).
 
 What recording promises: a missing or locked key store never stops it. When
 neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
@@ -1688,8 +1690,8 @@ it is.
 
 Spend and caps survive a set-aside. A chat's spend (what `caps.spend_usd` and
 today's totals count) and the usage report are read from `audit.db` plus every
-`audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,
-summed by chat; when a run records in memory, the `audit.db` left on disk is
+`audit.db.tampered-*`, `audit.db.damaged-*` and `audit.db.newer-*` in the data
+folder, read-only, summed by chat; when a run records in memory, the `audit.db` left on disk is
 read too. If any of them cannot be read (SQLite cannot read it, or a model call
 in it holds a value no reader can use: text that is not text or not UTF-8, a
 count or cost that is not a finite number, a time that is not a time), the
@@ -1717,14 +1719,137 @@ only be checked there). The usage export refuses whenever Doctor's row fails
 for the rows themselves (writes lost at a quit, a full disk or past the 10,000
 do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
-A run whose audit log is in memory says the file was not checked; its export
+An `audit.db` whose `schema_migrations` names a version this build does not
+know (a newer TST Desk migrated it, for example before a downgrade and
+"Continue with a backup", or someone wrote the row), in a folder not marked
+newer, is set aside as `audit.db.newer-<stamp>` (with its `-wal` and `-shm`,
+0600, never deleted) and noted as "written by a newer TST Desk (schema vN);
+this version cannot check it", and a new `audit.db` is started at once, so
+recording stays on disk across restarts. Its spend and rows are read like
+every kept file. This version cannot vouch for its rows, so Doctor's audit row
+fails for it as for any set-aside, saying a newer TST Desk wrote it (never that
+it was changed); the fix is to update TST Desk to check it, then delete the
+note. A log at a version this build knows whose structure differs is still set
+aside as tampered. A data folder marked newer (`data_version.json`) is left
+read-only and its log is not checked.
+A run whose audit log is in memory says the file was not checked; its row
+still fails while the note names a set-aside or a file on disk cannot be read,
+so marking the folder newer does not turn a failure into a warning. Its export
 holds the files on disk and this run's rows (source "this run (in memory)"),
-and refuses only when a file on disk cannot be read. An edit,
+and refuses only when that row fails for the rows themselves. An edit,
 insertion, deletion or renumbering of any row but the newest in the current
 `audit.db` is detected; removing the newest rows, or the file, is not, a kept
 file's own rows are not checked, and anyone with the database and the key can
 rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are
 owner-only (0600).
+
+### The Audit view and its export (no setting)
+
+**Settings → Audit** (TD-5421) reads the audit log back: tool calls, approvals,
+decisions (the agent's Class A/B/C log), classifier judgments, hook runs,
+network egress and model calls, newest first, in one list. A tool call shows
+its approval on its line (for example "Approved · Phone Pixel"): the outcome,
+who decided it and from which device; its detail adds when. A row opens to
+everything it holds and the file it was read from.
+
+Every pending approval that is decided is recorded, once, in the audit log's
+`approvals` table: the outcome (`approved`, `denied`, `always_allowed`,
+`skip_all` when the skip-all switch released it, `stopped` when Stop answered
+it, `timed_out` after `approval_timeout_seconds`), the approver's device kind
+(`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
+for `tst run`, `tst attach` or any other client on this computer, `phone`,
+`paired_computer` (each as its paired-device record says, never as the client
+claims), `remote_token` for the legacy remote token, `tst_desk` when no person
+decided, as on a timeout), the device's name (a phone's or another
+computer's as it was paired; its id if the pairing is gone), a deny reason, and
+the time. It never holds a token, a key, a pairing secret or an address, and
+the name and reason pass through the credential redactor. A question
+(`ask_user`) and a plan review are not approvals and stay in their own records.
+An approval a tool call waited on is written with that call's row, in one
+transaction, and names it; a tool call shows only that approval, so a model
+that repeats call ids (`call_0` every turn) never makes an approval show on a
+call nobody asked about. An approval with no call row written with it (an
+external import, a worker's call, a Grok permission asked before its call is
+announced, two calls in one reply sharing an id, a call whose turn ended first)
+is written at once and names none; a Grok permission whose call is already
+waiting is linked to it like any other; every approval row shows on its own
+too.
+
+Filters: kind, session, tool (a judgment's connector counts as its tool),
+class, decision (the outcome: a tool call's `success`, `error` or `refused`,
+an approval's outcome, a judgment's label, a hook's result, an egress `allow`
+or `deny`), approver (part of the approver's device kind or name: "phone",
+"window", "OS notification", a device's name), allowed by (part of the shell
+allow list entry that let a tool call run without asking) and a date range in
+local days. A filter a kind
+has no field for (a tool for a model call) leaves that kind out. Pages hold 100
+rows; **Load more** asks for the next, by a cursor, so rows recorded meanwhile
+never shift a page. The hash chain check (the same one Doctor runs) is shown at
+the top: **Chain intact**, **Chain broken** (naming the first bad row),
+**Rows unsigned**, or **Not checked** (rows whose key is not here, a file
+another program held locked, or a run that keeps its log in memory).
+
+Rows come from `audit.db`, the writes a lock kept in memory, and every
+`audit.db.tampered-*`, `audit.db.damaged-*` and `audit.db.newer-*` kept in the
+data folder, read only. If one of those cannot be read, the view and the export answer with an
+error naming it rather than leave its rows out. Before any filter runs, each
+table read in a file is checked: a table the file's schema version says it
+has but which is gone, renamed or a view, a column that hides the real row
+number, or a value no filter can match (a time that is not a time, a session
+that is not text, a BLOB) makes that file an error, never a row a filter
+quietly dropped. Only a kept file older than a table may lack it. A write a
+lock kept in memory sorts where it will land in `audit.db`, so a page does
+not show it twice when it lands between pages. Every text value is passed
+through the credential redactor again on the way out.
+
+**Export** (CSV or JSONL in the view; `tst audit export` from a shell) writes
+every row the filters match, its text whole, to
+`exports/audit-<time>-<random>.<format>` in the data folder, a new file each
+time (never one already there), owner-only (0600). Every text in it, the
+header's included, is passed through the credential redactor as it is
+written. The file starts with the chain check:
+
+- JSONL: the first line is `{"chain": {"status": …, "detail": …, "first_bad": …,
+  "rows_checked": …, "unsigned": …, "unchecked": …, "set_aside": […],
+  "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
+  `session_id`, `tool`, `decision_class`, `decision`, `allowed_by`,
+  `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
+  UTC), `tool_call_id`, `summary`, `source`, `id`, `detail`).
+- CSV: the first line names the check's columns (`chain_status`,
+  `chain_detail`, …) and the second holds its values; the third is the rows'
+  header and every later line a row, with `detail` as JSON. There is no `#`
+  comment line: spreadsheets have no comment syntax and would show one as data
+  anyway, while two plain rows read as a small table above the big one. A
+  program skips the first two lines (pandas: `skiprows=2`). A cell that a
+  spreadsheet would run as a formula (one starting with `=`, `+`, `-`, `@`, a
+  tab or a carriage return) is written with a leading `'`.
+
+Unlike the usage export, a log whose chain is broken still exports, with
+`broken` and the first bad row in the header: those rows are the evidence.
+Only `audit.db`, the log TST Desk records in, is chain-checked:
+`checked_sources` names it, and `unchecked_sources` names every other file the
+rows came from (a kept file, `kept audit writes`, `audit.db` read from disk by
+a run in memory). With any of those the status is never `ok`, and the view's
+check says the same. The status is `broken` for a changed row, a set-aside or
+an unreadable kept file, before `unchecked`, `unsigned` and `ok`.
+
+```bash
+cd core
+uv run tst audit export --format csv --since 2026-11-01 -o audit.csv
+uv run tst audit export --session <session id> --class C          # JSONL to stdout
+```
+
+`--since` and `--until` take a date or a date and time (local unless an
+offset is given; `--until` is exclusive), and `--session`, `--tool`,
+`--class`, `--decision`, `--approver` (device kind or name) and `--allowed-by`
+(allow list entry) match as in the view. The CLI talks to
+the daemon on this computer, like `tst run`; the daemon writes the file and the
+CLI copies it to `-o` (a regular file is owner-only, one already there made
+0600 before it is written; a device or pipe such as `/dev/null` keeps its own
+mode) or stdout, and says on stderr how
+many rows and what the chain check found. The view and the export are this
+computer's: a phone or another computer asking for either is refused
+(`loopback_only`).
 
 ### `remote`
 
@@ -3168,7 +3293,7 @@ sent while it writes is refused with a note to send it again (TD-5161). There is
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
+| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
 | `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |

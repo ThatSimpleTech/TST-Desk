@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 from tstd import keychain
+from tstd.approval_record import ApprovalDecision, Approver
 from tstd.audit import AuditStore
 from tstd.audit_chain import CHAINED_TABLES
 from tstd.audit_doctor import audit_doctor_row
@@ -27,8 +28,9 @@ def fill(store: AuditStore) -> None:
     store.append_session("s1", "/ws", started_at=1000)
     for i in range(1, 4):
         store.append_turn("s1", i, "brain", tokens=10 * i, cost=0, duration=1, ts=1000 + i)
+    asked = ApprovalDecision("c1", "approved", Approver("window"), None, 1009)
     store.append_tool_call(
-        "s1", "c1", "shell", {"cmd": "git log"}, "A", "success", "out", 1001, ["git log"]
+        "s1", "c1", "shell", {"cmd": "git log"}, "A", "success", "out", 1001, ["git log"], [asked]
     )
     store.append_decision("s1", "B", "read", "judgment", None, ts=1002)
     store.append_model_call("s1", 1, "brain", "m", 5, 0, 5, 0.01, is_classifier=True, ts=1003)

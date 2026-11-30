@@ -12,7 +12,7 @@ session the daemon already owns: replay + live text, detach on SIGINT.
 A TTY can answer ``approval_request`` and ``question_request`` (TD-5121);
 a non-TTY does not hang on stdin.
 ``pair`` and ``devices`` (TD-5014) live in ``cli_pairing``; ``machines``
-(TD-5015) in ``cli_machines``.
+(TD-5015) in ``cli_machines``; ``audit export`` (TD-5421) in ``cli_audit``.
 """
 
 from __future__ import annotations
@@ -58,9 +58,11 @@ def _add_data_dir(parser: argparse.ArgumentParser) -> None:
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    """Parse ``tst`` argv: ``run``, ``attach``, ``pair``, ``devices``, ``machines``, ``drain``."""
+    """Parse ``tst`` argv: ``run``, ``attach``, ``pair``, ``devices``, ``machines``, ``drain``,
+    ``audit``."""
     # Function-local: cli_pairing, cli_machines, cli_drain and cli_run
     # import this module's helpers.
+    from .cli_audit import add_audit_commands
     from .cli_drain import add_drain_command
     from .cli_machines import add_machine_commands
     from .cli_pairing import add_pairing_commands
@@ -88,6 +90,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_pairing_commands(sub, _add_data_dir)
     add_machine_commands(sub, _add_data_dir)
     add_drain_command(sub, _add_data_dir)
+    add_audit_commands(sub, _add_data_dir)
     args = parser.parse_args(argv)
     if args.command == "run":
         check_run_args(run_p, args)
@@ -485,6 +488,10 @@ def main(argv: list[str] | None = None) -> int:
             from .cli_drain import run_drain_command
 
             return run_drain_command(args, data_dir)
+        if args.command == "audit":
+            from .cli_audit import run_audit_command
+
+            return run_audit_command(args, data_dir)
         print(f"unknown command: {args.command}", file=sys.stderr)
         return 2
     except CliError as e:

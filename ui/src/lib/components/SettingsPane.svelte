@@ -31,6 +31,7 @@
 	import SettingsEngine from './SettingsEngine.svelte';
 	import SettingsMcp from './SettingsMcp.svelte';
 	import SettingsBudget from './SettingsBudget.svelte';
+	import SettingsAudit from './SettingsAudit.svelte';
 	import SettingsModels from './SettingsModels.svelte';
 	import SettingsAbout from './SettingsAbout.svelte';
 	import SettingsConfig from './SettingsConfig.svelte';
@@ -74,6 +75,7 @@
 		engine: 'Engine',
 		model: 'Model',
 		budget: 'Budget',
+		audit: 'Audit',
 		policy: 'Policy',
 		mcp: 'MCP servers',
 		key: 'API keys',
@@ -283,6 +285,8 @@
 					<SettingsModels />
 				{:else if settings.section === 'budget'}
 					<SettingsBudget />
+				{:else if settings.section === 'audit'}
+					<SettingsAudit />
 				{:else if settings.section === 'policy'}
 					<PolicyRuleList
 						sessionId={session.sessionId}

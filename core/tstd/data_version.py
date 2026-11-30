@@ -51,6 +51,8 @@ READ_ONLY_MESSAGES = frozenset(
         "get_setup_state",
         "get_usage",
         "export_usage",
+        "get_audit_rows",
+        "export_audit",
         "get_charter",
         "get_config_editor",
         "get_hooks",

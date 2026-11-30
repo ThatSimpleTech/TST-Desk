@@ -148,6 +148,11 @@ import type {
   DiagnosticsReport,
   GetUsage,
   ExportUsage,
+  GetAuditRows,
+  ExportAudit,
+  AuditRows,
+  AuditRow,
+  AuditExported,
   UsageReport,
   UsageExported,
   LogTrimmed,
@@ -623,6 +628,29 @@ describe("Client message fixtures match TypeScript types", () => {
     expect(m.type).toBe("get_usage");
     // Connection-scoped: the audit store spans every session.
     expect("session_id" in m).toBe(false);
+  });
+
+  it("approve_from_notification (TD-5421)", () => {
+    const m = fixtures.approve_from_notification as Approve;
+    expect(m.type).toBe("approve");
+    expect(m.via).toBe("os_notification");
+  });
+
+  it("get_audit_rows (TD-5421)", () => {
+    const m = fixtures.get_audit_rows as GetAuditRows;
+    expect(m.type).toBe("get_audit_rows");
+    expect(m.filters?.kinds).toEqual(["tool_call", "approval"]);
+    expect(m.filters?.decision_class).toBe("C");
+    // TD-5421: the approver (device kind or name) and the allow list entry are two filters.
+    expect(m.filters?.approver).toBe("phone");
+    expect(m.filters?.allowed_by).toBe("git");
+    expect(m.page_size).toBe(50);
+  });
+
+  it("export_audit (TD-5421)", () => {
+    const m = fixtures.export_audit as ExportAudit;
+    expect(m.format).toBe("csv");
+    expect(m.filters?.session_id).toBe("sess-1");
   });
 
   it("export_usage", () => {
@@ -1386,6 +1414,33 @@ describe("Daemon event fixtures match TypeScript types", () => {
     }
   });
 
+  it("audit_rows (TD-5421)", () => {
+    const m = fixtures.audit_rows as unknown as AuditRows;
+    expect(m.type).toBe("audit_rows");
+    expect(m.chain?.status).toBe("ok");
+    expect(m.chain?.checked_sources).toEqual(["audit.db"]);
+    expect(m.next_cursor).toBeTypeOf("string");
+    const row: AuditRow = m.rows[0];
+    expect(row.kind).toBe("tool_call");
+    expect(row.allowed_by).toBeNull();
+    // TD-5421: a tool call carries its approval: outcome, who, from which device, when.
+    expect([row.approval_outcome, row.approver_kind, row.approver]).toEqual(["approved", "phone", "Pixel 9"]);
+    expect(row.approval_ts).toBeTypeOf("number");
+    expect(row.detail.result_hash).toBeNull();
+    const approval: AuditRow = m.rows[1];
+    expect(approval.kind).toBe("approval");
+    expect(approval.decision).toBe("approved");
+    expect(m.sources).toEqual(["audit.db"]);
+  });
+
+  it("audit_exported (TD-5421)", () => {
+    const m = fixtures.audit_exported as AuditExported;
+    expect(m.type).toBe("audit_exported");
+    expect(m.chain.status).toBe("broken");
+    expect(m.chain.first_bad).toContain("tool_calls row 3");
+    expect(m.rows).toBe(12);
+  });
+
   it("usage_exported", () => {
     const m = fixtures.usage_exported as UsageExported;
     expect(m.type).toBe("usage_exported");
@@ -1454,7 +1509,7 @@ describe("All fixtures have required shape", () => {
   it("every client message has a type field", () => {
     const clientTypes = [
       "hello", "open_workspace", "user_message", "user_message_steer", "fork_from", "set_branch", "preview_restore_files", "restore_files", "approve", "deny",
-      "deny_no_reason", "always_allow", "answer_question", "answer_question_declined", "review_plan", "review_plan_reject", "list_policy_rules", "revoke_policy_rule",
+      "deny_no_reason", "approve_from_notification", "always_allow", "answer_question", "answer_question_declined", "review_plan", "review_plan_reject", "list_policy_rules", "revoke_policy_rule",
       "trust_workspace_config",
       "set_skip_all_approvals",
       "set_load_global_memory",
@@ -1479,7 +1534,7 @@ describe("All fixtures have required shape", () => {
       "set_credential", "delete_credential", "set_tier_credential",
       "set_mcp_server", "delete_mcp_server", "set_mcp_secret", "delete_mcp_secret",
       "run_diagnostics",
-      "get_usage", "export_usage",
+      "get_usage", "export_usage", "get_audit_rows", "export_audit",
       "list_artifacts", "open_artifact", "read_artifact_chunk",
       "design_hit_test",
       "check_cu_permissions",
@@ -1525,7 +1580,8 @@ describe("All fixtures have required shape", () => {
       "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",
       "config_editor", "config_value_rejected",
-      "diagnostics_report", "usage_report", "usage_exported", "log_trimmed", "conversation_history",
+      "diagnostics_report", "usage_report", "usage_exported", "audit_rows", "audit_exported",
+      "log_trimmed", "conversation_history",
       "conversation_history_unaligned",
       "artifact_ready", "artifact_list", "artifact", "artifact_chunk",
       "screen_frame",

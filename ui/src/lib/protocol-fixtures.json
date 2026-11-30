@@ -113,19 +113,28 @@
   "approve": {
     "type": "approve",
     "session_id": "sess-1",
-    "tool_call_id": "tc-1"
+    "tool_call_id": "tc-1",
+    "via": null
   },
   "deny": {
     "type": "deny",
     "session_id": "sess-1",
     "tool_call_id": "tc-1",
-    "reason": "not safe"
+    "reason": "not safe",
+    "via": null
   },
   "deny_no_reason": {
     "type": "deny",
     "session_id": "sess-1",
     "tool_call_id": "tc-1",
-    "reason": null
+    "reason": null,
+    "via": null
+  },
+  "approve_from_notification": {
+    "type": "approve",
+    "session_id": "sess-1",
+    "tool_call_id": "tc-1",
+    "via": "os_notification"
   },
   "always_allow": {
     "type": "always_allow",
@@ -755,6 +764,40 @@
     "type": "export_usage",
     "format": "csv"
   },
+  "get_audit_rows": {
+    "type": "get_audit_rows",
+    "filters": {
+      "kinds": [
+        "tool_call",
+        "approval"
+      ],
+      "session_id": null,
+      "tool": null,
+      "decision_class": "C",
+      "decision": null,
+      "approver": "phone",
+      "allowed_by": "git",
+      "since": 1786000000.0,
+      "until": null
+    },
+    "cursor": "[1786000000.5,\"audit.db\",\"tool_call\",7]",
+    "page_size": 50
+  },
+  "export_audit": {
+    "type": "export_audit",
+    "format": "csv",
+    "filters": {
+      "kinds": [],
+      "session_id": "sess-1",
+      "tool": null,
+      "decision_class": null,
+      "decision": null,
+      "approver": null,
+      "allowed_by": null,
+      "since": null,
+      "until": null
+    }
+  },
   "list_artifacts": {
     "type": "list_artifacts",
     "session_id": "sess-1"
@@ -996,7 +1039,9 @@
     "content": "Fix the tests",
     "steer": null,
     "run_permissions": null,
-    "line_comments": null
+    "line_comments": null,
+    "typed": null,
+    "attachments": null
   },
   "user_turn_steer": {
     "type": "user_turn",
@@ -1013,7 +1058,9 @@
       ]
     },
     "run_permissions": null,
-    "line_comments": null
+    "line_comments": null,
+    "typed": null,
+    "attachments": null
   },
   "user_turn_line_comments": {
     "type": "user_turn",
@@ -1032,7 +1079,9 @@
         "body": "Use a constant here",
         "base_seq": 7
       }
-    ]
+    ],
+    "typed": null,
+    "attachments": null
   },
   "user_turn_run_permissions": {
     "type": "user_turn",
@@ -1056,7 +1105,9 @@
       ],
       "on_ask": "deny_and_continue"
     },
-    "line_comments": null
+    "line_comments": null,
+    "typed": null,
+    "attachments": null
   },
   "queued_messages": {
     "type": "queued_messages",
@@ -2296,6 +2347,7 @@
       "validator": true
     },
     "tier_cards": {},
+    "brain_every_message": false,
     "engine": "native",
     "grok_available": false,
     "grok_binary": null,
@@ -2307,7 +2359,9 @@
     "cu_denied_apps": [],
     "trusted_folders": [],
     "config_unknown_keys": [],
+    "config_fail_closed": [],
     "data_written_by": null,
+    "managed": null,
     "cu_policy_damaged": null,
     "config_error": null,
     "config_running_on": null,
@@ -2351,6 +2405,7 @@
       }
     ],
     "phone_permissions": {},
+    "phone_permissions_newer": false,
     "speech_enabled": false,
     "speech_ready": false,
     "email": {
@@ -2652,7 +2707,8 @@
       "brain": false,
       "worker": true
     },
-    "tier_cards": {}
+    "tier_cards": {},
+    "brain_every_message": false
   },
   "preset_readiness": {
     "type": "preset_readiness",
@@ -2816,6 +2872,8 @@
         "worker"
       ]
     ],
+    "managed_paths": [],
+    "managed_note": "",
     "defaults": {
       "[\"workflow\",\"max_parallel\"]": 3
     },
@@ -3032,6 +3090,96 @@
         "after": "# Project\n\n- Use uv.\n- Run ruff first.\n"
       }
     ]
+  },
+  "audit_rows": {
+    "type": "audit_rows",
+    "seq": 1,
+    "rows": [
+      {
+        "source": "audit.db",
+        "kind": "tool_call",
+        "id": 7,
+        "ts": 1786000000.5,
+        "session_id": "sess-1",
+        "tool": "shell",
+        "decision_class": "A",
+        "decision": "success",
+        "allowed_by": null,
+        "approval_outcome": "approved",
+        "approver_kind": "phone",
+        "approver": "Pixel 9",
+        "approval_ts": 1786000000.25,
+        "tool_call_id": "call-1",
+        "summary": "shell (success)",
+        "detail": {
+          "arguments": "{\"cmd\": \"git log\"}",
+          "result_hash": null
+        }
+      },
+      {
+        "source": "audit.db",
+        "kind": "approval",
+        "id": 3,
+        "ts": 1786000000.25,
+        "session_id": "sess-1",
+        "tool": null,
+        "decision_class": null,
+        "decision": "approved",
+        "allowed_by": null,
+        "approval_outcome": "approved",
+        "approver_kind": "phone",
+        "approver": "Pixel 9",
+        "approval_ts": 1786000000.25,
+        "tool_call_id": "call-1",
+        "summary": "approved from phone Pixel 9",
+        "detail": {
+          "tool_call": 7,
+          "reason": null
+        }
+      }
+    ],
+    "next_cursor": "[1786000000.5,\"audit.db\",\"tool_call\",7]",
+    "cursor": null,
+    "chain": {
+      "status": "ok",
+      "detail": "Audit log intact: 12 rows checked; integrity key in the OS keychain",
+      "first_bad": null,
+      "rows_checked": 12,
+      "unsigned": 0,
+      "unchecked": 0,
+      "set_aside": [],
+      "checked_sources": [
+        "audit.db"
+      ],
+      "unchecked_sources": [],
+      "checked_at": "2026-08-17T12:00:00+00:00"
+    },
+    "sources": [
+      "audit.db"
+    ]
+  },
+  "audit_exported": {
+    "type": "audit_exported",
+    "seq": 1,
+    "format": "jsonl",
+    "path": "/home/user/.local/share/tst-desk/exports/audit-20260817T120000000000Z-0a1b2c3d.jsonl",
+    "rows": 12,
+    "chain": {
+      "status": "broken",
+      "detail": "The audit log was changed: tool_calls row 3: was changed after it was written",
+      "first_bad": "tool_calls row 3: was changed after it was written",
+      "rows_checked": 2,
+      "unsigned": 0,
+      "unchecked": 0,
+      "set_aside": [],
+      "checked_sources": [
+        "audit.db"
+      ],
+      "unchecked_sources": [
+        "audit.db.tampered-20260801T090000Z"
+      ],
+      "checked_at": "2026-08-17T12:00:00+00:00"
+    }
   },
   "usage_exported": {
     "type": "usage_exported",
@@ -3465,7 +3613,8 @@
         "workspace": "/home/user/project",
         "email_to": null
       }
-    ]
+    ],
+    "saved_by_newer": false
   },
   "session_job_source": {
     "type": "session_job_source",

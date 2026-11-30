@@ -1,6 +1,7 @@
 """Spend read from every audit database of the folder (TD-5420, review round 4).
 
-A set-aside (``audit.db.tampered-*`` or ``audit.db.damaged-*``) starts a
+A set-aside (``audit.db.tampered-*``, ``audit.db.damaged-*`` or, TD-5421,
+``audit.db.newer-*``) starts a
 new audit.db, and the rows before it stay only in the kept file; a run
 whose log is in memory leaves them in the file on disk. Read from the new
 file alone, a $30 chat read $0, so its spend cap reopened, and so did
@@ -44,6 +45,8 @@ _NUMBER = "typeof({col}) NOT IN ('integer', 'real') OR NOT ({col} BETWEEN -1e300
 Source = tuple[str, sqlite3.Connection]
 #: The source name of the rows a run whose log is in memory recorded itself.
 IN_MEMORY_SOURCE = "this run (in memory)"
+#: The source name of the writes a lock kept in memory, not yet in a file.
+KEPT_SOURCE = "kept audit writes"
 #: A file of the data folder that could not be read, and what SQLite said.
 Failure = tuple[str, str]
 
@@ -91,12 +94,17 @@ def _on_disk(store: GuardedStore | None, folder: Path | None) -> list[Path]:
 
 @contextlib.contextmanager
 def sources(
-    store: GuardedStore | None, folder: Path | None, failures: list[Failure]
+    store: GuardedStore | None,
+    folder: Path | None,
+    failures: list[Failure],
+    every_table: bool = False,
 ) -> Iterator[list[Source]]:
     """Every database to read spend from, each once; one that cannot be opened goes in ``failures``.
 
     ``folder`` is the data folder for a store held only in memory (whose
     own path names none). ``store`` None reads the folder's files alone.
+    ``every_table``: the kept writes hold every table, not only model calls
+    (the Audit view, TD-5421).
     """
     found: list[Source] = []
     seen: set[tuple[int, int]] = set()
@@ -112,10 +120,10 @@ def sources(
         found.append((own, store._conn))
         if store._identity is not None and not is_memory(store._live):
             seen.add(store._identity)
-        kept = store._kept_spend()
+        kept = store._kept_rows() if every_table else store._kept_spend()
         if kept is not None:
             opened.append(kept)
-            found.append(("kept audit writes", kept))
+            found.append((KEPT_SOURCE, kept))
     try:
         for path in _on_disk(store, folder):
             identity = file_identity(path)

@@ -63,7 +63,13 @@ describe("the notification's buttons", () => {
     expect(handler).toBeDefined();
     handler!({ payload: { session_id: "s1", tool_call_id: "tc-1", action: "approve" } });
     expect(tauri.sent).toHaveLength(1);
-    expect(tauri.sent[0]).toMatchObject({ type: "approve", session_id: "s1", tool_call_id: "tc-1" });
+    // TD-5421: the audit log records it as the notification's, not the card's.
+    expect(tauri.sent[0]).toMatchObject({
+      type: "approve",
+      session_id: "s1",
+      tool_call_id: "tc-1",
+      via: "os_notification",
+    });
     stop();
     expect(tauri.unlistened).toContain("approval-action");
   });

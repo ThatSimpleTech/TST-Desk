@@ -271,7 +271,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     naming every kept file (none is ever dropped from the note; a file that could not be moved
     is one entry with a count) and what differed, after every restart, until you delete
     `audit.tampered.json` from the data folder. If the file cannot be moved, that run records
-    in memory. A folder written by a newer TST Desk is not checked (last point below);
+    in memory. A folder written by a newer TST Desk is not checked; an `audit.db` alone
+    written by one is set aside as `audit.db.newer-<stamp>` (last point below);
   - a missing or locked key store never stops recording: when neither the OS keychain nor
     `audit.key` can be used, rows are still written, unsigned, and Doctor's audit row says so
     (below). That is the promise; surviving every lock, crash or full disk is not:
@@ -307,8 +308,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     Doctor's audit row says so;
   - spend and caps survive a set-aside: the rows before it are only in the kept file, but a
     chat's spend (what its project's spend cap and today's totals count) and the usage report
-    are read from `audit.db` and every `audit.db.tampered-*` and `audit.db.damaged-*` in the
-    data folder, read-only, summed by chat, and from the file left in place when a run records
+    are read from `audit.db` and every `audit.db.tampered-*`, `audit.db.damaged-*` and
+    `audit.db.newer-*` in the data folder, read-only, summed by chat, and from the file left in place when a run records
     in memory. If any of those files cannot be read, the spend is unknown, not $0: each chat
     pauses when its loop starts, naming the file and the two ways out (move it out of the data
     folder, or Resume to go on without the earlier spend), Doctor's audit row fails naming it,
@@ -352,9 +353,34 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     and this folder path: after moving or renaming the data folder, or copying it to another
     computer, rows signed before cannot be checked there;
   - a run that keeps its audit log in memory (the data folder read-only, locked, or written
-    by a newer TST Desk) does not check the file on disk, and Doctor says so. Its export
-    holds the rows of the files on disk and this run's (source "this run (in memory)"), and
-    refuses only when a file on disk cannot be read, as Doctor's row fails then.
+    by a newer TST Desk) does not check the file on disk, and Doctor says so. It still fails
+    while the note names a set-aside or a file on disk cannot be read: marking the folder
+    newer does not turn a set-aside's failure into a warning. Its export holds the rows of the
+    files on disk and this run's (source "this run (in memory)"), and refuses only when Doctor's
+    row fails for the rows themselves.
+  - **Settings → Audit** shows the log itself: tool calls (with the allow list entries that let
+    one run without asking, and each call's approval), approvals, decisions, classifier
+    judgments, hook runs, network egress and model calls, newest first, filtered by session,
+    tool, class, outcome, approver, allow list entry and date, with the chain check at the top.
+    Every approval is recorded with who decided it and from which device: this computer's
+    window, the OS notification, the CLI, a phone or another computer by the name it was paired
+    with (the kind its paired-device record says, never what the client claims), never a token,
+    key or address; each is a chained row like any other. An approval a tool call waited on is
+    written with that call's row and names it, so a model that repeats call ids (`call_0` every
+    turn) cannot make it show on another call. Its export
+    (CSV or JSONL, or `tst audit export --format csv --since 2026-11-01`) holds every
+    matching row and starts
+    with the chain check; unlike the usage export, a log whose chain is broken still exports,
+    marked broken in that header, because those rows are the evidence. Both read `audit.db`
+    and every kept file, each row naming its file, and only on this computer: a phone or
+    another computer is refused ([docs/configuration.md](docs/configuration.md#the-audit-view-and-its-export-no-setting)).
+  - an `audit.db` whose schema version this build does not know (a newer TST Desk wrote it,
+    for example before a downgrade and "Continue with a backup") is set aside as
+    `audit.db.newer-<stamp>`, not as tampered, and recording goes on in a new `audit.db` on
+    disk, so nothing is kept only in memory. This version cannot check that file, so Doctor's
+    audit row fails for it as for any set-aside, saying a newer TST Desk wrote it, never that
+    it was changed; its spend and rows are still read. A data folder marked newer
+    (`data_version.json`) is left read-only as before.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open
@@ -409,7 +435,7 @@ repository secret). The hand-built APK gets the same check before upload:
 What works: streaming chat, the three-tier router, the steering assembler and instruction
 inspector, filesystem and shell tools behind a decision classifier and approval cards, path
 boundaries and spend/time/iteration caps, the live cost meter and usage export, the
-tamper-evident audit log, agent memory that rides the brain prompt and accepts distilled
+tamper-evident audit log with its Audit view and export, agent memory that rides the brain prompt and accepts distilled
 updates, sessions that revive from disk after a restart or a closed window (close vs quit
 below), headless runs via `tst run`, computer-use — a screenshot and clicks through the
 same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp` (the browser

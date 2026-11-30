@@ -72,6 +72,7 @@ from .remote_devices import (
     DEVICES_UNAVAILABLE_MESSAGE,
     PAIR_FAILED_MESSAGE,
     PAIR_LOCKED_MESSAGE,
+    DeviceKind,
     DeviceLimitError,
     PairingCodes,
     RemoteDeviceRegistry,
@@ -226,6 +227,9 @@ class WebSocketServer:
         self._on_device_presence = on_device_presence
         # Handshaken connections that presented a device key, by device id.
         self._device_of: dict[ServerConnection, str] = {}
+        # The kind its device record had when it authenticated (TD-5421,
+        # review round 2): what an approver is, never a hello feature.
+        self._device_kind: dict[ServerConnection, DeviceKind] = {}
         # Set by stop(): the closes it causes are not presence worth telling.
         self._stopping = False
         # TD-5015: what each handshaken connection is (viewer, machine peer).
@@ -282,12 +286,21 @@ class WebSocketServer:
         """The paired device this connection authenticated as, if any."""
         return self._device_of.get(websocket)
 
+    def device_kind_of(self, websocket: ServerConnection) -> DeviceKind | None:
+        """The kind of the device record this connection authenticated with, if any.
+
+        None for the loopback and legacy remote tokens, which are no device.
+        Read from the registry at the handshake, never from hello features.
+        """
+        return self._device_kind.get(websocket)
+
     async def close_device(self, device_id: str) -> int:
         """Close every connection of one device (TD-5014). Returns how many."""
         conns = [conn for conn, dev in self._device_of.items() if dev == device_id]
         # Untracked now, so the next setup_state already reads disconnected.
         for conn in conns:
             self._device_of.pop(conn, None)
+            self._device_kind.pop(conn, None)
         if conns:
             await asyncio.gather(*(_close_client(c, 1008, "device removed") for c in conns))
         return len(conns)
@@ -503,6 +516,7 @@ class WebSocketServer:
         self._connections.clear()
         self._handshaken.clear()
         self._device_of.clear()
+        self._device_kind.clear()
         self._peers.clear()
 
         await self._stop_extra(revoke=False)
@@ -630,6 +644,8 @@ class WebSocketServer:
             self._peers[websocket] = classify(self.peer_is_remote(websocket), kind, hello.features)
             if device_id is not None:
                 self._device_of[websocket] = device_id
+                if kind is not None:
+                    self._device_kind[websocket] = kind
                 self._devices.touch_last_seen(device_id)
             log.info(
                 "handshake ok",
@@ -669,6 +685,7 @@ class WebSocketServer:
             self._connections.discard(websocket)
             self._handshaken.discard(websocket)
             self._device_of.pop(websocket, None)
+            self._device_kind.pop(websocket, None)
             self._peers.pop(websocket, None)
             if self._on_disconnect is not None:
                 await self._on_disconnect(websocket)
