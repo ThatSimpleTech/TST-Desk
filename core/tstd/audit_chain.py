@@ -127,7 +127,7 @@ class ChainReport:
     waiting: int = 0
     #: Write ops that could not be kept, or never written, this run: Doctor fails.
     lost: int = 0
-    #: Write ops that could not be saved when TST Desk last quit (review round 8).
+    #: Write ops noted as lost at a quit, until the note is deleted (review round 8).
     lost_at_quit: LostAtQuit | None = None
 
     @property

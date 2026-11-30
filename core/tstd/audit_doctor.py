@@ -152,11 +152,15 @@ def waiting_text(waiting: int) -> str:
 
 
 def lost_at_quit_text(lost: LostAtQuit) -> str:
-    """The sentence naming the writes lost when TST Desk last quit (review round 8)."""
+    """The sentence naming writes lost at a quit (review round 8).
+
+    It names the quit by its time, not as the last one: the note stays until it
+    is deleted, so later quits that lost nothing do not make it false (round 9).
+    """
     n = lost.count
     text = (
-        f"{n} audit write{'s' if n != 1 else ''} could not be saved when TST Desk last quit "
-        f"(the audit file was locked or unwritable). It quit at {lost.at}."
+        f"{n} audit write{'s' if n != 1 else ''} could not be saved when TST Desk quit "
+        f"at {lost.at} (the audit file was locked or unwritable)."
     )
     if lost.earlier:
         text += f" {lost.earlier} more could not be saved at earlier quits."
@@ -265,7 +269,7 @@ def audit_in_memory_row(
     """This run's log is in memory: the file on disk was not read, so nothing is vouched for.
 
     It fails when a file whose spend is read cannot be (``unreadable``): every chat pauses;
-    and when writes could not be saved when TST Desk last quit (``lost_at_quit``).
+    and when writes could not be saved at a quit (``lost_at_quit``).
     """
     detail = (
         f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because the "

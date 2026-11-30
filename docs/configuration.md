@@ -1668,9 +1668,12 @@ Desk quits it tries them once more, waiting a fraction of a second on a lock so
 quitting stays inside its five-second shutdown limit. Any it still cannot write
 are lost: only their count and the time (no row data) go into
 `audit.tampered.json` (0600), and after the next start Doctor's `audit` row
-fails with "N audit writes could not be saved when TST Desk last quit (the
-audit file was locked or unwritable)" until you delete that file; the usage
-export refuses meanwhile. A write that fails for another reason (a full disk,
+fails with "N audit writes could not be saved when TST Desk quit at <time>
+(the audit file was locked or unwritable)" until you delete that file. The
+usage export still works meanwhile: those writes are missing from it, and the
+rows it holds are checked as always. If the data folder itself cannot be
+written, that note cannot be saved either: the count goes only to a warning in
+the daemon log, and the next Doctor does not show it. A write that fails for another reason (a full disk,
 an I/O error), or one past the 10,000, is lost at once and fails Doctor's row
 with the count for the rest of that run. A crash or forced kill loses kept
 writes uncounted. A chat's spend counts the writes in the log and the writes
@@ -1700,8 +1703,9 @@ Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
 unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
-only be checked there). The usage export refuses whenever Doctor's row fails;
-otherwise it holds the model calls of `audit.db` and every kept file, each
+only be checked there). The usage export refuses whenever Doctor's row fails
+for the rows themselves (writes lost at a quit, a full disk or past the 10,000
+do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
 A run whose audit log is in memory says the file was not checked. An edit,
 insertion, deletion or renumbering of any row but the newest in the current

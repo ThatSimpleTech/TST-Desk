@@ -11,6 +11,7 @@ close raise.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import stat
 import time
@@ -28,9 +29,10 @@ from tstd.audit_tamper import NOTE_FILE, read_lost_at_quit, read_notes, record_n
 from tstd.audit_writer import AuditWriter
 from tstd.shutdown_budget import SHUTDOWN_BUDGET_SECONDS
 
-LOST_ONE = (
-    "1 audit write could not be saved when TST Desk last quit "
-    "(the audit file was locked or unwritable)"
+# The quit is named by its time, not as "the last" one (review round 9).
+LOST_ONE = re.compile(
+    r"1 audit write could not be saved when TST Desk quit at \S+ "
+    r"\(the audit file was locked or unwritable\)\."
 )
 
 
@@ -102,7 +104,7 @@ def test_close_under_a_held_lock_is_bounded_and_the_next_doctor_names_the_lost(
     note = db.parent / NOTE_FILE
     assert stat.S_IMODE(note.stat().st_mode) == 0o600
     assert set(json.loads(note.read_text())["lost_at_quit"]) == {"count", "at", "earlier"}
-    assert LOST_ONE in doctor_at_next_start(db.parent)
+    assert LOST_ONE.search(doctor_at_next_start(db.parent))
     reader = AuditStore(db)
     try:  # a write lost at quit is not counted later
         assert session_spend(reader, "s1").by_tier == {"brain": 1.0}
@@ -148,7 +150,7 @@ def test_a_second_lossy_quit_keeps_the_earlier_count_and_the_set_aside_notes(
         "audit.db.tampered-y",
     ]
     detail = doctor_at_next_start(db.parent)
-    assert LOST_ONE in detail and "1 more could not be saved at earlier quits" in detail
+    assert LOST_ONE.search(detail) and "1 more could not be saved at earlier quits" in detail
 
 
 def test_a_journal_left_by_a_development_build_is_never_read_nor_touched(db: Path) -> None:
@@ -187,7 +189,7 @@ def test_doctor_on_an_in_memory_run_names_the_writes_lost_at_the_last_quit(db: P
             call(store, 1.0)
         store.close()
     row = audit_in_memory_row(None, read_lost_at_quit(db.parent))
-    assert row.status == "fail" and LOST_ONE in row.detail
+    assert row.status == "fail" and LOST_ONE.search(row.detail)
 
 
 # ── Item 4: a full disk is counted, not masked ───────────────────────
@@ -285,10 +287,70 @@ def test_writes_lost_at_quit_fail_doctor_but_do_not_block_the_export(db: Path) -
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             call(store, 9.0)
         store.close()
-    assert LOST_ONE in doctor_at_next_start(db.parent)
+    assert LOST_ONE.search(doctor_at_next_start(db.parent))
     reader = AuditStore(db)
     try:
         rows = _export_rows(reader)
     finally:
         reader.close()
     assert [row["cost"] for row in rows] == [1.0]
+
+
+def test_a_write_already_blocked_when_close_starts_still_fits_the_budget(db: Path) -> None:
+    """Round 9: a write waiting on sqlite3's default 5 s took close past the budget."""
+    import threading
+
+    store = AuditStore(db)  # the running wait, as the daemon opens it
+    store.record_session_attach("s1", "/ws", 1.0)
+    errors: list[BaseException] = []
+
+    def blocked_write() -> None:
+        try:
+            call(store, 9.0)
+        except sqlite3.OperationalError as exc:  # kept, as a lock is
+            errors.append(exc)
+
+    with locked(db):
+        worker = threading.Thread(target=blocked_write)
+        worker.start()
+        time.sleep(0.1)  # the write is now waiting on the lock
+        started = time.monotonic()
+        store.close()
+        worker.join()
+        took = time.monotonic() - started
+    assert took < SHUTDOWN_BUDGET_SECONDS / 2, took
+
+
+def test_a_lost_count_that_cannot_be_noted_is_logged_not_hidden(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Round 9: with the folder unwritable, the count reaches only the log, as the docs say."""
+    from tstd.audit_tamper import record_lost_at_quit
+
+    folder = tmp_path / "data"
+    folder.mkdir()
+    folder.chmod(0o500)
+    try:
+        with caplog.at_level("WARNING"):
+            record_lost_at_quit(folder, 3)
+    finally:
+        folder.chmod(0o700)
+    assert read_lost_at_quit(folder) is None
+    noted = [r for r in caplog.records if "lost at quit could not be noted" in r.getMessage()]
+    assert noted and getattr(noted[0], "extra_fields", {}).get("lost") == 3
+
+
+def test_an_export_while_a_write_is_kept_holds_that_write(db: Path) -> None:
+    """Round 9: the kept writes' table has no id column, and the export asked for one."""
+    from tstd.audit_queries import _export_rows
+
+    store = busy(AuditStore(db), 50)
+    store.record_session_attach("s1", "/ws", 1.0)
+    call(store, 1.0)
+    with locked(db):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            call(store, 9.0)
+        rows = _export_rows(store)
+    store.close()
+    assert sorted(float(str(row["cost"])) for row in rows) == [1.0, 9.0]
+    assert {row["source"] for row in rows} == {"audit.db", "kept audit writes"}

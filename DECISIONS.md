@@ -21536,10 +21536,14 @@ row), `keychain_secret_tool.py` (Linux reads).
     are counted, and only the count and the time go into
     `audit.tampered.json` (`lost_at_quit`: `count`, `at`, `earlier` for
     quits before the last that lost writes; no row data). The next start's
-    Doctor fails: "N audit writes could not be saved when TST Desk last
-    quit (the audit file was locked or unwritable)", until the note is
-    deleted; the usage export refuses meanwhile, like any failing audit
-    row. Setting-aside notes and the count keep each other when either is
+    Doctor fails: "N audit writes could not be saved when TST Desk quit
+    at <time> (the audit file was locked or unwritable)", until the note
+    is deleted. The quit is named by its time, not as the last one, since
+    later clean quits leave the note (review round 9). The usage export
+    still works: lost writes say nothing about the rows that are there
+    (round 9 found it refusing). If the data folder cannot be written the
+    note cannot be either: the count goes only to a daemon log warning,
+    and the docs say the next Doctor does not show it. Setting-aside notes and the count keep each other when either is
     written. An in-memory run's Doctor row names it too.
   - *Spend.* A write lost at quit is not counted at the next start, which
     is `main`'s behaviour for a lost write; the docs say so.
@@ -21640,7 +21644,9 @@ row), `keychain_secret_tool.py` (Linux reads).
   was not checked. A database set aside fails the row first, naming each
   kept file and what differed, then the new log's state.
 - **Export.** The usage export refuses whenever Doctor's audit row would
-  fail, with that row's detail, writing nothing.
+  fail for the rows themselves, with that row's detail, writing nothing.
+  Lost writes (at a quit, a full disk, past the 10,000) fail Doctor but
+  not the export (review round 9).
 - **Data format 2.** `data_version.DATA_FORMAT` is 2, so an older build
   opens the folder read-only (UPGRADE-02) instead of writing unchained rows
   that would fail Doctor for good.

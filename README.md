@@ -246,8 +246,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   it, its own hash (over its row number and its values), and an HMAC made with an integrity key
   ([`audit_chain.py`](core/tstd/audit_chain.py)). Rows written before this existed are covered
   by one digest per table, taken when the chain began. Doctor checks the whole chain and names
-  the first bad row; an export of model calls refuses whenever Doctor's audit row fails, and
-  otherwise holds the rows of `audit.db` and every kept file below, each naming its file in a
+  the first bad row; an export of model calls refuses whenever Doctor's audit row fails for
+  the rows themselves (writes that were lost, below, do not stop it), and otherwise holds the rows of `audit.db` and every kept file below, each naming its file in a
   `source` column, so it adds up to the usage report.
   Exactly what that guarantees:
   - an edit, an insertion, a deletion or a renumbering of any row before the newest is
@@ -285,9 +285,11 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     once more, waiting a fraction of a second on a lock so it stays inside the five-second
     shutdown limit; what is left is counted, and only the count and the time (no row data)
     go into `audit.tampered.json` (0600), so after the next start Doctor's audit row fails:
-    "N audit writes could not be saved when TST Desk last quit (the audit file was locked or
-    unwritable)", until you delete that file (an export refuses meanwhile, as whenever the row
-    fails). A write that fails for another reason (a full disk, an I/O error), or one past the
+    "N audit writes could not be saved when TST Desk quit at <time> (the audit file was locked
+    or unwritable)", until you delete that file. The export still works meanwhile: those writes
+    are missing from it, and the rows it holds are checked as always. If the data folder itself
+    cannot be written, that note cannot be saved either: the count goes only to a warning in
+    the daemon log, and the next Doctor does not show it. A write that fails for another reason (a full disk, an I/O error), or one past the
     10,000, is lost at once, and Doctor's audit row fails with the count for the rest of that
     run. A crash or a forced kill loses what was kept without counting it. Kept writes are
     never put in a file of their own: an `audit.pending.jsonl` left by a development build is

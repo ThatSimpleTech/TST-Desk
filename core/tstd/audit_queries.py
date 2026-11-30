@@ -206,7 +206,8 @@ _COLUMNS = (*_EXPORT_COLUMNS, "source")
 
 def _calls(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
     cols = ", ".join(_EXPORT_COLUMNS)
-    return conn.execute(f"SELECT {cols}, id FROM model_calls").fetchall()
+    # rowid: the kept writes' in-memory table has no id column (review round 9).
+    return conn.execute(f"SELECT {cols}, rowid FROM model_calls").fetchall()
 
 
 def _export_rows(store: AuditStore) -> list[dict[str, object]]:

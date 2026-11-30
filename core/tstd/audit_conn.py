@@ -43,6 +43,9 @@ def _create_owner_only(db_path: Path) -> None:
         os.close(os.open(db_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
 
 
+RUNNING_WAIT_S = 1.0
+
+
 def connect(db_path: Path) -> sqlite3.Connection:
     """A WAL connection with foreign keys on; the file and its WAL files owner-only."""
     memory = is_memory(db_path)
@@ -53,7 +56,10 @@ def connect(db_path: Path) -> sqlite3.Connection:
     # asyncio.to_thread, whose worker pool is not one fixed thread.
     # Safety comes from the writer's single drain task serializing
     # every call, not from sqlite's thread affinity.
-    conn = sqlite3.connect(db_path, check_same_thread=False)
+    # A lock is waited on for 1 s, not sqlite3's default 5 s: a write that
+    # meets one is kept and retried (TD-5420), and a write still blocked when
+    # TST Desk quits then fits the shutdown budget (review round 9).
+    conn = sqlite3.connect(db_path, check_same_thread=False, timeout=RUNNING_WAIT_S)
     _wal(conn)
     if not memory:
         # Owner-only (LIVE-08: it was 0644), with its WAL and shared-memory

@@ -202,7 +202,7 @@ def _read_raw(data_dir: Path) -> object:
 
 
 def read_lost_at_quit(data_dir: Path) -> LostAtQuit | None:
-    """How many audit writes could not be saved when TST Desk last quit, if any."""
+    """The writes noted as lost at a quit (the latest that lost any), if any."""
     return _parse_lost(_read_raw(data_dir))
 
 
@@ -213,7 +213,14 @@ def record_lost_at_quit(data_dir: Path, count: int) -> None:
     with _NOTE_LOCK:
         before = read_lost_at_quit(data_dir)
         earlier = before.count + before.earlier if before is not None else 0
-        _write_note(data_dir, _kept(read_notes(data_dir)), LostAtQuit(count, stamp(), earlier))
+        lost = LostAtQuit(count, stamp(), earlier)
+        if not _write_note(data_dir, _kept(read_notes(data_dir)), lost):
+            # The folder cannot be written: the count reaches only this log line,
+            # not the next Doctor (review round 9; the docs say so).
+            log.warning(
+                "audit writes lost at quit could not be noted for Doctor",
+                extra={"extra_fields": {"lost": count}},
+            )
 
 
 def _kept(notes: tuple[TamperNote, ...]) -> list[TamperNote]:
