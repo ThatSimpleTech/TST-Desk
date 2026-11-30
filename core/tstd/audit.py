@@ -281,8 +281,9 @@ CREATE INDEX idx_network_egress_session ON network_egress(session_id, ts);
 # ``tool_call`` is the tool_calls row it decided, written in the same
 # transaction as that row (review round 2): a model that repeats call ids
 # (``call_0`` every turn) cannot make it name another call. NULL when no
-# call of the session ran under it (a worker's call, a Grok permission, a
-# call whose result never came).
+# call of the session ran under it (a worker's call, a Grok permission whose
+# call is not already waiting under its id, a call whose result never came,
+# two calls sharing one id: review round 3).
 # Chained from the start: the chain columns are in the table, and its
 # genesis is made the first time the chain is used (Chain._late_genesis).
 _SCHEMA_V10 = """

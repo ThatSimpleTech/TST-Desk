@@ -21949,7 +21949,9 @@ still waiting on its result and writes it in the same op as that call's row,
 by `Insert.refs` as `allowed_calls` does, so the id is that file's and cannot
 be another call's. The view joins by that id alone. A decision with no
 waiting call (an external import's synthetic id, a worker's prefixed id, a
-Grok permission) is written at once naming none; so is a held one when the
+Grok permission asked before its call; review round 3: one whose call is
+already waiting under the same id is linked like any call) is written at
+once naming none, and so is one for an id two waiting calls share (round 3); so is a held one when the
 turn ends without the result, the same id is called again first, or TST Desk
 quits. The cost: an approval's row lands when its call finishes, not when it
 is decided (its `ts` is still the decision's), and a crash in between loses it

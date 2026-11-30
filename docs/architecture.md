@@ -91,8 +91,9 @@ window adds `via: "os_notification"` to an Approve or Deny from the OS notificat
 believed only from the window. A timeout is `tst_desk`. No token, key, pairing secret or address
 is ever stored. The audit writer holds the decision of a tool call still waiting on its result
 and writes it in the same op as that call's `tool_calls` row, its `tool_call` that row's id
-(`Insert.refs`, as `allowed_calls`); any other decision (an external import, a worker's call, a
-Grok permission) is written at once naming none, and so is a held one when the turn ends without
+(`Insert.refs`, as `allowed_calls`); a Grok permission whose call is already waiting under the same
+id is held and linked the same way. Any other decision (an external import, a worker's call, a
+Grok permission asked before its call, an id two waiting calls share) is written at once naming none, and so is a held one when the turn ends without
 the result or TST Desk quits. The Audit view joins a call to its approval by that id alone, never
 by call id: models repeat `call_0` across turns. The table is made with its chain columns; a log chained at v9 gets its genesis
 the first time the chain is used after the step, while the table is empty

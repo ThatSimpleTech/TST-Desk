@@ -1769,8 +1769,10 @@ An approval a tool call waited on is written with that call's row, in one
 transaction, and names it; a tool call shows only that approval, so a model
 that repeats call ids (`call_0` every turn) never makes an approval show on a
 call nobody asked about. An approval with no call row written with it (an
-external import, a worker's call, a Grok permission, a call whose turn ended
-first) is written at once and names none; every approval row shows on its own
+external import, a worker's call, a Grok permission asked before its call is
+announced, two calls in one reply sharing an id, a call whose turn ended first)
+is written at once and names none; a Grok permission whose call is already
+waiting is linked to it like any other; every approval row shows on its own
 too.
 
 Filters: kind, session, tool (a judgment's connector counts as its tool),

@@ -103,6 +103,10 @@ class _PendingCall:
     decision_class: str | None
     #: Written with the call's own row, naming it (TD-5421, review round 2).
     approvals: list[ApprovalDecision] = field(default_factory=list)
+    #: Its id was already waiting when it came (two calls with one id in a
+    #: reply): which one a decision was for cannot be told, so its approvals
+    #: name no call rather than a guess (review round 3).
+    ambiguous: bool = False
 
 
 class AuditWriter:
@@ -276,12 +280,13 @@ class AuditWriter:
         written with that call's row, in one transaction, naming its row id
         (review round 2): call ids repeat across turns (``call_0``), so only
         the row itself says which call was asked. Any other (an external
-        import, a worker's call, a Grok permission) is written now, naming
-        none. The same chained insert as every write, kept on a lock like
+        import, a worker's call, a Grok permission whose call is not already
+        waiting under its id, or an id two waiting calls share) is written
+        now, naming none (review round 3). The same chained insert as every write, kept on a lock like
         every write.
         """
         pending = self._pending_calls.get(session_id, {}).get(decision.tool_call_id)
-        if pending is not None:
+        if pending is not None and not pending.ambiguous:
             pending.approvals.append(decision)
             return
         self._write_approval(session_id, decision)
@@ -425,6 +430,7 @@ class AuditWriter:
             name=event.name,
             arguments=dict(event.arguments),
             decision_class=event.decision_class,
+            ambiguous=earlier is not None,
         )
 
     def _on_tool_result(self, sid: str, event: ToolResult) -> None:

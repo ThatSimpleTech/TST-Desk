@@ -266,3 +266,14 @@ async def test_a_folder_marked_newer_does_not_hide_a_set_aside(
     assert row.status == "fail" and tampered.name in row.detail, row
     assert reply["chain"]["status"] == "broken", reply["chain"]
     assert reply["chain"]["set_aside"] == [tampered.name]
+
+
+def test_a_newer_note_never_hides_an_earlier_tampered_one(tmp_path: Path) -> None:
+    """Round 3: unmoved entries merged under the latest reason, so "newer" hid a tamper."""
+    from tstd.audit_tamper import UNMOVED, newer_why, read_notes, record_note
+
+    record_note(tmp_path, "", f"{UNMOVED}: a trigger was added")
+    record_note(tmp_path, "", f"{UNMOVED}: {newer_why(99)}")
+    notes = read_notes(tmp_path)
+    assert sorted(n.newer for n in notes) == [False, True]
+    assert any("a trigger was added" in n.why for n in notes)

@@ -278,10 +278,12 @@ def _merged(previous: tuple[TamperNote, ...], new: TamperNote) -> list[TamperNot
     if new.kept_as:
         return [*notes, new]
 
-    def group(why: str) -> str:
-        return UNMOVED if why.startswith(UNMOVED) else why
+    def group(note: TamperNote) -> tuple[str, bool]:
+        # A "newer" entry never absorbs a tampered one, nor the reverse: the
+        # latest reason would hide the other from Doctor (review round 3).
+        return (UNMOVED if note.why.startswith(UNMOVED) else note.why), note.newer
 
-    same = [n for n in notes if not n.kept_as and group(n.why) == group(new.why)]
+    same = [n for n in notes if not n.kept_as and group(n) == group(new)]
     rest = [n for n in notes if n not in same]
     count = sum(n.count for n in same) + 1
     return [*rest, TamperNote("", new.why, new.at, count)]

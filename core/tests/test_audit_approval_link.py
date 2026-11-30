@@ -138,3 +138,25 @@ async def test_an_approval_whose_result_never_comes_is_still_recorded(
     finally:
         conn.close()
     assert rows == [("call_0", "window", None), ("call_1", "cli", None)]
+
+
+async def test_two_waiting_calls_with_one_id_never_get_a_guessed_approval(
+    store: AuditStore,
+) -> None:
+    """Round 3: a phone's approval of the shell call landed on the fs_read row."""
+    session = Session("/tmp/ws")
+    writer = AuditWriter(store)
+    writer.start()
+    writer.attach_session(session)
+    # One reply, two calls sharing the id "": which one a decision is for is unknown.
+    await _call(session, "", "fs_read", "A")
+    await _call(session, "", "shell", "B")
+    _decide(session, "", Approver("phone", "Pixel"), 500.0)
+    await _result(session, "")
+    await _result(session, "")
+    await writer.close()
+
+    calls = read_all(store, AuditFilters(kinds=["tool_call"]))
+    assert all(r.approver_kind is None for r in calls), [(r.tool, r.approver_kind) for r in calls]
+    (approval,) = read_all(store, AuditFilters(kinds=["approval"]))
+    assert approval.detail["tool_call"] is None
