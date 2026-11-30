@@ -21232,3 +21232,559 @@ plan left open:
   config.yaml, as the daemon does.
 - **Not built:** pre-seeding presets and keys (out of the story, as
   planned); registry and managed-preferences domains (a file serves all).
+## 2026-11-30 — TD-5420: a hash chain per audit table, signed with a keychain key (Class B)
+
+**Decision.** Every audit table is its own hash chain in rowid order. Schema
+v9 adds `prev_hash`, `row_hash`, `mac` and `key_id` (TEXT, NULL on rows
+written before chaining) to the eleven audit tables, and an insert-only
+`chain_genesis` table. `row_hash` is SHA-256 hex of `prev_hash + "\n" +`
+the canonical JSON of the row: key `rowid` for its rowid, and every data
+column that is not NULL (every column but `id`, the rowid, and the four
+chain columns; `sort_keys`, `(",", ":")`, `ensure_ascii=False`). `mac` is
+HMAC-SHA256 of `row_hash`; `key_id` is the first 16 hex of SHA-256 over the
+key. TEXT, INTEGER and REAL are a JSON string, int and float; a BLOB is
+`{"blob": "<hex>"}` (review round 3). A fixed vector in
+`tests/test_audit_chain_format.py` pins the format.
+Code: `core/tstd/audit_hash.py` (hashing), `audit_chain.py` (chain,
+genesis), `audit_insert.py` (chained insert), `audit_schema.py` (expected
+columns), `audit_structure.py` (expected structure), `audit_guard.py`
+(connection, structure checks), `audit_tamper.py` (set-aside and its
+note), `audit_conn.py` (opening), `audit_key.py` (key), `audit_marker.py`
+(chain-begun record), `audit_verify.py` (walk), `audit_doctor.py` (Doctor
+row), `keychain_secret_tool.py` (Linux reads).
+
+- **One chained insert.** Every `append_*` goes through one helper: under a
+  `threading.Lock` and in one `BEGIN IMMEDIATE` transaction it reads the
+  table's last `row_hash` (or its genesis digest), hashes, inserts and
+  commits. The public signatures are unchanged. A tool call and its
+  `allowed_calls` row share one transaction, as before.
+- **Hashing what SQLite stores.** The row is inserted inside a savepoint,
+  read back, the savepoint rolled back, and the read-back values inserted at
+  the probe's rowid with their chain columns. That covers column affinity
+  exactly (`1000` in a REAL column is `1000.0`, `True` is `1`, a column
+  default is filled in) and fixes the rowid that is hashed.
+- **Rowid hashed, NULLs left out** (review round 1). Without the rowid, an
+  order-preserving renumbering verified and detached `allowed_calls` from
+  tool calls and `model_calls` from turns. Leaving NULLs out means a column a
+  later migration adds (NULL in old rows) leaves old hashes valid. The
+  genesis digest lines use the same canonical JSON. This changed the format:
+  logs written by de20070d/b13dd050 builds (never released) no longer verify.
+- **A value's type is hashed** (review round 3, item 7). A BLOB was hashed
+  as its hex string, so `SET col = unhex(col)` on a hex column (every
+  `result_hash`) went unseen. A BLOB is now `{"blob": "<hex>"}` in the
+  canonical JSON. The fixed test vector was changed on purpose (it gained a
+  BLOB value); only rows holding a BLOB hash differently, and TST Desk
+  writes none.
+- **The schema is not trusted** (review round 2). What is hashed was read
+  from `PRAGMA table_info`, so a column named `rowid`/`_rowid_`/`oid`
+  shadowed the real rowid (a forged row was skipped, renumbering verified,
+  inserts raised) and a generated column, which `table_info` omits, showed a
+  value no insert wrote. Now `audit_schema.DATA_COLUMNS` lists every table's
+  columns in code (a test compares it with the migrated schema, so a
+  migration that adds a column must add it there), and `PRAGMA table_xinfo`
+  is compared with it: any extra, missing, generated or rowid-named column,
+  an `id` that is no longer the `INTEGER PRIMARY KEY`, or no rowid at all
+  makes verification name the table (`chain_genesis` too) and read none of
+  its rows. This replaces round 1's "an added column keeps old hashes valid"
+  for columns the code does not know. Inserts into such a table still
+  record: the expected columns that still accept an insert are written,
+  without naming the rowid (taken from `cursor.lastrowid`), linked to the
+  fixed `prev_hash` "schema-changed" and hashed over the values given. A
+  table that is gone entirely still makes its insert fail. Since round 3
+  any such change also sets the whole database aside (next point), so this
+  check now guards a `Chain` used on a file directly.
+- **The structure is what the migrations make; a changed database is set
+  aside** (review round 3, items 1, 2, 4, 5, 6, 8; Class B). Triggers,
+  rebuilt tables, renamed or dropped tables and columns, added unique
+  indexes and a `sqlite_sequence` at its ceiling forged, dropped or stopped
+  new rows while Doctor said ok. The expected structure is built once per
+  process: `MIGRATIONS` applied to a fresh in-memory database, its
+  `sqlite_master` read as (type, name, tbl_name, sql). The real
+  `sqlite_master` must equal it exactly (a v1 database migrated to v9 does,
+  tested, including the first v1 with `commit_sha TEXT NOT NULL`), and each
+  `sqlite_sequence` row must name an AUTOINCREMENT table once, with a value
+  at least the table's newest rowid and at most 2^62. It is checked when the
+  store opens (after migrations); before each write and verification when
+  `PRAGMA schema_version` moved since the last check or the file at the
+  path is no longer the one open; and after any failed insert (an
+  `IntegrityError` with the structure intact is re-raised as before). Each
+  chained insert is read back by rowid and compared, type and value, with
+  what was hashed; a row not stored, or stored otherwise, is a mismatch.
+  On a mismatch the connection is closed and `audit.db`, `audit.db-wal`
+  and `audit.db-shm` are renamed to `audit.db.tampered-<UTC stamp>` (with
+  the same `-wal`/`-shm` endings, so SQLite opens the copy with its WAL;
+  `-2`, `-3` when taken), made 0600 and never deleted, as `audit_open`
+  keeps a damaged file. A new `audit.db` is started at once, the sessions
+  this store recorded or saw are carried into it (their rows are foreign
+  keys of every other table), and the pending write goes into it: recording
+  never stops. `audit.tampered.json` (0600: file name, what differed,
+  when; every kept name stays, round 4) records it, so Doctor's audit row fails,
+  naming the kept file and what differed, after every restart, until the
+  person deletes the note; an unreadable note still fails. If the file
+  cannot be renamed (Windows, another process holding it) or the new one
+  differs too, that run records in memory and Doctor says so. Another
+  store in this process (a usage read) that set the file aside is followed
+  by file identity, never renamed twice. A folder a newer version wrote
+  (`data_version.read_only()`) is not checked: the daemon keeps that log in
+  memory (UPGRADE-02). A `schema_migrations` row in our folder claiming a
+  newer schema is not believed: the structure is checked as usual, and the
+  reason names the claim. Rows before the set-aside are only in the kept
+  file; round 3 accepted that a chat's spend then started again from the
+  new file. Round 4 withdrew that: spend is read from every kept file
+  (next point).
+- **Every failure that means "not our database" sets it aside; spend
+  survives it** (review round 4, items 1-7; Class B).
+  - *Spend* (items 1, 2). A $30 chat read $0 after a set-aside (tampered,
+    or damaged at open, which was so on main too), so its cap reopened,
+    and so did today's totals and the usage report, against the
+    JOURNEY1-14 promise. `audit_spend.py` now reads the store's own
+    connection, plus `audit.db` read-only when the store records in memory
+    (the guard's unmovable-file fallback, a locked or unwritable folder, a
+    newer version's folder), plus every `audit.db.tampered-*` and
+    `audit.db.damaged-*` of the folder (`mode=ro`, or `immutable=1` when
+    no `-wal` is beside it, since `mode=ro` alone created `-wal` and `-shm`
+    in a newer version's folder: nothing is migrated, written, checkpointed
+    or created), each file once by (device, inode), summed by chat. Usage reads `model_calls` through an inline copy of the `costs`
+    view (a test compares them), so a kept file's own view is not believed;
+    the daemon reads usage in the writer's turn from its own store. A file
+    that cannot be read raises `sqlite3.Error` naming it: the chat pauses
+    with the JOURNEY1-14 message (Resume goes on without it) and
+    `get_usage` answers `usage_unreadable`. A kept file cannot say which
+    chats it holds and no chat creation time is trustworthy (a rebuilt
+    `sessions.json` takes folder times), so an unreadable kept file pauses
+    every chat at each loop start until it is moved out of the folder.
+    The startup damaged path (ERR2B-06) now keeps `-wal`/`-shm` under the
+    copy's name (`audit.db.damaged-<stamp>-wal`), so the copy opens with
+    its WAL and rows not yet checkpointed into it still count.
+  - *Not a database, or not readable as ours* (item 3). Garbage renamed
+    over a live audit.db, or a trigger whose name is not UTF-8, made every
+    write raise with no set-aside, and the trigger at open was filed as
+    damaged with no note. `sqlite_master` and `sqlite_sequence` names are
+    now read as BLOBs and decoded leniently, so a bad name is a structure
+    difference. Any error from the reopen, the structure check or a write
+    that is not a lock or an unwritable folder (`cannot_write`) and is not
+    a real conflict on an intact structure sets the file aside:
+    `tampered` when it opens as SQLite, `damaged` when it does not, with
+    the note either way, and the pending write goes into a new file.
+  - *Malformed* (item 4). A table rebuilt identically with
+    `schema_version` put back made this connection's stale schema write
+    to a freed page: "malformed" until restart. On SQLITE_CORRUPT or
+    SQLITE_NOTADB the connection is reopened, the structure checked, and
+    the write tried once more; if it still fails, the file is set aside as
+    `damaged`.
+  - *One lock* (item 5). Detect, rename, note, reopen and retry run under
+    one process-wide `RLock` (`audit_guard.SET_ASIDE_LOCK`); a store that
+    finds the file already moved by another follows it, never renames
+    twice. The note is read, merged and replaced (temp file, fsync,
+    `os.replace`) under its own lock. One daemon holds a data folder
+    (`data_dir_lock`), so no cross-process lock is taken.
+  - *No cap on kept names* (item 6). The newest-20 cap dropped kept names
+    and an unmovable file added a note per reopen. Every entry naming a
+    kept file stays; unnamed "could not be moved" entries merge into one
+    with `count` and the last `at` (Doctor: "N times, the last at ...").
+    An unreadable note is not dropped silently: that it could not be read
+    is kept as an entry.
+  - *The whole op is replayed* (item 7). A change between a turn row and
+    its model call made the retry fail its foreign key (old `turn_id`), so
+    the call and its spend were lost. `AuditStore.append_turn` takes the
+    turn's `model_calls` (`ModelCallRow`) and writes them in its one
+    transaction; the writer uses it. A failure rolls all of it back and the
+    same function runs again in the new file, so its ids are that file's
+    and nothing is counted in both.
+- **A kept file that cannot be read is named; the export adds up** (review
+  round 5; Class B).
+  - *Reopen* (item 1). The guard opens the new connection first and swaps
+    it in only once it works; a lock or "unable to open" keeps the old
+    connection and identity, so the next write tries again. A closed
+    connection is reopened, and `cannot_write` counts "closed database" as
+    the handle's fault, so it is never filed as tampering.
+  - *Notes* (items 2, 3). The startup set-aside (`audit_open.py`) writes
+    the note like every other. An earlier version's `audit.db.damaged-*`
+    had none, so on the first start after the upgrade (the stamp's format,
+    read before `check_and_stamp` rewrites it, below `DATA_FORMAT` or
+    missing) each kept file the note does not name is added with
+    `EARLIER_WHY`. Once only, not every start: deleting the note after
+    dealing with it must keep working as Doctor's fix says, and a kept file
+    still in the folder is then counted in spend, not lost. Doctor reads
+    each kept file (and `audit.db` when the run is in memory) as the spend
+    read does and fails naming each that cannot be read, note or not,
+    since each one pauses every chat. `SpendUnreadable` names every such
+    file; the chat's pause names them and the two ways out the docs give.
+  - *Export* (item 5). It holds the rows of `audit.db` and every kept
+    file, with a `source` column naming each row's file, sorted by time,
+    file, id, so it adds up to the usage report; it still refuses when
+    Doctor's row fails, and a file that cannot be read is `export_failed`.
+  - *Stated limit* (item 6). A budget counts the spend the log holds now;
+    editing or deleting rows, or removing a kept file, can lower it, and
+    that fails Doctor's audit row but does not by itself pause chats.
+- **The file at the path is the log** (review round 6; Class B). Round 5's
+  "a failed reopen keeps the old connection and identity" is withdrawn: it
+  took the path's identity while keeping the old connection, so after a
+  foreign SQLite file was put at the path, or one passing I/O error, writes
+  went "ok" into an unlinked or kept file, and a trigger in the old file had
+  the healthy new audit.db set aside with the old file's reason.
+  - *Never written through or judged.* `_identity` is always the (device,
+    inode) of the file the connection has open, stat'ed before SQLite opens
+    it (a swap in between reads as a change, never the other way round). A
+    connection whose file is no longer the one at the path, or whose handle
+    is closed, is closed and the path opened afresh; a failure is believed
+    only while its connection's file is still at the path.
+  - *Judged by its own content.* A failed open is tried once more (a
+    passing error is not a changed file). If it fails again, that file is
+    set aside: `tampered` when it opens as SQLite (it fails migration: a
+    foreign `turns`/`sessions` table, a bad `schema_migrations`, whose
+    non-integer version is now a `DatabaseError`), `damaged` when not. One
+    that opens but fails the structure check is set aside as `tampered`.
+    Each is noted, and recording goes on in a fresh file.
+  - *A lock keeps the write* (`audit_pending.py`). When the path is locked
+    while it is opened afresh, the whole op is kept, the lock is raised as
+    before, and kept ops are written first on the next write, into the file
+    then at the path; never anywhere else. Round 7 widened this to every
+    lock and every op (next entry).
+- **Every write op lands whole, or is kept** (review round 7; Class B).
+  Round 6 kept only a write whose reopen hit a lock: a lock in the session
+  carry, in a session attach's read, in the reopen inside a write, or in
+  the transaction itself raised with nothing kept, and after the lock went
+  that session's writes failed FOREIGN KEY. Close discarded kept writes and
+  a spend read ignored them.
+  - *Ops are data* (`audit_ops.py`). Every write is a `SessionOp` (attach
+    or create: the read of the existing row and the insert are one op) or a
+    `RowsOp` (the rows of one fact; a row that takes an earlier row's id
+    names it by position), JSON-able, so it can be kept, replayed in any
+    file, and journaled. `AuditStore` builds ops; `KeepingStore._write`
+    (`audit_keep.py`) is the one path that runs them.
+  - *One path, any lock.* A lock, busy, unwritable-folder or `OSError`
+    raised anywhere in `_write` (the replay of kept ops, the structure
+    check, opening the path afresh, the reopen inside `_write_one`, the
+    transaction) keeps the whole op behind the kept ones and raises. Kept
+    ops are written oldest first before the next write, a spend read, a
+    verification, and at close.
+  - *Parents, not drops.* `_carry_sessions` is gone: every `RowsOp` writes
+    its session's start row first, in the op's transaction, when the file has
+    none, from what this store knows of the session or the details the op
+    carries (filled in when it is journaled). A session is known as soon as
+    its attach is made, so a kept turn can write its parent even when the
+    attach itself was never written. An attach into a file with no row for
+    it writes the start already known for that workspace, not a new clock.
+    A kept op that still fails other than by a lock (its session never
+    known, a conflicting attach) is counted, not retried.
+  - *Spend counts kept ops* (`audit_ops.kept_spend`): their `model_calls`
+    rows go in an in-memory table read as one more source, after the store
+    tries to write them, so a row is counted once.
+  - *Journal* (withdrawn in round 8, next entry; `audit.pending.jsonl`, 0600,
+    temp file, fsync, rename, folder fsync). Close tries to write kept ops; the rest are journaled (after any
+    journal this store did not read). `open_audit_store` replays it first,
+    outside its open's `try` so nothing a replay raises sets the log aside,
+    and removes it once written; while some remain it is rewritten with
+    only those, so a crash replays nothing twice. Only the daemon's store
+    replays (Doctor's reader would race it); `verify_chain` reports the
+    journal's ops as waiting. A run in memory leaves it for a run with the
+    file. One that cannot be parsed is renamed `.unreadable-<stamp>`, noted.
+    `AuditStore.replay_journal` is a new public method (test pin updated).
+  - *No silent drop.* At most 10,000 ops are kept; past it a new op is not
+    kept and is counted, as is an op that can never be written and one a
+    journal could not take (that also goes in the note). `ChainReport`
+    gains `waiting` and `lost`; Doctor's audit row warns with the waiting
+    count and fails with the lost count.
+  - *Unusable path* (`audit_tamper.unusable_path`). Before SQLite opens the
+    path, something there that is not a regular file this process can read
+    and write is set aside: a directory, FIFO or socket as
+    `audit.db.unusable-<stamp>` (not a kept database: no spend is read from
+    it, and opening a FIFO would block; a kept directory is 0700 so its
+    contents stay reachable), a 0400 file as `tampered` (opens as SQLite,
+    its spend still read) or `damaged`. If it cannot be renamed, the run
+    records in memory with the existing warning and a note, and
+    `verify_chain` reports that instead of raising. Spend reads and Doctor
+    skip a non-regular `audit.db`.
+  - *Earlier kept files, once* (item 6). That the first start after the
+    upgrade noted an earlier version's kept files is recorded in
+    `audit.earlier-noted` (0600), not inferred from `data_version.json`: an
+    unreadable stamp is never restamped, so every start re-noted them after
+    the person deleted the note. The marker is written only once the note
+    was (or nothing needed noting).
+  - *Stated limit, exactly* (item 5). Editing or deleting a row other than
+    the newest in the current `audit.db` fails Doctor's audit row. Deleting
+    the newest rows, editing or removing a kept file (whose own chain is not
+    checked), or deleting the note, is not detected; any of these can lower
+    the spend a budget counts.
+- **Round 8: the journal is withdrawn; close is bounded and counts what it
+  loses** (review round 8; Class B, scope set by the PR owner). The story's
+  criterion is "Recording never stops for a missing key store": a missing or
+  locked keychain or key file never stops rows being recorded (they are
+  unsigned). It never asked to survive every lock, crash or full disk, and
+  `main` does not retry a write that meets a lock. Round 7's journal made a
+  new hole instead:
+  - *Why withdrawn.* A forged line in `audit.pending.jsonl` was replayed and
+    signed with the real key (spend $30 to $0 with the chain ok); a U+2028
+    in it broke startup or lost every kept op; a crash mid-replay replayed
+    committed ops. A file anyone who can write the data folder can edit
+    cannot feed the signed chain. So no journal is written or read; one a
+    development build left is not replayed, moved or deleted.
+    `AuditStore.replay_journal`, `audit_ops.to_json`/`from_json` and the
+    journal helpers are gone.
+  - *Kept ops stay in memory* and are retried, in order and whole, while
+    TST Desk runs (the round-7 rules otherwise unchanged); a spend read
+    counts them.
+  - *Bounded close.* `AuditStore.begin_closing()` (new public method; the
+    writer calls it before draining its queue) makes every connection wait
+    `CLOSE_WAIT_MS` (300 ms) on a lock instead of the running wait (1 s
+    since rounds 9 and 10, below), applied by
+    the writer thread itself; once a lock is met while closing, later ops
+    are kept without waiting again. Close tries the kept ops once; what is
+    left is lost. Round 8 measured 5.02 s against the 5 s shutdown budget
+    under a held lock; now close under a held lock takes a few short waits.
+  - *Counted, persisted as a count.* Writes lost from `begin_closing` on
+    are counted, and only the count and the time go into
+    `audit.tampered.json` (`lost_at_quit`: `count`, `at`, `earlier` for
+    quits before the last that lost writes; no row data). The next start's
+    Doctor fails: "N audit writes could not be saved when TST Desk quit
+    at <time> (the audit file was locked or unwritable)", until the note
+    is deleted. The quit is named by its time, not as the last one, since
+    later clean quits leave the note (review round 9). The usage export
+    still works: lost writes say nothing about the rows that are there
+    (round 9 found it refusing). If the data folder cannot be written the
+    note cannot be either: the count goes only to a daemon log warning,
+    and the docs say the next Doctor does not show it. Setting-aside notes and the count keep each other when either is
+    written. An in-memory run's Doctor row names it too.
+  - *Spend.* A write lost at quit is not counted at the next start, which
+    is `main`'s behaviour for a lost write; the docs say so.
+  - *A full disk is not masked* (`audit_insert`, `audit_chain`). SQLITE_FULL
+    rolled the whole transaction back with the probe's savepoint, and
+    undoing the probe raised "no such savepoint: chain_probe" over it; a
+    failed rollback could mask the same way. The undo and the rollback are
+    now suppressed only while an error is already raising. A write error
+    that is not a lock/busy, a changed file or a damaged one (SQLITE_FULL,
+    an I/O error) is counted lost and raised; a refused conflict
+    (IntegrityError) is raised, not counted.
+  - *Text that is not UTF-8.* A lone surrogate in a row value made the write
+    (SQLite binding, the row hash, the result hash) and close raise. Every
+    text value, session id and workspace is made valid (each lone surrogate
+    becomes U+FFFD) before the op is built (`audit_ops.valid_text`).
+- **Rounds 9 and 10: the running wait, the export, the lock message**
+  (Class B).
+  - *Running wait 1 s after open, 5 s while opening and migrating.* Round 9
+    gave every audit connection a 1 s wait so a write already blocked when
+    TST Desk quits fits the 5 s shutdown budget; that also cut the wait
+    while migrations run at open, so a 2 s lock on an older log put the
+    whole run in memory. Now opening and migrating wait sqlite3's usual
+    5 s for another opener, and only once the connection is open and
+    migrated does it wait `audit_conn.RUNNING_WAIT_MS` (1 s): a running
+    write that meets a lock is kept and retried anyway. Every reconnect
+    (after a set-aside) does the same; once closing, `CLOSE_WAIT_MS` wins.
+  - *The export reads what the usage report reads* (round 10). It ran on a
+    fresh store, which has none of the writer's kept writes, so a write
+    kept on a lock was in the report ($10) but not the export ($1). The
+    daemon now gathers the export's rows in the writer's turn from its own
+    store (`audit_queries.export_rows(store, folder, in_memory)`), and the
+    data folder's files with it, and writes the file outside that turn.
+  - *A memory-only run's export* (a newer version's or an unwritable folder,
+    or a memory-only recovery) checked the chain of a new, empty in-memory
+    store and always refused. It is now gated as Doctor's in-memory row is:
+    it refuses only when a file on disk cannot be read, naming it. Its rows
+    are the files on disk read read-only plus this run's, whose source is
+    named "this run (in memory)", not "audit.db" (that names the file).
+  - *A kept write is not called lost.* The writer asks the store
+    (`KeepingStore.was_kept(exc)`) whether a failed write was kept: if so
+    the session's `audit_write_failed` event says the database cannot be
+    written just now (locked, busy, or its folder cannot be written), the
+    write is kept and retried, and is lost only if TST Desk quits first; a
+    lost write still says activity is not being recorded, and is told even
+    after a kept one. A write past the 10,000 cap is lost, not kept: the
+    store's queue says whether it stored the op, and only a stored one is
+    "kept" (round 11).
+  - *A flush of buffered calls tries every call* (found while fixing round
+    10). A turn that ended without completing writes its buffered model
+    calls in one op; the first that met a lock ended the loop, so the rest
+    were neither written, kept nor counted. Each is now tried, so each is
+    kept or counted by the store; a lost call is reported before a kept one,
+    so a loss is never hidden behind "kept" (round 11).
+  - *A reconnect while closing waits the closing wait* (round 11). Opening a
+    connection (sqlite3's own wait and the WAL switch's retry) took the
+    usual 5 s even while closing, so a quit that had to reconnect under
+    another process's exclusive lock ran past the 5 s shutdown budget.
+    `audit_conn.connect` now takes the wait, and a store closing passes
+    `CLOSE_WAIT_MS`.
+  - *A check that meets a lock says so* (round 12). Beginning the chain
+    (or reading it after a reconnect) takes `BEGIN IMMEDIATE`; with another
+    program holding audit.db locked first, `verify_chain` raised, and Doctor
+    said the log "could not be checked" with a fix suggesting damage and no
+    waiting count. A lock there now gives a report with `not_checked` (what
+    SQLite said): Doctor's row fails, as for any rows it cannot vouch for,
+    saying the log could not be checked just now and how many writes wait,
+    and the export refuses until it can check. Fail, not warn: a lock held
+    on purpose must not turn the check into a warning. Round 13: the
+    structure check that runs first (and reconnects) meets the same lock,
+    so it is inside the same handling; and a set-aside row under a lock
+    says the new log could not be checked, never that it is intact.
+  - *A kept file's row the export cannot read* (round 13). Kept files are
+    not checked, so a row whose time is not a number reached the export's
+    sort and raised `ValueError`, uncaught. It is now an unreadable file
+    (`SpendUnreadable`, naming it), which the export answers with an error.
+    Round 14 widened it: every read of a file converts its own values
+    inside the read, and `read_each` names a file whose value is of the
+    wrong kind (a BLOB, a count past any integer) as unreadable, for the
+    usage report and spend reads as well as the export.
+  - *A failing Doctor row keeps the key warning* (round 14). The set-aside,
+    first-bad-row and not-checked rows dropped "integrity key not in the OS
+    keychain", so with only `audit.key` (story criterion 2) Doctor did not
+    say so while any of them showed, as after an earlier damaged file was
+    noted at upgrade. Every failing row now carries it, and a set-aside row
+    names the new log's unsigned or uncheckable rows instead of calling it
+    intact.
+  - *Values no reader can use, alike everywhere* (rounds 15, 16 and 18).
+    `audit_spend.check_values` is one SQL query per file, plus a read of
+    each text column's distinct values so text that is not UTF-8 is found,
+    and the whole file's sums (round 18: a sum past an integer then fails
+    every reader alike, not one reader's query). Every model_calls column
+    has been there since the first schema, so one missing or renamed makes
+    the file unreadable too (round 18), as does a table rebuilt WITHOUT
+    ROWID, which the export's order needs (round 19). A model call whose text is not text,
+    whose number is not a finite number, or whose time is not between 1970
+    and 9999 makes the file unreadable. It runs where a file not
+    chain-checked is opened (kept files, and audit.db read from disk when a
+    run records in memory) and in Doctor's unreadable-file check, so spend
+    reads, the usage report, the export and Doctor name the same files.
+    Round 16 narrowed round 15's version, which also ran on the live log and
+    required whole, non-negative counts: a provider that sends a fractional
+    or negative count wrote a signed row that then paused every chat. The
+    check is about readability, not a policy on values; the log records
+    what it was given, and the live log is the chain check's to judge.
+  - *A start row edited past reading stands* (round 15). A `sessions` row
+    whose start time is not a number, or whose path is not UTF-8, made
+    every later write of that chat raise, so all were lost. It is read
+    leniently now: it is there, Doctor names it as changed, and the chat's
+    writes go on, as Doctor's fix text says.
+  - *"Chain begun" is recorded after the genesis commits* (round 17). It was
+    written (keychain or file) inside `_make_genesis`, before the genesis
+    rows were committed: a full disk or a kill in between on the first
+    start after upgrading rolled the genesis back but kept the record, and
+    every later start called an untouched log's chain removed, its older
+    rows never chained and the export refused for good. `_begin` now writes
+    the record once the genesis is committed; a crash between the two is
+    healed at the next start, since a genesis or a chained row already
+    says the chain began (the record is written then, to the keychain or,
+    when it cannot be used, the file). The begin's reads are lenient, as
+    verify's are, so stored text that is not UTF-8 fails its hash rather
+    than raising and losing every write.
+- **Genesis without UPDATE, and never twice over rows.** The first time the
+  chain is used, one `chain_genesis` row per table is inserted, in its own
+  transaction committed before any chained insert, holding a digest over
+  that table's existing rows and the rowid it runs through; its MAC covers
+  table name, bound and digest. Once it is committed (round 17; it was
+  before), `audit_marker` records that this folder's log was chained: keychain account
+  `audit-chain-begun-<folder id>`, or, when the keychain cannot be used, a
+  0600 `audit.chain-begun` in the data folder. Once recorded, a table with
+  rows never gets a genesis again: if every marker and hash were removed (or
+  the schema downgraded so v9 runs again), the chain is reported removed,
+  and new rows link to the fixed `prev_hash` "removed" so recording never
+  stops. An empty table gets a genesis whenever genesis rows are made (a
+  deleted `audit.db` starts over). The record is also made when the first genesis covers only empty
+  tables: the review asked for it over a non-empty table, but without it the
+  same attack works on any log that began empty, which is every new install.
+  With no usable keychain the file protects only against someone who cannot
+  write the folder (README). Since round 17 a genesis commit that fails
+  leaves no record, and a crash after the commit but before the record is
+  healed at the next start: a genesis or a chained row already says the
+  chain began, so the record is written then (the keychain, or the file
+  when the keychain cannot be used, refuses it, or cannot say whether it
+  holds it: locked or failing, round 19).
+- **The record, read and kept** (review round 2). Whenever the keychain can
+  be used and the log shows any sign of chaining (a `chain_genesis` row, a
+  row with `row_hash`, or the file record), the keychain record is written
+  if the keychain answers it is not there, so a log begun while the
+  keychain was locked does not depend on the file once a run had a usable
+  keychain. Only "not found" (and no file) means never chained. When the
+  record's read is locked, times out or fails, that run makes no genesis
+  at all, not even for an empty table (review round 3, item 3: genesis
+  rows for the empty tables made every later run take the log as begun,
+  and the tables with rows then failed as "removed" for good): every
+  table's new rows link to the fixed `prev_hash` "unanchored", and Doctor
+  fails ("cannot be vouched for") with the fix "Unlock the OS keychain and
+  restart TST Desk"; export refuses. Rows chained from "unanchored" do not
+  count as a begun chain, so the first run that can read the record and
+  finds none makes the genesis over every row then present, those included
+  (a new row after rows a genesis covers links to that genesis); if it
+  finds the record, the tables with rows are reported removed. A log with
+  no rows at all begins without reading the record: there is nothing to
+  bless. On Linux, `secret-tool lookup` exiting 1 with no output (which a
+  dismissed unlock prompt also does) counts as not found only when
+  `secret-tool search` for the same attributes succeeds and lists nothing;
+  if it lists an item or fails, it is `KeychainLockedError`. A keychain
+  that does not exist on this computer (`KeychainUnavailable` when the key
+  was read: no backend, or its helper is not installed) is not asked, and
+  the file decides: nothing there can be locked, and otherwise a log from
+  before the chain could never begin on such a computer.
+- **The key** (review round 1). One keychain account per data folder,
+  `audit-integrity-key-<first 16 hex of SHA-256 of the resolved absolute
+  path>` (resolved, so a symlinked path is the same folder), so two daemons
+  on two folders never share a key. Every backend's `get_secret` raises
+  `KeychainNotFound` (a `KeychainError`) for a missing item and only then; a
+  missing helper or platform is `KeychainUnavailable`. Under one process-wide
+  lock: read; only on not-found, store a fresh key and read it back, using
+  what is stored. Locked, timed out, unavailable, or a store that did not
+  stick: the keychain "cannot be used", and `audit.key` is used or made. Any
+  other read failure: an existing `audit.key` is used, else rows are
+  unsigned; nothing is minted. `audit.key` is read only if it is a regular
+  file (`lstat` first, then opened `O_NONBLOCK | O_NOFOLLOW` and checked
+  again with `fstat`, at most 4 KiB): a FIFO there made verification, and
+  the writer's drain turn that Doctor runs it in, block forever (round 2).
+  Anything else is "could not be read". `audit.key` is written to a temp file,
+  fsynced, published with `os.link` (`O_EXCL` without hard links), and never
+  replaced: one that cannot be read, or is not a key, leaves the run
+  unsigned. The old shared `audit-integrity-key` is read for verification
+  only. A memory-only store has no key and asks no keychain.
+  `IntegrityKey.secret` is `repr=False`.
+- **Verification.** Genesis MAC and digest, then each row's link, hash and
+  MAC, inside one read transaction; it stops at the first bad row. While the
+  keychain holds this folder's key (or the old shared one), only keychain
+  keys vouch: a row signed with the `audit.key` key is a bad row ("signed
+  with the data-folder key, which anyone who can write that folder could
+  have made"), and an unknown key id is a bad row. Only while the keychain
+  cannot be used does the file key verify, and an unknown key id is
+  "could not be checked". Stored text is read leniently and every chain
+  value is type- and format-checked, so no stored value raises: a malformed
+  one is a named bad row, and inserts chain on from the stored `row_hash`
+  text or "removed".
+- **Doctor.** Row `audit` after `tls`: `ok` "Audit log intact: N rows
+  checked; integrity key in the OS keychain"; `warn` for the file key or no
+  key, or an unreadable key file ("could not be read"); `fail` naming the
+  table and row, for unsigned rows, and for rows that could not be checked
+  (fix: unlock the keychain and run Doctor again). A run whose log is in
+  memory (read-only, locked, or newer folder) warns that the file on disk
+  was not checked. A database set aside fails the row first, naming each
+  kept file and what differed, then the new log's state.
+- **Export.** The usage export refuses whenever Doctor's audit row would
+  fail for the rows themselves, with that row's detail, writing nothing.
+  Lost writes (at a quit, a full disk, past the 10,000) fail Doctor but
+  not the export (review round 9).
+- **Data format 2.** `data_version.DATA_FORMAT` is 2, so an older build
+  opens the folder read-only (UPGRADE-02) instead of writing unchained rows
+  that would fail Doctor for good.
+- **File modes.** A new `audit.db` is created 0600 before sqlite opens it,
+  so SQLite gives `-wal` and `-shm` the same mode; all three are chmodded
+  0600 after WAL is on, which narrows a file an older version made.
+
+**What it guarantees** (README, "The promises"): an edit, insertion,
+deletion or renumbering of any row before the newest is detected, and so is
+removing every chain marker once the folder's log was chained, and any
+change to the database's structure (it is set aside and recording goes on
+in a new file, with spend and caps carried from the kept file). A log that never ran with a usable
+keychain is only as safe as the data folder. Deleting the
+newest rows of a table, or the whole file, is not. Someone with the database
+and the key can rewrite history: evidence, not prevention. With the key in a
+file in the data folder, anyone who can read that folder, or a full backup
+of it, has the key. Unsigned rows and rows whose key is not here fail
+Doctor's row: they cannot be vouched for. The key and the chain record are
+tied to this computer and this folder path: moving or renaming the folder,
+or copying it to another computer, leaves rows signed before uncheckable
+there, and file-signed rows from a time the keychain could not be used fail
+once it can, since they cannot be told from a forgery.
+
+**Test pins extended.** `test_audit.py` pins the table set (adds
+`chain_genesis`) and the public `AuditStore` methods (adds
+`verify_chain`, which reads and may insert genesis rows, never changes
+one; rounds 3 and 4 added no public method: round 4 gave `append_turn` an
+optional `model_calls`). Its v1 fixture now builds the whole
+v1 schema, since v9 alters every v1 table. Round 3 moved the round-2
+column tests to a `Chain` over the changed file, and through `AuditStore`
+they now expect the file set aside.

@@ -15916,12 +15916,12 @@ The report's "Fix first" item 12: SETREST-36, DOCS-25, ENTERPRISE-02, STATES2-01
 
 ### TD-5420 — A tamper-evident audit log (ENTERPRISE-02)
 
-- [ ] Every audit row carries `prev_hash`, `row_hash` and an HMAC; existing rows are chained from a genesis marker.
-- [ ] The HMAC key is in the OS keychain; when the keychain is unavailable the chain still runs with a 0600 key file in the data folder and Doctor says "integrity key not in the OS keychain". Recording never stops for a missing key store.
-- [ ] Doctor verifies the chain and names the first bad row; audit.db and its WAL/SHM are created 0600.
-- [ ] README says exactly what the chain guarantees.
+- [x] Every audit row carries `prev_hash`, `row_hash` and an HMAC; existing rows are chained from a genesis marker.
+- [x] The HMAC key is in the OS keychain; when the keychain is unavailable the chain still runs with a 0600 key file in the data folder and Doctor says "integrity key not in the OS keychain". Recording never stops for a missing key store.
+- [x] Doctor verifies the chain and names the first bad row; audit.db and its WAL/SHM are created 0600.
+- [x] README says exactly what the chain guarantees.
 
-**Size:** 5 · **Status:** Ready
+**Size:** 5 · **Status:** In review
 
 ### TD-5421 — An audit view and export (DOCS-25)
 

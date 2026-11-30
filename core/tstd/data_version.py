@@ -27,7 +27,9 @@ log = get_logger("tstd.data_version")
 
 #: This build's data format. Raise it when a store changes in a way an older
 #: build would misread; an older build then opens the folder read-only.
-DATA_FORMAT = 1
+#: 2: the audit log's hash chain (TD-5420, schema v9). An older build's
+#: unchained inserts would break the chain for good, so it reads only.
+DATA_FORMAT = 2
 STAMP_NAME = "data_version.json"
 
 
@@ -154,6 +156,20 @@ def guard_write(what: str) -> None:
             f"{what} was not saved: this data folder was written by TST Desk "
             f"{_read_only.written_by}. Update TST Desk to keep working."
         )
+
+
+def stamped_format(data_dir: Path) -> int | None:
+    """The format on the folder's stamp as found, or None (no stamp, or unreadable).
+
+    Read before :func:`check_and_stamp`, so a start can tell it is the first
+    since an upgrade (TD-5420, review round 5).
+    """
+    try:
+        raw = json.loads((data_dir / STAMP_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = raw.get("format") if isinstance(raw, dict) else None
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
 
 
 def check_and_stamp(data_dir: Path, version: str) -> NewerData | None:

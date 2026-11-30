@@ -241,6 +241,120 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   way is marked "Proposed by the agent" and does not run under Skip all approvals unless you tick
   that on the job. A delegated task or an unattended run cannot propose one, and the agent can list
   only the current workspace's jobs (`schedule_list`).
+- **The audit log shows tampering; it does not prevent it.** Every row of `audit.db` (in the
+  data folder, owner-only with its `-wal` and `-shm` files) carries the hash of the row before
+  it, its own hash (over its row number and its values), and an HMAC made with an integrity key
+  ([`audit_chain.py`](core/tstd/audit_chain.py)). Rows written before this existed are covered
+  by one digest per table, taken when the chain began. Doctor checks the whole chain and names
+  the first bad row; an export of model calls refuses whenever Doctor's audit row fails for
+  the rows themselves (writes that were lost, below, do not stop it), and otherwise holds the rows of `audit.db` and every kept file below, each naming its file in a
+  `source` column, so it adds up to the usage report.
+  Exactly what that guarantees:
+  - an edit, an insertion, a deletion or a renumbering of any row before the newest is
+    detected: the chain breaks there. Removing every chain marker is reported too ("the chain
+    was removed"), and the log keeps recording. A value's type is part of its hash: a BLOB
+    never hashes like the text of its hex;
+  - the database's structure is not trusted either: it must be exactly what this version's
+    migrations make (every table, column, index, view and trigger, a name that is not UTF-8
+    included), each `sqlite_sequence` value must be sane, and every row is read back after it
+    is written. A database that differs (a trigger, a renamed or dropped table or column, an
+    added index, a sequence at its ceiling, a row not stored as written) is set aside as
+    `audit.db.tampered-<stamp>`; one SQLite cannot read (garbage renamed over it, or a write
+    still "malformed" after one reopen and retry) as `audit.db.damaged-<stamp>`. Each keeps its
+    `-wal` and `-shm` beside it (0600, never deleted), and a new `audit.db` is started at once
+    with the whole write that was being made (a turn and its model calls together), so
+    recording never stops. This is done under one lock, so two writers never set aside two
+    files or lose a note. Every set-aside is noted, one found when TST Desk starts included,
+    and on the first start after upgrading from a version before this chain, each
+    `audit.db.damaged-*` the earlier version left is noted too, once (`audit.earlier-noted`,
+    0600, in the data folder records that it was done). Doctor's audit row then fails,
+    naming every kept file (none is ever dropped from the note; a file that could not be moved
+    is one entry with a count) and what differed, after every restart, until you delete
+    `audit.tampered.json` from the data folder. If the file cannot be moved, that run records
+    in memory. A folder written by a newer TST Desk is not checked (last point below);
+  - a missing or locked key store never stops recording: when neither the OS keychain nor
+    `audit.key` can be used, rows are still written, unsigned, and Doctor's audit row says so
+    (below). That is the promise; surviving every lock, crash or full disk is not:
+  - a write (a turn with its model calls, a tool call, a session starting or reattaching) that
+    meets a lock or busy error anywhere is kept whole, in memory, and the kept writes are
+    retried, oldest first and each whole, before the next write, a spend read and Doctor's
+    check, while TST Desk runs. A kept write whose chat has no start row in that file (a new
+    file after a set-aside) writes that row first. Doctor's audit row says how many are
+    waiting, and the chat is told its write is kept, not that nothing is recorded. If
+    `audit.db` cannot even be read for Doctor's check (another program holds it locked),
+    the row fails saying the log could not be checked just now, with how many wait, and the
+    export refuses until it can be checked. At most 10,000 are kept;
+  - if a kept write still cannot be written when TST Desk quits, it is lost. Quitting tries
+    once more, waiting a fraction of a second on a lock so it stays inside the five-second
+    shutdown limit; what is left is counted, and only the count and the time (no row data)
+    go into `audit.tampered.json` (0600), so after the next start Doctor's audit row fails:
+    "N audit writes could not be saved when TST Desk quit at <time> (the audit file was locked
+    or unwritable)", until you delete that file. The export still works meanwhile: those writes
+    are missing from it, and the rows it holds are checked as always. If the data folder itself
+    cannot be written, that note cannot be saved either: the count goes only to a warning in
+    the daemon log, and the next Doctor does not show it. A write that fails for another reason (a full disk, an I/O error), or one past the
+    10,000, is lost at once, and Doctor's audit row fails with the count for the rest of that
+    run. A crash or a forced kill loses what was kept without counting it. Kept writes are
+    never put in a file of their own: an `audit.pending.jsonl` left by a development build is
+    never read, replayed or changed;
+  - a chat's spend (what its spend cap and today's totals count) holds the writes in the log
+    and the writes kept in memory. A lost write is not counted once it is lost, as on `main`
+    when a write fails, so its cost does not reach a budget after a restart;
+  - something at `audit.db` that is not a regular file TST Desk can read and write (a directory,
+    a FIFO, a 0400 file) is set aside too, never deleted: as `audit.db.unusable-<stamp>` when it
+    is not a file (its spend is not read: it holds none), otherwise as tampered or damaged.
+    Recording goes on in a new file. If it cannot be moved, the run records in memory, and
+    Doctor's audit row says so;
+  - spend and caps survive a set-aside: the rows before it are only in the kept file, but a
+    chat's spend (what its project's spend cap and today's totals count) and the usage report
+    are read from `audit.db` and every `audit.db.tampered-*` and `audit.db.damaged-*` in the
+    data folder, read-only, summed by chat, and from the file left in place when a run records
+    in memory. If any of those files cannot be read, the spend is unknown, not $0: each chat
+    pauses when its loop starts, naming the file and the two ways out (move it out of the data
+    folder, or Resume to go on without the earlier spend), Doctor's audit row fails naming it,
+    and the usage report and the export answer with an error, until that file is moved out of
+    the data folder. A kept file cannot say which chats it holds, so that is every chat;
+  - a budget counts the spend the log holds now. Editing or deleting a row other than the
+    newest in the current `audit.db` fails Doctor's audit row. Deleting the newest rows (or the
+    whole file), editing or removing a kept (set-aside) file, or deleting
+    `audit.tampered.json`, is not detected. Any of these can lower the spend a budget counts,
+    and none of them by itself pauses chats, except an edit that leaves a kept file unreadable
+    (a table or column its spend is read from removed or renamed, or a value no reader can
+    use: text that is not text or not UTF-8, a number that is not a finite number, a time that
+    is not a time): every chat then pauses, as above;
+  - someone who has both the database and the integrity key can rewrite history: it is
+    evidence, not prevention;
+  - the key lives in the OS keychain, one per data folder (`audit-integrity-key-<folder id>`),
+    and is made only when the keychain says it holds none, so a failed read never replaces it.
+    While the keychain holds it, only rows signed with it vouch: a row signed with a key in the
+    data folder fails, since anyone who can write that folder could have put one there;
+  - when the keychain cannot be used, the key is `audit.key` in the data folder (0600), and
+    Doctor says "integrity key not in the OS keychain": then anyone who can read that folder
+    has the key, and a full backup of the data folder holds it too, so whoever has the backup
+    could forge the log. An `audit.key` that cannot be read is never replaced; that run
+    records unsigned rows;
+  - a record that the log was chained (in the keychain, or `audit.chain-begun` in the data
+    folder) stops anyone from making the chain start over on edited rows. It is copied to the
+    keychain the first time TST Desk runs with a usable keychain. The file, like `audit.key`,
+    protects only against someone who cannot write the data folder, and so a log that has
+    never run with a usable keychain is only as safe as the data folder. When the keychain is
+    locked or cannot be read (on Linux, a lookup that finds nothing is confirmed by a search
+    before it counts as nothing), a log whose markers are gone is never started over: that
+    run begins no chain at all, not even for its empty tables (a log with no rows still
+    begins), Doctor's audit row fails ("unlock the OS keychain and restart TST Desk") and
+    export refuses. The first run that can read the keychain begins the chain over every row
+    then present, or reports it removed if the record is there. The exception is a computer
+    with no keychain at all: there is nothing to read, so the `audit.chain-begun` file alone
+    decides, which protects only against someone who cannot write the data folder;
+  - Doctor's audit row fails for rows it cannot vouch for: unsigned rows (a run with no key
+    store writes them, and so can someone who changes a row) and rows whose key is not here
+    (unlock the keychain and run Doctor again). The key and the record stay with this computer
+    and this folder path: after moving or renaming the data folder, or copying it to another
+    computer, rows signed before cannot be checked there;
+  - a run that keeps its audit log in memory (the data folder read-only, locked, or written
+    by a newer TST Desk) does not check the file on disk, and Doctor says so. Its export
+    holds the rows of the files on disk and this run's (source "this run (in memory)"), and
+    refuses only when a file on disk cannot be read, as Doctor's row fails then.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open
@@ -263,7 +377,7 @@ built by large teams, and this table is only useful if it says so.
 | **Model choice** | Any OpenAI-compatible endpoint; three tiers you pick, with routing pinnable mid-session | The vendor's models |
 | **Whose key** | Yours. You see the bill and the meter | The vendor's, folded into the subscription |
 | **Offline** | Runs against a local model server — no key asked for, none sent | No |
-| **Audit trail** | Append-only SQLite on your disk — INSERT-only by construction; model calls export to CSV or JSONL | The vendor's logs, on the vendor's terms |
+| **Audit trail** | SQLite on your disk, every row hash-chained and signed, so an edit or a removed row shows up in Doctor; model calls export to CSV or JSONL | The vendor's logs, on the vendor's terms |
 | **Steering** | `AGENTS.md` hierarchy you own, with an inspector showing the resolved stack and its token cost | Project instructions, less visible |
 | **Source** | Apache-2.0. Fork it, audit it, change the model table | Closed |
 | **Account** | None | Required |
@@ -295,7 +409,7 @@ repository secret). The hand-built APK gets the same check before upload:
 What works: streaming chat, the three-tier router, the steering assembler and instruction
 inspector, filesystem and shell tools behind a decision classifier and approval cards, path
 boundaries and spend/time/iteration caps, the live cost meter and usage export, the
-append-only audit log, agent memory that rides the brain prompt and accepts distilled
+tamper-evident audit log, agent memory that rides the brain prompt and accepts distilled
 updates, sessions that revive from disk after a restart or a closed window (close vs quit
 below), headless runs via `tst run`, computer-use — a screenshot and clicks through the
 same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp` (the browser

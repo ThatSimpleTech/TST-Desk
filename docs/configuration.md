@@ -1598,6 +1598,134 @@ are not contacted. The
 `SSL_CERT_FILE` environment variable still works when the daemon is started
 from a shell; `network.ca_file` is the way that also reaches the desktop app.
 
+### The audit log's integrity key (no setting)
+
+Nothing in `config.yaml` turns the audit log's hash chain off or moves its key
+(TD-5420). Every row of `audit.db` is chained (its hash covers its row number
+and its non-NULL values) and signed with an HMAC key kept in the OS keychain
+under an account of its own for each data folder,
+`audit-integrity-key-<first 16 hex of SHA-256 of the folder's absolute path>`.
+It is made the first time a row is written, and only when the keychain answers
+that the account is empty: any other failure never replaces it (that run uses
+`audit.key` if there is one, or records unsigned). The shared
+`audit-integrity-key` of the first chained builds is still read, so their rows
+verify. While the keychain holds the key, a row signed with any other key
+fails, including a key in the data folder.
+
+When the keychain cannot be used (none on this computer, locked, or slow to
+answer) the key is `audit.key` in the data folder, created owner-only and never
+replaced once it exists, and Doctor's `audit` row warns "integrity key not in
+the OS keychain": anyone who can read the data folder, or a backup of it, then
+has the key. An `audit.key` that cannot be read is left as it is; rows are
+recorded unsigned and Doctor says the key file could not be read.
+
+When the chain first begins in a data folder (once its first genesis is
+saved), that is recorded in the keychain (`audit-chain-begun-<folder id>`), or, without one, in
+`audit.chain-begun` (0600) in the data folder. Afterwards a table that has rows
+never gets a new genesis: if its chain markers are gone, Doctor reports "the
+chain was removed" and new rows still record. The file record is copied to the
+keychain the first time TST Desk runs with a usable keychain. The file protects
+only against someone who cannot write the data folder, so a log that has never
+run with a usable keychain is only as safe as that folder. When the keychain is
+locked or cannot be read, that run begins no chain at all (a log with no rows
+still begins): Doctor fails with "Unlock the OS keychain and restart TST Desk",
+and the first run that can read the keychain begins it over every row then
+present, or reports it removed if the record is there. On a computer with no
+keychain at all the file record alone decides. An `audit.key` that is not a
+regular file (a FIFO, a folder, a symbolic link) counts as unreadable.
+
+The database's structure must be exactly what this version's migrations make.
+One that differs (a trigger, a name that is not UTF-8, a renamed or dropped
+table or column, an added index, a `sqlite_sequence` at its ceiling, a row not
+stored as written) is set aside as `audit.db.tampered-<stamp>`. One SQLite
+cannot read (garbage renamed over it, or a write that is still "malformed"
+after the connection is reopened, checked and the write tried once more) is set
+aside as `audit.db.damaged-<stamp>`. Each keeps its `-wal` and `-shm` beside it
+(0600, never deleted), and a new `audit.db` takes the whole write that was
+being made (a turn and its model calls in one transaction, so their ids agree).
+All of it runs under one lock in the daemon. Every set-aside is noted, one
+found when the daemon starts included; on the first start after upgrading from
+a version before the chain (the folder's `data_version.json` format below 2,
+or none, or unreadable), each `audit.db.damaged-*` that version left is noted
+too, once: `audit.earlier-noted` (0600) in the data folder records that it was
+done, so deleting the note is not undone by a later start. Doctor's
+`audit` row then fails,
+naming every kept file and what differed, until you delete
+`audit.tampered.json` from the data folder; no kept file's name is ever
+dropped from it, and repeated "could not be moved" entries are one entry with a
+count and the last time. A file that cannot be moved leaves that run recording
+in memory. A folder written by a newer TST Desk is not checked.
+
+What recording promises: a missing or locked key store never stops it. When
+neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
+and Doctor's `audit` row says so. It does not promise to survive every lock,
+crash or full disk. A write that meets a lock or busy error anywhere (a turn
+with its model calls, a tool call, a session starting or reattaching) is kept
+whole, in memory only, and kept writes are retried, oldest first and each
+whole, before the next write, a spend read and Doctor's check, while TST Desk
+runs; Doctor says how many are waiting, the chat is told its write is kept
+and retried (not that nothing is recorded), and at most 10,000 are kept. If
+`audit.db` cannot even be read for Doctor's check (another program holds it
+locked), Doctor's `audit` row fails saying the log could not be checked just
+now, with how many wait, and the export refuses until it can be. When TST
+Desk quits it tries them once more, waiting a fraction of a second on a lock so
+quitting stays inside its five-second shutdown limit. Any it still cannot write
+are lost: only their count and the time (no row data) go into
+`audit.tampered.json` (0600), and after the next start Doctor's `audit` row
+fails with "N audit writes could not be saved when TST Desk quit at <time>
+(the audit file was locked or unwritable)" until you delete that file. The
+usage export still works meanwhile: those writes are missing from it, and the
+rows it holds are checked as always. If the data folder itself cannot be
+written, that note cannot be saved either: the count goes only to a warning in
+the daemon log, and the next Doctor does not show it. A write that fails for another reason (a full disk,
+an I/O error), or one past the 10,000, is lost at once and fails Doctor's row
+with the count for the rest of that run. A crash or forced kill loses kept
+writes uncounted. A chat's spend counts the writes in the log and the writes
+kept in memory, not lost ones: once a write is lost its cost is not counted
+again, as on `main` when a write fails. An `audit.pending.jsonl` left in the
+data folder by a development build is never read or replayed, and is left as
+it is.
+
+Spend and caps survive a set-aside. A chat's spend (what `caps.spend_usd` and
+today's totals count) and the usage report are read from `audit.db` plus every
+`audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,
+summed by chat; when a run records in memory, the `audit.db` left on disk is
+read too. If any of them cannot be read (SQLite cannot read it, or a model call
+in it holds a value no reader can use: text that is not text or not UTF-8, a
+count or cost that is not a finite number, a time that is not a time), the
+spend is unknown rather than $0:
+each chat pauses when its loop starts, naming the file and the two ways out
+(move it out of the data folder, or Resume to go on without the earlier spend),
+Doctor's `audit` row fails naming each such file, and the usage report and the
+export answer with an error, until that file is moved out of the data folder.
+A kept file cannot say which chats it holds, so every chat pauses.
+
+A budget counts the spend the log holds now. Editing or deleting a row other
+than the newest in the current `audit.db` fails Doctor's audit row. Deleting
+the newest rows (or the whole file), editing or removing a kept (set-aside)
+file, or deleting `audit.tampered.json`, is not detected. Any of these can
+lower the spend a budget counts, and none of them by itself pauses chats,
+except an edit that leaves a kept file unreadable (a table or column its
+spend is read from removed or renamed, or a value no reader can use): every
+chat then pauses, as above.
+
+Doctor checks the chain and names the first bad row. Its row fails for rows it
+cannot vouch for: unsigned rows (since someone who changes a row could leave it
+unsigned too) and rows whose key is not available (unlock the keychain and run
+Doctor again; rows signed in another data folder or on another computer can
+only be checked there). The usage export refuses whenever Doctor's row fails
+for the rows themselves (writes lost at a quit, a full disk or past the 10,000
+do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
+row naming its file in a `source` column, so it adds up to the usage report.
+A run whose audit log is in memory says the file was not checked; its export
+holds the files on disk and this run's rows (source "this run (in memory)"),
+and refuses only when a file on disk cannot be read. An edit,
+insertion, deletion or renumbering of any row but the newest in the current
+`audit.db` is detected; removing the newest rows, or the file, is not, a kept
+file's own rows are not checked, and anyone with the database and the key can
+rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are
+owner-only (0600).
+
 ### `remote`
 
 Opt-in bind on a Tailscale address (TD-3601). Empty is off: the daemon
@@ -3040,7 +3168,7 @@ sent while it writes is refused with a note to send it again (TD-5161). There is
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14); if that log cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
+| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
 | `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |

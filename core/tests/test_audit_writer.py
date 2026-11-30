@@ -10,14 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import datetime
 from pathlib import Path
 
 import pytest
 
 from tests.test_loop import make_config, mock_factory, wait_for_turn
-from tstd.audit import AuditStore
+from tstd.audit import AuditStore, ModelCallRow
 from tstd.audit_writer import AuditWriter
 from tstd.cost import CallRecord
 from tstd.loop import agent_loop
@@ -373,10 +373,13 @@ class _FlakyStore(AuditStore):
         cost: float,
         duration: float,
         ts: float | None = None,
+        model_calls: Sequence[ModelCallRow] = (),
     ) -> int:
         if self.fail_writes:
             raise RuntimeError("disk full")
-        return super().append_turn(session_id, turn_index, tier, tokens, cost, duration, ts)
+        return super().append_turn(
+            session_id, turn_index, tier, tokens, cost, duration, ts, model_calls
+        )
 
 
 async def test_write_failure_tells_the_user_once_per_burst(tmp_path: Path) -> None:

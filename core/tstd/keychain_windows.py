@@ -19,7 +19,7 @@ import sys
 from ctypes import wintypes
 from typing import Any, cast
 
-from .keychain import KeychainBackend, KeychainError
+from .keychain import KeychainBackend, KeychainError, KeychainNotFound
 
 _CRED_TYPE_GENERIC = 1
 _CRED_PERSIST_LOCAL_MACHINE = 2
@@ -98,7 +98,7 @@ def _cred_read(target: str) -> bytes:
     if not ok:
         err = _winctypes.get_last_error()
         if err == _ERROR_NOT_FOUND:
-            raise KeychainError(
+            raise KeychainNotFound(
                 f"API key not found in Windows Credential Manager (target {target!r})."
             )
         raise KeychainError(f"CredRead failed: win32 error {err}")

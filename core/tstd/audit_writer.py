@@ -24,9 +24,11 @@ import contextlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from functools import partial
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
-from .audit import AuditStore, DecisionClass, ToolCallStatus
+from .audit import AuditStore, DecisionClass, ModelCallRow, ToolCallStatus
 from .autonomy.worker import JudgmentAudit
 from .cost import CostTracker, billable_cached_tokens
 from .logging import get_logger
@@ -47,7 +49,10 @@ from .sandbox.proxy import EgressDecision
 from .session import EventSubscriber, Session, SessionEventLog
 
 if TYPE_CHECKING:
+    from .audit_chain import ChainReport
     from .cost import CallRecord, PriorSpend
+
+_R = TypeVar("_R")
 
 log = get_logger("tstd.audit")
 
@@ -119,6 +124,9 @@ class AuditWriter:
         # Edge-triggered "audit incomplete" reporting: the user is told
         # on the first failure after a run of successes, not per write.
         self._degraded = False
+        # What the session was told since the last success: a kept write
+        # (retried) or a lost one; None when nothing is wrong (review round 10).
+        self._told: Literal["kept", "lost"] | None = None
 
     @property
     def degraded(self) -> bool:
@@ -140,6 +148,9 @@ class AuditWriter:
     async def close(self) -> None:
         """Flush pending work, drain the queue, stop the drain task, and close
         the store."""
+        # From here a lock is waited on briefly, so draining the queue and
+        # closing stay inside the shutdown budget (TD-5420, review round 8).
+        self._store.begin_closing()
         # Model calls buffered for turns that never completed (cancelled
         # mid-stream, daemon shutdown) must not be lost — daemon shutdown
         # flushes state (TD-201). Linked turn_id is unknown; record unlinked.
@@ -153,35 +164,51 @@ class AuditWriter:
             self._drain_task = None
         await asyncio.to_thread(self._store.close)
 
-    async def read_spend(self, session_id: str) -> PriorSpend:
-        """What *session_id* has spent, read from this writer's own store.
+    async def read_spend(self, session_id: str, folder: Path | None = None) -> PriorSpend:
+        """What *session_id* has spent, read from this writer's own store and the folder.
 
         JOURNEY1-14: the read goes through the write queue, after the chat's
         buffered calls, so it sees every call this run made, and it reads
-        the store this writer keeps, so a memory-only audit counts too.
-        Raises when the read fails: the caller must not take that as $0.
+        the store this writer keeps, so a memory-only audit counts too. Every
+        audit.db of the folder set aside is read with it, and audit.db itself
+        when the store is in memory (TD-5420, round 4); ``folder`` names the
+        data folder for a store opened in memory. Raises when a read fails:
+        the caller must not take that as $0.
         """
         from .audit_queries import session_spend
 
         self._flush_pending_model_calls(session_id)
+        return await self._read(session_id, lambda store: session_spend(store, session_id, folder))
+
+    async def read_store(self, read: Callable[[AuditStore], _R]) -> _R:
+        """Run *read* on this writer's store after the queued writes; raises what it raises."""
+        return await self._read(None, read)
+
+    async def verify_chain(self) -> ChainReport:
+        """Check this writer's store's hash chain (TD-5420), after queued writes.
+
+        The writer's own store knows the key it signs with, so Doctor
+        reports the key this run really uses.
+        """
+        return await self._read(None, lambda store: store.verify_chain())
+
+    async def _read(self, session_id: str | None, read: Callable[[AuditStore], _R]) -> _R:
+        """Run *read* on the store in the drain's turn; raises what it raises."""
         loop = asyncio.get_running_loop()
-        done: asyncio.Future[PriorSpend] = loop.create_future()
+        done: asyncio.Future[_R] = loop.create_future()
+
+        def _settle(outcome: Callable[[], None]) -> None:
+            if not done.done():
+                outcome()
 
         def _op() -> None:
             try:
-                found = session_spend(self._store, session_id)
+                found = read(self._store)
             except Exception as e:
-                loop.call_soon_threadsafe(_settle, None, e)
+                # partial binds e now; the name is gone once the block ends.
+                loop.call_soon_threadsafe(_settle, partial(done.set_exception, e))
                 return
-            loop.call_soon_threadsafe(_settle, found, None)
-
-        def _settle(found: PriorSpend | None, error: Exception | None) -> None:
-            if done.done():
-                return
-            if error is not None:
-                done.set_exception(error)
-            elif found is not None:
-                done.set_result(found)
+            loop.call_soon_threadsafe(_settle, partial(done.set_result, found))
 
         drain = self._drain_task
         if drain is None or drain.done():
@@ -279,8 +306,23 @@ class AuditWriter:
             return
 
         def _op() -> None:
+            # Every call is tried (review round 10): one kept on a lock must not
+            # leave the rest unwritten, unkept and uncounted. The store keeps or
+            # counts each; a lost one is reported before a kept one (round 11).
+            lost: Exception | None = None
+            kept: Exception | None = None
             for rec in buffered:
-                _write_model_call(self._store, sid, None, rec, is_classifier=False)
+                try:
+                    _write_model_call(self._store, sid, None, rec, is_classifier=False)
+                except Exception as e:
+                    if self._was_kept(e):
+                        kept = e
+                    elif lost is None:
+                        lost = e
+            if lost is not None:
+                raise lost
+            if kept is not None:
+                raise kept
 
         self._enqueue(sid, _op)
 
@@ -367,7 +409,9 @@ class AuditWriter:
         buffered = self._pending_model_calls.pop(sid, [])
 
         def _op() -> None:
-            turn_id = self._store.append_turn(
+            # One write (TD-5420, round 4): a set-aside between the turn row
+            # and a call replays both into the new database.
+            self._store.append_turn(
                 session_id=sid,
                 turn_index=index,
                 tier=event.tier,
@@ -375,9 +419,8 @@ class AuditWriter:
                 cost=event.cost,
                 duration=event.duration,
                 ts=time.time(),
+                model_calls=[_model_call_row(rec, is_classifier=False) for rec in buffered],
             )
-            for rec in buffered:
-                _write_model_call(self._store, sid, turn_id, rec, is_classifier=False)
 
         self._enqueue(sid, _op)
 
@@ -469,20 +512,51 @@ class AuditWriter:
             try:
                 await asyncio.to_thread(op)
                 self._degraded = False
+                self._told = None
             except Exception as e:
                 await self._report_failure(sid, e)
             finally:
                 self._queue.task_done()
 
+    def _was_kept(self, error: Exception) -> bool:
+        # A store without was_kept (a test double) keeps nothing.
+        was_kept = getattr(self._store, "was_kept", None)
+        return bool(was_kept(error)) if callable(was_kept) else False
+
     async def _report_failure(self, sid: str | None, error: Exception) -> None:
-        """Tell the user the audit trail is incomplete — loudly, once."""
-        log.exception(
-            "audit write failed",
-            extra={"extra_fields": {"session_id": sid, "error": str(error)}},
-        )
-        if self._degraded:
+        """Tell the user the audit trail is incomplete — loudly, once.
+
+        A write the store kept on a lock (TD-5420, review round 10) is not
+        lost: the session is told it waits and is retried, not that nothing
+        is being recorded. A write really lost is told even after a kept one.
+        """
+        kept = self._was_kept(error)
+        fields = {"session_id": sid, "error": str(error)}
+        if kept:
+            log.warning(
+                "audit write kept; it is retried while TST Desk runs",
+                extra={"extra_fields": fields},
+            )
+        else:
+            log.exception("audit write failed", extra={"extra_fields": fields})
+        told = self._told
+        if told == "lost" or (told == "kept" and kept):
             return  # already told; failing again adds no information
         self._degraded = True
+        self._told = "kept" if kept else "lost"
+        if kept:
+            message = (
+                f"The audit database cannot be written just now ({error}: it is locked "
+                "or busy, or its folder cannot be written). The write is kept and "
+                "retried while TST Desk runs, and is lost only if TST Desk quits before "
+                "it can be written (Doctor's audit row says how many are waiting)."
+            )
+        else:
+            message = (
+                "Audit trail incomplete: writes to the audit database are "
+                f"failing ({error}). The session continues, but activity "
+                "is not being recorded."
+            )
         targets = [self._sessions[sid]] if sid in self._sessions else list(self._sessions.values())
         for session in targets:
             try:
@@ -490,11 +564,7 @@ class AuditWriter:
                     Error(
                         session_id=session.id,
                         code="audit_write_failed",
-                        message=(
-                            "Audit trail incomplete: writes to the audit database are "
-                            f"failing ({error}). The session continues, but activity "
-                            "is not being recorded."
-                        ),
+                        message=message,
                         seq=1,  # overwritten by the event log
                     )
                 )
@@ -513,14 +583,8 @@ def cast_decision_class(value: str | None) -> DecisionClass | None:
     return None
 
 
-def _write_model_call(
-    store: AuditStore,
-    sid: str,
-    turn_id: int | None,
-    rec: CallRecord,
-    is_classifier: bool,
-) -> None:
-    """Single insert path for every model-call row.
+def _model_call_row(rec: CallRecord, is_classifier: bool) -> ModelCallRow:
+    """The one shape every model-call row is written in.
 
     A call whose provider reported no cached figure stores ``0`` (TD-1811).
     The column is a ledger of *reported* reuse, and a silent provider
@@ -528,9 +592,7 @@ def _write_model_call(
     actually claimed.  Prompt tokens are recorded in full either way — a
     zero-price tier is still a tracked one (TD-1802).
     """
-    store.append_model_call(
-        session_id=sid,
-        turn_id=turn_id,
+    return ModelCallRow(
         tier=rec.tier,
         model=rec.model,
         prompt_tokens=rec.prompt_tokens,
@@ -539,4 +601,27 @@ def _write_model_call(
         cost=rec.cost,
         is_classifier=is_classifier,
         ts=rec.timestamp.timestamp(),
+    )
+
+
+def _write_model_call(
+    store: AuditStore,
+    sid: str,
+    turn_id: int | None,
+    rec: CallRecord,
+    is_classifier: bool,
+) -> None:
+    """Single insert path for a model call recorded on its own."""
+    row = _model_call_row(rec, is_classifier)
+    store.append_model_call(
+        session_id=sid,
+        turn_id=turn_id,
+        tier=row.tier,
+        model=row.model,
+        prompt_tokens=row.prompt_tokens,
+        cached_prompt_tokens=row.cached_prompt_tokens,
+        completion_tokens=row.completion_tokens,
+        cost=row.cost,
+        is_classifier=row.is_classifier,
+        ts=row.ts,
     )

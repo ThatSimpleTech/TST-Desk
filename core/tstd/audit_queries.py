@@ -6,7 +6,10 @@ there is no rollup table to disagree with. Classifier spend (TD-703) is
 kept on its own column, never folded into main-loop cost.
 
 Exports carry the individual ``model_calls`` records — the source of
-truth — in JSONL or CSV form for spreadsheets and billing audits.
+truth — in JSONL or CSV form for spreadsheets and billing audits, and only
+from a log whose hash chain holds (TD-5420). Like the usage report, they
+cover every audit database of the folder, the kept files included, and
+each row names the file it came from (``source``, review round 5).
 """
 
 from __future__ import annotations
@@ -17,9 +20,12 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
+from .audit_chain import ChainBroken
+from .audit_spend import read_each, usage_totals
+from .audit_spend import session_spend as spend_in_folder
 
 if TYPE_CHECKING:
     from .cost import PriorSpend
@@ -134,28 +140,28 @@ _BUCKET_KEY: dict[UsageBucket, str] = {
 
 
 def usage_rollup(
-    store: AuditStore, bucket: UsageBucket, limit: int | None = None
+    store: AuditStore,
+    bucket: UsageBucket,
+    limit: int | None = None,
+    folder: Path | None = None,
 ) -> list[UsageRow]:
     """Token and cost totals per ``bucket`` per tier, most recent bucket first.
 
     ``limit`` caps the number of *buckets* returned, never the number of
     rows — a cap applied to rows would truncate a bucket mid-tier and
-    report a day as costing less than it did.
+    report a day as costing less than it did. Every database of the folder
+    is read, the audit.db files set aside included (TD-5420, round 4), and
+    one that cannot be read raises ``sqlite3.Error``; ``folder`` names the
+    data folder when ``store`` records in memory.
     """
-    key_expr = _BUCKET_KEY[bucket]
-    rows = store._conn.execute(
-        f"SELECT {key_expr}, tier, SUM(prompt_tokens), SUM(cached_prompt_tokens),"
-        " SUM(completion_tokens), SUM(cost), SUM(classifier_cost), MAX(day)"
-        f" FROM costs GROUP BY {key_expr}, tier"
-    ).fetchall()
+    totals = usage_totals(store, _BUCKET_KEY[bucket], folder)
 
     # Recency of a bucket is the latest day any of its tiers spent on.
     # Session ids do not sort chronologically, so the key alone cannot
     # order them; the day can, for all three bucket kinds.
     latest: dict[str, str] = {}
-    for key, _tier, _p, _c, _o, _cost, _cls, day in rows:
-        k = str(key)
-        latest[k] = max(latest.get(k, ""), str(day))
+    for (key, _tier), (*_sums, day) in totals.items():
+        latest[key] = max(latest.get(key, ""), day)
     keys = sorted(latest, key=lambda k: (latest[k], k), reverse=True)
     if limit is not None:
         keys = keys[:limit]
@@ -164,16 +170,16 @@ def usage_rollup(
     out = [
         UsageRow(
             bucket=bucket,
-            key=str(key),
-            tier=str(tier),
+            key=key,
+            tier=tier,
             prompt_tokens=prompt,
             cached_prompt_tokens=cached,
             completion_tokens=completion,
             cost=cost,
             classifier_cost=classifier,
         )
-        for key, tier, prompt, cached, completion, cost, classifier, _day in rows
-        if str(key) in rank
+        for (key, tier), (prompt, cached, completion, cost, classifier, _day) in totals.items()
+        if key in rank
     ]
     out.sort(key=lambda r: (rank[r.key], r.tier))
     return out
@@ -193,23 +199,91 @@ _EXPORT_COLUMNS = (
     "is_classifier",
     "ts",
 )
+#: The file a row came from: ``audit.db``, a kept ``audit.db.tampered-*`` or
+#: ``audit.db.damaged-*``, the kept writes, or this run's in-memory log.
+_COLUMNS = (*_EXPORT_COLUMNS, "source")
 
 
-def _export_rows(store: AuditStore) -> list[dict[str, object]]:
-    """Individual model-call records with ISO-8601 UTC timestamps."""
+def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]:
+    """One file's model calls as (time, rowid, row), each value checked here.
+
+    Kept files are not checked: a value of the wrong kind (a BLOB, a time
+    that is not a time) raises ValueError, so the file is named unreadable
+    rather than crashing the export (review rounds 13 and 14).
+    """
     cols = ", ".join(_EXPORT_COLUMNS)
-    rows = store._conn.execute(f"SELECT {cols} FROM model_calls ORDER BY ts, id").fetchall()
+    # rowid: the kept writes' in-memory table has no id column (review round 9).
+    out: list[tuple[float, int, tuple[Any, ...]]] = []
+    for row in conn.execute(f"SELECT {cols}, rowid FROM model_calls"):
+        if not all(v is None or isinstance(v, str | int | float) for v in row):
+            raise ValueError("a model call holds a value that is not text or a number")
+        try:
+            ts = float(row[-2])
+            datetime.fromtimestamp(ts, tz=UTC)
+        except (TypeError, ValueError, OverflowError, OSError) as exc:
+            raise ValueError("a model call's time is not a time") from exc
+        out.append((ts, int(row[-1]), row))
+    return out
+
+
+def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> None:
+    """Raise :class:`ChainBroken` whenever Doctor's audit row fails for the rows themselves.
+
+    A changed row, rows unsigned or whose key is not here, a kept file that
+    cannot be read; not writes that were lost (a lock at quit, a full disk):
+    those say nothing about the rows that are there. A run whose log is in
+    memory has no chain on disk to check: it is gated as Doctor's in-memory
+    row is, which fails only when a file on disk cannot be read (round 10).
+    """
+    import dataclasses
+
+    from .audit_doctor import audit_doctor_row, audit_in_memory_row
+    from .audit_spend import unreadable_files
+
+    if in_memory:
+        verdict = audit_in_memory_row(
+            unreadable_files(folder, True) if folder is not None else [], None
+        )
+    else:
+        report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
+        verdict = audit_doctor_row(report)
+    if verdict.status == "fail":
+        raise ChainBroken(verdict.detail)
+
+
+def export_rows(
+    store: AuditStore, folder: Path | None = None, in_memory: bool = False
+) -> list[dict[str, object]]:
+    """Individual model-call records with ISO-8601 UTC timestamps, from every file.
+
+    The log is checked first (TD-5420, :func:`_gate`), and nothing is
+    returned from one that fails. The rows are then read from the store
+    (its kept writes included), every kept file of the folder and, when
+    the store is in memory, ``folder``'s audit.db read-only, as the usage
+    report reads them (review rounds 5 and 10), so the export adds up to
+    the report; ``sqlite3.Error`` if one cannot be read. ``folder`` names
+    the data folder of a store held in memory; ``in_memory`` says this run
+    records in memory (a newer version's or an unwritable folder).
+    """
+    _gate(store, folder, in_memory)
+    found = [
+        (ts, name, rowid, row)
+        for name, rows in read_each(store, _calls, folder)
+        for ts, rowid, row in rows
+    ]
+    # By time, then file, then id: a file's ids say nothing about another's.
+    found.sort(key=lambda f: f[:3])
     out: list[dict[str, object]] = []
-    for row in rows:
-        record = dict(zip(_EXPORT_COLUMNS, row, strict=True))
-        record["ts"] = datetime.fromtimestamp(float(record["ts"]), tz=UTC).isoformat()
+    for ts, name, _, row in found:
+        record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
+        record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
+        record["source"] = name
         out.append(record)
     return out
 
 
-def export_jsonl(store: AuditStore, path: Path) -> int:
-    """Write one JSON object per model-call record. Returns rows written."""
-    rows = _export_rows(store)
+def write_jsonl(rows: list[dict[str, object]], path: Path) -> int:
+    """Write one JSON object per record. Returns rows written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for record in rows:
@@ -217,66 +291,39 @@ def export_jsonl(store: AuditStore, path: Path) -> int:
     return len(rows)
 
 
-def export_csv(store: AuditStore, path: Path) -> int:
-    """Write a header row plus one line per model-call record. Returns data rows."""
-    rows = _export_rows(store)
+def write_csv(rows: list[dict[str, object]], path: Path) -> int:
+    """Write a header row plus one line per record. Returns data rows."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(_EXPORT_COLUMNS))
+        writer = csv.DictWriter(f, fieldnames=list(_COLUMNS))
         writer.writeheader()
         writer.writerows(rows)
     return len(rows)
 
 
-def session_spend(store: AuditStore, session_id: str) -> PriorSpend:
+def export_jsonl(
+    store: AuditStore, path: Path, folder: Path | None = None, in_memory: bool = False
+) -> int:
+    """:func:`export_rows` written as JSON lines. Returns rows written."""
+    return write_jsonl(export_rows(store, folder, in_memory), path)
+
+
+def export_csv(
+    store: AuditStore, path: Path, folder: Path | None = None, in_memory: bool = False
+) -> int:
+    """:func:`export_rows` written as CSV. Returns data rows."""
+    return write_csv(export_rows(store, folder, in_memory), path)
+
+
+def session_spend(
+    store: AuditStore | None, session_id: str, folder: Path | None = None
+) -> PriorSpend:
     """Everything *session_id* has spent, from its model calls (JOURNEY1-14).
 
-    Classifier calls count apart, as the tracker counts them. "Today" is the
-    local day, as the ``costs`` view and the tracker reckon it.
+    Read from every database of the folder, the audit.db files set aside
+    included (TD-5420, round 4, :mod:`tstd.audit_spend`); raises
+    ``sqlite3.Error`` when one cannot be read, which must not be taken as
+    $0. ``folder`` names the data folder when ``store`` records in memory;
+    ``store`` None reads the folder's files alone.
     """
-    return _spend(store._conn, session_id)
-
-
-def session_spend_from_file(path: Path, session_id: str) -> PriorSpend:
-    """:func:`session_spend` read straight from the file, read-only, migrating nothing.
-
-    For a run whose own audit log is in memory (TD-5403 review): the chat's
-    spend is still in the file. Raises ``sqlite3.Error`` if it cannot be read.
-    """
-    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-    try:
-        return _spend(conn, session_id)
-    finally:
-        conn.close()
-
-
-def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:
-    from .cost import PriorSpend
-
-    rows = conn.execute(
-        "SELECT tier, is_classifier, SUM(cost), SUM(prompt_tokens + completion_tokens),"
-        " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
-        " = date('now', 'localtime') THEN cost ELSE 0 END),"
-        " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
-        " = date('now', 'localtime') THEN prompt_tokens + completion_tokens ELSE 0 END)"
-        " FROM model_calls WHERE session_id = ? GROUP BY tier, is_classifier",
-        (session_id,),
-    ).fetchall()
-    by_tier: dict[str, float] = {}
-    tokens = today_tokens = 0
-    today = classifier = 0.0
-    for tier, is_classifier, cost, toks, day_cost, day_toks in rows:
-        if is_classifier:
-            classifier += float(cost or 0.0)
-            continue
-        by_tier[str(tier)] = by_tier.get(str(tier), 0.0) + float(cost or 0.0)
-        tokens += int(toks or 0)
-        today += float(day_cost or 0.0)
-        today_tokens += int(day_toks or 0)
-    return PriorSpend(
-        by_tier=by_tier,
-        tokens=tokens,
-        today_cost=today,
-        today_tokens=today_tokens,
-        classifier_cost=classifier,
-    )
+    return spend_in_folder(store, session_id, folder)

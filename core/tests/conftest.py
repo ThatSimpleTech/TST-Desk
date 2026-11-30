@@ -32,7 +32,7 @@ from tstd.config import ModelConfig, cached_config
 from tstd.context import calibration as calibration_module
 from tstd.context.calibration import CalibrationKey, CalibrationStore
 from tstd.context.embeddings import EmbeddingsClient
-from tstd.keychain import KeychainError
+from tstd.keychain import KeychainUnavailable
 from tstd.logging import LINUX_DATA_DIR_NAME, LINUX_LEGACY_DATA_DIR_NAME, user_data_dir
 from tstd.tools.web_page import PAGE_CACHE
 
@@ -274,6 +274,9 @@ _KEYCHAIN_SEAMS = (
     "tstd.keychain.store_github_oauth",
     "tstd.keychain.delete_github_oauth",
     "tstd.keychain.github_oauth_is_stored",
+    # TD-5420: the audit integrity key. Callers reach it through the module.
+    "tstd.keychain.get_audit_secret",
+    "tstd.keychain.store_audit_secret",
     # TD-5110: MCP server values. Callers reach them through the module.
     "tstd.keychain_mcp.store_mcp_secret",
     "tstd.keychain_mcp.get_mcp_secret",
@@ -288,7 +291,9 @@ _KEYCHAIN_SEAMS = (
 
 
 async def _isolated_keychain(*_args: object, **_kwargs: object) -> Any:
-    raise KeychainError("keychain isolated in tests")
+    # Unavailable, as on a computer with no keychain: the audit key falls
+    # back to its file (TD-5420), as it does there.
+    raise KeychainUnavailable("keychain isolated in tests")
 
 
 @pytest.fixture(autouse=True)

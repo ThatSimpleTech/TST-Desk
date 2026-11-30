@@ -75,7 +75,16 @@ function reduce(event: DaemonEventUnion): void {
 	// not a usage_exported with a path that isn't there. Clear the in-flight
 	// flag or the buttons stay dead until a reload.
 	// Another computer's error (it carries `machine`, TD-5015) is never this export's answer.
-	if (event.type === "error" && !event.machine && usage.exporting) {
+	if (event.type !== "error" || event.machine) return;
+	// A report the daemon could not read (a kept audit.db it cannot open,
+	// TD-5420) is the answer to the refresh: without this the panel stayed
+	// loading, its refresh button disabled, until a reload.
+	if (event.code === "usage_unreadable" && usage.loading) {
+		usage.loading = false;
+		usage.error = event.message;
+		return;
+	}
+	if (usage.exporting) {
 		usage.exporting = false;
 		usage.error = event.message;
 	}

@@ -149,6 +149,27 @@ async def test_get_usage_on_an_empty_store_reports_no_rows(tmp_path: Path) -> No
 
 
 @pytest.mark.asyncio
+async def test_get_usage_counts_a_kept_audit_db_and_refuses_when_one_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    """TD-5420, round 4: spend set aside with a changed audit.db still counts."""
+    from tests.audit_chain_helpers import kept_files, raw
+
+    _seed(tmp_path)
+    db = tmp_path / "audit.db"
+    raw(db, "CREATE TRIGGER forge AFTER INSERT ON turns BEGIN SELECT 1; END;")
+    resp = await _ask(tmp_path, {"type": "get_usage"})
+    assert resp["type"] == "usage_report"
+    sessions = {(r["key"], r["tier"]): r for r in resp["rows"] if r["bucket"] == "session"}
+    assert sessions[("sess-a", "brain")]["cost"] == pytest.approx(0.195)
+    (kept,) = kept_files(db)
+    kept.write_bytes(b"not a database")
+    resp = await _ask(tmp_path, {"type": "get_usage"})
+    assert resp["type"] == "error" and resp["code"] == "usage_unreadable"
+    assert kept.name in resp["message"]
+
+
+@pytest.mark.asyncio
 async def test_export_usage_writes_csv_and_reports_the_path(tmp_path: Path) -> None:
     _seed(tmp_path)
     resp = await _ask(tmp_path, {"type": "export_usage", "format": "csv"})
