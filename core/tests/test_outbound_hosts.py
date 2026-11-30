@@ -273,6 +273,10 @@ _OUTBOUND_CAPABLE = {
         "nothing itself and has no destination of its own"
     ),
     "discovery.py": "GET /v1/models, refused before sending unless the endpoint is loopback",
+    "network_trust.py": (
+        "TD-5424: Doctor's tls row makes one TLS request to each host a preset's "
+        "base_url names in config; it names no host itself"
+    ),
     "model_setup.py": (
         "Add a model (TD-5172): GET /v1/models at the URL the user types in the "
         "walkthrough, with the key they typed or chose; user-initiated, never automatic"

@@ -15898,12 +15898,12 @@ The report's "Fix first" item 12: SETREST-36, DOCS-25, ENTERPRISE-02, STATES2-01
 
 ### TD-5424 — The OS trust store, a CA file and a proxy (ENTERPRISE-01)
 
-- [ ] The shell's updater trusts the OS certificate store (rustls-platform-verifier); the daemon does too (truststore, injected at start).
-- [ ] `network.ca_file` adds a CA bundle and `network.proxy` names a proxy for the daemon's outbound requests; an MCP server can opt out with `use_proxy: false`.
-- [ ] Doctor makes one TLS request to each configured host and names a certificate failure plainly.
-- [ ] `SSL_CERT_FILE` and these settings are documented.
+- [x] The shell's updater and the daemon trust the OS certificate store.
+- [x] `network.ca_file` and `network.proxy` in config.yaml, read by both; an MCP server can opt out with `use_proxy: false`.
+- [x] Doctor makes one TLS request to each configured host and names a certificate failure plainly.
+- [x] The settings and `SSL_CERT_FILE` are documented.
 
-**Size:** 5 · **Status:** Ready
+**Size:** 5 · **Status:** In review
 
 ### TD-5419 — A managed policy file (SETREST-36, DOCS-13)
 

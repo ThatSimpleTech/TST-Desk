@@ -21150,3 +21150,21 @@ Approved by the manager (item12-proposal), with three conditions.
 - TD-5424: `rustls-platform-verifier` in the shell and `truststore` in the
   daemon (both permissive), so the OS certificate store is trusted, plus
   `network.ca_file` and `network.proxy`.
+
+## 2026-11-29 — TD-5424: the OS certificate store through reqwest's native roots (Class B)
+
+The approved item 12 plan named `rustls-platform-verifier` for the shell.
+reqwest 0.12, which the updater uses, has no feature for it; its
+`rustls-tls-native-roots` feature loads the OS store through
+`rustls-native-certs` (Apache-2.0/ISC/MIT, with `openssl-probe`,
+`security-framework` and `schannel`, MIT or Apache-2.0), alongside the
+bundled roots it already had. That trusts what an organisation installs in
+the OS store, which is the point, without adding a verifier of our own;
+moving to the platform verifier can follow a reqwest 0.13 upgrade. The
+daemon takes `truststore` (MIT) directly, injected at start, so every
+httpx client trusts the OS store. `network.ca_file` (the daemon passes it
+as `SSL_CERT_FILE`; the updater adds each certificate) and `network.proxy`
+(the daemon sets `HTTPS_PROXY`/`HTTP_PROXY`, the updater a reqwest proxy)
+are read by both from `config.yaml`. An MCP server opts out with
+`use_proxy: false`; a hosted http MCP server now takes the proxy, where it
+used to be always direct, and a loopback one stays direct.

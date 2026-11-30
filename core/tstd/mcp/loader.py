@@ -100,6 +100,9 @@ class McpSupervisor:
         self._call_timeout = call_timeout
         self._lock = asyncio.Lock()
         self._loaded = False
+        # Callers of ensure_loaded still connecting: a network change while
+        # the first servers connect restarts them (review of TD-5424).
+        self._loading = 0
         self._live: dict[str, _LiveServer] = {}
         self._statuses: list[McpServerStatus] = []
         self._attached = AttachedSessions()
@@ -115,13 +118,24 @@ class McpSupervisor:
         """Last load statuses, empty when ``mcp.servers`` is empty."""
         return list(self._statuses)
 
+    @property
+    def started(self) -> bool:
+        """Whether servers were started, or are starting (a reload waits for that)."""
+        return self._loaded or self._loading > 0
+
     async def ensure_loaded(self) -> list[McpServerStatus]:
         """Handshake each listed server. Never raises."""
-        async with self._lock:
-            if not self._loaded:
-                await self._connect_all()
-                self._loaded = True
-            return list(self._statuses)
+        # Counted, not a flag: one cancelled caller must not hide another
+        # still connecting (review rounds 4 and 5).
+        self._loading += 1
+        try:
+            async with self._lock:
+                if not self._loaded:
+                    await self._connect_all()
+                    self._loaded = True
+                return list(self._statuses)
+        finally:
+            self._loading -= 1
 
     def attach(self, registry: ToolRegistry, dispatcher: ToolDispatcher) -> None:
         """Register live MCP tools and their dispatcher handlers.
@@ -288,6 +302,7 @@ class McpSupervisor:
                 startup_timeout=self._startup_timeout(spec),
                 env=env,
                 inherit=spec.inherit_env,
+                use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
         except Exception as e:
@@ -348,6 +363,7 @@ class McpSupervisor:
                 startup_timeout=self._startup_timeout(spec),
                 headers=headers,
                 allow_remote=spec.allow_remote,
+                use_proxy=spec.use_proxy,
             )
             return await self._handshake(server_id, client, spec)
         except Exception as e:
