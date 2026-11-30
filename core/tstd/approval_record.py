@@ -7,7 +7,9 @@ device kind, the device's name where the kind does not say it all, a deny
 reason, and the time.
 
 The kinds are the ones the daemon can tell apart from the connection the
-decision came on (:func:`approver_of`):
+decision came on (:func:`approver_of`). A paired device's kind is its
+authenticated device record's (review round 2), never a hello feature: a
+client that says ``bridge`` is not thereby a paired computer.
 
 - ``window``: this computer's own window (loopback, the window's features);
 - ``os_notification``: an Approve or Deny button on the OS notification,
@@ -31,6 +33,7 @@ from typing import TYPE_CHECKING, Literal
 
 if TYPE_CHECKING:
     from .peer_policy import PeerView
+    from .remote_devices import DeviceKind
 
 ApproverKind = Literal[
     "window", "os_notification", "cli", "phone", "paired_computer", "remote_token", "tst_desk"
@@ -88,21 +91,27 @@ class ApprovalDecision:
 def approver_of(
     peer: PeerView | None,
     device_id: str | None = None,
+    device_kind: DeviceKind | None = None,
     device_name: str | None = None,
     via: Via | None = None,
 ) -> Approver:
     """Who a connection is, as an approver. ``peer`` None: no connection (TST Desk itself).
 
-    ``via`` is believed only from this computer's window, the one place the
-    OS notification's buttons are answered from (TD-5320).
+    ``device_id`` and ``device_kind`` are the device record the connection
+    authenticated with (None for the loopback and legacy remote tokens): a
+    paired device is what its record says, a phone or a paired computer. A
+    peer's ``machine`` and ``phone`` are not read: a hello's ``bridge``
+    feature sets ``machine``, and a modified client may send it (review
+    round 2). ``via`` is believed only from this computer's window, the one
+    place the OS notification's buttons are answered from (TD-5320).
     """
     if peer is None:
         return TST_DESK
-    named = device_name or device_id
-    if peer.machine:
-        return Approver("paired_computer", named)
+    if device_id is not None:
+        named = device_name or device_id
+        return Approver("paired_computer" if device_kind == "machine" else "phone", named)
     if peer.remote:
-        return Approver("phone", named) if peer.phone else Approver("remote_token")
+        return Approver("remote_token")
     if peer.local_card:
         return Approver("os_notification" if via == "os_notification" else "window")
     return Approver("cli")

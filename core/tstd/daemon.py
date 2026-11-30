@@ -3017,14 +3017,16 @@ class Daemon:
     def _approver(self, connection: Any, via: Via | None = None) -> Approver:
         """Who a connection is, as the audit log records an approver (TD-5421).
 
-        Its peer kind and, for a paired device, the device's display name
-        from the registry: never its key, its token or its address.
+        A paired device's kind from the record it authenticated with, and its
+        display name from the registry (never a hello feature, its key, its
+        token or its address); else loopback or the legacy remote token.
         """
         if connection is None:
             return TST_DESK
         device = self.ws_server.device_of(connection)
+        kind = self.ws_server.device_kind_of(connection)
         name = self.ws_server.devices.name_of(device) if device is not None else None
-        return approver_of(self.ws_server.peer_view(connection), device, name, via)
+        return approver_of(self.ws_server.peer_view(connection), device, kind, name, via)
 
     def _audit_in_memory(self) -> bool:
         return read_only() is not None or (

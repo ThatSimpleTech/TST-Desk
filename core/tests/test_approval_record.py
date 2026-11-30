@@ -45,6 +45,11 @@ TOKEN = "ghp_" + "C" * 36
         (True, "phone", [], "Pixel", "os_notification", Approver("phone", "Pixel")),
         (True, "machine", ["bridge"], "Studio", None, Approver("paired_computer", "Studio")),
         (True, None, [], None, None, Approver("remote_token")),
+        # Review round 2: a hello's bridge feature makes no one a paired computer.
+        (True, "phone", ["bridge"], "Pixel", None, Approver("phone", "Pixel")),
+        (True, None, ["bridge"], None, None, Approver("remote_token")),
+        (False, None, ["bridge"], None, None, Approver("cli")),
+        (False, None, ["bridge", "local_card"], None, None, Approver("cli")),
     ],
 )
 def test_a_connection_is_the_approver_kind_the_daemon_can_tell(
@@ -56,12 +61,14 @@ def test_a_connection_is_the_approver_kind_the_daemon_can_tell(
     expected: Approver,
 ) -> None:
     peer = classify(remote, kind, features)
-    assert approver_of(peer, "dev_0123456789ab" if device else None, device, via) == expected
+    device_id = "dev_0123456789ab" if device else None
+    assert approver_of(peer, device_id, kind, device, via) == expected
 
 
 def test_a_device_with_no_record_is_named_by_its_id_and_no_connection_is_tst_desk() -> None:
     peer = classify(True, "phone", [])
-    assert approver_of(peer, "dev_0123456789ab", None) == Approver("phone", "dev_0123456789ab")
+    got = approver_of(peer, "dev_0123456789ab", "phone", None)
+    assert got == Approver("phone", "dev_0123456789ab")
     assert approver_of(None) == TST_DESK
 
 
@@ -222,6 +229,35 @@ async def test_each_device_is_recorded_as_its_own_kind_and_shown(
         async with window(daemon) as ws:
             reply = await ask(ws, frame, "audit_rows")
         assert {r["tool_call_id"] for r in reply["rows"]} == calls
+
+
+async def test_a_bridge_feature_does_not_make_a_client_a_paired_computer(
+    daemon: Daemon, tmp_path: Path
+) -> None:
+    """Review round 2: the kind is the authenticated device record's, never a hello feature."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    session = await _session(daemon, workspace)
+    phone_key = daemon.remote_devices.add("Pixel")[1]
+    remote_token = daemon.ws_server.remote_token
+    assert remote_token
+    approve, bridge = {"type": "approve"}, ["bridge"]
+    await _decide(
+        daemon, session, "c-phone", approve, features=bridge, token=phone_key, path=PHONE_PATH
+    )
+    await _decide(
+        daemon, session, "c-legacy", approve, features=bridge, token=remote_token, path=PHONE_PATH
+    )
+    await _decide(daemon, session, "c-cli", approve, features=bridge)
+    frame = {"type": "get_audit_rows", "filters": {"kinds": ["approval"]}}
+    async with window(daemon) as ws:
+        reply = await ask(ws, frame, "audit_rows")
+    got = {r["tool_call_id"]: (r["approver_kind"], r["approver"]) for r in reply["rows"]}
+    assert got == {
+        "c-phone": ("phone", "Pixel"),
+        "c-legacy": ("remote_token", None),
+        "c-cli": ("cli", None),
+    }
 
 
 async def test_skip_all_and_stop_are_recorded_as_the_connection_that_sent_them(
