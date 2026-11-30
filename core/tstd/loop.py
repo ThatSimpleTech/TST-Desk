@@ -549,6 +549,21 @@ SPEND_UNKNOWN = (
 )
 
 
+def note_class_b(session: Session, event: DaemonEvent) -> None:
+    """Mark an autonomous run as having made a Class B decision (the drift check reads it).
+
+    A worker's decision relayed onto the parent's log (TD-5423) is skipped,
+    as before the relay existed: whether the drift check should count it is
+    an open question, not a change that story makes.
+    """
+    if (
+        isinstance(event, DecisionLogged)
+        and event.decision_class == "B"
+        and event.worker_id is None
+    ):
+        session.autonomy_class_b = True
+
+
 def spend_unknown_reason(exc: BaseException) -> str:
     """The pause for a spend read that failed: the files, and the two ways out (review round 5).
 
@@ -2069,8 +2084,7 @@ async def agent_loop(
     if session.autonomy:
 
         async def _note_class_b(event: DaemonEvent, _log: SessionEventLog) -> None:
-            if isinstance(event, DecisionLogged) and event.decision_class == "B":
-                session.autonomy_class_b = True
+            note_class_b(session, event)
 
         session.event_log.subscribe(_note_class_b)  # type: ignore[arg-type]
         attach_drift_check(session, config=config, client_for=client_for, tracker=tracker)

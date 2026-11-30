@@ -22077,8 +22077,10 @@ skip events with a `worker_id`: the chat shows the delegate call, and a
 child's write may be in its own worktree. So do a scheduled run's parked
 receipt (a child's denied call is its delegate's to report), the mail's
 "text after the last tool call", and the rail's busy flag (a background
-worker's call can come after its turn ended). An autonomous run's drift check
-does count a child's Class B decision: it is one the run made. Activity nests them under the
+worker's call can come after its turn ended). So does an autonomous run's
+drift check (`loop._note_class_b`): a child's Class B decision never reached
+the parent's log before this story, so counting it would change what the
+drift check does; that is left as an open question, not decided here. Activity nests them under the
 latest earlier `tool_call` whose id is their `parent_call_id`, shut by default
 with a count; the Audit view nests a run under the call of that id in its
 session and file nearest in time (a call that waited on its child ends after

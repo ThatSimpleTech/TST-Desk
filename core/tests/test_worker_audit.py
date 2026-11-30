@@ -252,3 +252,26 @@ async def test_a_workflow_task_and_its_checker_record_their_calls(tmp_path: Path
         assert store.verify_chain().ok
     finally:
         store.close()
+
+
+def test_a_workers_class_b_decision_does_not_feed_the_drift_check() -> None:
+    """Relayed child decisions are skipped, as before the relay existed (no unasked change)."""
+    from tstd.loop import note_class_b
+    from tstd.protocol import DecisionLogged
+    from tstd.session import Session
+
+    session = Session("/tmp/ws")
+    child = DecisionLogged(
+        session_id=session.id,
+        decision_class="B",
+        what="w",
+        why="y",
+        worker_id="run-1",
+        parent_call_id="call_0",
+        seq=1,
+    )
+    note_class_b(session, child)
+    assert session.autonomy_class_b is False
+    own = child.model_copy(update={"worker_id": None, "parent_call_id": None})
+    note_class_b(session, own)
+    assert session.autonomy_class_b is True
