@@ -43,7 +43,8 @@ from typing import Any
 
 from .audit_chain import ChainReport
 from .audit_conn import cannot_write, is_corrupt, is_memory, said
-from .audit_guard import SET_ASIDE_LOCK, GuardedStore, _Failure
+from .audit_folder_store import SwitchingStore
+from .audit_guard import SET_ASIDE_LOCK, _Failure
 from .audit_hash import lenient_text
 from .audit_insert import ChainTx
 from .audit_key import KeyStore
@@ -67,8 +68,8 @@ def cannot_yet(exc: BaseException) -> bool:
     return isinstance(exc, sqlite3.Error) and cannot_write(exc)
 
 
-class KeepingStore(GuardedStore):
-    """:class:`GuardedStore` with the keep-and-replay write path; see the module docstring."""
+class KeepingStore(SwitchingStore):
+    """:class:`SwitchingStore` with the keep-and-replay write path; see the module docstring."""
 
     def __init__(self, db_path: Path, key_store: KeyStore = "keychain") -> None:
         self._pending = PendingWrites()
@@ -100,6 +101,7 @@ class KeepingStore(GuardedStore):
             try:
                 self._land()
                 self._ensure_structure()
+                self._ensure_key_store()
                 return self._write_one(op)
             except BaseException as exc:
                 if self._guarded() and cannot_yet(exc):
@@ -240,6 +242,7 @@ class KeepingStore(GuardedStore):
         while (op := self._pending.head()) is not None:
             try:
                 self._ensure_structure()
+                self._ensure_key_store()
                 self._write_one(op)
             except Exception as exc:
                 if cannot_yet(exc):

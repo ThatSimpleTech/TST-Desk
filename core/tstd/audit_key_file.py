@@ -3,6 +3,14 @@
 Made only when this computer has no keychain helper, or with
 ``audit.key_store: data_folder``: created 0600, complete before it appears,
 and never replaced once it exists (:mod:`tstd.audit_key`).
+
+Also the record that the OS keychain keyed this folder,
+``audit.keychain-keyed`` (review round 4, defect 4): written when the
+keychain first holds the folder's key or its chain-begun record, or the log
+the folder key signed is set aside for it (:mod:`tstd.audit_folder_switch`),
+and again by any run that reads the key there and finds the record gone. With it present the
+key in the data folder never signs (rule A holds when the keychain cannot
+answer). Anything at its path counts, even a file that cannot be read.
 """
 
 from __future__ import annotations
@@ -12,6 +20,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -22,6 +31,8 @@ from .logging import get_logger
 log = get_logger("tstd.audit_key")
 
 KEY_FILE = "audit.key"
+#: The record that the OS keychain keyed this folder (rule A).
+KEYED_FILE = "audit.keychain-keyed"
 KeySource = Literal["keychain", "file"]
 FileState = Literal["absent", "ok", "unreadable"]
 
@@ -104,3 +115,25 @@ def file_mint(path: Path) -> IntegrityKey | None:
         )
         return None
     return read_key_file(path)[1]
+
+
+def keychain_keyed(data_dir: Path) -> bool:
+    """Whether this folder records that the OS keychain keyed it."""
+    path = data_dir / KEYED_FILE
+    return path.exists() or path.is_symlink()
+
+
+def note_keychain_keyed(data_dir: Path) -> None:
+    """Record that the OS keychain keyed this folder, unless it is recorded. Never raises."""
+    if keychain_keyed(data_dir):
+        return
+    try:
+        publish_private(data_dir / KEYED_FILE, f"keychain {int(time.time())}\n")
+    except FileExistsError:
+        return  # another opener recorded it first
+    except OSError as exc:
+        # Rule A then rests on the keychain and the log's signatures, as before.
+        log.warning(
+            "could not record in the data folder that the OS keychain keyed it",
+            extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
+        )

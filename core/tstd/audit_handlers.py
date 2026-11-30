@@ -51,12 +51,12 @@ def _check(
         # Checking the in-memory log would vouch for a file it never read.
         unreadable, notes = unreadable_files(folder, True), read_notes(folder)
         check = in_memory_check(unreadable, sources, notes)
-        return check, integrity_line(check, of_in_memory(unreadable, notes))
+        return check, integrity_line(check, of_in_memory(unreadable, notes), notes)
     # The log this store records in, unless a failed set-aside left it in memory.
     checked = None if is_memory(store._live) else "audit.db"
     report = store.verify_chain()
     check = chain_check(report, sources, checked)
-    return check, integrity_line(check, of_report(report))
+    return check, integrity_line(check, of_report(report), report.set_aside)
 
 
 def _unreadable(kind: str, e: Exception) -> str:

@@ -15,15 +15,12 @@ stops for a missing key store.
 
 ``audit.key_store: data_folder`` (a deliberate choice, never a fallback)
 keeps the key in ``audit.key``, but only for a folder the keychain has never
-keyed (rule A, :func:`data_folder_state`). When the keychain first makes a
-key for a folder that has a readable ``audit.key`` and that it knows nothing
-of (back to ``keychain`` after ``data_folder``, or a keychain helper newly
-installed), it mints a new key, and first records the folder key with the
-per-table heads the log had then (rule B, :mod:`tstd.audit_switch`): the
-folder key vouches only for rows up to those heads, so the file left in the
-folder cannot sign anything after them. A switch that fails part way leaves
-the keychain with no key and no chain-begun record, so the next run starts
-it over (:func:`_switch`).
+keyed (rule A, :func:`data_folder_state` and ``audit.keychain-keyed``).
+When the keychain would make its first key for a folder whose log the
+folder key signed (back to ``keychain`` after ``data_folder``, or a keychain
+helper newly installed), that log is checked once with the folder key and
+set aside first (:mod:`tstd.audit_folder_switch`); while it is still there
+(``pending``), no key is made and the run is an outage.
 
 The keychain calls are async and can block for their 5 s timeout, so
 everything here is synchronous and meant for a worker thread (the audit
@@ -36,7 +33,6 @@ import asyncio
 import hashlib
 import secrets
 import threading
-import time
 from collections.abc import Callable, Coroutine
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -49,6 +45,8 @@ from .audit_key_file import (
     IntegrityKey,
     KeySource,
     file_mint,
+    keychain_keyed,
+    note_keychain_keyed,
     parse_key,
     read_key_file,
 )
@@ -59,7 +57,6 @@ log = get_logger("tstd.audit_key")
 __all__ = [
     "KEY_FILE",
     "IntegrityKey",
-    "Kept",
     "KeyRing",
     "KeySource",
     "Resolved",
@@ -80,11 +77,13 @@ KeyStore = Literal["keychain", "data_folder"]
 Answer = Literal["found", "missing", "locked", "unavailable", "no_service", "error"]
 #: Rule A: whether the keychain holds this folder's key or chain-begun record.
 FolderState = Literal["never", "keyed", "unknown"]
-#: Why ``audit.key_store: data_folder`` was not simply applied (rule A):
-#: ignored because the keychain holds this folder's key or record, ignored
-#: because the log carries another key's signatures and the keychain could
-#: not be asked, or applied though the keychain could not be asked.
-StoreNote = Literal["keyed", "signed_elsewhere", "unconfirmed"]
+#: Why the key in the data folder was not simply used (rule A): data_folder
+#: ignored because the keychain holds this folder's key or record; because
+#: the folder records that the keychain keyed it (``audit.keychain-keyed``),
+#: which also keeps ``audit.key`` from signing when no keychain helper is
+#: left; because the log carries another key's signatures and the keychain
+#: could not be asked; or data_folder applied though it could not be asked.
+StoreNote = Literal["keyed", "keyed_here", "signed_elsewhere", "unconfirmed"]
 
 # One acquisition at a time in this process: a writer and a Doctor reader
 # opening together must not each mint a keychain key, one replacing the other.
@@ -94,26 +93,12 @@ _T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
-class Kept:
-    """The folder key the keychain recorded at the switch (rule B).
-
-    It vouches only for rows up to the heads pinned by ``heads`` (the
-    SHA-256 of ``audit.key-switch-heads``), and for the windows that file holds.
-    """
-
-    key: IntegrityKey
-    at: float
-    heads: str
-
-
-@dataclass(frozen=True)
 class KeyRing:
     """Every key verification may use. Nothing is created to fill it."""
 
     keychain: tuple[IntegrityKey, ...]
     file: IntegrityKey | None
     file_unreadable: bool
-    kept: Kept | None = None
 
 
 def folder_id(data_dir: Path) -> str:
@@ -124,10 +109,6 @@ def folder_id(data_dir: Path) -> str:
 
 def integrity_key_account(data_dir: Path) -> str:
     return f"audit-integrity-key-{folder_id(data_dir)}"
-
-
-def folder_key_account(data_dir: Path) -> str:
-    return f"audit-folder-key-{folder_id(data_dir)}"
 
 
 def chain_begun_account(data_dir: Path) -> str:
@@ -220,25 +201,6 @@ def _keychain_mint(account: str) -> tuple[Answer, IntegrityKey | None]:
     return answer if key is not None or answer != "missing" else "error", key
 
 
-def kept_text(key: IntegrityKey, at: float, heads: str) -> str:
-    return f"kept {key.secret.hex()} {at!r} {heads}"
-
-
-def parse_kept(text: str | None) -> Kept | None:
-    """The switch record; None for anything else (it then vouches for nothing)."""
-    parts = (text or "").split(" ")
-    if len(parts) != 4 or parts[0] != "kept":
-        return None
-    key = parse_key(parts[1], "file")
-    try:
-        at = float(parts[2])
-    except ValueError:
-        return None
-    if key is None or len(parts[3]) != 64 or at != at:
-        return None
-    return Kept(key, at, parts[3])
-
-
 @dataclass(frozen=True)
 class Resolved:
     """The key new rows are signed with, and what was learned finding it."""
@@ -250,11 +212,6 @@ class Resolved:
     keychain_usable: bool
     #: What the keychain answered when the key was read (before any mint).
     keychain_answer: Answer = "unavailable"
-
-
-#: Records the per-table heads for a switch (rule B): their digest, or None
-#: when they could not be recorded (the switch then waits for a later run).
-PinHeads = Callable[[], str | None]
 
 
 def data_folder_state(data_dir: Path) -> FolderState:
@@ -287,52 +244,21 @@ def _folder_only(data_dir: Path) -> Resolved:
     return Resolved(key, state == "unreadable", False)
 
 
-def _switch(data_dir: Path, pin: PinHeads | None) -> bool:
-    """Rule B, before the keychain's first key for this folder: record the folder key.
-
-    Only for a readable ``audit.key`` in a folder whose keychain holds
-    neither its key (the caller read "missing") nor its chain-begun record:
-    its rows then verify up to the heads pinned now, and nothing the file
-    signs after them does. True when the keychain may mint; False when it
-    must not (it could not answer, or the record could not be made): this
-    run is an outage, and records nothing in the keychain (KeyInfo's
-    ``anchor_in_keychain``), so the next run starts the switch over.
-
-    Order: the heads file, then the switch record, then (the caller) the
-    key. No keychain write covers two items, so the key comes last: a key
-    without the record would tell every later run the switch was done, and
-    the folder key's rows would lose their key. A record without the key (a
-    crash or a refused store between the two) is harmless: the keychain
-    still holds no key and no chain-begun record, so the next run pins the
-    heads again, replaces the record and mints.
-    """
-    key = read_key_file(data_dir / KEY_FILE)[1]
-    if key is None:
-        return True
-    begun = keychain_get(chain_begun_account(data_dir))[0]
-    if begun == "found":
-        # The keychain knew this folder: a key there now was not its key.
-        return True
-    if begun != "missing" or pin is None:
-        return False
-    at = time.time()
-    heads = pin()
-    return heads is not None and keychain_put(
-        folder_key_account(data_dir), kept_text(key, at, heads)
-    )
-
-
 def resolve_key(
-    data_dir: Path | None, store: KeyStore = "keychain", pin: PinHeads | None = None
+    data_dir: Path | None,
+    store: KeyStore = "keychain",
+    pending: Callable[[], bool] | None = None,
 ) -> Resolved:
     """Find the key new rows are signed with, making it on first use.
 
     ``data_dir`` None (a log held in memory) has no folder, so no key: its
     rows are unsigned and gone at exit. Only a "missing" answer mints a
-    keychain key, after the switch record (rule B; ``pin`` records the
-    heads). ``audit.key`` is used or made only with ``store`` data_folder,
-    or when this computer has no keychain helper; any other keychain
-    failure records rows unsigned (rule D).
+    keychain key, and not while ``pending`` says a log the folder key signed
+    is still to be set aside (:mod:`tstd.audit_folder_switch`): that run is
+    an outage. ``audit.key`` is used or made only with ``store``
+    data_folder, or when this computer has no keychain helper and the
+    keychain never keyed this folder; any other keychain failure records
+    rows unsigned (rule D).
     """
     if data_dir is None:
         return Resolved(None, False, False)
@@ -343,15 +269,20 @@ def resolve_key(
         answer, key = _keychain_key(account)
         read = answer
         if answer == "missing":
-            if not _switch(data_dir, pin):
-                log.warning("audit folder key not recorded in the OS keychain; rows unsigned")
+            if pending is not None and pending():
+                log.warning("audit log signed with the folder key not set aside yet; rows unsigned")
                 return Resolved(None, False, True, "error")
             answer, key = _keychain_mint(account)
         usable = answer not in ("locked", "unavailable")
         if key is not None:
+            note_keychain_keyed(data_dir)
             return Resolved(key, False, usable, read)
         if answer != "unavailable":
             log.warning("audit integrity key not read from the OS keychain; rows unsigned")
+            return Resolved(None, False, usable, read)
+        if keychain_keyed(data_dir):
+            # Rule A: the keychain keyed this folder, so no key in the folder signs.
+            log.warning("no audit keychain helper on a folder the keychain keyed; rows unsigned")
             return Resolved(None, False, usable, read)
         # No keychain helper on this computer: the data folder is the key store.
         path = data_dir / KEY_FILE
@@ -368,8 +299,8 @@ def known_keys(
     """Every key verification can use. Nothing is created.
 
     ``current`` is the key this store signs with. The keychain is read for
-    this folder's account, the old shared one and the switch record,
-    unless it is locked, or ``store`` is ``data_folder``.
+    this folder's account and the old shared one, unless it is locked, or
+    ``store`` is ``data_folder``.
     """
     if data_dir is None:
         return KeyRing((current,) if current is not None else (), None, False)
@@ -377,7 +308,6 @@ def known_keys(
         state, from_file = read_key_file(data_dir / KEY_FILE)
         return KeyRing((), from_file, state == "unreadable")
     found: list[IntegrityKey] = []
-    kept: Kept | None = None
     if current is not None and current.source == "keychain":
         found.append(current)
         answer: Answer = "found"
@@ -389,6 +319,5 @@ def known_keys(
         legacy = _keychain_key(LEGACY_ACCOUNT)[1]
         if legacy is not None and legacy.key_id not in {k.key_id for k in found}:
             found.append(legacy)
-        kept = parse_kept(keychain_get(folder_key_account(data_dir))[1])
     state, from_file = read_key_file(data_dir / KEY_FILE)
-    return KeyRing(tuple(found), from_file, state == "unreadable", kept)
+    return KeyRing(tuple(found), from_file, state == "unreadable")

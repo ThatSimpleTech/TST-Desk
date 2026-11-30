@@ -1623,14 +1623,15 @@ can rewrite the log unseen. It is a deliberate choice, so it is never made for
 you: a keyring that is only unreachable for one run never gets a key minted in
 the folder in its place.
 
-The four key store rules, as approved:
+The key store rules (A, C and D as approved; B as the manager replaced it in
+review round 4):
 
 - **A.** `data_folder` is ignored when the OS keychain already holds this
   folder's key or its chain-begun record, and Doctor says so; it applies only
   to folders the keychain has never keyed.
-- **B.** Switching `data_folder` to `keychain`, the keychain makes a new key,
-  and the folder key stays trusted only for rows up to the per-table heads
-  recorded in the keychain at the switch.
+- **B.** Switching `data_folder` to `keychain`, the log the folder key signed
+  is checked once with that key, set aside as `audit.db.folder-key-<stamp>`
+  with the result in its note, and a new log begins with a new keychain key.
 - **C.** "Not verified" exports cover only rows written inside a recorded
   outage window; an unsigned row outside every window is a break, and the
   export refuses.
@@ -1655,30 +1656,57 @@ every row and genesis with a key of their own; Doctor and the exports then say
 the key is in the data folder, and the first run that can read the keychain
 names the rows.
 
-Switching back to `keychain` (rule B): the next start finds no key in the
-keychain for this folder and no record that it keyed it. It writes each
-table's head then (its genesis, and the row number and hash of its newest row),
-and every outage window line the folder holds, to `audit.key-switch-heads`
-(0600) in the data folder; records the folder key with the SHA-256 of that file
-and the time in the keychain (`audit-folder-key-<folder id>`); and only then
-makes the keychain's own new key, which signs every new row. The key comes
-last because no keychain write covers two items, and a key without the record
-would tell every later start the switch was done. Until the key exists the
-switch is pending: that run records unsigned in an outage window and records
-nothing in the keychain, not even that the chain began, so whatever stopped it
-(a failed keychain read, the heads file not written, the record or the key
-refused, a crash between them) the next start begins the switch again from the
-start. The folder key then vouches only for rows up to those heads. A row after
-a head signed with it fails ("signed with the data-folder key"), a row up to a
-head that no longer reads as it did fails ("was changed after the audit key
-moved to the OS keychain"), and a head row that is gone fails ("was removed
-after the audit key moved to the OS keychain"): each head's hash covers every
-row before it, so the `audit.key` left in the folder can sign rows but cannot
-make them pass, and deleting rows back past a head is not "removing the newest
-rows". An outage window signed with the folder key is trusted after the switch
-only if it is one the heads file holds. Leaving `audit.key` in place does no
-harm. Editing or deleting `audit.key-switch-heads` makes every row the folder
-key signed fail, which is loud, not hidden. Switching from `keychain` to
+Once the keychain has keyed a folder (made its key, stored its chain-begun
+record, or had the folder key's log set aside for it), the folder records that
+in `audit.keychain-keyed` (0600), and any start that reads the key from the
+keychain writes it again if it is gone. With it there, `data_folder` is
+ignored whatever the keychain answers, and the key in the data folder never
+signs: while the keychain cannot answer (or its helper is gone), rows are
+recorded unsigned in an outage window, and Doctor's `audit` row says "this
+data folder records that the OS keychain keyed it (audit.keychain-keyed)".
+This closes the gap where a run that minted a keychain key but wrote no row
+left nothing in the log to show it. Deleting `audit.keychain-keyed` needs only
+write access to the folder, and gains no more than the log's own signatures
+allow: while the keychain cannot answer, `data_folder` then applies only to a
+log no keychain key has signed yet, and the rows the folder key signs read
+"signed with the data-folder key" as soon as the keychain answers, which is
+loud, and the record is written again. Deleting the keychain's chain-begun
+record needs access to the user's keychain, which also holds the key itself.
+
+Switching back to `keychain` (rule B, as the manager replaced it): the next
+start whose keychain answers that it holds neither this folder's key nor its
+chain-begun record, with `audit.key` in the folder (readable or not), sets the
+folder key's log aside before any row is written. First it runs the chain
+check on `audit.db` once with `audit.key` (an outage window still open is
+closed with that key first, as any run that can sign closes it). Then it
+renames `audit.db`, with its `-wal` and `-shm`, to
+`audit.db.folder-key-<UTC stamp>` (0600, never deleted, read for spend, the
+Audit view and both exports like every kept file), records the result in
+`audit.tampered.json` ("verified with the folder key at <time>: intact", or
+"verified with the folder key at <time>: broken at row N of <table> (<why>)",
+or that the check could not run because `audit.key` could not be read, in
+which case the file is still set aside), and begins a new `audit.db` whose
+chain starts with the keychain's new key. Only then is the key made. If the
+rename fails, nothing is made and nothing is recorded in the keychain: that run
+records unsigned rows in an outage window, and the next start tries again.
+Leaving `audit.key` in place does no harm: a row of the new log signed with it
+fails ("signed with the data-folder key"). Chats resumed after the switch get
+their start rows in the new log.
+
+Doctor's `audit` row warns for a folder-key file whose check found it intact or
+could not run, naming the file and the result: it is the record of an honest
+switch, not tampering, but its rows are not chain-checked now. It fails for one
+whose check found it broken, and the usage export is then refused, as it was
+for that log before the switch. Both exports otherwise work; a row from that
+file reads `integrity: not verified, the rows read from
+audit.db.folder-key-<stamp>: verified with the folder key at <time>: intact`,
+never "verified". The folder-key check runs once, at the switch, with a key
+anyone who can write the folder could have used: "intact" says the log held
+together under that key then. The note is in the data folder like every
+set-aside note: someone who can write the folder can change the result it
+records, or delete it (the file's rows then read "not chain-checked"). A crash
+between the rename and the note leaves the file kept with no note: its rows
+read "not chain-checked", and Doctor does not name it. Switching from `keychain` to
 `data_folder` on a folder the keychain keyed does nothing (rule A).
 
 On Linux, `secret-tool` fails at once when no secret service is running on the
@@ -1699,8 +1727,7 @@ It is made the first time a row is written, and only when the keychain answers
 that the account is empty: any other answer never replaces it. The shared
 `audit-integrity-key` of the first chained builds is still read, so their rows
 verify. While the keychain holds the key, a row signed with any other key
-fails, including a key in the data folder, except the folder key recorded at a
-switch, for rows up to its heads (rule B above).
+fails, including a key in the data folder.
 
 Only on a computer with no keychain helper at all is the key `audit.key` in
 the data folder, created owner-only and never replaced once it exists, and
@@ -1846,7 +1873,7 @@ raised to the newest row and the time when a run last read this folder's key
 from the keychain (`audit-key-store-seen-<folder id>`, written at each start
 and each chain check), so a start someone edited cannot reach back over rows a
 keychain run signed. A run that can sign trusts only windows a key it trusts
-signed, or, after a switch from `data_folder`, the windows the switch recorded;
+signed (once the keychain holds the key, never the folder key's);
 a forged or edited line vouches for nothing, so the rows it would cover stay a
 break. Unsigned rows outside every trusted window's rows are a break, since
 nulling a signature and rehashing the rows after it needs no key. What cannot
@@ -1860,7 +1887,11 @@ made up between runs (every table rewritten from its first row, unsigned) with
 a forged open window reads as another file, so the last keychain read does not
 bound it, and the next keychain run calls it not verified (never verified):
 like deleting the file, which the chain never claimed to detect. Deleting the
-outage file turns the rows it covered into breaks.
+outage file turns the rows it covered into breaks. A line that is not one TST
+Desk writes (a row number past 19 digits, a field out of place) is ignored and
+never stops a write or a check; Doctor's `audit` row says, once, how many lines
+were ignored. Ignoring a line only takes a window away, so it never makes a
+break pass.
 
 A log set aside as written by a newer TST Desk is not tampering either: the
 export works, not verified. The export holds the model calls of `audit.db` and
@@ -1870,9 +1901,11 @@ to the usage report, and what the check could say for that row's file in an
 with the key in the data folder` for the folder key), `integrity: not verified,
 key store unavailable since <ISO-8601 UTC time>` (an outage still open) or
 `from <time> to <time>` (one that ended), or another reason. A row from a kept
-file (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) or the
-writes kept in memory is never "verified", since no check covers it:
-`integrity: not verified, the rows read from <file> are not chain-checked`. It
+file (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`,
+`audit.db.folder-key-*`) or the writes kept in memory is never "verified",
+since no check covers it now: `integrity: not verified, the rows read from
+<file> are not chain-checked`, or, for a folder-key file, the result its note
+recorded at the switch in place of "are not chain-checked". It
 is a field of every record, last in the CSV and a field of every JSONL record,
 not a line before them, so a script that read the 0.5.13 export by column
 position reads this one. An empty export has no record, so it carries no

@@ -29,6 +29,7 @@ from tstd.audit_files import publish_private
 from tstd.audit_integrity import VERIFIED, VERIFIED_FOLDER_KEY
 from tstd.audit_key_store import OUTAGES_FILE
 from tstd.audit_queries import export_csv, export_jsonl
+from tstd.audit_tamper import read_notes
 from tstd.audit_verify import UNANCHORED_WHY
 from tstd.config import config_from_data, default_config_yaml
 from tstd.daemon import Daemon
@@ -196,6 +197,46 @@ async def test_no_secret_service_then_data_folder(
         assert stat.S_IMODE(os.stat(key).st_mode) == 0o600
 
 
+def _set_key_store(data: Path, old: str, new: str) -> None:
+    config = data / "config.yaml"
+    text = config.read_text(encoding="utf-8")
+    config.write_text(text.replace(f"key_store: {old}", f"key_store: {new}"), "utf-8")
+    config_module.cached_config.cache_clear()
+
+
+async def test_then_the_keyring_starts_and_the_folder_key_log_is_set_aside(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fleet: Fleet
+) -> None:
+    """The manager's switch, continuing the scenarios: Doctor and both exports show the check."""
+    data = tmp_path / "data"
+    v8_log(audit_db_path(data))
+    ring = Keyring(monkeypatch)
+    daemon = await fleet.start(data)  # no secret service: an outage
+    await _doctor_and_exports(daemon)
+    await fleet.stop(daemon)
+    _set_key_store(data, "keychain", "data_folder")
+    daemon = await fleet.start(data)  # the folder key signs
+    await _doctor_and_exports(daemon)
+    await fleet.stop(daemon)
+    _set_key_store(data, "data_folder", "keychain")
+    ring.gone = False
+    daemon = await fleet.start(data)
+    row, usage, audit = await _doctor_and_exports(daemon)
+    (note,) = read_notes(data)
+    assert note.kept_as.startswith("audit.db.folder-key-") and note.result.endswith(": intact")
+    assert row["status"] == "warn", row
+    assert note.result in row["detail"] and "Nothing was changed" in row["fix"]
+    (call,) = jsonl(usage)
+    assert call["source"] == note.kept_as
+    assert call["integrity"] == (
+        f"integrity: not verified, the rows read from {note.kept_as}: {note.result}"
+    )
+    head = jsonl(audit)[0]
+    assert head["chain"]["status"] == "unchecked"
+    assert note.result in head["chain"]["detail"] and note.result in head["integrity"]
+    assert note.kept_as in head["chain"]["unchecked_sources"]
+
+
 # ── The gate: only a real break refuses ──────────────────────────────────
 
 
@@ -271,7 +312,7 @@ def test_an_intact_keychain_log_says_verified(
 # ── Switching back to the keychain ───────────────────────────────────────
 
 
-def test_switching_back_to_the_keychain_keeps_old_rows_verifying(
+def test_switching_back_to_the_keychain_sets_the_folder_key_log_aside(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = tmp_path / "audit.db"
@@ -290,14 +331,15 @@ def test_switching_back_to_the_keychain_keeps_old_rows_verifying(
     try:
         store.append_turn("s1", 3, "brain", 1, 0.5, 0.1, ts=1600.0)
         report = store.verify_chain()
-        assert report.ok and report.key_source == "keychain", report.first_bad
-        assert audit_doctor_row(report).status == "ok"
+        assert report.first_bad is None and report.key_source == "keychain", report.first_bad
+        assert audit_doctor_row(report).status == "warn"
     finally:
         store.close()
-    folder_key = audit_key.read_key_file(tmp_path / audit_key.KEY_FILE)[1]
-    assert folder_key is not None
-    kept = ring.items[audit_key.folder_key_account(tmp_path)]
-    assert kept.startswith(f"kept {folder_key.secret.hex()} ")
+    assert audit_key.read_key_file(tmp_path / audit_key.KEY_FILE)[1] is not None, "left as is"
+    (note,) = read_notes(tmp_path)
+    assert note.kept_as.startswith("audit.db.folder-key-")
+    assert note.result.startswith("verified with the folder key at ")
+    assert note.result.endswith(": intact")
 
 
 def test_a_keychain_that_lost_only_its_key_never_trusts_a_planted_one(
@@ -315,7 +357,6 @@ def test_a_keychain_that_lost_only_its_key_never_trusts_a_planted_one(
         rehash(store, db, "turns", 3, planted)
         report = store.verify_chain()
         assert report.first_bad is not None
-        assert audit_key.folder_key_account(tmp_path) not in ring.items
     finally:
         store.close()
 

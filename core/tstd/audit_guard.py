@@ -39,6 +39,11 @@ Round 7: a path that is not a writable regular file (a directory, a FIFO,
 a 0400 file) is set aside before SQLite opens it, as ``unusable`` (not a
 file: it holds no spend) or as ``tampered``/``damaged``, and a new file is
 started; if it cannot be moved, this run records in memory, with a note.
+
+TD-5420, review round 4: before the first write or check, a log the
+data-folder key signed is checked with that key and set aside as
+``folder-key`` when the key moves to the OS keychain
+(:mod:`tstd.audit_folder_store`), under the same lock.
 """
 
 from __future__ import annotations
@@ -279,6 +284,9 @@ class GuardedStore:
             return
         self._recover(found)
 
+    def _ensure_key_store(self) -> None:
+        """Set aside the log the folder key signed, when due (:mod:`tstd.audit_folder_store`)."""
+
     def _verdict(self, failure: _Failure) -> tuple[Kind, str]:
         """What ``failure`` says about the file; re-raises it when it says nothing about it.
 
@@ -369,6 +377,7 @@ class GuardedStore:
         """
         try:
             self._ensure_structure()
+            self._ensure_key_store()
             report = self._chain.verify()
         except sqlite3.Error as exc:
             # Another program holds audit.db locked before this log's chain

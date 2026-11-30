@@ -1,17 +1,19 @@
-"""How a chain finds the key it signs with (TD-5420): rules A, B, C and D in order.
+"""How a chain finds the key it signs with (TD-5420): rules A, C and D in order.
 
 1. ``audit.key_store: data_folder`` is honoured only for a folder the OS
-   keychain has never keyed (rule A, :func:`tstd.audit_key.data_folder_state`).
-   When the keychain cannot be asked, the log decides: a row or genesis
-   signed with any key but ``audit.key`` shows another key store signed it,
-   so data_folder is ignored; otherwise it is used, and Doctor says the
-   keychain could not confirm it.
-2. The key is resolved (:func:`tstd.audit_key.resolve_key`); a switch to the
-   keychain pins the heads and the windows first (rule B, :mod:`tstd.audit_switch`).
-   While that switch is pending (``audit.key`` is readable and this run has no
-   keychain key), nothing records in the keychain that the chain began: that
-   record would tell the next run the keychain already knew this folder, and
-   it would mint a key without the switch (review round 3, findings 1 and 2).
+   keychain has never keyed (rule A, :func:`tstd.audit_key.data_folder_state`),
+   and never when the folder records that the keychain keyed it
+   (``audit.keychain-keyed``, review round 4, defect 4): that holds when the
+   keychain cannot answer. With neither, and the keychain unable to answer,
+   the log decides: a row or genesis signed with any key but ``audit.key``
+   shows another key store signed it, so data_folder is ignored; otherwise
+   it is used, and Doctor says the keychain could not confirm it.
+2. The key is resolved (:func:`tstd.audit_key.resolve_key`). The log the
+   folder key signed is set aside before the keychain's first key
+   (:mod:`tstd.audit_folder_switch`, run by the store); while it is still at
+   audit.db, no key is made and nothing records in the keychain that the
+   chain began: that record would tell the next run the keychain already
+   knew this folder, and it would mint a key with the folder-key log in place.
 3. A run that cannot sign opens an outage window before its first row; one
    that can closes any open window (rule C, :mod:`tstd.audit_key_store`).
 """
@@ -22,6 +24,7 @@ import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 
+from .audit_folder_switch import switch_due
 from .audit_key import (
     KEY_FILE,
     Answer,
@@ -32,9 +35,10 @@ from .audit_key import (
     read_key_file,
     resolve_key,
 )
-from .audit_key_store import close_window, open_window, store_unavailable, window_lines
+from .audit_key_file import keychain_keyed
+from .audit_key_store import close_window, open_window, store_unavailable
+from .audit_log_now import log_now
 from .audit_schema import read_shape
-from .audit_switch import log_now, read_heads_now, record_heads
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
@@ -45,7 +49,7 @@ class KeyInfo:
     key: IntegrityKey | None
     file_unreadable: bool
     #: Whether the chain-begun record may go to the keychain: it can be asked,
-    #: and no data_folder→keychain switch is pending.
+    #: and no log the folder key signed is waiting to be set aside.
     anchor_in_keychain: bool
     answer: Answer
     #: The key store in effect: ``audit.key_store``, unless rule A ignored it.
@@ -84,6 +88,9 @@ def _store_in_effect(
     if state == "keyed":
         log.warning("audit.key_store: data_folder ignored: the OS keychain keyed this folder")
         return "keychain", "keyed"
+    if keychain_keyed(data_dir):
+        log.warning("audit.key_store: data_folder ignored: the folder says the keychain keyed it")
+        return "keychain", "keyed_here"
     if state == "never":
         return store, None
     if _signed_elsewhere(conn, tables, data_dir):
@@ -108,20 +115,11 @@ def acquire(
         return KeyInfo(None, False, False, found.keychain_answer, store, None, None)
     folder = data_dir
     store, note = _store_in_effect(conn, tables, folder, store)
-
-    def pin() -> str | None:
-        try:
-            heads = read_heads_now(conn, tables)
-        except sqlite3.Error as exc:
-            log.warning(
-                "audit switch heads not read; the key stays where it was this run",
-                extra={"extra_fields": {"error": type(exc).__name__}},
-            )
-            return None
-        return record_heads(folder, heads, window_lines(folder))
-
-    found = resolve_key(folder, store, pin)
-    pending = found.key is None and read_key_file(folder / KEY_FILE)[1] is not None
+    found = resolve_key(folder, store, lambda: switch_due(conn, folder))
+    pending = found.key is None and store == "keychain" and switch_due(conn, folder)
+    if found.key is None and found.keychain_answer == "unavailable" and keychain_keyed(folder):
+        # No keychain helper is left, and the folder records the keychain keyed it.
+        note = "keyed_here"
     since: float | None = None
     if store_unavailable(found):
         since = open_window(folder, log_now(conn, tables))

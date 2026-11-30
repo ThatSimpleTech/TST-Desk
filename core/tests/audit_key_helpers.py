@@ -133,7 +133,12 @@ def turns(store: AuditStore, *indexes: int) -> None:
 
 
 def switched(db: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Keyring, IntegrityKey]:
-    """A v8 log signed under data_folder (turns 2, 3), then the keychain's (turns 4, 5)."""
+    """A v8 log signed under data_folder (turns 2, 3), then keychain: set aside, new log (4, 5).
+
+    The keychain run sets the folder key's log aside as
+    ``audit.db.folder-key-<stamp>`` and begins a new audit.db, whose rows
+    (turns 4 and 5: ids 1 and 2 there) the keychain's key signs.
+    """
     v8_log(db)
     ring = Keyring(monkeypatch)
     ring.gone = False
@@ -147,13 +152,20 @@ def switched(db: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Keyring, Integr
     try:
         turns(store, 4, 5)
         report = store.verify_chain()
-        assert report.ok and report.key_source == "keychain", report.first_bad
-        assert audit_doctor_row(report).status == "ok"
+        assert report.first_bad is None and report.key_source == "keychain", report.first_bad
+        assert audit_doctor_row(report).status == "warn"
     finally:
         store.close()
+    assert len(folder_key_files(db)) == 1
     folder_key = audit_key.read_key_file(db.parent / audit_key.KEY_FILE)[1]
     assert folder_key is not None, "the folder key is left where it was"
     return ring, folder_key
+
+
+def folder_key_files(db: Path) -> list[Path]:
+    """Each log the folder key signed, set aside beside ``db`` (not -wal, -shm)."""
+    found = db.parent.glob(f"{db.name}.folder-key-*")
+    return sorted(p for p in found if not p.name.endswith(("-wal", "-shm")))
 
 
 def refused(store: AuditStore, tmp_path: Path, match: str) -> None:

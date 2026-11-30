@@ -22460,7 +22460,8 @@ its note was deleted. Four rules were proposed to the manager, who answered
 - **(B)** Switching data_folder→keychain: the keychain mints a NEW key, and the
   folder key stays trusted only for rows up to per-table heads recorded in the
   keychain at the switch. That replaces copying audit.key in, which let the
-  leftover file re-sign.
+  leftover file re-sign. (Replaced by the manager in review round 4 with a
+  set-aside: see that entry below.)
 - **(C)** "Not verified" exports cover only rows written inside a recorded
   outage window (precise start and end, ended by the next run that reads the
   keychain). Unsigned rows outside a window are a break, so the export
@@ -22494,22 +22495,9 @@ carry them. This entry supersedes, in the entry above, the copy of
   run that can read the keychain names the rows (A then ignores data_folder).
   A only reads the keychain; it never writes it. "No keychain helper" counts as
   "never keyed" (it can hold nothing).
-- **B, where the heads live.** The heads (per table with a genesis: its
-  `through` and digest, and the rowid and `row_hash` of its newest row) go to
-  `audit.key-switch-heads` (0600) in the data folder; the keychain item
-  `audit-folder-key-<folder id>` holds `kept <folder key> <time> <SHA-256 of
-  that file>`. Not the heads themselves: Windows credentials hold at most 2560
-  bytes, stored UTF-16, and twelve tables' heads are past that. Pinning the
-  head's hash pins every row before it (each row's hash covers the one
-  before), so with the leftover key a forger can sign rows but neither make an
-  earlier row read as written ("was changed after the audit key moved to the OS
-  keychain") nor a later one pass (it is "signed with the data-folder key").
-  Order: heads file, then the keychain record, then the new key; if the record
-  cannot be made, no key is made and the run is an outage (the next one tries
-  again), so the old rows never lose their key. A changed or missing heads file
-  vouches for nothing: every folder-key row fails, loudly. The switch needs the
-  keychain to answer "missing" for both the chain-begun record and the switch
-  record; any other answer is an outage, not a mint.
+- **B** as built here (an in-place switch pinned by recorded heads) was
+  replaced by the manager in review round 4; the entry "review round 4" below
+  describes the set-aside that took its place.
 - **C, the windows.** `audit.key-store-outages` (0600), append-only, times as
   Python `repr` (full precision). `start <t>`: written by an outage run before
   its first row (the key is looked up before any insert); `t` is when that run
@@ -22519,8 +22507,7 @@ carry them. This entry supersedes, in the entry above, the copy of
   log, HMAC-signed with its key; for a keychain key, `start` is first raised to
   the last time a run read this folder's key from the keychain
   (`audit-key-store-seen-<folder id>`, written at each start and each chain
-  check). A run that can sign trusts only windows a key it trusts signed (the
-  switch's folder key only for windows that ended by the switch); in an outage
+  check). A run that can sign trusts only windows a key it trusts signed; in an outage
   every window in the file is trusted, as nothing else can be read. Chosen
   over pinning a window list in the keychain (size, and a list to keep in
   step) and over a single stamp (finding 3). What can be prevented: a forged
@@ -22546,10 +22533,11 @@ carry them. This entry supersedes, in the entry above, the copy of
   "verified". An empty export has no record and so no integrity value; it is
   still refused when the chain is broken. Rejected: a line before the records
   (breaks 0.5.13 scripts).
-- **Structure.** `audit_key_file` (the file key), `audit_switch` (heads),
-  `audit_key_store` (windows), `audit_chain_key` (the order A, B, C/D at key
-  lookup), `audit_doctor_key` (Doctor's key words): split so each module
-  stays under ~400 lines.
+- **Structure.** `audit_key_file` (the file key), `audit_key_store`
+  (windows), `audit_chain_key` (the order A, C/D at key lookup; the round 4
+  set-aside is `audit_folder_switch` and `audit_folder_store`),
+  `audit_doctor_key` (Doctor's key words): split so each module stays under
+  ~400 lines.
 
 ## 2026-11-30 — TD-5420: review round 3 of the audit key store rules (Class B, within rules A-D)
 
@@ -22557,36 +22545,13 @@ A third independent review of be6aa071 reproduced five defects, on the
 in-process fake keychain. Rules A-D stand as approved; these are
 implementation defects within them. Each has a test in
 `core/tests/test_audit_key_round3.py` that fails on be6aa071 and passes now.
-This entry supersedes, in the entry above, the B order paragraph's "the next
-one tries again", C's window format and its trust of the switch's folder key
-"for windows that ended by the switch", and C's time-based coverage.
+This entry supersedes, in the entry above, C's window format and C's
+time-based coverage. Findings 1, 2, 4 and 5 fixed rule B's in-place switch;
+the manager replaced that switch in review round 4 (entry below), which
+removed what they added (a failed switch started over, window pinning,
+recorded heads), so only finding 3 stands here. Finding 4's test stays: once
+the keychain holds the key, a window the folder key signed vouches for nothing.
 
-- **1 and 2. A switch that fails once is started over.** On be6aa071, a first
-  keychain run after data_folder that could not finish the switch (one failed
-  key read; or the heads not written, as on a full disk) still wrote the
-  chain-begun record to the keychain, so the next run took the folder as one the
-  keychain knew, minted a key without the switch record, and every row the
-  folder key signed read as changed for good. Now, while a data_folder→keychain
-  switch is pending (`audit.key` readable and this run has no keychain key),
-  nothing is recorded in the keychain: not the chain-begun record (it goes to
-  `audit.chain-begun` if that is missing), not a key. `_switch` runs whenever
-  the keychain answers that it holds neither this folder's key nor its
-  chain-begun record, and it always starts from the beginning: it pins the
-  heads again and replaces the switch record. Order: the heads file, then the
-  switch record, then the key, then (once the genesis is read) the chain-begun
-  record. No keychain write covers two items, so the key comes last: a key
-  without the record is the permanent break above, while a record without the
-  key is harmless (the keychain still holds no key and no chain-begun record,
-  so the next run pins the heads again, replaces the record and mints). A crash
-  between the heads file and the record leaves a heads file no record points
-  to; the next run replaces it. A crash between the key and the chain-begun
-  record leaves the switch done; the next run writes the record. Residual: a
-  switch is redone only while the keychain holds neither this folder's key nor
-  its chain-begun record; if someone deletes the keychain's key after a switch
-  whose chain-begun record the keychain refused to store, the next run re-pins
-  the heads at that moment, and the folder key then vouches for rows up to
-  them (rows the deleted key signed already read "signed with an integrity key
-  this computer lacks").
 - **3. A window covers rows by their place, not their time.** On be6aa071 a
   row's `ts` decided whether it fell in a window, and `ts` is as easy to edit as
   the MAC. Now `start <time> <tops> <marks>` records each table's newest rowid
@@ -22605,20 +22570,6 @@ one tries again", C's window format and its trust of the switch's folder key
   start for the new file, and a window from the old file covers nothing in the
   new one. Rejected: the hash of the window's last row instead (it would also
   bind the file, but the open start and the seen tops need the file too).
-- **4. The leftover folder key cannot vouch for a window.** On be6aa071 a
-  window signed by the folder key recorded at the switch was trusted when it
-  "ended by the switch", so the leftover `audit.key` could forge one. Now
-  `audit.key-switch-heads` holds, verbatim, every window line the folder held
-  at the switch, under the SHA-256 the keychain keeps. After the switch a run
-  that can read the keychain trusts only windows its keychain key signed or
-  that file pins. Its JSON is `{"heads": {...}, "windows": [...]}`.
-- **5. Every recorded head must still be there.** On be6aa071 a head's hash was
-  checked only if that row still existed, so deleting the head row and every
-  row after it let an earlier folder-signed row be edited and re-signed. Now a
-  head row that is missing is a break ("was removed after the audit key moved to
-  the OS keychain, so the rows the data-folder key signed before it cannot be
-  trusted"). Deleting rows back past a recorded head is no longer "removing the
-  newest rows".
 
 Remaining disclosed gaps, worded as in `docs/configuration.md`:
 
@@ -22635,11 +22586,124 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   claimed to detect.
 - While the keychain cannot answer, someone who can write the data folder can
   re-sign every row and genesis with a key of their own (rule A, unchanged).
-- Deleting the outage file turns the rows it covered into breaks; editing or
-  deleting `audit.key-switch-heads` makes every row the folder key signed fail.
-  Both are loud, not hidden.
+- Deleting the outage file turns the rows it covered into breaks, which is
+  loud, not hidden.
 
 Formats changed from be6aa071, which was never released: be6aa071's
-two-field `start` lines, five-field `window` lines, two-field seen records
-and table-keyed heads files are not read. A window or start in the old format
+two-field `start` lines, five-field `window` lines and two-field seen records
+are not read. A window or start in the old format
 covers nothing.
+
+## 2026-11-30 — TD-5420: review round 4: rule B replaced by the set-aside (Class B, the manager's decision)
+
+A fourth independent review of 8adcb6f9 found seven defects. Five came from
+rule B's in-place data_folder→keychain switch (heads not tied to one audit.db;
+an unreadable switch record reading valid rows as folder-signed; an unreadable
+`audit.key` on the first keychain run minting a key with no switch record;
+pinned junk windows; and defect 4 below); two were robustness bugs. The
+manager: "yes, replace B with the set-aside. It's simpler, and it treats the
+folder-key era like every other set-aside, which is easier to explain and to
+audit. A, C and D stay. One addition, which keeps the old rows worth something:
+at the moment of the switch, run the folder-key chain check once, before
+setting the file aside. Record the result in the set-aside note: 'verified
+with the folder key at <time>: intact' or 'broken at row N'. Doctor and both
+exports then show that result for audit.db.folder-key-<stamp> instead of a bare
+'not chain-checked here'. If the check can't run (audit.key unreadable), say so
+in the note and still set the file aside. Fix the two robustness bugs either
+way." Tests: `core/tests/test_audit_key_round4.py`.
+
+- **The switch.** When: `audit.key_store: keychain`, the keychain answers
+  that it holds neither this folder's key nor its chain-begun record,
+  `audit.key` is there (readable or not), the folder has no
+  `audit.keychain-keyed`, and audit.db's chain has begun. Before the first
+  write or check (`audit_folder_store`, under the set-aside lock): close an
+  open outage window with `audit.key` (as any run that can sign does), run the
+  chain check with `audit.key` alone and the windows it signed, carry every
+  chat's start row over (so a chat resumed after the switch has its parent
+  row), rename audit.db and its `-wal`/`-shm` to
+  `audit.db.folder-key-<UTC stamp>` (0600, through the set-aside machinery),
+  add the note, write `audit.keychain-keyed`, begin a new audit.db; only then
+  is the keychain key made. The note's reason is "the audit key moved from
+  the data folder to the OS keychain, so the log the data-folder key signed
+  was set aside and a new log begun; " and the result: "verified with the
+  folder key at <ISO time>: intact" (with how many rows carry no signature,
+  or are signed with another key, when any), "verified with the folder key at
+  <time>: broken at row N of <table> (<why>)", or "not verified with the
+  folder key: audit.key could not be read, so the chain check could not run
+  at <time>". A crash before the rename changes nothing; after it, the new
+  log has no chain, so no second switch: the key is made at the next start
+  (a crash between the rename and the note: last gap below).
+  While a log the folder key signed is still at audit.db (the rename failed),
+  no key is made and the chain-begun record stays out of the keychain: that
+  run is an outage, and the next start tries again. Removed: the heads file,
+  the keychain switch record, window pinning, `audit_switch.py`; a leftover
+  `audit-folder-key-<folder id>` item is never read.
+- **Doctor: warns** for a folder-key file whose check was intact or could not
+  run, naming the file and the result, with the fix "Nothing was changed: this
+  is the record of moving the audit key to the OS keychain…". Not ok: its rows
+  are read for spend and both exports but are not chain-checked now, and the
+  one check was made with a key anyone who could write the folder could have
+  used. Not fail: it is evidence of an honest switch, and a fail would leave
+  every honest switch failing Doctor until the note is deleted, teaching
+  people to delete notes. **Fails** when the check found it broken.
+- **The export gate: "broken at row N" refuses** the usage export (the audit
+  export still writes, status broken, as for any break). It is a real break:
+  the folder key's own check found it, and before the switch the same log,
+  checked in data_folder, refused the export; switching key stores must not
+  turn a refused log into an exported one. Intact or could not run: both
+  exports work, and a row from that file reads `integrity: not verified, the
+  rows read from audit.db.folder-key-<stamp>: <result>` (the audit export's
+  header says it was checked when the key moved, not here). Never "verified"
+  (finding 7): the file is not checked now and may have changed since.
+- **Robustness.** A rowid in `audit.key-store-outages` longer than 19 digits
+  (a 5000-digit one raised ValueError in `int()` and lost the write), a key id
+  or MAC that is not hex, or any line that does not parse is ignored; Doctor
+  says once how many lines were ignored. Ignoring a line only removes a
+  window, so it never makes a break pass. A closed and an open window with the
+  same start are sorted with the open one last (8adcb6f9 compared None with a
+  float). A new audit.db with no genesis and no rows gets no span when an old
+  outage is closed over it.
+- **Defect 4 (rule A when the keychain cannot answer).** A run that minted a
+  keychain key and wrote no row left the log with no keychain signature, so
+  `data_folder` with the keyring gone signed with the folder key and the log
+  broke for good back on the keychain. Now the folder records
+  `audit.keychain-keyed` (0600) when the keychain first holds its key or
+  chain-begun record, or its folder-key log is set aside, and any run that
+  reads the key there writes it again if it is gone. With it, `data_folder`
+  is ignored (Doctor: "this data folder records that the OS keychain keyed it
+  (audit.keychain-keyed)…") and the run is an outage; `audit.key` is not used
+  either when the keychain helper is gone. What deleting it gains: worded
+  below.
+
+Remaining disclosed gaps, worded as in `docs/configuration.md`:
+
+- During an outage nothing outside the data folder can be read, so that run
+  trusts every window the file holds, and someone who can write the folder can
+  make a break read "not verified" until a run reads the keychain again.
+- Rows a keychain run wrote after it last recorded reading the keychain (its
+  start or its last chain check) can be stripped of their signatures and
+  covered by a forged open window before the next start.
+- A whole `audit.db` made up between runs (every table rewritten from its first
+  row, unsigned) with a forged open window reads as another file, so the last
+  keychain read does not bound it, and the next keychain run calls it not
+  verified (never verified): like deleting the file, which the chain never
+  claimed to detect.
+- While the keychain cannot answer, someone who can write the data folder can
+  re-sign every row and genesis with a key of their own; Doctor and the exports
+  then say the key is in the data folder, and the first run that can read the
+  keychain names the rows.
+- Deleting the outage file turns the rows it covered into breaks.
+- Deleting `audit.keychain-keyed` needs only write access to the folder, and
+  gains no more than the log's own signatures allow: while the keychain cannot
+  answer, `data_folder` then applies only to a log no keychain key has signed
+  yet, and the rows the folder key signs read "signed with the data-folder
+  key" as soon as the keychain answers, which is loud, and the record is
+  written again. Deleting the keychain's chain-begun record needs access to
+  the user's keychain, which also holds the key itself.
+- The folder-key check runs once, at the switch, with a key anyone who can
+  write the folder could have used: "intact" says the log held together under
+  that key then. The note is in the data folder like every set-aside note:
+  someone who can write the folder can change the result it records, or
+  delete it (the file's rows then read "not chain-checked").
+- A crash between the rename and the note leaves the file kept with no note:
+  its rows read "not chain-checked", and Doctor does not name it.

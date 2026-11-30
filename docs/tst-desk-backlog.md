@@ -15957,7 +15957,7 @@ Approvals are recorded in a chained `approvals` table (schema v10, the manager's
 
 - [ ] `docs/admin-guide.md`: OS matrix and prerequisites, silent install per package, where everything lives per OS, backup, uninstall and full removal, update control and the policy file, proxy and TLS, logs and the support bundle, a hardening checklist, and what of DOCS-13 is planned.
 - [ ] It covers `audit.key_store` (TD-5420, the manager's decision on the 0.5.14 packaged check): `keychain` by default, `data_folder` for computers with no secret service, what each protects against, switching back, and locking it in `policy.yaml`.
-- [ ] It carries the four audit key store rules the manager approved under TD-5420, one plain sentence each, as `docs/managed-policy.md` ("The audit key store") and README "The promises" word them: (A) `data_folder` is ignored on a folder the OS keychain already keyed; (B) a switch to `keychain` makes a new key and trusts the folder key only up to the heads recorded then; (C) "not verified" covers only rows inside a recorded outage window; (D) a locked or timed-out keychain never makes `audit.key`.
+- [ ] It carries the four audit key store rules the manager approved under TD-5420, one plain sentence each, as `docs/managed-policy.md` ("The audit key store") and README "The promises" word them: (A) `data_folder` is ignored on a folder the OS keychain already keyed; (B) a switch to `keychain` checks the folder key's log once, sets it aside with the result in its note, and begins a new log with a new key (the manager replaced the first B in review round 4); (C) "not verified" covers only rows inside a recorded outage window; (D) a locked or timed-out keychain never makes `audit.key`.
 
 **Size:** 3 · **Status:** Ready
 

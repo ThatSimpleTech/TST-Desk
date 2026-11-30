@@ -78,6 +78,8 @@ class ChainReport:
     outages: tuple[tuple[float, float | None], ...] = ()
     #: Why ``audit.key_store: data_folder`` was not simply applied (rule A).
     key_store_note: StoreNote | None = None
+    #: Lines of ``audit.key-store-outages`` that do not parse, so are ignored (round 4).
+    outage_lines_ignored: int = 0
 
     @property
     def ok(self) -> bool:

@@ -16,7 +16,7 @@ appended to, times in full precision (``repr``):
   before it writes its first row. ``tops`` is each table with a genesis and
   its newest rowid then (``turns=17,…``, ``-`` for none): the outage's rows
   come after. ``marks`` tells which audit.db that was (each table's first
-  chained row hash, 16 hex; :class:`tstd.audit_switch.LogNow`). The time is
+  chained row hash, 16 hex; :class:`tstd.audit_log_now.LogNow`). The time is
   when that run started (:data:`RUN_STARTED`), for display. Later runs of the
   same outage leave it open, unless audit.db is another file now (set aside
   and started again): they then write a new ``start`` for it.
@@ -40,10 +40,15 @@ A file is the same audit.db when any table's recorded first row hash still
 matches. Only a log rewritten from the first row of every table reads as
 another file.
 
-After a switch from data_folder to the keychain, a window the folder key
-signed is trusted only if the switch pinned it (:mod:`tstd.audit_switch`,
-review round 3, finding 4): the key left in the folder cannot vouch for a
-window made after it.
+Once the keychain holds the key, a window the folder key signed is never
+trusted (review round 3, finding 4); the log the folder key signed was set
+aside when the key moved (:mod:`tstd.audit_folder_switch`), and a window
+recorded on it covers nothing in the new audit.db.
+
+Review round 4: a line that does not parse (a rowid of 5000 digits, a field
+that is not one TST Desk writes) is ignored, never raised: recording and
+verifying go on, and Doctor names that such lines were ignored, once. Ignoring
+a line can only take a window away, so it can never make a break pass.
 
 What cannot be prevented: during an outage nothing outside the data folder
 can be read, so the run in it trusts every window the file holds, and a
@@ -69,7 +74,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .audit_files import sync_dir
-from .audit_hash import mac_matches, sign
+from .audit_hash import HEX16, HEX64, mac_matches, sign
 from .audit_key import (
     Answer,
     IntegrityKey,
@@ -79,8 +84,8 @@ from .audit_key import (
     keychain_put,
     seen_account,
 )
+from .audit_log_now import LogNow
 from .audit_schema import DATA_COLUMNS
-from .audit_switch import LogNow
 from .logging import get_logger
 
 log = get_logger("tstd.audit_key_store")
@@ -91,8 +96,10 @@ RUN_STARTED = time.time()
 #: The keychain answers after which this run could not use it.
 _NOT_USABLE: frozenset[Answer] = frozenset({"locked", "no_service", "error"})
 _APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-_TOP = re.compile(r"([a-z_]+)=(\d+)")
-_SPAN = re.compile(r"([a-z_]+)=(-1|\d+):(\d+)")
+# A rowid is at most 19 digits (SQLite's is a signed 64-bit integer): a
+# longer run is not one TST Desk wrote, and int() refuses past 4300 digits.
+_TOP = re.compile(r"([a-z_]+)=(\d{1,19})")
+_SPAN = re.compile(r"([a-z_]+)=(-1|\d{1,19}):(\d{1,19})")
 _MARK = re.compile(r"([a-z_]+)=([0-9a-f]{16})")
 #: Per table: rows with ``low < rowid <= high`` (no high: still open); a low of
 #: -1 also takes in the table's genesis.
@@ -200,24 +207,30 @@ def _parse(raw: str) -> _Line | None:
         return _Line("start", start, raw, tops, marks)
     if parts[0] == "window" and len(parts) == 7:
         end, marks = _time(parts[2]), _marks(parts[4])
-        if end is not None and marks is not None and _spans(parts[3]) is not None:
+        signature = HEX16.fullmatch(parts[5]) and HEX64.fullmatch(parts[6])
+        if end is not None and marks is not None and signature and _spans(parts[3]) is not None:
             signed = f"{parts[3]} {parts[4]}"
             return _Line("window", start, raw, {}, marks, end, signed, parts[5], parts[6])
     return None
 
 
-def _lines(data_dir: Path) -> list[_Line]:
-    """Every well-formed line; anything else is passed over."""
+def _read(data_dir: Path) -> tuple[list[_Line], int]:
+    """Every well-formed line, and how many others were passed over."""
     try:
         text = (data_dir / OUTAGES_FILE).read_bytes().decode("utf-8", "replace")
     except OSError:
-        return []
-    return [line for line in map(_parse, text.splitlines()) if line is not None]
+        return [], 0
+    found = [_parse(raw) for raw in text.splitlines() if raw]
+    return [line for line in found if line is not None], sum(1 for x in found if x is None)
 
 
-def window_lines(data_dir: Path) -> list[str]:
-    """Every closed window's line as written: what a switch pins."""
-    return [line.raw for line in _lines(data_dir) if line.kind == "window"]
+def _lines(data_dir: Path) -> list[_Line]:
+    return _read(data_dir)[0]
+
+
+def ignored_lines(data_dir: Path | None) -> int:
+    """How many lines of the outages file do not parse, and so are ignored (round 4)."""
+    return _read(data_dir)[1] if data_dir is not None else 0
 
 
 def _open_start(lines: list[_Line]) -> _Line | None:
@@ -297,7 +310,9 @@ def close_window(data_dir: Path, key: IntegrityKey, opened: float, now: LogNow) 
         for table in DATA_COLUMNS:
             low = max(tops.get(table, -1), seen_tops.get(table, -1))
             high = now.newest.get(table, 0)
-            if low < 0 or high > low:
+            # A low of -1 takes in a genesis only one made in the outage: a
+            # table with none yet and no rows (a new audit.db) gets no span.
+            if high > max(low, 0) or (low < 0 and table in now.tops):
                 spans.append(f"{table}={low}:{max(high, 0)}")
         signed = f"{','.join(spans) or '-'} {marks_text(now.marks)}"
         mac = sign(key, _message(start, end, signed))
@@ -306,20 +321,14 @@ def close_window(data_dir: Path, key: IntegrityKey, opened: float, now: LogNow) 
         note_seen(data_dir, now)
 
 
-def windows(
-    data_dir: Path | None,
-    ring: KeyRing,
-    outage: bool,
-    now: LogNow,
-    pinned: frozenset[str] = frozenset(),
-) -> tuple[Window, ...]:
+def windows(data_dir: Path | None, ring: KeyRing, outage: bool, now: LogNow) -> tuple[Window, ...]:
     """The windows the verifying run trusts, on this audit.db (``now``).
 
     In an outage, every window in the file, the open one included: nothing
     else can be read to check them. Otherwise only closed windows signed
     with a key the run trusts (the keychain's; the file key when the data
-    folder is the key store), or pinned by the switch (``pinned``). A
-    window recorded on another audit.db covers nothing here.
+    folder is the key store). A window recorded on another audit.db covers
+    nothing here.
     """
     if data_dir is None:
         return ()
@@ -328,7 +337,7 @@ def windows(
     for line in lines:
         if line.kind != "window" or not same_file(line.marks, now):
             continue
-        if outage or _trusted(line, ring, pinned):
+        if outage or _trusted(line, ring):
             spans = _spans(line.signed.split(" ")[0]) or ()
             found.append(Window(line.start, line.end, spans))
     begun = _open_start(lines)
@@ -340,9 +349,7 @@ def windows(
     return tuple(found)
 
 
-def _trusted(line: _Line, ring: KeyRing, pinned: frozenset[str]) -> bool:
-    if line.raw in pinned:
-        return True
+def _trusted(line: _Line, ring: KeyRing) -> bool:
     keys: list[IntegrityKey] = list(ring.keychain)
     if not ring.keychain and ring.file is not None:
         keys.append(ring.file)

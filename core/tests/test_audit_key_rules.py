@@ -1,6 +1,8 @@
 """The four key store rules (TD-5420, A-D) and the security review of f216b50f.
 
-One test per review finding, each failing on f216b50f and passing after:
+One test per review finding, each failing on f216b50f and passing after
+(rule B, the in-place switch, was replaced by the manager's set-aside in
+review round 4: :mod:`tests.test_audit_key_round4`):
 
 1. data_folder -> keychain, then the leftover audit.key re-signs keychain rows.
 2. a data-folder writer sets data_folder on a keychain-keyed folder and re-signs.
@@ -29,81 +31,46 @@ from tstd.audit_chain import ChainBroken
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_integrity import NOT_VERIFIED, VERIFIED
 from tstd.audit_key import IntegrityKey
+from tstd.audit_key_file import KEYED_FILE
 from tstd.audit_key_store import OUTAGES_FILE
 from tstd.audit_queries import _COLUMNS, export_csv, export_jsonl
-from tstd.audit_switch import HEADS_FILE
 from tstd.audit_tamper import NOTE_FILE
-from tstd.audit_verify import FOLDER_KEY_WHY, SWITCH_WHY
+from tstd.audit_verify import FOLDER_KEY_WHY
 
 OUTAGE = "integrity: not verified, key store unavailable "
 
 
-# ── Finding 1 and rule B: the leftover folder key cannot re-sign ─────────
+# ── Finding 1: the leftover folder key cannot re-sign ───────────────────
 
 
 def test_f1_leftover_folder_key_rewriting_keychain_rows_is_named(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A post-switch row signed with the folder key is named; nothing exports."""
+    """A row of the new log re-signed with the folder key is named; nothing exports."""
     db = tmp_path / "audit.db"
     _, folder_key = switched(db, monkeypatch)
-    raw(db, "UPDATE turns SET tokens = 999 WHERE id = 4")
+    raw(db, "UPDATE turns SET tokens = 999 WHERE id = 1")
     store = AuditStore(db)
     try:
-        forge(db, store, "turns", 4, folder_key)
+        forge(db, store, "turns", 1, folder_key)
         report = store.verify_chain()
         assert report.first_bad is not None, "f216b50f called this verified"
-        assert (report.first_bad.table, report.first_bad.rowid) == ("turns", 4)
+        assert (report.first_bad.table, report.first_bad.rowid) == ("turns", 1)
         assert report.first_bad.why == FOLDER_KEY_WHY
         assert "was changed" in audit_doctor_row(report).detail
-        refused(store, tmp_path, "turns row 4")
+        refused(store, tmp_path, "turns row 1")
     finally:
         store.close()
 
 
-def test_rule_b_an_old_folder_signed_row_edited_and_resigned_is_named(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Rows up to the pinned head cannot be rewritten, even with the folder key."""
-    db = tmp_path / "audit.db"
-    _, folder_key = switched(db, monkeypatch)
-    raw(db, "UPDATE turns SET tokens = 999 WHERE id = 2")
-    store = AuditStore(db)
-    try:
-        forge(db, store, "turns", 2, folder_key)
-        report = store.verify_chain()
-        assert report.first_bad is not None
-        assert (report.first_bad.table, report.first_bad.rowid) == ("turns", 3)
-        assert report.first_bad.why == SWITCH_WHY
-        refused(store, tmp_path, "turns row 3")
-    finally:
-        store.close()
-
-
-def test_rule_b_the_heads_file_changed_vouches_for_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = tmp_path / "audit.db"
-    switched(db, monkeypatch)
-    heads = tmp_path / HEADS_FILE
-    heads.write_text(heads.read_text() + " ")
-    store = AuditStore(db)
-    try:
-        report = store.verify_chain()
-        assert report.first_bad is not None and "audit.key-switch-heads" in report.first_bad.why
-    finally:
-        store.close()
-
-
-def test_rule_b_the_switch_mints_a_new_keychain_key(
+def test_the_switch_mints_a_new_keychain_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = tmp_path / "audit.db"
     ring, folder_key = switched(db, monkeypatch)
     minted = ring.items[audit_key.integrity_key_account(tmp_path)]
     assert minted != folder_key.secret.hex()
-    kept = audit_key.parse_kept(ring.items[audit_key.folder_key_account(tmp_path)])
-    assert kept is not None and kept.key.key_id == folder_key.key_id
+    assert not any(a.startswith("audit-folder-key-") for a in ring.items), "no switch record"
 
 
 # ── Finding 2 and rule A: data_folder on a folder the keychain keyed ─────
@@ -296,7 +263,9 @@ def test_f5_data_folder_during_an_outage_on_a_keyed_folder_stays_unsigned(
     finally:
         store.close()
     assert not (tmp_path / audit_key.KEY_FILE).exists(), "f216b50f signed with a new audit.key"
-    assert report.key_store_note == "signed_elsewhere"
+    # The folder records the keychain keyed it (review round 4); without that
+    # record the log's signatures decide ("signed_elsewhere").
+    assert report.key_store_note == "keyed_here"
     ring.gone = False
     store = AuditStore(db)
     try:
@@ -306,6 +275,22 @@ def test_f5_data_folder_during_an_outage_on_a_keyed_folder_stays_unsigned(
         assert export_jsonl(store, tmp_path / "u.jsonl") == 1
     finally:
         store.close()
+
+
+def test_without_the_keyed_record_the_logs_signatures_still_decide(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule A's fallback: a log signed by another key keeps data_folder ignored."""
+    db = tmp_path / "audit.db"
+    chained(db, monkeypatch)
+    (tmp_path / KEYED_FILE).unlink()
+    store = AuditStore(db, "data_folder")
+    try:
+        turns(store, 5)
+        assert store.verify_chain().key_store_note == "signed_elsewhere"
+    finally:
+        store.close()
+    assert not (tmp_path / audit_key.KEY_FILE).exists()
 
 
 def test_f6_a_locked_keychain_mints_nothing_and_writes_inside_a_window(

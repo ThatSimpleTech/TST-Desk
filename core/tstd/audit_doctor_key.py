@@ -60,6 +60,12 @@ def _store_note(report: ChainReport) -> str | None:
             "data folder's audit key, so the key stays there. Set audit.key_store: keychain "
             "to stop this warning"
         )
+    if report.key_store_note == "keyed_here":
+        return (
+            "this data folder records that the OS keychain keyed it (audit.keychain-keyed), "
+            "so the key in the data folder is not used, whatever audit.key_store says; while "
+            "the keychain cannot be used, new rows are recorded unsigned"
+        )
     if report.key_store_note == "signed_elsewhere":
         return (
             "audit.key_store: data_folder is ignored: the OS keychain could not be asked "
@@ -111,9 +117,20 @@ def key_failures(report: ChainReport) -> tuple[list[str], list[str]]:
     return details, fixes
 
 
+def _ignored_text(count: int) -> str:
+    """Review round 4: lines of the outages file that do not parse, named once."""
+    lines = f"{count} line{'s' if count != 1 else ''}"
+    return (
+        f"{lines} of audit.key-store-outages in the data folder {'are' if count != 1 else 'is'} "
+        "not an outage record TST Desk wrote, so ignored: no row is vouched for by them"
+    )
+
+
 def key_warnings(report: ChainReport) -> list[str]:
     note = _store_note(report)
     warnings: list[str] = [note] if note is not None else []
+    if report.outage_lines_ignored:
+        warnings.append(_ignored_text(report.outage_lines_ignored))
     if report.key_source == "file" and report.key_store == "data_folder":
         warnings.append(
             f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, as "

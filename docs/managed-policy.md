@@ -125,14 +125,17 @@ unreadable.
 
 Locking `audit.key_store` decides where the audit log's integrity key is
 kept; these four rules decide what each choice can and cannot do
-(`docs/configuration.md`, `audit`):
+(`docs/configuration.md`, `audit`; B as the manager replaced it in TD-5420's
+review round 4):
 
 - **A.** `audit.key_store: data_folder` is ignored when the OS keychain already
-  holds this folder's key or its chain-begun record, and Doctor says so; it
-  applies only to folders the keychain has never keyed.
-- **B.** Switching from `data_folder` to `keychain`, the keychain makes a new
-  key, and the folder key stays trusted only for rows up to the per-table heads
-  recorded in the keychain at the switch.
+  holds this folder's key or its chain-begun record, or the folder records that
+  the keychain keyed it, and Doctor says so; it applies only to folders the
+  keychain has never keyed.
+- **B.** Switching from `data_folder` to `keychain`, the log the folder key
+  signed is checked once with that key, set aside as
+  `audit.db.folder-key-<stamp>` with the result in its note, and a new log
+  begins with a new keychain key.
 - **C.** "Not verified" exports cover only rows written inside a recorded
   outage window; an unsigned row outside every window is a break, and the
   export refuses.

@@ -48,6 +48,7 @@ from .audit_hash import (
 from .audit_insert import ChainTx
 from .audit_key import IntegrityKey, KeyStore
 from .audit_key_store import open_window
+from .audit_log_now import log_now
 from .audit_marker import (
     chain_begun_state,
     ensure_keychain_anchor,
@@ -56,7 +57,6 @@ from .audit_marker import (
 )
 from .audit_report import BadRow, ChainBroken, ChainReport, KeyState
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
-from .audit_switch import log_now
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
