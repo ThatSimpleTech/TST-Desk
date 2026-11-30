@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 const TRUE: [&str; 5] = ["on", "t", "true", "y", "yes"];
 const FALSE: [&str; 5] = ["off", "f", "false", "n", "no"];
-const UNSET: [&str; 3] = ["", "~", "null"];
+const UNSET: [&str; 5] = ["", "~", "null", "Null", "NULL"];
 const NETWORK: [&str; 2] = ["proxy", "ca_file"];
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -116,12 +116,60 @@ fn empty_head(rest: &str) -> bool {
     matches!(value(rest), Some((text, false)) if UNSET.contains(&text.as_str()))
 }
 
+/// Whether `updates` is a key anywhere but a top `updates:` line: quoted,
+/// indented or inside braces. Read as nothing it would fail open, so it is
+/// a problem instead (review round 5).
+fn other_updates_key(lines: &[&str]) -> bool {
+    for line in lines {
+        if skipped(line) {
+            continue;
+        }
+        if is_top(line) && key_line(line).is_some_and(|(name, _)| name == "updates") {
+            continue;
+        }
+        // Not in a trailing comment.
+        let cut = line.find(" #").or_else(|| line.find("\t#"));
+        let line = cut.map_or(*line, |at| &line[..at]);
+        let bytes = line.as_bytes();
+        let mut from = 0;
+        while let Some(found) = line[from..].find("updates") {
+            let at = from + found;
+            let mut before = at.checked_sub(1);
+            if let Some(b) = before.filter(|b| matches!(bytes[*b], b'\'' | b'"')) {
+                before = b.checked_sub(1);
+            }
+            let mut after = at + "updates".len();
+            if after < bytes.len() && matches!(bytes[after], b'\'' | b'"') {
+                after += 1;
+            }
+            while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
+                after += 1;
+            }
+            let bounded = before.map_or(true, |b| {
+                let c = bytes[b];
+                !(c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
+            });
+            if bounded && after < bytes.len() && bytes[after] == b':' {
+                return true;
+            }
+            from = at + 1;
+        }
+    }
+    false
+}
+
 pub fn scan(text: &str) -> Scan {
     let lines = lines(text);
-    let (automatic, channel_pin, updates_problem) = match updates(&blocks(&lines, "updates")) {
-        Ok((automatic, pin)) => (automatic, pin, None),
-        Err(why) => (None, None, Some(why)),
-    };
+    let (mut automatic, mut channel_pin, mut updates_problem) =
+        match updates(&blocks(&lines, "updates")) {
+            Ok((automatic, pin)) => (automatic, pin, None),
+            Err(why) => (None, None, Some(why)),
+        };
+    if updates_problem.is_none() && other_updates_key(&lines) {
+        automatic = None;
+        channel_pin = None;
+        updates_problem = Some("write updates: as a block at the start of a line".into());
+    }
     let (network, network_problem) = match network(&blocks(&lines, "lock")) {
         Ok(pins) => (pins, None),
         Err(why) => (BTreeMap::new(), Some(why)),
@@ -242,7 +290,8 @@ fn network(blocks: &[(&str, Vec<&str>)]) -> Result<Pins, String> {
 fn pin_value(pins: &mut Pins, key: &str, raw: &str) -> bool {
     match value(raw) {
         Some((text, quoted)) if !pins.contains_key(key) => {
-            let unset = !quoted && UNSET.contains(&text.as_str());
+            // Empty means none, as the daemon reads it, quoted or not (round 5).
+            let unset = text.is_empty() || (!quoted && UNSET.contains(&text.as_str()));
             pins.insert(key.to_string(), if unset { None } else { Some(text) });
             true
         }

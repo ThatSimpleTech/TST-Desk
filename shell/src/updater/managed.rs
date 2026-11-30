@@ -189,8 +189,8 @@ fn read_with_network(path: &Path) -> (UpdatePolicy, Pins) {
     match std::fs::read_to_string(path) {
         Ok(text) => {
             let lines = scan(&text);
-            // A network lock the daemon would read otherwise makes its policy
-            // broken; then neither applies one (the daemon's locks go too).
+            // The daemon applies these same scanned pins, broken policy or
+            // not; a network lock written another way pins nothing on either.
             let pins = if lines.network_problem.is_none() {
                 lines.network.clone()
             } else {

@@ -74,7 +74,7 @@ def locked_refusal(config: ModelConfig, keys: Iterable[str]) -> str | None:
                 f"policy file ({policy.path}) could not be read."
             )
         if policy.active and (
-            policy.locks(key) or any(k.startswith(key + ".") for k in policy.lock)
+            policy.locks(key) or any(k.startswith(key + ".") for k in policy.leaves())
         ):
             return note(policy)
     return None
@@ -91,9 +91,7 @@ def managed_paths(config: ModelConfig) -> list[list[str | int]]:
         return []
     from .managed_policy import SPECIAL_LOCKS
 
-    return [
-        list(k.split(".")) for k in sorted(policy.lock) if k not in SPECIAL_LOCKS and k != "policy"
-    ]
+    return [list(k.split(".")) for k in sorted(policy.leaves()) if k not in SPECIAL_LOCKS]
 
 
 def editor_note(config: ModelConfig) -> str:
@@ -182,7 +180,7 @@ def _locked_keys(config: ModelConfig) -> list[str]:
     if policy.broken:
         held = sorted(s for s in STRICT_SECTIONS if s != "policy")
         return [*held, "policy.skip_all"]
-    return sorted(policy.lock) if policy.active else []
+    return sorted(policy.leaves()) if policy.active else []
 
 
 def doctor_row(config: ModelConfig) -> DiagnosticCheck:
@@ -215,8 +213,8 @@ def doctor_row(config: ModelConfig) -> DiagnosticCheck:
 def _active_detail(config: ModelConfig) -> str:
     policy = config.managed
     parts = [f"Managed by {policy.path}"]
-    if policy.lock:
-        parts.append("locks " + ", ".join(sorted(policy.lock)))
+    if policy.leaves():
+        parts.append("locks " + ", ".join(sorted(policy.leaves())))
     if config.managed_overrides:
         parts.append("overrides your " + ", ".join(config.managed_overrides))
     allow = policy.allow

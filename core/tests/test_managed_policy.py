@@ -338,3 +338,42 @@ def test_a_network_lock_the_updater_would_read_otherwise_breaks_the_file() -> No
     assert ok.active and ok.scan.network == {"proxy": "http://proxy.example:8080"}
     flow = _policy('lock: {network.proxy: "http://proxy.example:8080"}\n')
     assert flow.broken and "plain line" in flow.reason
+
+
+# ── Review of TD-5419, round 5 ─────────────────────────────────────────
+
+
+def test_a_section_lock_pins_only_the_keys_it_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with(monkeypatch, "lock:\n  network:\n    ca_file: /etc/corp/root.pem\n")
+    data = _shipped()
+    data["network"] = {"proxy": "http://mine.example:3128"}
+    config = config_from_data(data, Path("config.yaml"))
+    assert config.network.ca_file == "/etc/corp/root.pem"
+    assert config.network.proxy == "http://mine.example:3128", "as the updater keeps it"
+
+
+def test_network_pins_apply_even_when_the_rest_is_broken(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with(monkeypatch, 'later: 1\nlock:\n  network.proxy: "http://corp.example:8080"\n')
+    config = config_from_data(_shipped(), Path("config.yaml"))
+    assert config.managed.broken
+    assert config.network.proxy == "http://corp.example:8080", "the updater applies it too"
+
+
+def test_an_empty_pin_is_none_on_both_sides(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with(monkeypatch, 'lock:\n  network.proxy: ""\n')
+    data = _shipped()
+    data["network"] = {"proxy": "http://mine.example:3128"}
+    config = config_from_data(data, Path("config.yaml"))
+    assert config.managed.active and config.network.proxy is None
+
+
+def test_a_lone_carriage_return_is_read_as_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "policy.yaml"
+    path.write_bytes(b"# note\rupdates:\r  automatic: false\r")
+    monkeypatch.setattr(managed_policy, "untrusted_reason", lambda p: "")
+    policy = read_policy(path)
+    assert policy.effective_updates().automatic is None, "one comment line, as in the updater"

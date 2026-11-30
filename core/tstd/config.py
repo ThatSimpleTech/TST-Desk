@@ -2383,7 +2383,7 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
     try:
         return _config_from_data(data, source, policy)
     except ConfigError as e:
-        if not (policy.active and policy.lock):
+        if not policy.leaves():
             raise
         # TD-5419: a lock that does not fit this config.yaml (a pinned key
         # of a preset it does not have, say) must not stop the daemon: the
@@ -2394,6 +2394,9 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
             reason=f"its locks do not fit this computer's config.yaml ({e})",
             line=None,
             lock={},
+            # A pinned network value that does not load is dropped here too;
+            # the updater then fails its check on it, closed, not open.
+            scan=dataclasses.replace(policy.scan, network={}),
         )
         return _config_from_data(data, source, broken)
 
@@ -2422,17 +2425,17 @@ def _config_from_data(data: dict[str, Any], source: Path, policy: ManagedPolicy)
 
     # TD-5419: the machine policy pins its keys over what the file says.
     # The file is never changed; *data* keeps the person's own values.
-    yours = {key: _get_path(raw_before, key.split(".")) for key in policy.lock}
+    yours = {key: _get_path(raw_before, key.split(".")) for key in policy.leaves()}
 
     # UPGRADE-02: a key this build does not know is ignored and named, not
     # a refusal to start; every key it does know keeps its full validation.
     # The file itself is never changed here, so the key survives.
     candidate: dict[str, Any] = data
-    if policy.active and policy.lock:
+    pinned = {k: v for k, v in policy.leaves().items() if k not in SPECIAL_LOCKS}
+    if pinned:
         candidate = copy.deepcopy(data)
-        for key, value in policy.lock.items():
-            if key not in SPECIAL_LOCKS and key != "policy":
-                set_path(candidate, key.split("."), value)
+        for key, value in pinned.items():
+            set_path(candidate, key.split("."), value)
     unknown: list[str] = []
     # TD-5399: a strict section's unknown key is tolerated only in data a
     # newer version wrote, and then the section fails closed.
@@ -2576,10 +2579,7 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
         config._managed_overrides = [
             key
             for key, value in yours.items()
-            if key not in SPECIAL_LOCKS
-            and key != "policy"
-            and value is not _MISSING
-            and value != policy.lock[key]
+            if key not in SPECIAL_LOCKS and value is not _MISSING and value != policy.leaves()[key]
         ]
         return
     if not policy.broken:

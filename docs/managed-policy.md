@@ -57,8 +57,9 @@ agree, both read those parts line by line rather than as YAML:
   number, and `channel_pin` is quoted.
 - A `network.proxy` or `network.ca_file` lock is written as its own line
   under `lock:` (`network.proxy: "http://proxy.example:8080"`), or as
-  `network:` with `proxy:` / `ca_file:` lines under it. The updater uses
-  these over `config.yaml` too.
+  `network:` with `proxy:` / `ca_file:` lines under it. An empty value or
+  `null` pins it to none. TST Desk and the updater both use these over
+  `config.yaml`, even when something else in the file cannot be read.
 
 Written any other way, the `updates:` block turns automatic updates off, and
 a network lock makes the file unreadable.
@@ -69,8 +70,9 @@ a network lock makes the file unreadable.
   control for a pinned key in Settings is disabled and says "Managed by your
   organisation" with the file's path, and the daemon refuses a change to one
   however it arrives. A Settings panel that saves a whole section (Judgments,
-  for one) is refused when any key in it is pinned. A section can be pinned
-  as a whole (`remote: {bind: ""}`), and a key inside a named entry too
+  for one) is refused when any key in it is pinned. A lock may be written as
+  a section (`remote: {bind: ""}`); it pins the keys it names and leaves the
+  section's others alone. A key inside a named entry can be pinned too
   (`presets.<name>.brain_every_message`). `policy.skip_all` is the one key
   that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
   lock that names a key this version does not know, pins a value the key

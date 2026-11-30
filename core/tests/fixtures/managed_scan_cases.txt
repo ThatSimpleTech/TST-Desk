@@ -146,3 +146,37 @@ lock:
   network.timeout: 5
 --- expect
 {"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a quoted updates key
+"updates":
+  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an indented root
+  updates:
+    automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a flow root
+{updates: {automatic: false}}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a key that only ends in updates
+lock:
+  notify.updates: off
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== updates named in a trailing comment
+updates:
+  automatic: false # updates: later
+--- expect
+{"automatic": false, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== an empty pin is none
+lock:
+  network.proxy: ""
+  network.ca_file: Null
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"ca_file": null, "proxy": null}, "network_problem": false}
+=== a lone carriage return is not a line break
+# note\rupdates:\r  automatic: false\r
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}

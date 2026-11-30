@@ -176,27 +176,32 @@ class ManagedPolicy:
     def broken(self) -> bool:
         return self.state == "broken"
 
+    def leaves(self) -> dict[str, Any]:
+        """Every pinned key, dotted, with its value.
+
+        A section lock pins the keys it names, not the whole section
+        (review round 5: ``network: {ca_file: x}`` cleared the proxy here
+        but not in the updater). The network keys come from the line scan,
+        so the daemon and the updater pin the same ones, broken file or not.
+        """
+        pinned: dict[str, Any] = {}
+        if self.active:
+            for key, value in self.lock.items():
+                _flatten(key, value, pinned)
+            pinned = {k: v for k, v in pinned.items() if not k.startswith("network.")}
+        if self.state in ("active", "broken"):
+            pinned.update({f"network.{k}": v for k, v in self.scan.network.items()})
+        return pinned
+
     def locks(self, dotted: str) -> bool:
         """Whether *dotted* (or a section holding it) is pinned."""
-        return any(dotted == k or dotted.startswith(k + ".") for k in self.lock)
+        return any(dotted == k or dotted.startswith(k + ".") for k in self.leaves())
 
     def pinned(self, dotted: str) -> tuple[bool, Any]:
         """``(True, value)`` when *dotted* is pinned, also through a section
         lock such as ``remote: {bind: ""}`` (review of TD-5419)."""
-        if not self.active:
-            return False, None
-        for key, value in self.lock.items():
-            if dotted == key:
-                return True, value
-            if dotted.startswith(key + "."):
-                node: Any = value
-                for part in dotted[len(key) + 1 :].split("."):
-                    if not isinstance(node, dict) or part not in node:
-                        break
-                    node = node[part]
-                else:
-                    return True, node
-        return False, None
+        pinned = self.leaves()
+        return (True, pinned[dotted]) if dotted in pinned else (False, None)
 
     def mcp_refusal(self, server_id: str, command: list[str], url: str) -> str | None:
         """Why MCP server *server_id* may not run, or None.
@@ -262,7 +267,9 @@ def read_policy(path: Path | None = None) -> ManagedPolicy:
     if reason:
         return ManagedPolicy(where, "ignored", reason)
     try:
-        text = where.read_text(encoding="utf-8")
+        # Bytes, decoded: no newline translation, so a lone \r is not a line
+        # break here either, as in the updater (review round 5).
+        text = where.read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
         # The updater cannot read it either: automatic updates are off.
         why = f"it could not be read ({type(exc).__name__})"
@@ -364,8 +371,13 @@ def parse_policy(text: str, where: Path) -> ManagedPolicy:
         return policy
     # A network pin the updater would read otherwise, or not at all, makes
     # the file broken: both must use the same proxy and CA file.
+    yaml_pins: dict[str, Any] = {}
+    for name, value in policy.lock.items():
+        _flatten(name, value, yaml_pins)
     for key in ("proxy", "ca_file"):
-        pinned, value = policy.pinned(f"network.{key}")
+        pinned, value = f"network.{key}" in yaml_pins, yaml_pins.get(f"network.{key}")
+        if value == "":
+            value = None  # empty is none, as both read it
         read_alike = pinned == (key in lines.network) and (
             not pinned or value == lines.network[key]
         )
@@ -458,6 +470,14 @@ def _walk_schema(model: Any, parts: list[str], value: Any) -> tuple[str, bool]:
             return "", through_entry
         node, i = inner, i + 1
     return "", through_entry
+
+
+def _flatten(key: str, value: Any, into: dict[str, Any]) -> None:
+    if isinstance(value, dict) and value:
+        for name, inner in value.items():
+            _flatten(f"{key}.{name}", inner, into)
+    else:
+        into[key] = value
 
 
 def set_path(data: dict[str, Any], parts: list[str], value: Any) -> None:

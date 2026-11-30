@@ -17,7 +17,8 @@ The rule:
   *body* line and belongs to the block of the top line above it.
 - ``updates:`` is a top line with nothing after the colon but a comment,
   ``~`` or ``null``. Its body lines are ``automatic: <word>`` and
-  ``channel_pin: "<line>"``, each once, all at one indent. A word is
+  ``channel_pin: "<line>"``, each once, all at one indent. ``updates``
+  as a key anywhere else (quoted, indented, in braces) is a problem. A word is
   true/false, yes/no, on/off, y/n, t/f, quoted or not; a pin is quoted
   digits ``A`` or ``A.B``, optionally ending ``.x``. ``~``, ``null`` or
   nothing (unquoted) leaves a key unset. Anything else, a second
@@ -26,9 +27,9 @@ The rule:
 - Under ``lock:`` (a top line with nothing after the colon but a comment),
   the lines ``network.proxy: v`` and ``network.ca_file: v`` at the block's
   first indent, or ``network:`` there with ``proxy: v`` / ``ca_file: v``
-  deeper under it, pin those keys. ``v`` is a quoted or plain value; plain
-  ``~``, ``null`` or nothing pins it to none. A ``network`` key written any
-  other way is a problem.
+  deeper under it, pin those keys. ``v`` is a quoted or plain value; an
+  empty one, or plain ``~``/``null``/``Null``/``NULL``, pins it to none.
+  A ``network`` key written any other way is a problem.
 """
 
 from __future__ import annotations
@@ -38,7 +39,7 @@ from dataclasses import dataclass, field
 
 TRUE = frozenset({"on", "t", "true", "y", "yes"})
 FALSE = frozenset({"off", "f", "false", "n", "no"})
-_UNSET = frozenset({"", "~", "null"})
+_UNSET = frozenset({"", "~", "null", "Null", "NULL"})
 _PIN = re.compile(r"[0-9]+(\.[0-9]+)?")
 _NETWORK = ("proxy", "ca_file")
 
@@ -129,10 +130,46 @@ def _empty_head(rest: str) -> bool:
     return value is not None and not value[1] and value[0] in _UNSET
 
 
+def _other_updates_key(lines: list[str]) -> bool:
+    """Whether ``updates`` is a key anywhere but a top ``updates:`` line:
+    quoted, indented or inside braces. Read as nothing it would fail open,
+    so it is a problem instead (review round 5)."""
+    for line in lines:
+        if _skipped(line):
+            continue
+        if _is_top(line) and (parsed := _key_line(line)) is not None and parsed[0] == "updates":
+            continue
+        # Not in a trailing comment.
+        cut = line.find(" #")
+        if cut < 0:
+            cut = line.find("\t#")
+        if cut >= 0:
+            line = line[:cut]
+        at = line.find("updates")
+        while at >= 0:
+            before = at - 1
+            if before >= 0 and line[before] in "'\"":
+                before -= 1
+            after = at + len("updates")
+            if after < len(line) and line[after] in "'\"":
+                after += 1
+            while after < len(line) and line[after] in " \t":
+                after += 1
+            bounded = before < 0 or not (
+                line[before].isascii() and (line[before].isalnum() or line[before] in "_.")
+            )
+            if bounded and after < len(line) and line[after] == ":":
+                return True
+            at = line.find("updates", at + 1)
+    return False
+
+
 def scan(text: str) -> Scan:
     """The updates block and the pinned network keys, by the rule above."""
     lines = _lines(text)
     automatic, pin, problem = _updates(_blocks(lines, "updates"))
+    if not problem and _other_updates_key(lines):
+        automatic, pin, problem = None, None, "write updates: as a block at the start of a line"
     network, network_problem = _network(_blocks(lines, "lock"))
     return Scan(automatic, pin, problem, network, network_problem)
 
@@ -216,5 +253,6 @@ def _pin_value(pins: dict[str, str | None], key: str, raw: str) -> bool:
     if value is None or key in pins:
         return False
     text, quoted = value
-    pins[key] = None if (not quoted and text in _UNSET) else text
+    # Empty means none, as the daemon reads it, quoted or not (round 5).
+    pins[key] = None if (text == "" or (not quoted and text in _UNSET)) else text
     return True
