@@ -1754,7 +1754,10 @@ everything it holds and the file it was read from.
 
 A `delegate`, `workflow` task or checker child's tool calls, decisions and
 model calls (TD-5423) are recorded with `worker_id` (that child's run) and
-`parent_call_id` (the `delegate` or `workflow` call that started it); a child
+`parent_call_id` (the `delegate` or `workflow` call that started it), with one
+exception: a classifier or judgment model call that classifying a child's call
+needs (for example a call missing a path) is recorded as the session's own,
+with both empty; a child
 call's `tool_call_id` is `<worker_id>/<its own id>`. A child call its run never
 finished (the worker was stopped or cancelled, or crashed) still has a row:
 `error`, its result starting "Not finished" (or "Not run" when it was stopped

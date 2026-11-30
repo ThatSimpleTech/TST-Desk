@@ -22042,7 +22042,13 @@ parent's `tool_result` said what it did. Its model calls were already on the
 parent's tracker, tagged `source` `worker` or `check`; the child session now
 holds its run's tag (`Session.worker_tag`), so a tool that records model spend
 on the child, `consult` and `web_fetch`'s question pass, names the run too
-(review round 5: they recorded it as the session's own). Rather than give the
+(review round 5: they recorded it as the session's own). One exception is
+left, said in the docs: a classifier or judgment model call made while
+classifying a child's call (a call missing a path, or a hosted judgment) is
+recorded by the parent loop's classifier, which does not know the run, so it
+names none (review round 6). Fixing it needs the run set for the whole child
+loop (a context variable around `_child_loop`); it is a follow-up, not part of
+this story's criteria, which are about tool calls. Rather than give the
 child a writer of its own, its events are relayed onto the parent's event log
 (`core/tstd/tools/delegate_relay.py`): a `tool_call` per call before any runs,
 classified as the parent loop classifies its own (the dispatcher's gate
