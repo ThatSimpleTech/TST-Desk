@@ -2520,6 +2520,24 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
         refused.append(
             "Judgments use the worker model: the TypeSafe host is not one your organisation allows."
         )
+    speech = config.speech
+    if speech.enabled and speech.base_url and not policy.host_allowed(speech.base_url):
+        speech.enabled = False
+        refused.append("Read aloud is off: its host is not one your organisation allows.")
+    voice = config.voice
+    if voice.base_url.strip() and not policy.host_allowed(voice.base_url):
+        voice.base_url = ""
+        refused.append(
+            "Voice input uses the computer's own dictation: the transcription host is "
+            "not one your organisation allows."
+        )
+    grounding = config.computer_use.grounding
+    if grounding.base_url.strip() and not policy.host_allowed(grounding.base_url):
+        grounding.base_url = ""
+        refused.append(
+            "Desktop clicks are not checked by a vision model: its host is not one "
+            "your organisation allows."
+        )
     config._managed_refused = refused
     if policy.active:
         config._managed_overrides = [

@@ -67,20 +67,25 @@ Every section, and every key in `allow` and `updates`, may be left out.
   - `model_hosts`: the host names a model's address may use, exactly
     (no wildcards, no scheme or path). A model on this computer is allowed
     only if `localhost` or `127.0.0.1` is listed. No chat turn, key test,
-    model card or "Find models" request reaches any other host. Embeddings
-    and TypeSafe judgments on a host not listed are turned off (judgments
-    use the worker model), and Doctor says so. The Grok engine sends chats to
-    its own service, which cannot be checked against the list, so it does
-    not run while `model_hosts` is set.
+    model card or "Find models" request reaches any other host. Other
+    services that send to a model are covered too: embeddings, read aloud,
+    voice input's transcription and the desktop click checker on a host not
+    listed are turned off (voice input falls back to the computer's own
+    dictation), TypeSafe judgments use the worker model instead, and Doctor
+    says so. The Grok engine sends chats to its own service, which cannot be
+    checked against the list, so it does not run while `model_hosts` is set,
+    including a Grok chat saved before. Web search, connectors and email are
+    not model addresses, so this list leaves them alone.
   - `mcp_servers`: a server may start when its full command line (as
     `npx -y @acme/mcp`) or its URL is listed. Its id is not enough, since
     the person names it. Others show as not allowed and never start;
-    Settings cannot add one.
+    Settings cannot add or import one.
   - `workspace_roots`: a chat may start, move or run a turn only in one of
     these folders or below. Links are followed first, so a link that leads
     outside is refused. A chat saved in another folder stays readable, and
     can be renamed, archived or deleted, but nothing runs in it.
-- **`updates:`** `automatic` turns the background update check on or off;
+- **`updates:`** a mapping, or left out (`updates: false` is a mistake that
+  makes the file unreadable). `automatic` turns the background update check on or off;
   the switch in Settings follows it and cannot be changed. `channel_pin`
   keeps the computer on one release line: a newer release on another line is
   not offered.

@@ -239,3 +239,43 @@ def test_services_on_hosts_not_allowed_are_turned_off(monkeypatch: pytest.Monkey
     config = config_from_data(data, Path("config.yaml"))
     assert not config.embeddings.enabled
     assert any("Embeddings are off" in s for s in config.managed_refused)
+
+
+# ── Review of TD-5419, round 2 ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize("section", ["false", "0", "''", "[]"])
+def test_a_falsy_updates_section_is_broken_for_updates_as_the_updater_reads_it(
+    section: str,
+) -> None:
+    policy = _policy(f"updates: {section}\n")
+    assert policy.broken and not policy.updates_readable
+    assert policy.effective_updates().automatic is False
+
+
+def test_automatic_takes_the_updaters_spellings_only() -> None:
+    for spelled, value in (("yes", True), ("'off'", False), ("1", True), ("'T'", True)):
+        assert _policy(f"updates:\n  automatic: {spelled}\n").updates.automatic is value
+    assert _policy("updates:\n  automatic: 1.0\n").broken
+    assert _policy("updates:\n  channel_pin: '²'\n").broken
+
+
+def test_speech_voice_and_grounding_off_a_listed_host_are_turned_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with(monkeypatch, "allow:\n  model_hosts: [models.corp.example]\n")
+    data = _shipped()
+    data["speech"] = {**data.get("speech", {}), "enabled": True}
+    data["speech"]["base_url"] = "https://speech.other.example/v1"
+    data["voice"] = {**data.get("voice", {}), "base_url": "https://voice.other.example/v1"}
+    data["computer_use"] = data.get("computer_use", {})
+    data["computer_use"]["grounding"] = {
+        **data["computer_use"].get("grounding", {}),
+        # Grounding is loopback only; 127.0.0.1 is not on this list either.
+        "base_url": "http://127.0.0.1:9000/v1",
+    }
+    config = config_from_data(data, Path("config.yaml"))
+    assert not config.speech.enabled
+    assert config.voice.base_url == ""
+    assert config.computer_use.grounding.base_url == ""
+    assert len(config.managed_refused) == 3

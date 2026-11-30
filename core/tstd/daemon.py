@@ -4049,6 +4049,10 @@ class Daemon:
                 if held is not None
                 else None
             )
+            if outside is None and held is not None and getattr(held, "engine", None) == "grok":
+                # A Grok chat started before the policy, or revived: its host
+                # cannot be checked against model_hosts (review round 2).
+                outside = managed_guard.grok_refusal(self.config.managed)
             if outside is not None:
                 return build_error(
                     "managed_by_policy",
@@ -6764,6 +6768,14 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """Persist the Settings toggle and rebind the extra listener only."""
+        # TD-5419: checked here, not only at dispatch: pairing turns remote
+        # attach on through this handler (review round 2).
+        if msg.enabled and managed_guard.remote_off(self.config):
+            return build_error(
+                "managed_by_policy",
+                managed_guard.note(self.config.managed) + " Remote attach stays off.",
+                in_reply_to="set_remote_attach",
+            )
         if msg.enabled and self.config.closed("remote"):
             closed = [e for e in self.config.fail_closed if e.startswith("Remote attach")]
             return build_error(

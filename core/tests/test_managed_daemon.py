@@ -321,3 +321,32 @@ async def test_blocked_servers_and_held_keys_come_from_the_daemon(
         state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
     assert set(state["managed"]["locked_keys"]) >= {"shell", "sandbox", "remote", "policy.skip_all"}
     assert "blocked_mcp_servers" in state["managed"]
+
+
+# ── Review of TD-5419, round 2 ─────────────────────────────────────────
+
+
+async def test_pairing_cannot_turn_remote_attach_on_past_a_lock(
+    start: Callable[[str], Any],
+) -> None:
+    from tstd.protocol import SetRemoteAttach
+
+    daemon: Daemon = await start(ACTIVE)
+    reply = await daemon._handle_set_remote_attach(SetRemoteAttach(enabled=True))
+    assert json.loads(reply)["code"] == "managed_by_policy"
+    assert daemon.config.remote.bind == ""
+
+
+async def test_an_import_of_a_server_not_allowed_saves_nothing(tmp_path: Path) -> None:
+    from tstd.config import ConfigError
+    from tstd.mcp_import_apply import Choice, apply_import
+
+    config = McpConfig()
+    config._managed = parse_policy("allow:\n  mcp_servers: ['npx -y @acme/mcp']\n", WHERE)
+    path = tmp_path / "config.yaml"
+    path.write_text("mcp:\n  servers: {}\n", encoding="utf-8")
+    text = '{"mcpServers": {"other": {"command": "uvx", "args": ["other-mcp"]}}}'
+    choice = Choice(source_name="other", id="other", allow_remote=False, inputs={})
+    with pytest.raises(ConfigError, match="not one your organisation allows"):
+        await apply_import(text, [choice], config, path)
+    assert "other" not in path.read_text(encoding="utf-8")

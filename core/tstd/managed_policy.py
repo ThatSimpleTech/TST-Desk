@@ -91,10 +91,28 @@ class AllowLists(BaseModel):
     workspace_roots: list[str] | None = None
 
 
+_TRUE = frozenset({"1", "on", "t", "true", "y", "yes"})
+_FALSE = frozenset({"0", "off", "f", "false", "n", "no"})
+
+
 class UpdatesPolicy(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     automatic: bool | None = None
+
+    @field_validator("automatic", mode="before")
+    @classmethod
+    def _automatic(cls, value: Any) -> Any:
+        # The spellings the updater reads as a boolean, and no others (a
+        # float such as 1.0 is refused by both): review round 2.
+        if value is None or isinstance(value, bool):
+            return value
+        if isinstance(value, int) and value in (0, 1):
+            return bool(value)
+        if isinstance(value, str) and value.lower() in _TRUE | _FALSE:
+            return value.lower() in _TRUE
+        raise ValueError("must be true or false")
+
     # "0.5": only 0.5.x releases are offered or installed.
     channel_pin: str | None = None
 
@@ -104,7 +122,7 @@ class UpdatesPolicy(BaseModel):
         if value is None:
             return None
         parts = value.removesuffix(".x").split(".")
-        if not 1 <= len(parts) <= 2 or not all(p.isdigit() for p in parts):
+        if not 1 <= len(parts) <= 2 or not all(p.isascii() and p.isdigit() for p in parts):
             raise ValueError("channel_pin is a release line such as 0.5 or 0.5.x")
         return ".".join(parts)
 
@@ -172,6 +190,25 @@ class ManagedPolicy:
                 else:
                     return True, node
         return False, None
+
+    def mcp_refusal(self, server_id: str, command: list[str], url: str) -> str | None:
+        """Why MCP server *server_id* may not run, or None.
+
+        Matched by its full command line or its URL, never its id: the id is
+        a name the person picks (review of TD-5419). Pure, so the import
+        code can ask it without reaching anything.
+        """
+        allowed = self.effective_allow().mcp_servers
+        if allowed is None:
+            return None
+        names = {" ".join(command)} if command else set()
+        if url:
+            names.add(url)
+        if names & set(allowed):
+            return None
+        return (
+            f"MCP server {server_id} is not one your organisation allows (policy file {self.path})."
+        )
 
     def host_allowed(self, url: str) -> bool:
         """Whether *url*'s host is on ``model_hosts`` (or there is no list)."""
@@ -271,8 +308,11 @@ def readable_updates(data: dict[str, Any]) -> UpdatesPolicy | None:
         return None
     if not isinstance(data.get("lock", {}), dict) or not isinstance(data.get("allow", {}), dict):
         return None
+    section = data.get("updates")
     try:
-        return UpdatesPolicy.model_validate(data.get("updates") or {})
+        # Only null is an empty section: false, 0 or "" is broken, as the
+        # updater reads it (review round 2).
+        return UpdatesPolicy.model_validate({} if section is None else section)
     except ValidationError:
         return None
 

@@ -119,24 +119,8 @@ def host_refusal(policy: ManagedPolicy, base_url: str) -> str | None:
 
 
 def mcp_refusal(policy: ManagedPolicy, server_id: str, spec: McpServerConfig) -> str | None:
-    """Why MCP server *server_id* may not run, or None.
-
-    Matched by its full command line or its URL, never its id: the id is a
-    name the person picks (review of TD-5419).
-    """
-    allowed = policy.effective_allow().mcp_servers
-    if allowed is None:
-        return None
-    names: set[str] = set()
-    if spec.command:
-        names.add(" ".join(spec.command))
-    if spec.url:
-        names.add(spec.url)
-    if names & set(allowed):
-        return None
-    return (
-        f"MCP server {server_id} is not one your organisation allows (policy file {policy.path})."
-    )
+    """Why MCP server *server_id* may not run, or None (see ManagedPolicy.mcp_refusal)."""
+    return policy.mcp_refusal(server_id, list(spec.command), spec.url)
 
 
 def _inside(folder: Path, roots: list[str]) -> bool:
