@@ -107,6 +107,9 @@ class _PendingCall:
     #: reply): which one a decision was for cannot be told, so its approvals
     #: name no call rather than a guess (review round 3).
     ambiguous: bool = False
+    #: Its turn ended without its result: kept so a late result still gets its
+    #: name, but a later call reusing the id is not ambiguous (review round 4).
+    abandoned: bool = False
 
 
 class AuditWriter:
@@ -282,8 +285,8 @@ class AuditWriter:
         the row itself says which call was asked. Any other (an external
         import, a worker's call, a Grok permission whose call is not already
         waiting under its id, or an id two waiting calls share) is written
-        now, naming none (review round 3). The same chained insert as every write, kept on a lock like
-        every write.
+        now, naming none (review round 3). The same chained insert as every
+        write, kept on a lock like every write.
         """
         pending = self._pending_calls.get(session_id, {}).get(decision.tool_call_id)
         if pending is not None and not pending.ambiguous:
@@ -301,6 +304,7 @@ class AuditWriter:
             for decision in pending.approvals:
                 self._write_approval(sid, decision)
             pending.approvals.clear()
+            pending.abandoned = True
 
     def _write_approval(self, session_id: str, decision: ApprovalDecision) -> None:
         d = decision
@@ -430,7 +434,9 @@ class AuditWriter:
             name=event.name,
             arguments=dict(event.arguments),
             decision_class=event.decision_class,
-            ambiguous=earlier is not None,
+            # A call left by a turn that ended is not waiting: reusing its id
+            # (``call_0`` next turn) is no ambiguity (review round 4).
+            ambiguous=earlier is not None and not earlier.abandoned,
         )
 
     def _on_tool_result(self, sid: str, event: ToolResult) -> None:

@@ -160,3 +160,27 @@ async def test_two_waiting_calls_with_one_id_never_get_a_guessed_approval(
     assert all(r.approver_kind is None for r in calls), [(r.tool, r.approver_kind) for r in calls]
     (approval,) = read_all(store, AuditFilters(kinds=["approval"]))
     assert approval.detail["tool_call"] is None
+
+
+async def test_a_call_left_by_a_failed_turn_does_not_make_its_reused_id_ambiguous(
+    store: AuditStore,
+) -> None:
+    """Round 4: the next turn's lone call_0 lost its approval link to the abandoned one."""
+    session = Session("/tmp/ws")
+    writer = AuditWriter(store)
+    writer.start()
+    writer.attach_session(session)
+    # Turn 1 fails while call_0 waits on its result.
+    await _call(session, "call_0", "shell", "B")
+    await session.event_log.add(SessionState(session_id=session.id, state="failed", seq=1))
+    # Turn 2: a lone call_0 asks, and the window approves.
+    await _call(session, "call_0", "fs_write", "B")
+    _decide(session, "call_0", Approver("window"), 700.0)
+    await _result(session, "call_0")
+    await writer.close()
+
+    calls = {r.tool: r for r in read_all(store, AuditFilters(kinds=["tool_call"]))}
+    assert (calls["fs_write"].approval_outcome, calls["fs_write"].approver_kind) == (
+        "approved",
+        "window",
+    )

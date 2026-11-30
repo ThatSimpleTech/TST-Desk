@@ -57,12 +57,23 @@
 		setAuditFilters({ decision_class: value === '' ? null : (value as 'A' | 'B' | 'C') });
 	}
 
+	// A date still being typed (a year under 1000) changes nothing: setting the
+	// filter would write a converted date back into the field mid-keystroke
+	// (review round 4). An emptied field clears the filter.
+	function typing(value: string): boolean {
+		return value !== '' && dayStart(value) === null;
+	}
+
 	function from(e: Event): void {
-		setAuditFilters({ since: dayStart((e.currentTarget as HTMLInputElement).value) });
+		const value = (e.currentTarget as HTMLInputElement).value;
+		if (typing(value)) return;
+		setAuditFilters({ since: dayStart(value) });
 	}
 
 	function to(e: Event): void {
-		setAuditFilters({ until: dayEnd((e.currentTarget as HTMLInputElement).value) });
+		const value = (e.currentTarget as HTMLInputElement).value;
+		if (typing(value)) return;
+		setAuditFilters({ until: dayEnd(value) });
 	}
 
 	function clear(): void {

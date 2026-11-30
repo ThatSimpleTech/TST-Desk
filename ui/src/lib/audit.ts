@@ -59,10 +59,14 @@ export function approvalText(row: Pick<AuditRow, "approval_outcome" | "approver_
 	return who ? `${outcome} · ${who}` : outcome;
 }
 
-/** Local midnight of a `YYYY-MM-DD` date input, in Unix seconds; null when empty or bad. */
+/**
+ * Local midnight of a `YYYY-MM-DD` date input, in Unix seconds; null when empty or bad.
+ * A year under 1000 is one still being typed (`0002` on the way to `2026`); `Date`
+ * would read it as 1902, so it is not a date yet (review round 4).
+ */
 export function dayStart(value: string): number | null {
 	const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-	if (!m) return null;
+	if (!m || Number(m[1]) < 1000) return null;
 	const when = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
 	return Number.isNaN(when.getTime()) ? null : when.getTime() / 1000;
 }

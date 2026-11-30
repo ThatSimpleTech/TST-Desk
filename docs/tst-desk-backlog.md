@@ -15929,7 +15929,7 @@ The report's "Fix first" item 12: SETREST-36, DOCS-25, ENTERPRISE-02, STATES2-01
 - [x] CSV or JSONL export of the filtered rows, with the chain check in its header; `tst audit export`.
 - [x] `get_audit_rows` / `audit_rows` are loopback-only and paged.
 
-Approvals are recorded in a chained `approvals` table (schema v10, the manager's decision): outcome, the approver's device kind and name or id, a deny reason, time. A newer audit schema opens read-only, not as tampered. DATA_FORMAT stays 2: v9 to v11 ship together in 0.5.14.
+Approvals are recorded in a chained `approvals` table (schema v10, the manager's decision): outcome, the approver's device kind and name or id, a deny reason, time. An audit log a newer TST Desk wrote is set aside as `audit.db.newer-<stamp>`, never called tampered, and a new log starts on disk; a data folder marked newer stays read-only. DATA_FORMAT stays 2: v9 to v11 ship together in 0.5.14.
 
 **Size:** 5 · **Status:** In review
 

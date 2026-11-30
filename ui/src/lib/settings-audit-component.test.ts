@@ -271,6 +271,24 @@ describe("Settings → Audit", () => {
 		expect(cleared.type === "get_audit_rows" && cleared.filters?.since).toBeNull();
 	});
 
+	it("a year still being typed is left as typed and sends nothing (review round 4)", () => {
+		deliver({ type: "audit_rows", seq: 1, rows: [], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const [from] = [...target.querySelectorAll<HTMLInputElement>("input[type='date']")];
+		const sentBefore = mocks.sent.length;
+		for (const partial of ["0002-11-15", "0020-11-15", "0202-11-15"]) {
+			from.value = partial;
+			from.dispatchEvent(new Event("change", { bubbles: true }));
+			flushSync();
+			expect(from.value).toBe(partial); // was rewritten to 1902-11-15, then emptied
+		}
+		expect(mocks.sent.length).toBe(sentBefore);
+		from.value = "2026-11-15";
+		from.dispatchEvent(new Event("change", { bubbles: true }));
+		flushSync();
+		const asked = lastSent();
+		expect(asked.type === "get_audit_rows" && asked.filters?.since).toBeTypeOf("number");
+	});
+
 	it("a window that is not this computer is sent to the computer", () => {
 		deliver({ type: "error", code: "loopback_only", message: "Only the computer itself can do that.", in_reply_to: "get_audit_rows" });
 		expect(target.textContent).toContain("only on the computer itself");
