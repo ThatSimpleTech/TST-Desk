@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
 from .audit_chain import ChainBroken
-from .audit_spend import SpendUnreadable, read_each, usage_totals
+from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
 
 if TYPE_CHECKING:
@@ -204,10 +204,26 @@ _EXPORT_COLUMNS = (
 _COLUMNS = (*_EXPORT_COLUMNS, "source")
 
 
-def _calls(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
+def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]:
+    """One file's model calls as (time, rowid, row), each value checked here.
+
+    Kept files are not checked: a value of the wrong kind (a BLOB, a time
+    that is not a time) raises ValueError, so the file is named unreadable
+    rather than crashing the export (review rounds 13 and 14).
+    """
     cols = ", ".join(_EXPORT_COLUMNS)
     # rowid: the kept writes' in-memory table has no id column (review round 9).
-    return conn.execute(f"SELECT {cols}, rowid FROM model_calls").fetchall()
+    out: list[tuple[float, int, tuple[Any, ...]]] = []
+    for row in conn.execute(f"SELECT {cols}, rowid FROM model_calls"):
+        if not all(v is None or isinstance(v, str | int | float) for v in row):
+            raise ValueError("a model call holds a value that is not text or a number")
+        try:
+            ts = float(row[-2])
+            datetime.fromtimestamp(ts, tz=UTC)
+        except (TypeError, ValueError, OverflowError, OSError) as exc:
+            raise ValueError("a model call's time is not a time") from exc
+        out.append((ts, int(row[-1]), row))
+    return out
 
 
 def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> None:
@@ -250,22 +266,11 @@ def export_rows(
     records in memory (a newer version's or an unwritable folder).
     """
     _gate(store, folder, in_memory)
-    found: list[tuple[float, str, int, tuple[Any, ...]]] = []
-    bad: list[tuple[str, str]] = []
-    for name, rows in read_each(store, _calls, folder):
-        for row in rows:
-            try:
-                ts = float(row[-2])
-                datetime.fromtimestamp(ts, tz=UTC)
-            except (TypeError, ValueError, OverflowError, OSError):
-                # A kept file is not checked: a row whose time is not a time
-                # is a file the export cannot read, not a crash (review round 13).
-                if name not in dict(bad):
-                    bad.append((name, "a model call's time is not a number"))
-                continue
-            found.append((ts, name, int(row[-1]), row))
-    if bad:
-        raise SpendUnreadable(bad)
+    found = [
+        (ts, name, rowid, row)
+        for name, rows in read_each(store, _calls, folder)
+        for ts, rowid, row in rows
+    ]
     # By time, then file, then id: a file's ids say nothing about another's.
     found.sort(key=lambda f: f[:3])
     out: list[dict[str, object]] = []

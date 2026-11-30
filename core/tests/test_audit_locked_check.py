@@ -15,11 +15,12 @@ import pytest
 
 from tests.test_audit_close import busy, call, locked
 from tstd.audit import AuditStore, audit_db_path
+from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import connect as real_connect
-from tstd.audit_doctor import audit_doctor_row
-from tstd.audit_queries import ChainBroken, export_rows
+from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
+from tstd.audit_queries import ChainBroken, export_jsonl, export_rows, usage_rollup
 from tstd.audit_spend import SpendUnreadable
-from tstd.audit_tamper import record_note
+from tstd.audit_tamper import TamperNote, record_note
 
 
 @pytest.fixture
@@ -46,8 +47,6 @@ def exclusive(db: Path) -> sqlite3.Connection:
 
 def test_a_check_that_meets_a_lock_before_the_chain_begins_says_so(db: Path) -> None:
     """Round 12: verify raised on the lock, and Doctor suggested damage with no count."""
-    from tstd.audit_queries import ChainBroken, export_rows
-
     store = busy(AuditStore(db), 50)
     with locked(db):
         with pytest.raises(sqlite3.OperationalError, match="locked"):
@@ -121,6 +120,81 @@ def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path
     try:
         with pytest.raises(SpendUnreadable) as caught:
             export_rows(store)
+    finally:
+        store.close()
+    assert caught.value.names == (kept.name,)
+
+
+# ── Round 14: failing rows keep the key warning; kept values of the wrong kind ──
+
+
+def _report(**fields: object) -> ChainReport:
+    base: dict[str, object] = {
+        "rows_checked": 3,
+        "first_bad": None,
+        "unsigned": 0,
+        "unsigned_since": None,
+        "unchecked": 0,
+        "key_source": "file",
+    }
+    return ChainReport(**{**base, **fields})  # type: ignore[arg-type]
+
+
+_NOTE = TamperNote("audit.db.damaged-20250102T000000Z", "SQLite could not read it", "now")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"set_aside": (_NOTE,)},
+        {"first_bad": BadRow("turns", 2, "its hash does not match")},
+        {"not_checked": "database is locked"},
+    ],
+    ids=["set-aside", "first-bad", "not-checked"],
+)
+def test_a_failing_row_still_says_the_key_is_not_in_the_keychain(
+    fields: dict[str, object],
+) -> None:
+    row = audit_doctor_row(_report(**fields))
+    assert row.status == "fail" and KEY_NOT_IN_KEYCHAIN in row.detail
+
+
+def test_a_set_aside_row_does_not_call_unsigned_rows_intact() -> None:
+    row = audit_doctor_row(_report(set_aside=(_NOTE,), unsigned=2))
+    assert "intact" not in row.detail and "carry no signature" in row.detail
+
+
+def _kept_with(db: Path, sql: str) -> Path:
+    first = AuditStore(db)
+    first.record_session_attach("s1", "/ws", 1.0)
+    call(first, 1.0)
+    first.close()
+    kept = db.with_name("audit.db.tampered-20250102T000000Z")
+    shutil.move(db, kept)
+    conn = sqlite3.connect(kept)
+    conn.execute(sql)
+    conn.commit()
+    conn.close()
+    return kept
+
+
+def test_a_kept_blob_is_an_unreadable_file_not_a_crash(db: Path, tmp_path: Path) -> None:
+    kept = _kept_with(db, "UPDATE model_calls SET model = x'00ff'")
+    store = AuditStore(db)
+    try:
+        with pytest.raises(SpendUnreadable) as caught:
+            export_jsonl(store, tmp_path / "out.jsonl")
+    finally:
+        store.close()
+    assert caught.value.names == (kept.name,)
+
+
+def test_a_kept_count_past_any_integer_is_an_unreadable_file(db: Path) -> None:
+    kept = _kept_with(db, "UPDATE model_calls SET prompt_tokens = 9e999")
+    store = AuditStore(db)
+    try:
+        with pytest.raises(SpendUnreadable) as caught:
+            usage_rollup(store, "day")
     finally:
         store.close()
     assert caught.value.names == (kept.name,)

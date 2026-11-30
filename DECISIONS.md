@@ -21620,6 +21620,17 @@ row), `keychain_secret_tool.py` (Linux reads).
     not checked, so a row whose time is not a number reached the export's
     sort and raised `ValueError`, uncaught. It is now an unreadable file
     (`SpendUnreadable`, naming it), which the export answers with an error.
+    Round 14 widened it: every read of a file converts its own values
+    inside the read, and `read_each` names a file whose value is of the
+    wrong kind (a BLOB, a count past any integer) as unreadable, for the
+    usage report and spend reads as well as the export.
+  - *A failing Doctor row keeps the key warning* (round 14). The set-aside,
+    first-bad-row and not-checked rows dropped "integrity key not in the OS
+    keychain", so with only `audit.key` (story criterion 2) Doctor did not
+    say so while any of them showed, as after an earlier damaged file was
+    noted at upgrade. Every failing row now carries it, and a set-aside row
+    names the new log's unsigned or uncheckable rows instead of calling it
+    intact.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

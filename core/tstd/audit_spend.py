@@ -145,6 +145,25 @@ def _fetch(conn: sqlite3.Connection, sql: str) -> list[Any]:
     return conn.execute(sql).fetchall()
 
 
+def _totals_rows(
+    conn: sqlite3.Connection, sql: str
+) -> list[tuple[str, str, int, int, int, float, float, str]]:
+    """One file's usage rows, converted here so a bad value names this file (round 14)."""
+    return [
+        (
+            str(key),
+            str(tier),
+            int(prompt or 0),
+            int(cached or 0),
+            int(completion or 0),
+            float(cost or 0.0),
+            float(classifier or 0.0),
+            str(day),
+        )
+        for key, tier, prompt, cached, completion, cost, classifier, day in _fetch(conn, sql)
+    ]
+
+
 def read_each(
     store: GuardedStore | None,
     read: Callable[[sqlite3.Connection], _T],
@@ -163,6 +182,12 @@ def read_each(
                 results.append((name, read(conn)))
             except sqlite3.Error as exc:
                 failures.append((name, said(exc)))
+            except (TypeError, ValueError, OverflowError) as exc:
+                # A kept file is not checked: a value of the wrong kind in it
+                # (a BLOB for a model, a token count past any integer) makes it
+                # unreadable, never a crash (review rounds 13 and 14). Reads
+                # convert their values inside ``read`` so this sees them.
+                failures.append((name, f"a value of the wrong kind: {said(exc)}"))
     if failures:
         raise SpendUnreadable(failures)
     return results
@@ -262,16 +287,16 @@ def usage_totals(store: GuardedStore | None, key_expr: str, folder: Path | None 
         " SUM(completion_tokens), SUM(cost), SUM(classifier_cost), MAX(day)"
         f" FROM {COSTS} GROUP BY {key_expr}, tier"
     )
-    for _name, rows in read_each(store, partial(_fetch, sql=sql), folder):
+    for _name, rows in read_each(store, partial(_totals_rows, sql=sql), folder):
         for key, tier, prompt, cached, completion, cost, classifier, day in rows:
-            k = (str(key), str(tier))
+            k = (key, tier)
             p0, c0, o0, cost0, cls0, day0 = totals.get(k, (0, 0, 0, 0.0, 0.0, ""))
             totals[k] = (
-                p0 + int(prompt or 0),
-                c0 + int(cached or 0),
-                o0 + int(completion or 0),
-                cost0 + float(cost or 0.0),
-                cls0 + float(classifier or 0.0),
-                max(day0, str(day)),
+                p0 + prompt,
+                c0 + cached,
+                o0 + completion,
+                cost0 + cost,
+                cls0 + classifier,
+                max(day0, day),
             )
     return totals

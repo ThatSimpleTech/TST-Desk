@@ -112,6 +112,11 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
         # Never "intact" for a log a lock kept from being read (review round 13).
         now = f"the new log {_not_checked_text(report.not_checked)}"
         fix = f"{SET_ASIDE_FIX} {NOT_CHECKED_FIX}."
+    elif (failures := _failures(report))[0]:
+        # Nor for one whose rows cannot be vouched for (review round 14).
+        details, fixes = failures
+        now = "in the new log, " + "; ".join(details)
+        fix = f"{SET_ASIDE_FIX} " + ". ".join(fixes) + "."
     else:
         now = f"the new log is intact: {rows}"
     return DiagnosticCheck(
@@ -232,6 +237,20 @@ def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
 
 
 def _chain_row(report: ChainReport) -> DiagnosticCheck:
+    # A failing row still says where the key is (review round 14).
+    return _with_warnings(_bare_chain_row(report), report)
+
+
+def _with_warnings(row: DiagnosticCheck, report: ChainReport) -> DiagnosticCheck:
+    """``row``, failing, with the key warnings it would otherwise drop."""
+    warnings = _warnings(report)
+    if row.status != "fail" or not warnings:
+        return row
+    detail = row.detail.rstrip(".") + "; " + "; ".join(warnings) + "."
+    return DiagnosticCheck(name=row.name, status=row.status, detail=detail, fix=row.fix)
+
+
+def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
     rows = f"{report.rows_checked} rows checked"
     if report.set_aside:
         return _set_aside_row(report, rows)
@@ -258,10 +277,11 @@ def _chain_row(report: ChainReport) -> DiagnosticCheck:
     details, fixes = _failures(report)
     warnings = _warnings(report)
     if details:
+        # _with_warnings adds the key warnings.
         return DiagnosticCheck(
             name="audit",
             status="fail",
-            detail="; ".join(details + warnings) + ".",
+            detail="; ".join(details) + ".",
             fix=". ".join(fixes) + ".",
         )
     if warnings:
