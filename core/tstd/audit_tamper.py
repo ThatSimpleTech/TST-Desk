@@ -13,6 +13,10 @@ That it happened is kept in ``audit.tampered.json`` (0600) in the data
 folder, so Doctor names the file and what differed after every restart,
 until the person deletes the note. Every kept file's name stays in it;
 repeated "could not be moved" entries become one, with a count.
+
+Review round 8: the note also says how many audit writes could not be
+saved when TST Desk quit, and when (``lost_at_quit``: counts and a time,
+no row data), so the next start's Doctor fails naming them.
 """
 
 from __future__ import annotations
@@ -157,6 +161,67 @@ def set_aside_kept(path: Path, kind: Kind) -> Path | None:
     return base
 
 
+@dataclass(frozen=True)
+class LostAtQuit:
+    """Audit writes that could not be saved when TST Desk quit (review round 8).
+
+    ``count`` at the last quit that lost any, at ``at``; ``earlier``: how
+    many were lost at quits before it, since the note was last deleted.
+    """
+
+    count: int
+    at: str
+    earlier: int = 0
+
+
+def _parse_lost(raw: object) -> LostAtQuit | None:
+    item = raw.get("lost_at_quit") if isinstance(raw, dict) else None
+    if not isinstance(item, dict):
+        return None
+    count, at, earlier = item.get("count"), item.get("at"), item.get("earlier", 0)
+    counts = (count, earlier)
+    if not all(isinstance(n, int) and not isinstance(n, bool) and n >= 0 for n in counts):
+        return None
+    if not isinstance(at, str) or not isinstance(count, int) or count < 1:
+        return None
+    return LostAtQuit(count, at, int(earlier))
+
+
+def _read_raw(data_dir: Path) -> object:
+    """The note's JSON; None when there is none, "" when it cannot be read."""
+    try:
+        text = (data_dir / NOTE_FILE).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError):
+        return ""
+    try:
+        return json.loads(text)
+    except ValueError:
+        return ""
+
+
+def read_lost_at_quit(data_dir: Path) -> LostAtQuit | None:
+    """How many audit writes could not be saved when TST Desk last quit, if any."""
+    return _parse_lost(_read_raw(data_dir))
+
+
+def record_lost_at_quit(data_dir: Path, count: int) -> None:
+    """Note that ``count`` audit writes could not be saved at this quit. Never raises."""
+    if count < 1:
+        return
+    with _NOTE_LOCK:
+        before = read_lost_at_quit(data_dir)
+        earlier = before.count + before.earlier if before is not None else 0
+        _write_note(data_dir, _kept(read_notes(data_dir)), LostAtQuit(count, stamp(), earlier))
+
+
+def _kept(notes: tuple[TamperNote, ...]) -> list[TamperNote]:
+    """``notes`` as they are written back: an unreadable note is kept, with a time."""
+    at = stamp()
+    return [n if n.at else TamperNote(n.kept_as, n.why, at) for n in notes]
+
+
 def _parse(raw: object) -> tuple[TamperNote, ...] | None:
     if not isinstance(raw, dict) or not isinstance(raw.get("set_aside"), list):
         return None
@@ -176,17 +241,10 @@ def _parse(raw: object) -> tuple[TamperNote, ...] | None:
 
 def read_notes(data_dir: Path) -> tuple[TamperNote, ...]:
     """Every audit.db set aside in this folder; an unreadable note still counts as one."""
-    path = data_dir / NOTE_FILE
-    try:
-        text = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
+    raw = _read_raw(data_dir)
+    if raw is None:
         return ()
-    except (OSError, UnicodeDecodeError):
-        text = ""
-    try:
-        notes = _parse(json.loads(text))
-    except ValueError:
-        notes = None
+    notes = _parse(raw)
     if notes is None:
         return (TamperNote("", UNREADABLE_NOTE, ""),)
     return notes
@@ -194,9 +252,8 @@ def read_notes(data_dir: Path) -> tuple[TamperNote, ...]:
 
 def _merged(previous: tuple[TamperNote, ...], new: TamperNote) -> list[TamperNote]:
     """``previous`` plus ``new``: every kept name stays; a repeated unnamed entry is counted."""
-    at = new.at
     # An unreadable note is not dropped silently: that it was is kept.
-    notes = [n if n.at else TamperNote(n.kept_as, n.why, at) for n in previous]
+    notes = _kept(previous)
     if new.kept_as:
         return [*notes, new]
 
@@ -206,14 +263,14 @@ def _merged(previous: tuple[TamperNote, ...], new: TamperNote) -> list[TamperNot
     same = [n for n in notes if not n.kept_as and group(n.why) == group(new.why)]
     rest = [n for n in notes if n not in same]
     count = sum(n.count for n in same) + 1
-    return [*rest, TamperNote("", new.why, at, count)]
+    return [*rest, TamperNote("", new.why, new.at, count)]
 
 
 def record_note(data_dir: Path, kept_as: str, why: str) -> None:
     """Add one set-aside to the note (0600, replaced whole, atomically). Never raises."""
     with _NOTE_LOCK:
         notes = _merged(read_notes(data_dir), TamperNote(kept_as, why, stamp()))
-        _write_note(data_dir, notes)
+        _write_note(data_dir, notes, read_lost_at_quit(data_dir))
 
 
 def note_earlier_kept(data_dir: Path) -> None:
@@ -235,7 +292,7 @@ def note_earlier_kept(data_dir: Path) -> None:
         merged = list(notes)
         for name in found:
             merged = _merged(tuple(merged), TamperNote(name, EARLIER_WHY, stamp()))
-        if found and not _write_note(data_dir, merged):
+        if found and not _write_note(data_dir, merged, read_lost_at_quit(data_dir)):
             return  # tried again on the next start
     try:
         publish_private(marker, stamp() + "\n")
@@ -246,8 +303,11 @@ def note_earlier_kept(data_dir: Path) -> None:
         )
 
 
-def _write_note(data_dir: Path, notes: list[TamperNote]) -> bool:
-    body = json.dumps({"set_aside": [n.__dict__ for n in notes]}, ensure_ascii=False, indent=1)
+def _write_note(data_dir: Path, notes: list[TamperNote], lost: LostAtQuit | None) -> bool:
+    content: dict[str, object] = {"set_aside": [n.__dict__ for n in notes]}
+    if lost is not None:
+        content["lost_at_quit"] = lost.__dict__
+    body = json.dumps(content, ensure_ascii=False, indent=1)
     try:
         fd, tmp = tempfile.mkstemp(dir=data_dir, prefix=f".{NOTE_FILE}.", suffix=".tmp")
         try:

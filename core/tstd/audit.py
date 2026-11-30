@@ -29,13 +29,13 @@ import json
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
 from .audit_chain import SCHEMA_V9
 from .audit_keep import KeepingStore
-from .audit_ops import Insert, RowsOp, SessionOp
+from .audit_ops import Insert, RowsOp, SessionOp, valid_text, valid_values
 from .logging import redact_secrets, redact_structure, user_data_dir
 
 DecisionClass = Literal["A", "B", "C"]
@@ -301,7 +301,7 @@ def _result_hash(output: str | None) -> str | None:
     """SHA-256 hex of the result output, or None when the call produced none."""
     if output is None:
         return None
-    return hashlib.sha256(output.encode("utf-8")).hexdigest()
+    return hashlib.sha256(valid_text(output).encode("utf-8")).hexdigest()
 
 
 # ── Store ──────────────────────────────────────────────────────────────
@@ -421,7 +421,7 @@ class AuditStore(KeepingStore):
                     raise
 
     def close(self) -> None:
-        """Write the kept ops if possible; the rest go to the journal (review round 7)."""
+        """Try the kept ops once, briefly; what cannot be written is lost and noted (round 8)."""
         self._close_keeping()
 
     # ── Appends ────────────────────────────────────────────────────────
@@ -430,9 +430,14 @@ class AuditStore(KeepingStore):
     # Every insert goes through the chain (TD-5420), one transaction each.
 
     def _rows(self, session_id: str, *inserts: Insert) -> int:
-        """Write the rows of one fact as one op; see :mod:`tstd.audit_keep`."""
+        """Write the rows of one fact as one op; see :mod:`tstd.audit_keep`.
+
+        Text that is not valid UTF-8 is replaced first (review round 8).
+        """
+        session_id = valid_text(session_id)
+        clean = tuple(replace(i, values=valid_values(i.values)) for i in inserts)
         return self._write_rows(
-            RowsOp(session_id, inserts, session=self._known_sessions.get(session_id))
+            RowsOp(session_id, clean, session=self._known_sessions.get(session_id))
         )
 
     def _insert(self, table: str, **values: object) -> int:
@@ -445,7 +450,9 @@ class AuditStore(KeepingStore):
         The stored row is not rewritten. The check and the insert are one
         op, kept whole through a lock (review round 7).
         """
-        self._session(SessionOp(session_id, workspace_path, float(started_at), attach=False))
+        self._session(
+            SessionOp(valid_text(session_id), valid_text(workspace_path), float(started_at), False)
+        )
 
     def record_session_attach(
         self, session_id: str, workspace_path: str, started_at: float
@@ -455,7 +462,9 @@ class AuditStore(KeepingStore):
         Same workspace: the original row stands. A different workspace is
         a conflict and raises, because the stored row cannot be rewritten.
         """
-        self._session(SessionOp(session_id, workspace_path, float(started_at), attach=True))
+        self._session(
+            SessionOp(valid_text(session_id), valid_text(workspace_path), float(started_at), True)
+        )
 
     def _session(self, op: SessionOp) -> None:
         # Known before it lands, so a kept op of this session can write its

@@ -4,14 +4,14 @@ Items 1-4 of round 7: a lock (real, held by another connection, or injected
 where a real one cannot be timed) raised anywhere in a write op, the
 session attach included, keeps the whole op; kept ops are written in order
 before the next write, never dropped for a missing session row, counted by
-a spend read, and written at close or kept in ``audit.pending.jsonl`` for
-the next start. Cap: an op that cannot be kept fails Doctor.
+a spend read, and written at close (round 8: kept in memory only; what close
+cannot write is lost, tests/test_audit_close.py). Cap: an op that cannot be
+kept fails Doctor.
 """
 
 from __future__ import annotations
 
 import sqlite3
-import stat
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -23,9 +23,7 @@ from tstd import audit_pending
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_conn import connect as real_connect
 from tstd.audit_doctor import audit_doctor_row
-from tstd.audit_open import open_audit_store
 from tstd.audit_ops import WriteOp
-from tstd.audit_pending import JOURNAL_FILE
 from tstd.audit_queries import session_spend
 
 _FORGE = "CREATE TRIGGER forge AFTER INSERT ON turns BEGIN SELECT 1; END;"
@@ -224,56 +222,6 @@ def test_close_writes_the_kept_writes_when_the_path_is_free(db: Path) -> None:
         _model_call(writer, 9.0)
     writer.close()
     assert _cost_in_file(db) == 9.0
-    assert not (db.parent / JOURNAL_FILE).exists()
-
-
-def test_what_close_cannot_write_is_journaled_then_written_first_at_the_next_start(
-    db: Path,
-) -> None:
-    writer = short_waits(AuditStore(db))
-    writer.record_session_attach("s1", "/ws", 1.0)
-    with locked(db):
-        with pytest.raises(sqlite3.OperationalError):
-            _model_call(writer, 9.0)
-        report = writer.verify_chain()
-        assert report.waiting == 1
-        row = audit_doctor_row(report)
-        assert row.status == "warn" and "1 audit write is waiting" in row.detail
-        writer.close()
-    journal = db.parent / JOURNAL_FILE
-    assert stat.S_IMODE(journal.stat().st_mode) == 0o600
-    assert len(journal.read_text().splitlines()) == 1
-    reader = AuditStore(db)  # Doctor's reader never replays it, and says it waits
-    try:
-        assert reader.verify_chain().waiting == 1
-    finally:
-        reader.close()
-    assert _cost_in_file(db) == 0.0
-    store, _ = open_audit_store(db.parent)
-    try:
-        assert _cost_in_file(db) == 9.0
-        assert not journal.exists()
-        assert store.verify_chain().waiting == 0
-    finally:
-        store.close()
-
-
-def test_a_journaled_write_whose_file_was_replaced_writes_its_session_from_the_journal(
-    db: Path,
-) -> None:
-    writer = short_waits(AuditStore(db))
-    writer.record_session_attach("s1", "/ws", 1.0)
-    with locked(db):
-        with pytest.raises(sqlite3.OperationalError):
-            turn(writer, "s1", 1)
-        writer.close()
-    set_aside_by_another_opener(db)  # the next start has a file with no s1 row
-    store, _ = open_audit_store(db.parent)
-    try:
-        assert sessions(db) == ["s1"]
-        assert turns(db) == [("s1", 1)]
-    finally:
-        store.close()
 
 
 # ── The cap ───────────────────────────────────────────────────────────

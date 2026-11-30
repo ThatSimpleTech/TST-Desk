@@ -52,7 +52,6 @@ from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
 from .audit_open import MEMORY, open_audit_store
-from .audit_pending import waiting_in_journal
 from .audit_queries import (
     UsageBucket,
     export_csv,
@@ -61,6 +60,7 @@ from .audit_queries import (
     usage_rollup,
 )
 from .audit_spend import unreadable_files
+from .audit_tamper import read_lost_at_quit
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -2988,7 +2988,7 @@ class Daemon:
             # Its spend is still read from the files on disk: name any that cannot be.
             return audit_in_memory_row(
                 await asyncio.to_thread(unreadable_files, self.data_dir, True),
-                await asyncio.to_thread(waiting_in_journal, self.data_dir),
+                await asyncio.to_thread(read_lost_at_quit, self.data_dir),
             )
         try:
             if self._audit_writer is not None:

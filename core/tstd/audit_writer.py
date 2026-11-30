@@ -145,6 +145,9 @@ class AuditWriter:
     async def close(self) -> None:
         """Flush pending work, drain the queue, stop the drain task, and close
         the store."""
+        # From here a lock is waited on briefly, so draining the queue and
+        # closing stay inside the shutdown budget (TD-5420, review round 8).
+        self._store.begin_closing()
         # Model calls buffered for turns that never completed (cancelled
         # mid-stream, daemon shutdown) must not be lost — daemon shutdown
         # flushes state (TD-201). Linked turn_id is unknown; record unlinked.

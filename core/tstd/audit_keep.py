@@ -1,16 +1,28 @@
-"""The one write path of the audit store: every op lands whole, or is kept (TD-5420, round 7).
+"""The one write path of the audit store: every op lands whole, is kept, or is counted.
 
-Recording never stops: every write op lands, whole and in order, in the
-file at the path, or, when it cannot yet, is kept until it can, and
-survives a restart. So :meth:`KeepingStore._write` is the only way rows
-are written, session attaches included. When any lock or busy error (or
-an unwritable folder) is raised anywhere in it (opening the path afresh,
-checking its structure, the reopen inside a write, the transaction), the
-whole op is kept (:mod:`tstd.audit_pending`) and the error raised. Kept
-ops are written, oldest first, before the next write, before a spend read
-(which counts the ones still kept), before a verification, and at close;
-what still cannot be written at close goes to ``audit.pending.jsonl``,
-which the daemon replays first at its next start.
+TD-5420, review rounds 7 and 8. :meth:`KeepingStore._write` is the only
+way rows are written, session attaches included. When any lock or busy
+error (or an unwritable folder) is raised anywhere in it (opening the path
+afresh, checking its structure, the reopen inside a write, the
+transaction), the whole op is kept in memory (:mod:`tstd.audit_pending`)
+and the error raised. Kept ops are written, oldest first, before the next
+write, before a spend read (which counts the ones still kept), before a
+verification, and at close, while TST Desk runs.
+
+Round 8 withdrew round 7's file of kept ops (``audit.pending.jsonl``): a
+forged line in it was signed with the real key. Nothing reads or writes
+it now; one a development build left is not touched. Close is bounded:
+from :meth:`KeepingStore.begin_closing` on, SQLite waits
+:data:`CLOSE_WAIT_MS` on a lock, not its usual 5 s, and once a lock is met
+the ops still to come are kept without waiting again. Close tries the kept
+ops once; what still cannot be written is lost, and how many (no row data)
+goes into the note (:func:`tstd.audit_tamper.record_lost_at_quit`), so the
+next start's Doctor fails naming them.
+
+A write that fails for any other reason (SQLITE_FULL, an I/O error) is
+not a lock, a changed file or a damaged one: it is counted lost, so
+Doctor fails, and raised. A refused conflict (IntegrityError) is raised,
+not counted: nothing was meant to be written.
 
 A kept op is never dropped for a missing parent: each op writes its
 session's start row first when the file has none (a new file after a
@@ -20,6 +32,7 @@ session or the details the op carries.
 
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 import threading
 from dataclasses import replace
@@ -31,18 +44,16 @@ from .audit_conn import cannot_write, is_corrupt, is_memory, said
 from .audit_guard import SET_ASIDE_LOCK, GuardedStore, _Failure
 from .audit_insert import ChainTx
 from .audit_ops import RowsOp, SessionOp, WriteOp, kept_spend
-from .audit_pending import (
-    PendingWrites,
-    read_journal,
-    remove_journal,
-    waiting_in_journal,
-    write_journal,
-)
+from .audit_pending import PendingWrites
 from .audit_structure import StructureMismatch
-from .audit_tamper import record_note
+from .audit_tamper import record_lost_at_quit
 from .logging import get_logger
 
 log = get_logger("tstd.audit_keep")
+
+#: How long SQLite waits on a lock once closing has begun, so close() stays
+#: well inside the shutdown budget (``shutdown_budget.SHUTDOWN_BUDGET_SECONDS``).
+CLOSE_WAIT_MS = 300
 
 
 def cannot_yet(exc: BaseException) -> bool:
@@ -58,8 +69,11 @@ class KeepingStore(GuardedStore):
     def __init__(self, db_path: Path) -> None:
         self._pending = PendingWrites()
         self._write_lock = threading.RLock()
-        # The ops read from the journal and not yet written; None when it was not read.
-        self._from_journal: list[WriteOp] | None = None
+        # Set by begin_closing; ``_lost_at_close`` is how many were lost before it.
+        self._closing = False
+        self._locked_at_close = False
+        self._lost_at_close = 0
+        self._waits_short: sqlite3.Connection | None = None
         super().__init__(db_path)
 
     def _folder(self) -> Path | None:
@@ -70,6 +84,11 @@ class KeepingStore(GuardedStore):
     def _write(self, op: WriteOp) -> int | None:
         """Land the kept ops, then ``op``; keep ``op`` behind them if anything cannot land yet."""
         with self._write_lock:
+            if self._locked_at_close:
+                # Closing, and audit.db was locked: close tries once more.
+                self._pending.keep(op)
+                raise sqlite3.OperationalError("database is locked (TST Desk is quitting)")
+            self._short_wait()
             try:
                 self._land()
                 self._ensure_structure()
@@ -77,6 +96,9 @@ class KeepingStore(GuardedStore):
             except BaseException as exc:
                 if self._guarded() and cannot_yet(exc):
                     self._pending.keep(op)
+                    self._locked_at_close = self._closing
+                elif isinstance(exc, Exception) and not isinstance(exc, sqlite3.IntegrityError):
+                    self._pending.lose(1, f"an audit write could not be recorded: {said(exc)}")
                 raise
 
     def _write_rows(self, op: RowsOp) -> int:
@@ -181,21 +203,18 @@ class KeepingStore(GuardedStore):
         """Write every kept op, oldest first; a lock raises with the rest still kept.
 
         An op that fails otherwise can never be written (its session is
-        unknown, or it conflicts): it is counted, so Doctor fails, and the
-        ops after it go on.
+        unknown, it conflicts, the disk is full): it is counted, so Doctor
+        fails, and the ops after it go on.
         """
-        try:
-            while (op := self._pending.head()) is not None:
-                try:
-                    self._ensure_structure()
-                    self._write_one(op)
-                except Exception as exc:
-                    if cannot_yet(exc):
-                        raise
-                    self._pending.lose(1, f"a kept audit write could not be recorded: {said(exc)}")
-                self._pending.done(op)
-        finally:
-            self._sync_journal()
+        while (op := self._pending.head()) is not None:
+            try:
+                self._ensure_structure()
+                self._write_one(op)
+            except Exception as exc:
+                if cannot_yet(exc):
+                    raise
+                self._pending.lose(1, f"a kept audit write could not be recorded: {said(exc)}")
+            self._pending.done(op)
 
     def _land_kept(self) -> None:
         with self._write_lock:
@@ -208,97 +227,50 @@ class KeepingStore(GuardedStore):
     def _kept_spend(self) -> sqlite3.Connection | None:
         return kept_spend(self._pending)
 
-    def replay_journal(self) -> None:
-        """Keep the ops ``audit.pending.jsonl`` holds ahead of any other, and write them.
+    # ── Closing ────────────────────────────────────────────────────────
 
-        Called once by the daemon at start. A run that records in memory
-        leaves the journal for a run that has the file.
+    def begin_closing(self) -> None:
+        """From now on wait briefly on a lock; what is lost from here is lost at quit.
+
+        Any thread: it only sets flags; the writer applies the short wait to
+        its connection itself (:meth:`_short_wait`).
         """
-        folder = self._folder()
-        if folder is None or not self._guarded():
-            return
-        with self._write_lock:
-            try:
-                ops = read_journal(folder)
-            except ValueError as exc:
-                log.warning("the audit journal could not be read", extra={"extra_fields": {}})
-                record_note(folder, "", f"audit writes kept at the last close were lost: {exc}")
-                return
-            if ops is None:
-                return
-            self._pending.keep_first(ops)
-            self._from_journal = ops
-            self._land_kept()
+        if not self._closing:
+            self._lost_at_close = self._pending.lost
+            self._busy_ms = CLOSE_WAIT_MS
+            self._closing = True
 
-    def _sync_journal(self) -> None:
-        """The journal holds only the ops read from it that are still kept."""
-        loaded = self._from_journal
-        folder = self._folder()
-        if loaded is None or folder is None:
+    def _short_wait(self) -> None:
+        """Once closing, the open connection waits :data:`CLOSE_WAIT_MS` on a lock."""
+        if not self._closing or self._waits_short is self._conn:
             return
-        kept = {id(op) for op in self._pending}
-        left = [op for op in loaded if id(op) in kept]
-        if len(left) == len(loaded) and left:
-            return
-        try:
-            if left:
-                write_journal(folder, left)
-            else:
-                remove_journal(folder)
-        except OSError as exc:
-            log.warning(
-                "the audit journal could not be updated",
-                extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
-            )
-            return
-        self._from_journal = left or None
-
-    def _journal_rest(self) -> None:
-        """At close: what is still kept goes to the journal, after any journal not read here."""
-        ops = self._pending.clear()
-        folder = self._folder()
-        if not ops:
-            return
-        if folder is None:
-            self._pending.lose(len(ops), "audit writes kept in a memory log were not recorded")
-            return
-        ops = [self._with_session(op) for op in ops]
-        earlier: list[WriteOp] = []
-        if self._from_journal is None:
-            try:
-                earlier = read_journal(folder) or []
-            except ValueError as exc:
-                record_note(folder, "", f"audit writes kept at an earlier close were lost: {exc}")
-        try:
-            write_journal(folder, earlier + ops)
-        except OSError as exc:
-            why = f"{len(ops)} audit writes could not be kept in {folder.name}: " + (
-                exc.strerror or type(exc).__name__
-            )
-            self._pending.lose(len(ops), why)
-            record_note(folder, "", why)
-
-    def _with_session(self, op: WriteOp) -> WriteOp:
-        if isinstance(op, RowsOp) and op.session is None and op.session_id is not None:
-            return replace(op, session=self._known_sessions.get(op.session_id))
-        return op
+        with contextlib.suppress(sqlite3.Error):
+            self._conn.execute(f"PRAGMA busy_timeout={CLOSE_WAIT_MS}")
+        self._waits_short = self._conn
 
     def _close_keeping(self) -> None:
-        """Try to write the kept ops; journal the rest; close the connection."""
+        """Try the kept ops once, briefly; count and note the rest as lost; close.
+
+        Never raises, and returns within a few short waits.
+        """
+        self.begin_closing()
         with self._write_lock:
+            self._short_wait()
             self._land_kept()
-            self._journal_rest()
+            left = len(self._pending.clear())
+            if left:
+                self._pending.lose(left, "kept audit writes could not be saved at quit")
+            lost = self._pending.lost - self._lost_at_close
+            folder = self._folder()
+            if lost and folder is not None:
+                record_lost_at_quit(folder, lost)
             self._drop()
 
     def verify_chain(self) -> ChainReport:
         """As :meth:`GuardedStore.verify_chain`, after the kept ops land, saying how many wait."""
         self._land_kept()
         report = super().verify_chain()
-        waiting = len(self._pending)
-        folder = self._folder()
-        if folder is not None and self._from_journal is None:
-            waiting += waiting_in_journal(folder)
-        return replace(report, waiting=waiting, lost=self._pending.lost)
+        return replace(report, waiting=len(self._pending), lost=self._pending.lost)
 
 
 def _session_values(session_id: str, details: tuple[str, float]) -> dict[str, Any]:

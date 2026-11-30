@@ -21471,8 +21471,8 @@ row), `keychain_secret_tool.py` (Linux reads).
   - *Spend counts kept ops* (`audit_ops.kept_spend`): their `model_calls`
     rows go in an in-memory table read as one more source, after the store
     tries to write them, so a row is counted once.
-  - *Journal* (`audit.pending.jsonl`, 0600, temp file, fsync, rename, folder
-    fsync). Close tries to write kept ops; the rest are journaled (after any
+  - *Journal* (withdrawn in round 8, next entry; `audit.pending.jsonl`, 0600,
+    temp file, fsync, rename, folder fsync). Close tries to write kept ops; the rest are journaled (after any
     journal this store did not read). `open_audit_store` replays it first,
     outside its open's `try` so nothing a replay raises sets the log aside,
     and removes it once written; while some remain it is rewritten with
@@ -21507,6 +21507,54 @@ row), `keychain_secret_tool.py` (Linux reads).
     the newest rows, editing or removing a kept file (whose own chain is not
     checked), or deleting the note, is not detected; any of these can lower
     the spend a budget counts.
+- **Round 8: the journal is withdrawn; close is bounded and counts what it
+  loses** (review round 8; Class B, scope set by the PR owner). The story's
+  criterion is "Recording never stops for a missing key store": a missing or
+  locked keychain or key file never stops rows being recorded (they are
+  unsigned). It never asked to survive every lock, crash or full disk, and
+  `main` does not retry a write that meets a lock. Round 7's journal made a
+  new hole instead:
+  - *Why withdrawn.* A forged line in `audit.pending.jsonl` was replayed and
+    signed with the real key (spend $30 to $0 with the chain ok); a U+2028
+    in it broke startup or lost every kept op; a crash mid-replay replayed
+    committed ops. A file anyone who can write the data folder can edit
+    cannot feed the signed chain. So no journal is written or read; one a
+    development build left is not replayed, moved or deleted.
+    `AuditStore.replay_journal`, `audit_ops.to_json`/`from_json` and the
+    journal helpers are gone.
+  - *Kept ops stay in memory* and are retried, in order and whole, while
+    TST Desk runs (the round-7 rules otherwise unchanged); a spend read
+    counts them.
+  - *Bounded close.* `AuditStore.begin_closing()` (new public method; the
+    writer calls it before draining its queue) makes every connection wait
+    `CLOSE_WAIT_MS` (300 ms) on a lock instead of SQLite's 5 s, applied by
+    the writer thread itself; once a lock is met while closing, later ops
+    are kept without waiting again. Close tries the kept ops once; what is
+    left is lost. Round 8 measured 5.02 s against the 5 s shutdown budget
+    under a held lock; now close under a held lock takes a few short waits.
+  - *Counted, persisted as a count.* Writes lost from `begin_closing` on
+    are counted, and only the count and the time go into
+    `audit.tampered.json` (`lost_at_quit`: `count`, `at`, `earlier` for
+    quits before the last that lost writes; no row data). The next start's
+    Doctor fails: "N audit writes could not be saved when TST Desk last
+    quit (the audit file was locked or unwritable)", until the note is
+    deleted; the usage export refuses meanwhile, like any failing audit
+    row. Setting-aside notes and the count keep each other when either is
+    written. An in-memory run's Doctor row names it too.
+  - *Spend.* A write lost at quit is not counted at the next start, which
+    is `main`'s behaviour for a lost write; the docs say so.
+  - *A full disk is not masked* (`audit_insert`, `audit_chain`). SQLITE_FULL
+    rolled the whole transaction back with the probe's savepoint, and
+    undoing the probe raised "no such savepoint: chain_probe" over it; a
+    failed rollback could mask the same way. The undo and the rollback are
+    now suppressed only while an error is already raising. A write error
+    that is not a lock/busy, a changed file or a damaged one (SQLITE_FULL,
+    an I/O error) is counted lost and raised; a refused conflict
+    (IntegrityError) is raised, not counted.
+  - *Text that is not UTF-8.* A lone surrogate in a row value made the write
+    (SQLite binding, the row hash, the result hash) and close raise. Every
+    text value, session id and workspace is made valid (each lone surrogate
+    becomes U+FFFD) before the op is built (`audit_ops.valid_text`).
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

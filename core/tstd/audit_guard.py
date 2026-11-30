@@ -59,6 +59,7 @@ from .audit_tamper import (
     Kind,
     TamperNote,
     file_identity,
+    read_lost_at_quit,
     read_notes,
     record_note,
     set_aside_kept,
@@ -99,6 +100,9 @@ class GuardedStore:
         # Sessions this store recorded or saw, so a new database holds the
         # rows their later inserts refer to (sessions is a foreign key).
         self._known_sessions: dict[str, tuple[str, float]] = {}
+        # How long a new connection waits on a lock, when not SQLite's 5 s
+        # (shorter once closing: tstd.audit_keep, review round 8).
+        self._busy_ms: int | None = None
         self._open()
         self._ensure_structure(force=True)
 
@@ -118,6 +122,8 @@ class GuardedStore:
         before = None if memory else file_identity(self._live)
         conn = connect(self._live)
         try:
+            if self._busy_ms is not None:
+                conn.execute(f"PRAGMA busy_timeout={self._busy_ms}")
             self._apply_migrations(conn)
         except BaseException:
             conn.close()
@@ -349,4 +355,9 @@ class GuardedStore:
         if is_memory(self._live):
             notes += (TamperNote("", IN_MEMORY_WHY, ""),)
         unreadable = tuple(unreadable_files(folder, live_too=is_memory(self._live)))
-        return replace(report, set_aside=notes, unreadable=unreadable)
+        return replace(
+            report,
+            set_aside=notes,
+            unreadable=unreadable,
+            lost_at_quit=read_lost_at_quit(folder),
+        )

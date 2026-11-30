@@ -1656,6 +1656,29 @@ dropped from it, and repeated "could not be moved" entries are one entry with a
 count and the last time. A file that cannot be moved leaves that run recording
 in memory. A folder written by a newer TST Desk is not checked.
 
+What recording promises: a missing or locked key store never stops it. When
+neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
+and Doctor's `audit` row says so. It does not promise to survive every lock,
+crash or full disk. A write that meets a lock or busy error anywhere (a turn
+with its model calls, a tool call, a session starting or reattaching) is kept
+whole, in memory only, and kept writes are retried, oldest first and each
+whole, before the next write, a spend read and Doctor's check, while TST Desk
+runs; Doctor says how many are waiting, and at most 10,000 are kept. When TST
+Desk quits it tries them once more, waiting a fraction of a second on a lock so
+quitting stays inside its five-second shutdown limit. Any it still cannot write
+are lost: only their count and the time (no row data) go into
+`audit.tampered.json` (0600), and after the next start Doctor's `audit` row
+fails with "N audit writes could not be saved when TST Desk last quit (the
+audit file was locked or unwritable)" until you delete that file; the usage
+export refuses meanwhile. A write that fails for another reason (a full disk,
+an I/O error), or one past the 10,000, is lost at once and fails Doctor's row
+with the count for the rest of that run. A crash or forced kill loses kept
+writes uncounted. A chat's spend counts the writes in the log and the writes
+kept in memory, not lost ones: once a write is lost its cost is not counted
+again, as on `main` when a write fails. An `audit.pending.jsonl` left in the
+data folder by a development build is never read or replayed, and is left as
+it is.
+
 Spend and caps survive a set-aside. A chat's spend (what `caps.spend_usd` and
 today's totals count) and the usage report are read from `audit.db` plus every
 `audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,

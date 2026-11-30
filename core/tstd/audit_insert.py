@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +14,11 @@ from .audit_structure import StructureMismatch, readback_problem
 
 if TYPE_CHECKING:
     from .audit_chain import Chain
+
+
+def _undo_probe(conn: sqlite3.Connection) -> None:
+    conn.execute("ROLLBACK TO chain_probe")
+    conn.execute("RELEASE chain_probe")
 
 
 class ChainTx:
@@ -53,9 +60,14 @@ class ChainTx:
                 stored = conn.execute(
                     f"SELECT {', '.join(cols)} FROM {table} WHERE rowid = ?", (rowid,)
                 ).fetchone()
-        finally:
-            conn.execute("ROLLBACK TO chain_probe")
-            conn.execute("RELEASE chain_probe")
+        except BaseException:
+            # A write error such as SQLITE_FULL can roll the whole transaction
+            # back, savepoint and all: that error is the one raised, not
+            # "no such savepoint" from undoing the probe (review round 8).
+            with contextlib.suppress(sqlite3.Error):
+                _undo_probe(conn)
+            raise
+        _undo_probe(conn)
         if stored is None:
             if shape.ok:
                 raise StructureMismatch(f"a row written to {table} was not stored")

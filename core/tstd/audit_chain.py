@@ -27,6 +27,7 @@ is not; anyone holding both the database and the key can rewrite history.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import sqlite3
 import threading
@@ -55,7 +56,7 @@ from .audit_marker import (
     record_chain_begun,
 )
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
-from .audit_tamper import TamperNote
+from .audit_tamper import LostAtQuit, TamperNote
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
@@ -122,10 +123,12 @@ class ChainReport:
     set_aside: tuple[TamperNote, ...] = ()
     #: Each kept file whose spend cannot be read, and why: every chat pauses.
     unreadable: tuple[tuple[str, str], ...] = ()
-    #: Write ops kept through a lock, not yet written (in memory or the journal).
+    #: Write ops kept in memory through a lock, not yet written.
     waiting: int = 0
-    #: Write ops that could not be kept, or never written: Doctor fails.
+    #: Write ops that could not be kept, or never written, this run: Doctor fails.
     lost: int = 0
+    #: Write ops that could not be saved when TST Desk last quit (review round 8).
+    lost_at_quit: LostAtQuit | None = None
 
     @property
     def ok(self) -> bool:
@@ -182,7 +185,9 @@ class Chain:
                 yield ChainTx(self, key)
                 self._conn.commit()
             except BaseException:
-                self._conn.rollback()
+                # A rollback that fails too must not hide why the write failed.
+                with contextlib.suppress(sqlite3.Error):
+                    self._conn.rollback()
                 raise
 
     def data_columns(self, table: str) -> tuple[str, ...]:

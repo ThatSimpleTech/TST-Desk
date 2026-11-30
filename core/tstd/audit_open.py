@@ -43,7 +43,7 @@ def open_audit_store(
     except (sqlite3.Error, OSError) as exc:
         first = exc
     else:
-        return _replayed(store), None
+        return store, None
     error = str(first)
     if isinstance(first, OSError) or (isinstance(first, sqlite3.Error) and cannot_write(first)):
         return _in_memory(error)
@@ -60,7 +60,6 @@ def open_audit_store(
         store = AuditStore(path)
     except (sqlite3.Error, OSError) as exc:
         return _in_memory(f"{error}; then {exc}")
-    _replayed(store)
     fields = {"error": error}
     log.warning("audit log damaged; a new one was started", extra={"extra_fields": fields})
     return store, Recovery(
@@ -70,15 +69,6 @@ def open_audit_store(
         rebuilt=0,
         error=error,
     )
-
-
-def _replayed(store: AuditStore) -> AuditStore:
-    """``store``, with the writes kept at the last close written first (review round 7).
-
-    Outside the open's ``try``: nothing it raises may set the new log aside.
-    """
-    store.replay_journal()
-    return store
 
 
 def _in_memory(error: str) -> tuple[AuditStore, Recovery]:
