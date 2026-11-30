@@ -1726,6 +1726,67 @@ file's own rows are not checked, and anyone with the database and the key can
 rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are
 owner-only (0600).
 
+### The Audit view and its export (no setting)
+
+**Settings → Audit** (TD-5421) reads the audit log back: tool calls, decisions
+(the agent's Class A/B/C log), classifier judgments, hook runs, network egress
+and model calls, newest first, in one list. A row opens to everything it holds
+and the file it was read from. Filters: kind, session, tool (a judgment's
+connector counts as its tool), class, decision (the outcome: a tool call's
+`success`, `error` or `refused`, a judgment's label, a hook's result, an egress
+`allow` or `deny`), allowed by (part of the shell allow list entry that let a
+tool call run without asking) and a date range in local days. A filter a kind
+has no field for (a tool for a model call) leaves that kind out. Pages hold 100
+rows; **Load more** asks for the next, by a cursor, so rows recorded meanwhile
+never shift a page. The hash chain check (the same one Doctor runs) is shown at
+the top: **Chain intact**, **Chain broken** (naming the first bad row),
+**Rows unsigned**, or **Not checked** (rows whose key is not here, a file
+another program held locked, or a run that keeps its log in memory).
+
+Rows come from `audit.db`, the writes a lock kept in memory, and every
+`audit.db.tampered-*` and `audit.db.damaged-*` kept in the data folder, read
+only. If one of those cannot be read, the view and the export answer with an
+error naming it rather than leave its rows out. Every text value is passed
+through the credential redactor again on the way out. Approvals are not yet
+recorded with who approved a call or from which device, so the view cannot
+filter by them; what it can show is the allow list entry that let a call run.
+
+**Export** (CSV or JSONL in the view; `tst audit export` from a shell) writes
+every row the filters match, its text whole, to `exports/audit-<time>.<format>`
+in the data folder, owner-only (0600). The file starts with the chain check:
+
+- JSONL: the first line is `{"chain": {"status": …, "detail": …, "first_bad": …,
+  "rows_checked": …, "unsigned": …, "unchecked": …, "set_aside": […],
+  "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
+  `session_id`, `tool`, `decision_class`, `decision`, `approver`,
+  `tool_call_id`, `summary`, `source`, `id`, `detail`).
+- CSV: the first line names the check's columns (`chain_status`,
+  `chain_detail`, …) and the second holds its values; the third is the rows'
+  header and every later line a row, with `detail` as JSON. There is no `#`
+  comment line: spreadsheets have no comment syntax and would show one as data
+  anyway, while two plain rows read as a small table above the big one. A
+  program skips the first two lines (pandas: `skiprows=2`). A cell that a
+  spreadsheet would run as a formula (one starting with `=`, `+`, `-`, `@`, a
+  tab or a carriage return) is written with a leading `'`.
+
+Unlike the usage export, a log whose chain is broken still exports, with
+`broken` and the first bad row in the header: those rows are the evidence.
+
+```bash
+cd core
+uv run tst audit export --format csv --since 2026-11-01 -o audit.csv
+uv run tst audit export --session <session id> --class C          # JSONL to stdout
+```
+
+`--since` and `--until` take a date or a date and time (local unless an
+offset is given; `--until` is exclusive), and `--session`, `--tool`,
+`--class`, `--decision` and `--approver` match as in the view. The CLI talks to
+the daemon on this computer, like `tst run`; the daemon writes the file and the
+CLI copies it to `-o` (created owner-only) or stdout, and says on stderr how
+many rows and what the chain check found. The view and the export are this
+computer's: a phone or another computer asking for either is refused
+(`loopback_only`).
+
 ### `remote`
 
 Opt-in bind on a Tailscale address (TD-3601). Empty is off: the daemon

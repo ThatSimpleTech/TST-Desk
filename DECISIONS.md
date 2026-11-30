@@ -21788,3 +21788,68 @@ optional `model_calls`). Its v1 fixture now builds the whole
 v1 schema, since v9 alters every v1 table. Round 3 moved the round-2
 column tests to a `Chain` over the changed file, and through `AuditStore`
 they now expect the file set aside.
+
+## 2026-11-30 — TD-5421: the Audit view's rows, pages and export (Class B)
+
+**Protocol.** Four messages: `get_audit_rows` → `audit_rows` (one page) and
+`export_audit` → `audit_exported` (a file in the daemon's exports folder,
+never a client path, as `export_usage`). The plan named only the first pair;
+the window's Export button needs the whole filtered set, which the window
+must not assemble itself from pages (AGENTS §6: it shows what the daemon
+sent), so the export is its own verb. Both are in `peer_policy.LOOPBACK_VERBS`
+and `data_version.READ_ONLY_MESSAGES`. `export_usage` was not the gate to copy:
+it is in `PHONE_OPEN`, so a phone may export usage; the audit verbs refuse a
+phone, the legacy remote token and another computer (`loopback_only`), and
+answer only the connection that asked. Wire models are in
+`core/tstd/audit_wire.py` (filters, one row, the chain check), imported by
+`protocol.py`.
+
+**One flat row.** Every kind (tool call, decision, judgment, hook run,
+network egress, model call) is one `AuditRow`: `source`, `kind`, `id`, `ts`,
+`session_id`, `tool`, `decision_class`, `decision` (the outcome: status,
+label, result, verdict), `approver`, `tool_call_id`, `summary`, and `detail`
+for the rest. So a table, a filter and a CSV header all read the same fields;
+TD-5423 adds `worker_id` and `parent_call_id` as two more optional fields and
+to `ROW_COLUMNS`. A set filter a kind has no field for drops that kind.
+Steers and questions are not in the story's list and are not shown.
+
+**Approvals: what is recorded, and what is not.** The audit log has no record
+of who approved a call or from which device: `allowed_calls` holds only the
+shell allow list entries that let a call run without asking (TD-5103).
+`approver` is that entry, labelled "Allowed by" in the view. Recording real
+approvals (a new chained table, schema v10, a data-format question for older
+builds) is not decided here: it changes the audit schema and the chain, so it
+is put to the manager, and the story's first criterion stays open.
+
+**Reading.** Through `audit_spend.sources` with `every_table=True`: the
+store's connection, the kept writes (now every table, `audit_ops.kept_tables`,
+not only model calls), audit.db read-only when the run records in memory, and
+every kept file read-only and checked by `check_values`. A file that cannot be
+read (or holds a value of the wrong kind) raises `AuditUnreadable` naming it:
+the view and the export answer with an error rather than a short list. Every
+text value is redacted again on the way out (a kept file need not have been
+written by TST Desk).
+
+**Pages.** Keyset, newest first by (time, file, kind, id); the cursor is that
+tuple as opaque JSON, so rows recorded while someone pages never shift a page.
+Each table of each file is asked for one page plus one, merged and cut, which
+also says whether more follow. Default 100, at most 200 rows; text over 2,000
+characters is cut in a page with "(N more characters)", whole in the export.
+The chain check (one `verify_chain`, in the writer's turn with the rows) is on
+the first page only.
+
+**Export.** Unlike the usage export (TD-5420 refuses when Doctor's row
+fails), a broken chain still exports: the rows are the evidence, and the
+header says `broken` and names the first bad row. Status from the
+`ChainReport`: `unchecked` for a log not checked just now, a missing marker
+the keychain could not confirm, rows whose key is not here, or a run in
+memory; `broken` for a bad row, a set-aside or an unreadable kept file;
+`unsigned` for unsigned rows; else `ok`. Lost or waiting writes are left to
+Doctor, as the usage export's gate leaves them. JSONL leads with
+`{"chain": …}`; CSV with a header row and a value row for the check, then the
+rows' header (no `#` comment: spreadsheets have no comment syntax). CSV cells
+a spreadsheet would run as a formula get a leading `'`: tool arguments are
+text a model wrote. The file is created 0600. `tst audit export` sends
+`export_audit` over loopback and copies the daemon's file to `-o` (0600) or
+stdout, rather than paging `get_audit_rows`, so the CLI and the window export
+the same bytes and no page has to fit the client's frame limit.
