@@ -21631,11 +21631,13 @@ row), `keychain_secret_tool.py` (Linux reads).
     noted at upgrade. Every failing row now carries it, and a set-aside row
     names the new log's unsigned or uncheckable rows instead of calling it
     intact.
-  - *Values no reader can use, alike everywhere* (rounds 15 and 16).
-    `audit_spend.check_values` is one SQL query per file (only over the
-    columns that file has, so an older file is not called unreadable for a
-    column it never had), plus a read of each text column's distinct values
-    so text that is not UTF-8 is found: a model call whose text is not text,
+  - *Values no reader can use, alike everywhere* (rounds 15, 16 and 18).
+    `audit_spend.check_values` is one SQL query per file, plus a read of
+    each text column's distinct values so text that is not UTF-8 is found,
+    and the whole file's sums (round 18: a sum past an integer then fails
+    every reader alike, not one reader's query). Every model_calls column
+    has been there since the first schema, so one missing or renamed makes
+    the file unreadable too (round 18). A model call whose text is not text,
     whose number is not a finite number, or whose time is not between 1970
     and 9999 makes the file unreadable. It runs where a file not
     chain-checked is opened (kept files, and audit.db read from disk when a
@@ -21667,8 +21669,8 @@ row), `keychain_secret_tool.py` (Linux reads).
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over
   that table's existing rows and the rowid it runs through; its MAC covers
-  table name, bound and digest. Before it, `audit_marker` records that this
-  folder's log was chained: keychain account
+  table name, bound and digest. Once it is committed (round 17; it was
+  before), `audit_marker` records that this folder's log was chained: keychain account
   `audit-chain-begun-<folder id>`, or, when the keychain cannot be used, a
   0600 `audit.chain-begun` in the data folder. Once recorded, a table with
   rows never gets a genesis again: if every marker and hash were removed (or
@@ -21679,9 +21681,11 @@ row), `keychain_secret_tool.py` (Linux reads).
   tables: the review asked for it over a non-empty table, but without it the
   same attack works on any log that began empty, which is every new install.
   With no usable keychain the file protects only against someone who cannot
-  write the folder (README). If the record is written and the genesis commit
-  then fails, a later start reports the chain removed: a false alarm, never a
-  silent pass.
+  write the folder (README). Since round 17 a genesis commit that fails
+  leaves no record, and a crash after the commit but before the record is
+  healed at the next start: a genesis or a chained row already says the
+  chain began, so the record is written then (the keychain, or the file
+  when the keychain cannot be used or refuses it).
 - **The record, read and kept** (review round 2). Whenever the keychain can
   be used and the log shows any sign of chaining (a `chain_genesis` row, a
   row with `row_hash`, or the file record), the keychain record is written

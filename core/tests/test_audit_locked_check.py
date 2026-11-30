@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.audit_chain_helpers import raw
 from tests.test_audit_close import busy, call, locked
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_chain import BadRow, ChainReport
@@ -287,3 +288,37 @@ def test_the_smallest_integer_is_a_readable_count(db: Path) -> None:
     """Round 17: abs() of it overflowed, calling the file unreadable."""
     _kept_with(db, "UPDATE model_calls SET prompt_tokens = -9223372036854775808")
     assert unreadable_files(db.parent) == []
+
+
+# ── Round 18: Doctor and every reader agree on a kept file's structure and sums ──
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "ALTER TABLE model_calls RENAME COLUMN model TO model_x",
+        "UPDATE model_calls SET prompt_tokens = 9223372036854775807",
+    ],
+    ids=["renamed-column", "sum-past-an-integer"],
+)
+def test_doctor_and_every_reader_agree_on_a_kept_file(db: Path, tmp_path: Path, edit: str) -> None:
+    first = AuditStore(db)
+    first.record_session_attach("s1", "/ws", 1.0)
+    call(first, 1.0)
+    call(first, 2.0)  # two rows, so a sum past an integer overflows
+    first.close()
+    kept = db.with_name("audit.db.tampered-20250102T000000Z")
+    shutil.move(db, kept)
+    raw(kept, edit)
+    assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
+    store = AuditStore(db)
+    try:
+        for read in (
+            lambda: usage_rollup(store, "day"),
+            lambda: session_spend(store, "s1", db.parent),
+        ):
+            with pytest.raises(SpendUnreadable) as caught:
+                read()
+            assert caught.value.names == (kept.name,)
+    finally:
+        store.close()

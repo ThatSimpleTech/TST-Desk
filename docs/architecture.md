@@ -50,8 +50,8 @@ The audit database (`core/tstd/audit.py`) is insert-only in code and tamper-evid
 `prev_hash`, a newline and the canonical JSON of the rowid and the row's non-NULL columns,
 `core/tstd/audit_hash.py`), `mac` (HMAC-SHA256 of `row_hash`) and `key_id`, written in the same
 `BEGIN IMMEDIATE` transaction as the row by one chained insert (`core/tstd/audit_chain.py`).
-`chain_genesis` holds, per table, a signed digest over the rows written before chaining; before
-the first one, `core/tstd/audit_marker.py` records outside the database that the folder's log was
+`chain_genesis` holds, per table, a signed digest over the rows written before chaining; once
+the first one is committed, `core/tstd/audit_marker.py` records outside the database that the folder's log was
 chained (copied to the keychain whenever it can be used), so a genesis is never made again over
 rows that exist, nor while that record cannot be read. The columns hashed are fixed in code
 (`core/tstd/audit_schema.py`) and compared with `PRAGMA table_xinfo`: a table whose columns

@@ -1619,8 +1619,8 @@ the OS keychain": anyone who can read the data folder, or a backup of it, then
 has the key. An `audit.key` that cannot be read is left as it is; rows are
 recorded unsigned and Doctor says the key file could not be read.
 
-Before the chain first begins in a data folder, that is recorded in the
-keychain (`audit-chain-begun-<folder id>`), or, without one, in
+When the chain first begins in a data folder (once its first genesis is
+saved), that is recorded in the keychain (`audit-chain-begun-<folder id>`), or, without one, in
 `audit.chain-begun` (0600) in the data folder. Afterwards a table that has rows
 never gets a new genesis: if its chain markers are gone, Doctor reports "the
 chain was removed" and new rows still record. The file record is copied to the

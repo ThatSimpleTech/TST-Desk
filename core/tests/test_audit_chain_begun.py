@@ -100,3 +100,37 @@ def test_text_that_is_not_utf8_does_not_stop_the_begin(db: Path) -> None:
     finally:
         store.close()
     assert report.lost == 0
+
+
+def test_the_heal_keeps_the_file_record_when_the_keychain_refuses_the_store(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 18: the heal only logged when the keychain read but refused the store."""
+    from tstd import keychain as keychain_module
+
+    keychain = FakeKeychain(monkeypatch)
+    _v8_log(db)
+
+    def killed(*_args: object, **_kwargs: object) -> bool:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(audit_chain, "record_chain_begun", killed)
+        with pytest.raises(KeyboardInterrupt):
+            store = AuditStore(db)
+            try:
+                store.verify_chain()
+            finally:
+                store.close()
+
+    async def refuse(_account: str, _value: str) -> None:
+        raise keychain_module.KeychainError("the keychain refused the item")
+
+    monkeypatch.setattr("tstd.keychain.store_audit_secret", refuse)
+    store = AuditStore(db)
+    try:
+        assert store.verify_chain().ok
+    finally:
+        store.close()
+    assert chain_begun_account(db.parent) not in keychain.items
+    assert (db.parent / MARKER_FILE).exists()

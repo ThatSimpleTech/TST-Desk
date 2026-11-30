@@ -148,7 +148,7 @@ def sources(
 #: reader can use: text that is not text, a number that is not a finite number,
 #: a time datetime cannot show (review rounds 15 and 16). Not a policy on
 #: values: a fractional or negative count a provider sent is readable, and the
-#: log records what it was given. Only the columns a file has are checked.
+#: log records what it was given. Every column must be there (round 18).
 _UNUSABLE = {
     "session_id": "typeof(session_id) != 'text'",
     "turn_id": "typeof(turn_id) NOT IN ('integer', 'null')",
@@ -180,14 +180,22 @@ def check_values(conn: sqlite3.Connection) -> None:
     ).fetchone():
         return
     have = {row[1] for row in conn.execute("PRAGMA table_info(model_calls)")}
-    tests = [f"({sql})" for col, sql in _UNUSABLE.items() if col in have]
-    if tests:
-        bad = conn.execute(f"SELECT 1 FROM model_calls WHERE {' OR '.join(tests)} LIMIT 1")
-        if bad.fetchone() is not None:
-            raise ValueError("a model call holds a value of the wrong kind")
+    # Every column has been there since the first schema: one missing or
+    # renamed is an edit some reader would fail on, so all fail (round 18).
+    missing = sorted(set(_UNUSABLE) - have)
+    if missing:
+        raise sqlite3.OperationalError(f"no such column in model_calls: {', '.join(missing)}")
+    tests = " OR ".join(f"({sql})" for sql in _UNUSABLE.values())
+    if conn.execute(f"SELECT 1 FROM model_calls WHERE {tests} LIMIT 1").fetchone() is not None:
+        raise ValueError("a model call holds a value of the wrong kind")
     for col in _TEXT:
-        if col in have:
-            conn.execute(f"SELECT DISTINCT {col} FROM model_calls").fetchall()
+        conn.execute(f"SELECT DISTINCT {col} FROM model_calls").fetchall()
+    # The sums readers take, over the whole file: one past an integer
+    # raises here, for every reader alike, not in one reader's query.
+    conn.execute(
+        "SELECT SUM(prompt_tokens), SUM(cached_prompt_tokens), SUM(completion_tokens),"
+        " SUM(prompt_tokens + completion_tokens), SUM(cost) FROM model_calls"
+    ).fetchone()
 
 
 def _has_tables(conn: sqlite3.Connection) -> bool:

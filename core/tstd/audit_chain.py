@@ -247,10 +247,9 @@ class Chain:
         # to a crash just after the genesis commit is written again, and one
         # made while the keychain was locked is copied to it once it can be used.
         if bool(genesis) or chained:
-            if self._keychain_usable:
-                ensure_keychain_anchor(folder)
-            elif not file_anchor_exists(folder):
-                record_chain_begun(folder, False)
+            stored = self._keychain_usable and ensure_keychain_anchor(folder)
+            if not stored and not file_anchor_exists(folder):
+                record_chain_begun(folder, False)  # the keychain cannot, or refused (round 18)
         elif self._keychain_usable and file_anchor_exists(folder):
             ensure_keychain_anchor(folder)
 

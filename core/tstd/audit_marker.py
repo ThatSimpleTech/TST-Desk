@@ -2,8 +2,10 @@
 
 A genesis covers the rows written before chaining began. If every chain
 marker and every row hash were simply removed, a new genesis would cover
-edited rows as if they had never been chained. So before the first genesis
-of a data folder, this is recorded outside the database: in the OS keychain,
+edited rows as if they had never been chained. So once the first genesis of
+a data folder is committed (review round 17; recorded before it, a failed
+commit left a false "chain removed"), this is recorded outside the database:
+in the OS keychain,
 account ``audit-chain-begun-<folder id>``, or, when the keychain cannot be
 used, in ``audit.chain-begun`` (0600) in the data folder. Once it is there, no
 genesis is made over rows that already exist; the chain is reported removed.
@@ -66,11 +68,15 @@ def chain_begun_state(data_dir: Path, key_answer: Answer) -> AnchorState:
     return "never" if answer == "missing" else "unknown"
 
 
-def ensure_keychain_anchor(data_dir: Path) -> None:
-    """Store the keychain record if the keychain answers it holds none. Never raises."""
+def ensure_keychain_anchor(data_dir: Path) -> bool:
+    """Store the keychain record if the keychain answers it holds none. Never raises.
+
+    False when the keychain said it holds none and then refused the store,
+    so the caller can keep the record in the file instead (review round 18).
+    """
     account = chain_begun_account(data_dir)
     if keychain_get(account)[0] != "missing":
-        return
+        return True
     try:
         blocking(lambda: keychain.store_audit_secret(account, f"chained {int(time.time())}"))
     except Exception as exc:  # recording goes on; the next start tries again
@@ -78,6 +84,8 @@ def ensure_keychain_anchor(data_dir: Path) -> None:
             "audit chain marker not copied to the OS keychain",
             extra={"extra_fields": {"error": type(exc).__name__}},
         )
+        return False
+    return True
 
 
 def record_chain_begun(data_dir: Path, ask_keychain: bool = True) -> bool:
