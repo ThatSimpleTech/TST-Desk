@@ -1644,26 +1644,50 @@ keychain's `audit-integrity-key-<folder id>` and `audit-chain-begun-<folder
 id>`. If either is there, the key stays in the keychain, and Doctor's `audit`
 row warns "audit.key_store: data_folder is ignored: the OS keychain already
 holds this data folder's audit key". If the keychain answers that it holds
-neither, or there is no keychain helper, `data_folder` applies. If it cannot
-answer (no secret service, locked, failing), the log decides: a row or genesis
+neither, or there is no keychain helper, `data_folder` applies. When the
+keychain answers, it decides: holding neither, it also removes a folder record
+`audit.keychain-keyed` (below), which is then not true. If it cannot answer
+(no secret service, locked, failing), the log decides: a row or genesis
 signed with any key but `audit.key`'s shows another key store signed it, so
 `data_folder` is ignored and the run records unsigned rows in an outage window
 (rule C) until the keychain answers; otherwise `data_folder` applies and
 Doctor adds that the keychain could not be asked. That last case is what a
-computer with no secret service needs. What it cannot prevent: while the
-keychain cannot answer, someone who can write the data folder can re-sign
-every row and genesis with a key of their own; Doctor and the exports then say
-the key is in the data folder, and the first run that can read the keychain
-names the rows.
+computer with no secret service needs. What it cannot prevent: with
+`data_folder` in effect while the keychain cannot answer, someone who can
+write the data folder can re-sign every row and genesis with a key of their
+own; Doctor and the exports then say the key is in the data folder, and the
+first run that can read the keychain names the rows.
+
+With `keychain`, `audit.key` vouches for rows only where it is the key store:
+on a computer with no keychain helper, for a folder without
+`audit.keychain-keyed`. With a keychain helper installed, a row or genesis
+signed with it is a break ("signed with the data-folder key"), whether or not
+the keychain answers that run, so a key planted in the folder never makes the
+log verify while the keychain is locked or has no secret service. One case is
+legitimate: the log the folder key signed under `data_folder`, still at
+`audit.db` waiting to be set aside (no `audit.keychain-keyed`), while the
+keychain cannot answer. Its rows signed with `audit.key` are then not verified
+(Doctor's `audit` row fails: "N audit rows are signed with the key in the data
+folder (audit.key), and the OS keychain could not be asked whether it keyed
+this folder, so they cannot be vouched for"; both exports work, not verified),
+and the first start the keychain answers sets the log aside or names the rows.
+Someone who can write the folder can make that case too, by deleting
+`audit.keychain-keyed` and planting `audit.key`: the rows then read not
+verified, never verified, until the keychain answers.
 
 Once the keychain has keyed a folder (made its key, stored its chain-begun
 record, or had the folder key's log set aside for it), the folder records that
 in `audit.keychain-keyed` (0600), and any start that reads the key from the
-keychain writes it again if it is gone. With it there, `data_folder` is
-ignored whatever the keychain answers, and the key in the data folder never
-signs: while the keychain cannot answer (or its helper is gone), rows are
+keychain writes it again if it is gone. It counts only when the keychain
+cannot answer (locked, no secret service, failing, or its helper gone): then
+`data_folder` is ignored and the key in the data folder never signs, rows are
 recorded unsigned in an outage window, and Doctor's `audit` row says "this
 data folder records that the OS keychain keyed it (audit.keychain-keyed)".
+When the keychain answers, it decides: a start whose keychain holds neither
+this folder's key nor its chain-begun record removes the record, and
+`data_folder` applies, or with `keychain` the folder key's log is set aside as
+below. Only a regular file counts; anything else at that path (a FIFO, a link,
+a folder) is ignored, and Doctor's `audit` row names it.
 This closes the gap where a run that minted a keychain key but wrote no row
 left nothing in the log to show it. Deleting `audit.keychain-keyed` needs only
 write access to the folder, and gains no more than the log's own signatures
@@ -1685,7 +1709,10 @@ Audit view and both exports like every kept file), records the result in
 `audit.tampered.json` ("verified with the folder key at <time>: intact", or
 "verified with the folder key at <time>: broken at row N of <table> (<why>)",
 or that the check could not run because `audit.key` could not be read, in
-which case the file is still set aside), and begins a new `audit.db` whose
+which case the file is still set aside). Every signed row and genesis of that
+log must verify with `audit.key`: one signed with another key makes it
+"broken at row N of <table> (signed with another key)", which Doctor and the
+exports treat as any "broken at row N". It then begins a new `audit.db` whose
 chain starts with the keychain's new key. Only then is the key made. If the
 rename fails, nothing is made and nothing is recorded in the keychain: that run
 records unsigned rows in an outage window, and the next start tries again.
@@ -1858,8 +1885,8 @@ rows by their place in the log, never by their time, since a row's time is as
 easy to edit as its signature. The first run of an outage writes `start <time>
 <tops> <marks>` before its first row: `tops` is each table's newest row number
 then, so the outage's rows are the ones after; `marks` tells which `audit.db`
-that was (the start of each table's first chained row hash), and `time`, when
-that run started, is shown in the export. Later runs of the same outage leave
+that was (16 hex naming each table's genesis row: its table, bound, digest and
+time made), and `time`, when that run started, is shown in the export. Later runs of the same outage leave
 it open, unless `audit.db` was set aside and started again, which numbers its
 rows from 1: they then write a `start` for the new file. The first run that
 can sign again (reads its key from the keychain, or the folder key with
@@ -1867,7 +1894,18 @@ can sign again (reads its key from the keychain, or the folder key with
 <spans> <marks> <key id> <mac>` before its first row: `spans` is, per table,
 the row numbers the outage wrote (from the start's top to the newest row then),
 `marks` the file's, `end` when that run opened the log, signed (HMAC) with its
-key. A window covers rows only in the `audit.db` it was recorded on. With a
+key. A window covers a table's rows only while that table's genesis is the one
+it recorded: in another `audit.db`, or after that genesis was edited, it covers
+nothing. It is never written without marks: when `audit.db` has no genesis yet
+(an upgraded log whose chain an outage could not begin), the window is written
+once the run's chain begins, and a table with no genesis gets no span (its
+rows are not chained yet; the genesis made next covers them by its digest).
+A genesis written during an outage is unsigned and is covered by the window
+like the outage's rows, so the rows before the chain began read
+`integrity: not verified, key store unavailable from <start> to <end>`. That
+is accurate: no key ever signed them. Changed before the window was written,
+they still read so; changed after, the genesis no longer matches the window,
+and they are a break. With a
 keychain key, each table's first row in the window and the start time are first
 raised to the newest row and the time when a run last read this folder's key
 from the keychain (`audit-key-store-seen-<folder id>`, written at each start
@@ -1883,7 +1921,7 @@ folder can make a break read "not verified" until a run reads the keychain
 again; rows a keychain run wrote after it last recorded reading the keychain
 (its start or its last chain check) can be stripped of their signatures and
 covered by a forged open window before the next start; and a whole `audit.db`
-made up between runs (every table rewritten from its first row, unsigned) with
+made up between runs (every table's genesis rewritten, unsigned) with
 a forged open window reads as another file, so the last keychain read does not
 bound it, and the next keychain run calls it not verified (never verified):
 like deleting the file, which the chain never claimed to detect. Deleting the
@@ -1891,7 +1929,12 @@ outage file turns the rows it covered into breaks. A line that is not one TST
 Desk writes (a row number past 19 digits, a field out of place) is ignored and
 never stops a write or a check; Doctor's `audit` row says, once, how many lines
 were ignored. Ignoring a line only takes a window away, so it never makes a
-break pass.
+break pass. The file is opened only as a regular file, never waiting on it and
+never through a link, and read only up to 4 MiB; anything else at its path (a
+FIFO, a link, a device, a larger file) is neither read nor written, recording
+goes on (the outage's rows then read as changed), and Doctor's `audit` row
+names it. `audit.tampered.json` is read the same way (up to 4 MiB); anything
+else there is a note that cannot be read, which Doctor names.
 
 A log set aside as written by a newer TST Desk is not tampering either: the
 export works, not verified. The export holds the model calls of `audit.db` and

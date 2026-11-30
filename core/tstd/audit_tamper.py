@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .audit_files import publish_private
+from .audit_files import publish_private, read_side_file, side_kind
 from .data_version import read_only
 from .logging import get_logger
 from .store_recovery import stamp
@@ -70,6 +70,12 @@ NEWER_WHY = "written by a newer TST Desk"
 #: How a note for a file that could not be moved begins.
 UNMOVED = "audit.db, which could not be moved, so it was left in place"
 UNREADABLE_NOTE = f"the note {NOTE_FILE} in the data folder could not be read"
+#: Review round 5, defect 3: a FIFO, link or folder at the note's path.
+IRREGULAR_NOTE = (
+    f"the note {NOTE_FILE} in the data folder is not a regular file, so it was not read"
+)
+#: Past this the note is not read: it is a few hundred bytes per kept file.
+MAX_NOTE_BYTES = 4 * 1024 * 1024
 #: Why a kept file an earlier version left is in the note (review round 5).
 EARLIER_WHY = (
     "an earlier version of TST Desk set it aside; it was found in the data folder "
@@ -247,16 +253,21 @@ def _parse_lost(raw: object) -> LostAtQuit | None:
 
 
 def _read_raw(data_dir: Path) -> object:
-    """The note's JSON; None when there is none, "" when it cannot be read."""
-    try:
-        text = (data_dir / NOTE_FILE).read_text(encoding="utf-8")
-    except FileNotFoundError:
+    """The note's JSON; None when there is none, "" when it cannot be read.
+
+    Read only as a regular file of at most :data:`MAX_NOTE_BYTES`, never
+    waiting on it (review round 5, defect 3); anything else at its path is
+    a note that cannot be read, so Doctor names it, and the next note
+    written replaces it.
+    """
+    state, data = read_side_file(data_dir / NOTE_FILE, MAX_NOTE_BYTES)
+    if state == "absent":
         return None
-    except (OSError, UnicodeDecodeError):
+    if state != "ok":
         return ""
     try:
-        return json.loads(text)
-    except ValueError:
+        return json.loads(data.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
         return ""
 
 
@@ -312,7 +323,8 @@ def read_notes(data_dir: Path) -> tuple[TamperNote, ...]:
         return ()
     notes = _parse(raw)
     if notes is None:
-        return (TamperNote("", UNREADABLE_NOTE, ""),)
+        irregular = side_kind(data_dir / NOTE_FILE) == "not_regular"
+        return (TamperNote("", IRREGULAR_NOTE if irregular else UNREADABLE_NOTE, ""),)
     return notes
 
 

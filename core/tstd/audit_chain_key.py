@@ -1,11 +1,13 @@
 """How a chain finds the key it signs with (TD-5420): rules A, C and D in order.
 
 1. ``audit.key_store: data_folder`` is honoured only for a folder the OS
-   keychain has never keyed (rule A, :func:`tstd.audit_key.data_folder_state`),
-   and never when the folder records that the keychain keyed it
-   (``audit.keychain-keyed``, review round 4, defect 4): that holds when the
-   keychain cannot answer. With neither, and the keychain unable to answer,
-   the log decides: a row or genesis signed with any key but ``audit.key``
+   keychain has never keyed (rule A, :func:`tstd.audit_key.data_folder_state`).
+   When the keychain answers, it decides (review round 5, defect 4): holding
+   neither this folder's key nor its chain-begun record, data_folder applies
+   and a folder record saying otherwise is removed. Only when it cannot
+   answer does that record (``audit.keychain-keyed``, review round 4, defect
+   4) keep data_folder from applying. With neither, and the keychain unable
+   to answer, the log decides: a row or genesis signed with any key but ``audit.key``
    shows another key store signed it, so data_folder is ignored; otherwise
    it is used, and Doctor says the keychain could not confirm it.
 2. The key is resolved (:func:`tstd.audit_key.resolve_key`). The log the
@@ -35,8 +37,8 @@ from .audit_key import (
     read_key_file,
     resolve_key,
 )
-from .audit_key_file import keychain_keyed
-from .audit_key_store import close_window, open_window, store_unavailable
+from .audit_key_file import forget_keychain_keyed, keychain_keyed
+from .audit_key_store import Closing, close_window, open_window, store_unavailable
 from .audit_log_now import log_now
 from .audit_schema import read_shape
 from .logging import get_logger
@@ -57,6 +59,12 @@ class KeyInfo:
     note: StoreNote | None
     #: The start of the outage this run is in, or None when it can sign.
     outage_since: float | None
+    #: A log ``audit.key`` signed is at audit.db waiting to be set aside, and
+    #: this run cannot sign (:func:`tstd.audit_key.known_keys`, round 5).
+    folder_waiting: bool = False
+    #: The outage window this run closed but could not write yet: audit.db
+    #: had no genesis to bind it to (:func:`tstd.audit_key_store.finish_close`).
+    closing: Closing | None = None
 
 
 def _signed_elsewhere(conn: sqlite3.Connection, tables: tuple[str, ...], data_dir: Path) -> bool:
@@ -88,10 +96,14 @@ def _store_in_effect(
     if state == "keyed":
         log.warning("audit.key_store: data_folder ignored: the OS keychain keyed this folder")
         return "keychain", "keyed"
+    if state == "never":
+        # The keychain answered that it never keyed this folder, so it decides.
+        forget_keychain_keyed(data_dir)
+        return store, None
     if keychain_keyed(data_dir):
         log.warning("audit.key_store: data_folder ignored: the folder says the keychain keyed it")
         return "keychain", "keyed_here"
-    if state == "never":
+    if state == "absent":
         return store, None
     if _signed_elsewhere(conn, tables, data_dir):
         log.warning("audit.key_store: data_folder ignored: the log was signed by another key")
@@ -121,10 +133,11 @@ def acquire(
         # No keychain helper is left, and the folder records the keychain keyed it.
         note = "keyed_here"
     since: float | None = None
+    closing: Closing | None = None
     if store_unavailable(found):
         since = open_window(folder, log_now(conn, tables))
     elif found.key is not None:
-        close_window(folder, found.key, opened, log_now(conn, tables))
+        closing = close_window(folder, found.key, opened, log_now(conn, tables))
     return KeyInfo(
         found.key,
         found.file_unreadable,
@@ -133,4 +146,6 @@ def acquire(
         store,
         note,
         since,
+        pending,
+        closing,
     )

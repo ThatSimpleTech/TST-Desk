@@ -80,6 +80,12 @@ class ChainReport:
     key_store_note: StoreNote | None = None
     #: Lines of ``audit.key-store-outages`` that do not parse, so are ignored (round 4).
     outage_lines_ignored: int = 0
+    #: Of ``unchecked``: rows ``audit.key`` signed in a log waiting to be set
+    #: aside, while the keychain could not say whether it keyed this folder.
+    folder_key_unchecked: int = 0
+    #: Audit side files in the data folder that are not regular files (or too
+    #: large to read), so are neither read nor written (review round 5, defect 3).
+    side_files_ignored: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:

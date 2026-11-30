@@ -18,9 +18,10 @@ keychain`` and the keychain can answer, once, before any row is written:
 3. a new audit.db begins, its chain beginning with a keychain key.
 
 When: the keychain answers that it holds neither this folder's key nor its
-chain-begun record, ``audit.key`` is there (readable or not), the folder
-does not record that the keychain keyed it (``audit.keychain-keyed``), and
-audit.db's chain has begun. The keychain key is made only after the
+chain-begun record, ``audit.key`` is there (readable or not), and audit.db's
+chain has begun. A folder record that the keychain keyed it
+(``audit.keychain-keyed``) is then removed, not obeyed: when the keychain
+answers, it decides (review round 5, defect 4). The keychain key is made only after the
 set-aside: while such a log is still at audit.db (the rename failed), the
 run is an outage (:func:`switch_due`, read by :func:`tstd.audit_key.resolve_key`)
 and the chain-begun record stays out of the keychain, so the next run tries
@@ -46,6 +47,8 @@ from .logging import get_logger
 log = get_logger("tstd.audit_folder_switch")
 
 _COULD_NOT = "not verified with the folder key"
+#: Why a row in a log the folder key signed breaks it: another key signed it.
+ANOTHER_KEY = "signed with another key"
 
 
 def _chain_begun_in(conn: sqlite3.Connection) -> bool:
@@ -67,12 +70,15 @@ def _chain_begun_in(conn: sqlite3.Connection) -> bool:
     return False
 
 
+def folder_log_here(conn: sqlite3.Connection, data_dir: Path) -> bool:
+    """``audit.key`` is in the folder and audit.db's chain began. Reads no keychain."""
+    key = data_dir / KEY_FILE
+    return (key.exists() or key.is_symlink()) and _chain_begun_in(conn)
+
+
 def switch_due(conn: sqlite3.Connection, data_dir: Path) -> bool:
     """What the folder says: a log the folder key signed is at audit.db. Reads no keychain."""
-    key = data_dir / KEY_FILE
-    if not (key.exists() or key.is_symlink()) or keychain_keyed(data_dir):
-        return False
-    return _chain_begun_in(conn)
+    return not keychain_keyed(data_dir) and folder_log_here(conn, data_dir)
 
 
 def keychain_never_keyed(data_dir: Path) -> bool:
@@ -106,14 +112,15 @@ def _verify(conn: sqlite3.Connection, data_dir: Path, key: IntegrityKey, at: str
     from .audit_verify import Verifier
 
     tables = tuple(DATA_COLUMNS)
-    close_window(data_dir, key, time.time(), log_now(conn, tables))
-    ring = KeyRing((), key, False)
+    closing = close_window(data_dir, key, time.time(), log_now(conn, tables))
+    ring = KeyRing((), key, False, True)
     conn.execute("BEGIN")
     try:
         with lenient_text(conn):
             trusted = windows(data_dir, ring, False, log_now(conn, tables))
+            trusted += (closing.window,) if closing is not None else ()
             verifier = Verifier(Chain(conn, None, "data_folder"), ring, trusted)
-            _, bad, unsigned, _, unchecked = verifier.run()
+            _, bad, unsigned, _, _ = verifier.run()
     finally:
         conn.rollback()
     head = f"verified with the folder key at {at}"
@@ -123,13 +130,16 @@ def _verify(conn: sqlite3.Connection, data_dir: Path, key: IntegrityKey, at: str
         table, rowid = verifier.first_outside
         why = "carries no signature outside any recorded key store outage"
         return f"{head}{FOLDER_KEY_BROKEN}{_where(BadRow(table, rowid, why))}"
-    extra = []
+    if verifier.first_unchecked is not None:
+        # Round 5, defect 5: in a log the folder key signed, every signed row
+        # verifies with it; one signed with another key was not checked, so
+        # the log is not intact.
+        table, rowid = verifier.first_unchecked
+        return f"{head}{FOLDER_KEY_BROKEN}{_where(BadRow(table, rowid, ANOTHER_KEY))}"
     if unsigned:
         out = "written while the key store was unavailable"
-        extra.append(f"{_rows(unsigned, 'carries', 'carry')} no signature, {out}")
-    if unchecked:
-        extra.append(f"{_rows(unchecked, 'is', 'are')} signed with another key, so not checked")
-    return f"{head}: intact" + (f" ({'; '.join(extra)})" if extra else "")
+        return f"{head}: intact ({_rows(unsigned, 'carries', 'carry')} no signature, {out})"
+    return f"{head}: intact"
 
 
 def folder_key_check(conn: sqlite3.Connection, data_dir: Path) -> str:

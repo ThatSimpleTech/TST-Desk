@@ -47,7 +47,7 @@ from .audit_hash import (
 )
 from .audit_insert import ChainTx
 from .audit_key import IntegrityKey, KeyStore
-from .audit_key_store import open_window
+from .audit_key_store import Closing, Window, finish_close, open_window
 from .audit_log_now import log_now
 from .audit_marker import (
     chain_begun_state,
@@ -132,6 +132,8 @@ class Chain:
         # Set when a genesis was made for a log never chained: the "chain
         # begun" record is written once that genesis is committed (round 17).
         self._begun_to_record = False
+        # The outage window this run closed, until audit.db has a genesis to bind it to.
+        self._closing: Closing | None = None
 
     # ── Key ────────────────────────────────────────────────────────────
 
@@ -145,7 +147,13 @@ class Chain:
                 )
             self._info = info
             self._outage_since = info.outage_since
+            self._closing = info.closing
         return self._info
+
+    @property
+    def closing_window(self) -> Window | None:
+        """The window this run closed and will write once the chain began (round 5)."""
+        return self._closing.window if self._closing is not None else None
 
     def _signing_key(self) -> IntegrityKey | None:
         return self._key_info().key
@@ -209,6 +217,10 @@ class Chain:
         folder = self._data_dir
         if folder is None:
             return
+        if self._closing is not None and finish_close(
+            folder, self._closing, log_now(self._conn, CHAINED_TABLES)
+        ):
+            self._closing = None
         if self._begun_to_record:
             # Only once the genesis is committed (round 17): recorded before,
             # a full disk or a kill in between left the record without the

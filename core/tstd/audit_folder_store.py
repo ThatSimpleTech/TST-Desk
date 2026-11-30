@@ -12,11 +12,16 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from .audit_folder_switch import folder_key_check, keychain_never_keyed, switch_due, switch_why
+from .audit_folder_switch import (
+    folder_key_check,
+    folder_log_here,
+    keychain_never_keyed,
+    switch_why,
+)
 from .audit_guard import SET_ASIDE_LOCK, GuardedStore
 from .audit_hash import lenient_text
 from .audit_key import KeyStore
-from .audit_key_file import note_keychain_keyed
+from .audit_key_file import forget_keychain_keyed, note_keychain_keyed
 from .audit_tamper import file_identity, record_note, set_aside_kept
 from .logging import get_logger
 
@@ -49,8 +54,11 @@ class SwitchingStore(GuardedStore):
                 self._open_path()
             folder = self._db_path.parent
             self._switch_looked = True
-            if not switch_due(self._conn, folder) or not keychain_never_keyed(folder):
+            if not folder_log_here(self._conn, folder) or not keychain_never_keyed(folder):
                 return
+            # The keychain answered, so it decides: a folder record that it
+            # keyed this folder is not true (review round 5, defect 4).
+            forget_keychain_keyed(folder)
             result = folder_key_check(self._conn, folder)
             self._know_sessions()
             identity = self._identity

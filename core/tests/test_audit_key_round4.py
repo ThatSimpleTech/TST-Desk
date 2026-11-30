@@ -12,6 +12,7 @@ keychain is always a fake (:mod:`tests.audit_key_helpers`).
 from __future__ import annotations
 
 import os
+import sqlite3
 import time
 from pathlib import Path
 
@@ -31,6 +32,7 @@ from tests.audit_key_helpers import (
 )
 from tstd import audit_key, audit_key_store, keychain
 from tstd.audit import AuditStore
+from tstd.audit_chain import CHAINED_TABLES
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_handlers import _check
 from tstd.audit_hash import sign
@@ -38,6 +40,7 @@ from tstd.audit_integrity import BROKEN, NOT_VERIFIED, VERIFIED
 from tstd.audit_key import IntegrityKey
 from tstd.audit_key_file import KEYED_FILE
 from tstd.audit_key_store import OUTAGES_FILE
+from tstd.audit_log_now import log_now
 from tstd.audit_queries import export_jsonl
 from tstd.audit_rows import read_found
 from tstd.audit_tamper import TamperNote, read_notes
@@ -279,8 +282,9 @@ def test_a_closed_and_an_open_window_with_one_start_do_not_crash_verify(
     db = tmp_path / "audit.db"
     chained(db, monkeypatch)
     start = audit_key_store.RUN_STARTED
+    marks = _marks_now(db)  # round 5: a window covers rows only of the file it names
     with (tmp_path / OUTAGES_FILE).open("a") as f:
-        f.write(f"window {start!r} {start + 1.0!r} turns=4:5 - {'0' * 16} {'0' * 64}\n")
+        f.write(f"window {start!r} {start + 1.0!r} turns=4:5 {marks} {'0' * 16} {'0' * 64}\n")
     store = AuditStore(db)  # the outage's start has the same time: this run's
     try:
         turns(store, 5, 6)
@@ -291,6 +295,15 @@ def test_a_closed_and_an_open_window_with_one_start_do_not_crash_verify(
         assert export_jsonl(store, tmp_path / "u.jsonl") == 1
     finally:
         store.close()
+
+
+def _marks_now(db: Path) -> str:
+    """The marks a window recorded on ``db`` as it is now carries."""
+    conn = sqlite3.connect(db)
+    try:
+        return audit_key_store.marks_text(log_now(conn, CHAINED_TABLES).marks)
+    finally:
+        conn.close()
 
 
 # ── Round 4, defect 4: rule A holds when the keychain cannot answer ──────

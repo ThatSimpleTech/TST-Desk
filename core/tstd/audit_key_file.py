@@ -8,9 +8,14 @@ Also the record that the OS keychain keyed this folder,
 ``audit.keychain-keyed`` (review round 4, defect 4): written when the
 keychain first holds the folder's key or its chain-begun record, or the log
 the folder key signed is set aside for it (:mod:`tstd.audit_folder_switch`),
-and again by any run that reads the key there and finds the record gone. With it present the
-key in the data folder never signs (rule A holds when the keychain cannot
-answer). Anything at its path counts, even a file that cannot be read.
+and again by any run that reads the key there and finds the record gone.
+It counts only when the keychain cannot answer (review round 5, defect 4:
+when the keychain answers, it decides); then, present, the key in the data
+folder never signs (rule A). A regular file at its path counts, even one
+that cannot be read; anything else there (a FIFO, a link, a folder) is not
+the record, is ignored and Doctor names it (round 5, defect 3). A run whose
+keychain answers that it never keyed this folder removes the record
+(:func:`forget_keychain_keyed`).
 """
 
 from __future__ import annotations
@@ -25,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from .audit_files import publish_private
+from .audit_files import publish_private, side_kind
 from .logging import get_logger
 
 log = get_logger("tstd.audit_key")
@@ -118,9 +123,40 @@ def file_mint(path: Path) -> IntegrityKey | None:
 
 
 def keychain_keyed(data_dir: Path) -> bool:
-    """Whether this folder records that the OS keychain keyed it."""
+    """Whether this folder records that the OS keychain keyed it. Opens nothing.
+
+    A regular file counts, readable or not, and so does a path whose entry
+    cannot even be looked at; anything that is not a regular file does not.
+    """
+    return side_kind(data_dir / KEYED_FILE) in ("ok", "unreadable")
+
+
+def keyed_record_ignored(data_dir: Path) -> bool:
+    """Whether something that is not a regular file is at the record's path (round 5)."""
+    return side_kind(data_dir / KEYED_FILE) == "not_regular"
+
+
+def forget_keychain_keyed(data_dir: Path) -> None:
+    """Remove the record: the keychain answered that it never keyed this folder. Never raises.
+
+    Left in place it would, on a later run whose keychain cannot answer,
+    keep the key in the data folder from signing and make the rows it signed
+    read as changed (review round 5, defect 4).
+    """
     path = data_dir / KEYED_FILE
-    return path.exists() or path.is_symlink()
+    if side_kind(path) == "absent":
+        return
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        log.warning(
+            "could not remove the data folder's record that the OS keychain keyed it",
+            extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
+        )
+        return
+    log.warning("the OS keychain never keyed this data folder: its record saying so was removed")
 
 
 def note_keychain_keyed(data_dir: Path) -> None:

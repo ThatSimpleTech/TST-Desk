@@ -22707,3 +22707,101 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   delete it (the file's rows then read "not chain-checked").
 - A crash between the rename and the note leaves the file kept with no note:
   its rows read "not chain-checked", and Doctor does not name it.
+
+## 2026-11-30 — TD-5420: review round 5 of the audit key store rules (Class B, within rules A-D)
+
+A fifth independent review of 12eff3dd found five defects; the approved rules
+A, C, D and the replaced B stand. Tests: `core/tests/test_audit_key_round5.py`
+(each fails on 12eff3dd).
+
+- **1. `audit.key` trusted during a keychain outage.** With the keychain
+  locked or no secret service, `known_keys` gave the verifier `audit.key`, so
+  a log re-signed with a planted key read "integrity: verified". Rule D: with
+  `audit.key_store: keychain`, `audit.key` signs only on a computer with no
+  keychain helper, for a folder without `audit.keychain-keyed`, so only then
+  does it vouch for rows or windows (`KeyRing.file_trusted`). With a helper
+  installed, a row or genesis signed with it is a break ("signed with the
+  data-folder key") whether or not the keychain answers. The review asked
+  whether a legitimate case exists: one does. A log signed under
+  `data_folder`, then `keychain` set while the keychain cannot answer: that
+  log is still at audit.db waiting for its switch (no `audit.keychain-keyed`).
+  Its folder-key rows are then not verified, not a break (Doctor fails, naming
+  them; both exports work, not verified), and the first run whose keychain
+  answers sets it aside or, if the keychain keyed the folder, names the rows.
+- **2. Windows bound to their file.** A window closed before the genesis
+  existed was signed with marks `-` and spans from -1, and `-` matched every
+  later audit.db. Now a table's mark names its genesis row (table, bound,
+  digest, time made; `audit_log_now`), known as soon as the chain begins and
+  fixed for the file's life. A window is never written with marks `-`: one a
+  run must close before audit.db has a genesis is kept (spans read before the
+  run's first row) and written when the run's chain begins; this run trusts
+  it meanwhile, since it read the spans itself. A table with no genesis gets
+  no span (its rows are not chained; the genesis made next covers them by
+  digest). A window covers a table's rows only while that table's genesis is
+  the one it recorded. A genesis written in an outage can be covered by a
+  window: it is unsigned for the same reason the outage's rows are. An export
+  of rows whose only protection is an unsigned genesis says
+  `integrity: not verified, key store unavailable from <start> to <end>`, and
+  that is accurate: no key ever signed them. Changed after the window was
+  written (the review's zeroed costs with the digest recomputed), the genesis
+  no longer matches the window, and they are a break; changed before it, they
+  still read "not verified".
+- **3. Side files.** Every audit side file is opened like `audit.key`:
+  regular files only, `O_NONBLOCK` and `O_NOFOLLOW`, type checked before and
+  after opening, read up to a cap (4 MiB for `audit.key-store-outages` and
+  `audit.tampered.json`), and appended to only as a regular file
+  (`audit_files`). The outages file when it is anything else is neither read
+  nor written, recording goes on, and Doctor's `audit` row names it;
+  `audit.keychain-keyed` that is not a regular file does not count as the
+  record and is named; `audit.tampered.json` that is not a regular file is a
+  note that cannot be read ("…is not a regular file, so it was not read"),
+  named, and replaced by the next note written. `audit.key-store-unavailable`
+  no longer exists in this build, so there was nothing to change.
+- **4. A planted `audit.keychain-keyed`.** Rule A: when the keychain answers,
+  it decides. A run whose keychain holds neither this folder's key nor its
+  chain-begun record ignores the record and removes it (left, it would make a
+  later outage run treat the honest folder-key log as keychain-keyed and read
+  its rows as changed); `data_folder` then applies, and with `keychain` the
+  folder key's log is set aside as usual. The record counts only when the
+  keychain cannot answer, including when its helper is gone.
+- **5. "intact" with rows signed with another key.** In a log the folder key
+  signed, every signed row and genesis must verify with it. One signed with
+  another key makes the switch's result "verified with the folder key at
+  <time>: broken at row N of <table> (signed with another key)" (or "the start
+  of <table>'s chain (…)" for a genesis), which Doctor and both exports treat
+  as any "broken at row N".
+- **On main** (the review: the file key trusted while the keychain is
+  unavailable, and the plain read of `audit.tampered.json`): both are the code
+  fixes 1 and 3 change on this branch, so they are fixed here when it merges;
+  main itself is not touched by this change.
+
+Remaining disclosed gaps, worded as in `docs/configuration.md`:
+
+- During an outage nothing outside the data folder can be read, so that run
+  trusts every window the file holds, and someone who can write the folder can
+  make a break read "not verified" until a run reads the keychain again.
+- Rows a keychain run wrote after it last recorded reading the keychain (its
+  start or its last chain check) can be stripped of their signatures and
+  covered by a forged open window before the next start.
+- A whole `audit.db` made up between runs (every table's genesis rewritten,
+  unsigned) with a forged open window reads as another file, so the last
+  keychain read does not bound it, and the next keychain run calls it not
+  verified (never verified): like deleting the file, which the chain never
+  claimed to detect.
+- With `data_folder` in effect while the keychain cannot answer, someone who
+  can write the data folder can re-sign every row and genesis with a key of
+  their own; Doctor and the exports then say the key is in the data folder,
+  and the first run that can read the keychain names the rows.
+- Someone who can write the folder can make that case too, by deleting
+  `audit.keychain-keyed` and planting `audit.key`: the rows then read not
+  verified, never verified, until the keychain answers.
+- A genesis written during an outage is unsigned and is covered by the window
+  like the outage's rows, so the rows before the chain began read
+  `integrity: not verified, key store unavailable from <start> to <end>`. That
+  is accurate: no key ever signed them. Changed before the window was written,
+  they still read so; changed after, the genesis no longer matches the window,
+  and they are a break.
+- Deleting the outage file turns the rows it covered into breaks; so does
+  putting something that is not a regular file at its path.
+- The folder-key check, its note, and a crash between the rename and the note:
+  as worded in the round 4 entry above.

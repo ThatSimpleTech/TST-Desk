@@ -33,6 +33,7 @@ from tstd.audit_integrity import NOT_VERIFIED, VERIFIED
 from tstd.audit_key import IntegrityKey
 from tstd.audit_key_file import KEYED_FILE
 from tstd.audit_key_store import OUTAGES_FILE
+from tstd.audit_outage_lines import parse_time
 from tstd.audit_queries import _COLUMNS, export_csv, export_jsonl
 from tstd.audit_tamper import NOTE_FILE
 from tstd.audit_verify import FOLDER_KEY_WHY
@@ -208,7 +209,7 @@ def test_rule_c_a_moved_start_is_raised_to_the_last_keychain_read(
     """
     db = tmp_path / "audit.db"
     ring = chained(db, monkeypatch)
-    seen = audit_key_store._time(ring.items[audit_key.seen_account(tmp_path)].split(" ")[1])
+    seen = parse_time(ring.items[audit_key.seen_account(tmp_path)].split(" ")[1])
     assert seen is not None
     with (tmp_path / OUTAGES_FILE).open("a") as f:
         f.write("start 1.0 - -\n")

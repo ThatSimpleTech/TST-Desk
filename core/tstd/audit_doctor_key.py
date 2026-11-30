@@ -85,14 +85,27 @@ def key_failures(report: ChainReport) -> tuple[list[str], list[str]]:
     """What makes the row fail, and the fixes for it."""
     details: list[str] = []
     fixes: list[str] = []
-    if report.unchecked:
+    elsewhere = report.unchecked - report.folder_key_unchecked
+    if elsewhere:
         details.append(
-            f"{report.unchecked} audit rows could not be checked: their integrity key is not "
+            f"{elsewhere} audit rows could not be checked: their integrity key is not "
             "available here, so they cannot be vouched for"
         )
         fixes.append(
             "Unlock the OS keychain and run Doctor again. Rows signed on another computer or "
             "in another data folder can only be checked there"
+        )
+    if report.folder_key_unchecked:
+        # Round 5, defect 1: never trusted while a keychain helper is installed.
+        details.append(
+            f"{report.folder_key_unchecked} audit rows are signed with the key in the data "
+            "folder (audit.key), and the OS keychain could not be asked whether it keyed this "
+            "folder, so they cannot be vouched for"
+        )
+        fixes.append(
+            "Unlock the OS keychain and restart TST Desk: if it never keyed this folder, the "
+            "log is then checked with audit.key and set aside; if it did, those rows read as "
+            "changed"
         )
     inside = report.unsigned - report.unsigned_outside
     if inside:
@@ -126,11 +139,24 @@ def _ignored_text(count: int) -> str:
     )
 
 
+def _side_file_text(name: str) -> str:
+    """Review round 5, defect 3: a side file that is not a regular file (or too large)."""
+    if name == "audit.keychain-keyed":
+        then = "it does not count as the record that the OS keychain keyed this folder"
+    else:
+        then = "no key store outage is read from it or recorded in it"
+    return (
+        f"{name} in the data folder is not a regular file of the size TST Desk writes, so "
+        f"it is ignored: {then}. Remove it and restart TST Desk"
+    )
+
+
 def key_warnings(report: ChainReport) -> list[str]:
     note = _store_note(report)
     warnings: list[str] = [note] if note is not None else []
     if report.outage_lines_ignored:
         warnings.append(_ignored_text(report.outage_lines_ignored))
+    warnings += [_side_file_text(name) for name in report.side_files_ignored]
     if report.key_source == "file" and report.key_store == "data_folder":
         warnings.append(
             f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, as "

@@ -11,7 +11,10 @@ in the data folder instead (:mod:`tstd.audit_key_file`). A keychain that is
 locked, timed out, has no secret service running, or fails is an outage:
 no key file is made or used, and rows are recorded unsigned inside a
 recorded outage window (:mod:`tstd.audit_key_store`). The audit log never
-stops for a missing key store.
+stops for a missing key store. Nor does ``audit.key`` vouch for rows then
+(review round 5, defect 1): with a keychain helper installed, a row signed
+with it is a break, or not verified while the log it signed waits to be set
+aside (:func:`known_keys`).
 
 ``audit.key_store: data_folder`` (a deliberate choice, never a fallback)
 keeps the key in ``audit.key``, but only for a folder the keychain has never
@@ -75,8 +78,10 @@ KeyStore = Literal["keychain", "data_folder"]
 #: keychain helper on this computer, no secret service running (Linux;
 #: decided as "error", only named apart for Doctor), or anything else.
 Answer = Literal["found", "missing", "locked", "unavailable", "no_service", "error"]
-#: Rule A: whether the keychain holds this folder's key or chain-begun record.
-FolderState = Literal["never", "keyed", "unknown"]
+#: Rule A: whether the keychain holds this folder's key or chain-begun record:
+#: it answers that it does, that it holds neither, cannot answer, or there is
+#: no keychain helper on this computer to ask (it holds nothing).
+FolderState = Literal["never", "keyed", "unknown", "absent"]
 #: Why the key in the data folder was not simply used (rule A): data_folder
 #: ignored because the keychain holds this folder's key or record; because
 #: the folder records that the keychain keyed it (``audit.keychain-keyed``),
@@ -99,6 +104,13 @@ class KeyRing:
     keychain: tuple[IntegrityKey, ...]
     file: IntegrityKey | None
     file_unreadable: bool
+    #: Whether ``file`` may vouch for rows when no keychain key is here: the
+    #: data folder is the key store (rule D; review round 5, defect 1).
+    file_trusted: bool = False
+    #: The log ``file`` signed is at audit.db waiting to be set aside, and the
+    #: keychain could not say whether it keyed this folder: rows that key
+    #: signed are not verified, not a break (:func:`known_keys`).
+    folder_waiting: bool = False
 
 
 def folder_id(data_dir: Path) -> str:
@@ -218,15 +230,15 @@ def data_folder_state(data_dir: Path) -> FolderState:
     """Rule A: whether the keychain already keyed this folder. Reads only.
 
     "keyed" when it holds this folder's key or its chain-begun record,
-    "never" when it answers it holds neither, "unknown" otherwise (locked,
-    no secret service, failing, or no keychain helper to ask).
+    "never" when it answers it holds neither, "absent" when there is no
+    keychain helper to ask (it holds nothing, but cannot say so), "unknown"
+    otherwise (locked, no secret service, failing).
     """
     answer, _ = keychain_get(integrity_key_account(data_dir))
     if answer == "found":
         return "keyed"
     if answer == "unavailable":
-        # No keychain helper on this computer: it holds nothing.
-        return "never"
+        return "absent"
     if answer != "missing":
         return "unknown"
     begun, _ = keychain_get(chain_begun_account(data_dir))
@@ -294,19 +306,30 @@ def resolve_key(
 
 
 def known_keys(
-    data_dir: Path | None, current: IntegrityKey | None, store: KeyStore = "keychain"
+    data_dir: Path | None,
+    current: IntegrityKey | None,
+    store: KeyStore = "keychain",
+    waiting: bool = False,
 ) -> KeyRing:
     """Every key verification can use. Nothing is created.
 
     ``current`` is the key this store signs with. The keychain is read for
     this folder's account and the old shared one, unless it is locked, or
     ``store`` is ``data_folder``.
+
+    Rule D (review round 5, defect 1): with ``store`` keychain, ``audit.key``
+    vouches for rows only on a computer with no keychain helper, for a folder
+    that does not record the keychain keyed it: the only case it signs. With
+    a helper installed it never does, whether or not the keychain answers
+    this run, since anyone who can write the data folder can plant it.
+    ``waiting``: the log it signed is at audit.db to be set aside
+    (:func:`tstd.audit_folder_switch.switch_due`) in a run that cannot sign.
     """
     if data_dir is None:
         return KeyRing((current,) if current is not None else (), None, False)
+    state, from_file = read_key_file(data_dir / KEY_FILE)
     if store == "data_folder":
-        state, from_file = read_key_file(data_dir / KEY_FILE)
-        return KeyRing((), from_file, state == "unreadable")
+        return KeyRing((), from_file, state == "unreadable", True)
     found: list[IntegrityKey] = []
     if current is not None and current.source == "keychain":
         found.append(current)
@@ -319,5 +342,5 @@ def known_keys(
         legacy = _keychain_key(LEGACY_ACCOUNT)[1]
         if legacy is not None and legacy.key_id not in {k.key_id for k in found}:
             found.append(legacy)
-    state, from_file = read_key_file(data_dir / KEY_FILE)
-    return KeyRing(tuple(found), from_file, state == "unreadable")
+    folder_store = answer == "unavailable" and not keychain_keyed(data_dir)
+    return KeyRing(tuple(found), from_file, state == "unreadable", folder_store, waiting)
