@@ -10,6 +10,7 @@ from a fixed "unanchored" marker, and Doctor and export fail.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -18,7 +19,7 @@ import pytest
 from tests.audit_chain_helpers import FakeKeychain, fill, raw
 from tstd import keychain as keychain_module
 from tstd.audit import MIGRATIONS, AuditStore
-from tstd.audit_chain import CHAINED_TABLES, ChainBroken
+from tstd.audit_chain import CHAINED_TABLES
 from tstd.audit_doctor import UNANCHORED_FIX, audit_doctor_row
 from tstd.audit_hash import UNANCHORED
 from tstd.audit_marker import MARKER_FILE, chain_begun_account
@@ -101,8 +102,11 @@ def _assert_unanchored(db: Path, tmp_path: Path) -> None:
         assert row.status == "fail"
         assert row.fix == UNANCHORED_FIX
         assert "Unlock the OS keychain and restart TST Desk" in UNANCHORED_FIX
-        with pytest.raises(ChainBroken):
-            export_jsonl(store, tmp_path / "out.jsonl")
+        # Not tampering, by the manager's decision: the export works, not verified.
+        out = tmp_path / "out.jsonl"
+        assert export_jsonl(store, out) == 1
+        (call,) = [json.loads(line) for line in out.read_text().splitlines()]
+        assert call["integrity"].startswith("integrity: not verified, key store unavailable since ")
     finally:
         store.close()
 

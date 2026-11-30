@@ -4,9 +4,11 @@ Unlike the usage export, a log whose chain fails still exports: the rows
 are the evidence, and the header says the check failed and where. Both
 formats lead with the check:
 
-- JSONL: the first line is ``{"chain": {...}}``; every later line is a row.
+- JSONL: the first line is ``{"chain": {...}, "integrity": "..."}``; every
+  later line is a row.
 - CSV: the first two lines are a header row and a value row for the check
-  (``chain_status``, ``chain_detail``, ...); the third is the rows' header.
+  (``chain_status``, ``chain_detail``, ..., ``integrity``); the third is the
+  rows' header.
   No ``#`` comment line: spreadsheet tools have no comment syntax and
   would show it as data anyway, while two plain rows read as a small table
   above the big one. A program skips two lines (``skiprows=2``).
@@ -27,6 +29,11 @@ The header names the files the rows came from that were chain-checked
 were not (``unchecked_sources``: a kept file, writes kept in memory, audit.db
 read from disk by a run in memory). With any of the second, the status is
 never ``ok``.
+
+``integrity`` is the line the usage export carries too
+(:mod:`tstd.audit_integrity`): ``integrity: verified``, ``integrity: not
+verified, key store unavailable since <time>`` and the like, or
+``integrity: broken``.
 """
 
 from __future__ import annotations
@@ -44,6 +51,7 @@ from typing import IO, Any, Literal, cast
 
 from .audit_chain import ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row
+from .audit_integrity import NOT_VERIFIED, VERIFIED, VERIFIED_FOLDER_KEY, Integrity
 from .audit_tamper import TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .audit_wire import ROW_COLUMNS, AuditChainCheck, AuditRow, ChainStatus
@@ -61,6 +69,7 @@ CHAIN_COLUMNS = (
     "checked_sources",
     "unchecked_sources",
     "checked_at",
+    "integrity",
 )
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
 
@@ -158,6 +167,19 @@ def in_memory_check(
     return _with_sources(check, sources, None)
 
 
+def integrity_line(check: AuditChainCheck, verdict: Integrity) -> str:
+    """``verdict``'s line, never "verified" with rows from a file no check covers."""
+    names = check.unchecked_sources
+    if not names:
+        return verdict.text
+    why = f"the rows read from {', '.join(names)} are not chain-checked"
+    if verdict.text in (VERIFIED, VERIFIED_FOLDER_KEY):
+        return f"{NOT_VERIFIED}, {why}"
+    if verdict.text.startswith(NOT_VERIFIED):
+        return f"{verdict.text}; {why}"
+    return verdict.text
+
+
 def _record(row: AuditRow) -> dict[str, Any]:
     """One row as the export writes it, its times in ISO-8601 UTC, every text scrubbed."""
     data = row.model_dump()
@@ -192,14 +214,17 @@ def _owner_only(path: Path) -> Iterator[IO[str]]:
         yield f
 
 
-def write_jsonl_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> int:
-    out.write(json.dumps({"chain": _header(chain)}, ensure_ascii=False) + "\n")
+def write_jsonl_to(
+    out: IO[str], chain: AuditChainCheck, rows: list[AuditRow], integrity: str
+) -> int:
+    head = {"chain": _header(chain), "integrity": integrity}
+    out.write(json.dumps(head, ensure_ascii=False) + "\n")
     for row in rows:
         out.write(json.dumps(_record(row), ensure_ascii=False) + "\n")
     return len(rows)
 
 
-def write_csv_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> int:
+def write_csv_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow], integrity: str) -> int:
     writer = csv.writer(out)
     check = _header(chain)
     writer.writerow(CHAIN_COLUMNS)
@@ -215,6 +240,7 @@ def write_csv_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> 
             _cell("; ".join(check["checked_sources"])),
             _cell("; ".join(check["unchecked_sources"])),
             _cell(check["checked_at"]),
+            _cell(integrity),
         ]
     )
     writer.writerow(ROW_COLUMNS)
@@ -225,12 +251,12 @@ def write_csv_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> 
 
 
 def write_export(
-    fmt: ExportFormat, chain: AuditChainCheck, rows: list[AuditRow], path: Path
+    fmt: ExportFormat, chain: AuditChainCheck, rows: list[AuditRow], path: Path, integrity: str
 ) -> int:
     """Write the export to ``path``, owner-only. Returns the rows written."""
     write = write_csv_to if fmt == "csv" else write_jsonl_to
     with _owner_only(path) as f:
-        return write(f, chain, rows)
+        return write(f, chain, rows, integrity)
 
 
 def export_path(exports: Path, fmt: ExportFormat) -> Path:

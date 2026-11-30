@@ -60,6 +60,7 @@ from .audit_conn import (
     opens_as_sqlite,
     said,
 )
+from .audit_key import KeyStore
 from .audit_spend import unreadable_files
 from .audit_structure import StructureMismatch, newer_schema, schema_cookie, structure_problem
 from .audit_tamper import (
@@ -99,8 +100,10 @@ class GuardedStore:
     _conn: sqlite3.Connection
     _chain: Chain
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, key_store: KeyStore = "keychain") -> None:
         self._db_path = db_path
+        # Where the integrity key is kept (``audit.key_store``), read once at start.
+        self._key_store: KeyStore = key_store
         # Where rows go: the path, or memory once a new file could not be used.
         self._live = db_path
         self._cookie: int | None = None
@@ -172,7 +175,8 @@ class GuardedStore:
 
     def _adopt(self, conn: sqlite3.Connection, identity: tuple[int, int] | None) -> None:
         self._conn = conn
-        self._chain = Chain(conn, None if is_memory(self._live) else self._db_path.parent)
+        folder = None if is_memory(self._live) else self._db_path.parent
+        self._chain = Chain(conn, folder, self._key_store)
         self._identity = identity
         self._cookie = None
 

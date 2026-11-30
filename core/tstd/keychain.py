@@ -42,6 +42,16 @@ class KeychainUnavailable(KeychainError):
     """No keychain can be used on this computer: no backend, or its helper is missing."""
 
 
+class KeychainNoService(KeychainError):
+    """Linux: no secret service is running, or there is no session bus (TD-5420).
+
+    A plain :class:`KeychainError` to every caller: the keyring may only be
+    unreachable for this run (KeePassXC not yet started, a run with no
+    session bus), so nothing may treat it as "no keychain here" and mint a
+    key in its place. It is its own type only so Doctor can say what to do.
+    """
+
+
 class KeychainLockedError(KeychainError):
     """The login keychain is locked or its password drifted (TD-1105).
 
@@ -62,6 +72,14 @@ _LOCKED_MARKERS = (
     "interaction not allowed",
     "is locked",
     "locked collection",
+)
+
+# stderr substrings that mean no secret service answered on the session bus,
+# or there is no session bus, matched case-insensitively (TD-5420).
+_NO_SERVICE_MARKERS = (
+    "was not provided by any .service files",
+    "org.freedesktop.dbus.error.serviceunknown",
+    "cannot autolaunch d-bus",
 )
 
 _LOCKED_GUIDANCE = (
@@ -131,9 +149,12 @@ def _classify_cli_failure(stderr_text: str, fallback: str) -> KeychainError:
     """Map keychain-CLI stderr to the right error type.
 
     Locked/drifted keychains get KeychainLockedError with unlock guidance;
-    anything else keeps the raw stderr in a plain KeychainError.
+    anything else keeps the raw stderr in a plain KeychainError, a
+    KeychainNoService when no secret service answered.
     """
     low = stderr_text.lower()
+    if any(marker in low for marker in _NO_SERVICE_MARKERS):
+        return KeychainNoService(f"{fallback}: {stderr_text}")
     if any(marker in low for marker in _LOCKED_MARKERS):
         return KeychainLockedError(_LOCKED_GUIDANCE)
     return KeychainError(f"{fallback}: {stderr_text}")

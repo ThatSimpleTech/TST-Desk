@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .audit import AuditStore, audit_db_path
 from .audit_conn import cannot_write, said
+from .audit_key import KeyStore
 from .audit_tamper import UNMOVED, note_earlier_kept, record_note, set_aside_kept
 from .logging import get_logger
 from .store_recovery import Recovery
@@ -28,18 +29,19 @@ MEMORY = Path(":memory:")
 
 
 def open_audit_store(
-    data_dir: Path, *, earlier_version: bool = False
+    data_dir: Path, *, earlier_version: bool = False, key_store: KeyStore = "keychain"
 ) -> tuple[AuditStore, Recovery | None]:
     """The daemon's audit store, and what was done to open it, if anything.
 
     ``earlier_version``: the folder was last run by a version before the
     hash chain, so each kept file it left goes into the note (review round 5).
+    ``key_store``: ``audit.key_store``, where the integrity key is kept.
     """
     path = audit_db_path(data_dir)
     if earlier_version:
         note_earlier_kept(data_dir)
     try:
-        store = AuditStore(path)
+        store = AuditStore(path, key_store)
     except (sqlite3.Error, OSError) as exc:
         first = exc
     else:
@@ -57,7 +59,7 @@ def open_audit_store(
         data_dir, kept.name if kept is not None else "", why if kept else f"{UNMOVED}: {why}"
     )
     try:
-        store = AuditStore(path)
+        store = AuditStore(path, key_store)
     except (sqlite3.Error, OSError) as exc:
         return _in_memory(f"{error}; then {exc}")
     fields = {"error": error}

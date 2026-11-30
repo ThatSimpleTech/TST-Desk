@@ -20,7 +20,14 @@ import pytest
 from tests.audit_chain_helpers import fill
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_chain import BadRow, ChainReport
-from tstd.audit_export import CHAIN_COLUMNS, chain_check, in_memory_check, write_export
+from tstd.audit_export import (
+    CHAIN_COLUMNS,
+    chain_check,
+    in_memory_check,
+    integrity_line,
+    write_export,
+)
+from tstd.audit_integrity import of_report
 from tstd.audit_rows import read_all
 from tstd.audit_verify import UNANCHORED_WHY
 from tstd.audit_wire import ROW_COLUMNS, AuditFilters
@@ -42,10 +49,12 @@ def _break(db: Path) -> None:
 
 
 def _export(tmp_path: Path, store: AuditStore, fmt: str) -> tuple[Path, int]:
-    chain = chain_check(store.verify_chain())
+    report = store.verify_chain()
+    chain = chain_check(report)
     rows = read_all(store, AuditFilters())
     path = tmp_path / "exports" / f"audit.{fmt}"
-    return path, write_export("csv" if fmt == "csv" else "jsonl", chain, rows, path)
+    line = integrity_line(chain, of_report(report))
+    return path, write_export("csv" if fmt == "csv" else "jsonl", chain, rows, path, line)
 
 
 def test_jsonl_leads_with_the_chain_check_of_an_intact_log(tmp_path: Path) -> None:
@@ -56,7 +65,7 @@ def test_jsonl_leads_with_the_chain_check_of_an_intact_log(tmp_path: Path) -> No
         store.close()
     lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     head, rows = lines[0], lines[1:]
-    assert set(head) == {"chain"}
+    assert set(head) == {"chain", "integrity"}
     assert head["chain"]["status"] == "ok" and head["chain"]["first_bad"] is None
     assert head["chain"]["rows_checked"] > 0 and "intact" in head["chain"]["detail"]
     assert count == len(rows) == 7

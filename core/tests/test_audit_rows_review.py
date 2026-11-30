@@ -25,6 +25,7 @@ from tstd.audit import MIGRATIONS, AuditStore, audit_db_path
 from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import said
 from tstd.audit_export import chain_check, export_path, write_export
+from tstd.audit_integrity import VERIFIED
 from tstd.audit_rows import AuditUnreadable, read_all, read_found, read_page
 from tstd.audit_rows_check import table_since
 from tstd.audit_tamper import NOTE_FILE, TamperNote
@@ -145,7 +146,7 @@ def test_rows_from_a_kept_file_are_never_called_intact(tmp_path: Path) -> None:
     assert check.unchecked_sources == [kept.name]
     assert kept.name in check.detail and "not chain-checked" in check.detail
     path = tmp_path / "out.csv"
-    write_export("csv", check, found.rows, path)
+    write_export("csv", check, found.rows, path, VERIFIED)
     lines = list(csv.reader(io.StringIO(path.read_text(encoding="utf-8"))))
     header = dict(zip(lines[0], lines[1], strict=True))
     assert header["chain_status"] == "unchecked"
@@ -239,7 +240,7 @@ def test_the_export_header_is_scrubbed(tmp_path: Path, fmt: str) -> None:
         checked_at="2026-11-30T09:00:00+00:00",
     )
     path = tmp_path / f"x.{fmt}"
-    write_export("csv" if fmt == "csv" else "jsonl", chain, [], path)
+    write_export("csv" if fmt == "csv" else "jsonl", chain, [], path, VERIFIED)
     text = path.read_text(encoding="utf-8")
     assert SECRET not in text and TOKEN not in text
     assert "[REDACTED]" in text
@@ -361,9 +362,9 @@ def test_two_exports_in_the_same_second_never_share_a_file(tmp_path: Path) -> No
     assert len(names) == 50
     chain = AuditChainCheck(status="ok", detail="d", checked_at="t")
     path = export_path(tmp_path, "jsonl")
-    write_export("jsonl", chain, [], path)
+    write_export("jsonl", chain, [], path, VERIFIED)
     with pytest.raises(FileExistsError):
-        write_export("jsonl", chain, [], path)
+        write_export("jsonl", chain, [], path, VERIFIED)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX device")

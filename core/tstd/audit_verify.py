@@ -46,6 +46,11 @@ class Verifier:
         trusted = ring.keychain if self._from_keychain else (ring.file,) if ring.file else ()
         self._keys = {k.key_id: k for k in trusted}
         self._folder_key_id = ring.file.key_id if ring.file is not None else None
+        # The folder key the keychain kept when its own key was first made:
+        # it vouches for a table's rows only before the keychain's key signs
+        # one there, so a later row signed with it is still caught.
+        self._kept = ring.folder_kept if self._from_keychain else None
+        self._keychain_signed = False
         self.rows = 0
         self.unsigned = 0
         self.unsigned_since: float | None = None
@@ -100,6 +105,9 @@ class Verifier:
         if not _is_hex(mac, HEX64) or not _is_hex(key_id, HEX16):
             return BadRow(table, rowid, "has a malformed signature")
         key = self._keys.get(key_id)
+        kept = self._kept
+        if key is None and kept is not None and key_id == kept.key_id:
+            key = None if self._keychain_signed else kept
         if key is None:
             if self._from_keychain and key_id == self._folder_key_id:
                 return BadRow(table, rowid, FOLDER_KEY_WHY)
@@ -109,9 +117,11 @@ class Verifier:
             return None
         if not mac_matches(key, message, mac):
             return BadRow(table, rowid, "has a signature that does not match its contents")
+        self._keychain_signed = self._keychain_signed or key is not kept
         return None
 
     def _table(self, table: str, genesis: tuple[Any, ...] | None) -> BadRow | None:
+        self._keychain_signed = False
         if genesis is None:
             why = UNANCHORED_WHY if table in self._chain.unanchored else REMOVED_WHY
             return BadRow(table, None, why)

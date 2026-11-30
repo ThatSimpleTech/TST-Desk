@@ -22344,3 +22344,100 @@ field plus plumbing through dispatch; and the audit pairs a result, a card
 and a decision with its call by id, so the second call's row and result
 would still be ambiguous there. Two calls alike in one reply is a provider
 fault; showing both runs on their own, in both views, says what is known.
+
+## 2026-11-30 — TD-5420: no secret service, `audit.key_store`, and the export gate (Class B, the manager's decision)
+
+The 0.5.14 packaged check: on Linux with no keyring running, `secret-tool`
+fails at once ("was not provided by any .service files"). A log upgraded from
+0.5.13 never got its chain over its old rows (the keychain cannot say whether
+it was chained, so by design no genesis is made), Doctor's audit row stayed
+failed, and both exports refused, taking away the usage export those users
+had in 0.5.13.
+
+**Reverted: reading "no secret service" as no keychain.** The first fix
+classified that stderr as `KeychainUnavailable`, so the data folder decided.
+An independent review rejected it: a keyring that is only unreachable for a
+run (no session bus, KeePassXC not yet started) would then mint `audit.key`
+and sign with it, and once the keyring was back Doctor reported the rows
+"changed" for good. The classification is main's again: an unknown answer
+that begins no chain, which heals on the next run that can read the
+keychain. The stderr is now `KeychainNoService`, a plain `KeychainError` to
+every caller (the audit key's answer `no_service` decides exactly as
+`error`), named apart only so Doctor can say what to do.
+
+**The manager's decision**, quoted: "1. Doctor says it plainly: 'No secret
+service is running. Start your keyring once and restart TST Desk, or set
+audit.key_store: data_folder.' Also list it under known limits in the notes.
+2. Add the opt-in `audit.key_store: data_folder` (the default is the
+keychain). It's a deliberate user choice, so it never mints a key by
+accident. Document it in the admin guide, and allow the managed policy file
+to lock it. 3. Don't take away the export. A chain that hasn't begun because
+the key store is unavailable is not tampering. In that case both exports
+still work, with the header saying 'integrity: not verified, key store
+unavailable since <time>'. Refuse an export only when the chain is actually
+broken (a bad link or MAC, or a set-aside tampered file). That keeps 0.5.13's
+usage export working for these users."
+
+- **Doctor.** With the no-service answer, the audit row's fix is exactly that
+  sentence, for an unanchored chain and for unchecked or unsigned rows; its
+  status is unchanged (it still fails: the rows cannot be vouched for). A
+  locked or failing keychain keeps its own text.
+- **`audit.key_store`** (`AuditConfig`, `extra="forbid"`): `keychain`
+  (default) or `data_folder`. Read once when the daemon starts and passed to
+  every `AuditStore` it opens, so the writer and Doctor's reader agree; a
+  change applies at the next start. With `data_folder` the key and the
+  "chain begun" record never consult the keychain: `audit.key` is made if
+  missing (0600, never replaced), the record is `audit.chain-begun`, and the
+  chain begins at once over existing rows, as on a computer with no keychain.
+  Doctor's row is a **warning**, not ✓: "integrity key not in the OS keychain",
+  saying `audit.key_store: data_folder` chose it. A ✓ would claim a protection
+  the folder key does not give (anyone who can write the folder can rewrite
+  the log). A managed policy locks it like any key (generic `lock:` handling).
+- **Switching back to `keychain`.** Before this, a keychain key made for a
+  folder whose rows the folder key signed made those rows fail as "signed
+  with the data-folder key", the review's "changed for good". Now, when the
+  keychain answers that it holds no key for the folder and a readable
+  `audit.key` exists, that key is copied into the keychain first
+  (`audit-folder-key-<folder id>`), then the keychain's own key is made.
+  Verification trusts the copy (never the file) for a table's rows only
+  before the first row the keychain's key signed there, so a folder key
+  planted later, or a row signed with the old key after the switch, still
+  fails. The copy is made only when the keychain also holds no "chain begun"
+  record for the folder (it knows nothing of it): a keychain that lost only
+  its key item copies nothing, so a key planted then is not trusted. The same
+  rule covers a folder whose first runs could not use the keychain (review
+  round 1, item 1 made those rows fail once the keychain held a key): before
+  the keychain knew the folder, the file key was its only protection anyway. Rejected: adopting `audit.key` as the keychain key (a leaked folder
+  key would keep signing new rows), and trusting the folder key by a marker
+  file (anyone who can write the folder could write the marker).
+- **The export gate** (`audit_integrity`). Refused: a bad link, hash or MAC, a
+  genesis that does not hold, a removed marker, a changed table, a log set
+  aside as `tampered`, and, keeping their current handling, one set aside as
+  `damaged` (a file SQLite could not open cannot be told from one damaged on
+  purpose) and a kept file whose spend cannot be read (the export would
+  understate it). A log `audit.db` that could not be read for the check just
+  now still refuses too: nothing was checked, so a break could hide, and the
+  next try checks it. Not verified, handed out: an unanchored chain, a
+  `newer` set-aside (not tampering), and a run in memory. Rows whose key is
+  not here (`unchecked`) are not verified once the folder recorded its key
+  store unavailable, or with `data_folder` (the keychain's key is not read);
+  with the key store answering, they are a break (a made-up key id). With the
+  keychain unreadable, a made-up key id cannot be told from the real one.
+  Unsigned rows are not verified only when this folder recorded its key store
+  unavailable at or before the first of them; otherwise they are a break,
+  since nulling a MAC and rehashing the rows after it needs no key. With a
+  record, a MAC nulled on a later row cannot be told from a row written
+  unsigned, nor can a forged record: stated in the docs.
+- **The time.** `audit.key-store-unavailable` (0600, `unavailable <epoch>`, no
+  secret) in the data folder: written once, the first time a run cannot use
+  the key store (keychain locked, failing or with no secret service; no key
+  to sign with; or the chain-begun record unreadable), never replaced, and
+  removed when the chain begins with a key. A computer with no keychain at all
+  whose folder key works writes none: the folder is its key store.
+- **Where the line goes.** The audit export already has a header: the line is
+  an `integrity` key beside `chain` (JSONL) and a last `integrity` column in
+  the check's rows (CSV). The usage export has none, and scripts read every
+  JSONL line as a record and the CSV's first line as its columns; a line
+  before the rows would break exactly the 0.5.13 export the decision keeps.
+  So it is an `integrity` field on every record (the last CSV column), the
+  same text in each.

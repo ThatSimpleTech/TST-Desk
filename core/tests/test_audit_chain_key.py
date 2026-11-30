@@ -15,7 +15,8 @@ from tests.audit_chain_helpers import FakeKeychain, fill, raw, rehash
 from tstd import audit_key
 from tstd.audit import AuditStore
 from tstd.audit_doctor import audit_doctor_row
-from tstd.audit_key import KEY_FILE, LEGACY_ACCOUNT, IntegrityKey, publish_private, resolve_key
+from tstd.audit_files import publish_private
+from tstd.audit_key import KEY_FILE, LEGACY_ACCOUNT, IntegrityKey, resolve_key
 from tstd.audit_verify import FOLDER_KEY_WHY
 
 posix_not_root = pytest.mark.skipif(

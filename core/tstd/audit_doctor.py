@@ -17,6 +17,13 @@ UNANCHORED_FIX = (
     "rows of these tables cannot be vouched for."
 )
 
+#: The keychain could not answer because no secret service is running (Linux;
+#: the 0.5.14 packaged check). Said instead of the unlock fixes.
+NO_SERVICE_FIX = (
+    "No secret service is running. Start your keyring once and restart TST Desk, "
+    "or set audit.key_store: data_folder."
+)
+
 SET_ASIDE_FIX = (
     "Keep each set-aside file as it is: it is the evidence. Find out who could write to "
     "the data folder. TST Desk records in the new audit.db. Once this is dealt with, "
@@ -85,12 +92,22 @@ def _failures(report: ChainReport) -> tuple[list[str], list[str]]:
             "If no key store was available then, this is expected; otherwise treat these "
             "rows as changed. Make the OS keychain available so new rows are signed"
         )
+    if report.no_secret_service and fixes:
+        # The keychain did not answer at all: say what to do, not "unlock it".
+        fixes = [NO_SERVICE_FIX.rstrip(".")]
     return details, fixes
 
 
 def _warnings(report: ChainReport) -> list[str]:
     warnings: list[str] = []
-    if report.key_source == "file":
+    if report.key_source == "file" and report.key_store == "data_folder":
+        warnings.append(
+            f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, as "
+            "audit.key_store: data_folder chose, so anyone who can write that folder can "
+            "rewrite the log unseen. Set audit.key_store: keychain and restart TST Desk to "
+            "keep new rows' key in the OS keychain"
+        )
+    elif report.key_source == "file":
         warnings.append(
             f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, so anyone who "
             "can read that folder can rewrite the log unseen. Make the OS keychain "
@@ -289,6 +306,10 @@ def _with_warnings(row: DiagnosticCheck, report: ChainReport) -> DiagnosticCheck
     return DiagnosticCheck(name=row.name, status=row.status, detail=detail, fix=row.fix)
 
 
+def _unanchored_fix(report: ChainReport) -> str:
+    return NO_SERVICE_FIX if report.no_secret_service else UNANCHORED_FIX
+
+
 def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
     rows = f"{report.rows_checked} rows checked"
     if report.set_aside:
@@ -311,7 +332,7 @@ def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
                 f"The audit log {'cannot be vouched for' if unanchored else 'was changed'}: "
                 f"{report.first_bad.describe()} ({rows} before it)."
             ),
-            fix=UNANCHORED_FIX if unanchored else _BROKEN_FIX,
+            fix=_unanchored_fix(report) if unanchored else _BROKEN_FIX,
         )
     details, fixes = _failures(report)
     warnings = _warnings(report)

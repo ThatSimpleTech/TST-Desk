@@ -558,3 +558,12 @@ connectors:
     gmail_host: gmail.googleapis.com
     timeout_seconds: 20
     sign_in_timeout_seconds: 300
+
+# Where the audit log's integrity key is kept (TD-5420). keychain (the
+# default) keeps it in the OS keychain. data_folder keeps it in audit.key
+# in the data folder and never asks the keychain: choose it on a computer
+# with no secret service running (a Linux desktop without a keyring). It
+# protects the log only from someone who cannot write the data folder.
+# Takes effect when TST Desk restarts; a managed policy can lock it.
+audit:
+  key_store: keychain

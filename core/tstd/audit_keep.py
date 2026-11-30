@@ -46,6 +46,7 @@ from .audit_conn import cannot_write, is_corrupt, is_memory, said
 from .audit_guard import SET_ASIDE_LOCK, GuardedStore, _Failure
 from .audit_hash import lenient_text
 from .audit_insert import ChainTx
+from .audit_key import KeyStore
 from .audit_ops import RowsOp, SessionOp, WriteOp, kept_spend, kept_tables
 from .audit_pending import PendingWrites
 from .audit_structure import StructureMismatch
@@ -69,7 +70,7 @@ def cannot_yet(exc: BaseException) -> bool:
 class KeepingStore(GuardedStore):
     """:class:`GuardedStore` with the keep-and-replay write path; see the module docstring."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, key_store: KeyStore = "keychain") -> None:
         self._pending = PendingWrites()
         self._write_lock = threading.RLock()
         # Set by begin_closing; ``_lost_at_close`` is how many were lost before it.
@@ -79,7 +80,7 @@ class KeepingStore(GuardedStore):
         self._waits_short: sqlite3.Connection | None = None
         # The error the last kept op raised, so the writer can tell kept from lost.
         self._kept_error: BaseException | None = None
-        super().__init__(db_path)
+        super().__init__(db_path, key_store)
 
     def _folder(self) -> Path | None:
         return None if is_memory(self._db_path) else self._db_path.parent

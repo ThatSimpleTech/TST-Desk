@@ -257,13 +257,16 @@ def test_no_key_store_at_all_still_records_unsigned_rows(db: Path) -> None:
         store.close()
 
 
-def test_file_signed_rows_fail_once_the_keychain_holds_the_key(
+def test_file_signed_rows_still_verify_once_the_keychain_holds_the_key(
     store: AuditStore, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rows signed while the keychain could not be used no longer vouch once it can.
+    """Rows the file key signed before the keychain knew this folder still verify (TD-5420).
 
-    They cannot be told apart from rows someone re-signed with a key they
-    put in the data folder (review round 1, item 1).
+    The keychain, asked for the first time, holds nothing of this folder, so
+    the file key was its only key: it is copied into the keychain before the
+    keychain's own key is made. A row signed with the file key after the
+    keychain's key signed one in that table still fails, as a key someone put
+    in the data folder would (review round 1, item 1).
     """
     store.close()
     keychain = FakeKeychain(monkeypatch)
@@ -273,10 +276,16 @@ def test_file_signed_rows_fail_once_the_keychain_holds_the_key(
         ids = [r[0] for r in again._conn.execute("SELECT key_id FROM turns ORDER BY id")]
         assert len(set(ids)) == 2
         assert keychain.key_for("audit-integrity-key-") is not None
+        assert keychain.key_for("audit-folder-key-") is not None
         report = again.verify_chain()
-        assert report.key_source == "keychain"
-        assert report.first_bad is not None
-        assert report.first_bad.table == "sessions"
+        assert report.ok and report.key_source == "keychain", report.first_bad
+        assert audit_doctor_row(report).status == "ok"
+        again.append_turn("s1", 5, "brain", 1, 0.5, 0.1, ts=2100.0)
+        last = again._conn.execute("SELECT MAX(id) FROM turns").fetchone()[0]
+        folder_key = audit_key.read_key_file(db.parent / audit_key.KEY_FILE)[1]
+        rehash(again, db, "turns", last, folder_key)
+        report = again.verify_chain()
+        assert report.first_bad is not None and report.first_bad.rowid == last
         assert "data-folder key" in report.first_bad.why
         assert audit_doctor_row(report).status == "fail"
     finally:

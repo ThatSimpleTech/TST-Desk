@@ -1903,6 +1903,21 @@ class NetworkConfig(BaseModel):
         return value
 
 
+class AuditConfig(BaseModel):
+    """Where the audit log's integrity key is kept (TD-5420).
+
+    ``keychain`` (the default) keeps it in the OS keychain, with ``audit.key``
+    in the data folder only while the keychain cannot be used. ``data_folder``
+    is a deliberate choice for a computer with no secret service: the key is
+    ``audit.key`` alone and the keychain is never asked. Read when the daemon
+    starts.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    key_store: Literal["keychain", "data_folder"] = "keychain"
+
+
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
@@ -2010,6 +2025,7 @@ class ModelConfig(BaseModel):
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     network: NetworkConfig = Field(default_factory=NetworkConfig)
+    audit: AuditConfig = Field(default_factory=AuditConfig)
     # Language servers (TD-5139). User config only; none by default.
     lsp: LspConfig = Field(default_factory=LspConfig)
 

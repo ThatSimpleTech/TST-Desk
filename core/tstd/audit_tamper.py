@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .audit_key import publish_private
+from .audit_files import publish_private
 from .data_version import read_only
 from .logging import get_logger
 from .store_recovery import stamp

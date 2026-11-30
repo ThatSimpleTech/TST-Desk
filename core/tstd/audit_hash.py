@@ -98,3 +98,19 @@ def lenient_text(conn: sqlite3.Connection) -> Iterator[None]:
         yield
     finally:
         conn.text_factory = before
+
+
+def rows_digest(
+    conn: sqlite3.Connection, table: str, cols: tuple[str, ...], through: int | None
+) -> tuple[int, str, int]:
+    """Bound, digest and count of ``table``'s rows up to ``through`` (all when None)."""
+    where = "" if through is None else f" WHERE rowid <= {int(through)}"
+    cur = conn.execute(f"SELECT rowid, {', '.join(cols)} FROM {table}{where} ORDER BY rowid")
+    digest = hashlib.sha256()
+    last = count = 0
+    for row in cur:
+        last = int(row[0])
+        count += 1
+        line = canonical(last, dict(zip(cols, row[1:], strict=True))) + "\n"
+        digest.update(line.encode("utf-8", "surrogatepass"))
+    return (last if through is None else through), digest.hexdigest(), count

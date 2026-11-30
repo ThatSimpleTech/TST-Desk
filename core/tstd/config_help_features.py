@@ -280,6 +280,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "NetworkConfig.proxy": "A proxy for requests that leave this computer: an http or "
     "https address with its host and port, and no password. A model on this computer "
     "never uses it.",
+    "AuditConfig.key_store": "keychain keeps the audit key in the OS keychain. data_folder "
+    "keeps it in audit.key in the data folder, for a computer with no secret service; "
+    "anyone who can write that folder could then rewrite the log. Restart to apply.",
     "McpToolSearchConfig.mode": "auto holds schemas back past threshold_percent of a tier's "
     "window; always holds them back; off sends them all.",
     "McpToolSearchConfig.threshold_percent": (

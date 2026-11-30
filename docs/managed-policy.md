@@ -38,6 +38,7 @@ lock:
   shell.read_only.enabled: false
   remote.bind: ""                # remote attach stays off
   policy.skip_all: false         # "Skip all approvals" stays off
+  audit.key_store: keychain      # the audit key stays in the OS keychain
 allow:
   model_hosts: [api.openai.com, models.example.org]
   mcp_servers: [github, "npx -y @modelcontextprotocol/server-filesystem"]
@@ -82,7 +83,12 @@ unreadable.
   (`presets.<name>.brain_every_message`). Pinning `active_preset` needs that
   model to be on the computer; it cannot then be removed, and "Add a model"
   is refused (it makes the new one the default). A copy made with Duplicate
-  is allowed, since it does not become the default. `policy.skip_all` is the one key
+  is allowed, since it does not become the default. `audit.key_store` locks
+  where the audit log's integrity key is kept: `keychain` keeps a person from
+  moving it into the data folder, and `data_folder` sets it for computers
+  with no secret service (`docs/configuration.md`, `audit`). It is read when
+  TST Desk starts, so a changed lock applies at the next start.
+  `policy.skip_all` is the one key
   that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
   lock that names a key this version does not know, pins a value the key
   does not take, or does not fit this computer's `config.yaml` (a key of a

@@ -298,15 +298,16 @@ def test_a_log_held_locked_is_not_set_aside_as_damaged(
 
     from tstd import audit_open
     from tstd.audit import audit_db_path
+    from tstd.audit_key import KeyStore
 
     data = tmp_path / "data"
     AuditStore(audit_db_path(data)).close()
     real = audit_open.AuditStore
 
-    def locked(path: Path) -> AuditStore:
+    def locked(path: Path, key_store: KeyStore = "keychain") -> AuditStore:
         if str(path) == str(audit_db_path(data)):
             raise sqlite3.OperationalError("database is locked")
-        return real(path)
+        return real(path, key_store)
 
     monkeypatch.setattr(audit_open, "AuditStore", locked)
     store, recovery = audit_open.open_audit_store(data)

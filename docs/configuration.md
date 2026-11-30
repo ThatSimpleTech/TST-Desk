@@ -1598,10 +1598,56 @@ are not contacted. The
 `SSL_CERT_FILE` environment variable still works when the daemon is started
 from a shell; `network.ca_file` is the way that also reaches the desktop app.
 
-### The audit log's integrity key (no setting)
+### `audit`
 
-Nothing in `config.yaml` turns the audit log's hash chain off or moves its key
-(TD-5420). Every row of `audit.db` is chained (its hash covers its row number
+Where the audit log's integrity key is kept (TD-5420). Nothing turns the hash
+chain itself off.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `key_store` | `keychain` \| `data_folder` | `keychain` | `keychain` keeps the key in the OS keychain, as below. `data_folder` keeps it in `audit.key` in the data folder and never asks the keychain, for the key or for the record that the chain began: choose it on a computer with no secret service running (a Linux desktop without a keyring). Read when TST Desk starts, so a change takes effect at the next start. A managed policy can lock it (`docs/managed-policy.md`). |
+
+<!-- verify: model -->
+```yaml
+audit:
+  key_store: data_folder
+```
+
+With `data_folder`, `audit.key` is made if it is missing (0600, complete before
+it appears, never replaced), the record that the chain began is the file
+`audit.chain-begun`, and the chain begins at once over the rows already there,
+as on a computer with no keychain at all. Doctor's `audit` row warns
+"integrity key not in the OS keychain" and says `audit.key_store: data_folder`
+chose it: anyone who can write the data folder, or read it or a backup of it,
+can rewrite the log unseen. It is a deliberate choice, so it is never made for
+you: a keyring that is only unreachable for one run never gets a key minted in
+the folder in its place.
+
+Switching back to `keychain`: the next start finds no key in the keychain for
+this folder, copies the readable `audit.key` into the keychain first (account
+`audit-folder-key-<folder id>`), then makes the keychain's own key, which signs
+every new row. The rows the folder key signed still verify, with that copy, as
+long as they come before the first row the keychain's key signed in their
+table; a row signed with the folder key after that fails ("signed with the
+data-folder key"), so a key put in the folder later is never trusted. Leaving
+`audit.key` in place does no harm; the keychain holds its own copy. Switching
+from `keychain` to `data_folder`: rows the keychain's key signed are not read
+with it any more, so they count as rows whose key is not here (not verified,
+below), until you switch back.
+
+On Linux, `secret-tool` fails at once when no secret service is running on the
+session bus ("was not provided by any .service files", D-Bus `ServiceUnknown`)
+or there is no session bus ("Cannot autolaunch D-Bus"). That is not read as "no
+keychain on this computer": the keyring may only be unreachable for this run
+(KeePassXC not yet started, a run with no session bus), and minting
+`audit.key` then would leave rows signed with a folder key that Doctor reports
+as changed once the keyring is back. It is an unknown answer, like a locked
+keychain: an upgraded log's chain does not begin over its old rows, and
+Doctor's `audit` row fails with "No secret service is running. Start your
+keyring once and restart TST Desk, or set audit.key_store: data_folder." Both
+exports still work meanwhile (below).
+
+Every row of `audit.db` is chained (its hash covers its row number
 and its non-NULL values) and signed with an HMAC key kept in the OS keychain
 under an account of its own for each data folder,
 `audit-integrity-key-<first 16 hex of SHA-256 of the folder's absolute path>`.
@@ -1610,7 +1656,8 @@ that the account is empty: any other failure never replaces it (that run uses
 `audit.key` if there is one, or records unsigned). The shared
 `audit-integrity-key` of the first chained builds is still read, so their rows
 verify. While the keychain holds the key, a row signed with any other key
-fails, including a key in the data folder.
+fails, including a key in the data folder, except the folder key the keychain
+copied when it first made its own key (switching back, below).
 
 When the keychain cannot be used (none on this computer, locked, or slow to
 answer) the key is `audit.key` in the data folder, created owner-only and never
@@ -1715,10 +1762,38 @@ Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
 unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
-only be checked there). The usage export refuses whenever Doctor's row fails
-for the rows themselves (writes lost at a quit, a full disk or past the 10,000
-do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
-row naming its file in a `source` column, so it adds up to the usage report.
+only be checked there).
+
+The usage export refuses only when the chain is actually broken: a row that
+fails its link, hash or signature, a genesis that does not hold, a chain marker
+removed, a table whose columns changed, a log set aside as changed
+(`tampered`) or one SQLite could not open (`damaged`, which cannot be told from
+one damaged on purpose), or a kept file whose spend cannot be read (the export
+would understate it). It also waits while `audit.db` cannot be read for the
+check at all (another program holds it), since nothing was checked. Writes lost
+at a quit, a full disk or past the 10,000 do not stop it: they are not in the
+file to check. When the key store could not be used to verify the rows, the
+export works and says so: a chain that could not begin over an upgraded log's
+rows because the keychain could not say whether it was chained, rows whose key
+is not readable here once this folder's key store was found unavailable (or
+with `audit.key_store: data_folder`, which never reads the keychain's key), and
+unsigned rows written after the key store was first found unavailable. Rows
+whose key is not here while the key store answered are a break. That time is
+kept in
+`audit.key-store-unavailable` (0600, a time and nothing else) in the data
+folder, written once and removed when the chain begins with a key. Unsigned
+rows without such a record, or from before it, are treated as a break, since
+nulling a signature and rehashing the rows after it needs no key; a signature
+nulled on a row written after that time cannot be told from one written
+unsigned (nor can a record written by someone who can write the folder). A log
+set aside as written by a newer TST Desk is not tampering either: the export
+works, not verified. The export holds the model calls of `audit.db` and every
+kept file, each row naming its file in a `source` column, so it adds up to the
+usage report, and what the check could say in an `integrity` column:
+`integrity: verified` (`integrity: verified, with the key in the data folder`
+for the folder key), `integrity: not verified, key store unavailable since
+<ISO-8601 UTC time>` (or the other reason). It is a field of every record, not
+a line before them, so a script that read the 0.5.13 export reads this one.
 An `audit.db` whose `schema_migrations` names a version this build does not
 know (a newer TST Desk migrated it, for example before a downgrade and
 "Continue with a backup", or someone wrote the row), in a folder not marked
@@ -1736,7 +1811,8 @@ A run whose audit log is in memory says the file was not checked; its row
 still fails while the note names a set-aside or a file on disk cannot be read,
 so marking the folder newer does not turn a failure into a warning. Its export
 holds the files on disk and this run's rows (source "this run (in memory)"),
-and refuses only when that row fails for the rows themselves. An edit,
+marked not verified, and refuses only when the note names a log set aside as
+changed or damaged, or a file on disk cannot be read. An edit,
 insertion, deletion or renumbering of any row but the newest in the current
 `audit.db` is detected; removing the newest rows, or the file, is not, a kept
 file's own rows are not checked, and anyone with the database and the key can
@@ -1831,7 +1907,9 @@ written. The file starts with the chain check:
 
 - JSONL: the first line is `{"chain": {"status": …, "detail": …, "first_bad": …,
   "rows_checked": …, "unsigned": …, "unchecked": …, "set_aside": […],
-  "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
+  "checked_sources": […], "unchecked_sources": […], "checked_at": …},
+  "integrity": …}`, where `integrity` is the usage export's line (above), or
+  `integrity: broken`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
   `session_id`, `tool`, `decision_class`, `decision`, `allowed_by`,
   `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
   UTC), `tool_call_id`, `worker_id`, `parent_call_id` (TD-5423: a child's
@@ -1840,7 +1918,7 @@ written. The file starts with the chain check:
   started, separated by spaces; empty otherwise),
   `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
-  `chain_detail`, …) and the second holds its values; the third is the rows'
+  `chain_detail`, …, `integrity`) and the second holds its values; the third is the rows'
   header and every later line a row, with `detail` as JSON. There is no `#`
   comment line: spreadsheets have no comment syntax and would show one as data
   anyway, while two plain rows read as a small table above the big one. A

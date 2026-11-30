@@ -246,9 +246,14 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   it, its own hash (over its row number and its values), and an HMAC made with an integrity key
   ([`audit_chain.py`](core/tstd/audit_chain.py)). Rows written before this existed are covered
   by one digest per table, taken when the chain began. Doctor checks the whole chain and names
-  the first bad row; an export of model calls refuses whenever Doctor's audit row fails for
-  the rows themselves (writes that were lost, below, do not stop it), and otherwise holds the rows of `audit.db` and every kept file below, each naming its file in a
-  `source` column, so it adds up to the usage report.
+  the first bad row; an export of model calls refuses only when the chain is actually broken
+  (a bad link, hash or signature, a removed marker, a log set aside as changed or damaged, a
+  kept file it cannot read, or unsigned rows no key-store outage explains; writes that were
+  lost, below, do not stop it). When the key store could not be used to verify the rows (no
+  secret service running, a locked keychain), it still works, and each row says
+  `integrity: not verified, key store unavailable since <time>`; otherwise
+  `integrity: verified`. It holds the rows of `audit.db` and every kept file below, each
+  naming its file in a `source` column, so it adds up to the usage report.
   Exactly what that guarantees:
   - an edit, an insertion, a deletion or a renumbering of any row before the newest is
     detected: the chain breaks there. Removing every chain marker is reported too ("the chain
@@ -328,12 +333,20 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   - the key lives in the OS keychain, one per data folder (`audit-integrity-key-<folder id>`),
     and is made only when the keychain says it holds none, so a failed read never replaces it.
     While the keychain holds it, only rows signed with it vouch: a row signed with a key in the
-    data folder fails, since anyone who can write that folder could have put one there;
+    data folder fails, since anyone who can write that folder could have put one there. The
+    one exception is the folder key the keychain itself copied when it first made its key for
+    a folder it knew nothing of (back from `audit.key_store: data_folder`, say): rows it signed
+    before the keychain's key signed one in their table still verify;
   - when the keychain cannot be used, the key is `audit.key` in the data folder (0600), and
     Doctor says "integrity key not in the OS keychain": then anyone who can read that folder
     has the key, and a full backup of the data folder holds it too, so whoever has the backup
     could forge the log. An `audit.key` that cannot be read is never replaced; that run
-    records unsigned rows;
+    records unsigned rows. A Linux computer with no secret service running is not "no
+    keychain": the keyring may only be unreachable for that run, so nothing is minted in its
+    place, and Doctor says "No secret service is running. Start your keyring once and restart
+    TST Desk, or set audit.key_store: data_folder." Setting `audit.key_store: data_folder` is
+    the deliberate choice to keep the key in `audit.key` alone, with the same exposure (a
+    managed policy can lock it either way);
   - a record that the log was chained (in the keychain, or `audit.chain-begun` in the data
     folder) stops anyone from making the chain start over on edited rows. It is copied to the
     keychain the first time TST Desk runs with a usable keychain. The file, like `audit.key`,
@@ -343,7 +356,7 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     before it counts as nothing), a log whose markers are gone is never started over: that
     run begins no chain at all, not even for its empty tables (a log with no rows still
     begins), Doctor's audit row fails ("unlock the OS keychain and restart TST Desk") and
-    export refuses. The first run that can read the keychain begins the chain over every row
+    both exports say the rows are not verified. The first run that can read the keychain begins the chain over every row
     then present, or reports it removed if the record is there. The exception is a computer
     with no keychain at all: there is nothing to read, so the `audit.chain-begun` file alone
     decides, which protects only against someone who cannot write the data folder;

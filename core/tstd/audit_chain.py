@@ -28,7 +28,6 @@ is not; anyone holding both the database and the key can rewrite history.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import sqlite3
 import threading
 import time
@@ -40,13 +39,19 @@ from .audit_hash import (
     HEX64,
     REMOVED,
     UNANCHORED,
-    canonical,
     genesis_message,
     lenient_text,
+    rows_digest,
     sign,
 )
 from .audit_insert import ChainTx
-from .audit_key import Answer, IntegrityKey, known_keys, resolve_key
+from .audit_key import Answer, IntegrityKey, KeyStore, known_keys, resolve_key
+from .audit_key_store import (
+    clear_unavailable,
+    note_unavailable,
+    store_unavailable,
+    unavailable_since,
+)
 from .audit_marker import (
     chain_begun_state,
     ensure_keychain_anchor,
@@ -109,9 +114,12 @@ SCHEMA_V9 = "\n".join(
 class Chain:
     """Chained inserts and verification for one connection. Thread-safe."""
 
-    def __init__(self, conn: sqlite3.Connection, data_dir: Path | None) -> None:
+    def __init__(
+        self, conn: sqlite3.Connection, data_dir: Path | None, key_store: KeyStore = "keychain"
+    ) -> None:
         self._conn = conn
         self._data_dir = data_dir
+        self._key_store: KeyStore = key_store
         self._lock = threading.Lock()
         self._key: IntegrityKey | None = None
         self._key_file_unreadable = False
@@ -135,7 +143,9 @@ class Chain:
     def _signing_key(self) -> IntegrityKey | None:
         # Looked up on first use, in the caller's (worker) thread.
         if not self._key_looked_up:
-            found = resolve_key(self._data_dir)
+            found = resolve_key(self._data_dir, self._key_store)
+            if self._data_dir is not None and store_unavailable(found):
+                note_unavailable(self._data_dir)
             self._key, self._key_file_unreadable = found.key, found.file_unreadable
             self._keychain_usable = found.keychain_usable
             self._key_answer = found.keychain_answer
@@ -207,6 +217,8 @@ class Chain:
             # genesis, and every later start called the log's chain removed.
             self._begun_to_record = False
             record_chain_begun(folder, self._keychain_usable)
+            if key is not None:
+                clear_unavailable(folder)
             return
         # A genesis or a chained row says the chain began here: a record lost
         # to a crash just after the genesis commit is written again, and one
@@ -263,8 +275,9 @@ class Chain:
             # Recorded by _begin once this genesis is committed (round 17).
             self._begun_to_record = folder is not None
         else:
-            if state == "unknown":
+            if state == "unknown" and folder is not None:
                 self.unanchored.update(intact)
+                note_unavailable(folder)
                 log.warning(
                     "audit chain not begun: the OS keychain could not say whether this log"
                     " was chained before",
@@ -281,15 +294,7 @@ class Chain:
         for table in intact:
             if state != "never" and table in filled:
                 continue
-            through, digest, _ = self.pre_chain_digest(table, None)
-            mac = sign(key, genesis_message(table, through, digest)) if key else None
-            self._conn.execute(
-                "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
-                " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
-                (table, through, digest, mac, key.key_id if key else None, now),
-            )
-            made[table] = digest
-            self._through[table] = through
+            made[table] = self._insert_genesis(table, key, now)
         return made
 
     def _late_genesis(self, key: IntegrityKey | None, genesis: dict[str, str]) -> dict[str, str]:
@@ -307,16 +312,19 @@ class Chain:
         for table in LATE_TABLES:
             if table in genesis or not self.shape(table).ok or self._has_rows(table):
                 continue
-            through, digest, _ = self.pre_chain_digest(table, None)
-            mac = sign(key, genesis_message(table, through, digest)) if key else None
-            self._conn.execute(
-                "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
-                " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
-                (table, through, digest, mac, key.key_id if key else None, now),
-            )
-            made[table] = digest
-            self._through[table] = through
+            made[table] = self._insert_genesis(table, key, now)
         return made
+
+    def _insert_genesis(self, table: str, key: IntegrityKey | None, now: float) -> str:
+        through, digest, _ = self.pre_chain_digest(table, None)
+        mac = sign(key, genesis_message(table, through, digest)) if key else None
+        self._conn.execute(
+            "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
+            " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (table, through, digest, mac, key.key_id if key else None, now),
+        )
+        self._through[table] = through
+        return digest
 
     def _has_rows(self, table: str) -> bool:
         return self._conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
@@ -338,19 +346,7 @@ class Chain:
 
     def pre_chain_digest(self, table: str, through: int | None) -> tuple[int, str, int]:
         """Bound, digest and count of rows up to ``through`` (all when None), a line each."""
-        cols = self.data_columns(table)
-        where = "" if through is None else f" WHERE rowid <= {int(through)}"
-        cur = self._conn.execute(
-            f"SELECT rowid, {', '.join(cols)} FROM {table}{where} ORDER BY rowid"
-        )
-        digest = hashlib.sha256()
-        last = count = 0
-        for row in cur:
-            last = int(row[0])
-            count += 1
-            line = canonical(last, dict(zip(cols, row[1:], strict=True))) + "\n"
-            digest.update(line.encode("utf-8", "surrogatepass"))
-        return (last if through is None else through), digest.hexdigest(), count
+        return rows_digest(self._conn, table, self.data_columns(table), through)
 
     def head(self, table: str) -> str:
         """The hash a new row in ``table`` links to. Never fails on a stored value.
@@ -384,7 +380,7 @@ class Chain:
         with self._lock:
             # Begin the chain if no insert has yet, so a fresh log verifies.
             self._begin(key)
-        ring = known_keys(self._data_dir, key)
+        ring = known_keys(self._data_dir, key, self._key_store)
         with self._lock:
             self._conn.execute("BEGIN")
             try:
@@ -396,6 +392,9 @@ class Chain:
             *found,
             key_source=self.key_state(),
             key_file_unreadable=self._key_file_unreadable or ring.file_unreadable,
+            key_store=self._key_store,
+            no_secret_service=self._key_answer == "no_service",
+            unavailable_since=unavailable_since(self._data_dir),
         )
 
     @property

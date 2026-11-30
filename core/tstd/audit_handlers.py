@@ -17,7 +17,14 @@ from typing import Protocol, TypeVar
 
 from .audit import AuditStore
 from .audit_conn import is_memory
-from .audit_export import chain_check, export_path, in_memory_check, write_export
+from .audit_export import (
+    chain_check,
+    export_path,
+    in_memory_check,
+    integrity_line,
+    write_export,
+)
+from .audit_integrity import of_in_memory, of_report
 from .audit_rows import AuditUnreadable, Page, read_found, read_page
 from .audit_spend import unreadable_files
 from .audit_tamper import read_notes
@@ -36,14 +43,20 @@ class StoreRead(Protocol):
     def __call__(self, read: Callable[[AuditStore], _T]) -> Awaitable[_T]: ...
 
 
-def _check(store: AuditStore, folder: Path, in_memory: bool, sources: list[str]) -> AuditChainCheck:
-    """The chain check, naming which of ``sources`` it covers and which it does not."""
+def _check(
+    store: AuditStore, folder: Path, in_memory: bool, sources: list[str]
+) -> tuple[AuditChainCheck, str]:
+    """The chain check, naming which of ``sources`` it covers, and the integrity line."""
     if in_memory:
         # Checking the in-memory log would vouch for a file it never read.
-        return in_memory_check(unreadable_files(folder, True), sources, read_notes(folder))
+        unreadable, notes = unreadable_files(folder, True), read_notes(folder)
+        check = in_memory_check(unreadable, sources, notes)
+        return check, integrity_line(check, of_in_memory(unreadable, notes))
     # The log this store records in, unless a failed set-aside left it in memory.
     checked = None if is_memory(store._live) else "audit.db"
-    return chain_check(store.verify_chain(), sources, checked)
+    report = store.verify_chain()
+    check = chain_check(report, sources, checked)
+    return check, integrity_line(check, of_report(report))
 
 
 def _unreadable(kind: str, e: Exception) -> str:
@@ -63,7 +76,7 @@ async def get_audit_rows(msg: GetAuditRows, read: StoreRead, folder: Path, in_me
     def _page(store: AuditStore) -> tuple[Page, AuditChainCheck | None]:
         page = read_page(store, filters, msg.cursor, msg.page_size, folder)
         first = msg.cursor is None
-        return page, (_check(store, folder, in_memory, page.sources) if first else None)
+        return page, (_check(store, folder, in_memory, page.sources)[0] if first else None)
 
     try:
         found = await read(_page)
@@ -89,14 +102,14 @@ async def export_audit(msg: ExportAudit, read: StoreRead, folder: Path, in_memor
     """
     filters: AuditFilters = msg.filters
 
-    def _rows(store: AuditStore) -> tuple[AuditChainCheck, list[AuditRow]]:
+    def _rows(store: AuditStore) -> tuple[tuple[AuditChainCheck, str], list[AuditRow]]:
         found = read_found(store, filters, folder)
         return _check(store, folder, in_memory, found.sources), found.rows
 
     path = export_path(folder / "exports", msg.format)
     try:
-        chain, rows = await read(_rows)
-        count = await asyncio.to_thread(write_export, msg.format, chain, rows, path)
+        (chain, integrity), rows = await read(_rows)
+        count = await asyncio.to_thread(write_export, msg.format, chain, rows, path, integrity)
     except AuditUnreadable as e:
         return _failed(msg.type, f"The audit export was not written: {e}")
     except OSError as e:

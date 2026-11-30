@@ -28,16 +28,13 @@ from pathlib import Path
 from typing import Literal
 
 from . import keychain
-from .audit_key import Answer, blocking, folder_id, keychain_get, publish_private
+from .audit_files import publish_private
+from .audit_key import Answer, blocking, chain_begun_account, keychain_get
 from .logging import get_logger
 
 log = get_logger("tstd.audit_marker")
 
 MARKER_FILE = "audit.chain-begun"
-
-
-def chain_begun_account(data_dir: Path) -> str:
-    return f"audit-chain-begun-{folder_id(data_dir)}"
 
 
 AnchorState = Literal["begun", "never", "unknown"]

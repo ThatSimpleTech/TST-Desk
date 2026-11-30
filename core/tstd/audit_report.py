@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
+from .audit_key import KeyStore
 from .audit_tamper import LostAtQuit, TamperNote
 
 KeyState = Literal["keychain", "file", "none"]
@@ -65,6 +66,12 @@ class ChainReport:
     #: What SQLite said when audit.db could not be read for the check just now
     #: (another program holding it locked; review round 12): nothing was checked.
     not_checked: str | None = None
+    #: ``audit.key_store``: the keychain, or the data folder by choice.
+    key_store: KeyStore = "keychain"
+    #: The keychain could not answer because no secret service is running (Linux).
+    no_secret_service: bool = False
+    #: When this folder's key store was first found unavailable, if it was.
+    unavailable_since: float | None = None
 
     @property
     def ok(self) -> bool:
