@@ -57,7 +57,6 @@ from .audit_queries import (
     export_csv,
     export_jsonl,
     session_spend,
-    session_spend_from_file,
     usage_rollup,
 )
 from .audit_writer import AuditWriter
@@ -3000,55 +2999,57 @@ class Daemon:
         return AuditStore(audit_db_path(self.data_dir))
 
     async def _prior_spend(self, session_id: str) -> PriorSpend:
-        """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable."""
-        recovery = self._audit_recovery
-        if recovery is not None and recovery.memory_only and audit_db_path(self.data_dir).exists():
-            # This run's log is in memory (the file was locked or not
-            # writable); the chat's spend is in the file, read read-only. If
-            # that fails too it is unknown, not $0: the chat pauses rather
-            # than get its budget back (TD-5403 review).
-            path = audit_db_path(self.data_dir)
-            return await asyncio.to_thread(session_spend_from_file, path, session_id)
+        """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable.
+
+        Read from the writer's store and every audit.db of the folder: the
+        files set aside (TD-5420, round 4) and, when this run's log is in
+        memory (locked, unwritable, a newer version's folder, or a file the
+        guard could not move), audit.db itself, read-only. If any of them
+        cannot be read the spend is unknown, not $0: the chat pauses rather
+        than get its budget back (TD-5403 review).
+        """
         writer = self._audit_writer
         if writer is not None:
-            return await writer.read_spend(session_id)
-        # No writer yet, and no log: nothing was spent. Opening one here
-        # created it in a thread nothing waits for, racing the writer's own
-        # open; the loser saw a half-done migration and the whole log was set
-        # aside as damaged (found while checking TD-5400). Only tests and
+            return await writer.read_spend(session_id, self.data_dir)
+        # No writer yet: the folder's files, read-only. Opening a store here
+        # created audit.db in a thread nothing waits for, racing the writer's
+        # own open; the loser saw a half-done migration and the whole log was
+        # set aside as damaged (found while checking TD-5400). Only tests and
         # harnesses start a chat before the writer opens.
-        if not audit_db_path(self.data_dir).exists():
-            return PriorSpend()
-
-        def _query() -> PriorSpend:
-            store = self._audit_reader()
-            try:
-                return session_spend(store, session_id)
-            finally:
-                store.close()
-
-        return await asyncio.to_thread(_query)
+        return await asyncio.to_thread(session_spend, None, session_id, self.data_dir)
 
     async def _usage_report(self) -> UsageReport:
-        """Every usage bucket, split by tier, from the audit store."""
+        """Every usage bucket, split by tier, from every audit.db of the folder.
+
+        Raises ``sqlite3.Error`` when one cannot be read (TD-5420, round 4).
+        """
+        folder = self.data_dir
+
+        def rows_of(store: AuditStore) -> list[UsageRollup]:
+            return [
+                UsageRollup(
+                    bucket=row.bucket,
+                    key=row.key,
+                    tier=row.tier,
+                    prompt_tokens=row.prompt_tokens,
+                    cached_prompt_tokens=row.cached_prompt_tokens,
+                    completion_tokens=row.completion_tokens,
+                    cost=row.cost,
+                    classifier_cost=row.classifier_cost,
+                )
+                for bucket, limit in _USAGE_LIMITS.items()
+                for row in usage_rollup(store, bucket, limit, folder)
+            ]
+
+        writer = self._audit_writer
+        if writer is not None:
+            # In the writer's turn, from its own store: a memory-only run counts too.
+            return UsageReport(seq=1, rows=await writer.read_store(rows_of))
 
         def _query() -> list[UsageRollup]:
             store = self._audit_reader()
             try:
-                return [
-                    UsageRollup(
-                        bucket=row.bucket,
-                        key=row.key,
-                        tier=row.tier,
-                        prompt_tokens=row.prompt_tokens,
-                        cached_prompt_tokens=row.cached_prompt_tokens,
-                        completion_tokens=row.completion_tokens,
-                        cost=row.cost,
-                        classifier_cost=row.classifier_cost,
-                    )
-                    for bucket, limit in _USAGE_LIMITS.items()
-                    for row in usage_rollup(store, bucket, limit)
-                ]
+                return rows_of(store)
             finally:
                 store.close()
 
@@ -5805,7 +5806,12 @@ class Daemon:
 
         # ── Usage and cost (TD-1706) ─────────────────────────────────
         if isinstance(msg, GetUsage):
-            return (await self._usage_report()).model_dump_json()
+            try:
+                return (await self._usage_report()).model_dump_json()
+            except sqlite3.Error as e:
+                # A kept audit.db that cannot be read: a short report would
+                # understate the spend (TD-5420, round 4).
+                return build_error("usage_unreadable", f"Usage could not be read: {e}")
 
         if isinstance(msg, ExportUsage):
             return await self._usage_export(msg.format)

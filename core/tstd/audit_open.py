@@ -2,8 +2,9 @@
 
 The audit log records the work; nothing depends on it. A file that is not
 a database or is cut short is kept aside as ``audit.db.damaged-<stamp>``
-(with its WAL files) and a new log is started. A data folder the daemon
-cannot write keeps this run's records in memory only. Either way the
+(its ``-wal`` and ``-shm`` under the same name) and a new log is started.
+A data folder the daemon cannot write keeps this run's records in memory
+only. Either way the
 daemon starts, and its windows are told (``store_recovered``, store
 ``audit``).
 """
@@ -14,28 +15,15 @@ import sqlite3
 from pathlib import Path
 
 from .audit import AuditStore, audit_db_path
+from .audit_conn import cannot_write
+from .audit_tamper import set_aside_kept
 from .logging import get_logger
-from .store_recovery import Recovery, set_aside
+from .store_recovery import Recovery
 
 log = get_logger("tstd.audit_open")
 
 #: The path sqlite reads as a database held in memory only.
 MEMORY = Path(":memory:")
-
-
-def _cannot_write(exc: sqlite3.Error) -> bool:
-    """The log could not be written now; it is not damaged, so it is not set aside.
-
-    A lock held past the wait (another process writing for a long time) is
-    one of these (TD-5403 review): this run keeps its log in memory.
-    """
-    text = str(exc).lower()
-    return (
-        "readonly" in text
-        or "read-only" in text
-        or "unable to open" in text
-        or "database is locked" in text
-    )
 
 
 def open_audit_store(data_dir: Path) -> tuple[AuditStore, Recovery | None]:
@@ -46,13 +34,11 @@ def open_audit_store(data_dir: Path) -> tuple[AuditStore, Recovery | None]:
     except (sqlite3.Error, OSError) as exc:
         first = exc
     error = str(first)
-    if isinstance(first, OSError) or (isinstance(first, sqlite3.Error) and _cannot_write(first)):
+    if isinstance(first, OSError) or (isinstance(first, sqlite3.Error) and cannot_write(first)):
         return _in_memory(error)
-    kept = set_aside(path)
-    for suffix in ("-wal", "-shm"):
-        side = path.with_name(path.name + suffix)
-        if side.exists():
-            set_aside(side)
+    # Its -wal and -shm keep their endings beside it, so the copy opens with
+    # its WAL and the spend in it is still read (TD-5420, round 4).
+    kept = set_aside_kept(path, "damaged")
     try:
         store = AuditStore(path)
     except (sqlite3.Error, OSError) as exc:

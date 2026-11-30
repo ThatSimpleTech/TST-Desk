@@ -37,10 +37,22 @@ class StructureMismatch(Exception):
         self.why = why
 
 
+def _text(value: object) -> str:
+    """Stored text read as bytes, so a name that is not UTF-8 differs instead of raising."""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
 def read_master(conn: sqlite3.Connection) -> frozenset[Entry]:
-    rows = conn.execute("SELECT type, name, tbl_name, sql FROM sqlite_master").fetchall()
+    # Read as BLOBs: a trigger named with bytes that are not UTF-8 made every
+    # read of sqlite_master raise, so every write failed (review round 4).
+    rows = conn.execute(
+        "SELECT CAST(type AS BLOB), CAST(name AS BLOB), CAST(tbl_name AS BLOB),"
+        " CAST(sql AS BLOB) FROM sqlite_master"
+    ).fetchall()
     return frozenset(
-        (str(t), str(n), str(tbl), s if s is None else str(s)) for t, n, tbl, s in rows
+        (_text(t), _text(n), _text(tbl), None if s is None else _text(s)) for t, n, tbl, s in rows
     )
 
 
@@ -92,7 +104,9 @@ def _sequence_problem(conn: sqlite3.Connection) -> str | None:
         e[1] for e in expected_master() if e[0] == "table" and "AUTOINCREMENT" in (e[3] or "")
     }
     seen: set[str] = set()
-    for name, seq in conn.execute("SELECT name, seq FROM sqlite_sequence").fetchall():
+    rows = conn.execute("SELECT CAST(name AS BLOB), seq FROM sqlite_sequence").fetchall()
+    for raw, seq in rows:
+        name = _text(raw)
         if name not in autoincrement:
             return f"sqlite_sequence names {_short(repr(name))}, which has no sequence"
         if name in seen:

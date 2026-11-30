@@ -253,15 +253,28 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     was removed"), and the log keeps recording. A value's type is part of its hash: a BLOB
     never hashes like the text of its hex;
   - the database's structure is not trusted either: it must be exactly what this version's
-    migrations make (every table, column, index, view and trigger), each `sqlite_sequence`
-    value must be sane, and every row is read back after it is written. A database that
-    differs (a trigger, a renamed or dropped table or column, an added index, a sequence at
-    its ceiling, a row not stored as written) is set aside as `audit.db.tampered-<stamp>`
-    with its `-wal` and `-shm` (0600, never deleted), and a new `audit.db` is started at once
-    with the row being written, so recording never stops. Doctor's audit row then fails,
-    naming the kept file and what differed, after every restart, until you delete
-    `audit.tampered.json` from the data folder. The rows before that are only in the kept
-    file. A folder written by a newer TST Desk is not checked (last point below);
+    migrations make (every table, column, index, view and trigger, a name that is not UTF-8
+    included), each `sqlite_sequence` value must be sane, and every row is read back after it
+    is written. A database that differs (a trigger, a renamed or dropped table or column, an
+    added index, a sequence at its ceiling, a row not stored as written) is set aside as
+    `audit.db.tampered-<stamp>`; one SQLite cannot read (garbage renamed over it, or a write
+    still "malformed" after one reopen and retry) as `audit.db.damaged-<stamp>`. Each keeps its
+    `-wal` and `-shm` beside it (0600, never deleted), and a new `audit.db` is started at once
+    with the whole write that was being made (a turn and its model calls together), so
+    recording never stops. This is done under one lock, so two writers never set aside two
+    files or lose a note. Doctor's audit row then fails, naming every kept file (none is ever
+    dropped from the note; a file that could not be moved is one entry with a count) and what
+    differed, after every restart, until you delete `audit.tampered.json` from the data
+    folder. If the file cannot be moved, that run records in memory. A folder written by a
+    newer TST Desk is not checked (last point below);
+  - spend and caps survive a set-aside: the rows before it are only in the kept file, but a
+    chat's spend (what its project's spend cap and today's totals count) and the usage report
+    are read from `audit.db` and every `audit.db.tampered-*` and `audit.db.damaged-*` in the
+    data folder, read-only, summed by chat, and from the file left in place when a run records
+    in memory. If any of those files cannot be read, the spend is unknown, not $0: each chat
+    pauses when its loop starts and says its earlier spend could not be read (Resume goes on
+    without it), and the usage report answers with an error, until that file is moved out of
+    the data folder. A kept file cannot say which chats it holds, so that is every chat;
   - deleting the newest rows, or the whole file, cannot be detected from the log alone;
   - someone who has both the database and the integrity key can rewrite history: it is
     evidence, not prevention;

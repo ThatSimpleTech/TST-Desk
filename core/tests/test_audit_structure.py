@@ -226,7 +226,7 @@ def test_a_file_that_cannot_be_moved_leaves_the_run_recording_in_memory(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Windows will not rename a file another process holds open."""
-    monkeypatch.setattr("tstd.audit_guard.set_aside_tampered", lambda _path: None)
+    monkeypatch.setattr("tstd.audit_guard.set_aside_kept", lambda _path, _kind: None)
     raw(db, _FORGE)
     store = AuditStore(db)
     try:

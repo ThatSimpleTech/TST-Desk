@@ -63,3 +63,54 @@ def connect(db_path: Path) -> sqlite3.Connection:
                 os.chmod(db_path.with_name(db_path.name + suffix), 0o600)
     conn.execute("PRAGMA foreign_keys=ON")
     return conn
+
+
+def open_read_only(path: Path) -> sqlite3.Connection:
+    """``path`` opened read-only: nothing is migrated, written, checkpointed or created.
+
+    ``mode=ro`` when a ``-wal`` is beside it, so its rows are read too. With
+    none, ``mode=ro`` alone made SQLite create ``-wal`` and ``-shm`` beside a
+    newer version's audit.db (UPGRADE-02: nothing there may change) or a
+    kept copy; ``immutable=1`` creates nothing and there is no WAL to miss.
+    Raises ``sqlite3.Error`` when it cannot be opened or is not a database.
+    """
+    path = Path(path).resolve()
+    wal = path.with_name(path.name + "-wal").exists()
+    uri = path.as_uri() + ("?mode=ro" if wal else "?mode=ro&immutable=1")
+    conn = sqlite3.connect(uri, uri=True, timeout=5)
+    try:
+        conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def cannot_write(exc: sqlite3.Error) -> bool:
+    """The log could not be written now; it is not changed or damaged, so it is not set aside.
+
+    A lock held past the wait (another process writing for a long time) is
+    one of these (TD-5403 review): this run keeps its log in memory.
+    """
+    text = str(exc).lower()
+    return (
+        "readonly" in text
+        or "read-only" in text
+        or "unable to open" in text
+        or "database is locked" in text
+    )
+
+
+#: SQLITE_CORRUPT and SQLITE_NOTADB, the primary result codes of a damaged file.
+_CORRUPT_CODES = (11, 26)
+
+
+def is_corrupt(exc: BaseException) -> bool:
+    """SQLite says the file is malformed or not a database at all."""
+    if not isinstance(exc, sqlite3.DatabaseError):
+        return False
+    code = getattr(exc, "sqlite_errorcode", None)
+    if isinstance(code, int) and code & 0xFF in _CORRUPT_CODES:
+        return True
+    text = str(exc).lower()
+    return "malformed" in text or "not a database" in text or "corrupt" in text

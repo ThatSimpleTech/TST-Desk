@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from .audit_chain import ChainReport
-from .audit_tamper import NOTE_FILE
+from .audit_tamper import NOTE_FILE, TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .protocol import DiagnosticCheck
 
@@ -91,9 +91,14 @@ def _warnings(report: ChainReport) -> list[str]:
     return warnings
 
 
+def _named(note: TamperNote) -> str:
+    text = f"{note.kept_as} ({note.why})" if note.kept_as else note.why
+    return f"{text} ({note.count} times, the last at {note.at})" if note.count > 1 else text
+
+
 def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
-    """An audit.db was set aside because its structure changed: fails until the note goes."""
-    kept = [f"{n.kept_as} ({n.why})" if n.kept_as else n.why for n in report.set_aside]
+    """An audit.db was set aside (changed or unreadable): fails until the note goes."""
+    kept = [_named(n) for n in report.set_aside]
     now = (
         f"the new log: {report.first_bad.describe()}"
         if report.first_bad is not None
@@ -103,8 +108,8 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
         name="audit",
         status="fail",
         detail=(
-            "The audit log's structure was changed outside TST Desk, so it was set aside "
-            f"and a new log started: {'; '.join(kept)}. Then {now}."
+            "The audit log was changed outside TST Desk or could not be read, so it was set "
+            f"aside and a new log started: {'; '.join(kept)}. Then {now}."
         ),
         fix=SET_ASIDE_FIX,
     )

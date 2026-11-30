@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING, Literal
 
 from .audit import AuditStore
 from .audit_chain import ChainBroken
+from .audit_spend import session_spend as spend_in_folder
+from .audit_spend import usage_totals
 
 if TYPE_CHECKING:
     from .cost import PriorSpend
@@ -136,28 +138,28 @@ _BUCKET_KEY: dict[UsageBucket, str] = {
 
 
 def usage_rollup(
-    store: AuditStore, bucket: UsageBucket, limit: int | None = None
+    store: AuditStore,
+    bucket: UsageBucket,
+    limit: int | None = None,
+    folder: Path | None = None,
 ) -> list[UsageRow]:
     """Token and cost totals per ``bucket`` per tier, most recent bucket first.
 
     ``limit`` caps the number of *buckets* returned, never the number of
     rows — a cap applied to rows would truncate a bucket mid-tier and
-    report a day as costing less than it did.
+    report a day as costing less than it did. Every database of the folder
+    is read, the audit.db files set aside included (TD-5420, round 4), and
+    one that cannot be read raises ``sqlite3.Error``; ``folder`` names the
+    data folder when ``store`` records in memory.
     """
-    key_expr = _BUCKET_KEY[bucket]
-    rows = store._conn.execute(
-        f"SELECT {key_expr}, tier, SUM(prompt_tokens), SUM(cached_prompt_tokens),"
-        " SUM(completion_tokens), SUM(cost), SUM(classifier_cost), MAX(day)"
-        f" FROM costs GROUP BY {key_expr}, tier"
-    ).fetchall()
+    totals = usage_totals(store, _BUCKET_KEY[bucket], folder)
 
     # Recency of a bucket is the latest day any of its tiers spent on.
     # Session ids do not sort chronologically, so the key alone cannot
     # order them; the day can, for all three bucket kinds.
     latest: dict[str, str] = {}
-    for key, _tier, _p, _c, _o, _cost, _cls, day in rows:
-        k = str(key)
-        latest[k] = max(latest.get(k, ""), str(day))
+    for (key, _tier), (*_sums, day) in totals.items():
+        latest[key] = max(latest.get(key, ""), day)
     keys = sorted(latest, key=lambda k: (latest[k], k), reverse=True)
     if limit is not None:
         keys = keys[:limit]
@@ -166,16 +168,16 @@ def usage_rollup(
     out = [
         UsageRow(
             bucket=bucket,
-            key=str(key),
-            tier=str(tier),
+            key=key,
+            tier=tier,
             prompt_tokens=prompt,
             cached_prompt_tokens=cached,
             completion_tokens=completion,
             cost=cost,
             classifier_cost=classifier,
         )
-        for key, tier, prompt, cached, completion, cost, classifier, _day in rows
-        if str(key) in rank
+        for (key, tier), (prompt, cached, completion, cost, classifier, _day) in totals.items()
+        if key in rank
     ]
     out.sort(key=lambda r: (rank[r.key], r.tier))
     return out
@@ -240,55 +242,15 @@ def export_csv(store: AuditStore, path: Path) -> int:
     return len(rows)
 
 
-def session_spend(store: AuditStore, session_id: str) -> PriorSpend:
+def session_spend(
+    store: AuditStore | None, session_id: str, folder: Path | None = None
+) -> PriorSpend:
     """Everything *session_id* has spent, from its model calls (JOURNEY1-14).
 
-    Classifier calls count apart, as the tracker counts them. "Today" is the
-    local day, as the ``costs`` view and the tracker reckon it.
+    Read from every database of the folder, the audit.db files set aside
+    included (TD-5420, round 4, :mod:`tstd.audit_spend`); raises
+    ``sqlite3.Error`` when one cannot be read, which must not be taken as
+    $0. ``folder`` names the data folder when ``store`` records in memory;
+    ``store`` None reads the folder's files alone.
     """
-    return _spend(store._conn, session_id)
-
-
-def session_spend_from_file(path: Path, session_id: str) -> PriorSpend:
-    """:func:`session_spend` read straight from the file, read-only, migrating nothing.
-
-    For a run whose own audit log is in memory (TD-5403 review): the chat's
-    spend is still in the file. Raises ``sqlite3.Error`` if it cannot be read.
-    """
-    conn = sqlite3.connect(Path(path).resolve().as_uri() + "?mode=ro", uri=True, timeout=5)
-    try:
-        return _spend(conn, session_id)
-    finally:
-        conn.close()
-
-
-def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:
-    from .cost import PriorSpend
-
-    rows = conn.execute(
-        "SELECT tier, is_classifier, SUM(cost), SUM(prompt_tokens + completion_tokens),"
-        " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
-        " = date('now', 'localtime') THEN cost ELSE 0 END),"
-        " SUM(CASE WHEN date(datetime(ts, 'unixepoch', 'localtime'))"
-        " = date('now', 'localtime') THEN prompt_tokens + completion_tokens ELSE 0 END)"
-        " FROM model_calls WHERE session_id = ? GROUP BY tier, is_classifier",
-        (session_id,),
-    ).fetchall()
-    by_tier: dict[str, float] = {}
-    tokens = today_tokens = 0
-    today = classifier = 0.0
-    for tier, is_classifier, cost, toks, day_cost, day_toks in rows:
-        if is_classifier:
-            classifier += float(cost or 0.0)
-            continue
-        by_tier[str(tier)] = by_tier.get(str(tier), 0.0) + float(cost or 0.0)
-        tokens += int(toks or 0)
-        today += float(day_cost or 0.0)
-        today_tokens += int(day_toks or 0)
-    return PriorSpend(
-        by_tier=by_tier,
-        tokens=tokens,
-        today_cost=today,
-        today_tokens=today_tokens,
-        classifier_cost=classifier,
-    )
+    return spend_in_folder(store, session_id, folder)

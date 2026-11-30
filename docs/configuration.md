@@ -1635,13 +1635,29 @@ keychain at all the file record alone decides. An `audit.key` that is not a
 regular file (a FIFO, a folder, a symbolic link) counts as unreadable.
 
 The database's structure must be exactly what this version's migrations make.
-One that differs (a trigger, a renamed or dropped table or column, an added
-index, a `sqlite_sequence` at its ceiling, a row not stored as written) is set
-aside as `audit.db.tampered-<stamp>` with its `-wal` and `-shm` (0600, never
-deleted), and a new `audit.db` takes the row being written. Doctor's `audit` row
-then fails, naming the kept file and what differed, until you delete
-`audit.tampered.json` from the data folder. A folder written by a newer TST Desk
-is not checked.
+One that differs (a trigger, a name that is not UTF-8, a renamed or dropped
+table or column, an added index, a `sqlite_sequence` at its ceiling, a row not
+stored as written) is set aside as `audit.db.tampered-<stamp>`. One SQLite
+cannot read (garbage renamed over it, or a write that is still "malformed"
+after the connection is reopened, checked and the write tried once more) is set
+aside as `audit.db.damaged-<stamp>`. Each keeps its `-wal` and `-shm` beside it
+(0600, never deleted), and a new `audit.db` takes the whole write that was
+being made (a turn and its model calls in one transaction, so their ids agree).
+All of it runs under one lock in the daemon. Doctor's `audit` row then fails,
+naming every kept file and what differed, until you delete
+`audit.tampered.json` from the data folder; no kept file's name is ever
+dropped from it, and repeated "could not be moved" entries are one entry with a
+count and the last time. A file that cannot be moved leaves that run recording
+in memory. A folder written by a newer TST Desk is not checked.
+
+Spend and caps survive a set-aside. A chat's spend (what `caps.spend_usd` and
+today's totals count) and the usage report are read from `audit.db` plus every
+`audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,
+summed by chat; when a run records in memory, the `audit.db` left on disk is
+read too. If any of them cannot be read, the spend is unknown rather than $0:
+each chat pauses when its loop starts and says so (Resume goes on without it),
+and the usage report answers with an error, until that file is moved out of the
+data folder. A kept file cannot say which chats it holds, so every chat pauses.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
@@ -3096,7 +3112,7 @@ sent while it writes is refused with a note to send it again (TD-5161). There is
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14); if that log cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
+| `spend_usd` | float ≥ 0 | `25.0` | Session spend, in dollars, that pauses the run. Session spend is everything the chat has spent, read back from the audit log when its loop starts, so quitting and restarting does not reset it (JOURNEY1-14). That includes every audit.db set aside in the data folder (`audit.db.tampered-*`, `audit.db.damaged-*`) and the file left on disk when a run records in memory, so a set-aside does not reset it either (TD-5420). If any of them cannot be read, the chat pauses and says so rather than starting from $0, and Resume goes on without it. Settings → Budget writes this for the open workspace. Until it is set, the built-in $25 pause still applies and the title bar does not show a budget. |
 | `wall_clock_hours` | float ≥ 0 | `8.0` | Hours one turn may run before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `max_iterations` | int ≥ 1 | `200` | Model calls one turn may make, delegated workers' included, before it pauses; an autonomy run counts its whole run (TD-5311). Resume grants another stretch. |
 | `shell_memory_mb` | int ≥ 64 \| null | `null` | Memory, in MiB, that one shell command may use: all its processes together in a systemd scope or container, but each process on its own under the `ulimit` fallback (TD-5160). `null` is half of the machine's RAM. A command over it is killed; it does not pause the run. See below. |

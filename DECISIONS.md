@@ -21317,8 +21317,8 @@ row), `keychain_secret_tool.py` (Linux reads).
   keeps a damaged file. A new `audit.db` is started at once, the sessions
   this store recorded or saw are carried into it (their rows are foreign
   keys of every other table), and the pending write goes into it: recording
-  never stops. `audit.tampered.json` (0600, the newest 20 entries: file
-  name, what differed, when) records it, so Doctor's audit row fails,
+  never stops. `audit.tampered.json` (0600: file name, what differed,
+  when; every kept name stays, round 4) records it, so Doctor's audit row fails,
   naming the kept file and what differed, after every restart, until the
   person deletes the note; an unreadable note still fails. If the file
   cannot be renamed (Windows, another process holding it) or the new one
@@ -21328,9 +21328,69 @@ row), `keychain_secret_tool.py` (Linux reads).
   (`data_version.read_only()`) is not checked: the daemon keeps that log in
   memory (UPGRADE-02). A `schema_migrations` row in our folder claiming a
   newer schema is not believed: the structure is checked as usual, and the
-  reason names the claim. The cost: rows before the set-aside are only in
-  the kept file, so a chat's spend read from the audit log starts again
-  from the new file, as after a damaged file (ERR2B-06).
+  reason names the claim. Rows before the set-aside are only in the kept
+  file; round 3 accepted that a chat's spend then started again from the
+  new file. Round 4 withdrew that: spend is read from every kept file
+  (next point).
+- **Every failure that means "not our database" sets it aside; spend
+  survives it** (review round 4, items 1-7; Class B).
+  - *Spend* (items 1, 2). A $30 chat read $0 after a set-aside (tampered,
+    or damaged at open, which was so on main too), so its cap reopened,
+    and so did today's totals and the usage report, against the
+    JOURNEY1-14 promise. `audit_spend.py` now reads the store's own
+    connection, plus `audit.db` read-only when the store records in memory
+    (the guard's unmovable-file fallback, a locked or unwritable folder, a
+    newer version's folder), plus every `audit.db.tampered-*` and
+    `audit.db.damaged-*` of the folder (`mode=ro`, or `immutable=1` when
+    no `-wal` is beside it, since `mode=ro` alone created `-wal` and `-shm`
+    in a newer version's folder: nothing is migrated, written, checkpointed
+    or created), each file once by (device, inode), summed by chat. Usage reads `model_calls` through an inline copy of the `costs`
+    view (a test compares them), so a kept file's own view is not believed;
+    the daemon reads usage in the writer's turn from its own store. A file
+    that cannot be read raises `sqlite3.Error` naming it: the chat pauses
+    with the JOURNEY1-14 message (Resume goes on without it) and
+    `get_usage` answers `usage_unreadable`. A kept file cannot say which
+    chats it holds and no chat creation time is trustworthy (a rebuilt
+    `sessions.json` takes folder times), so an unreadable kept file pauses
+    every chat at each loop start until it is moved out of the folder.
+    The startup damaged path (ERR2B-06) now keeps `-wal`/`-shm` under the
+    copy's name (`audit.db.damaged-<stamp>-wal`), so the copy opens with
+    its WAL and rows not yet checkpointed into it still count.
+  - *Not a database, or not readable as ours* (item 3). Garbage renamed
+    over a live audit.db, or a trigger whose name is not UTF-8, made every
+    write raise with no set-aside, and the trigger at open was filed as
+    damaged with no note. `sqlite_master` and `sqlite_sequence` names are
+    now read as BLOBs and decoded leniently, so a bad name is a structure
+    difference. Any error from the reopen, the structure check or a write
+    that is not a lock or an unwritable folder (`cannot_write`) and is not
+    a real conflict on an intact structure sets the file aside:
+    `tampered` when it opens as SQLite, `damaged` when it does not, with
+    the note either way, and the pending write goes into a new file.
+  - *Malformed* (item 4). A table rebuilt identically with
+    `schema_version` put back made this connection's stale schema write
+    to a freed page: "malformed" until restart. On SQLITE_CORRUPT or
+    SQLITE_NOTADB the connection is reopened, the structure checked, and
+    the write tried once more; if it still fails, the file is set aside as
+    `damaged`.
+  - *One lock* (item 5). Detect, rename, note, reopen and retry run under
+    one process-wide `RLock` (`audit_guard.SET_ASIDE_LOCK`); a store that
+    finds the file already moved by another follows it, never renames
+    twice. The note is read, merged and replaced (temp file, fsync,
+    `os.replace`) under its own lock. One daemon holds a data folder
+    (`data_dir_lock`), so no cross-process lock is taken.
+  - *No cap on kept names* (item 6). The newest-20 cap dropped kept names
+    and an unmovable file added a note per reopen. Every entry naming a
+    kept file stays; unnamed "could not be moved" entries merge into one
+    with `count` and the last `at` (Doctor: "N times, the last at ...").
+    An unreadable note is not dropped silently: that it could not be read
+    is kept as an entry.
+  - *The whole op is replayed* (item 7). A change between a turn row and
+    its model call made the retry fail its foreign key (old `turn_id`), so
+    the call and its spend were lost. `AuditStore.append_turn` takes the
+    turn's `model_calls` (`ModelCallRow`) and writes them in its one
+    transaction; the writer uses it. A failure rolls all of it back and the
+    same function runs again in the new file, so its ids are that file's
+    and nothing is counted in both.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over
@@ -21428,7 +21488,7 @@ row), `keychain_secret_tool.py` (Linux reads).
 deletion or renumbering of any row before the newest is detected, and so is
 removing every chain marker once the folder's log was chained, and any
 change to the database's structure (it is set aside and recording goes on
-in a new file). A log that never ran with a usable
+in a new file, with spend and caps carried from the kept file). A log that never ran with a usable
 keychain is only as safe as the data folder. Deleting the
 newest rows of a table, or the whole file, is not. Someone with the database
 and the key can rewrite history: evidence, not prevention. With the key in a
@@ -21443,7 +21503,8 @@ once it can, since they cannot be told from a forgery.
 **Test pins extended.** `test_audit.py` pins the table set (adds
 `chain_genesis`) and the public `AuditStore` methods (adds
 `verify_chain`, which reads and may insert genesis rows, never changes
-one; round 3 added no public method). Its v1 fixture now builds the whole
+one; rounds 3 and 4 added no public method: round 4 gave `append_turn` an
+optional `model_calls`). Its v1 fixture now builds the whole
 v1 schema, since v9 alters every v1 table. Round 3 moved the round-2
 column tests to a `Chain` over the changed file, and through `AuditStore`
 they now expect the file set aside.

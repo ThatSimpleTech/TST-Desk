@@ -25,9 +25,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
-from .audit import AuditStore, DecisionClass, ToolCallStatus
+from .audit import AuditStore, DecisionClass, ModelCallRow, ToolCallStatus
 from .autonomy.worker import JudgmentAudit
 from .cost import CostTracker, billable_cached_tokens
 from .logging import get_logger
@@ -157,18 +158,25 @@ class AuditWriter:
             self._drain_task = None
         await asyncio.to_thread(self._store.close)
 
-    async def read_spend(self, session_id: str) -> PriorSpend:
-        """What *session_id* has spent, read from this writer's own store.
+    async def read_spend(self, session_id: str, folder: Path | None = None) -> PriorSpend:
+        """What *session_id* has spent, read from this writer's own store and the folder.
 
         JOURNEY1-14: the read goes through the write queue, after the chat's
         buffered calls, so it sees every call this run made, and it reads
-        the store this writer keeps, so a memory-only audit counts too.
-        Raises when the read fails: the caller must not take that as $0.
+        the store this writer keeps, so a memory-only audit counts too. Every
+        audit.db of the folder set aside is read with it, and audit.db itself
+        when the store is in memory (TD-5420, round 4); ``folder`` names the
+        data folder for a store opened in memory. Raises when a read fails:
+        the caller must not take that as $0.
         """
         from .audit_queries import session_spend
 
         self._flush_pending_model_calls(session_id)
-        return await self._read(session_id, lambda store: session_spend(store, session_id))
+        return await self._read(session_id, lambda store: session_spend(store, session_id, folder))
+
+    async def read_store(self, read: Callable[[AuditStore], _R]) -> _R:
+        """Run *read* on this writer's store after the queued writes; raises what it raises."""
+        return await self._read(None, read)
 
     async def verify_chain(self) -> ChainReport:
         """Check this writer's store's hash chain (TD-5420), after queued writes.
@@ -380,7 +388,9 @@ class AuditWriter:
         buffered = self._pending_model_calls.pop(sid, [])
 
         def _op() -> None:
-            turn_id = self._store.append_turn(
+            # One write (TD-5420, round 4): a set-aside between the turn row
+            # and a call replays both into the new database.
+            self._store.append_turn(
                 session_id=sid,
                 turn_index=index,
                 tier=event.tier,
@@ -388,9 +398,8 @@ class AuditWriter:
                 cost=event.cost,
                 duration=event.duration,
                 ts=time.time(),
+                model_calls=[_model_call_row(rec, is_classifier=False) for rec in buffered],
             )
-            for rec in buffered:
-                _write_model_call(self._store, sid, turn_id, rec, is_classifier=False)
 
         self._enqueue(sid, _op)
 
@@ -526,14 +535,8 @@ def cast_decision_class(value: str | None) -> DecisionClass | None:
     return None
 
 
-def _write_model_call(
-    store: AuditStore,
-    sid: str,
-    turn_id: int | None,
-    rec: CallRecord,
-    is_classifier: bool,
-) -> None:
-    """Single insert path for every model-call row.
+def _model_call_row(rec: CallRecord, is_classifier: bool) -> ModelCallRow:
+    """The one shape every model-call row is written in.
 
     A call whose provider reported no cached figure stores ``0`` (TD-1811).
     The column is a ledger of *reported* reuse, and a silent provider
@@ -541,9 +544,7 @@ def _write_model_call(
     actually claimed.  Prompt tokens are recorded in full either way — a
     zero-price tier is still a tracked one (TD-1802).
     """
-    store.append_model_call(
-        session_id=sid,
-        turn_id=turn_id,
+    return ModelCallRow(
         tier=rec.tier,
         model=rec.model,
         prompt_tokens=rec.prompt_tokens,
@@ -552,4 +553,27 @@ def _write_model_call(
         cost=rec.cost,
         is_classifier=is_classifier,
         ts=rec.timestamp.timestamp(),
+    )
+
+
+def _write_model_call(
+    store: AuditStore,
+    sid: str,
+    turn_id: int | None,
+    rec: CallRecord,
+    is_classifier: bool,
+) -> None:
+    """Single insert path for a model call recorded on its own."""
+    row = _model_call_row(rec, is_classifier)
+    store.append_model_call(
+        session_id=sid,
+        turn_id=turn_id,
+        tier=row.tier,
+        model=row.model,
+        prompt_tokens=row.prompt_tokens,
+        cached_prompt_tokens=row.cached_prompt_tokens,
+        completion_tokens=row.completion_tokens,
+        cost=row.cost,
+        is_classifier=row.is_classifier,
+        ts=row.ts,
     )

@@ -29,6 +29,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
@@ -306,6 +307,37 @@ def _result_hash(output: str | None) -> str | None:
 # ── Store ──────────────────────────────────────────────────────────────
 
 
+@dataclass(frozen=True)
+class ModelCallRow:
+    """One provider call recorded with its turn (:meth:`AuditStore.append_turn`)."""
+
+    tier: str
+    model: str
+    prompt_tokens: int
+    cached_prompt_tokens: int
+    completion_tokens: int
+    cost: float
+    is_classifier: bool = False
+    ts: float | None = None
+
+
+def _model_call_values(
+    session_id: str, turn_id: int | None, call: ModelCallRow
+) -> dict[str, object]:
+    return {
+        "session_id": session_id,
+        "turn_id": turn_id,
+        "tier": call.tier,
+        "model": call.model,
+        "prompt_tokens": call.prompt_tokens,
+        "cached_prompt_tokens": call.cached_prompt_tokens,
+        "completion_tokens": call.completion_tokens,
+        "cost": call.cost,
+        "is_classifier": 1 if call.is_classifier else 0,
+        "ts": call.ts or time.time(),
+    }
+
+
 def audit_db_path(data_dir: Path | None = None) -> Path:
     """``audit.db`` for a daemon data directory, or the library default.
 
@@ -444,18 +476,31 @@ class AuditStore(GuardedStore):
         cost: float,
         duration: float,
         ts: float | None = None,
+        model_calls: Sequence[ModelCallRow] = (),
     ) -> int:
-        """Record a completed turn; returns the row id for model_calls."""
-        return self._insert(
-            "turns",
-            session_id=session_id,
-            turn_index=turn_index,
-            tier=tier,
-            tokens=tokens,
-            cost=cost,
-            duration=duration,
-            ts=ts or time.time(),
-        )
+        """Record a completed turn and its model calls; returns the turn's row id.
+
+        One transaction (TD-5420, round 4): if it is run again in a new
+        database after a set-aside, the calls link to the turn row made
+        there, never to the id the old file gave.
+        """
+        values = {
+            "session_id": session_id,
+            "turn_index": turn_index,
+            "tier": tier,
+            "tokens": tokens,
+            "cost": cost,
+            "duration": duration,
+            "ts": ts or time.time(),
+        }
+
+        def write(tx: ChainTx) -> int:
+            turn = tx.insert("turns", values)
+            for call in model_calls:
+                tx.insert("model_calls", _model_call_values(session_id, turn, call))
+            return turn
+
+        return self._write(write)
 
     def append_tool_call(
         self,
@@ -539,19 +584,18 @@ class AuditStore(GuardedStore):
         ts: float | None = None,
     ) -> int:
         """Record one provider call with usage and computed cost."""
-        return self._insert(
-            "model_calls",
-            session_id=session_id,
-            turn_id=turn_id,
+        call = ModelCallRow(
             tier=tier,
             model=model,
             prompt_tokens=prompt_tokens,
             cached_prompt_tokens=cached_prompt_tokens,
             completion_tokens=completion_tokens,
             cost=cost,
-            is_classifier=1 if is_classifier else 0,
-            ts=ts or time.time(),
+            is_classifier=is_classifier,
+            ts=ts,
         )
+        values = _model_call_values(session_id, turn_id, call)
+        return self._write(lambda tx: tx.insert("model_calls", values))
 
     def append_steer(
         self,

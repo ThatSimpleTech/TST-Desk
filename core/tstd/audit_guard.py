@@ -1,13 +1,22 @@
 """The audit store's connection: opened, its structure checked, set aside when changed.
 
-TD-5420, review round 3. :class:`GuardedStore` is the base of
+TD-5420, review rounds 3 and 4. :class:`GuardedStore` is the base of
 :class:`tstd.audit.AuditStore`. Its structure (:mod:`tstd.audit_structure`)
 is checked when it opens, after migrations, and again before a write or a
-verification whenever ``PRAGMA schema_version`` moved since the last check,
-or whenever an insert fails. Each chained insert is also read back by its
-rowid. Any difference sets the database aside (:mod:`tstd.audit_tamper`)
-and a new one is started at once; the pending write goes into it, so
-recording never stops. A folder a newer version wrote is not checked: the
+verification whenever ``PRAGMA schema_version`` moved since the last check
+or the file at the path is not the one open, and whenever a write fails.
+Each chained insert is also read back by its rowid.
+
+A file that is not the database TST Desk made is set aside
+(:mod:`tstd.audit_tamper`): as ``tampered`` when SQLite opens it with a
+different structure, as ``damaged`` when SQLite cannot read it (garbage
+renamed over it, a malformed page). A write that fails "malformed" is
+first tried once more on a reopened connection, since a table rebuilt
+behind this connection's back reads that way from its stale schema. A new
+database is started at once and the whole pending write goes into it, so
+recording never stops and its rows stay consistent with each other. The
+whole of it (detect, rename, note, reopen, retry) runs under one
+process-wide lock. A folder a newer version wrote is not checked: the
 daemon keeps that log in memory (UPGRADE-02).
 
 If the new database cannot be used either (the old one could not be moved,
@@ -18,21 +27,24 @@ from __future__ import annotations
 
 import contextlib
 import sqlite3
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import TypeVar
 
 from .audit_chain import Chain, ChainReport
-from .audit_conn import connect, is_memory
+from .audit_conn import cannot_write, connect, is_corrupt, is_memory, open_read_only
 from .audit_insert import ChainTx
 from .audit_structure import StructureMismatch, schema_cookie, structure_problem
 from .audit_tamper import (
+    UNMOVED,
+    Kind,
     TamperNote,
     file_identity,
     read_notes,
     record_note,
-    set_aside_tampered,
+    set_aside_kept,
 )
 from .data_version import read_only
 from .logging import get_logger
@@ -42,6 +54,23 @@ log = get_logger("tstd.audit_guard")
 _T = TypeVar("_T")
 MEMORY = Path(":memory:")
 IN_MEMORY_WHY = "a new audit.db could not be started either, so this run records in memory only"
+#: Held for the whole of a set-aside, by every store in the process (review round 4).
+SET_ASIDE_LOCK = threading.RLock()
+_Failure = sqlite3.Error | StructureMismatch
+
+
+def _said(exc: BaseException) -> str:
+    # SQLite's message can quote names from the file: shown, never at length.
+    text = str(exc) or type(exc).__name__
+    return text if len(text) <= 120 else text[:117] + "..."
+
+
+def _opens_as_sqlite(path: Path) -> bool:
+    try:
+        open_read_only(path).close()
+    except sqlite3.Error:
+        return False
+    return True
 
 
 class GuardedStore:
@@ -66,6 +95,9 @@ class GuardedStore:
         raise NotImplementedError
 
     def _open(self) -> None:
+        memory = is_memory(self._live)
+        # The file a failed open was trying is the one to set aside.
+        self._identity = None if memory else file_identity(self._live)
         conn = connect(self._live)
         try:
             self._apply_migrations(conn)
@@ -73,10 +105,15 @@ class GuardedStore:
             conn.close()
             raise
         self._conn = conn
-        memory = is_memory(self._live)
         self._chain = Chain(conn, None if memory else self._db_path.parent)
         self._identity = None if memory else file_identity(self._live)
         self._cookie = None
+
+    def _reopen(self) -> None:
+        with contextlib.suppress(sqlite3.Error):
+            self._conn.close()
+        self._open()
+        self._carry_sessions()
 
     def _guarded(self) -> bool:
         return not is_memory(self._live) and read_only() is None
@@ -98,31 +135,87 @@ class GuardedStore:
         return why
 
     def _ensure_structure(self, force: bool = False) -> None:
-        """Check the structure if it may have changed; set the file aside if it did."""
+        """Check the structure if it may have changed; set the file aside if it is not ours."""
         if not self._guarded():
             return
-        if file_identity(self._live) != self._identity:
-            # Another opener set it aside (or it was removed): use what is there now.
-            self._conn.close()
-            self._open()
-            self._carry_sessions()
-            force = True
-        cookie = schema_cookie(self._conn)
-        if not force and cookie == self._cookie:
+        try:
+            if file_identity(self._live) != self._identity:
+                # Another opener set it aside, it was removed, or something
+                # else is at the path now: open what is there.
+                force = True
+                self._reopen()
+            cookie = schema_cookie(self._conn)
+            if not force and cookie == self._cookie:
+                return
+            why = self._problem()
+        except sqlite3.Error as exc:
+            if cannot_write(exc):
+                raise
+            self._recover(exc)
             return
-        why = self._problem()
         if why is None:
             self._cookie = cookie
             return
-        self._replace(why)
+        self._recover(StructureMismatch(why))
 
-    def _replace(self, why: str) -> None:
-        """Set the database aside as evidence and go on in a new one."""
-        self._conn.close()
+    def _follow(self) -> _Failure | None:
+        """Reopen what is at the path now and check it; what is wrong with it, if anything."""
+        try:
+            self._reopen()
+            why = self._problem()
+        except sqlite3.Error as exc:
+            if cannot_write(exc):
+                raise
+            return exc
+        if why is not None:
+            return StructureMismatch(why)
+        self._cookie = schema_cookie(self._conn)
+        return None
+
+    def _verdict(self, failure: _Failure) -> tuple[Kind, str]:
+        """What ``failure`` says about the file; re-raises it when it says nothing about it.
+
+        A lock or an unwritable folder is not a changed file, and an insert
+        that fails while the structure is intact is a real conflict.
+        """
+        if isinstance(failure, StructureMismatch):
+            return "tampered", failure.why
+        if cannot_write(failure):
+            raise failure
+        if is_corrupt(failure):
+            return "damaged", f"SQLite cannot read it as a database ({_said(failure)})"
+        try:
+            # An insert that fails may be the structure (a unique index, a
+            # sequence at its ceiling).
+            why = self._problem()
+        except sqlite3.Error as exc:
+            if cannot_write(exc):
+                raise failure from exc
+            if not _opens_as_sqlite(self._live):
+                return "damaged", f"SQLite cannot read it as a database ({_said(exc)})"
+            return "tampered", f"its structure could not be read ({_said(exc)})"
+        if why is None:
+            raise failure
+        return "tampered", why
+
+    def _recover(self, failure: _Failure) -> None:
+        """Set the file aside for ``failure`` and go on in a new one, unless another opener did."""
+        with SET_ASIDE_LOCK:
+            if file_identity(self._live) != self._identity:
+                moved = self._follow()
+                if moved is None:
+                    return
+                failure = moved
+            self._replace(*self._verdict(failure))
+
+    def _replace(self, kind: Kind, why: str) -> None:
+        """Set the database aside as evidence and go on in a new one. Hold the lock."""
+        with contextlib.suppress(sqlite3.Error):
+            self._conn.close()
         if self._identity is not None and file_identity(self._live) == self._identity:
-            kept = set_aside_tampered(self._live)
+            kept = set_aside_kept(self._live, kind)
             if kept is None:
-                why = f"audit.db, which could not be moved, so it was left in place: {why}"
+                why = f"{UNMOVED}: {why}"
             record_note(self._db_path.parent, kept.name if kept is not None else "", why)
         try:
             self._open()
@@ -133,7 +226,7 @@ class GuardedStore:
             )
             usable = False
         if not usable:
-            with contextlib.suppress(sqlite3.Error):
+            with contextlib.suppress(sqlite3.Error, AttributeError):
                 self._conn.close()
             log.warning("a new audit log could not be started; this run records in memory")
             self._live = MEMORY
@@ -164,28 +257,49 @@ class GuardedStore:
                     extra={"extra_fields": {"error": str(exc)}},
                 )
 
-    def _write(self, fn: Callable[[ChainTx], _T]) -> _T:
-        """Run ``fn`` in one chained transaction, in a new database if this one changed."""
-        self._ensure_structure()
-        try:
-            with self._chain.transaction() as tx:
-                return fn(tx)
-        except StructureMismatch as exc:
-            if not self._guarded():
-                raise
-            why = exc.why
-        except sqlite3.Error:
-            if not self._guarded():
-                raise
-            # An insert that fails may be the structure (a unique index, a
-            # sequence at its ceiling); a real conflict re-raises.
-            found = self._problem()
-            if found is None:
-                raise
-            why = found
-        self._replace(why)
+    def _transact(self, fn: Callable[[ChainTx], _T]) -> _T:
         with self._chain.transaction() as tx:
             return fn(tx)
+
+    def _write(self, fn: Callable[[ChainTx], _T]) -> _T:
+        """Run ``fn`` in one chained transaction, in a new database if this one is not ours.
+
+        ``fn`` is the whole writer op (a turn and its model calls are one),
+        so when it is run again in a new database every id it hands out is
+        that database's.
+        """
+        self._ensure_structure()
+        used = self._conn
+        try:
+            return self._transact(fn)
+        except (sqlite3.Error, StructureMismatch) as exc:
+            if not self._guarded():
+                raise
+            failure: _Failure = exc
+        with SET_ASIDE_LOCK:
+            if self._conn is not used:
+                # Another thread already moved this store on: write there.
+                try:
+                    return self._transact(fn)
+                except (sqlite3.Error, StructureMismatch) as exc:
+                    if not self._guarded():
+                        raise
+                    failure = exc
+            if file_identity(self._live) != self._identity or is_corrupt(failure):
+                # Another opener moved the file, or this connection's schema
+                # is stale (a table rebuilt behind its back, with the schema
+                # version put back, reads as malformed): open what is at the
+                # path now, check it, and try once more.
+                moved = self._follow()
+                if moved is None:
+                    try:
+                        return self._transact(fn)
+                    except (sqlite3.Error, StructureMismatch) as exc:
+                        failure = exc
+                else:
+                    failure = moved
+            self._replace(*self._verdict(failure))
+            return self._transact(fn)
 
     def verify_chain(self) -> ChainReport:
         """Check the whole chain and name the first row that does not hold.
