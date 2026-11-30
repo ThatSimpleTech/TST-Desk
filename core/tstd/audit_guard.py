@@ -352,12 +352,13 @@ class GuardedStore:
         Can take a while on a large log and may wait on the keychain: call
         it from a worker thread.
         """
-        self._ensure_structure()
         try:
+            self._ensure_structure()
             report = self._chain.verify()
         except sqlite3.Error as exc:
             # Another program holds audit.db locked before this log's chain
-            # could begin, or after a reconnect (review round 12): not damage.
+            # could begin, or when the structure check reconnects (review
+            # rounds 12 and 13): not damage.
             # Nothing is checked; Doctor says so, with the writes waiting.
             if is_memory(self._live) or not cannot_write(exc):
                 raise

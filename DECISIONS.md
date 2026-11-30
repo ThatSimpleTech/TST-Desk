@@ -21612,7 +21612,14 @@ row), `keychain_secret_tool.py` (Linux reads).
     SQLite said): Doctor's row fails, as for any rows it cannot vouch for,
     saying the log could not be checked just now and how many writes wait,
     and the export refuses until it can check. Fail, not warn: a lock held
-    on purpose must not turn the check into a warning.
+    on purpose must not turn the check into a warning. Round 13: the
+    structure check that runs first (and reconnects) meets the same lock,
+    so it is inside the same handling; and a set-aside row under a lock
+    says the new log could not be checked, never that it is intact.
+  - *A kept file's row the export cannot read* (round 13). Kept files are
+    not checked, so a row whose time is not a number reached the export's
+    sort and raised `ValueError`, uncaught. It is now an unreadable file
+    (`SpendUnreadable`, naming it), which the export answers with an error.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

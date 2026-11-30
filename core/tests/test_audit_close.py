@@ -375,24 +375,3 @@ def test_a_quit_that_must_reconnect_under_an_exclusive_lock_fits_the_budget(db: 
         other.close()
     assert took < SHUTDOWN_BUDGET_SECONDS / 2, took
     assert read_lost_at_quit(db.parent) is not None  # the kept write is counted
-
-
-def test_a_check_that_meets_a_lock_before_the_chain_begins_says_so(db: Path) -> None:
-    """Round 12: verify raised on the lock, and Doctor suggested damage with no count."""
-    from tstd.audit_queries import ChainBroken, export_rows
-
-    store = busy(AuditStore(db), 50)
-    with locked(db):
-        with pytest.raises(sqlite3.OperationalError, match="locked"):
-            store.record_session_attach("s1", "/ws", 1.0)  # the first chained write: kept
-        report = store.verify_chain()
-        row = audit_doctor_row(report)
-        with pytest.raises(ChainBroken, match="could not be checked just now"):
-            export_rows(store)
-    assert report.not_checked is not None and report.waiting == 1
-    assert row.status == "fail"
-    assert "could not be checked just now" in row.detail and "waiting" in row.detail
-    assert "changed" not in row.detail and "damaged" not in (row.fix or "")
-    store._land_kept()  # the lock is gone: the check runs
-    assert store.verify_chain().not_checked is None
-    store.close()

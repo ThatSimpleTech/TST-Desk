@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
 from .audit_chain import ChainBroken
-from .audit_spend import read_each, usage_totals
+from .audit_spend import SpendUnreadable, read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
 
 if TYPE_CHECKING:
@@ -250,13 +250,28 @@ def export_rows(
     records in memory (a newer version's or an unwritable folder).
     """
     _gate(store, folder, in_memory)
-    found = [(name, row) for name, rows in read_each(store, _calls, folder) for row in rows]
+    found: list[tuple[float, str, int, tuple[Any, ...]]] = []
+    bad: list[tuple[str, str]] = []
+    for name, rows in read_each(store, _calls, folder):
+        for row in rows:
+            try:
+                ts = float(row[-2])
+                datetime.fromtimestamp(ts, tz=UTC)
+            except (TypeError, ValueError, OverflowError, OSError):
+                # A kept file is not checked: a row whose time is not a time
+                # is a file the export cannot read, not a crash (review round 13).
+                if name not in dict(bad):
+                    bad.append((name, "a model call's time is not a number"))
+                continue
+            found.append((ts, name, int(row[-1]), row))
+    if bad:
+        raise SpendUnreadable(bad)
     # By time, then file, then id: a file's ids say nothing about another's.
-    found.sort(key=lambda f: (float(f[1][-2]), f[0], int(f[1][-1])))
+    found.sort(key=lambda f: f[:3])
     out: list[dict[str, object]] = []
-    for name, row in found:
+    for ts, name, _, row in found:
         record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
-        record["ts"] = datetime.fromtimestamp(float(row[-2]), tz=UTC).isoformat()
+        record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
         record["source"] = name
         out.append(record)
     return out

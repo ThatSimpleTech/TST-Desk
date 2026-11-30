@@ -105,11 +105,15 @@ def _named(note: TamperNote) -> str:
 def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
     """An audit.db was set aside (changed or unreadable): fails until the note goes."""
     kept = [_named(n) for n in report.set_aside]
-    now = (
-        f"the new log: {report.first_bad.describe()}"
-        if report.first_bad is not None
-        else f"the new log is intact: {rows}"
-    )
+    fix = SET_ASIDE_FIX
+    if report.first_bad is not None:
+        now = f"the new log: {report.first_bad.describe()}"
+    elif report.not_checked is not None:
+        # Never "intact" for a log a lock kept from being read (review round 13).
+        now = f"the new log {_not_checked_text(report.not_checked)}"
+        fix = f"{SET_ASIDE_FIX} {NOT_CHECKED_FIX}."
+    else:
+        now = f"the new log is intact: {rows}"
     return DiagnosticCheck(
         name="audit",
         status="fail",
@@ -117,7 +121,14 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
             "The audit log was changed outside TST Desk or could not be read, so it was set "
             f"aside and a new log started: {'; '.join(kept)}. Then {now}."
         ),
-        fix=SET_ASIDE_FIX,
+        fix=fix,
+    )
+
+
+def _not_checked_text(said: str) -> str:
+    return (
+        f"could not be checked just now: audit.db could not be read ({said}); "
+        "another program may hold it locked"
     )
 
 
@@ -230,10 +241,7 @@ def _chain_row(report: ChainReport) -> DiagnosticCheck:
         return DiagnosticCheck(
             name="audit",
             status="fail",
-            detail=(
-                "The audit log could not be checked just now: audit.db could not be read "
-                f"({report.not_checked}); another program may hold it locked"
-            ),
+            detail=f"The audit log {_not_checked_text(report.not_checked)}",
             fix=NOT_CHECKED_FIX,
         )
     if report.first_bad is not None:

@@ -1,0 +1,126 @@
+"""A check that meets another program's lock says so (TD-5420, review rounds 12 and 13).
+
+Doctor must not suggest damage, must say how many writes wait, must never
+call an unread log intact, and the export waits for a check. A kept file
+holding a row the export cannot read is an error, not a crash.
+"""
+
+from __future__ import annotations
+
+import shutil
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from tests.test_audit_close import busy, call, locked
+from tstd.audit import AuditStore, audit_db_path
+from tstd.audit_conn import connect as real_connect
+from tstd.audit_doctor import audit_doctor_row
+from tstd.audit_queries import ChainBroken, export_rows
+from tstd.audit_spend import SpendUnreadable
+from tstd.audit_tamper import record_note
+
+
+@pytest.fixture
+def db(tmp_path: Path) -> Path:
+    return audit_db_path(tmp_path)
+
+
+@pytest.fixture
+def short_opens(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A reconnect waits 50 ms on a lock, not 5 s, so a held lock is quick to meet."""
+
+    def short(path: Path, wait_ms: int | None = None) -> sqlite3.Connection:
+        return real_connect(path, 50 if wait_ms is None else min(wait_ms, 50))
+
+    monkeypatch.setattr("tstd.audit_guard.connect", short)
+
+
+def exclusive(db: Path) -> sqlite3.Connection:
+    other = sqlite3.connect(db, isolation_level=None)
+    other.execute("PRAGMA locking_mode=EXCLUSIVE")
+    other.execute("BEGIN EXCLUSIVE")
+    return other
+
+
+def test_a_check_that_meets_a_lock_before_the_chain_begins_says_so(db: Path) -> None:
+    """Round 12: verify raised on the lock, and Doctor suggested damage with no count."""
+    from tstd.audit_queries import ChainBroken, export_rows
+
+    store = busy(AuditStore(db), 50)
+    with locked(db):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            store.record_session_attach("s1", "/ws", 1.0)  # the first chained write: kept
+        report = store.verify_chain()
+        row = audit_doctor_row(report)
+        with pytest.raises(ChainBroken, match="could not be checked just now"):
+            export_rows(store)
+    assert report.not_checked is not None and report.waiting == 1
+    assert row.status == "fail"
+    assert "could not be checked just now" in row.detail and "waiting" in row.detail
+    assert "changed" not in row.detail and "damaged" not in (row.fix or "")
+    store._land_kept()  # the lock is gone: the check runs
+    assert store.verify_chain().not_checked is None
+    store.close()
+
+
+def test_a_check_whose_reconnect_meets_an_exclusive_lock_says_so(
+    db: Path, short_opens: None
+) -> None:
+    """Round 13: the structure check before the chain check raised on the lock."""
+    store = busy(AuditStore(db), 50)
+    store.record_session_attach("s1", "/ws", 1.0)
+    with locked(db), pytest.raises(sqlite3.OperationalError):
+        call(store, 9.0)  # kept
+    store._conn.close()  # the check has to reconnect
+    other = exclusive(db)
+    try:
+        report = store.verify_chain()
+        with pytest.raises(ChainBroken, match="could not be checked just now"):
+            export_rows(store)
+    finally:
+        other.rollback()
+        other.close()
+    row = audit_doctor_row(report)
+    assert report.not_checked is not None and report.waiting == 1
+    assert row.status == "fail" and "could not be checked just now" in row.detail
+    assert "waiting" in row.detail
+    store.close()
+
+
+def test_a_set_aside_log_under_a_lock_is_not_called_intact(db: Path) -> None:
+    """Round 13: the set-aside row said "the new log is intact: 0 rows checked"."""
+    store = busy(AuditStore(db), 50)
+    record_note(db.parent, "audit.db.tampered-20250102T000000Z", "a trigger was added")
+    with locked(db):
+        with pytest.raises(sqlite3.OperationalError):
+            store.record_session_attach("s1", "/ws", 1.0)  # kept before the chain begins
+        report = store.verify_chain()
+    row = audit_doctor_row(report)
+    assert report.set_aside and report.not_checked is not None
+    assert "intact" not in row.detail
+    assert "the new log could not be checked just now" in row.detail
+    assert "waiting" in row.detail and row.status == "fail"
+    store.close()
+
+
+def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path) -> None:
+    """Round 13: a readable kept file with ts 'x' raised ValueError out of the export."""
+    first = AuditStore(db)
+    first.record_session_attach("s1", "/ws", 1.0)
+    call(first, 1.0)
+    first.close()
+    kept = db.with_name("audit.db.tampered-20250102T000000Z")
+    shutil.move(db, kept)
+    conn = sqlite3.connect(kept)
+    conn.execute("UPDATE model_calls SET ts = 'x'")
+    conn.commit()
+    conn.close()
+    store = AuditStore(db)
+    try:
+        with pytest.raises(SpendUnreadable) as caught:
+            export_rows(store)
+    finally:
+        store.close()
+    assert caught.value.names == (kept.name,)
