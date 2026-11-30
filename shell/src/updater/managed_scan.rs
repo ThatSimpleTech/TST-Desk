@@ -266,6 +266,22 @@ fn is_pin(text: &str) -> bool {
 
 type Pins = BTreeMap<String, Option<String>>;
 
+/// `{}`, with or without a trailing comment.
+fn flow_empty(raw: &str) -> bool {
+    let cut = raw.find(" #").or_else(|| raw.find("\t#"));
+    strip(cut.map_or(raw, |at| &raw[..at])) == "{}"
+}
+
+#[derive(PartialEq)]
+enum After {
+    Other,
+    Leaf,
+    Block,
+}
+
+/// The pinned network keys. After one, no line may continue it, nest under
+/// it or be anything but another plain lock key: YAML would read a value
+/// this rule cannot (review round 8).
 fn network(blocks: &[(&str, Vec<&str>)]) -> Result<Pins, String> {
     let mut pins = Pins::new();
     let [(rest, body)] = blocks else {
@@ -275,33 +291,44 @@ fn network(blocks: &[(&str, Vec<&str>)]) -> Result<Pins, String> {
         return Ok(pins); // a flow lock: the daemon compares and refuses network keys
     }
     let base = body.first().map_or("", |line| indent(line));
-    let mut under_network = false;
+    let mut state = After::Other;
+    let mut child: Option<&str> = None;
     for line in body {
         let here = indent(line);
         let parsed = key_line(line);
         if here == base {
-            under_network = false;
             let Some((name, raw)) = parsed else {
+                if state != After::Other {
+                    return Err("a network lock is followed by a line that is not a key".into());
+                }
                 continue;
             };
+            state = After::Other;
+            child = None;
             if name == "network" {
-                if strip(raw) == "{}" {
+                if flow_empty(raw) {
                     continue; // an empty map pins nothing (review round 7)
                 }
                 if !empty_head(raw) {
                     return Err("write network locks as lines".into());
                 }
-                under_network = true;
+                state = After::Block;
             } else if let Some(key) = name.strip_prefix("network.") {
                 if !NETWORK.contains(&key) || !pin_value(&mut pins, key, raw) {
                     return Err(format!("lock.{name} cannot be read"));
                 }
+                state = After::Leaf;
             }
-        } else if under_network && here.len() > base.len() {
-            if let Some((key, raw)) = parsed {
-                if !NETWORK.contains(&key) || !pin_value(&mut pins, key, raw) {
-                    return Err(format!("lock.network.{key} cannot be read"));
-                }
+        } else if state == After::Leaf || (state == After::Block && here.len() <= base.len()) {
+            return Err("a network lock continues on another line".into());
+        } else if state == After::Block {
+            let at = *child.get_or_insert(here);
+            let Some((key, raw)) = parsed.filter(|(key, _)| here == at && NETWORK.contains(key))
+            else {
+                return Err("lock.network holds only proxy and ca_file, one per line".into());
+            };
+            if !pin_value(&mut pins, key, raw) {
+                return Err(format!("lock.network.{key} cannot be read"));
             }
         }
     }

@@ -220,3 +220,30 @@ lock:
   network: {}
 --- expect
 {"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a network value continued on the next line
+lock:
+  network.ca_file: /Library/Application
+    Support/corp.pem
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a list under a network key
+lock:
+  network.proxy:
+  - http://proxy.example:8080
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a network key nested too deep
+lock:
+  network:
+    ca_file: /etc/corp/root.pem
+      proxy: http://proxy.example:8080
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== an empty network map with a comment, then other locks
+lock:
+  network: {} # none
+  sandbox.default: require
+  shell.read_only:
+    enabled: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}

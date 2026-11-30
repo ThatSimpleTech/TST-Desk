@@ -231,7 +231,18 @@ def _updates(blocks: list[tuple[str, list[str]]]) -> tuple[bool | None, str | No
     return automatic, pin, ""
 
 
+def _flow_empty(raw: str) -> bool:
+    """``{}``, with or without a trailing comment."""
+    cut = raw.find(" #")
+    if cut < 0:
+        cut = raw.find("\t#")
+    return (raw[:cut] if cut >= 0 else raw).strip(" \t") == "{}"
+
+
 def _network(blocks: list[tuple[str, list[str]]]) -> tuple[dict[str, str | None], str]:
+    """The pinned network keys. After one, no line may continue it, nest
+    under it or be anything but another plain lock key: YAML would read a
+    value this rule cannot (review round 8)."""
     pins: dict[str, str | None] = {}
     if len(blocks) != 1:
         return pins, ""  # none, or several (the daemon's YAML reader refuses those)
@@ -239,28 +250,38 @@ def _network(blocks: list[tuple[str, list[str]]]) -> tuple[dict[str, str | None]
     if not _empty_head(rest):
         return pins, ""  # a flow lock: the daemon compares and refuses network keys
     base = _indent(body[0]) if body else ""
-    under_network = False
+    state = "other"  # "leaf" after network.<key>, "block" inside network:
+    child: str | None = None
     for line in body:
         indent = _indent(line)
         parsed = _key_line(line)
         if indent == base:
-            under_network = False
             if parsed is None:
+                if state != "other":
+                    return {}, "a network lock is followed by a line that is not a key"
                 continue
             name, value_text = parsed
+            state, child = "other", None
             if name == "network":
-                if value_text.strip(" \t") == "{}":
+                if _flow_empty(value_text):
                     continue  # an empty map pins nothing (review round 7)
                 if not _empty_head(value_text):
                     return {}, "write network locks as lines"
-                under_network = True
+                state = "block"
             elif name.startswith("network."):
                 key = name.removeprefix("network.")
                 if key not in _NETWORK or not _pin_value(pins, key, value_text):
                     return {}, f"lock.{name} cannot be read"
-        elif under_network and len(indent) > len(base) and parsed is not None:
-            if parsed[0] not in _NETWORK or not _pin_value(pins, parsed[0], parsed[1]):
+                state = "leaf"
+        elif state == "leaf" or (state == "block" and len(indent) <= len(base)):
+            return {}, "a network lock continues on another line"
+        elif state == "block":
+            child = indent if child is None else child
+            if indent != child or parsed is None or parsed[0] not in _NETWORK:
+                return {}, "lock.network holds only proxy and ca_file, one per line"
+            if not _pin_value(pins, parsed[0], parsed[1]):
                 return {}, f"lock.network.{parsed[0]} cannot be read"
+            state = "block"
     return pins, ""
 
 

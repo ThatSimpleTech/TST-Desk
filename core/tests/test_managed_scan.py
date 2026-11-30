@@ -68,4 +68,4 @@ def test_every_case(name: str, text: str, want: dict[str, Any]) -> None:
 
 
 def test_the_fixture_has_every_case() -> None:
-    assert len(cases()) == 40
+    assert len(cases()) == 44
