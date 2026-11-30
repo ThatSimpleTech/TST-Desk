@@ -105,3 +105,67 @@ export function formatAuditTime(ts: number): string {
 		`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 	);
 }
+
+/** An Audit view row and, for a delegate or workflow call, its workers' rows (TD-5423). */
+export interface AuditGroup {
+	row: AuditRow;
+	workers: AuditRow[];
+}
+
+function callKey(row: AuditRow, callId: string): string {
+	return `${row.source}\u0000${row.session_id}\u0000${callId}`;
+}
+
+/** How far a worker run's rows lie from a candidate parent row, in seconds:
+ *  a call that waited on its child ends after it, a background one before. */
+function distance(parent: AuditRow, rows: AuditRow[]): number {
+	const first = Math.min(...rows.map((r) => r.ts));
+	const last = Math.max(...rows.map((r) => r.ts));
+	if (parent.ts >= last) return parent.ts - last;
+	if (parent.ts <= first) return first - parent.ts;
+	return 0;
+}
+
+/**
+ * The rows as the view lists them: a child's tool calls, decisions and model
+ * calls (TD-5423) under the delegate or workflow call that started them, in
+ * the order they came; every other row where it was. Call ids repeat across
+ * turns (`call_0`), so a run goes under the call of that id, in its session
+ * and file, nearest in time. A child whose call is not loaded (on a later
+ * page) stays where it was until it is.
+ */
+export function nestAuditRows(rows: readonly AuditRow[]): AuditGroup[] {
+	const calls = new Map<string, AuditRow[]>();
+	for (const row of rows) {
+		if (row.kind !== "tool_call" || row.worker_id || row.tool_call_id === null) continue;
+		const key = callKey(row, row.tool_call_id);
+		calls.set(key, [...(calls.get(key) ?? []), row]);
+	}
+	const runs = new Map<string, AuditRow[]>();
+	for (const row of rows) {
+		if (!row.worker_id || !row.parent_call_id) continue;
+		const key = `${callKey(row, row.parent_call_id)}\u0000${row.worker_id}`;
+		runs.set(key, [...(runs.get(key) ?? []), row]);
+	}
+	const parentOf = new Map<AuditRow, AuditRow>();
+	for (const run of runs.values()) {
+		const head = run[0];
+		const candidates = calls.get(callKey(head, head.parent_call_id as string)) ?? [];
+		if (candidates.length === 0) continue;
+		const parent = candidates.reduce((best, c) => (distance(c, run) < distance(best, run) ? c : best));
+		for (const row of run) parentOf.set(row, parent);
+	}
+	const groups: AuditGroup[] = [];
+	const byParent = new Map<AuditRow, AuditGroup>();
+	for (const row of rows) {
+		if (parentOf.has(row)) continue;
+		const group = { row, workers: [] };
+		groups.push(group);
+		byParent.set(row, group);
+	}
+	for (const row of rows) {
+		const parent = parentOf.get(row);
+		if (parent !== undefined) byParent.get(parent)?.workers.push(row);
+	}
+	return groups;
+}

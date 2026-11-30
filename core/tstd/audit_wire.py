@@ -4,7 +4,7 @@ Kept apart from ``protocol.py`` so the query module and the exporter use the
 same models the wire carries. Every row kind shares one flat shape, so a
 table, a CSV header and a filter all read the same fields; what only one
 kind has goes in ``detail``. TD-5423 adds a worker's ``worker_id`` and
-``parent_call_id`` as two more optional fields (and to :data:`ROW_COLUMNS`).
+``parent_call_id`` as two more optional fields, and to :data:`ROW_COLUMNS`.
 """
 
 from __future__ import annotations
@@ -84,6 +84,11 @@ class AuditRow(BaseModel):
     #: When the approval was decided, Unix seconds.
     approval_ts: float | None = None
     tool_call_id: str | None = None
+    #: A delegate, workflow task or checker child's run, on its tool calls,
+    #: decisions and model calls (TD-5423); None for the session's own.
+    worker_id: str | None = None
+    #: The ``delegate`` or ``workflow`` call that started that child.
+    parent_call_id: str | None = None
     summary: str
     detail: dict[str, DetailValue] = Field(default_factory=dict)
 
@@ -102,6 +107,8 @@ ROW_COLUMNS: tuple[str, ...] = (
     "approver",
     "approval_ts",
     "tool_call_id",
+    "worker_id",
+    "parent_call_id",
     "summary",
     "source",
     "id",

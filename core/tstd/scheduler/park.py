@@ -349,7 +349,12 @@ def parked_outcome(session: Session) -> tuple[_Outcome, str]:
     if session.state == "cancelled" or session.cancel_requested:
         return "failed", UNANSWERED
     for event in session.event_log.all_events:
-        if isinstance(event, ToolResult) and event.error_code == "approval_denied":
+        # A child's denied call (relayed, TD-5423) is its delegate's to report.
+        if (
+            isinstance(event, ToolResult)
+            and event.error_code == "approval_denied"
+            and event.worker_id is None
+        ):
             text = event.output.strip()
             return "failed", _safe_summary(text) if text else "Denied by user"
     # Local import: the runner imports this module to park.

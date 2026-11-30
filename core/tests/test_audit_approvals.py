@@ -14,8 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.audit_chain_helpers import fill, kept_files, raw
-from tstd import audit as audit_module
+from tests.audit_chain_helpers import as_build, fill, kept_files, raw
 from tstd.audit import MIGRATIONS, AuditStore, audit_db_path
 from tstd.audit_chain import LATE_TABLES, V9_TABLES
 from tstd.audit_doctor import audit_doctor_row
@@ -29,18 +28,13 @@ SECRET = "sk-ant-api03-" + "Q" * 40
 
 def _v9_log(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A log written by a v9 build: chained rows in every v9 table, no approvals table."""
-    monkeypatch.setattr(audit_module, "MIGRATIONS", MIGRATIONS[:9])
-    expected_master.cache_clear()
-    try:
+    with as_build(9):
         store = AuditStore(db)
         store.append_session("s1", "/ws", 1000.0)
         store.append_turn("s1", 1, "brain", 10, 0.0, 1.0, ts=1001.0)
         store.append_tool_call("s1", "c1", "shell", {"cmd": "ls"}, "A", "success", "x", 1002.0)
         store.append_decision("s1", "B", "read", "why", None, ts=1003.0)
         store.close()
-    finally:
-        monkeypatch.setattr(audit_module, "MIGRATIONS", MIGRATIONS)
-        expected_master.cache_clear()
     conn = sqlite3.connect(db)
     try:
         tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -53,7 +47,7 @@ def _v9_log(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_the_late_tables_are_the_ones_after_v9() -> None:
     assert LATE_TABLES == ("approvals",)
-    assert "approvals" not in V9_TABLES and len(MIGRATIONS) == 10
+    assert "approvals" not in V9_TABLES and "CREATE TABLE approvals" in MIGRATIONS[9]
 
 
 def test_a_v9_log_with_chained_rows_still_verifies_after_the_v10_migration(
@@ -63,7 +57,7 @@ def test_a_v9_log_with_chained_rows_still_verifies_after_the_v10_migration(
     _v9_log(db, monkeypatch)
     store = AuditStore(db)
     try:
-        assert store.schema_version == 10
+        assert store.schema_version == len(MIGRATIONS)
         assert kept_files(db) == []  # not set aside: v10 is this build's structure
         report = store.verify_chain()
         assert report.ok and report.first_bad is None, report

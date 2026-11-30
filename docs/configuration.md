@@ -1752,6 +1752,13 @@ its approval on its line (for example "Approved · Phone Pixel"): the outcome,
 who decided it and from which device; its detail adds when. A row opens to
 everything it holds and the file it was read from.
 
+A `delegate`, `workflow` task or checker child's tool calls, decisions and
+model calls (TD-5423) are recorded with `worker_id` (that child's run) and
+`parent_call_id` (the `delegate` or `workflow` call that started it). The view
+lists them under that call, shut by default ("Show 2 worker rows"); a row whose
+call is on a later page stays on its own until that page is loaded. Rows from
+before schema v11 have neither.
+
 Every pending approval that is decided is recorded, once, in the audit log's
 `approvals` table: the outcome (`approved`, `denied`, `always_allowed`,
 `skip_all` when the skip-all switch released it, `stopped` when Stop answered
@@ -1768,10 +1775,11 @@ the name and reason pass through the credential redactor. A question
 An approval a tool call waited on is written with that call's row, in one
 transaction, and names it; a tool call shows only that approval, so a model
 that repeats call ids (`call_0` every turn) never makes an approval show on a
-call nobody asked about. An approval with no call row written with it (an
-external import, a worker's call, a Grok permission asked before its call is
-announced, two calls in one reply sharing an id, a call whose turn ended first)
-is written at once and names none; a Grok permission whose call is already
+call nobody asked about. A `delegate`, `workflow` task or checker child's call
+(TD-5423) has a row of its own, so its approval names that row. An approval
+with no call row written with it (an external import, a Grok permission asked
+before its call is announced, two calls in one reply sharing an id, a call
+whose turn ended first) is written at once and names none; a Grok permission whose call is already
 waiting is linked to it like any other; every approval row shows on its own
 too.
 
@@ -1814,7 +1822,9 @@ written. The file starts with the chain check:
   "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
   `session_id`, `tool`, `decision_class`, `decision`, `allowed_by`,
   `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
-  UTC), `tool_call_id`, `summary`, `source`, `id`, `detail`).
+  UTC), `tool_call_id`, `worker_id`, `parent_call_id` (TD-5423: a child's
+  run and the call that started it, empty for the session's own rows),
+  `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
   `chain_detail`, …) and the second holds its values; the third is the rows'
   header and every later line a row, with `detail` as JSON. There is no `#`

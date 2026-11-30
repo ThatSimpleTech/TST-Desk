@@ -112,6 +112,11 @@ def _turn_owners(conversation: Sequence[ChatMessage]) -> list[int]:
     return owners
 
 
+def _worker_event(event: DaemonEvent) -> bool:
+    """A child's call relayed onto the log (TD-5423): no message of the conversation."""
+    return isinstance(event, ToolCall | ToolResult) and event.worker_id is not None
+
+
 def _blocked(window: Sequence[DaemonEvent]) -> set[int]:
     """Positions of the user turns a user_prompt hook blocked, and their notes (TD-5134).
 
@@ -128,6 +133,8 @@ def _blocked(window: Sequence[DaemonEvent]) -> set[int]:
                 if follower.delta.startswith(HOOK_BLOCKED_NOTE):
                     blocked.update((at, later))
                 break
+            if _worker_event(follower):
+                continue
             if isinstance(follower, UserTurn | ToolCall | ToolResult | AssistantReasoning):
                 break
     return blocked
@@ -149,7 +156,7 @@ def _boundary(
     """
     streamed = False
     for at, event in enumerate(window):
-        if at in blocked:
+        if at in blocked or _worker_event(event):
             continue
         if isinstance(event, AssistantDelta | AssistantReasoning):
             streamed = True

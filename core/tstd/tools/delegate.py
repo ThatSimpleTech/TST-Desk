@@ -78,6 +78,7 @@ from .delegate_named import (
     resolve_named_worker,
     worker_tier,
 )
+from .delegate_relay import announce_calls, relay_decisions, report_results, worker_tag
 from .delegate_worktree import (
     bind_child_root,
     branch_diff,
@@ -581,6 +582,10 @@ async def _child_loop(
         meter=runtime.meter or parent,
     )
     child.delegate_runtime = child_runtime
+    # TD-5423: the child's calls and decisions go on the parent's log, tagged,
+    # so the parent's audit writer records them and its window nests them.
+    tag = worker_tag(call_id, parent_call_id)
+    relay_decisions(child, parent, tag)
 
     last_text = ""
     # The child's results go back to its tier: an image fs_read opens is
@@ -676,7 +681,14 @@ async def _child_loop(
             return stop(resp.message)
         cost = 0.0
         if resp.usage is not None:
-            cost = tracker.record(acting, resp.usage, worker_cfg, source=source)
+            cost = tracker.record(
+                acting,
+                resp.usage,
+                worker_cfg,
+                source=source,
+                worker_id=tag.worker_id,
+                parent_call_id=tag.parent_call_id,
+            )
             await parent.event_log.add(tracker.emit_cost_update(parent.id))
         spent += cost
         if progress is not None:
@@ -724,7 +736,9 @@ async def _child_loop(
             items.append((f"{prefix}/{tc.id}", name, parsed))
             record.add("tool_call", raw or "{}", tool=name)
 
+        await announce_calls(parent, child_dispatcher, tag, items)
         results = await dispatch_worker_child_tools(child_dispatcher, child, items)
+        await report_results(parent, tag, results)
         # Results come back in call order; the child's model is answered
         # under its own ids.
         for tc, r in zip(tool_calls, results, strict=True):

@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
 from .audit_chain import ChainBroken
+from .audit_rows_check import absent_late
 from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
 
@@ -198,6 +199,10 @@ _EXPORT_COLUMNS = (
     "cost",
     "is_classifier",
     "ts",
+    # TD-5423: a delegate, workflow task or checker child's call names its run
+    # and the call that started it; empty for the session's own calls.
+    "worker_id",
+    "parent_call_id",
 )
 #: The file a row came from: ``audit.db``, a kept ``audit.db.tampered-*``,
 #: ``audit.db.damaged-*`` or ``audit.db.newer-*``, the kept writes, or this
@@ -212,14 +217,17 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]
     that is not a time) raises ValueError, so the file is named unreadable
     rather than crashing the export (review rounds 13 and 14).
     """
-    cols = ", ".join(_EXPORT_COLUMNS)
+    # A file older than v11 has no worker columns (TD-5423): they read NULL.
+    absent = absent_late(conn, "model_calls")
+    cols = ", ".join("NULL" if c in absent else c for c in _EXPORT_COLUMNS)
+    at_ts = _EXPORT_COLUMNS.index("ts")
     # rowid: the kept writes' in-memory table has no id column (review round 9).
     out: list[tuple[float, int, tuple[Any, ...]]] = []
     for row in conn.execute(f"SELECT {cols}, rowid FROM model_calls"):
         if not all(v is None or isinstance(v, str | int | float) for v in row):
             raise ValueError("a model call holds a value that is not text or a number")
         try:
-            ts = float(row[-2])
+            ts = float(row[at_ts])
             datetime.fromtimestamp(ts, tz=UTC)
         except (TypeError, ValueError, OverflowError, OSError) as exc:
             raise ValueError("a model call's time is not a time") from exc

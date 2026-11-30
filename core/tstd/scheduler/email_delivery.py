@@ -62,7 +62,8 @@ def final_assistant_text(events: list[DaemonEvent]) -> str:
     """
     last_tool = -1
     for index, event in enumerate(events):
-        if isinstance(event, ToolCall):
+        # A child's relayed call (TD-5423) is not one of the reply's.
+        if isinstance(event, ToolCall) and event.worker_id is None:
             last_tool = index
     full = _assistant_text(events, 0)
     if last_tool < 0:

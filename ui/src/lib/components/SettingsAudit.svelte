@@ -24,6 +24,7 @@
 		dayOf,
 		dayStart,
 		lastDayOf,
+		nestAuditRows,
 	} from '../audit';
 	import type { AuditKind } from '../protocol';
 	import { openInEditor } from '../open-file';
@@ -152,8 +153,8 @@
 			<EmptyState compact body="No audit rows match these filters." />
 		{:else}
 			<ul class="rows" aria-label="Audit rows">
-				{#each audit.rows as row (auditRowKey(row))}
-					<AuditRowItem {row} />
+				{#each nestAuditRows(audit.rows) as group (auditRowKey(group.row))}
+					<AuditRowItem row={group.row} workers={group.workers} />
 				{/each}
 			</ul>
 			{#if audit.nextCursor !== null}

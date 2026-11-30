@@ -316,10 +316,14 @@ async def test_parent_loop_delegate_returns_capped_summary(tmp_path: Path) -> No
         await runner.cancel()
 
     tool_calls = [e for e in session.event_log.all_events if isinstance(e, ToolCallEvent)]
-    assert [e.name for e in tool_calls] == ["delegate"]
+    # The session's own call is the delegate; the child's read is relayed
+    # onto the log under it (TD-5423).
+    assert [e.name for e in tool_calls if e.worker_id is None] == ["delegate"]
+    assert [e.name for e in tool_calls if e.worker_id is not None] == ["fs_read"]
     results = [e for e in session.event_log.all_events if isinstance(e, ToolResultEvent)]
-    assert results
-    assert "hello from notes" in results[0].output
+    own = [e for e in results if e.worker_id is None]
+    assert own
+    assert "hello from notes" in own[0].output
     tracker = session.cost_tracker
     assert tracker is not None
     assert any(c.source == "worker" and c.tier == "worker" for c in tracker.calls)

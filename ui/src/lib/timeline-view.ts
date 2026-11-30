@@ -72,11 +72,45 @@ export interface TurnFold {
   hidden: number;
 }
 
+/** What sits under a delegate or workflow row (TD-5423): its children's rows. */
+export interface WorkerFold {
+  /** The children's tool calls, whatever the filter. */
+  calls: number;
+  /** Their rows that pass the filter. */
+  rows: number;
+  /** Whether they are drawn under it; shut by default. */
+  open: boolean;
+}
+
 export interface TimelineView {
   /** The rows to draw, in order. */
   rows: TimelineEntry[];
   /** Per header id, what sits under it. */
   turns: Map<string, TurnFold>;
+  /** Per delegate/workflow row id, the children's rows it holds. */
+  workers: Map<string, WorkerFold>;
+  /** Ids of the rows drawn nested under such a row. */
+  nested: Set<string>;
+}
+
+/**
+ * Which row each child's entry nests under (TD-5423): the latest earlier
+ * tool call of the session's own whose id is the child's `parentCallId`.
+ * A child whose row is not in the list (an attach window that opened
+ * after it) has none and is drawn as an ordinary row.
+ */
+function workerParents(entries: readonly TimelineEntry[]): Map<string, TimelineEntry> {
+  const calls = new Map<string, TimelineEntry>();
+  const parents = new Map<string, TimelineEntry>();
+  for (const entry of entries) {
+    if (entry.parentCallId !== undefined) {
+      const parent = calls.get(entry.parentCallId);
+      if (parent !== undefined) parents.set(entry.id, parent);
+    } else if (entry.kind === 'tool_call' && entry.toolCallId !== undefined) {
+      calls.set(entry.toolCallId, entry);
+    }
+  }
+  return parents;
 }
 
 /**
@@ -84,16 +118,45 @@ export interface TimelineView {
  * in `collapsed`, the body rows that pass `filter`. Rows before the first
  * header (an attach window that opened mid-turn) belong to no turn: they
  * follow the filter and cannot be folded.
+ *
+ * A delegate, workflow task or checker child's rows (TD-5423) are drawn
+ * right under their delegate or workflow row, and only when its id is in
+ * `openWorkers`: shut by default, the row says how many calls it holds.
+ * When that row does not pass the filter, they are ordinary rows.
  */
 export function foldTimeline(
   entries: readonly TimelineEntry[],
   filter: TimelineFilter,
-  collapsed: ReadonlySet<string>
+  collapsed: ReadonlySet<string>,
+  openWorkers: ReadonlySet<string> = new Set()
 ): TimelineView {
   const rows: TimelineEntry[] = [];
   const turns = new Map<string, TurnFold>();
+  const workers = new Map<string, WorkerFold>();
+  const nested = new Set<string>();
+  const parents = workerParents(entries);
+  const children = new Map<string, TimelineEntry[]>();
+  const under = new Set<string>();
+  for (const entry of entries) {
+    const parent = parents.get(entry.id);
+    if (parent === undefined || !matchesFilter(parent, filter)) continue;
+    const held = children.get(parent.id) ?? [];
+    held.push(entry);
+    children.set(parent.id, held);
+    under.add(entry.id);
+  }
   let fold: TurnFold | null = null;
   let folded = false;
+  const place = (entry: TimelineEntry): void => {
+    if (fold !== null) {
+      fold.matched += 1;
+      if (folded) {
+        fold.hidden += 1;
+        return;
+      }
+    }
+    rows.push(entry);
+  };
   for (const entry of entries) {
     if (entry.kind === 'turn') {
       fold = { matched: 0, hidden: 0 };
@@ -103,16 +166,34 @@ export function foldTimeline(
       continue;
     }
     if (!matchesFilter(entry, filter)) continue;
-    if (fold !== null) {
-      fold.matched += 1;
-      if (folded) {
-        fold.hidden += 1;
+    if (under.has(entry.id)) continue;
+    place(entry);
+    const held = children.get(entry.id);
+    if (held === undefined) continue;
+    const shown = held.filter((child) => matchesFilter(child, filter));
+    const open = openWorkers.has(entry.id);
+    const calls = held.filter((child) => child.kind === 'tool_call').length;
+    workers.set(entry.id, { calls, rows: shown.length, open });
+    for (const child of shown) {
+      if (!open) {
+        if (fold !== null) {
+          fold.matched += 1;
+          if (folded) fold.hidden += 1;
+        }
         continue;
       }
+      place(child);
+      if (!folded || fold === null) nested.add(child.id);
     }
-    rows.push(entry);
   }
-  return { rows, turns };
+  return { rows, turns, workers, nested };
+}
+
+/** "2 worker calls": what a delegate or workflow row's toggle says. */
+export function workerLabel(fold: WorkerFold): string {
+  const n = fold.calls > 0 ? fold.calls : fold.rows;
+  const noun = fold.calls > 0 ? 'call' : 'row';
+  return `${n} worker ${noun}${n === 1 ? '' : 's'}`;
 }
 
 /** The daemon's id for the turn a header opened — what the chat holds the

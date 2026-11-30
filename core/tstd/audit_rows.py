@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from .audit_conn import said
 from .audit_kinds import JOINED, KINDS, NUMERIC, SHARED, Kind, field_sql, where
-from .audit_rows_check import LAST_TS, check_values, present_tables
+from .audit_rows_check import LAST_TS, absent_late, check_values, present_tables
 from .audit_schema import DATA_COLUMNS
 from .audit_spend import KEPT_SOURCE, Failure, sources
 from .audit_wire import (
@@ -210,7 +210,9 @@ def _read_source(
         if after is not None:
             clauses.append(after[0])
             params.extend(after[1])
-        shared = ", ".join(field_sql(spec, name, tables) for name in SHARED)
+        # The kept writes' tables are made with every column this build knows.
+        absent = absent_late(conn, spec.table) if source != KEPT_SOURCE else frozenset()
+        shared = ", ".join(field_sql(spec, name, tables, absent) for name in SHARED)
         detail = "".join(f", t.{col}" for col in spec.detail)
         sql = (
             f"SELECT t.rowid, t.ts, t.session_id, {shared}{detail} FROM {spec.table} AS t"

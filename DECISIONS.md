@@ -21947,8 +21947,11 @@ has `tool_call` (v10 is unreleased, so the table changed in place), the
 `tool_calls` row it decided: the audit writer holds the decision of a call
 still waiting on its result and writes it in the same op as that call's row,
 by `Insert.refs` as `allowed_calls` does, so the id is that file's and cannot
-be another call's. The view joins by that id alone. A decision with no
-waiting call (an external import's synthetic id, a worker's prefixed id, a
+be another call's. The view joins by that id alone. A delegate, workflow
+task or checker child's call is relayed onto its parent's log before it runs
+since TD-5423, so it is a waiting call too: its decision is held and written
+with the worker's own `tool_calls` row, and names it. A decision with no
+waiting call (an external import's synthetic id, a
 Grok permission asked before its call; review round 3: one whose call is
 already waiting under the same id is linked like any call) is written at
 once naming none, and so is one for an id two waiting calls share (round 3); so is a held one when the
@@ -21956,8 +21959,8 @@ turn ends without the result, the same id is called again first, or TST Desk
 quits. The cost: an approval's row lands when its call finishes, not when it
 is decided (its `ts` is still the decision's), and a crash in between loses it
 along with the call's own row, which was never written either. `tool_calls`
-is unchanged: a column added there would need every older kept file's reader
-to know it.
+was unchanged by TD-5421; TD-5423's v11 adds `worker_id` and `parent_call_id`
+to it, and the readers treat both as NULL in a kept file older than v11.
 
 **The view.** The allow-list text, called `approver` before, is now
 `allowed_by`, with its own filter; `approver` is the device name, and the
@@ -21965,8 +21968,8 @@ approver filter matches the kind or the name. New row fields:
 `approval_outcome`, `approver_kind`, `approver`, `approval_ts`; a new kind,
 `approval`, lists each decision; an ordinary denied call has its tool call
 row too (its result is the refusal), with the approval linked (review rounds
-5 and 6; the cases the Join paragraph lists, such as a worker's call before
-TD-5423, name none).
+5 and 6; the cases the Join paragraph lists name none; a worker's call names
+its own row since TD-5423).
 
 **The genesis of a table added after v9.** "A table a later migration adds must
 insert its own genesis row in that migration" could not hold: a migration
@@ -22025,3 +22028,59 @@ folder newer in `data_version.json` does not hide one either.
 
 TD-5420's test that a claimed newer version is "not believed" is restored,
 adapted: it is set aside as `newer`, not `tampered`, and Doctor fails.
+
+## 2026-11-30 — TD-5423: a worker's tool calls in the audit log and Activity, schema v11 (Class B)
+
+STATES2-01. A schema step, three event fields and two export columns.
+
+**Where the record comes from.** Before this story a `delegate`, `workflow`
+task or checker child ran its tools on a transient `Session` that nobody
+attached to and no audit writer subscribed to: its tool calls went through the
+parent's classifier, policy and approval cards (TD-4602, TD-5268), but left no
+`tool_calls` or `decisions` row, and only the capped transcript on the
+parent's `tool_result` said what it did. Its model calls were already on the
+parent's tracker, tagged `source` `worker` or `check`. Rather than give the
+child a writer of its own, its events are relayed onto the parent's event log
+(`core/tstd/tools/delegate_relay.py`): a `tool_call` per call before any runs,
+classified as the parent loop classifies its own (the dispatcher's gate
+classifies again when it runs, so §2.6 holds whatever the event says), a
+`tool_result` per call after, and each `decision_logged` the child's ledger
+appends. The parent's log is the audit record, so the writer already
+subscribed to it records them through the same chained insert, and a window
+attached to the parent sees them. Nothing new reaches a phone or a
+notification: they are the parent's own event types, with two more fields.
+
+**The two ids.** `worker_id` is `run-` and twelve hex digits, new for each
+run: call ids repeat across turns (`call_0`), so the parent call's id cannot
+name a run, and a background worker's `w-1` is a per-session handle for
+`delegate_output`. `parent_call_id` is the `delegate` or `workflow` call that
+started the run (`ChildTask.parent_call_id`, else the call's own id; a
+checker's is its workflow call). A task and its checker are two runs under
+one workflow call.
+
+**Schema v11.** `ALTER TABLE ... ADD COLUMN worker_id TEXT, parent_call_id
+TEXT` on `tool_calls`, `decisions` and `model_calls`, the tables a child
+writes rows of its own to. `approvals` gets neither: a worker's approval names
+the worker's `tool_calls` row. The columns land after the chain columns, so
+`audit_schema.LATE_COLUMNS` puts them there in the expected order, while
+`DATA_COLUMNS` (what is hashed) lists them with the rest. NULL is left out of
+a row's hash, so rows chained before v11 verify unchanged, and the session's
+own rows never set them. The structure check is built from `MIGRATIONS` as
+before. A kept file older than v11 lacks the columns: the Audit view and both
+exports read them as NULL there, and a file that claims v11 or later without
+them is named unreadable, as a missing table is. DATA_FORMAT is unchanged
+(v9 to v11 ship together); a v12 log is still set aside as `newer`.
+
+**Readers that must not see them as the parent's.** The chat (`chat-events`),
+the Files pane, `tst run`'s refusals and the history before an attach window
+skip events with a `worker_id`: the chat shows the delegate call, and a
+child's write may be in its own worktree. So do a scheduled run's parked
+receipt (a child's denied call is its delegate's to report), the mail's
+"text after the last tool call", and the rail's busy flag (a background
+worker's call can come after its turn ended). An autonomous run's drift check
+does count a child's Class B decision: it is one the run made. Activity nests them under the
+latest earlier `tool_call` whose id is their `parent_call_id`, shut by default
+with a count; the Audit view nests a run under the call of that id in its
+session and file nearest in time (a call that waited on its child ends after
+it, a background one before).
+

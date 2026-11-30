@@ -361,8 +361,12 @@ async def test_parent_loop_keeps_transcript_out_of_context_and_on_the_event(
         await runner.cancel()
 
     results = [e for e in session.event_log.all_events if isinstance(e, ToolResultEvent)]
-    assert len(results) == 1
-    event = results[0]
+    # The child's fs_read is relayed onto the log, tagged (TD-5423); the
+    # session's own result is the delegate's.
+    own = [e for e in results if e.worker_id is None]
+    assert len(own) == 1
+    assert [e.parent_call_id for e in results if e.worker_id is not None] == [own[0].tool_call_id]
+    event = own[0]
     assert event.output == "animals.md names one animal pair."
     assert any(MARKER in step.text for step in event.transcript)
     # The brain saw the summary as the delegate result, never the read.

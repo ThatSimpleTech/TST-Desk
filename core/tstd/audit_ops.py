@@ -35,6 +35,9 @@ MODEL_CALL_COLUMNS = (
     "cost",
     "is_classifier",
     "ts",
+    # TD-5423: the usage export names a child's run and its parent call.
+    "worker_id",
+    "parent_call_id",
 )
 #: A session's start row: its workspace and when it started.
 SessionDetails = tuple[str, float]

@@ -1311,6 +1311,11 @@ export interface AuditRow {
   approver: string | null;
   approval_ts: number | null;
   tool_call_id: string | null;
+  /** TD-5423: a delegate, workflow task or checker child's run, on its tool
+   *  calls, decisions and model calls; null for the session's own rows. */
+  worker_id?: string | null;
+  /** TD-5423: the `delegate` or `workflow` call that started that child. */
+  parent_call_id?: string | null;
   summary: string;
   detail: Record<string, string | number | null>;
 }
@@ -1934,6 +1939,11 @@ export interface ToolCall extends DaemonEvent {
   name: string;
   arguments: Record<string, unknown>;
   decision_class?: "A" | "B" | "C";
+  /** TD-5423: the delegate, workflow task or checker child's run that made
+   *  the call, relayed onto the parent's log; absent for the session's own. */
+  worker_id?: string | null;
+  /** TD-5423: the `delegate` or `workflow` call that started that child. */
+  parent_call_id?: string | null;
 }
 
 /** One step of a delegated worker's run, for display only (TD-5117). The
@@ -1973,6 +1983,9 @@ export interface ToolResult extends DaemonEvent {
   transcript?: WorkerStep[];
   /** After-write hooks that ran on the write's files (TD-5135); empty otherwise. */
   hooks?: AfterWriteRun[];
+  /** TD-5423: a worker's call, as on its `tool_call`. */
+  worker_id?: string | null;
+  parent_call_id?: string | null;
 }
 
 export interface ShellOutput extends DaemonEvent {
@@ -2112,6 +2125,9 @@ export interface DecisionLogged extends DaemonEvent {
   what: string;
   why: string;
   commit?: string | null;
+  /** TD-5423: a worker's decision, as on its `tool_call`. */
+  worker_id?: string | null;
+  parent_call_id?: string | null;
 }
 
 export interface CheckpointNotice extends DaemonEvent {

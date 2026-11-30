@@ -50,6 +50,9 @@ def _approval(r: Mapping[str, Any]) -> str:
     return f"{_text(r['approval_outcome']).replace('_', ' ')} from {who}{named}"
 
 
+#: A child's run and the call that started it (TD-5423), on the kinds a child writes.
+_WORKER = {"worker_id": "worker_id", "parent_call_id": "parent_call_id"}
+
 KINDS: dict[AuditKind, Kind] = {
     k.kind: k
     for k in (
@@ -61,6 +64,7 @@ KINDS: dict[AuditKind, Kind] = {
                 "decision_class": "decision_class",
                 "decision": "status",
                 "tool_call_id": "tool_call_id",
+                **_WORKER,
             },
             lambda r: f"{_text(r['tool'])} ({_text(r['decision'])})",
             ("allowed_calls", "approvals"),
@@ -81,7 +85,7 @@ KINDS: dict[AuditKind, Kind] = {
         Kind(
             "decision",
             "decisions",
-            {"decision_class": "decision_class"},
+            {"decision_class": "decision_class", **_WORKER},
             lambda r: _text(r["what"]),
         ),
         Kind(
@@ -105,7 +109,7 @@ KINDS: dict[AuditKind, Kind] = {
         Kind(
             "model_call",
             "model_calls",
-            {},
+            _WORKER,
             lambda r: f"{_text(r['model'])} ({_text(r['tier'])})",
         ),
     )
@@ -121,6 +125,8 @@ SHARED = (
     "approver",
     "approval_ts",
     "tool_call_id",
+    "worker_id",
+    "parent_call_id",
 )
 #: Shared fields that are numbers, not text.
 NUMERIC = frozenset({"approval_ts"})
@@ -158,13 +164,16 @@ def _joined_sql(spec: Kind, name: str, tables: set[str]) -> str | None:
     )
 
 
-def field_sql(spec: Kind, name: str, tables: set[str]) -> str:
-    """The SQL for one shared field of ``spec``'s rows; ``NULL`` when it has none."""
+def field_sql(spec: Kind, name: str, tables: set[str], absent: frozenset[str] = frozenset()) -> str:
+    """The SQL for one shared field of ``spec``'s rows; ``NULL`` when it has none.
+
+    ``absent`` are the table's columns an older file does not have yet.
+    """
     joined = _joined_sql(spec, name, tables)
     if joined is not None:
         return joined
     column = spec.fields.get(name)
-    return f"t.{column}" if column is not None else "NULL"
+    return f"t.{column}" if column is not None and column not in absent else "NULL"
 
 
 def _like(text: str) -> str:

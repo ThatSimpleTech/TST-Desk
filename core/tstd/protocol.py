@@ -2735,6 +2735,12 @@ class ToolCall(DaemonEvent):
     name: str
     arguments: dict[str, Any]
     decision_class: Literal["A", "B", "C"] | None = None
+    # TD-5423: set when a delegate, workflow task or checker child made the
+    # call: ``worker_id`` names that child's run, ``parent_call_id`` the
+    # ``delegate`` or ``workflow`` call that started it. The child's events
+    # are relayed onto the parent's log, so a window nests them there.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
 
 
 class WorkerStep(BaseModel):
@@ -2796,6 +2802,9 @@ class ToolResult(DaemonEvent):
     # The after-write hooks that ran on an fs_write or fs_edit's files
     # (TD-5135), with how long each took. Empty for every other call.
     hooks: list[AfterWriteRun] = Field(default_factory=list)
+    # TD-5423: a worker's call, as on its ``tool_call``.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
 
 
 class ShellOutput(DaemonEvent):
@@ -3036,6 +3045,9 @@ class DecisionLogged(DaemonEvent):
     # The revertable commit SHA; ``None`` for an uncommitted Class B
     # entry (Class A always names one — TD-704 AC 3).
     commit: str | None = None
+    # TD-5423: a worker's decision, as on its ``tool_call``.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
 
 
 class CheckpointNotice(DaemonEvent):

@@ -37,7 +37,7 @@ from tstd.data_version import DATA_FORMAT, STAMP_NAME, set_read_only
 NEWER = len(MIGRATIONS) + 1
 #: What a later step could do: a new column, and its version.
 _NEWER_STEP = (
-    "ALTER TABLE tool_calls ADD COLUMN worker_id TEXT;"
+    "ALTER TABLE tool_calls ADD COLUMN later_field TEXT;"
     f"INSERT INTO schema_migrations (version, applied_at) VALUES ({NEWER}, 0);"
 )
 #: A tamperer's bump: only the version row, no change to the structure.
@@ -102,7 +102,7 @@ def test_a_newer_schema_is_set_aside_as_newer_and_recording_goes_on(tmp_path: Pa
 
 
 def test_a_known_schema_whose_structure_differs_is_still_tampered(tmp_path: Path) -> None:
-    db = _log(tmp_path, "ALTER TABLE tool_calls ADD COLUMN worker_id TEXT;")
+    db = _log(tmp_path, "ALTER TABLE tool_calls ADD COLUMN later_field TEXT;")
     store, _ = open_audit_store(tmp_path)
     try:
         (kept,) = kept_files(db)
@@ -207,7 +207,7 @@ async def test_a_set_aside_note_plus_a_newer_schema_still_fails(
 ) -> None:
     data = tmp_path / "a"
     data.mkdir()
-    db = _log(data, "ALTER TABLE tool_calls ADD COLUMN worker_id TEXT;")
+    db = _log(data, "ALTER TABLE tool_calls ADD COLUMN later_field TEXT;")
     AuditStore(db).close()  # set aside as tampered, a new log started
     (tampered,) = kept_files(db)
     store = AuditStore(db)

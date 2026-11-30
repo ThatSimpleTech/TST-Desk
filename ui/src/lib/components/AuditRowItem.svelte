@@ -3,7 +3,11 @@
 	// call's approval (outcome, who, from which device, when), and the file
 	// it was read from. Presentational: the row is the daemon's,
 	// shown as sent; the detail opens on demand.
+	//
+	// A delegate or workflow call holds its workers' rows (TD-5423): shut by
+	// default, a toggle says how many, and they open indented under it.
 	import type { AuditRow } from '../protocol';
+	import AuditRowItem from './AuditRowItem.svelte';
 	import {
 		APPROVAL_OUTCOME_LABEL,
 		AUDIT_KIND_LABEL,
@@ -12,8 +16,12 @@
 		formatAuditTime,
 	} from '../audit';
 
-	let { row }: { row: AuditRow } = $props();
+	let { row, workers = [] }: { row: AuditRow; workers?: AuditRow[] } = $props();
 	let open = $state(false);
+	let showWorkers = $state(false);
+	const workerCount = $derived(
+		`${workers.length} worker ${workers.length === 1 ? 'row' : 'rows'}`
+	);
 	// A tool call's approval, on its line: who decided it and from which device.
 	const approval = $derived(row.kind === 'tool_call' ? approvalText(row) : '');
 	const details = $derived(Object.entries(row.detail).filter(([, v]) => v !== null && v !== ''));
@@ -27,6 +35,14 @@
 		<span class="summary">{row.summary}</span>
 		{#if approval !== ''}<span class="approval">{approval}</span>{/if}
 	</button>
+	{#if workers.length > 0}
+		<button
+			class="workers-toggle"
+			type="button"
+			aria-expanded={showWorkers}
+			onclick={() => (showWorkers = !showWorkers)}>{showWorkers ? 'Hide' : 'Show'} {workerCount}</button
+		>
+	{/if}
 	{#if open}
 		<dl class="detail">
 			<dt>Session</dt>
@@ -40,6 +56,8 @@
 			{#if row.approval_ts !== null}<dt>Decided</dt><dd>{formatAuditTime(row.approval_ts)}</dd>{/if}
 			{#if row.allowed_by !== null}<dt>Allowed by</dt><dd>{row.allowed_by}</dd>{/if}
 			{#if row.tool_call_id !== null}<dt>Tool call</dt><dd>{row.tool_call_id}</dd>{/if}
+			{#if row.worker_id}<dt>Worker run</dt><dd>{row.worker_id}</dd>{/if}
+			{#if row.parent_call_id}<dt>Started by call</dt><dd>{row.parent_call_id}</dd>{/if}
 			{#each details as [name, value] (name)}
 				<dt>{name}</dt>
 				<dd>{value}</dd>
@@ -47,6 +65,13 @@
 			<dt>Recorded in</dt>
 			<dd>{row.source}, row {row.id}</dd>
 		</dl>
+	{/if}
+	{#if showWorkers && workers.length > 0}
+		<ul class="workers" aria-label="Worker rows">
+			{#each workers as worker (`${worker.source}:${worker.kind}:${worker.id}`)}
+				<AuditRowItem row={worker} />
+			{/each}
+		</ul>
 	{/if}
 </li>
 
@@ -95,6 +120,31 @@
 		text-overflow: ellipsis;
 		white-space: nowrap;
 		min-width: 0;
+	}
+
+	.workers-toggle {
+		margin: 0 0 var(--space-2) var(--space-3);
+		padding: 0;
+		border: 0;
+		background: transparent;
+		color: var(--color-ink-secondary);
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+
+	.workers-toggle:hover {
+		color: var(--color-ink);
+	}
+
+	.workers {
+		list-style: none;
+		margin: 0;
+		padding: 0 0 0 var(--space-4);
+		border-left: var(--border-width) solid var(--color-hairline);
+	}
+
+	.workers > :global(.row:last-child) {
+		border-bottom: 0;
 	}
 
 	.detail {

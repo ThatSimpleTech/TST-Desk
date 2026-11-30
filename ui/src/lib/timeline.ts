@@ -61,6 +61,19 @@ export interface TimelineEntry {
   stderr?: string;
   /** Latest progress a long tool reported (TD-5105), e.g. "3 of 10 · rendering". */
   progress?: string;
+  /** TD-5423: the delegate, workflow task or checker child's run that made
+   *  this call or decision, and the `delegate`/`workflow` call that started
+   *  it — the row it is nested under (timeline-view.ts). */
+  workerId?: string;
+  parentCallId?: string;
+}
+
+/** The two worker fields of an event the daemon relayed from a child, when set. */
+function workerOf(event: { worker_id?: string | null; parent_call_id?: string | null }): Pick<TimelineEntry, "workerId" | "parentCallId"> {
+  return {
+    ...(event.worker_id ? { workerId: event.worker_id } : {}),
+    ...(event.parent_call_id ? { parentCallId: event.parent_call_id } : {}),
+  };
 }
 
 function truncate(s: string, max = 140): string {
@@ -228,6 +241,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           arguments: event.arguments,
           decision_class: event.decision_class ?? null,
         },
+        ...workerOf(event),
       };
     case "tool_result":
       return {
@@ -261,6 +275,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         ...(event.hooks !== undefined && event.hooks.length > 0
           ? { progress: hookSummary(event.hooks) }
           : {}),
+        ...workerOf(event),
       };
     case "approval_request":
       return {
@@ -278,6 +293,8 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           // Flipped to "approved"/"denied" when the resolving tool_result lands.
           status: "pending",
         },
+        // A child's card (TD-5268) nests under its delegate/workflow row too.
+        ...(event.worker ? { parentCallId: event.worker.parent_call_id } : {}),
       };
     case "decision_logged":
       return {
@@ -293,6 +310,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           why: event.why,
           commit: event.commit,
         },
+        ...workerOf(event),
       };
     case "verify_result":
       return {

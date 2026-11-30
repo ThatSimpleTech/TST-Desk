@@ -43,6 +43,10 @@ class CallRecord:
     # Empty for the parent loop. ``"worker"`` tags a TD-4602 child call
     # so usage/export can show worker-child spend on the parent ledger.
     source: str = ""
+    # TD-5423: a child's call names its run and the delegate or workflow
+    # call that started it, so the audit row and the usage export do too.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
 
 
 # ── Cost computation ──────────────────────────────────────────────────
@@ -233,6 +237,8 @@ class CostTracker:
         usage: Usage,
         cfg: TierConfig | None = None,
         source: str = "",
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
     ) -> float:
         """Record an API call and return its dollar cost.
 
@@ -243,11 +249,15 @@ class CostTracker:
                 from the model config's active preset.
             source: Optional origin tag. Empty for the parent loop;
                 ``"worker"`` for a TD-4602 child call.
+            worker_id: A child's run (TD-5423); ``None`` for the parent loop.
+            parent_call_id: The delegate or workflow call that started it.
 
         Returns:
             The computed cost of this call in dollars.
         """
         record, cost = self._build_record(tier, usage, cfg, source=source)
+        record.worker_id = worker_id
+        record.parent_call_id = parent_call_id
         self._calls.append(record)
         self._turn_calls.append(record)
         self._notify(record, is_classifier=False)

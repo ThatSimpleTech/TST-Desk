@@ -423,6 +423,9 @@ export function snapshotBoundActivity(): void {
  *  session_list.busy is the other source; this covers the attached session
  *  between refreshes. Returns true when the event was consumed here. */
 function applyTurnEvidence(event: DaemonEventUnion): boolean {
+	// A background worker's call relayed onto the log (TD-5423) can come
+	// after its turn ended: it is no evidence of a turn running.
+	if (event.type === "tool_call" && event.worker_id) return true;
 	if (
 		event.type === "user_turn" ||
 		event.type === "assistant_delta" ||
