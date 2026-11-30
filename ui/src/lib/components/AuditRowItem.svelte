@@ -7,6 +7,7 @@
 	// A delegate or workflow call holds its workers' rows (TD-5423): shut by
 	// default, a toggle says how many, and they open indented under it.
 	import type { AuditRow } from '../protocol';
+	import type { AuditGroup } from '../audit';
 	import AuditRowItem from './AuditRowItem.svelte';
 	import {
 		APPROVAL_OUTCOME_LABEL,
@@ -16,7 +17,7 @@
 		formatAuditTime,
 	} from '../audit';
 
-	let { row, workers = [] }: { row: AuditRow; workers?: AuditRow[] } = $props();
+	let { row, workers = [] }: { row: AuditRow; workers?: AuditGroup[] } = $props();
 	let open = $state(false);
 	let showWorkers = $state(false);
 	const workerCount = $derived(
@@ -58,6 +59,7 @@
 			{#if row.tool_call_id !== null}<dt>Tool call</dt><dd>{row.tool_call_id}</dd>{/if}
 			{#if row.worker_id}<dt>Worker run</dt><dd>{row.worker_id}</dd>{/if}
 			{#if row.parent_call_id}<dt>Started by call</dt><dd>{row.parent_call_id}</dd>{/if}
+			{#if row.spawned_runs}<dt>Started worker runs</dt><dd>{row.spawned_runs}</dd>{/if}
 			{#each details as [name, value] (name)}
 				<dt>{name}</dt>
 				<dd>{value}</dd>
@@ -68,8 +70,8 @@
 	{/if}
 	{#if showWorkers && workers.length > 0}
 		<ul class="workers" aria-label="Worker rows">
-			{#each workers as worker (`${worker.source}:${worker.kind}:${worker.id}`)}
-				<AuditRowItem row={worker} />
+			{#each workers as worker (`${worker.row.source}:${worker.row.kind}:${worker.row.id}`)}
+				<AuditRowItem row={worker.row} workers={worker.workers} />
 			{/each}
 		</ul>
 	{/if}

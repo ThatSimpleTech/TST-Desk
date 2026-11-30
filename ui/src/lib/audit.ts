@@ -2,7 +2,6 @@
 // the store and the components share them and tests need no DOM.
 
 import type { AuditChainCheck, AuditKind, AuditRow } from "./protocol";
-import { startsWorkers } from "./worker-calls";
 
 export const AUDIT_KIND_LABEL: Record<AuditKind, string> = {
 	tool_call: "Tool call",
@@ -107,91 +106,60 @@ export function formatAuditTime(ts: number): string {
 	);
 }
 
-/** An Audit view row and, for a delegate or workflow call, its workers' rows (TD-5423). */
+/** An Audit view row and, for a delegate or workflow call, its workers' rows (TD-5423),
+ *  each with the rows of any run it started in turn. */
 export interface AuditGroup {
 	row: AuditRow;
-	workers: AuditRow[];
+	workers: AuditGroup[];
 }
 
-function callKey(row: AuditRow, callId: string): string {
-	return `${row.source}\u0000${row.session_id}\u0000${callId}`;
+/** The runs a `delegate` or `workflow` call's own row says it started. */
+function spawnedRuns(row: AuditRow): string[] {
+	return (row.spawned_runs ?? "").split(" ").filter((id) => id !== "");
 }
 
-/** A worker run's rows, and the span they were written in. */
-interface Run {
-	rows: AuditRow[];
-	first: number;
-	last: number;
-}
-
-/**
- * The call a run goes under, from `calls` (oldest first, one id in one
- * session and file). A row's time is when its call ended, so a call ended
- * at or before the run's first row surely began before it: the latest such
- * call takes it (a background delegate returns as its worker starts). Else
- * a call ending at or after the run's last row, which a call waiting on its
- * child does: the earliest. A `delegate` call starts one run, so one already
- * `taken` is passed over; a `workflow` call starts one per task and checker.
- */
-function parentCall(run: Run, calls: readonly AuditRow[], taken: ReadonlySet<AuditRow>): AuditRow | null {
-	const free = calls.filter((c) => c.tool !== "delegate" || !taken.has(c));
-	const before = free.filter((c) => c.ts <= run.first);
-	if (before.length > 0) return before[before.length - 1];
-	return free.find((c) => c.ts >= run.last) ?? null;
+/** Whether following `parentOf` up from `row` comes back to it (an edited file). */
+function loops(row: AuditRow, parentOf: ReadonlyMap<AuditRow, AuditRow>): boolean {
+	const seen = new Set<AuditRow>([row]);
+	for (let up = parentOf.get(row); up !== undefined; up = parentOf.get(up)) {
+		if (seen.has(up)) return true;
+		seen.add(up);
+	}
+	return false;
 }
 
 /**
  * The rows as the view lists them: a child's tool calls, decisions and model
- * calls (TD-5423) under the delegate or workflow call that started them, in
- * the order they came; every other row where it was. Call ids repeat across
- * turns (`call_0`), so the parent is chosen once per run (one `worker_id`),
- * runs taken in the order they began (see `parentCall`), and the whole run
- * goes with it: a run is never split, never moved under a call that began
- * after it, and never under another tool's call. A run with no such call
- * (its call is on a later page) stays where it was until it is loaded.
+ * calls (TD-5423) under the call whose own row names its run in
+ * `spawned_runs`, in the order they came; every other row where it was. The
+ * daemon wrote that link when the run started, so nothing is guessed from
+ * call ids, which repeat (`call_0`), or from times. Runs are told apart by
+ * session and file as well as `worker_id`. A run whose call's row is not on
+ * the page (filtered out, on a later page, or not written yet) stays where it
+ * was, never under another call.
  */
 export function nestAuditRows(rows: readonly AuditRow[]): AuditGroup[] {
-	const calls = new Map<string, AuditRow[]>();
+	const runKey = (row: AuditRow, run: string): string =>
+		`${row.source}\u0000${row.session_id}\u0000${run}`;
+	const starter = new Map<string, AuditRow>();
 	for (const row of rows) {
-		if (row.kind !== "tool_call" || row.worker_id || row.tool_call_id === null) continue;
-		// Only a call that starts workers: an fs_read sharing the id never adopts a run.
-		if (!startsWorkers(row.tool)) continue;
-		const key = callKey(row, row.tool_call_id);
-		calls.set(key, [...(calls.get(key) ?? []), row]);
+		if (row.kind !== "tool_call") continue;
+		for (const run of spawnedRuns(row)) starter.set(runKey(row, run), row);
 	}
-	const runs = new Map<string, AuditRow[]>();
-	for (const row of rows) {
-		if (!row.worker_id || !row.parent_call_id) continue;
-		const key = `${callKey(row, row.parent_call_id)}\u0000${row.worker_id}`;
-		runs.set(key, [...(runs.get(key) ?? []), row]);
-	}
-	const ordered: Run[] = [...runs.values()]
-		.map((run) => {
-			const times = run.map((r) => r.ts);
-			return { rows: run, first: Math.min(...times), last: Math.max(...times) };
-		})
-		.sort((a, b) => a.first - b.first);
 	const parentOf = new Map<AuditRow, AuditRow>();
-	const taken = new Set<AuditRow>();
-	for (const run of ordered) {
-		const head = run.rows[0];
-		const candidates = [...(calls.get(callKey(head, head.parent_call_id as string)) ?? [])];
-		const parent = parentCall(run, candidates.sort((a, b) => a.ts - b.ts), taken);
-		if (parent === null) continue;
-		taken.add(parent);
-		for (const row of run.rows) parentOf.set(row, parent);
-	}
-	const groups: AuditGroup[] = [];
-	const byParent = new Map<AuditRow, AuditGroup>();
 	for (const row of rows) {
-		if (parentOf.has(row)) continue;
-		const group = { row, workers: [] };
-		groups.push(group);
-		byParent.set(row, group);
+		if (!row.worker_id) continue;
+		const parent = starter.get(runKey(row, row.worker_id));
+		if (parent !== undefined) parentOf.set(row, parent);
 	}
+	for (const row of rows) if (loops(row, parentOf)) parentOf.delete(row);
+	const groups = new Map<AuditRow, AuditGroup>(rows.map((row) => [row, { row, workers: [] }]));
+	const top: AuditGroup[] = [];
 	for (const row of rows) {
+		const group = groups.get(row) as AuditGroup;
 		const parent = parentOf.get(row);
-		if (parent !== undefined) byParent.get(parent)?.workers.push(row);
+		if (parent === undefined) top.push(group);
+		else groups.get(parent)?.workers.push(group);
 	}
-	return groups;
+	return top;
 }

@@ -43,6 +43,48 @@ function result(id: string, worker?: { w: string; parent: string }, diff?: strin
   } as DaemonEventUnion;
 }
 
+/** The daemon's link (round 3): logged while the call that starts the run is dispatched. */
+function started(worker: { w: string; parent: string }): DaemonEventUnion {
+  return {
+    type: "worker_run_started",
+    seq: ++seq,
+    session_id: SID,
+    worker_id: worker.w,
+    parent_call_id: worker.parent,
+  } as DaemonEventUnion;
+}
+
+function card(id: string, worker: { w: string; parent: string }): DaemonEventUnion {
+  return {
+    type: "approval_request",
+    seq: ++seq,
+    session_id: SID,
+    tool_call_id: id,
+    tool_name: "shell",
+    arguments: {},
+    decision_class: "B",
+    summary: "make",
+    reason: "asks",
+    worker_id: worker.w,
+    parent_call_id: worker.parent,
+  } as DaemonEventUnion;
+}
+
+function stopped(id: string, worker: { w: string; parent: string }, code: string): DaemonEventUnion {
+  return {
+    type: "tool_result",
+    seq: ++seq,
+    session_id: SID,
+    tool_call_id: id,
+    status: "error",
+    error_code: code,
+    output: "Not finished",
+    truncated: false,
+    worker_id: worker.w,
+    parent_call_id: worker.parent,
+  } as DaemonEventUnion;
+}
+
 const W1 = { w: "run-a", parent: "call_d" };
 const W2 = { w: "run-b", parent: "call_wf" };
 
@@ -55,14 +97,17 @@ function session(): TimelineEntry[] {
   timeline.pushAll([
     { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
     call("call_d", "delegate"),
+    started(W1),
     call("call_d/c0", "fs_read", W1),
     result("call_d/c0", W1),
     call("call_d/c1", "fs_list", W1),
     result("call_d/c1", W1),
     result("call_d"),
     call("call_wf", "workflow"),
+    started(W2),
     call("call_wf.1/c0", "fs_read", W2),
     result("call_wf.1/c0", W2),
+    started({ w: "run-c", parent: "call_wf" }),
     call("call_wf.1.check/c0", "fs_grep", { w: "run-c", parent: "call_wf" }),
     result("call_wf.1.check/c0", { w: "run-c", parent: "call_wf" }),
     result("call_wf"),
@@ -141,6 +186,7 @@ describe("worker rows in Activity (TD-5423)", () => {
     timeline.pushAll([
       { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
       call("call_0", "delegate"),
+      started(bg),
       result("call_0"),
       { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t2", content: "more" } as DaemonEventUnion,
       call("call_0", "fs_read"),
@@ -179,10 +225,12 @@ describe("worker rows in Activity (TD-5423)", () => {
     timeline.pushAll([
       { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
       call("call_0", "delegate"),
+      started(a),
       result("call_0"),
       call("run-a/c0", "fs_read", a),
       result("run-a/c0", a),
       call("call_0", "delegate"),
+      started(b),
       result("call_0"),
       call("run-b/c0", "fs_grep", b),
       result("run-b/c0", b),
@@ -231,7 +279,7 @@ describe("worker rows in Activity (TD-5423)", () => {
     expect(view.nested.size).toBe(0);
   });
 
-  it("draws a run whose only same-id call is not a delegate or workflow on its own", () => {
+  it("draws a run the daemon never linked on its own, though a call shares the id", () => {
     seq = 0;
     const timeline = new Timeline();
     timeline.bind(SID);
@@ -253,39 +301,132 @@ describe("worker rows in Activity (TD-5423)", () => {
     ]);
   });
 
-  it("does not call a card approved when its worker was stopped at it", () => {
+  it("calls a card cancelled only when its worker was stopped while it was open", () => {
     seq = 0;
     const timeline = new Timeline();
     timeline.bind(SID);
     const w = { w: "run-x", parent: "call_d" };
     timeline.pushAll([
       call("run-x/c0", "shell", w),
-      {
-        type: "approval_request",
-        seq: ++seq,
-        session_id: SID,
-        tool_call_id: "run-x/c0",
-        tool_name: "shell",
-        arguments: {},
-        decision_class: "B",
-        summary: "make",
-        reason: "asks",
-      } as DaemonEventUnion,
-      {
-        type: "tool_result",
-        seq: ++seq,
-        session_id: SID,
-        tool_call_id: "run-x/c0",
-        status: "error",
-        error_code: "cancelled",
-        output: "Not finished: the worker was stopped during this call.",
-        truncated: false,
-        worker_id: "run-x",
-        parent_call_id: "call_d",
-      } as DaemonEventUnion,
+      card("run-x/c0", w),
+      stopped("run-x/c0", w, "approval_stopped"),
     ]);
-    const card = timeline.entries.find((e) => e.kind === "approval")!;
-    expect(card.details.status).toBe("cancelled");
+    const entry = timeline.entries.find((e) => e.kind === "approval")!;
+    expect(entry.details.status).toBe("cancelled");
+  });
+
+  it("keeps a card approved when its worker was stopped after the person approved it", () => {
+    // Review round 3: the call ran, then its run was stopped mid-call; the
+    // audit says approved, and so does Activity.
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const w = { w: "run-x", parent: "call_d" };
+    timeline.pushAll([
+      call("run-x/c0", "shell", w),
+      card("run-x/c0", w),
+      stopped("run-x/c0", w, "cancelled"),
+    ]);
+    const entry = timeline.entries.find((e) => e.kind === "approval")!;
+    expect(entry.details.status).toBe("approved");
+  });
+
+  it("nests two background runs both from call_0 each under its own delegate", () => {
+    // Review round 3: both delegates end before either run's first row.
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const a = { w: "run-a", parent: "call_0" };
+    const b = { w: "run-b", parent: "call_0" };
+    timeline.pushAll([
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
+      call("call_0", "delegate"),
+      started(a),
+      result("call_0"),
+      call("call_0", "delegate"),
+      started(b),
+      result("call_0"),
+      call("run-a/c0", "fs_read", a),
+      call("run-b/c0", "fs_grep", b),
+      result("run-a/c0", a),
+      result("run-b/c0", b),
+    ]);
+    const entries = [...timeline.entries];
+    const [first, second] = entries.filter((e) => e.title === "delegate");
+    const view = foldTimeline(entries, "all", new Set(), new Set([first.id, second.id]));
+    expect(titles(view.rows)).toEqual([
+      "turn:Turn 1",
+      "tool_call:delegate",
+      "tool_call:fs_read",
+      "tool_result:Result",
+      "tool_result:Result",
+      "tool_call:delegate",
+      "tool_call:fs_grep",
+      "tool_result:Result",
+      "tool_result:Result",
+    ]);
+    expect(view.workers.get(first.id)).toEqual({ calls: 1, rows: 2, open: true });
+    expect(view.workers.get(second.id)).toEqual({ calls: 1, rows: 2, open: true });
+  });
+
+  it("puts a worker's card with its run, not under a later call with the same id", () => {
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const a = { w: "run-a", parent: "call_0" };
+    const b = { w: "run-b", parent: "call_0" };
+    timeline.pushAll([
+      call("call_0", "delegate"),
+      started(a),
+      result("call_0"),
+      call("call_0", "delegate"),
+      started(b),
+      result("call_0"),
+      call("run-a/c0", "shell", a),
+      card("run-a/c0", a),
+    ]);
+    const entries = [...timeline.entries];
+    const [first, second] = entries.filter((e) => e.title === "delegate");
+    const view = foldTimeline(entries, "all", new Set(), new Set([first.id, second.id]));
+    expect(view.workers.get(first.id)).toEqual({ calls: 1, rows: 2, open: true });
+    expect(view.workers.get(second.id)).toBeUndefined();
+    expect(titles(view.rows).slice(0, 3)).toEqual(["tool_call:delegate", "tool_call:shell", "approval:make"]);
+  });
+
+  it("nests a worker's own delegate's run under that worker's call", () => {
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const outer = { w: "run-a", parent: "call_0" };
+    const inner = { w: "run-n", parent: "run-a/call_0" };
+    timeline.pushAll([
+      call("call_0", "delegate"),
+      started(outer),
+      call("run-a/call_0", "delegate", outer),
+      started(inner),
+      call("run-n/call_0", "fs_read", inner),
+      result("run-n/call_0", inner),
+      result("run-a/call_0", outer),
+      result("call_0"),
+    ]);
+    const entries = [...timeline.entries];
+    const top = entries.find((e) => e.title === "delegate" && e.workerId === undefined)!;
+    const own = entries.find((e) => e.title === "delegate" && e.workerId === "run-a")!;
+    const read = entries.find((e) => e.title === "fs_read")!;
+    expect(read.runParent).toBe(own.id);
+    const shut = foldTimeline(entries, "all", new Set(), new Set([top.id]));
+    expect(shut.workers.get(top.id)).toEqual({ calls: 1, rows: 2, open: true });
+    expect(shut.workers.get(own.id)).toEqual({ calls: 1, rows: 2, open: false });
+    const open = foldTimeline(entries, "all", new Set(), new Set([top.id, own.id]));
+    expect(titles(open.rows)).toEqual([
+      "tool_call:delegate",
+      "tool_call:delegate",
+      "tool_call:fs_read",
+      "tool_result:Result",
+      "tool_result:Result",
+      "tool_result:Result",
+    ]);
+    expect(open.rows.slice(1, 5).every((r) => open.nested.has(r.id))).toBe(true);
   });
 
   it("leaves a child's write out of the Files pane", () => {

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 //
 // TD-5423: the Audit view lists a child's tool calls, decisions and model
-// calls under the delegate or workflow call that started them, shut by
-// default with a count, the run and the call named in the row's detail.
+// calls under the delegate or workflow call whose own row names their run
+// (`spawned_runs`), shut by default with a count, the run and the call named
+// in the row's detail.
 
 import { afterEach, describe, expect, it } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import AuditRowItem from "./components/AuditRowItem.svelte";
-import { nestAuditRows } from "./audit";
+import { nestAuditRows, type AuditGroup } from "./audit";
 import type { AuditRow } from "./protocol";
 
 function row(id: number, ts: number, extra: Partial<AuditRow> = {}): AuditRow {
@@ -33,113 +34,113 @@ function row(id: number, ts: number, extra: Partial<AuditRow> = {}): AuditRow {
 }
 
 const child = (id: number, ts: number, run: string, parent: string, extra: Partial<AuditRow> = {}) =>
-	row(id, ts, { worker_id: run, parent_call_id: parent, tool_call_id: `${parent}/x${id}`, ...extra });
+	row(id, ts, { worker_id: run, parent_call_id: parent, tool_call_id: `${run}/x${id}`, ...extra });
+
+/** A delegate or workflow call's own row, naming the runs it started (round 3). */
+const starter = (id: number, ts: number, callId: string, runs: string[], tool = "delegate") =>
+	row(id, ts, { tool, tool_call_id: callId, spawned_runs: runs.join(" ") });
+
+const ids = (groups: AuditGroup[]) => groups.map((g) => g.row.id);
 
 // Newest first, as the daemon pages them. Two turns both used call_0 for a
-// delegate; each run goes under its own.
+// delegate; each run goes under the call whose row names it.
 const ROWS: AuditRow[] = [
 	row(9, 900, { tool: "fs_list" }),
-	row(8, 800, { tool: "delegate", tool_call_id: "call_0" }),
+	starter(8, 800, "call_0", ["run-b"]),
 	child(7, 790, "run-b", "call_0"),
 	child(6, 780, "run-b", "call_0", { kind: "model_call", tool: null, tool_call_id: null }),
-	row(5, 500, { tool: "delegate", tool_call_id: "call_0" }),
+	starter(5, 500, "call_0", ["run-a"]),
 	child(4, 490, "run-a", "call_0"),
 	child(3, 480, "run-a", "call_0", { kind: "decision", tool: null, tool_call_id: null }),
 	child(2, 100, "run-z", "call_gone"),
 ];
 
 describe("nestAuditRows (TD-5423)", () => {
-	it("puts each run under its delegate call, nearest in time, and keeps the rest in place", () => {
+	it("puts each run under the call whose row names it, and keeps the rest in place", () => {
 		const groups = nestAuditRows(ROWS);
-		expect(groups.map((g) => g.row.id)).toEqual([9, 8, 5, 2]);
-		expect(groups[1].workers.map((r) => r.id)).toEqual([7, 6]);
-		expect(groups[2].workers.map((r) => r.id)).toEqual([4, 3]);
+		expect(ids(groups)).toEqual([9, 8, 5, 2]);
+		expect(ids(groups[1].workers)).toEqual([7, 6]);
+		expect(ids(groups[2].workers)).toEqual([4, 3]);
 		// Its call is not loaded (a later page): it stays a row of its own.
 		expect(groups[3].workers).toEqual([]);
 	});
 
-	it("puts a background worker's rows under a call that ended before them", () => {
+	it("never swaps two background runs whose delegates were both call_0", () => {
+		// Review round 3: each delegate ended before either run's first row.
+		// Guessing from time put run A under B and run B under A.
 		const groups = nestAuditRows([
-			child(3, 300, "run-c", "call_bg"),
-			row(1, 100, { tool: "delegate", tool_call_id: "call_bg" }),
+			child(6, 310, "run-b", "call_0"),
+			child(5, 300, "run-a", "call_0"),
+			child(4, 210, "run-b", "call_0"),
+			child(3, 200, "run-a", "call_0"),
+			starter(2, 110, "call_0", ["run-b"]),
+			starter(1, 100, "call_0", ["run-a"]),
 		]);
-		expect(groups.map((g) => g.row.id)).toEqual([1]);
-		expect(groups[0].workers.map((r) => r.id)).toEqual([3]);
+		expect(ids(groups)).toEqual([2, 1]);
+		expect(ids(groups[0].workers)).toEqual([6, 4]);
+		expect(ids(groups[1].workers)).toEqual([5, 3]);
 	});
 
-	it("never nests a run under a call of another tool with the same id", () => {
-		// A background worker from a delegate call_0, then the parent's own
-		// fs_read, also call_0, that ended in the middle of the run.
+	it("keeps a run whose call's row is filtered out on its own, not under another call_0", () => {
+		// Review round 3: delegate A's row is not on this page; delegate B,
+		// also call_0, is. Run A stays where it is.
 		const groups = nestAuditRows([
-			child(5, 500, "run-bg", "call_0"),
-			row(4, 300, { tool: "fs_read", tool_call_id: "call_0" }),
+			child(5, 300, "run-a", "call_0"),
+			starter(4, 110, "call_0", ["run-b"]),
+			child(3, 200, "run-a", "call_0"),
+		]);
+		expect(ids(groups)).toEqual([5, 4, 3]);
+		expect(groups.every((g) => g.workers.length === 0)).toBe(true);
+	});
+
+	it("keeps a run on its own when no row names it, whatever shares its call's id", () => {
+		const groups = nestAuditRows([
 			child(3, 200, "run-bg", "call_0"),
+			row(2, 150, { tool: "fs_read", tool_call_id: "call_0" }),
 			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
 		]);
-		expect(groups.map((g) => g.row.id)).toEqual([4, 1]);
-		expect(groups[0].workers).toEqual([]);
-		expect(groups[1].workers.map((r) => r.id)).toEqual([5, 3]);
-	});
-
-	it("keeps a run on its own when its id's only call is not a delegate or workflow", () => {
-		const groups = nestAuditRows([
-			child(2, 200, "run-bg", "call_0"),
-			row(1, 100, { tool: "fs_read", tool_call_id: "call_0" }),
-		]);
-		expect(groups.map((g) => g.row.id)).toEqual([2, 1]);
+		expect(ids(groups)).toEqual([3, 2, 1]);
 		expect(groups.every((g) => g.workers.length === 0)).toBe(true);
 	});
 
 	it("nests a workflow's tasks and checkers under the workflow call", () => {
 		const groups = nestAuditRows([
+			starter(4, 400, "call_wf", ["run-task", "run-check"], "workflow"),
 			child(3, 300, "run-check", "call_wf"),
 			child(2, 200, "run-task", "call_wf"),
-			row(1, 400, { tool: "workflow", tool_call_id: "call_wf" }),
 		]);
-		expect(groups.map((g) => g.row.id)).toEqual([1]);
-		expect(groups[0].workers.map((r) => r.id)).toEqual([3, 2]);
+		expect(ids(groups)).toEqual([4]);
+		expect(ids(groups[0].workers)).toEqual([3, 2]);
 	});
 
-	it("keeps a whole run under the delegate it began under, though a later one shares the id", () => {
-		// Review round 2: background delegate A (call_0) starts run A; the
-		// next reply's background delegate B is call_0 too, and run A's
-		// later rows come after B started. Nearest in time moved run A to B.
+	it("nests a worker's own delegate's run under that worker's call", () => {
 		const groups = nestAuditRows([
-			child(8, 600, "run-a", "call_0"),
-			child(7, 450, "run-b", "call_0"),
-			child(6, 400, "run-a", "call_0"),
-			child(5, 350, "run-b", "call_0", { kind: "model_call", tool: null, tool_call_id: null }),
-			row(4, 300, { tool: "delegate", tool_call_id: "call_0" }),
-			child(3, 200, "run-a", "call_0"),
-			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
+			starter(5, 500, "call_0", ["run-a"]),
+			child(4, 400, "run-a", "call_0", { tool: "delegate", spawned_runs: "run-n" }),
+			child(3, 300, "run-n", "run-a/x4"),
+			child(2, 200, "run-a", "call_0"),
 		]);
-		expect(groups.map((g) => g.row.id)).toEqual([4, 1]);
-		expect(groups[0].workers.map((r) => r.id)).toEqual([7, 5]);
-		expect(groups[1].workers.map((r) => r.id)).toEqual([8, 6, 3]);
-	});
-
-	it("keeps a background run whole beside a later delegate that waited on its own run", () => {
-		// Delegate B (call_0) waited on its child, so its row is written
-		// last; run A began under the earlier background delegate A.
-		const groups = nestAuditRows([
-			row(9, 700, { tool: "delegate", tool_call_id: "call_0" }),
-			child(8, 600, "run-a", "call_0"),
-			child(7, 450, "run-b", "call_0"),
-			child(6, 350, "run-b", "call_0"),
-			child(3, 200, "run-a", "call_0"),
-			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
-		]);
-		expect(groups.map((g) => g.row.id)).toEqual([9, 1]);
-		expect(groups[0].workers.map((r) => r.id)).toEqual([7, 6]);
-		expect(groups[1].workers.map((r) => r.id)).toEqual([8, 3]);
+		expect(ids(groups)).toEqual([5]);
+		expect(ids(groups[0].workers)).toEqual([4, 2]);
+		expect(ids(groups[0].workers[0].workers)).toEqual([3]);
 	});
 
 	it("never nests across sessions or files", () => {
 		const groups = nestAuditRows([
-			child(2, 90, "run-d", "call_0", { session_id: "s2" }),
-			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
+			child(3, 90, "run-d", "call_0", { session_id: "s2" }),
+			child(2, 95, "run-d", "call_0", { source: "audit.db.damaged-20260101T000000Z" }),
+			starter(1, 100, "call_0", ["run-d"]),
 		]);
-		expect(groups.map((g) => g.row.id)).toEqual([2, 1]);
+		expect(ids(groups)).toEqual([3, 2, 1]);
+	});
+
+	it("never drops the rows of an edited file whose runs name each other", () => {
+		const groups = nestAuditRows([
+			child(2, 200, "run-b", "call_0", { spawned_runs: "run-a" }),
+			child(1, 100, "run-a", "call_0", { spawned_runs: "run-b" }),
+		]);
+		const all = (g: AuditGroup[]): number[] => g.flatMap((x) => [x.row.id, ...all(x.workers)]);
+		expect(all(groups).sort()).toEqual([1, 2]);
 	});
 });
 

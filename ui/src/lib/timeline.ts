@@ -62,10 +62,14 @@ export interface TimelineEntry {
   /** Latest progress a long tool reported (TD-5105), e.g. "3 of 10 · rendering". */
   progress?: string;
   /** TD-5423: the delegate, workflow task or checker child's run that made
-   *  this call or decision, and the `delegate`/`workflow` call that started
-   *  it — the row it is nested under (timeline-view.ts). */
+   *  this call, card or decision, and the id of the `delegate`/`workflow`
+   *  call that started it (for display: call ids repeat). */
   workerId?: string;
   parentCallId?: string;
+  /** TD-5423: the entry of the call that started this entry's run, as the
+   *  daemon's `worker_run_started` named it: the row it nests under
+   *  (timeline-view.ts). Absent: the run's start is not in this window. */
+  runParent?: string;
 }
 
 /** The two worker fields of an event the daemon relayed from a child, when set. */
@@ -293,8 +297,8 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           // Flipped to "approved"/"denied" when the resolving tool_result lands.
           status: "pending",
         },
-        // A child's card (TD-5268) nests under its delegate/workflow row too.
-        ...(event.worker ? { parentCallId: event.worker.parent_call_id } : {}),
+        // A child's card (TD-5268) goes with its run, as its calls do.
+        ...workerOf(event),
       };
     case "decision_logged":
       return {
@@ -510,6 +514,9 @@ export class Timeline {
   private _lastSeq = 0;
   /** Turns opened so far; the next header takes the next number. */
   private _turns = 0;
+  /** TD-5423: per worker run, the entry of the call that started it, fixed
+   *  when its `worker_run_started` came; null when that call was not here. */
+  private _runs = new Map<string, string | null>();
 
   /** Storage is injected so the caller can supply a reactive (`$state`) array. */
   constructor(storage: TimelineEntry[] = []) {
@@ -594,8 +601,14 @@ export class Timeline {
       this._settleTurn(event.state);
       return;
     }
+    if (event.type === "worker_run_started") {
+      this._startRun(event.worker_id, event.parent_call_id);
+      return;
+    }
     const entry = eventToEntry(event);
     if (entry !== null) {
+      const parent = entry.workerId === undefined ? undefined : this._runs.get(entry.workerId);
+      if (parent) entry.runParent = parent;
       this._entries.push(entry);
     }
     // A tool_result resolves the pending approval for its tool call: reflect
@@ -604,12 +617,14 @@ export class Timeline {
     if (event.type === "tool_result") {
       const approval = this._findApproval(event.tool_call_id);
       if (approval !== null) {
-        // A worker stopped while its card was open is answered "cancelled"
-        // (TD-5423): nobody approved it.
+        // A worker stopped while its card was still open is answered
+        // "approval_stopped" (TD-5423): nobody approved it. One stopped after
+        // the person approved it is "cancelled", and stays approved here, as
+        // the audit records it.
         approval.details.status =
           event.error_code === "approval_denied"
             ? "denied"
-            : event.error_code === "cancelled"
+            : event.error_code === "approval_stopped"
               ? "cancelled"
               : "approved";
       }
@@ -627,6 +642,23 @@ export class Timeline {
     this._entries.length = 0;
     this._lastSeq = 0;
     this._turns = 0;
+    this._runs.clear();
+  }
+
+  /** TD-5423: link a run to the call being dispatched when it started: the
+   *  latest `tool_call` with that id so far. Fixed for the whole run; a later
+   *  call reusing the id never takes it. */
+  private _startRun(workerId: string, parentCallId: string): void {
+    if (this._runs.has(workerId)) return;
+    let parent: string | null = null;
+    for (let i = this._entries.length - 1; i >= 0; i--) {
+      const e = this._entries[i];
+      if (e.kind === "tool_call" && e.toolCallId === parentCallId) {
+        parent = e.id;
+        break;
+      }
+    }
+    this._runs.set(workerId, parent);
   }
 
   /** Fill the open turn's header with what the daemon measured. A

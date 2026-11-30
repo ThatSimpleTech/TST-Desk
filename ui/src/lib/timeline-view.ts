@@ -15,7 +15,6 @@
 
 import { entryTone } from './entry-view';
 import type { TimelineEntry } from './timeline';
-import { startsWorkers } from './worker-calls';
 
 export type TimelineFilter = 'all' | 'tools' | 'approvals' | 'errors';
 
@@ -95,33 +94,19 @@ export interface TimelineView {
 }
 
 /**
- * Which row each child's entry nests under (TD-5423). A run (one
- * `workerId`) takes its parent once, at its first entry: the latest earlier
- * `delegate` or `workflow` call of the session's own whose id is its
- * `parentCallId`, and every later entry of the run stays with it. Call ids
- * repeat (`call_0`), so a later delegate with the same id never takes rows
- * of a run that began before it, and any other call with that id (an
- * `fs_read` that is also `call_0`) never takes a worker's rows. A run with
- * no such call before its first entry (an attach window that opened after
- * it) has none and is drawn as ordinary rows.
+ * Which row each child's entry nests under (TD-5423): the call the daemon
+ * named when the run started (`runParent`, set by the timeline from
+ * `worker_run_started`), the same for every entry of the run. Call ids
+ * repeat (`call_0`), so nothing is matched by id here. A run whose start is
+ * not in the window, or whose call is not among `entries`, is drawn as
+ * ordinary rows.
  */
 function workerParents(entries: readonly TimelineEntry[]): Map<string, TimelineEntry> {
-  const calls = new Map<string, TimelineEntry>();
-  const runs = new Map<string, TimelineEntry | null>();
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const parents = new Map<string, TimelineEntry>();
   for (const entry of entries) {
-    if (entry.parentCallId !== undefined) {
-      const run = entry.workerId ?? entry.id;
-      if (!runs.has(run)) runs.set(run, calls.get(entry.parentCallId) ?? null);
-      const parent = runs.get(run);
-      if (parent) parents.set(entry.id, parent);
-    } else if (
-      entry.kind === 'tool_call' &&
-      entry.toolCallId !== undefined &&
-      startsWorkers(entry.details.name)
-    ) {
-      calls.set(entry.toolCallId, entry);
-    }
+    const parent = entry.runParent === undefined ? undefined : byId.get(entry.runParent);
+    if (parent !== undefined) parents.set(entry.id, parent);
   }
   return parents;
 }
@@ -133,7 +118,7 @@ function workerParents(entries: readonly TimelineEntry[]): Map<string, TimelineE
  * follow the filter and cannot be folded.
  *
  * A delegate, workflow task or checker child's rows (TD-5423) are drawn
- * right under their delegate or workflow row, and only when its id is in
+ * right under the call that started their run, and only when its id is in
  * `openWorkers`: shut by default, the row says how many calls it holds.
  * When that row does not pass the filter, they are ordinary rows.
  */
@@ -160,15 +145,26 @@ export function foldTimeline(
   }
   let fold: TurnFold | null = null;
   let folded = false;
-  const place = (entry: TimelineEntry): void => {
-    if (fold !== null) {
-      fold.matched += 1;
-      if (folded) {
-        fold.hidden += 1;
-        return;
-      }
+  const count = (): void => {
+    if (fold === null) return;
+    fold.matched += 1;
+    if (folded) fold.hidden += 1;
+  };
+  // A row and, under it, the runs it started: drawn when every row above it
+  // is open, counted either way. A worker's own delegate nests a level more.
+  const placeTree = (entry: TimelineEntry, shown: boolean, depth: number): void => {
+    count();
+    if (shown && !(fold !== null && folded)) {
+      rows.push(entry);
+      if (depth > 0) nested.add(entry.id);
     }
-    rows.push(entry);
+    const held = children.get(entry.id);
+    if (held === undefined) return;
+    const visible = held.filter((child) => matchesFilter(child, filter));
+    const open = openWorkers.has(entry.id);
+    const calls = held.filter((child) => child.kind === 'tool_call').length;
+    workers.set(entry.id, { calls, rows: visible.length, open });
+    for (const child of visible) placeTree(child, shown && open, depth + 1);
   };
   for (const entry of entries) {
     if (entry.kind === 'turn') {
@@ -180,24 +176,7 @@ export function foldTimeline(
     }
     if (!matchesFilter(entry, filter)) continue;
     if (under.has(entry.id)) continue;
-    place(entry);
-    const held = children.get(entry.id);
-    if (held === undefined) continue;
-    const shown = held.filter((child) => matchesFilter(child, filter));
-    const open = openWorkers.has(entry.id);
-    const calls = held.filter((child) => child.kind === 'tool_call').length;
-    workers.set(entry.id, { calls, rows: shown.length, open });
-    for (const child of shown) {
-      if (!open) {
-        if (fold !== null) {
-          fold.matched += 1;
-          if (folded) fold.hidden += 1;
-        }
-        continue;
-      }
-      place(child);
-      if (!folded || fold === null) nested.add(child.id);
-    }
+    placeTree(entry, true, 0);
   }
   return { rows, turns, workers, nested };
 }

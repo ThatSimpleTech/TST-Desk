@@ -48,6 +48,7 @@ describe("approvalFromEvent", () => {
       proposedAlwaysAllow: null,
       // TD-5268: no child is asking.
       worker: null,
+      workerId: null,
       // TD-5294: not a shell call.
       sandbox: null,
       // TD-5327: the daemon sent no preview.
