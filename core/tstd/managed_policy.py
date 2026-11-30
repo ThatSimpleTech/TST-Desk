@@ -188,7 +188,11 @@ class ManagedPolicy:
         if self.active:
             for key, value in self.lock.items():
                 _flatten(key, value, pinned)
-            pinned = {k: v for k, v in pinned.items() if not k.startswith("network.")}
+            # Network pins come from the line scan only; an empty network
+            # map here pins nothing, as in the updater (review round 7).
+            pinned = {
+                k: v for k, v in pinned.items() if k != "network" and not k.startswith("network.")
+            }
         if self.state in ("active", "broken"):
             pinned.update({f"network.{k}": v for k, v in self.scan.network.items()})
         return pinned

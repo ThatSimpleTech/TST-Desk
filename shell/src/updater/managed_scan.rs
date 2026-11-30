@@ -116,39 +116,66 @@ fn empty_head(rest: &str) -> bool {
     matches!(value(rest), Some((text, false)) if UNSET.contains(&text.as_str()))
 }
 
+/// Line breaks YAML knows besides `\n` (a `\r` before `\n` is dropped
+/// first). A file with one could hide a key from this rule, so it reads as
+/// nothing here: a problem for both parts (review round 7).
+const OTHER_BREAKS: [char; 4] = ['\r', '\u{85}', '\u{2028}', '\u{2029}'];
+
+/// `---` or `...`, alone or with a comment; or a `%` directive.
+fn marker(line: &str) -> bool {
+    if line.starts_with('%') {
+        return true;
+    }
+    let Some(rest) = line
+        .strip_prefix("---")
+        .or_else(|| line.strip_prefix("..."))
+    else {
+        return false;
+    };
+    let trimmed = strip(rest);
+    trimmed.is_empty() || (rest.starts_with([' ', '\t']) && trimmed.starts_with('#'))
+}
+
 /// Why the file's top level is not plain `key:` lines, or `None`. YAML can
 /// hide a top-level `updates` in many forms (quoted, escaped, an explicit
-/// `?` key, a flow root, an indented root: review rounds 5 and 6); the
-/// only top-level keys are lock, allow and updates, so a top level of plain
-/// keys loses nothing, and anything else turns automatic updates off.
+/// `?` key, a flow root, an indented root, an indented root after `---`:
+/// review rounds 5 to 7); the only top-level keys are lock, allow and
+/// updates, so a top level of plain keys loses nothing, and anything else
+/// turns automatic updates off.
 fn top_level_problem(lines: &[&str]) -> Option<&'static str> {
-    let mut seen_top = false;
+    let mut under_key = false;
     for line in lines {
         if skipped(line) {
             continue;
         }
         if !is_top(line) {
-            if !seen_top {
-                return Some("the file starts indented");
+            if !under_key {
+                return Some("an indented line belongs under a plain key");
             }
             continue;
         }
-        seen_top = true;
-        let stripped = line.trim_end_matches([' ', '\t']);
-        let marker = stripped == "---"
-            || stripped == "..."
-            || line.starts_with("--- #")
-            || line.starts_with("---\t#")
-            || line.starts_with('%');
-        if !marker && key_line(line).is_none() {
+        if marker(line) {
+            under_key = false;
+            continue;
+        }
+        if key_line(line).is_none() {
             return Some("every top-level line must be a plain key such as updates:");
         }
+        under_key = true;
     }
     None
 }
 
 pub fn scan(text: &str) -> Scan {
     let lines = lines(text);
+    if lines.iter().any(|line| line.contains(OTHER_BREAKS)) {
+        let why = "the file breaks lines with something other than a newline".to_string();
+        return Scan {
+            updates_problem: Some(why.clone()),
+            network_problem: Some(why),
+            ..Scan::default()
+        };
+    }
     let (mut automatic, mut channel_pin, mut updates_problem) =
         match updates(&blocks(&lines, "updates")) {
             Ok((automatic, pin)) => (automatic, pin, None),
@@ -258,6 +285,9 @@ fn network(blocks: &[(&str, Vec<&str>)]) -> Result<Pins, String> {
                 continue;
             };
             if name == "network" {
+                if strip(raw) == "{}" {
+                    continue; // an empty map pins nothing (review round 7)
+                }
                 if !empty_head(raw) {
                     return Err("write network locks as lines".into());
                 }

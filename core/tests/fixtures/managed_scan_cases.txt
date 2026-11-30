@@ -2,7 +2,7 @@
 # (shell/src/updater/managed.rs) read from a policy file's lines. Both test
 # suites run every case, so the two readers cannot drift (TD-5419).
 # A case is "=== name", its text, then "--- expect" and one JSON line.
-# In the text, \t \r ﻿ \u0085   stand for those characters.
+# In the text, \t \r \ufeff \u0085 \u2028 stand for those characters.
 === an empty file
 --- expect
 {"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
@@ -105,15 +105,15 @@ updates:
 --- expect
 {"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
 === a byte-order mark, CRLF and a tab indent
-﻿updates:\r
+\ufeffupdates:\r
 \tautomatic: false\r
 --- expect
 {"automatic": false, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
-=== NEL and a line separator are not line breaks
+=== NEL and a line separator make both parts unreadable
 # note\u0085updates:
-#   automatic: false
+#\u2028  automatic: false
 --- expect
-{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": true}
 === other sections are not read
 lock:
   sandbox.default: require
@@ -176,10 +176,10 @@ lock:
   network.ca_file: Null
 --- expect
 {"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"ca_file": null, "proxy": null}, "network_problem": false}
-=== a lone carriage return is not a line break
-# note\rupdates:\r  automatic: false\r
+=== a lone carriage return makes both parts unreadable
+lock: {}\rupdates:\r  automatic: false\r
 --- expect
-{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": true}
 === a flow root with a comment-like text in quotes
 {allow: {mcp_servers: ["a #"]}, updates: {automatic: false}}
 --- expect
@@ -202,3 +202,21 @@ updates:
   automatic: true
 --- expect
 {"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== an indented root after a document marker
+---
+  updates:
+    automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== markers with comments
+---  # managed
+updates:
+  automatic: true
+... # end
+--- expect
+{"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== an empty network lock
+lock:
+  network: {}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}

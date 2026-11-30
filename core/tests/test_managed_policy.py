@@ -376,7 +376,9 @@ def test_a_lone_carriage_return_is_read_as_written(
     path.write_bytes(b"# note\rupdates:\r  automatic: false\r")
     monkeypatch.setattr(managed_policy, "untrusted_reason", lambda p: "")
     policy = read_policy(path)
-    assert policy.effective_updates().automatic is None, "one comment line, as in the updater"
+    # Not translated to a newline (round 5); a break YAML knows but this rule
+    # does not makes the lines unreadable, closed, on both sides (round 7).
+    assert policy.effective_updates().automatic is False
 
 
 # ── Review of TD-5419, round 6 ─────────────────────────────────────────
@@ -410,3 +412,21 @@ def test_a_map_valued_key_is_pinned_whole(monkeypatch: pytest.MonkeyPatch) -> No
         "lock:\n  remote: {bind: ''}\n  presets: {corp: {brain_every_message: true}}\n"
     )
     assert set(section.leaves()) == {"remote.bind", "presets.corp.brain_every_message"}
+
+
+# ── Review of TD-5419, round 7 ─────────────────────────────────────────
+
+
+def test_an_empty_network_lock_pins_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """As in the updater: network pins come from the line scan only."""
+    _with(monkeypatch, "lock:\n  network: {}\n")
+    data = _shipped()
+    data["network"] = {"proxy": "http://mine.example:3128"}
+    config = config_from_data(data, Path("config.yaml"))
+    assert config.managed.active and config.network.proxy == "http://mine.example:3128"
+
+
+def test_a_file_with_another_line_break_fails_closed() -> None:
+    policy = _policy("lock: {}\rupdates:\r  automatic: false\r")
+    assert policy.effective_updates().automatic is False
+    assert policy.broken, "its network lines cannot be read either"

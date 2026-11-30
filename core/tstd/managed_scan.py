@@ -133,35 +133,54 @@ def _empty_head(rest: str) -> bool:
     return value is not None and not value[1] and value[0] in _UNSET
 
 
+# Line breaks YAML knows besides \n (a \r before \n is dropped first). A
+# file with one could hide a key from this rule, so it reads as nothing
+# here: a problem for both parts (review round 7).
+_OTHER_BREAKS = ("\r", chr(0x85), chr(0x2028), chr(0x2029))
+
+
+def _marker(line: str) -> bool:
+    """``---`` or ``...``, alone or with a comment; or a ``%`` directive."""
+    if line.startswith("%"):
+        return True
+    if not line.startswith(("---", "...")):
+        return False
+    rest = line[3:]
+    return not rest.strip(" \t") or (rest[:1] in (" ", "\t") and rest.strip(" \t")[:1] == "#")
+
+
 def _top_level_problem(lines: list[str]) -> str:
     """Why the file's top level is not plain ``key:`` lines, or "".
 
     YAML can hide a top-level ``updates`` in many forms (quoted, escaped,
-    an explicit ``?`` key, a flow root, an indented root: review rounds 5
-    and 6). The only top-level keys are lock, allow and updates, so a top
-    level of plain keys loses nothing, and anything else turns automatic
-    updates off rather than read as nothing.
+    an explicit ``?`` key, a flow root, an indented root, an indented root
+    after ``---``: review rounds 5 to 7). The only top-level keys are lock,
+    allow and updates, so a top level of plain keys loses nothing, and
+    anything else turns automatic updates off rather than read as nothing.
     """
-    seen_top = False
+    under_key = False
     for line in lines:
         if _skipped(line):
             continue
         if not _is_top(line):
-            if not seen_top:
-                return "the file starts indented"
+            if not under_key:
+                return "an indented line belongs under a plain key"
             continue
-        seen_top = True
-        stripped = line.rstrip(" \t")
-        if stripped in ("---", "...") or line.startswith(("--- #", "---\t#", "%")):
+        if _marker(line):
+            under_key = False
             continue
         if _key_line(line) is None:
             return "every top-level line must be a plain key such as updates:"
+        under_key = True
     return ""
 
 
 def scan(text: str) -> Scan:
     """The updates block and the pinned network keys, by the rule above."""
     lines = _lines(text)
+    if any(mark in line for line in lines for mark in _OTHER_BREAKS):
+        why = "the file breaks lines with something other than a newline"
+        return Scan(updates_problem=why, network_problem=why)
     automatic, pin, problem = _updates(_blocks(lines, "updates"))
     if not problem and (top := _top_level_problem(lines)):
         automatic, pin, problem = None, None, top
@@ -230,6 +249,8 @@ def _network(blocks: list[tuple[str, list[str]]]) -> tuple[dict[str, str | None]
                 continue
             name, value_text = parsed
             if name == "network":
+                if value_text.strip(" \t") == "{}":
+                    continue  # an empty map pins nothing (review round 7)
                 if not _empty_head(value_text):
                     return {}, "write network locks as lines"
                 under_network = True
