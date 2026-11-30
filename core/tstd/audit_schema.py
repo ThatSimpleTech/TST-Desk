@@ -100,6 +100,7 @@ DATA_COLUMNS: dict[str, tuple[str, ...]] = {
     "approvals": (
         "session_id",
         "tool_call_id",
+        "tool_call",
         "outcome",
         "approver_kind",
         "approver",

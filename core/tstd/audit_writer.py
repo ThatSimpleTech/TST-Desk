@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
@@ -96,11 +96,13 @@ def forward_classifier_judgment(
 
 @dataclass
 class _PendingCall:
-    """A ToolCall event awaiting its ToolResult."""
+    """A ToolCall event awaiting its ToolResult, and the approvals it waited on."""
 
     name: str
     arguments: dict[str, Any]
     decision_class: str | None
+    #: Written with the call's own row, naming it (TD-5421, review round 2).
+    approvals: list[ApprovalDecision] = field(default_factory=list)
 
 
 class AuditWriter:
@@ -157,6 +159,8 @@ class AuditWriter:
         # flushes state (TD-201). Linked turn_id is unknown; record unlinked.
         for sid in list(self._pending_model_calls):
             self._flush_pending_model_calls(sid)
+        for sid in list(self._pending_calls):
+            self._flush_held_approvals(sid)
         if self._drain_task is not None:
             await self._queue.join()
             self._drain_task.cancel()
@@ -266,10 +270,34 @@ class AuditWriter:
         )
 
     def record_approval(self, session_id: str, decision: ApprovalDecision) -> None:
-        """Enqueue who decided a pending approval, and how (TD-5421). Never blocks.
+        """Record who decided a pending approval, and how (TD-5421). Never blocks.
 
-        The same chained insert as every write, kept on a lock like every write.
+        The decision for a tool call still waiting on its result is held and
+        written with that call's row, in one transaction, naming its row id
+        (review round 2): call ids repeat across turns (``call_0``), so only
+        the row itself says which call was asked. Any other (an external
+        import, a worker's call, a Grok permission) is written now, naming
+        none. The same chained insert as every write, kept on a lock like
+        every write.
         """
+        pending = self._pending_calls.get(session_id, {}).get(decision.tool_call_id)
+        if pending is not None:
+            pending.approvals.append(decision)
+            return
+        self._write_approval(session_id, decision)
+
+    def _flush_held_approvals(self, sid: str) -> None:
+        """Write the approvals of calls whose result never came, naming no call.
+
+        A turn that ends without the result (cancelled, failed) and a
+        shutdown still leave who decided on record.
+        """
+        for pending in self._pending_calls.get(sid, {}).values():
+            for decision in pending.approvals:
+                self._write_approval(sid, decision)
+            pending.approvals.clear()
+
+    def _write_approval(self, session_id: str, decision: ApprovalDecision) -> None:
         d = decision
         self._enqueue(
             session_id,
@@ -380,12 +408,20 @@ class AuditWriter:
                 # loop failure) still spent money — flush its buffered model
                 # calls unlinked rather than lose them from the record.
                 self._flush_pending_model_calls(sid)
+                self._flush_held_approvals(sid)
             # Other event types carry no audit obligation.
 
         return _on_event
 
     def _on_tool_call(self, sid: str, event: ToolCallEvent) -> None:
-        self._pending_calls.setdefault(sid, {})[event.tool_call_id] = _PendingCall(
+        calls = self._pending_calls.setdefault(sid, {})
+        earlier = calls.get(event.tool_call_id)
+        if earlier is not None:
+            # The same id again before its result: who decided the earlier
+            # one stays on record, naming no call.
+            for decision in earlier.approvals:
+                self._write_approval(sid, decision)
+        calls[event.tool_call_id] = _PendingCall(
             name=event.name,
             arguments=dict(event.arguments),
             decision_class=event.decision_class,
@@ -421,6 +457,7 @@ class AuditWriter:
                 result_output=output,
                 ts=time.time(),
                 allowed_by=tuple(event.allowed_by),
+                approvals=tuple(pending.approvals),
             ),
         )
 

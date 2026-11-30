@@ -33,7 +33,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from .approval_record import ApprovalResult, ApproverKind
+from .approval_record import ApprovalDecision, ApprovalResult, Approver, ApproverKind
 from .audit_chain import SCHEMA_V9
 from .audit_keep import KeepingStore
 from .audit_ops import Insert, RowsOp, SessionOp, valid_text, valid_values
@@ -278,6 +278,11 @@ CREATE INDEX idx_network_egress_session ON network_egress(session_id, ts);
 # outcome, the approver's device kind (tstd.approval_record), the device's
 # display name or id where the kind does not say it all, a deny reason
 # (scrubbed), and when. Never a token, key, pairing secret or address.
+# ``tool_call`` is the tool_calls row it decided, written in the same
+# transaction as that row (review round 2): a model that repeats call ids
+# (``call_0`` every turn) cannot make it name another call. NULL when no
+# call of the session ran under it (a worker's call, a Grok permission, a
+# call whose result never came).
 # Chained from the start: the chain columns are in the table, and its
 # genesis is made the first time the chain is used (Chain._late_genesis).
 _SCHEMA_V10 = """
@@ -285,6 +290,7 @@ CREATE TABLE approvals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     session_id TEXT NOT NULL REFERENCES sessions(session_id),
     tool_call_id TEXT NOT NULL,
+    tool_call INTEGER REFERENCES tool_calls(id),
     outcome TEXT NOT NULL CHECK(outcome IN
         ('approved', 'denied', 'always_allowed', 'skip_all', 'stopped', 'timed_out')),
     approver_kind TEXT NOT NULL CHECK(approver_kind IN
@@ -298,7 +304,7 @@ CREATE TABLE approvals (
     mac TEXT,
     key_id TEXT
 );
-CREATE INDEX idx_approvals_call ON approvals(session_id, tool_call_id);
+CREATE INDEX idx_approvals_tool_call ON approvals(tool_call);
 """
 
 # Ordered migration steps; index + 1 is the schema version that step
@@ -348,6 +354,19 @@ class ModelCallRow:
     cost: float
     is_classifier: bool = False
     ts: float | None = None
+
+
+def _approval_values(session_id: str, d: ApprovalDecision) -> dict[str, Any]:
+    """An approvals row's values, its texts scrubbed; ``tool_call`` is set by the caller."""
+    return {
+        "session_id": session_id,
+        "tool_call_id": d.tool_call_id,
+        "outcome": d.outcome,
+        "approver_kind": d.approver.kind,
+        "approver": redact_secrets(d.approver.name) if d.approver.name is not None else None,
+        "reason": redact_secrets(d.reason) if d.reason is not None else None,
+        "ts": d.ts,
+    }
 
 
 def _model_call_values(
@@ -545,12 +564,15 @@ class AuditStore(KeepingStore):
         result_output: str | None = None,
         ts: float | None = None,
         allowed_by: Sequence[str] = (),
+        approvals: Sequence[ApprovalDecision] = (),
     ) -> int:
         """Record a tool call and its outcome. Arguments are scrubbed first.
 
         ``allowed_by`` names the read-only shell list entries that let the
         call run without asking (TD-5103). They go in ``allowed_calls`` in
-        the same transaction, against this row's id.
+        the same transaction, against this row's id. ``approvals`` are the
+        decisions this call waited on (TD-5421, review round 2): each goes in
+        ``approvals`` in the same transaction, its ``tool_call`` this row's id.
         """
         from .tools.typed_text import mask_typed_text
 
@@ -571,7 +593,11 @@ class AuditStore(KeepingStore):
             if allowed_by
             else ()
         )
-        return self._rows(session_id, Insert("tool_calls", values), *allowed)
+        decided = (
+            Insert("approvals", _approval_values(session_id, d), {"tool_call": 0})
+            for d in approvals
+        )
+        return self._rows(session_id, Insert("tool_calls", values), *allowed, *decided)
 
     def append_decision(
         self,
@@ -739,21 +765,17 @@ class AuditStore(KeepingStore):
         reason: str | None,
         ts: float | None = None,
     ) -> int:
-        """Record who decided a pending approval, and how (TD-5421).
+        """Record who decided a pending approval no tool call row is written with (TD-5421).
 
         ``approver`` is a device's display name or id, never a token or key;
-        it and ``reason`` are scrubbed like every other stored string.
+        it and ``reason`` are scrubbed like every other stored string. Its
+        ``tool_call`` is NULL: an approval a call ran under is written with
+        that call (:meth:`append_tool_call`), so it names exactly that row.
         """
-        return self._insert(
-            "approvals",
-            session_id=session_id,
-            tool_call_id=tool_call_id,
-            outcome=outcome,
-            approver_kind=approver_kind,
-            approver=redact_secrets(approver) if approver is not None else None,
-            reason=redact_secrets(reason) if reason is not None else None,
-            ts=ts or time.time(),
+        decision = ApprovalDecision(
+            tool_call_id, outcome, Approver(approver_kind, approver), reason, ts or time.time()
         )
+        return self._insert("approvals", **_approval_values(session_id, decision))
 
     def append_judgment(
         self,

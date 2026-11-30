@@ -3133,6 +3133,7 @@
         "tool_call_id": "call-1",
         "summary": "approved from phone Pixel 9",
         "detail": {
+          "tool_call": 7,
           "reason": null
         }
       }

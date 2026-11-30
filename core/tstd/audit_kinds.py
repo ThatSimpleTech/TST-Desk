@@ -3,9 +3,12 @@
 One spec per kind: its table, which of its columns are the shared fields
 (:data:`SHARED`), its summary line, and the tables its rows also read from.
 A tool call reads its allow list entry (``allowed_calls``, by its rowid)
-and its approval (``approvals``, the newest for its session and tool call
-id in the same file); an approval is a row of its own too, so one whose
-call never ran (a denial, an external import) is still shown.
+and its approval (``approvals``, by its ``tool_call``, the row id of the
+call it decided, written with that call; the newest when it waited on more
+than one). Never by the call id: models repeat ``call_0`` across turns, and
+a later approval then showed on an earlier call nobody asked about (review
+round 2). An approval is a row of its own too, so one no call row was
+written with (a worker's call, a Grok permission) is still shown.
 """
 
 from __future__ import annotations
@@ -150,8 +153,8 @@ def _joined_sql(spec: Kind, name: str, tables: set[str]) -> str | None:
     if "approvals" not in tables:  # schema v10
         return "NULL"
     return (
-        f"(SELECT a.{column} FROM approvals AS a WHERE a.session_id = t.session_id"
-        " AND a.tool_call_id = t.tool_call_id ORDER BY a.rowid DESC LIMIT 1)"
+        f"(SELECT a.{column} FROM approvals AS a WHERE a.tool_call = t.rowid"
+        " ORDER BY a.rowid DESC LIMIT 1)"
     )
 
 
