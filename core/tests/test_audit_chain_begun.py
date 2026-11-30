@@ -134,3 +134,30 @@ def test_the_heal_keeps_the_file_record_when_the_keychain_refuses_the_store(
         store.close()
     assert chain_begun_account(db.parent) not in keychain.items
     assert (db.parent / MARKER_FILE).exists()
+
+
+def test_the_heal_keeps_the_file_record_when_the_keychain_cannot_say(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 19: a locked read during the heal counted as "held", so no record was written."""
+    keychain = FakeKeychain(monkeypatch)
+    _v8_log(db)
+
+    def killed(*_args: object, **_kwargs: object) -> bool:
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(audit_chain, "record_chain_begun", killed)
+        with pytest.raises(KeyboardInterrupt):
+            store = AuditStore(db)
+            try:
+                store.verify_chain()
+            finally:
+                store.close()
+    store = AuditStore(db)  # the key is read while the keychain answers
+    try:
+        keychain.fail_reads = 99  # then the record read fails during the heal
+        store.verify_chain()
+    finally:
+        store.close()
+    assert (db.parent / MARKER_FILE).exists()

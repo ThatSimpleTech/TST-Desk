@@ -298,8 +298,14 @@ def test_the_smallest_integer_is_a_readable_count(db: Path) -> None:
     [
         "ALTER TABLE model_calls RENAME COLUMN model TO model_x",
         "UPDATE model_calls SET prompt_tokens = 9223372036854775807",
+        "CREATE TABLE m2 (id INTEGER PRIMARY KEY, session_id TEXT, turn_id INTEGER, tier TEXT,"
+        " model TEXT, prompt_tokens INTEGER, cached_prompt_tokens INTEGER,"
+        " completion_tokens INTEGER, cost REAL, is_classifier INTEGER, ts REAL) WITHOUT ROWID;"
+        " INSERT INTO m2 SELECT id, session_id, turn_id, tier, model, prompt_tokens,"
+        " cached_prompt_tokens, completion_tokens, cost, is_classifier, ts FROM model_calls;"
+        " DROP VIEW costs; DROP TABLE model_calls; ALTER TABLE m2 RENAME TO model_calls",
     ],
-    ids=["renamed-column", "sum-past-an-integer"],
+    ids=["renamed-column", "sum-past-an-integer", "without-rowid"],
 )
 def test_doctor_and_every_reader_agree_on_a_kept_file(db: Path, tmp_path: Path, edit: str) -> None:
     first = AuditStore(db)

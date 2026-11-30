@@ -71,12 +71,14 @@ def chain_begun_state(data_dir: Path, key_answer: Answer) -> AnchorState:
 def ensure_keychain_anchor(data_dir: Path) -> bool:
     """Store the keychain record if the keychain answers it holds none. Never raises.
 
-    False when the keychain said it holds none and then refused the store,
-    so the caller can keep the record in the file instead (review round 18).
+    True only when the keychain holds the record now. False when it refused
+    the store, or could not say (locked, failing), so the caller keeps the
+    record in the file instead (review rounds 18 and 19).
     """
     account = chain_begun_account(data_dir)
-    if keychain_get(account)[0] != "missing":
-        return True
+    answer = keychain_get(account)[0]
+    if answer != "missing":
+        return answer == "found"
     try:
         blocking(lambda: keychain.store_audit_secret(account, f"chained {int(time.time())}"))
     except Exception as exc:  # recording goes on; the next start tries again

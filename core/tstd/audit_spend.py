@@ -190,6 +190,8 @@ def check_values(conn: sqlite3.Connection) -> None:
         raise ValueError("a model call holds a value of the wrong kind")
     for col in _TEXT:
         conn.execute(f"SELECT DISTINCT {col} FROM model_calls").fetchall()
+    # The export orders by rowid: a table rebuilt WITHOUT ROWID has none (round 19).
+    conn.execute("SELECT rowid FROM model_calls LIMIT 1").fetchall()
     # The sums readers take, over the whole file: one past an integer
     # raises here, for every reader alike, not in one reader's query.
     conn.execute(

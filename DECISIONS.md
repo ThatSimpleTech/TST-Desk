@@ -21637,7 +21637,8 @@ row), `keychain_secret_tool.py` (Linux reads).
     and the whole file's sums (round 18: a sum past an integer then fails
     every reader alike, not one reader's query). Every model_calls column
     has been there since the first schema, so one missing or renamed makes
-    the file unreadable too (round 18). A model call whose text is not text,
+    the file unreadable too (round 18), as does a table rebuilt WITHOUT
+    ROWID, which the export's order needs (round 19). A model call whose text is not text,
     whose number is not a finite number, or whose time is not between 1970
     and 9999 makes the file unreadable. It runs where a file not
     chain-checked is opened (kept files, and audit.db read from disk when a
@@ -21685,7 +21686,8 @@ row), `keychain_secret_tool.py` (Linux reads).
   leaves no record, and a crash after the commit but before the record is
   healed at the next start: a genesis or a chained row already says the
   chain began, so the record is written then (the keychain, or the file
-  when the keychain cannot be used or refuses it).
+  when the keychain cannot be used, refuses it, or cannot say whether it
+  holds it: locked or failing, round 19).
 - **The record, read and kept** (review round 2). Whenever the keychain can
   be used and the log shows any sign of chaining (a `chain_genesis` row, a
   row with `row_hash`, or the file record), the keychain record is written
