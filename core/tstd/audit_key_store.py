@@ -3,26 +3,47 @@
 A run that cannot use its key store (the keychain locked, timed out,
 failing, or with no secret service running; or ``audit.key`` that cannot
 be read or made) records its rows unsigned. Such rows are not shown to be
-changed, only not verified, and only when they fall inside a recorded
-outage window; an unsigned row outside every window is a break
-(:mod:`tstd.audit_integrity`), since nulling a MAC and rehashing needs no key.
+changed, only not verified, and only when they are rows an outage wrote; an
+unsigned row anywhere else is a break (:mod:`tstd.audit_integrity`), since
+nulling a MAC and rehashing needs no key.
 
-The windows are lines in ``audit.key-store-outages`` in the data folder,
-0600, only ever appended to, every time in full precision (``repr``):
+A window is bound to row positions, not to the rows' times (review round 3,
+finding 3: a row's ``ts`` is as easy to edit as its MAC). The windows are
+lines in ``audit.key-store-outages`` in the data folder, 0600, only ever
+appended to, times in full precision (``repr``):
 
-- ``start <time>``: written by the first run of an outage before it writes
-  its first row. The time is when that run started (:data:`RUN_STARTED`),
-  so a row it stamped before it found the key store unavailable is inside.
-  Later runs of the same outage leave it open.
-- ``window <start> <end> <key id> <mac>``: written by the first run that can
-  sign again, ``end`` being when it opened the log. The MAC is HMAC-SHA256 with
-  the key that run signs with, so a window is trusted only when a key the
-  verifying run trusts signed it: a forged or edited line vouches for nothing.
+- ``start <time> <tops> <marks>``: written by the first run of an outage
+  before it writes its first row. ``tops`` is each table with a genesis and
+  its newest rowid then (``turns=17,…``, ``-`` for none): the outage's rows
+  come after. ``marks`` tells which audit.db that was (each table's first
+  chained row hash, 16 hex; :class:`tstd.audit_switch.LogNow`). The time is
+  when that run started (:data:`RUN_STARTED`), for display. Later runs of the
+  same outage leave it open, unless audit.db is another file now (set aside
+  and started again): they then write a new ``start`` for it.
+- ``window <start> <end> <spans> <marks> <key id> <mac>``: written by the
+  first run that can sign again, before its first row. ``spans`` is, per
+  table, the rowids the outage wrote (``turns=17:21``: rows 18 to 21), from
+  the start's top to the newest rowid then; a low end of -1 also takes in a
+  genesis made in the outage (the table had none at its start). ``marks`` is
+  the file's then: a window covers rows only in that audit.db. The MAC is
+  HMAC-SHA256 over the times, spans and marks with the key that run signs
+  with, so a window is trusted only when a key the verifying run trusts
+  signed it: a forged or edited line vouches for nothing.
 
-When that key is the keychain's, ``start`` is first raised to the last time
-a run read this folder's key from the keychain (``audit-key-store-seen-<folder
-id>``, written by every such run): a start someone moved earlier cannot
-reach back over rows a keychain run signed before that time.
+When that key is the keychain's, each table's low end is first raised to its
+newest rowid when a run last read this folder's key from the keychain
+(``audit-key-store-seen-<folder id>``, written by every such run with the
+tops and marks then), and the start time to that time: a start someone
+edited cannot reach back over rows a keychain run signed before then.
+
+A file is the same audit.db when any table's recorded first row hash still
+matches. Only a log rewritten from the first row of every table reads as
+another file.
+
+After a switch from data_folder to the keychain, a window the folder key
+signed is trusted only if the switch pinned it (:mod:`tstd.audit_switch`,
+review round 3, finding 4): the key left in the folder cannot vouch for a
+window made after it.
 
 What cannot be prevented: during an outage nothing outside the data folder
 can be read, so the run in it trusts every window the file holds, and a
@@ -30,14 +51,20 @@ data-folder writer can make a break read "not verified" until a run reads
 the keychain again. Rows a keychain run wrote after it last recorded that it
 read the keychain (its start, or its last chain check) can be stripped of
 their signatures and covered by a forged open window before the next run
-starts. The file can be deleted: rows it covered are then breaks, which is
-loud, not hidden.
+starts. A whole audit.db made up between runs (every table rewritten from
+its first row, unsigned) with a forged open outage reads as another file, so
+the last keychain read does not bound it, and the next keychain run closes a
+window over it: not verified, never verified; like deleting the file, which
+the chain never claimed to detect. The file can be deleted: rows it covered
+are then breaks, which is loud, not hidden.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -52,6 +79,8 @@ from .audit_key import (
     keychain_put,
     seen_account,
 )
+from .audit_schema import DATA_COLUMNS
+from .audit_switch import LogNow
 from .logging import get_logger
 
 log = get_logger("tstd.audit_key_store")
@@ -62,6 +91,12 @@ RUN_STARTED = time.time()
 #: The keychain answers after which this run could not use it.
 _NOT_USABLE: frozenset[Answer] = frozenset({"locked", "no_service", "error"})
 _APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+_TOP = re.compile(r"([a-z_]+)=(\d+)")
+_SPAN = re.compile(r"([a-z_]+)=(-1|\d+):(\d+)")
+_MARK = re.compile(r"([a-z_]+)=([0-9a-f]{16})")
+#: Per table: rows with ``low < rowid <= high`` (no high: still open); a low of
+#: -1 also takes in the table's genesis.
+Span = tuple[str, int, int | None]
 
 
 @dataclass(frozen=True)
@@ -70,16 +105,28 @@ class Window:
 
     start: float
     end: float | None
+    spans: tuple[Span, ...]
 
-    def covers(self, when: float) -> bool:
-        return self.start <= when and (self.end is None or when <= self.end)
+    def covers(self, table: str, rowid: int | None) -> bool:
+        """Whether this outage wrote ``table``'s row ``rowid`` (None: its genesis)."""
+        for name, low, high in self.spans:
+            if name == table:
+                if rowid is None:
+                    return low < 0
+                return low < rowid and (high is None or rowid <= high)
+        return False
 
 
 @dataclass(frozen=True)
 class _Line:
     kind: str
     start: float
+    raw: str
+    tops: Mapping[str, int]
+    marks: Mapping[str, str]
     end: float = 0.0
+    #: The spans and marks as written: what the MAC covers.
+    signed: str = ""
     key_id: str = ""
     mac: str = ""
 
@@ -89,8 +136,8 @@ def store_unavailable(found: Resolved) -> bool:
     return found.key is None or found.keychain_answer in _NOT_USABLE
 
 
-def _message(start: float, end: float) -> str:
-    return f"audit outage {start!r} {end!r}"
+def _message(start: float, end: float, signed: str) -> str:
+    return f"audit outage {start!r} {end!r} {signed}"
 
 
 def _time(text: str) -> float | None:
@@ -101,32 +148,83 @@ def _time(text: str) -> float | None:
     return value if value == value and abs(value) != float("inf") else None
 
 
+def tops_text(tops: Mapping[str, int]) -> str:
+    return ",".join(f"{t}={n}" for t, n in sorted(tops.items())) or "-"
+
+
+def _tops(text: str) -> dict[str, int] | None:
+    if text == "-":
+        return {}
+    found = [_TOP.fullmatch(part) for part in text.split(",")]
+    if not all(found):
+        return None
+    return {m.group(1): int(m.group(2)) for m in found if m is not None}
+
+
+def marks_text(marks: Mapping[str, str]) -> str:
+    return ",".join(f"{t}={h}" for t, h in sorted(marks.items())) or "-"
+
+
+def _marks(text: str) -> dict[str, str] | None:
+    if text == "-":
+        return {}
+    found = [_MARK.fullmatch(part) for part in text.split(",")]
+    if not all(found):
+        return None
+    return {m.group(1): m.group(2) for m in found if m is not None}
+
+
+def same_file(recorded: Mapping[str, str], now: LogNow) -> bool:
+    """Whether marks recorded earlier are this audit.db's: any table's first row still matches."""
+    return not recorded or any(now.marks.get(t) == h for t, h in recorded.items())
+
+
+def _spans(text: str) -> tuple[Span, ...] | None:
+    if text == "-":
+        return ()
+    found = [_SPAN.fullmatch(part) for part in text.split(",")]
+    if not all(found):
+        return None
+    return tuple((m.group(1), int(m.group(2)), int(m.group(3))) for m in found if m is not None)
+
+
+def _parse(raw: str) -> _Line | None:
+    parts = raw.split(" ")
+    start = _time(parts[1]) if len(parts) > 1 else None
+    if start is None:
+        return None
+    if parts[0] == "start" and len(parts) == 4:
+        tops, marks = _tops(parts[2]), _marks(parts[3])
+        if tops is None or marks is None:
+            return None
+        return _Line("start", start, raw, tops, marks)
+    if parts[0] == "window" and len(parts) == 7:
+        end, marks = _time(parts[2]), _marks(parts[4])
+        if end is not None and marks is not None and _spans(parts[3]) is not None:
+            signed = f"{parts[3]} {parts[4]}"
+            return _Line("window", start, raw, {}, marks, end, signed, parts[5], parts[6])
+    return None
+
+
 def _lines(data_dir: Path) -> list[_Line]:
     """Every well-formed line; anything else is passed over."""
     try:
         text = (data_dir / OUTAGES_FILE).read_bytes().decode("utf-8", "replace")
     except OSError:
         return []
-    out: list[_Line] = []
-    for raw in text.splitlines():
-        parts = raw.split(" ")
-        start = _time(parts[1]) if len(parts) > 1 else None
-        if start is None:
-            continue
-        if parts[0] == "start" and len(parts) == 2:
-            out.append(_Line("start", start))
-        elif parts[0] == "window" and len(parts) == 5:
-            end = _time(parts[2])
-            if end is not None:
-                out.append(_Line("window", start, end, parts[3], parts[4]))
-    return out
+    return [line for line in map(_parse, text.splitlines()) if line is not None]
 
 
-def _open_start(lines: list[_Line]) -> float | None:
-    """The start of the outage still open: a ``start`` after the last ``window``."""
-    found: float | None = None
+def window_lines(data_dir: Path) -> list[str]:
+    """Every closed window's line as written: what a switch pins."""
+    return [line.raw for line in _lines(data_dir) if line.kind == "window"]
+
+
+def _open_start(lines: list[_Line]) -> _Line | None:
+    """The outage still open: a ``start`` after the last ``window``."""
+    found: _Line | None = None
     for line in lines:
-        found = line.start if line.kind == "start" else None
+        found = line if line.kind == "start" else None
     return found
 
 
@@ -150,75 +248,103 @@ def _append(data_dir: Path, text: str) -> bool:
     return True
 
 
-def open_window(data_dir: Path) -> float:
-    """Record that an outage began, unless one is open. Its start; never raises."""
+def open_window(data_dir: Path, now: LogNow) -> float:
+    """Record that an outage began, unless one is open on this audit.db. Its start; never raises.
+
+    ``now`` is read before this run's first row.
+    """
     begun = _open_start(_lines(data_dir))
-    if begun is not None:
-        return begun
-    _append(data_dir, f"start {RUN_STARTED!r}\n")
+    if begun is not None and same_file(begun.marks, now):
+        return begun.start
+    _append(data_dir, f"start {RUN_STARTED!r} {tops_text(now.tops)} {marks_text(now.marks)}\n")
     return RUN_STARTED
 
 
-def _read_seen(data_dir: Path) -> float | None:
+def _read_seen(data_dir: Path, now: LogNow) -> tuple[float | None, Mapping[str, int]]:
+    """When a run last read the key from the keychain, and the tops then if this is that file."""
     answer, value = keychain_get(seen_account(data_dir))
-    word, _, stamp = (value or "").partition(" ")
-    return _time(stamp) if answer == "found" and word == "seen" else None
+    parts = (value or "").split(" ")
+    if answer != "found" or len(parts) != 4 or parts[0] != "seen":
+        return None, {}
+    marks = _marks(parts[3])
+    tops = _tops(parts[2]) if marks is not None and same_file(marks, now) else None
+    return _time(parts[1]), tops or {}
 
 
-def note_seen(data_dir: Path) -> None:
-    """Record in the keychain that a run read this folder's key there now."""
-    keychain_put(seen_account(data_dir), f"seen {time.time()!r}")
+def note_seen(data_dir: Path, now: LogNow) -> None:
+    """Record in the keychain that a run read this folder's key there now, with ``now``."""
+    stamp = f"seen {time.time()!r} {tops_text(now.tops)} {marks_text(now.marks)}"
+    keychain_put(seen_account(data_dir), stamp)
 
 
-def close_window(data_dir: Path, key: IntegrityKey, opened: float) -> None:
+def close_window(data_dir: Path, key: IntegrityKey, opened: float, now: LogNow) -> None:
     """End the open outage, signed with ``key``, the key this run signs with.
 
-    It ends at ``opened``, when this run opened the log: the rows it stamps
-    after are signed, and none of them falls inside. With a keychain key,
-    the start is first raised to the last time a run read the keychain, and
-    that time is then moved to now.
+    Called before this run's first row: the outage wrote the rows after its
+    start's tops (on another file, or none: all of them) up to ``now.newest``.
+    It ends at ``opened``, when this run opened the log. With a keychain key,
+    each low end and the start are first raised to the last keychain read,
+    which is then moved to ``now``.
     """
     from_keychain = key.source == "keychain"
-    start = _open_start(_lines(data_dir))
-    if start is not None:
-        seen = _read_seen(data_dir) if from_keychain else None
-        start = max(start, seen) if seen is not None else start
+    begun = _open_start(_lines(data_dir))
+    if begun is not None:
+        seen, seen_tops = _read_seen(data_dir, now) if from_keychain else (None, {})
+        start = max(begun.start, seen) if seen is not None else begun.start
         end = max(opened, start)
-        mac = sign(key, _message(start, end))
-        _append(data_dir, f"window {start!r} {end!r} {key.key_id} {mac}\n")
+        tops = begun.tops if same_file(begun.marks, now) else {}
+        spans: list[str] = []
+        for table in DATA_COLUMNS:
+            low = max(tops.get(table, -1), seen_tops.get(table, -1))
+            high = now.newest.get(table, 0)
+            if low < 0 or high > low:
+                spans.append(f"{table}={low}:{max(high, 0)}")
+        signed = f"{','.join(spans) or '-'} {marks_text(now.marks)}"
+        mac = sign(key, _message(start, end, signed))
+        _append(data_dir, f"window {start!r} {end!r} {signed} {key.key_id} {mac}\n")
     if from_keychain:
-        note_seen(data_dir)
+        note_seen(data_dir, now)
 
 
-def windows(data_dir: Path | None, ring: KeyRing, outage: bool) -> tuple[Window, ...]:
-    """The windows the verifying run trusts.
+def windows(
+    data_dir: Path | None,
+    ring: KeyRing,
+    outage: bool,
+    now: LogNow,
+    pinned: frozenset[str] = frozenset(),
+) -> tuple[Window, ...]:
+    """The windows the verifying run trusts, on this audit.db (``now``).
 
     In an outage, every window in the file, the open one included: nothing
     else can be read to check them. Otherwise only closed windows signed
-    with a key the run trusts: the keychain's; the folder key kept at the
-    switch, for a window that ended by then; the file key when the data
-    folder is the key store.
+    with a key the run trusts (the keychain's; the file key when the data
+    folder is the key store), or pinned by the switch (``pinned``). A
+    window recorded on another audit.db covers nothing here.
     """
     if data_dir is None:
         return ()
     lines = _lines(data_dir)
     found: list[Window] = []
     for line in lines:
-        if line.kind != "window":
+        if line.kind != "window" or not same_file(line.marks, now):
             continue
-        if outage or _trusted(line, ring):
-            found.append(Window(line.start, line.end))
+        if outage or _trusted(line, ring, pinned):
+            spans = _spans(line.signed.split(" ")[0]) or ()
+            found.append(Window(line.start, line.end, spans))
     begun = _open_start(lines)
     if outage and begun is not None:
-        found.append(Window(begun, None))
+        tops = begun.tops if same_file(begun.marks, now) else {}
+        found.append(
+            Window(begun.start, None, tuple((t, tops.get(t, -1), None) for t in DATA_COLUMNS))
+        )
     return tuple(found)
 
 
-def _trusted(line: _Line, ring: KeyRing) -> bool:
+def _trusted(line: _Line, ring: KeyRing, pinned: frozenset[str]) -> bool:
+    if line.raw in pinned:
+        return True
     keys: list[IntegrityKey] = list(ring.keychain)
-    if ring.kept is not None and line.end <= ring.kept.at:
-        keys.append(ring.kept.key)
     if not ring.keychain and ring.file is not None:
         keys.append(ring.file)
-    message = _message(line.start, line.end)
+    message = _message(line.start, line.end, line.signed)
     return any(k.key_id == line.key_id and mac_matches(k, message, line.mac) for k in keys)

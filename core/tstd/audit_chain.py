@@ -56,6 +56,7 @@ from .audit_marker import (
 )
 from .audit_report import BadRow, ChainBroken, ChainReport, KeyState
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
+from .audit_switch import log_now
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
@@ -213,16 +214,16 @@ class Chain:
             # a full disk or a kill in between left the record without the
             # genesis, and every later start called the log's chain removed.
             self._begun_to_record = False
-            record_chain_begun(folder, self._key_info().keychain_usable)
+            record_chain_begun(folder, self._key_info().anchor_in_keychain)
             return
         # A genesis or a chained row says the chain began here: a record lost
         # to a crash just after the genesis commit is written again, and one
         # made while the keychain was locked is copied to it once it can be used.
         if bool(genesis) or chained:
-            stored = self._key_info().keychain_usable and ensure_keychain_anchor(folder)
+            stored = self._key_info().anchor_in_keychain and ensure_keychain_anchor(folder)
             if not stored and not file_anchor_exists(folder):
                 record_chain_begun(folder, False)  # the keychain cannot, or refused (round 18)
-        elif self._key_info().keychain_usable and file_anchor_exists(folder):
+        elif self._key_info().anchor_in_keychain and file_anchor_exists(folder):
             ensure_keychain_anchor(folder)
 
     def _read_genesis(self) -> dict[str, str] | None:
@@ -272,7 +273,9 @@ class Chain:
         else:
             if state == "unknown" and folder is not None:
                 self.unanchored.update(intact)
-                self._outage_since = self._outage_since or open_window(folder)
+                self._outage_since = self._outage_since or open_window(
+                    folder, log_now(self._conn, CHAINED_TABLES)
+                )
                 log.warning(
                     "audit chain not begun: the OS keychain could not say whether this log"
                     " was chained before",

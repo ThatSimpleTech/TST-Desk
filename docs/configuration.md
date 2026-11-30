@@ -1657,21 +1657,29 @@ names the rows.
 
 Switching back to `keychain` (rule B): the next start finds no key in the
 keychain for this folder and no record that it keyed it. It writes each
-table's head then (its genesis, and the row number and hash of its newest row)
-to `audit.key-switch-heads` (0600) in the data folder, records the folder key
-with the SHA-256 of that file and the time in the keychain
-(`audit-folder-key-<folder id>`), and only then makes the keychain's own new
-key, which signs every new row. If the record cannot be made, no key is made
-either: that run records unsigned in an outage window and the next one tries
-again. The folder key then vouches only for rows up to those heads. A row after
-a head signed with it fails ("signed with the data-folder key"), and a row up
-to a head that no longer reads as it did fails ("was changed after the audit
-key moved to the OS keychain"): each head's hash covers every row before it, so
-the `audit.key` left in the folder can sign rows but cannot make them pass.
-Leaving `audit.key` in place does no harm. Editing or deleting
-`audit.key-switch-heads` makes every row the folder key signed fail, which is
-loud, not hidden. Switching from `keychain` to `data_folder` on a folder the
-keychain keyed does nothing (rule A).
+table's head then (its genesis, and the row number and hash of its newest row),
+and every outage window line the folder holds, to `audit.key-switch-heads`
+(0600) in the data folder; records the folder key with the SHA-256 of that file
+and the time in the keychain (`audit-folder-key-<folder id>`); and only then
+makes the keychain's own new key, which signs every new row. The key comes
+last because no keychain write covers two items, and a key without the record
+would tell every later start the switch was done. Until the key exists the
+switch is pending: that run records unsigned in an outage window and records
+nothing in the keychain, not even that the chain began, so whatever stopped it
+(a failed keychain read, the heads file not written, the record or the key
+refused, a crash between them) the next start begins the switch again from the
+start. The folder key then vouches only for rows up to those heads. A row after
+a head signed with it fails ("signed with the data-folder key"), a row up to a
+head that no longer reads as it did fails ("was changed after the audit key
+moved to the OS keychain"), and a head row that is gone fails ("was removed
+after the audit key moved to the OS keychain"): each head's hash covers every
+row before it, so the `audit.key` left in the folder can sign rows but cannot
+make them pass, and deleting rows back past a head is not "removing the newest
+rows". An outage window signed with the folder key is trusted after the switch
+only if it is one the heads file holds. Leaving `audit.key` in place does no
+harm. Editing or deleting `audit.key-switch-heads` makes every row the folder
+key signed fail, which is loud, not hidden. Switching from `keychain` to
+`data_folder` on a folder the keychain keyed does nothing (rule A).
 
 On Linux, `secret-tool` fails at once when no secret service is running on the
 session bus ("was not provided by any .service files", D-Bus `ServiceUnknown`)
@@ -1818,27 +1826,41 @@ key), and unsigned rows written inside a recorded outage window. Rows whose
 key is not here while the key store answered are a break.
 
 Outage windows (rule C) are lines in `audit.key-store-outages` (0600) in the
-data folder, only ever appended to, every time in full precision. The first
-run of an outage writes `start <time>` before its first row, the time being
-when that run started, so a row it stamped before it found the outage is
-inside; later runs of the same outage leave it open. The first run that can
-sign again (reads its key from the keychain, or the folder key with
-`data_folder` or no keychain helper) closes it with `window <start> <end> <key
-id> <mac>`, `end` being when it opened the log, signed (HMAC) with its key.
-With a keychain key the start is first raised to the last time a run read this
-folder's key from the keychain (`audit-key-store-seen-<folder id>`, written at
-each start and each chain check). A run that can sign trusts only windows a key
-it trusts signed (the folder key recorded at a switch only for windows that
-ended by then); a forged or edited line vouches for nothing, so the rows it
-would cover stay a break. Unsigned rows outside every trusted window are a
-break, since nulling a signature and rehashing the rows after it needs no key.
-What cannot be prevented: during an outage nothing outside the data folder can
-be read, so that run trusts every window the file holds, and someone who can
-write the folder can make a break read "not verified" until a run reads the
-keychain again; and rows a keychain run wrote after it last recorded reading
-the keychain (its start or its last chain check) can be stripped of their
-signatures and covered by a forged open window before the next start. Deleting
-the file turns the rows it covered into breaks.
+data folder, only ever appended to, times in full precision. A window covers
+rows by their place in the log, never by their time, since a row's time is as
+easy to edit as its signature. The first run of an outage writes `start <time>
+<tops> <marks>` before its first row: `tops` is each table's newest row number
+then, so the outage's rows are the ones after; `marks` tells which `audit.db`
+that was (the start of each table's first chained row hash), and `time`, when
+that run started, is shown in the export. Later runs of the same outage leave
+it open, unless `audit.db` was set aside and started again, which numbers its
+rows from 1: they then write a `start` for the new file. The first run that
+can sign again (reads its key from the keychain, or the folder key with
+`data_folder` or no keychain helper) closes it with `window <start> <end>
+<spans> <marks> <key id> <mac>` before its first row: `spans` is, per table,
+the row numbers the outage wrote (from the start's top to the newest row then),
+`marks` the file's, `end` when that run opened the log, signed (HMAC) with its
+key. A window covers rows only in the `audit.db` it was recorded on. With a
+keychain key, each table's first row in the window and the start time are first
+raised to the newest row and the time when a run last read this folder's key
+from the keychain (`audit-key-store-seen-<folder id>`, written at each start
+and each chain check), so a start someone edited cannot reach back over rows a
+keychain run signed. A run that can sign trusts only windows a key it trusts
+signed, or, after a switch from `data_folder`, the windows the switch recorded;
+a forged or edited line vouches for nothing, so the rows it would cover stay a
+break. Unsigned rows outside every trusted window's rows are a break, since
+nulling a signature and rehashing the rows after it needs no key. What cannot
+be prevented: during an outage nothing outside the data folder can be read, so
+that run trusts every window the file holds, and someone who can write the
+folder can make a break read "not verified" until a run reads the keychain
+again; rows a keychain run wrote after it last recorded reading the keychain
+(its start or its last chain check) can be stripped of their signatures and
+covered by a forged open window before the next start; and a whole `audit.db`
+made up between runs (every table rewritten from its first row, unsigned) with
+a forged open window reads as another file, so the last keychain read does not
+bound it, and the next keychain run calls it not verified (never verified):
+like deleting the file, which the chain never claimed to detect. Deleting the
+outage file turns the rows it covered into breaks.
 
 A log set aside as written by a newer TST Desk is not tampering either: the
 export works, not verified. The export holds the model calls of `audit.db` and

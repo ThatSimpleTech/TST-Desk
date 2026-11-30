@@ -9,14 +9,20 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
 from tests.audit_chain_helpers import FakeKeychain
-from tstd import keychain, keychain_secret_tool
+from tstd import audit_key, keychain, keychain_secret_tool
 from tstd.audit import MIGRATIONS, AuditStore
+from tstd.audit_chain import ChainBroken
+from tstd.audit_doctor import audit_doctor_row
+from tstd.audit_hash import row_hash, sign
+from tstd.audit_key import IntegrityKey
+from tstd.audit_queries import export_jsonl
 
 NO_SERVICE = b"secret-tool: The name org.freedesktop.secrets was not provided by any .service files"
 
@@ -90,3 +96,67 @@ def chained(db: Path, monkeypatch: pytest.MonkeyPatch) -> Keyring:
         store.close()
     ring.gone = True
     return ring
+
+
+def forge(db: Path, store: AuditStore, table: str, from_id: int, key: IntegrityKey | None) -> None:
+    """Rehash ``table`` from ``from_id`` on, linking to the row before or the genesis.
+
+    With ``key`` every row is re-signed with it; without, signatures are nulled.
+    """
+    conn = sqlite3.connect(db)
+    try:
+        cols = store._chain.data_columns(table)
+        before = conn.execute(f"SELECT row_hash FROM {table} WHERE id = ?", (from_id - 1,))
+        prev = (before.fetchone() or (None,))[0]
+        if prev is None:
+            prev = conn.execute(
+                "SELECT digest FROM chain_genesis WHERE table_name = ?", (table,)
+            ).fetchone()[0]
+        for rowid, *data in conn.execute(
+            f"SELECT id, {', '.join(cols)} FROM {table} WHERE id >= ? ORDER BY id", (from_id,)
+        ).fetchall():
+            digest = row_hash(prev, rowid, dict(zip(cols, data, strict=True)))
+            mac, key_id = (sign(key, digest), key.key_id) if key else (None, None)
+            conn.execute(
+                f"UPDATE {table} SET prev_hash = ?, row_hash = ?, mac = ?, key_id = ? WHERE id = ?",
+                (prev, digest, mac, key_id, rowid),
+            )
+            prev = digest
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def turns(store: AuditStore, *indexes: int) -> None:
+    for i in indexes:
+        store.append_turn("s1", i, "brain", 1, 0.5, 0.1, ts=time.time())
+
+
+def switched(db: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Keyring, IntegrityKey]:
+    """A v8 log signed under data_folder (turns 2, 3), then the keychain's (turns 4, 5)."""
+    v8_log(db)
+    ring = Keyring(monkeypatch)
+    ring.gone = False
+    store = AuditStore(db, "data_folder")
+    try:
+        turns(store, 2, 3)
+        assert store.verify_chain().key_source == "file"
+    finally:
+        store.close()
+    store = AuditStore(db)
+    try:
+        turns(store, 4, 5)
+        report = store.verify_chain()
+        assert report.ok and report.key_source == "keychain", report.first_bad
+        assert audit_doctor_row(report).status == "ok"
+    finally:
+        store.close()
+    folder_key = audit_key.read_key_file(db.parent / audit_key.KEY_FILE)[1]
+    assert folder_key is not None, "the folder key is left where it was"
+    return ring, folder_key
+
+
+def refused(store: AuditStore, tmp_path: Path, match: str) -> None:
+    with pytest.raises(ChainBroken, match=match):
+        export_jsonl(store, tmp_path / "refused.jsonl")
+    assert not (tmp_path / "refused.jsonl").exists()

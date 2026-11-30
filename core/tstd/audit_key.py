@@ -21,7 +21,9 @@ of (back to ``keychain`` after ``data_folder``, or a keychain helper newly
 installed), it mints a new key, and first records the folder key with the
 per-table heads the log had then (rule B, :mod:`tstd.audit_switch`): the
 folder key vouches only for rows up to those heads, so the file left in the
-folder cannot sign anything after them.
+folder cannot sign anything after them. A switch that fails part way leaves
+the keychain with no key and no chain-begun record, so the next run starts
+it over (:func:`_switch`).
 
 The keychain calls are async and can block for their 5 s timeout, so
 everything here is synchronous and meant for a worker thread (the audit
@@ -96,7 +98,7 @@ class Kept:
     """The folder key the keychain recorded at the switch (rule B).
 
     It vouches only for rows up to the heads pinned by ``heads`` (the
-    SHA-256 of ``audit.key-switch-heads``) and windows that ended by ``at``.
+    SHA-256 of ``audit.key-switch-heads``), and for the windows that file holds.
     """
 
     key: IntegrityKey
@@ -288,12 +290,21 @@ def _folder_only(data_dir: Path) -> Resolved:
 def _switch(data_dir: Path, pin: PinHeads | None) -> bool:
     """Rule B, before the keychain's first key for this folder: record the folder key.
 
-    Only for a readable ``audit.key`` in a folder the keychain knows nothing
-    of (no chain-begun record, no switch record): its rows then verify up to
-    the heads pinned now, and nothing the file signs after them does. True
-    when the keychain may mint; False when it must not yet (it could not
-    answer, or the record could not be made): this run is an outage, and a
-    later run tries again, so the old rows never lose their key.
+    Only for a readable ``audit.key`` in a folder whose keychain holds
+    neither its key (the caller read "missing") nor its chain-begun record:
+    its rows then verify up to the heads pinned now, and nothing the file
+    signs after them does. True when the keychain may mint; False when it
+    must not (it could not answer, or the record could not be made): this
+    run is an outage, and records nothing in the keychain (KeyInfo's
+    ``anchor_in_keychain``), so the next run starts the switch over.
+
+    Order: the heads file, then the switch record, then (the caller) the
+    key. No keychain write covers two items, so the key comes last: a key
+    without the record would tell every later run the switch was done, and
+    the folder key's rows would lose their key. A record without the key (a
+    crash or a refused store between the two) is harmless: the keychain
+    still holds no key and no chain-begun record, so the next run pins the
+    heads again, replaces the record and mints.
     """
     key = read_key_file(data_dir / KEY_FILE)[1]
     if key is None:
@@ -302,17 +313,13 @@ def _switch(data_dir: Path, pin: PinHeads | None) -> bool:
     if begun == "found":
         # The keychain knew this folder: a key there now was not its key.
         return True
-    if begun != "missing":
-        return False
-    account = folder_key_account(data_dir)
-    kept = keychain_get(account)[0]
-    if kept == "found":
-        return True
-    if kept != "missing" or pin is None:
+    if begun != "missing" or pin is None:
         return False
     at = time.time()
     heads = pin()
-    return heads is not None and keychain_put(account, kept_text(key, at, heads))
+    return heads is not None and keychain_put(
+        folder_key_account(data_dir), kept_text(key, at, heads)
+    )
 
 
 def resolve_key(

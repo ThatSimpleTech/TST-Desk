@@ -338,7 +338,7 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     data folder fails, since anyone who can write that folder could have put one there. The
     one exception is the folder key recorded when the keychain first made its key for a folder
     it knew nothing of (back from `audit.key_store: data_folder`, say), for rows up to the
-    heads recorded then;
+    heads recorded then, each of which must still be there;
   - only on a computer with no keychain helper is the key `audit.key` in the data folder
     (0600), and Doctor says "integrity key not in the OS keychain": then anyone who can read
     that folder has the key, and a full backup of the data folder holds it too, so whoever has

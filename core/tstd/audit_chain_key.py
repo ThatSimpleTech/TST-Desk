@@ -7,7 +7,11 @@
    so data_folder is ignored; otherwise it is used, and Doctor says the
    keychain could not confirm it.
 2. The key is resolved (:func:`tstd.audit_key.resolve_key`); a switch to the
-   keychain pins the heads first (rule B, :mod:`tstd.audit_switch`).
+   keychain pins the heads and the windows first (rule B, :mod:`tstd.audit_switch`).
+   While that switch is pending (``audit.key`` is readable and this run has no
+   keychain key), nothing records in the keychain that the chain began: that
+   record would tell the next run the keychain already knew this folder, and
+   it would mint a key without the switch (review round 3, findings 1 and 2).
 3. A run that cannot sign opens an outage window before its first row; one
    that can closes any open window (rule C, :mod:`tstd.audit_key_store`).
 """
@@ -28,9 +32,9 @@ from .audit_key import (
     read_key_file,
     resolve_key,
 )
-from .audit_key_store import close_window, open_window, store_unavailable
+from .audit_key_store import close_window, open_window, store_unavailable, window_lines
 from .audit_schema import read_shape
-from .audit_switch import read_heads_now, record_heads
+from .audit_switch import log_now, read_heads_now, record_heads
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
@@ -40,7 +44,9 @@ log = get_logger("tstd.audit_chain")
 class KeyInfo:
     key: IntegrityKey | None
     file_unreadable: bool
-    keychain_usable: bool
+    #: Whether the chain-begun record may go to the keychain: it can be asked,
+    #: and no data_folder→keychain switch is pending.
+    anchor_in_keychain: bool
     answer: Answer
     #: The key store in effect: ``audit.key_store``, unless rule A ignored it.
     store: KeyStore
@@ -112,18 +118,19 @@ def acquire(
                 extra={"extra_fields": {"error": type(exc).__name__}},
             )
             return None
-        return record_heads(folder, heads)
+        return record_heads(folder, heads, window_lines(folder))
 
     found = resolve_key(folder, store, pin)
+    pending = found.key is None and read_key_file(folder / KEY_FILE)[1] is not None
     since: float | None = None
     if store_unavailable(found):
-        since = open_window(folder)
+        since = open_window(folder, log_now(conn, tables))
     elif found.key is not None:
-        close_window(folder, found.key, opened)
+        close_window(folder, found.key, opened, log_now(conn, tables))
     return KeyInfo(
         found.key,
         found.file_unreadable,
-        found.keychain_usable,
+        found.keychain_usable and not pending,
         found.keychain_answer,
         store,
         note,

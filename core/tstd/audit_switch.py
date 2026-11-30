@@ -13,6 +13,14 @@ the genesis). Since every row links to the one before, the head's hash pins
 every row up to it: the key left in the folder can sign a row, but cannot
 make an earlier one read as written, nor a later one read as the keychain's.
 
+The file also holds, verbatim, every outage window line
+(:mod:`tstd.audit_key_store`) the folder held at the switch (review round 3,
+finding 4): after the switch, a window the folder key signed is trusted only
+if it is one of these, so the key left in the folder cannot vouch for a new one.
+
+Every recorded head row must still be there and match (finding 5): deleting
+rows back past a head is a break, not "removing the newest rows".
+
 A file that no longer matches the digest (changed, or removed) vouches for
 nothing: every row the folder key signed then reads as signed with a key
 anyone who can write the folder could have made. Loud, not hidden.
@@ -31,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .audit_hash import HEX64
 from .logging import get_logger
 
 log = get_logger("tstd.audit_switch")
@@ -50,8 +59,19 @@ class Head:
     row_hash: str | None
 
 
-def _encode(heads: dict[str, Head]) -> bytes:
-    data = {t: [h.through, h.genesis, h.rowid, h.row_hash] for t, h in sorted(heads.items())}
+@dataclass(frozen=True)
+class Pinned:
+    """What the switch record pins: each table's head, and the windows trusted then."""
+
+    heads: dict[str, Head]
+    windows: frozenset[str]
+
+
+def _encode(heads: dict[str, Head], windows: list[str]) -> bytes:
+    data = {
+        "heads": {t: [h.through, h.genesis, h.rowid, h.row_hash] for t, h in heads.items()},
+        "windows": windows,
+    }
     return (json.dumps(data, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
 
@@ -77,9 +97,64 @@ def read_heads_now(conn: sqlite3.Connection, tables: Iterable[str]) -> dict[str,
     return {t: _table_head(conn, t, *genesis[t]) for t in tables if t in genesis}
 
 
-def record_heads(data_dir: Path, heads: dict[str, Head]) -> str | None:
+@dataclass(frozen=True)
+class LogNow:
+    """Where each table's chain stands now, for outage windows (:mod:`tstd.audit_key_store`).
+
+    ``newest``: every table's newest rowid (0 when empty). ``tops``: the same
+    for the tables with a genesis. ``marks``: the first 16 hex of each
+    table's first chained row hash, which tells this audit.db from another
+    (a new one started after a set-aside numbers its rows from 1 again).
+    """
+
+    newest: dict[str, int]
+    tops: dict[str, int]
+    marks: dict[str, str]
+
+
+def _newest(conn: sqlite3.Connection, table: str) -> int | None:
+    try:
+        top = conn.execute(f"SELECT max(rowid) FROM {table}").fetchone()[0]
+    except sqlite3.Error:
+        return None
+    return top if isinstance(top, int) else 0
+
+
+def _mark(conn: sqlite3.Connection, table: str, through: int) -> str | None:
+    """The first chained row's hash prefix: the first row after the genesis's ``through``."""
+    try:
+        first = conn.execute(
+            f"SELECT row_hash FROM {table} WHERE rowid > ? ORDER BY rowid LIMIT 1", (through,)
+        ).fetchone()
+    except sqlite3.Error:
+        return None
+    value = first[0] if first is not None else None
+    return value[:16] if isinstance(value, str) and HEX64.fullmatch(value) else None
+
+
+def log_now(conn: sqlite3.Connection, tables: Iterable[str]) -> LogNow:
+    """Read :class:`LogNow`; a table that cannot be read is left out. Never raises."""
+    try:
+        rows = conn.execute("SELECT table_name, through_rowid FROM chain_genesis").fetchall()
+    except sqlite3.Error:
+        rows = []
+    through = {t: n for t, n in rows if isinstance(t, str) and type(n) is int}
+    newest: dict[str, int] = {}
+    marks: dict[str, str] = {}
+    for table in tables:
+        top = _newest(conn, table)
+        if top is not None:
+            newest[table] = top
+        mark = _mark(conn, table, through[table]) if table in through else None
+        if mark is not None:
+            marks[table] = mark
+    tops = {t: n for t, n in newest.items() if t in through}
+    return LogNow(newest, tops, marks)
+
+
+def record_heads(data_dir: Path, heads: dict[str, Head], windows: list[str]) -> str | None:
     """Write the heads file; its SHA-256, or None (logged) when it cannot be written."""
-    body = _encode(heads)
+    body = _encode(heads, windows)
     path = data_dir / HEADS_FILE
     try:
         fd, tmp = tempfile.mkstemp(dir=data_dir, prefix=f".{HEADS_FILE}.", suffix=".tmp")
@@ -116,8 +191,8 @@ def _head(value: Any) -> Head | None:
     return Head(through, genesis, rowid, row_hash)
 
 
-def read_heads(data_dir: Path | None, digest: str) -> dict[str, Head] | None:
-    """The heads the keychain pinned, or None when the file is not that file."""
+def read_heads(data_dir: Path | None, digest: str) -> Pinned | None:
+    """What the keychain pinned, or None when the file is not that file."""
     if data_dir is None:
         return None
     try:
@@ -133,5 +208,11 @@ def read_heads(data_dir: Path | None, digest: str) -> dict[str, Head] | None:
         return None
     if not isinstance(data, dict):
         return None
-    heads = {t: _head(v) for t, v in data.items() if isinstance(t, str)}
-    return {t: h for t, h in heads.items() if h is not None}
+    tables, windows = data.get("heads"), data.get("windows")
+    if not isinstance(tables, dict) or not isinstance(windows, list):
+        return None
+    heads = {t: _head(v) for t, v in tables.items() if isinstance(t, str)}
+    return Pinned(
+        {t: h for t, h in heads.items() if h is not None},
+        frozenset(w for w in windows if isinstance(w, str)),
+    )

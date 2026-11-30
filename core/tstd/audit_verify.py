@@ -10,7 +10,6 @@ first; a table that differs is named and none of its rows are read.
 from __future__ import annotations
 
 import threading
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audit_chain import CHAINED_TABLES, BadRow
@@ -18,7 +17,7 @@ from .audit_hash import HEX16, HEX64, genesis_message, lenient_text, mac_matches
 from .audit_key import KeyRing, known_keys
 from .audit_key_store import Window, note_seen, windows
 from .audit_report import ChainReport
-from .audit_switch import Head, read_heads
+from .audit_switch import Head, Pinned, log_now, read_heads
 
 if TYPE_CHECKING:
     from .audit_chain import Chain
@@ -37,6 +36,12 @@ FOLDER_KEY_WHY = (
 #: Rule B: a row or genesis at or before the heads pinned when the key moved
 #: to the keychain no longer reads as it did then.
 SWITCH_WHY = "was changed after the audit key moved to the OS keychain"
+#: Finding 5 of review round 3: a head the switch recorded is gone, so the
+#: rows before it could have been rewritten with the folder key.
+HEAD_REMOVED_WHY = (
+    "was removed after the audit key moved to the OS keychain, so the rows the "
+    "data-folder key signed before it cannot be trusted"
+)
 HEADS_GONE_WHY = (
     "is signed with the data-folder key, and the record of which rows that key signed "
     "before the key moved to the OS keychain (audit.key-switch-heads) was changed or removed"
@@ -55,7 +60,7 @@ class Verifier:
         chain: Chain,
         ring: KeyRing,
         windows: tuple[Window, ...] = (),
-        data_dir: Path | None = None,
+        pinned: Pinned | None = None,
     ) -> None:
         self._chain = chain
         # While the keychain holds this folder's key, only keychain keys
@@ -67,11 +72,8 @@ class Verifier:
         self._folder_key_id = ring.file.key_id if ring.file is not None else None
         # Rule B: the folder key recorded at the switch vouches only for rows
         # up to the heads pinned then (None: that record no longer matches).
-        kept = ring.kept if self._from_keychain else None
-        self._kept = kept
-        self._heads: dict[str, Head] | None = (
-            read_heads(data_dir, kept.heads) if kept is not None else None
-        )
+        self._kept = ring.kept if self._from_keychain else None
+        self._heads: dict[str, Head] | None = pinned.heads if pinned is not None else None
         self._windows = windows
         self._used: dict[Window, None] = {}
         self.rows = 0
@@ -84,13 +86,13 @@ class Verifier:
         """The windows unsigned rows fell in, oldest first."""
         return tuple(sorted((w.start, w.end) for w in self._used))
 
-    def _in_window(self, when: Any) -> bool:
-        if not isinstance(when, (int, float)) or isinstance(when, bool):
-            return False
-        stamp = float(when)
-        self.unsigned_since = min(self.unsigned_since or stamp, stamp)
+    def _in_window(self, table: str, rowid: int | None, when: Any) -> bool:
+        """Whether an outage wrote this row: by its position, never its time (round 3)."""
+        if isinstance(when, (int, float)) and not isinstance(when, bool):
+            stamp = float(when)
+            self.unsigned_since = min(self.unsigned_since or stamp, stamp)
         for window in self._windows:
-            if window.covers(stamp):
+            if window.covers(table, rowid):
                 self._used[window] = None
                 return True
         return False
@@ -143,7 +145,7 @@ class Verifier:
     ) -> BadRow | None:
         if mac is None and key_id is None:
             self.unsigned += 1
-            if not self._in_window(when):
+            if not self._in_window(table, rowid, when):
                 self.unsigned_outside += 1
             return None
         if not _is_hex(mac, HEX64) or not _is_hex(key_id, HEX16):
@@ -196,6 +198,8 @@ class Verifier:
             f" FROM {table} WHERE rowid > ? ORDER BY rowid",
             (through,),
         )
+        # Every head the switch recorded must still be there (round 3, finding 5).
+        head_seen = head is None or head.rowid is None
         for row in cur:
             rowid, prev_hash, digest, mac, key_id = row[:5]
             data = dict(zip(cols, row[5:], strict=True))
@@ -209,14 +213,18 @@ class Verifier:
                 )
             if row_hash(prev_hash, rowid, data) != digest:
                 return BadRow(table, rowid, "was changed after it was written")
-            if head is not None and rowid == head.rowid and digest != head.row_hash:
-                return BadRow(table, rowid, SWITCH_WHY)
+            if head is not None and rowid == head.rowid:
+                if digest != head.row_hash:
+                    return BadRow(table, rowid, SWITCH_WHY)
+                head_seen = True
             when = data.get("ts", data.get("started_at"))
             bad = self._signature(table, rowid, digest, mac, key_id, when)
             if bad is not None:
                 return bad
             self.rows += 1
             prev = digest
+        if not head_seen and head is not None:
+            return BadRow(table, head.rowid, HEAD_REMOVED_WHY)
         return None
 
 
@@ -225,22 +233,29 @@ def check(
 ) -> ChainReport:
     """Verify ``chain`` in one read transaction, with the keys and windows it trusts.
 
-    A run that reads its key from the keychain records that it did (the
-    seen time that bounds a later outage window's start, rule C).
+    A run that reads its key from the keychain records that it did, with
+    the newest rowids then (what bounds a later outage window, rule C).
     """
     folder = chain.data_dir
     ring = known_keys(folder, info.key, info.store)
-    trusted = windows(folder, ring, outage_since is not None)
-    if info.key is not None and info.key.source == "keychain" and folder is not None:
-        note_seen(folder)
+    # Rule B: what the switch pinned counts only while the keychain holds the key.
+    kept = ring.kept if ring.keychain else None
+    pinned = read_heads(folder, kept.heads) if kept is not None else None
     with lock:
         chain.conn.execute("BEGIN")
         try:
             with lenient_text(chain.conn):
-                verifier = Verifier(chain, ring, trusted, folder)
+                now = log_now(chain.conn, CHAINED_TABLES)
+                outage = outage_since is not None
+                trusted = windows(
+                    folder, ring, outage, now, pinned.windows if pinned else frozenset()
+                )
+                verifier = Verifier(chain, ring, trusted, pinned)
                 found = verifier.run()
         finally:
             chain.conn.rollback()
+    if info.key is not None and info.key.source == "keychain" and folder is not None:
+        note_seen(folder, now)
     return ChainReport(
         *found,
         key_source=info.key.source if info.key is not None else "none",
