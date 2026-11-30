@@ -8,7 +8,9 @@ parent's log before it runs, classified as the parent loop classifies its
 own (the dispatcher's gate decides again when it runs), its result follows
 it as soon as the call ends, and a decision the ledger logged for it is
 copied across. A call the run never finished (cancelled, crashed) is
-answered too, so it has one result and one row. Every one carries
+answered too, so it has one result and one row. Each event reaches every
+subscriber of the parent's log or none: a cancel of the worker waits until
+it was delivered (:func:`deliver_whole`). Every one carries
 ``worker_id`` (this child's run) and ``parent_call_id`` (the ``delegate``
 or ``workflow`` call that started it), and its id is ``<worker_id>/<the
 child's own id>``, unique to the run.
@@ -26,8 +28,9 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any, Literal
 
 from ..protocol import DaemonEvent, DecisionLogged
@@ -98,6 +101,32 @@ def _not_finished_failed(error: BaseException) -> str:
     )
 
 
+async def deliver_whole(log: SessionEventLog, event: DaemonEvent, then: Callable[[], None]) -> None:
+    """Add *event* to *log* so every subscriber sees it, then run *then*; a cancel waits.
+
+    The log tells its subscribers in order, and the daemon's persistence is
+    subscribed before the audit writer, so a cancel of the worker while
+    persistence saved (or waited on its lock) stopped the add before the
+    writer saw the event: a call that ran had no row (review round 2). The
+    add runs as its own task, shielded from the caller's cancel; a cancel
+    arriving meanwhile takes effect once the event reached every
+    subscriber and *then* (the relay's bookkeeping) has run. Not delivered
+    (the add itself failed): *then* is not run and the error propagates.
+    """
+    adding = asyncio.ensure_future(log.add(event))
+    cancelled = False
+    while not adding.done():
+        try:
+            await asyncio.shield(adding)
+        except asyncio.CancelledError:
+            cancelled = True
+    if not adding.cancelled() and adding.exception() is None:
+        then()
+    if cancelled or adding.cancelled():
+        raise asyncio.CancelledError
+    adding.result()
+
+
 class CallRelay:
     """One batch of a child's calls on the parent's log: each announced, each answered once.
 
@@ -130,16 +159,14 @@ class CallRelay:
                 parent_call_id=self._tag.parent_call_id,
                 seq=1,
             )
-            # Owed a result from here: the log stores the event before it
-            # tells its subscribers, so a cancel during the add still owes one.
-            self._open.append(call_id)
-            await self._parent.event_log.add(event)
+            # Owed a result once every subscriber has it: before, a cancel
+            # could leave it owed with no row to answer.
+            await deliver_whole(self._parent.event_log, event, partial(self._open.append, call_id))
 
     async def report(self, r: ToolResult) -> None:
         """A child call's ``tool_result`` on the parent's log, as the loop writes its own."""
         if r.tool_call_id not in self._open:
             return  # answered already: one result per call
-        self._open.remove(r.tool_call_id)
         await self._emit(
             r.tool_call_id,
             status=r.status,
@@ -157,19 +184,23 @@ class CallRelay:
         output = NOT_FINISHED_STOPPED if stopped else _not_finished_failed(error)
         code = "cancelled" if stopped else "worker_failed"
         while self._open:
-            await self._emit(self._open.pop(0), status="error", output=output, error_code=code)
+            await self._emit(self._open[0], status="error", output=output, error_code=code)
 
     async def _emit(self, call_id: str, **fields: Any) -> None:
-        await self._parent.event_log.add(
-            ToolResultEvent(
-                session_id=self._parent.id,
-                tool_call_id=call_id,
-                worker_id=self._tag.worker_id,
-                parent_call_id=self._tag.parent_call_id,
-                seq=1,
-                **fields,
-            )
+        """One result, delivered whole; the call is answered only once it was."""
+        event = ToolResultEvent(
+            session_id=self._parent.id,
+            tool_call_id=call_id,
+            worker_id=self._tag.worker_id,
+            parent_call_id=self._tag.parent_call_id,
+            seq=1,
+            **fields,
         )
+        await deliver_whole(self._parent.event_log, event, partial(self._open.remove, call_id))
+
+
+def _delivered() -> None:
+    """A decision needs no bookkeeping once it was delivered."""
 
 
 def relay_decisions(child: Session, parent: Session, tag: WorkerTag) -> None:
@@ -178,14 +209,13 @@ def relay_decisions(child: Session, parent: Session, tag: WorkerTag) -> None:
     async def relay(event: DaemonEvent, log: SessionEventLog) -> None:
         if not isinstance(event, DecisionLogged):
             return
-        await parent.event_log.add(
-            event.model_copy(
-                update={
-                    "session_id": parent.id,
-                    "worker_id": tag.worker_id,
-                    "parent_call_id": tag.parent_call_id,
-                }
-            )
+        tagged = event.model_copy(
+            update={
+                "session_id": parent.id,
+                "worker_id": tag.worker_id,
+                "parent_call_id": tag.parent_call_id,
+            }
         )
+        await deliver_whole(parent.event_log, tagged, _delivered)
 
     child.event_log.subscribe(relay)

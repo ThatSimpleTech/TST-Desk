@@ -22130,3 +22130,22 @@ checker is not a call: it names its workflow call) takes a run: in Activity
 the latest earlier such call with that id, in the Audit view the nearest in
 time in the same session and file. A run with no such call is shown on its
 own.
+
+### TD-5423 review round 2: whole delivery, review comments, one parent per run, a stopped card
+
+**A relayed event reaches every subscriber or none.** The parent's log tells
+its subscribers in turn, and the daemon subscribes persistence before the audit
+writer. A cancel of the worker (`delegate_stop`, a turn's end, a session
+cancel) while persistence saved, or waited on its lock, stopped the relayed add
+there: the writer never saw it. A result had already left the relay's open
+list, so a call that ran showed success with no row; a call's row was later
+`<unknown>` with no class and no arguments; a decision was lost. Each relayed
+event (call, result, decision) is now added by `delegate_relay.deliver_whole`:
+the add runs as its own task, shielded from the worker's cancel, and the cancel
+takes effect once the event reached every subscriber and the relay's
+bookkeeping ran (a call joins the open list, or a result leaves it, only once
+delivered). Chosen over making the log itself shield every add: the parent's
+own events are not relayed and keep the log's behaviour, and the guarantee is
+needed only where a cancel of another task (the worker) can land mid-add. The
+cost: a cancel waits for the slowest subscriber of one event, which is bounded
+by the save it waits on.
