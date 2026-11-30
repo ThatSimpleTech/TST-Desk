@@ -39,11 +39,12 @@
 	// TD-5419: a pinned entry is not renamed or removed here. Duplicate stays:
 	// the copy is a new entry the policy does not name.
 	function managed(name: string): boolean {
-		// The pinned default (active_preset) cannot be removed either.
-		return (
-			isManaged(settings.managed, `presets.${name}`) ||
-			settings.managed?.active_preset === name
-		);
+		return isManaged(settings.managed, `presets.${name}`);
+	}
+
+	// The pinned default (active_preset) can be renamed, not removed.
+	function removable(name: string): boolean {
+		return !managed(name) && settings.managed?.active_preset !== name;
 	}
 
 	function send(name: string, sent: boolean): void {
@@ -126,7 +127,7 @@
 						{#if modelDescription(name, settings.presetDescriptions)}
 							<span class="sub">{modelDescription(name, settings.presetDescriptions)}</span>
 						{/if}
-						{#if managed(name)}<ManagedNote text={managedNote(settings.managed)} />{/if}
+						{#if !removable(name)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 					</div>
 					{#if confirming === name}
 						<div class="actions">
@@ -164,7 +165,7 @@
 								class="btn btn--danger"
 								type="button"
 								aria-label={`Remove ${label(name)}`}
-								disabled={busy !== null || managed(name)}
+								disabled={busy !== null || !removable(name)}
 								onclick={() => (confirming = name)}>Remove</button
 							>
 						</div>

@@ -67,7 +67,12 @@ def locked_refusal(config: ModelConfig, keys: Iterable[str]) -> str | None:
     from .config import STRICT_SECTIONS
 
     policy = config.managed
+    pinned_default, default = policy.pinned("active_preset")
     for key in keys:
+        # Removing the pinned default's entry (or every entry) undoes the
+        # pin as surely as changing it (review round 10).
+        if pinned_default and key in ("presets", f"presets.{default}"):
+            return note(policy)
         if policy.broken and key.split(".", 1)[0] in STRICT_SECTIONS:
             return (
                 f"This setting is held at its most restrictive: your organisation's "

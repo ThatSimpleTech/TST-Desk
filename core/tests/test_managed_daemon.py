@@ -464,3 +464,19 @@ def test_a_reload_keeps_the_pinned_default_over_the_live_one(
     _policy_is(monkeypatch, f"lock:\n  active_preset: {pinned}\n")
     daemon._reload_user_config()
     assert daemon.config.active_preset == pinned
+
+
+def test_the_editor_cannot_remove_the_pinned_default() -> None:
+    """Round 10: reset_config_value ["presets", <pinned>] removed it."""
+    from tstd.managed_guard import locked_refusal
+
+    config = _config_with("lock:\n  active_preset: one\n")
+    assert locked_refusal(config, ["presets.one"]) is not None
+    assert locked_refusal(config, ["presets"]) is not None
+    assert locked_refusal(config, ["presets.two"]) is None
+    assert locked_refusal(config, ["presets.one.brain_every_message"]) is None
+    from tstd import protocol as p
+    from tstd.managed_messages import message_refusal
+
+    rename = p.SetPresetLabel.model_construct(type="set_preset_label", name="one", label="One")
+    assert message_refusal(config, rename) is None, "renaming the default is fine"

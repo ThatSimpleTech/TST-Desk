@@ -32,7 +32,10 @@ def _keys(msg: p.ClientMessage) -> list[str]:
         return [f"presets.{msg.preset}.brain_every_message"]
     if isinstance(msg, p.SwitchPreset) and msg.make_default:
         return ["active_preset"]
-    if isinstance(msg, p.SetPresetLabel | p.DeletePreset):
+    if isinstance(msg, p.SetPresetLabel):
+        # A rename touches only these; the pinned default can be renamed.
+        return [f"presets.{msg.name}.label", f"presets.{msg.name}.description"]
+    if isinstance(msg, p.DeletePreset):
         return [f"presets.{msg.name}"]
     if isinstance(
         msg,

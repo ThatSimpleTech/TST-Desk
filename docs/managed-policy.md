@@ -65,8 +65,9 @@ agree, both read those parts line by line rather than as YAML:
   YAML escape. TST Desk and the updater both use these over
   `config.yaml`, even when something else in the file cannot be read.
 
-Written any other way, the `updates:` block turns automatic updates off, and
-a network lock makes the file unreadable.
+Written any other way, the `updates:` block stops updates (no background
+check, and "Check for updates" says why), and a network lock makes the file
+unreadable.
 
 - **`lock:`** pins config keys to a value. The value applies over the
   person's `config.yaml` every time it loads; their file is never changed.
@@ -123,8 +124,9 @@ know, or pins a value a key does not take, **fails closed**:
   network, remote attach is off, and every tool asks for approval;
 - no model host, MCP server or folder is allowed, so no chat can run;
 - updates follow the file's `updates:` lines, which both TST Desk and the
-  updater still read; if those lines cannot be read either, automatic
-  updates are off;
+  updater still read; if those lines cannot be read either, nothing
+  updates: the background check is off, and "Check for updates" says why
+  instead of checking or installing;
 - chats and their files stay readable.
 
 Doctor's `policy` row shows what the file pins and allows, why it was
