@@ -20,6 +20,7 @@ from .audit_conn import is_memory
 from .audit_export import chain_check, export_path, in_memory_check, write_export
 from .audit_rows import AuditUnreadable, Page, read_found, read_page
 from .audit_spend import unreadable_files
+from .audit_tamper import read_notes
 from .audit_wire import AuditChainCheck, AuditFilters, AuditRow
 from .logging import get_logger, redact_secrets
 from .protocol import AuditExported, AuditRows, ExportAudit, GetAuditRows, build_error
@@ -37,10 +38,9 @@ class StoreRead(Protocol):
 
 def _check(store: AuditStore, folder: Path, in_memory: bool, sources: list[str]) -> AuditChainCheck:
     """The chain check, naming which of ``sources`` it covers and which it does not."""
-    if in_memory or store.newer_schema is not None:
-        # Checking the in-memory log would vouch for a file it never read; a
-        # newer TST Desk's log is read, not checked (TD-5421).
-        return in_memory_check(unreadable_files(folder, True), sources, store.newer_schema)
+    if in_memory:
+        # Checking the in-memory log would vouch for a file it never read.
+        return in_memory_check(unreadable_files(folder, True), sources, read_notes(folder))
     # The log this store records in, unless a failed set-aside left it in memory.
     checked = None if is_memory(store._live) else "audit.db"
     return chain_check(store.verify_chain(), sources, checked)

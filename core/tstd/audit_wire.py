@@ -58,8 +58,8 @@ class AuditFilters(BaseModel):
 class AuditRow(BaseModel):
     """One audit record, of any kind, and the file it was read from."""
 
-    #: ``audit.db``, a kept ``audit.db.tampered-*`` or ``audit.db.damaged-*``,
-    #: the kept writes, or this run's in-memory log.
+    #: ``audit.db``, a kept ``audit.db.tampered-*``, ``audit.db.damaged-*`` or
+    #: ``audit.db.newer-*``, the kept writes, or this run's in-memory log.
     source: str
     kind: AuditKind
     #: The row's id in its source file.

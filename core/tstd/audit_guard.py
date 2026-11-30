@@ -17,9 +17,14 @@ database is started at once and the whole pending write goes into it, so
 recording never stops and its rows stay consistent with each other. The
 whole of it (detect, rename, note, reopen, retry) runs under one
 process-wide lock. A folder a newer version wrote is not checked: the
-daemon keeps that log in memory (UPGRADE-02). So does a log whose
-``schema_migrations`` names a version this build does not know (TD-5421):
-a newer TST Desk wrote it, so it is neither judged nor set aside.
+daemon keeps that log in memory (UPGRADE-02).
+
+TD-5421, review round 2: a log whose ``schema_migrations`` names a version
+this build does not know, in a folder not marked newer, is set aside as
+``newer`` (not ``tampered``: a newer TST Desk may have written it, after a
+downgrade and "Continue with a backup") and a new one is started, so
+recording to disk never stops. This build cannot check it, so Doctor fails
+for it as for any set-aside, without saying it was changed.
 
 If the new database cannot be used either (the old one could not be moved,
 or it differs too), this run records in memory, and Doctor says so.
@@ -62,6 +67,7 @@ from .audit_tamper import (
     Kind,
     TamperNote,
     file_identity,
+    newer_why,
     read_lost_at_quit,
     read_notes,
     record_note,
@@ -107,9 +113,6 @@ class GuardedStore:
         # migrating, when not sqlite3's 5 s: shorter once closing
         # (tstd.audit_keep, review round 8). Once open, RUNNING_WAIT_MS.
         self._busy_ms: int | None = None
-        #: The schema version of a log a newer TST Desk wrote, found at the
-        #: path; this run then records in memory and never judges it (TD-5421).
-        self.newer_schema: int | None = None
         self._open()
         self._ensure_structure(force=True)
 
@@ -217,45 +220,34 @@ class GuardedStore:
             self._replace(*_unopened(failure, self._live), target)
             return
         try:
-            why = self._problem()
+            found = self._problem()
         except sqlite3.Error as exc:
             if cannot_write(exc):
                 raise
             self._replace(*self._verdict(exc), self._identity)
             return
-        if why is not None:
-            self._replace("tampered", why, self._identity)
+        if found is not None:
+            self._replace(found.kind, found.why, self._identity)
             return
         self._cookie = schema_cookie(self._conn)
 
     def _guarded(self) -> bool:
         return not is_memory(self._live) and read_only() is None
 
-    def _problem(self) -> str | None:
-        """What makes the open file not this build's log, or None.
+    def _problem(self) -> StructureMismatch | None:
+        """What makes the open file not this build's log, and how to set it aside; or None.
 
-        A file that claims a schema version this build does not know was
-        written by a newer TST Desk: it is not judged (a newer step changes
-        the structure), never set aside, and this run records in memory
-        (:meth:`_to_newer`). A log at a known version whose structure
-        differs is set aside as before (TD-5421).
+        A schema version this build does not know is checked first: this
+        build cannot judge that log (a newer step changes its structure), so
+        it is set aside as ``newer``, never as tampered (TD-5421). Only
+        data_version.json marks a whole folder newer, and then nothing is
+        checked (:meth:`_guarded`).
         """
         claimed = newer_schema(self._conn)
         if claimed is not None:
-            self._to_newer(claimed)
-            return None
-        return structure_problem(self._conn)
-
-    def _to_newer(self, claimed: int) -> None:
-        """Leave a newer TST Desk's log as it is and record in memory from now on."""
-        log.warning(
-            "audit log written by a newer TST Desk; this run records in memory",
-            extra={"extra_fields": {"schema_version": claimed}},
-        )
-        self._drop()
-        self.newer_schema = claimed
-        self._live = MEMORY
-        self._open()
+            return StructureMismatch(newer_why(claimed), "newer")
+        why = structure_problem(self._conn)
+        return StructureMismatch(why) if why is not None else None
 
     def _ensure_structure(self, force: bool = False) -> None:
         """Check the structure if it may have changed; set the file aside if it is not ours."""
@@ -272,16 +264,16 @@ class GuardedStore:
             cookie = schema_cookie(self._conn)
             if not force and cookie == self._cookie:
                 return
-            why = self._problem()
+            found = self._problem()
         except sqlite3.Error as exc:
             if cannot_write(exc):
                 raise
             self._recover(exc)
             return
-        if why is None:
+        if found is None:
             self._cookie = cookie
             return
-        self._recover(StructureMismatch(why))
+        self._recover(found)
 
     def _verdict(self, failure: _Failure) -> tuple[Kind, str]:
         """What ``failure`` says about the file; re-raises it when it says nothing about it.
@@ -290,7 +282,7 @@ class GuardedStore:
         that fails while the structure is intact is a real conflict.
         """
         if isinstance(failure, StructureMismatch):
-            return "tampered", failure.why
+            return failure.kind, failure.why
         if cannot_write(failure):
             raise failure
         if is_corrupt(failure):
@@ -298,16 +290,16 @@ class GuardedStore:
         try:
             # An insert that fails may be the structure (a unique index, a
             # sequence at its ceiling).
-            why = self._problem()
+            found = self._problem()
         except sqlite3.Error as exc:
             if cannot_write(exc):
                 raise failure from exc
             if not opens_as_sqlite(self._live):
                 return "damaged", f"SQLite cannot read it as a database ({said(exc)})"
             return "tampered", f"its structure could not be read ({said(exc)})"
-        if why is None:
+        if found is None:
             raise failure
-        return "tampered", why
+        return found.kind, found.why
 
     def _recover(self, failure: _Failure) -> None:
         """Set the file aside for ``failure`` and go on in a new one, unless another opener did.

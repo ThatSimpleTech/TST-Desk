@@ -44,6 +44,7 @@ from typing import IO, Any, Literal, cast
 
 from .audit_chain import ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row
+from .audit_tamper import TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .audit_wire import ROW_COLUMNS, AuditChainCheck, AuditRow, ChainStatus
 from .logging import redact_structure
@@ -139,12 +140,19 @@ def chain_check(
 def in_memory_check(
     unreadable: list[tuple[str, str]],
     sources: Sequence[str] = (),
-    newer_schema: int | None = None,
+    set_aside: tuple[TamperNote, ...] = (),
 ) -> AuditChainCheck:
-    """A run that records in memory has no chain on disk to check: unchecked, as Doctor says."""
+    """A run that records in memory has no chain on disk to check: unchecked, as Doctor says.
+
+    Broken, as :func:`_status` orders it, when the note names a set-aside or
+    a file cannot be read: a run in memory does not hide them (TD-5421,
+    review round 2).
+    """
+    status: ChainStatus = "broken" if set_aside or unreadable else "unchecked"
     check = AuditChainCheck(
-        status="unchecked",
-        detail=audit_in_memory_row(unreadable, newer_schema=newer_schema).detail,
+        status=status,
+        detail=audit_in_memory_row(unreadable, None, set_aside).detail,
+        set_aside=[n.kept_as for n in set_aside if n.kept_as],
         checked_at=_now(),
     )
     return _with_sources(check, sources, None)

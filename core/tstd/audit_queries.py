@@ -199,8 +199,9 @@ _EXPORT_COLUMNS = (
     "is_classifier",
     "ts",
 )
-#: The file a row came from: ``audit.db``, a kept ``audit.db.tampered-*`` or
-#: ``audit.db.damaged-*``, the kept writes, or this run's in-memory log.
+#: The file a row came from: ``audit.db``, a kept ``audit.db.tampered-*``,
+#: ``audit.db.damaged-*`` or ``audit.db.newer-*``, the kept writes, or this
+#: run's in-memory log.
 _COLUMNS = (*_EXPORT_COLUMNS, "source")
 
 
@@ -233,16 +234,20 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> None:
     cannot be read; not writes that were lost (a lock at quit, a full disk):
     those say nothing about the rows that are there. A run whose log is in
     memory has no chain on disk to check: it is gated as Doctor's in-memory
-    row is, which fails only when a file on disk cannot be read (round 10).
+    row is, which fails when a file on disk cannot be read (round 10) or the
+    note names a set-aside (TD-5421, review round 2).
     """
     import dataclasses
 
     from .audit_doctor import audit_doctor_row, audit_in_memory_row
     from .audit_spend import unreadable_files
+    from .audit_tamper import read_notes
 
     if in_memory:
         verdict = audit_in_memory_row(
-            unreadable_files(folder, True) if folder is not None else [], None
+            unreadable_files(folder, True) if folder is not None else [],
+            None,
+            read_notes(folder) if folder is not None else (),
         )
     else:
         report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)

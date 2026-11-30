@@ -20,7 +20,7 @@ from __future__ import annotations
 import functools
 import sqlite3
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, Literal
 
 Entry = tuple[str, str, str, str | None]
 
@@ -30,11 +30,16 @@ SEQ_CEILING = 2**62
 
 
 class StructureMismatch(Exception):
-    """The database is not the one TST Desk made; ``why`` says what differed."""
+    """The database is not the one TST Desk made; ``why`` says what differed.
 
-    def __init__(self, why: str) -> None:
+    ``kind`` is how it is set aside: ``newer`` for a log a newer TST Desk
+    migrated, which this build cannot check (TD-5421), else ``tampered``.
+    """
+
+    def __init__(self, why: str, kind: Literal["tampered", "newer"] = "tampered") -> None:
         super().__init__(why)
         self.why = why
+        self.kind: Literal["tampered", "newer"] = kind
 
 
 def _text(value: object) -> str:
@@ -72,9 +77,9 @@ def expected_master() -> frozenset[Entry]:
 def newer_schema(conn: sqlite3.Connection) -> int | None:
     """The schema version the file claims, when it is one this build does not know.
 
-    A newer TST Desk migrated it past this build's last step: its log is
-    opened read-only, not judged against this build's structure (TD-5421).
-    Never raises: a file whose version cannot be read claims nothing.
+    A newer TST Desk migrated it past this build's last step, or someone
+    wrote the row: either way this build cannot check it (TD-5421). Never
+    raises: a file whose version cannot be read claims nothing.
     """
     from .audit import MIGRATIONS
 

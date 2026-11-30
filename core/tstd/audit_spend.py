@@ -1,6 +1,7 @@
 """Spend read from every audit database of the folder (TD-5420, review round 4).
 
-A set-aside (``audit.db.tampered-*`` or ``audit.db.damaged-*``) starts a
+A set-aside (``audit.db.tampered-*``, ``audit.db.damaged-*`` or, TD-5421,
+``audit.db.newer-*``) starts a
 new audit.db, and the rows before it stay only in the kept file; a run
 whose log is in memory leaves them in the file on disk. Read from the new
 file alone, a $30 chat read $0, so its spend cap reopened, and so did

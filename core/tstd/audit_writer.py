@@ -130,11 +130,6 @@ class AuditWriter:
         self._told: Literal["kept", "lost"] | None = None
 
     @property
-    def newer_schema(self) -> int | None:
-        """The schema version of a newer TST Desk's audit.db this run only reads (TD-5421)."""
-        return self._store.newer_schema
-
-    @property
     def degraded(self) -> bool:
         """True when store writes are failing — read by the doctor view later."""
         return self._degraded

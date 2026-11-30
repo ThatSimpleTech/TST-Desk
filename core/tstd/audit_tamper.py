@@ -5,7 +5,9 @@ build's migrations make, or SQLite cannot read it as a database at all,
 the file is evidence, not a log to go on writing in: ``audit.db``,
 ``audit.db-wal`` and ``audit.db-shm`` are renamed to
 ``audit.db.tampered-<UTC stamp>`` (it opens as SQLite, with a different
-structure) or ``audit.db.damaged-<UTC stamp>`` (it does not), with the
+structure), ``audit.db.damaged-<UTC stamp>`` (it does not) or
+``audit.db.newer-<UTC stamp>`` (its schema version is one a newer TST Desk
+made, which this build cannot check; TD-5421), with the
 same ``-wal`` and ``-shm`` endings so SQLite still opens the copy with its
 WAL, made 0600, and never deleted. A new audit.db is started at once.
 
@@ -42,9 +44,11 @@ NOTE_FILE = "audit.tampered.json"
 _SIDES = ("-wal", "-shm")
 #: ``unusable``: not a writable regular file at all (a directory, a FIFO); it
 #: holds no spend, so it is not among the kept databases (review round 7).
-Kind = Literal["tampered", "damaged", "unusable"]
+Kind = Literal["tampered", "damaged", "newer", "unusable"]
 #: Every kept audit database's name begins with one of these.
-KEPT_PREFIXES = ("audit.db.tampered-", "audit.db.damaged-")
+KEPT_PREFIXES = ("audit.db.tampered-", "audit.db.damaged-", "audit.db.newer-")
+#: How the reason for a log a newer TST Desk wrote begins (TD-5421, review round 2).
+NEWER_WHY = "written by a newer TST Desk"
 #: How a note for a file that could not be moved begins.
 UNMOVED = "audit.db, which could not be moved, so it was left in place"
 UNREADABLE_NOTE = f"the note {NOTE_FILE} in the data folder could not be read"
@@ -61,6 +65,11 @@ EARLIER_MARKER = "audit.earlier-noted"
 _NOTE_LOCK = threading.Lock()
 
 
+def newer_why(version: int) -> str:
+    """Why a log a newer TST Desk migrated was set aside: not changed, only not checkable."""
+    return f"{NEWER_WHY} (schema v{version}); this version cannot check it"
+
+
 @dataclass(frozen=True)
 class TamperNote:
     """One audit.db set aside: its new name ("" when it could not be moved) and why.
@@ -73,6 +82,11 @@ class TamperNote:
     why: str
     at: str
     count: int = 1
+
+    @property
+    def newer(self) -> bool:
+        """It was set aside because a newer TST Desk wrote it, not because it was changed."""
+        return self.why.startswith(NEWER_WHY) or self.why.startswith(f"{UNMOVED}: {NEWER_WHY}")
 
 
 def file_identity(path: Path) -> tuple[int, int] | None:
