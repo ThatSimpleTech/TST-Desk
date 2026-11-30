@@ -552,8 +552,48 @@ def test_a_ca_file_adds_to_the_system_roots_it_does_not_replace_them(tmp_path: P
     passed = os.environ["SSL_CERT_FILE"]
     assert passed != ca and _bundles(passed, ca)
     text = Path(passed).read_text(encoding="utf-8")
-    assert network_trust._system_roots().strip() in text, "every system root is kept"
+    assert network_trust._system_roots().decode("utf-8", "replace").strip() in text, "all kept"
     assert text.count("BEGIN CERTIFICATE") > 1
     # A second CA file gets its own bundle, so two daemons never share one.
     other = _ca(tmp_path / "other")
     assert network_trust.with_system_roots(other) != passed
+
+
+def test_a_ca_file_with_text_in_another_encoding_still_starts(tmp_path: Path) -> None:
+    """Round 18: a Latin-1 line outside the PEM block crashed apply()."""
+    ca = Path(_ca(tmp_path))
+    ca.write_bytes(b"Subject: Soci\xe9t\xe9 Example\n" + ca.read_bytes())
+    network_trust.apply(str(ca), None)
+    passed = Path(os.environ["SSL_CERT_FILE"]).read_bytes()
+    assert ca.read_bytes() in passed and passed.count(b"BEGIN CERTIFICATE") > 1
+
+
+def test_writers_of_one_bundle_never_fall_back(tmp_path: Path) -> None:
+    """Round 18: a shared partial-file name made overlapping writes lose roots."""
+    import threading
+
+    ca = _ca(tmp_path)
+    results: list[str] = []
+
+    def write() -> None:
+        for _ in range(50):
+            results.append(network_trust.with_system_roots(ca))
+
+    threads = [threading.Thread(target=write) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert ca not in results, "no writer fell back to the file alone"
+    assert len(set(results)) == 1
+    leftovers = [p for p in network_trust.bundle_dir().iterdir() if p.suffix == ".partial"]
+    assert leftovers == []
+
+
+def test_windows_never_reads_a_unix_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Round 18: C:\\etc can be made by any local user."""
+    import certifi
+
+    monkeypatch.setattr(network_trust.sys, "platform", "win32")
+    monkeypatch.setattr(network_trust.os.path, "isfile", lambda p: True)
+    assert network_trust._system_roots() == Path(certifi.where()).read_bytes()

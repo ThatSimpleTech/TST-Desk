@@ -19,6 +19,7 @@ certificate failure plainly (:func:`check_tls`).
 
 from __future__ import annotations
 
+import contextlib
 import os
 import ssl
 import sys
@@ -194,17 +195,25 @@ _SYSTEM_BUNDLES = (
 )
 
 
-def _system_roots() -> str:
-    """The system's CA bundle as PEM text; certifi's when there is none."""
-    for candidate in (ssl.get_default_verify_paths().openssl_cafile, *_SYSTEM_BUNDLES):
+def _system_roots() -> bytes:
+    """The system's CA bundle; certifi's when there is none.
+
+    On Windows no Unix path is tried: C:\\etc can be made by any local
+    user, who could plant a root there (review round 18). Bytes, not text:
+    a PEM file may carry text in another encoding outside its blocks.
+    """
+    candidates: tuple[str | None, ...] = ()
+    if sys.platform != "win32":
+        candidates = (ssl.get_default_verify_paths().openssl_cafile, *_SYSTEM_BUNDLES)
+    for candidate in candidates:
         if candidate and os.path.isfile(candidate):
             try:
-                return Path(candidate).read_text(encoding="utf-8", errors="replace")
+                return Path(candidate).read_bytes()
             except OSError:
                 continue
     import certifi
 
-    return Path(certifi.where()).read_text(encoding="utf-8")
+    return Path(certifi.where()).read_bytes()
 
 
 def bundle_dir() -> Path:
@@ -228,21 +237,30 @@ def with_system_roots(ca_file: str) -> str:
     cannot be written, the file itself is passed, as before.
     """
     try:
-        text = _system_roots().rstrip("\n") + "\n" + Path(ca_file).read_text(encoding="utf-8")
+        data = _system_roots().rstrip(b"\n") + b"\n" + Path(ca_file).read_bytes()
         folder = bundle_dir()
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         # One bundle per CA file, so two daemons on two data folders with
         # different files never overwrite each other's.
         import hashlib
+        import tempfile
 
         tag = hashlib.sha256(os.path.abspath(ca_file).encode()).hexdigest()[:12]
         target = folder / f"ca-bundle-{tag}.pem"
-        if not target.is_file() or target.read_text(encoding="utf-8") != text:
-            partial = target.with_name(f"{target.name}.partial")
-            partial.write_text(text, encoding="utf-8")
-            os.replace(partial, target)
+        if not target.is_file() or target.read_bytes() != data:
+            # A partial file of its own, so two writers never collide and no
+            # reader sees half a bundle (review round 18).
+            handle, partial = tempfile.mkstemp(dir=folder, prefix=target.name, suffix=".partial")
+            try:
+                with os.fdopen(handle, "wb") as out:
+                    out.write(data)
+                os.replace(partial, target)
+            except BaseException:
+                with contextlib.suppress(OSError):
+                    os.unlink(partial)
+                raise
         return str(target)
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         log.warning(
             "could not write the CA bundle; network.ca_file is passed alone",
             extra={"extra_fields": {"error": type(exc).__name__}},
