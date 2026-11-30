@@ -1384,8 +1384,9 @@ class Daemon:
         # UPGRADE-02: first, before any store opens. A folder a newer version
         # wrote is read-only for this process: nothing in it changes.
         found = stamped_format(self.data_dir)
-        # The first start since a version before the audit hash chain: the
-        # kept audit files it left go into the note (TD-5420, round 5).
+        # A start since a version before the audit hash chain (or with an
+        # unreadable stamp): the kept audit files it left go into the note,
+        # once; audit.earlier-noted records that (TD-5420, rounds 5 and 6).
         self._earlier_format = found is None or found < DATA_FORMAT
         set_read_only(check_and_stamp(self.data_dir, self._version()))
         self.state = DaemonState()

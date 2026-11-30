@@ -391,6 +391,9 @@ class AuditStore(GuardedStore):
         )
         row = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
         current = row[0] or 0
+        if not isinstance(current, int):
+            # A foreign table of that name (review round 6): not ours to migrate.
+            raise sqlite3.DatabaseError("schema_migrations holds a version that is not a number")
         for version, sql in enumerate(migrations, start=1):
             if version <= current:
                 continue
@@ -416,6 +419,7 @@ class AuditStore(GuardedStore):
                     raise
 
     def close(self) -> None:
+        self._discard_pending()
         self._conn.close()
 
     # ── Appends ────────────────────────────────────────────────────────

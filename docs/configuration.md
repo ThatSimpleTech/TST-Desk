@@ -1646,7 +1646,9 @@ being made (a turn and its model calls in one transaction, so their ids agree).
 All of it runs under one lock in the daemon. Every set-aside is noted, one
 found when the daemon starts included; on the first start after upgrading from
 a version before the chain (the folder's `data_version.json` format below 2,
-or none), each `audit.db.damaged-*` that version left is noted too. Doctor's
+or none, or unreadable), each `audit.db.damaged-*` that version left is noted
+too, once: `audit.earlier-noted` (0600) in the data folder records that it was
+done, so deleting the note is not undone by a later start. Doctor's
 `audit` row then fails,
 naming every kept file and what differed, until you delete
 `audit.tampered.json` from the data folder; no kept file's name is ever
@@ -1665,9 +1667,11 @@ Doctor's `audit` row fails naming each such file, and the usage report and the
 export answer with an error, until that file is moved out of the data folder.
 A kept file cannot say which chats it holds, so every chat pauses.
 
-A budget counts the spend the log holds now; editing or deleting rows, or
-removing a kept file, can lower it, and that fails Doctor's audit row but does
-not by itself pause chats.
+A budget counts the spend the log holds now. Editing or deleting a row other
+than the newest in the current `audit.db` fails Doctor's audit row. Deleting
+the newest rows (or the whole file), editing or removing a kept (set-aside)
+file, or deleting `audit.tampered.json`, is not detected. Any of these can
+lower the spend a budget counts, and none of them by itself pauses chats.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
@@ -1677,9 +1681,10 @@ only be checked there). The usage export refuses whenever Doctor's row fails;
 otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
 A run whose audit log is in memory says the file was not checked. An edit,
-insertion, deletion or renumbering of any row but the newest is detected;
-removing the newest rows, or the file, is not, and anyone with the database and
-the key can rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are
+insertion, deletion or renumbering of any row but the newest in the current
+`audit.db` is detected; removing the newest rows, or the file, is not, a kept
+file's own rows are not checked, and anyone with the database and the key can
+rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are
 owner-only (0600).
 
 ### `remote`

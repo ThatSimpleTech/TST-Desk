@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 from pathlib import Path
 
 import pytest
@@ -22,7 +23,7 @@ from tstd.audit_doctor import UNREADABLE_FIX, audit_doctor_row
 from tstd.audit_open import open_audit_store
 from tstd.audit_queries import session_spend
 from tstd.audit_spend import SpendUnreadable
-from tstd.audit_tamper import EARLIER_WHY, NOTE_FILE, read_notes
+from tstd.audit_tamper import EARLIER_MARKER, EARLIER_WHY, NOTE_FILE, read_notes
 from tstd.daemon import Daemon
 from tstd.store_recovery import Recovery
 
@@ -121,3 +122,28 @@ async def test_the_in_memory_row_names_an_unreadable_kept_file(tmp_path: Path) -
         assert row.fix is not None and row.fix.startswith(UNREADABLE_FIX)
     finally:
         await daemon._shutdown()
+
+
+async def test_an_unreadable_stamp_does_not_note_kept_files_again_after_the_note_is_deleted(
+    tmp_path: Path,
+) -> None:
+    """Review round 6, item 6: an unreadable data_version.json is never restamped, so
+    every start looked like the first after the upgrade and re-noted the kept files."""
+    data = tmp_path / "data"
+    _earlier_folder(data)
+    (data / "data_version.json").write_text("{ not json")
+    first = Daemon(data_dir=data)
+    try:
+        first._open_audit().close()
+        assert [n.kept_as for n in read_notes(data)] == [_EARLIER]
+    finally:
+        await first._shutdown()
+    (data / NOTE_FILE).unlink()
+    again = Daemon(data_dir=data)
+    try:
+        again._open_audit().close()
+        assert read_notes(data) == ()
+    finally:
+        await again._shutdown()
+    # That they were noted is kept in a marker of its own, owner-only.
+    assert stat.S_IMODE((data / EARLIER_MARKER).stat().st_mode) == 0o600

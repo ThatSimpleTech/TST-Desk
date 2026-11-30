@@ -266,7 +266,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     recording never stops. This is done under one lock, so two writers never set aside two
     files or lose a note. Every set-aside is noted, one found when TST Desk starts included,
     and on the first start after upgrading from a version before this chain, each
-    `audit.db.damaged-*` the earlier version left is noted too. Doctor's audit row then fails,
+    `audit.db.damaged-*` the earlier version left is noted too, once (`audit.earlier-noted`,
+    0600, in the data folder records that it was done). Doctor's audit row then fails,
     naming every kept file (none is ever dropped from the note; a file that could not be moved
     is one entry with a count) and what differed, after every restart, until you delete
     `audit.tampered.json` from the data folder. If the file cannot be moved, that run records
@@ -280,9 +281,11 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     folder, or Resume to go on without the earlier spend), Doctor's audit row fails naming it,
     and the usage report and the export answer with an error, until that file is moved out of
     the data folder. A kept file cannot say which chats it holds, so that is every chat;
-  - a budget counts the spend the log holds now; editing or deleting rows, or removing a kept
-    file, can lower it, and that fails Doctor's audit row but does not by itself pause chats;
-  - deleting the newest rows, or the whole file, cannot be detected from the log alone;
+  - a budget counts the spend the log holds now. Editing or deleting a row other than the
+    newest in the current `audit.db` fails Doctor's audit row. Deleting the newest rows (or the
+    whole file), editing or removing a kept (set-aside) file, or deleting
+    `audit.tampered.json`, is not detected. Any of these can lower the spend a budget counts,
+    and none of them by itself pauses chats;
   - someone who has both the database and the integrity key can rewrite history: it is
     evidence, not prevention;
   - the key lives in the OS keychain, one per data folder (`audit-integrity-key-<folder id>`),

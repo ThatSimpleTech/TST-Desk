@@ -40,11 +40,12 @@ def test_a_reopen_that_hits_a_lock_does_not_set_a_healthy_log_aside(
             m.setattr("tstd.audit_guard.connect", refuse)
             with pytest.raises(sqlite3.OperationalError, match=error):
                 writer.append_turn("s1", 1, "brain", 1, 0.0, 0.1, ts=2.0)
-        # The lock is gone: the write goes into the new audit.db, which is not set aside.
-        writer.append_turn("s1", 1, "brain", 1, 0.0, 0.1, ts=2.0)
+        # The lock is gone: the kept write and this one go into the new audit.db
+        # (round 6: a write a lock stopped is kept), which is not set aside.
+        writer.append_turn("s1", 2, "brain", 1, 0.0, 0.1, ts=3.0)
         assert len(kept_files(db)) == 1
         assert [n.kept_as for n in read_notes(tmp_path)] == [kept_files(db)[0].name]
-        assert writer._conn.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 1
+        assert writer._conn.execute("SELECT COUNT(*) FROM turns").fetchone()[0] == 2
         report = writer.verify_chain()
         assert report.first_bad is None
     finally:

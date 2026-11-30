@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from .audit_key import publish_private
 from .data_version import read_only
 from .logging import get_logger
 from .store_recovery import stamp
@@ -45,6 +46,10 @@ EARLIER_WHY = (
     "an earlier version of TST Desk set it aside; it was found in the data folder "
     "when this version first started"
 )
+#: That the kept files an earlier version left were noted (review round 6). Its
+#: own 0600 file, not the note (which the person deletes) nor data_version.json
+#: (which is left as it is when unreadable, so every start looked like the first).
+EARLIER_MARKER = "audit.earlier-noted"
 # The note is read, changed and replaced whole: one writer at a time.
 _NOTE_LOCK = threading.Lock()
 
@@ -188,21 +193,32 @@ def note_earlier_kept(data_dir: Path) -> None:
 
     Before this version an ``audit.db.damaged-*`` was kept with no note, so
     one that cannot be read paused every chat while Doctor named nothing
-    (review round 5). Run on the first start after the upgrade. Never raises.
+    (review round 5). Run on the first start after the upgrade, and only
+    until :data:`EARLIER_MARKER` says it was done, so deleting the note
+    keeps working (review round 6). Never raises.
     """
+    marker = data_dir / EARLIER_MARKER
+    if marker.exists() or marker.is_symlink():
+        return
     with _NOTE_LOCK:
         notes = read_notes(data_dir)
         named = {n.kept_as for n in notes}
         found = [p.name for p in kept_files(data_dir) if p.name not in named]
-        if not found:
-            return
         merged = list(notes)
         for name in found:
             merged = _merged(tuple(merged), TamperNote(name, EARLIER_WHY, stamp()))
-        _write_note(data_dir, merged)
+        if found and not _write_note(data_dir, merged):
+            return  # tried again on the next start
+    try:
+        publish_private(marker, stamp() + "\n")
+    except OSError as exc:
+        log.warning(
+            "could not record that earlier kept audit files were noted",
+            extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
+        )
 
 
-def _write_note(data_dir: Path, notes: list[TamperNote]) -> None:
+def _write_note(data_dir: Path, notes: list[TamperNote]) -> bool:
     body = json.dumps({"set_aside": [n.__dict__ for n in notes]}, ensure_ascii=False, indent=1)
     try:
         fd, tmp = tempfile.mkstemp(dir=data_dir, prefix=f".{NOTE_FILE}.", suffix=".tmp")
@@ -221,3 +237,5 @@ def _write_note(data_dir: Path, notes: list[TamperNote]) -> None:
             "could not record that the audit log was set aside",
             extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
         )
+        return False
+    return True

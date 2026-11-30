@@ -86,6 +86,22 @@ def open_read_only(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def opens_as_sqlite(path: Path) -> bool:
+    try:
+        open_read_only(path).close()
+    except sqlite3.Error:
+        return False
+    return True
+
+
+def is_closed(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.total_changes  # noqa: B018 - raises on a closed connection
+    except sqlite3.ProgrammingError:
+        return True
+    return False
+
+
 def said(exc: BaseException | str) -> str:
     """What SQLite said, shown short: it can quote names from the file."""
     text = str(exc) or type(exc).__name__

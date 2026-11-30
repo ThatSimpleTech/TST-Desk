@@ -21417,6 +21417,43 @@ row), `keychain_secret_tool.py` (Linux reads).
   - *Stated limit* (item 6). A budget counts the spend the log holds now;
     editing or deleting rows, or removing a kept file, can lower it, and
     that fails Doctor's audit row but does not by itself pause chats.
+- **The file at the path is the log** (review round 6; Class B). Round 5's
+  "a failed reopen keeps the old connection and identity" is withdrawn: it
+  took the path's identity while keeping the old connection, so after a
+  foreign SQLite file was put at the path, or one passing I/O error, writes
+  went "ok" into an unlinked or kept file, and a trigger in the old file had
+  the healthy new audit.db set aside with the old file's reason.
+  - *Never written through or judged.* `_identity` is always the (device,
+    inode) of the file the connection has open, stat'ed before SQLite opens
+    it (a swap in between reads as a change, never the other way round). A
+    connection whose file is no longer the one at the path, or whose handle
+    is closed, is closed and the path opened afresh; a failure is believed
+    only while its connection's file is still at the path.
+  - *Judged by its own content.* A failed open is tried once more (a
+    passing error is not a changed file). If it fails again, that file is
+    set aside: `tampered` when it opens as SQLite (it fails migration: a
+    foreign `turns`/`sessions` table, a bad `schema_migrations`, whose
+    non-integer version is now a `DatabaseError`), `damaged` when not. One
+    that opens but fails the structure check is set aside as `tampered`.
+    Each is noted, and recording goes on in a fresh file.
+  - *A lock keeps the write* (`audit_pending.py`). When the path is locked
+    while it is opened afresh, the whole op is kept (at most 10,000, the
+    oldest dropped with a warning), the lock is raised as before, and kept
+    ops are written first on the next write, into the file then at the
+    path; never anywhere else. One that then fails other than by a lock is
+    logged and not retried. Closing the store logs any still kept. A write
+    that cannot land in any file goes to memory with the existing warning.
+  - *Earlier kept files, once* (item 6). That the first start after the
+    upgrade noted an earlier version's kept files is recorded in
+    `audit.earlier-noted` (0600), not inferred from `data_version.json`: an
+    unreadable stamp is never restamped, so every start re-noted them after
+    the person deleted the note. The marker is written only once the note
+    was (or nothing needed noting).
+  - *Stated limit, exactly* (item 5). Editing or deleting a row other than
+    the newest in the current `audit.db` fails Doctor's audit row. Deleting
+    the newest rows, editing or removing a kept file (whose own chain is not
+    checked), or deleting the note, is not detected; any of these can lower
+    the spend a budget counts.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over
