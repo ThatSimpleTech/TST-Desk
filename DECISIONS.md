@@ -22285,3 +22285,20 @@ the audit does) and the relay's settle takes the note. Activity reads only
 **A second stop.** `WorkerJobs._end` set `stopped_by` on every stop, so a
 second stop landing before the first cancel finished changed who the card
 was recorded as stopped by. The first stop now says why and who.
+
+---
+
+### TD-5423 review round 4: provider ids, a stop as the card opens, two calls on one id
+
+**A checker's parent is passed, not parsed.** The workflow checker's
+`parent_call_id` was read back out of its own id (`<base>.<n>.check`) up to
+the first dot, so a provider whose ids hold dots (`functions.workflow:0`,
+as some OpenAI-compatible servers send) gave `functions`: the checker's
+rows and export named the wrong call, `spawned_runs` left its run out, and
+it nested nowhere. `_check` now takes the workflow call's own id. Nothing
+else in the daemon or the window takes a call id apart: the task and
+checker ids (`<base>.<n>`, `<base>.<n>.check`) and a child's
+`<worker_id>/<child id>` are only built and compared whole, `spawned_runs`
+is split on spaces but holds only daemon-made `run-` ids, and the CLI's
+`external-import:` prefix is a label for a result with no call. The
+tests run a workflow under `functions.workflow:0` and `tools/workflow.1`.

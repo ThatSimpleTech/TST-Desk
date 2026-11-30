@@ -15,6 +15,8 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 from tests.test_approval_worker import SHELL, _asking_parent
 from tests.test_delegate import _bind_runtime, _workspace
 from tests.test_delegate_background import _settled
@@ -125,7 +127,11 @@ async def test_a_foreground_delegate_names_its_run_on_its_own_row(tmp_path: Path
     assert _spawned(db) == [("delegate", "call_0", started.worker_id)]
 
 
-async def test_a_workflow_call_names_its_task_and_its_checker(tmp_path: Path) -> None:
+# Review round 4: a provider's call id may hold dots, slashes or colons
+# (``functions.workflow:0``); the checker's parent was read back out of its
+# own id up to the first dot, so it named ``functions``.
+@pytest.mark.parametrize("call_id", ["call_wf", "functions.workflow:0", "tools/workflow.1"])
+async def test_a_workflow_call_names_its_task_and_its_checker(tmp_path: Path, call_id: str) -> None:
     def answer(request: ChatCompletionRequest) -> Any:
         if request.messages[-1].role != "tool":
             return READ
@@ -138,18 +144,23 @@ async def test_a_workflow_call_names_its_task_and_its_checker(tmp_path: Path) ->
     try:
         await _dispatched(
             parent,
-            "call_wf",
+            call_id,
             "workflow",
-            handle_workflow(parent, [{"task": "read notes.md"}], tool_call_id="call_wf"),
+            handle_workflow(parent, [{"task": "read notes.md"}], tool_call_id=call_id),
         )
     finally:
         await writer.close()
 
     task, check = _started(parent)
-    assert task.parent_call_id == check.parent_call_id == "call_wf"
-    assert _spawned(db) == [("workflow", "call_wf", f"{task.worker_id} {check.worker_id}")]
-    rows = _rows(db, "SELECT worker_id FROM tool_calls WHERE worker_id IS NOT NULL ORDER BY id")
-    assert [r[0] for r in rows] == [task.worker_id, check.worker_id]
+    assert task.parent_call_id == check.parent_call_id == call_id
+    assert _spawned(db) == [("workflow", call_id, f"{task.worker_id} {check.worker_id}")]
+    rows = _rows(
+        db,
+        "SELECT worker_id, parent_call_id FROM tool_calls WHERE worker_id IS NOT NULL ORDER BY id",
+    )
+    assert rows == [(task.worker_id, call_id), (check.worker_id, call_id)]
+    relayed = [e for e in parent.event_log.all_events if isinstance(e, ToolCall) and e.worker_id]
+    assert [e.parent_call_id for e in relayed] == [call_id, call_id]
 
 
 async def test_a_run_whose_call_is_not_waiting_is_on_no_row(tmp_path: Path) -> None:
