@@ -13,8 +13,10 @@ Round 8 withdrew round 7's file of kept ops (``audit.pending.jsonl``): a
 forged line in it was signed with the real key. Nothing reads or writes
 it now; one a development build left is not touched. Close is bounded:
 from :meth:`KeepingStore.begin_closing` on, SQLite waits
-:data:`CLOSE_WAIT_MS` on a lock, not its usual 5 s, and once a lock is met
-the ops still to come are kept without waiting again. Close tries the kept
+:data:`CLOSE_WAIT_MS` on a lock, not the running wait
+(:data:`tstd.audit_conn.RUNNING_WAIT_MS`, 1 s; 5 s while opening and
+migrating, review round 10), and once a lock is met the ops still to come
+are kept without waiting again. Close tries the kept
 ops once; what still cannot be written is lost, and how many (no row data)
 goes into the note (:func:`tstd.audit_tamper.record_lost_at_quit`), so the
 next start's Doctor fails naming them.
@@ -74,6 +76,8 @@ class KeepingStore(GuardedStore):
         self._locked_at_close = False
         self._lost_at_close = 0
         self._waits_short: sqlite3.Connection | None = None
+        # The error the last kept op raised, so the writer can tell kept from lost.
+        self._kept_error: BaseException | None = None
         super().__init__(db_path)
 
     def _folder(self) -> Path | None:
@@ -87,7 +91,9 @@ class KeepingStore(GuardedStore):
             if self._locked_at_close:
                 # Closing, and audit.db was locked: close tries once more.
                 self._pending.keep(op)
-                raise sqlite3.OperationalError("database is locked (TST Desk is quitting)")
+                quitting = sqlite3.OperationalError("database is locked (TST Desk is quitting)")
+                self._kept_error = quitting
+                raise quitting
             self._short_wait()
             try:
                 self._land()
@@ -96,10 +102,15 @@ class KeepingStore(GuardedStore):
             except BaseException as exc:
                 if self._guarded() and cannot_yet(exc):
                     self._pending.keep(op)
+                    self._kept_error = exc
                     self._locked_at_close = self._closing
                 elif isinstance(exc, Exception) and not isinstance(exc, sqlite3.IntegrityError):
                     self._pending.lose(1, f"an audit write could not be recorded: {said(exc)}")
                 raise
+
+    def was_kept(self, exc: BaseException) -> bool:
+        """``exc`` is what the last write raised when it was kept for retry, not lost."""
+        return self._kept_error is exc
 
     def _write_rows(self, op: RowsOp) -> int:
         rowid = self._write(op)

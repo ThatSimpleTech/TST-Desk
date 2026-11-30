@@ -21527,7 +21527,8 @@ row), `keychain_secret_tool.py` (Linux reads).
     counts them.
   - *Bounded close.* `AuditStore.begin_closing()` (new public method; the
     writer calls it before draining its queue) makes every connection wait
-    `CLOSE_WAIT_MS` (300 ms) on a lock instead of SQLite's 5 s, applied by
+    `CLOSE_WAIT_MS` (300 ms) on a lock instead of the running wait (1 s
+    since rounds 9 and 10, below), applied by
     the writer thread itself; once a lock is met while closing, later ops
     are kept without waiting again. Close tries the kept ops once; what is
     left is lost. Round 8 measured 5.02 s against the 5 s shutdown budget
@@ -21559,6 +21560,35 @@ row), `keychain_secret_tool.py` (Linux reads).
     (SQLite binding, the row hash, the result hash) and close raise. Every
     text value, session id and workspace is made valid (each lone surrogate
     becomes U+FFFD) before the op is built (`audit_ops.valid_text`).
+- **Rounds 9 and 10: the running wait, the export, the lock message**
+  (Class B).
+  - *Running wait 1 s after open, 5 s while opening and migrating.* Round 9
+    gave every audit connection a 1 s wait so a write already blocked when
+    TST Desk quits fits the 5 s shutdown budget; that also cut the wait
+    while migrations run at open, so a 2 s lock on an older log put the
+    whole run in memory. Now opening and migrating wait sqlite3's usual
+    5 s for another opener, and only once the connection is open and
+    migrated does it wait `audit_conn.RUNNING_WAIT_MS` (1 s): a running
+    write that meets a lock is kept and retried anyway. Every reconnect
+    (after a set-aside) does the same; once closing, `CLOSE_WAIT_MS` wins.
+  - *The export reads what the usage report reads* (round 10). It ran on a
+    fresh store, which has none of the writer's kept writes, so a write
+    kept on a lock was in the report ($10) but not the export ($1). The
+    daemon now gathers the export's rows in the writer's turn from its own
+    store (`audit_queries.export_rows(store, folder, in_memory)`), and the
+    data folder's files with it, and writes the file outside that turn.
+  - *A memory-only run's export* (a newer version's or an unwritable folder,
+    or a memory-only recovery) checked the chain of a new, empty in-memory
+    store and always refused. It is now gated as Doctor's in-memory row is:
+    it refuses only when a file on disk cannot be read, naming it. Its rows
+    are the files on disk read read-only plus this run's, whose source is
+    named "this run (in memory)", not "audit.db" (that names the file).
+  - *A kept write is not called lost.* The writer asks the store
+    (`KeepingStore.was_kept(exc)`) whether a failed write was kept: if so
+    the session's `audit_write_failed` event says the database is locked or
+    busy, the write is kept and retried, and is lost only if TST Desk quits
+    first; a lost write still says activity is not being recorded, and is
+    told even after a kept one.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

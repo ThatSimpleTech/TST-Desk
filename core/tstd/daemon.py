@@ -54,10 +54,11 @@ from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadabl
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
-    export_csv,
-    export_jsonl,
+    export_rows,
     session_spend,
     usage_rollup,
+    write_csv,
+    write_jsonl,
 )
 from .audit_spend import unreadable_files
 from .audit_tamper import read_lost_at_quit
@@ -3076,20 +3077,38 @@ class Daemon:
         return UsageReport(seq=1, rows=await asyncio.to_thread(_query))
 
     async def _usage_export(self, fmt: Literal["jsonl", "csv"]) -> str:
-        """Write the TD-903 export to the daemon's exports directory."""
+        """Write the TD-903 export to the daemon's exports directory.
+
+        Its rows are read as the usage report's are (review round 10): from
+        the writer's own store in its turn, so writes a lock kept count, and
+        from every audit.db of the folder, so a memory-only run's export
+        holds the files on disk too. The file is written outside that turn.
+        """
         stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         path = self.data_dir / "exports" / f"usage-{stamp}.{fmt}"
+        folder, in_memory = self.data_dir, self._audit_in_memory()
+        write = write_csv if fmt == "csv" else write_jsonl
 
-        def _write() -> int:
+        def _rows_of(store: AuditStore) -> list[dict[str, object]]:
+            return export_rows(store, folder, in_memory)
+
+        def _read() -> list[dict[str, object]]:
             store = self._audit_reader()
             try:
-                writer = export_csv if fmt == "csv" else export_jsonl
-                return writer(store, path)
+                return _rows_of(store)
             finally:
                 store.close()
 
+        async def _write() -> int:
+            writer = self._audit_writer
+            if writer is not None:
+                found = await writer.read_store(_rows_of)
+            else:
+                found = await asyncio.to_thread(_read)
+            return await asyncio.to_thread(write, found, path)
+
         try:
-            rows = await asyncio.to_thread(_write)
+            rows = await _write()
         except OSError as e:
             # A half-written export must not be reported as a success.
             return build_error("export_failed", f"Could not write the usage export: {e}")

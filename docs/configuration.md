@@ -1663,7 +1663,8 @@ crash or full disk. A write that meets a lock or busy error anywhere (a turn
 with its model calls, a tool call, a session starting or reattaching) is kept
 whole, in memory only, and kept writes are retried, oldest first and each
 whole, before the next write, a spend read and Doctor's check, while TST Desk
-runs; Doctor says how many are waiting, and at most 10,000 are kept. When TST
+runs; Doctor says how many are waiting, the chat is told its write is kept
+and retried (not that nothing is recorded), and at most 10,000 are kept. When TST
 Desk quits it tries them once more, waiting a fraction of a second on a lock so
 quitting stays inside its five-second shutdown limit. Any it still cannot write
 are lost: only their count and the time (no row data) go into
@@ -1707,7 +1708,9 @@ only be checked there). The usage export refuses whenever Doctor's row fails
 for the rows themselves (writes lost at a quit, a full disk or past the 10,000
 do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
-A run whose audit log is in memory says the file was not checked. An edit,
+A run whose audit log is in memory says the file was not checked; its export
+holds the files on disk and this run's rows (source "this run (in memory)"),
+and refuses only when a file on disk cannot be read. An edit,
 insertion, deletion or renumbering of any row but the newest in the current
 `audit.db` is detected; removing the newest rows, or the file, is not, a kept
 file's own rows are not checked, and anyone with the database and the key can

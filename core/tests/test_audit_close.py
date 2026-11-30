@@ -278,7 +278,7 @@ def test_a_kept_lone_surrogate_never_makes_close_raise_under_a_lock(db: Path) ->
 
 def test_writes_lost_at_quit_fail_doctor_but_do_not_block_the_export(db: Path) -> None:
     """The rows that are there are still the evidence: export them (PR #290)."""
-    from tstd.audit_queries import _export_rows
+    from tstd.audit_queries import export_rows
 
     store = busy(AuditStore(db), 50)
     store.record_session_attach("s1", "/ws", 1.0)
@@ -290,7 +290,7 @@ def test_writes_lost_at_quit_fail_doctor_but_do_not_block_the_export(db: Path) -
     assert LOST_ONE.search(doctor_at_next_start(db.parent))
     reader = AuditStore(db)
     try:
-        rows = _export_rows(reader)
+        rows = export_rows(reader)
     finally:
         reader.close()
     assert [row["cost"] for row in rows] == [1.0]
@@ -342,7 +342,7 @@ def test_a_lost_count_that_cannot_be_noted_is_logged_not_hidden(
 
 def test_an_export_while_a_write_is_kept_holds_that_write(db: Path) -> None:
     """Round 9: the kept writes' table has no id column, and the export asked for one."""
-    from tstd.audit_queries import _export_rows
+    from tstd.audit_queries import export_rows
 
     store = busy(AuditStore(db), 50)
     store.record_session_attach("s1", "/ws", 1.0)
@@ -350,7 +350,7 @@ def test_an_export_while_a_write_is_kept_holds_that_write(db: Path) -> None:
     with locked(db):
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             call(store, 9.0)
-        rows = _export_rows(store)
+        rows = export_rows(store)
     store.close()
     assert sorted(float(str(row["cost"])) for row in rows) == [1.0, 9.0]
     assert {row["source"] for row in rows} == {"audit.db", "kept audit writes"}

@@ -199,8 +199,8 @@ _EXPORT_COLUMNS = (
     "is_classifier",
     "ts",
 )
-#: The file a row came from: ``audit.db`` or a kept ``audit.db.tampered-*``
-#: or ``audit.db.damaged-*``.
+#: The file a row came from: ``audit.db``, a kept ``audit.db.tampered-*`` or
+#: ``audit.db.damaged-*``, the kept writes, or this run's in-memory log.
 _COLUMNS = (*_EXPORT_COLUMNS, "source")
 
 
@@ -210,28 +210,47 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
     return conn.execute(f"SELECT {cols}, rowid FROM model_calls").fetchall()
 
 
-def _export_rows(store: AuditStore) -> list[dict[str, object]]:
-    """Individual model-call records with ISO-8601 UTC timestamps, from every file.
+def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> None:
+    """Raise :class:`ChainBroken` whenever Doctor's audit row fails for the rows themselves.
 
-    The chain is checked first (TD-5420): whenever Doctor's audit row would
-    fail for the rows themselves (a changed row, rows unsigned or whose key is
-    not here, a kept file that cannot be read; not writes that were lost) it
-    raises :class:`ChainBroken` with that row's
-    detail, and nothing is written. The rows are then read from audit.db and
-    every kept file, as the usage report reads them (review round 5), so the
-    export adds up to the report; ``sqlite3.Error`` if one cannot be read.
+    A changed row, rows unsigned or whose key is not here, a kept file that
+    cannot be read; not writes that were lost (a lock at quit, a full disk):
+    those say nothing about the rows that are there. A run whose log is in
+    memory has no chain on disk to check: it is gated as Doctor's in-memory
+    row is, which fails only when a file on disk cannot be read (round 10).
     """
     import dataclasses
 
-    from .audit_doctor import audit_doctor_row
+    from .audit_doctor import audit_doctor_row, audit_in_memory_row
+    from .audit_spend import unreadable_files
 
-    # Writes that were lost (a lock at quit, a full disk) say nothing about the
-    # rows that are there, so they fail Doctor but do not block the export.
-    report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
-    verdict = audit_doctor_row(report)
+    if in_memory:
+        verdict = audit_in_memory_row(
+            unreadable_files(folder, True) if folder is not None else [], None
+        )
+    else:
+        report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
+        verdict = audit_doctor_row(report)
     if verdict.status == "fail":
         raise ChainBroken(verdict.detail)
-    found = [(name, row) for name, rows in read_each(store, _calls) for row in rows]
+
+
+def export_rows(
+    store: AuditStore, folder: Path | None = None, in_memory: bool = False
+) -> list[dict[str, object]]:
+    """Individual model-call records with ISO-8601 UTC timestamps, from every file.
+
+    The log is checked first (TD-5420, :func:`_gate`), and nothing is
+    returned from one that fails. The rows are then read from the store
+    (its kept writes included), every kept file of the folder and, when
+    the store is in memory, ``folder``'s audit.db read-only, as the usage
+    report reads them (review rounds 5 and 10), so the export adds up to
+    the report; ``sqlite3.Error`` if one cannot be read. ``folder`` names
+    the data folder of a store held in memory; ``in_memory`` says this run
+    records in memory (a newer version's or an unwritable folder).
+    """
+    _gate(store, folder, in_memory)
+    found = [(name, row) for name, rows in read_each(store, _calls, folder) for row in rows]
     # By time, then file, then id: a file's ids say nothing about another's.
     found.sort(key=lambda f: (float(f[1][-2]), f[0], int(f[1][-1])))
     out: list[dict[str, object]] = []
@@ -243,9 +262,8 @@ def _export_rows(store: AuditStore) -> list[dict[str, object]]:
     return out
 
 
-def export_jsonl(store: AuditStore, path: Path) -> int:
-    """Write one JSON object per model-call record. Returns rows written."""
-    rows = _export_rows(store)
+def write_jsonl(rows: list[dict[str, object]], path: Path) -> int:
+    """Write one JSON object per record. Returns rows written."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as f:
         for record in rows:
@@ -253,15 +271,28 @@ def export_jsonl(store: AuditStore, path: Path) -> int:
     return len(rows)
 
 
-def export_csv(store: AuditStore, path: Path) -> int:
-    """Write a header row plus one line per model-call record. Returns data rows."""
-    rows = _export_rows(store)
+def write_csv(rows: list[dict[str, object]], path: Path) -> int:
+    """Write a header row plus one line per record. Returns data rows."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(_COLUMNS))
         writer.writeheader()
         writer.writerows(rows)
     return len(rows)
+
+
+def export_jsonl(
+    store: AuditStore, path: Path, folder: Path | None = None, in_memory: bool = False
+) -> int:
+    """:func:`export_rows` written as JSON lines. Returns rows written."""
+    return write_jsonl(export_rows(store, folder, in_memory), path)
+
+
+def export_csv(
+    store: AuditStore, path: Path, folder: Path | None = None, in_memory: bool = False
+) -> int:
+    """:func:`export_rows` written as CSV. Returns data rows."""
+    return write_csv(export_rows(store, folder, in_memory), path)
 
 
 def session_spend(

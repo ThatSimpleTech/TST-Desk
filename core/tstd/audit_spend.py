@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 Source = tuple[str, sqlite3.Connection]
+#: The source name of the rows a run whose log is in memory recorded itself.
+IN_MEMORY_SOURCE = "this run (in memory)"
 #: A file of the data folder that could not be read, and what SQLite said.
 Failure = tuple[str, str]
 
@@ -102,7 +104,9 @@ def sources(
         store._land_kept()
         # Follow a file another opener set aside, so it is not read twice.
         store._ensure_structure()
-        found.append(("audit.db", store._conn))
+        # In memory, audit.db names the file on disk, read beside it (round 10).
+        own = IN_MEMORY_SOURCE if is_memory(store._live) else "audit.db"
+        found.append((own, store._conn))
         if store._identity is not None and not is_memory(store._live):
             seen.add(store._identity)
         kept = store._kept_spend()

@@ -119,7 +119,8 @@ def test_exempt_modules_never_touch_the_audit_database() -> None:
 def test_store_exposes_no_update_methods(store: AuditStore) -> None:
     """TD-5420 adds ``verify_chain``: it reads the log (and may insert the
     chain's genesis rows); it changes no row. ``begin_closing`` (round 8) only
-    makes the store wait briefly on a lock from then on."""
+    makes the store wait briefly on a lock from then on. ``was_kept`` (round
+    10) only says whether a failed write was kept for retry."""
     public = [m for m in dir(store) if not m.startswith("_")]
     assert public == [
         "append_decision",
@@ -139,6 +140,7 @@ def test_store_exposes_no_update_methods(store: AuditStore) -> None:
         "record_session_attach",
         "schema_version",
         "verify_chain",
+        "was_kept",
     ]
 
 

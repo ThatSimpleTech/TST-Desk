@@ -26,7 +26,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
+from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
 from .audit import AuditStore, DecisionClass, ModelCallRow, ToolCallStatus
 from .autonomy.worker import JudgmentAudit
@@ -124,6 +124,9 @@ class AuditWriter:
         # Edge-triggered "audit incomplete" reporting: the user is told
         # on the first failure after a run of successes, not per write.
         self._degraded = False
+        # What the session was told since the last success: a kept write
+        # (retried) or a lost one; None when nothing is wrong (review round 10).
+        self._told: Literal["kept", "lost"] | None = None
 
     @property
     def degraded(self) -> bool:
@@ -494,20 +497,50 @@ class AuditWriter:
             try:
                 await asyncio.to_thread(op)
                 self._degraded = False
+                self._told = None
             except Exception as e:
                 await self._report_failure(sid, e)
             finally:
                 self._queue.task_done()
 
+    def _was_kept(self, error: Exception) -> bool:
+        # A store without was_kept (a test double) keeps nothing.
+        was_kept = getattr(self._store, "was_kept", None)
+        return bool(was_kept(error)) if callable(was_kept) else False
+
     async def _report_failure(self, sid: str | None, error: Exception) -> None:
-        """Tell the user the audit trail is incomplete — loudly, once."""
-        log.exception(
-            "audit write failed",
-            extra={"extra_fields": {"session_id": sid, "error": str(error)}},
-        )
-        if self._degraded:
+        """Tell the user the audit trail is incomplete — loudly, once.
+
+        A write the store kept on a lock (TD-5420, review round 10) is not
+        lost: the session is told it waits and is retried, not that nothing
+        is being recorded. A write really lost is told even after a kept one.
+        """
+        kept = self._was_kept(error)
+        fields = {"session_id": sid, "error": str(error)}
+        if kept:
+            log.warning(
+                "audit write kept; it is retried while TST Desk runs",
+                extra={"extra_fields": fields},
+            )
+        else:
+            log.exception("audit write failed", extra={"extra_fields": fields})
+        told = self._told
+        if told == "lost" or (told == "kept" and kept):
             return  # already told; failing again adds no information
         self._degraded = True
+        self._told = "kept" if kept else "lost"
+        if kept:
+            message = (
+                f"The audit database is locked or busy ({error}). The write is kept and "
+                "retried while TST Desk runs, and is lost only if TST Desk quits before "
+                "it can be written (Doctor's audit row says how many are waiting)."
+            )
+        else:
+            message = (
+                "Audit trail incomplete: writes to the audit database are "
+                f"failing ({error}). The session continues, but activity "
+                "is not being recorded."
+            )
         targets = [self._sessions[sid]] if sid in self._sessions else list(self._sessions.values())
         for session in targets:
             try:
@@ -515,11 +548,7 @@ class AuditWriter:
                     Error(
                         session_id=session.id,
                         code="audit_write_failed",
-                        message=(
-                            "Audit trail incomplete: writes to the audit database are "
-                            f"failing ({error}). The session continues, but activity "
-                            "is not being recorded."
-                        ),
+                        message=message,
                         seq=1,  # overwritten by the event log
                     )
                 )

@@ -329,7 +329,7 @@ def _write_note(data_dir: Path, notes: list[TamperNote], lost: LostAtQuit | None
                 os.unlink(tmp)
     except OSError as exc:
         log.warning(
-            "could not record that the audit log was set aside",
+            "could not write the audit note",
             extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
         )
         return False

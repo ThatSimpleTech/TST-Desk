@@ -280,7 +280,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     retried, oldest first and each whole, before the next write, a spend read and Doctor's
     check, while TST Desk runs. A kept write whose chat has no start row in that file (a new
     file after a set-aside) writes that row first. Doctor's audit row says how many are
-    waiting. At most 10,000 are kept;
+    waiting, and the chat is told its write is kept, not that nothing is recorded. At
+    most 10,000 are kept;
   - if a kept write still cannot be written when TST Desk quits, it is lost. Quitting tries
     once more, waiting a fraction of a second on a lock so it stays inside the five-second
     shutdown limit; what is left is counted, and only the count and the time (no row data)
@@ -346,7 +347,9 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     and this folder path: after moving or renaming the data folder, or copying it to another
     computer, rows signed before cannot be checked there;
   - a run that keeps its audit log in memory (the data folder read-only, locked, or written
-    by a newer TST Desk) does not check the file on disk, and Doctor says so.
+    by a newer TST Desk) does not check the file on disk, and Doctor says so. Its export
+    holds the rows of the files on disk and this run's (source "this run (in memory)"), and
+    refuses only when a file on disk cannot be read, as Doctor's row fails then.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open

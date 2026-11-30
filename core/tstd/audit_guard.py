@@ -44,6 +44,7 @@ from pathlib import Path
 
 from .audit_chain import Chain, ChainReport
 from .audit_conn import (
+    RUNNING_WAIT_MS,
     cannot_write,
     connect,
     is_closed,
@@ -100,8 +101,9 @@ class GuardedStore:
         # Sessions this store recorded or saw, so a new database holds the
         # rows their later inserts refer to (sessions is a foreign key).
         self._known_sessions: dict[str, tuple[str, float]] = {}
-        # How long a new connection waits on a lock, when not SQLite's 5 s
-        # (shorter once closing: tstd.audit_keep, review round 8).
+        # How long a new connection waits on a lock while opening and
+        # migrating, when not sqlite3's 5 s: shorter once closing
+        # (tstd.audit_keep, review round 8). Once open, RUNNING_WAIT_MS.
         self._busy_ms: int | None = None
         self._open()
         self._ensure_structure(force=True)
@@ -125,6 +127,10 @@ class GuardedStore:
             if self._busy_ms is not None:
                 conn.execute(f"PRAGMA busy_timeout={self._busy_ms}")
             self._apply_migrations(conn)
+            # Open and migrated: a running write waits briefly (round 10).
+            # Closing's shorter wait stands.
+            if self._busy_ms is None:
+                conn.execute(f"PRAGMA busy_timeout={RUNNING_WAIT_MS}")
         except BaseException:
             conn.close()
             raise
