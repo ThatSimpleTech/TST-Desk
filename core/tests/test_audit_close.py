@@ -272,3 +272,23 @@ def test_a_kept_lone_surrogate_never_makes_close_raise_under_a_lock(db: Path) ->
         store.close()
     lost = read_lost_at_quit(db.parent)
     assert lost is not None and lost.count == 1
+
+
+def test_writes_lost_at_quit_fail_doctor_but_do_not_block_the_export(db: Path) -> None:
+    """The rows that are there are still the evidence: export them (PR #290)."""
+    from tstd.audit_queries import _export_rows
+
+    store = busy(AuditStore(db), 50)
+    store.record_session_attach("s1", "/ws", 1.0)
+    call(store, 1.0)
+    with locked(db):
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            call(store, 9.0)
+        store.close()
+    assert LOST_ONE in doctor_at_next_start(db.parent)
+    reader = AuditStore(db)
+    try:
+        rows = _export_rows(reader)
+    finally:
+        reader.close()
+    assert [row["cost"] for row in rows] == [1.0]

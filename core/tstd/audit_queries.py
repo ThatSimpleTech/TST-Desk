@@ -213,15 +213,21 @@ def _export_rows(store: AuditStore) -> list[dict[str, object]]:
     """Individual model-call records with ISO-8601 UTC timestamps, from every file.
 
     The chain is checked first (TD-5420): whenever Doctor's audit row would
-    fail (a changed row, rows unsigned or whose key is not here, a kept file
-    that cannot be read) it raises :class:`ChainBroken` with that row's
+    fail for the rows themselves (a changed row, rows unsigned or whose key is
+    not here, a kept file that cannot be read; not writes that were lost) it
+    raises :class:`ChainBroken` with that row's
     detail, and nothing is written. The rows are then read from audit.db and
     every kept file, as the usage report reads them (review round 5), so the
     export adds up to the report; ``sqlite3.Error`` if one cannot be read.
     """
+    import dataclasses
+
     from .audit_doctor import audit_doctor_row
 
-    verdict = audit_doctor_row(store.verify_chain())
+    # Writes that were lost (a lock at quit, a full disk) say nothing about the
+    # rows that are there, so they fail Doctor but do not block the export.
+    report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
+    verdict = audit_doctor_row(report)
     if verdict.status == "fail":
         raise ChainBroken(verdict.detail)
     found = [(name, row) for name, rows in read_each(store, _calls) for row in rows]
