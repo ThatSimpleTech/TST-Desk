@@ -481,8 +481,13 @@ or an approval link. The parent's log is the audit record, so the writer subscri
 them in `tool_calls` and `decisions`, and its model calls in `model_calls`, with the two ids
 (schema v11); an approval the call waited on is written with the worker's own row. The window
 draws them under the `delegate` or `workflow` row in Activity and the Audit view, shut by
-default with a count: only a call of one of those two tools takes a run (the nearest such call
-with that id); a run with none is drawn on its own, never under another call sharing the id.
+default with a count: only a call of one of those two tools takes a run, chosen once per run
+(`worker_id`) and kept for every row of it. In Activity it is the latest such call with that id
+before the run's first row. In the Audit view, where a row's time is when its call ended, runs
+are taken in the order they began: the latest such call that ended at or before the run's first
+row, else the earliest that ended at or after its last (a call that waited on its child); a
+`delegate` call takes one run. A run is never split, and a run with no such call is drawn on its
+own, never under another call sharing the id.
 
 ---
 

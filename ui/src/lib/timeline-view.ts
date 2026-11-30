@@ -95,20 +95,26 @@ export interface TimelineView {
 }
 
 /**
- * Which row each child's entry nests under (TD-5423): the latest earlier
- * `delegate` or `workflow` call of the session's own whose id is the
- * child's `parentCallId`. Call ids repeat, so any other call with that id
- * (an `fs_read` that is also `call_0`) never takes a worker's rows. A
- * child with no such row in the list (an attach window that opened after
- * it) has none and is drawn as an ordinary row.
+ * Which row each child's entry nests under (TD-5423). A run (one
+ * `workerId`) takes its parent once, at its first entry: the latest earlier
+ * `delegate` or `workflow` call of the session's own whose id is its
+ * `parentCallId`, and every later entry of the run stays with it. Call ids
+ * repeat (`call_0`), so a later delegate with the same id never takes rows
+ * of a run that began before it, and any other call with that id (an
+ * `fs_read` that is also `call_0`) never takes a worker's rows. A run with
+ * no such call before its first entry (an attach window that opened after
+ * it) has none and is drawn as ordinary rows.
  */
 function workerParents(entries: readonly TimelineEntry[]): Map<string, TimelineEntry> {
   const calls = new Map<string, TimelineEntry>();
+  const runs = new Map<string, TimelineEntry | null>();
   const parents = new Map<string, TimelineEntry>();
   for (const entry of entries) {
     if (entry.parentCallId !== undefined) {
-      const parent = calls.get(entry.parentCallId);
-      if (parent !== undefined) parents.set(entry.id, parent);
+      const run = entry.workerId ?? entry.id;
+      if (!runs.has(run)) runs.set(run, calls.get(entry.parentCallId) ?? null);
+      const parent = runs.get(run);
+      if (parent) parents.set(entry.id, parent);
     } else if (
       entry.kind === 'tool_call' &&
       entry.toolCallId !== undefined &&

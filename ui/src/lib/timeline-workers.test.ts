@@ -167,6 +167,70 @@ describe("worker rows in Activity (TD-5423)", () => {
     ]);
   });
 
+  it("keeps a whole run under the delegate it began under, though a later one shares the id", () => {
+    // Review round 2: a server that numbers every reply's calls from call_0.
+    // Background delegate A starts run A; the next reply's delegate B is
+    // call_0 too; run A's later rows stay under A, never split off to B.
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const a = { w: "run-a", parent: "call_0" };
+    const b = { w: "run-b", parent: "call_0" };
+    timeline.pushAll([
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
+      call("call_0", "delegate"),
+      result("call_0"),
+      call("run-a/c0", "fs_read", a),
+      result("run-a/c0", a),
+      call("call_0", "delegate"),
+      result("call_0"),
+      call("run-b/c0", "fs_grep", b),
+      result("run-b/c0", b),
+      call("run-a/c1", "fs_list", a),
+      result("run-a/c1", a),
+    ]);
+    const entries = [...timeline.entries];
+    const [first, second] = entries.filter((e) => e.title === "delegate");
+    const view = foldTimeline(entries, "all", new Set(), new Set([first.id, second.id]));
+    expect(view.workers.get(first.id)).toEqual({ calls: 2, rows: 4, open: true });
+    expect(view.workers.get(second.id)).toEqual({ calls: 1, rows: 2, open: true });
+    expect(titles(view.rows)).toEqual([
+      "turn:Turn 1",
+      "tool_call:delegate",
+      "tool_call:fs_read",
+      "tool_result:Result",
+      "tool_call:fs_list",
+      "tool_result:Result",
+      "tool_result:Result",
+      "tool_call:delegate",
+      "tool_call:fs_grep",
+      "tool_result:Result",
+      "tool_result:Result",
+    ]);
+  });
+
+  it("never moves a run under a delegate that came after its first row", () => {
+    // The window opened mid-run: its delegate is not in the list, and a
+    // later delegate with the same id does not take it.
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const a = { w: "run-a", parent: "call_0" };
+    timeline.pushAll([
+      call("run-a/c0", "fs_read", a),
+      result("run-a/c0", a),
+      call("call_0", "delegate"),
+      result("call_0"),
+      call("run-a/c1", "fs_list", a),
+      result("run-a/c1", a),
+    ]);
+    const entries = [...timeline.entries];
+    const delegate = entries.find((e) => e.title === "delegate")!;
+    const view = foldTimeline(entries, "all", new Set(), new Set([delegate.id]));
+    expect(view.workers.size).toBe(0);
+    expect(view.nested.size).toBe(0);
+  });
+
   it("draws a run whose only same-id call is not a delegate or workflow on its own", () => {
     seq = 0;
     const timeline = new Timeline();

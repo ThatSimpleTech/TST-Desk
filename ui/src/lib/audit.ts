@@ -117,24 +117,38 @@ function callKey(row: AuditRow, callId: string): string {
 	return `${row.source}\u0000${row.session_id}\u0000${callId}`;
 }
 
-/** How far a worker run's rows lie from a candidate parent row, in seconds:
- *  a call that waited on its child ends after it, a background one before. */
-function distance(parent: AuditRow, rows: AuditRow[]): number {
-	const first = Math.min(...rows.map((r) => r.ts));
-	const last = Math.max(...rows.map((r) => r.ts));
-	if (parent.ts >= last) return parent.ts - last;
-	if (parent.ts <= first) return first - parent.ts;
-	return 0;
+/** A worker run's rows, and the span they were written in. */
+interface Run {
+	rows: AuditRow[];
+	first: number;
+	last: number;
+}
+
+/**
+ * The call a run goes under, from `calls` (oldest first, one id in one
+ * session and file). A row's time is when its call ended, so a call ended
+ * at or before the run's first row surely began before it: the latest such
+ * call takes it (a background delegate returns as its worker starts). Else
+ * a call ending at or after the run's last row, which a call waiting on its
+ * child does: the earliest. A `delegate` call starts one run, so one already
+ * `taken` is passed over; a `workflow` call starts one per task and checker.
+ */
+function parentCall(run: Run, calls: readonly AuditRow[], taken: ReadonlySet<AuditRow>): AuditRow | null {
+	const free = calls.filter((c) => c.tool !== "delegate" || !taken.has(c));
+	const before = free.filter((c) => c.ts <= run.first);
+	if (before.length > 0) return before[before.length - 1];
+	return free.find((c) => c.ts >= run.last) ?? null;
 }
 
 /**
  * The rows as the view lists them: a child's tool calls, decisions and model
  * calls (TD-5423) under the delegate or workflow call that started them, in
  * the order they came; every other row where it was. Call ids repeat across
- * turns (`call_0`), so a run goes under the `delegate` or `workflow` call of
- * that id, in its session and file, nearest in time; never under another
- * tool's call. A child whose call is not loaded (on a later page) stays
- * where it was until it is.
+ * turns (`call_0`), so the parent is chosen once per run (one `worker_id`),
+ * runs taken in the order they began (see `parentCall`), and the whole run
+ * goes with it: a run is never split, never moved under a call that began
+ * after it, and never under another tool's call. A run with no such call
+ * (its call is on a later page) stays where it was until it is loaded.
  */
 export function nestAuditRows(rows: readonly AuditRow[]): AuditGroup[] {
 	const calls = new Map<string, AuditRow[]>();
@@ -151,13 +165,21 @@ export function nestAuditRows(rows: readonly AuditRow[]): AuditGroup[] {
 		const key = `${callKey(row, row.parent_call_id)}\u0000${row.worker_id}`;
 		runs.set(key, [...(runs.get(key) ?? []), row]);
 	}
+	const ordered: Run[] = [...runs.values()]
+		.map((run) => {
+			const times = run.map((r) => r.ts);
+			return { rows: run, first: Math.min(...times), last: Math.max(...times) };
+		})
+		.sort((a, b) => a.first - b.first);
 	const parentOf = new Map<AuditRow, AuditRow>();
-	for (const run of runs.values()) {
-		const head = run[0];
-		const candidates = calls.get(callKey(head, head.parent_call_id as string)) ?? [];
-		if (candidates.length === 0) continue;
-		const parent = candidates.reduce((best, c) => (distance(c, run) < distance(best, run) ? c : best));
-		for (const row of run) parentOf.set(row, parent);
+	const taken = new Set<AuditRow>();
+	for (const run of ordered) {
+		const head = run.rows[0];
+		const candidates = [...(calls.get(callKey(head, head.parent_call_id as string)) ?? [])];
+		const parent = parentCall(run, candidates.sort((a, b) => a.ts - b.ts), taken);
+		if (parent === null) continue;
+		taken.add(parent);
+		for (const row of run.rows) parentOf.set(row, parent);
 	}
 	const groups: AuditGroup[] = [];
 	const byParent = new Map<AuditRow, AuditGroup>();

@@ -100,6 +100,40 @@ describe("nestAuditRows (TD-5423)", () => {
 		expect(groups[0].workers.map((r) => r.id)).toEqual([3, 2]);
 	});
 
+	it("keeps a whole run under the delegate it began under, though a later one shares the id", () => {
+		// Review round 2: background delegate A (call_0) starts run A; the
+		// next reply's background delegate B is call_0 too, and run A's
+		// later rows come after B started. Nearest in time moved run A to B.
+		const groups = nestAuditRows([
+			child(8, 600, "run-a", "call_0"),
+			child(7, 450, "run-b", "call_0"),
+			child(6, 400, "run-a", "call_0"),
+			child(5, 350, "run-b", "call_0", { kind: "model_call", tool: null, tool_call_id: null }),
+			row(4, 300, { tool: "delegate", tool_call_id: "call_0" }),
+			child(3, 200, "run-a", "call_0"),
+			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
+		]);
+		expect(groups.map((g) => g.row.id)).toEqual([4, 1]);
+		expect(groups[0].workers.map((r) => r.id)).toEqual([7, 5]);
+		expect(groups[1].workers.map((r) => r.id)).toEqual([8, 6, 3]);
+	});
+
+	it("keeps a background run whole beside a later delegate that waited on its own run", () => {
+		// Delegate B (call_0) waited on its child, so its row is written
+		// last; run A began under the earlier background delegate A.
+		const groups = nestAuditRows([
+			row(9, 700, { tool: "delegate", tool_call_id: "call_0" }),
+			child(8, 600, "run-a", "call_0"),
+			child(7, 450, "run-b", "call_0"),
+			child(6, 350, "run-b", "call_0"),
+			child(3, 200, "run-a", "call_0"),
+			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
+		]);
+		expect(groups.map((g) => g.row.id)).toEqual([9, 1]);
+		expect(groups[0].workers.map((r) => r.id)).toEqual([7, 6]);
+		expect(groups[1].workers.map((r) => r.id)).toEqual([8, 3]);
+	});
+
 	it("never nests across sessions or files", () => {
 		const groups = nestAuditRows([
 			child(2, 90, "run-d", "call_0", { session_id: "s2" }),

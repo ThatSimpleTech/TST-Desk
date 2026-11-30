@@ -22163,3 +22163,22 @@ to the run; the screen, cursor and design-pick stores pair a computer-use
 call with its own result by id and are about this computer's screen, which a
 worker's call drives too; the permissions panel opens on a refusal of this
 computer's grants, which is accurate for a worker's call.
+
+**One parent per run.** Activity chose a parent per row (the latest earlier
+`delegate` or `workflow` call with the id), so a server that numbers every
+reply's calls from `call_0` put a background run's rows after a later delegate
+under that delegate, splitting the run; the Audit view's nearest-in-time moved
+the whole run there. The parent is now chosen once per run (`worker_id`) and
+every row of the run goes with it. Activity has the log order, so it is the
+latest earlier such call before the run's first row; none there, the run is
+drawn on its own, even if a later call shares the id. The Audit view has only
+each row's time, and a tool call's row is written when it ends: a background
+`delegate` ends as its worker starts, one that waited on its child ends after
+it. Runs are taken in the order they began; each takes the latest such call
+that ended at or before its first row (it surely began before the run), else
+the earliest that ended at or after its last row; a `delegate` call starts one
+run, so one already taken is passed over (a `workflow` starts one per task and
+checker). Chosen over adding a start time to `tool_calls`, which would change
+the chained schema for a view hint. Known limit: a background delegate whose
+run has no row on the page (filtered out by kind) is free, and a later
+same-id delegate's run could take it.
