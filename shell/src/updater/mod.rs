@@ -16,6 +16,7 @@ mod apply;
 mod drive;
 mod fetch;
 mod managed;
+mod managed_scan;
 mod network;
 mod plan;
 

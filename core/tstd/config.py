@@ -2394,7 +2394,6 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
             reason=f"its locks do not fit this computer's config.yaml ({e})",
             line=None,
             lock={},
-            updates_readable=True,
         )
         return _config_from_data(data, source, broken)
 

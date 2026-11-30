@@ -227,8 +227,9 @@ def _active_detail(config: ModelConfig) -> str:
     ):
         if values is not None:
             parts.append(f"allows {label}: " + (", ".join(values) if values else "none"))
-    if policy.updates.automatic is not None:
-        parts.append(f"automatic updates {'on' if policy.updates.automatic else 'off'}")
-    if policy.updates.channel_pin:
-        parts.append(f"stays on {policy.updates.channel_pin}.x")
+    updates = policy.effective_updates()
+    if updates.automatic is not None:
+        parts.append(f"automatic updates {'on' if updates.automatic else 'off'}")
+    if updates.channel_pin:
+        parts.append(f"stays on {updates.channel_pin}.x")
     return "; ".join(parts) + "." + "".join(" " + s for s in config.managed_refused)

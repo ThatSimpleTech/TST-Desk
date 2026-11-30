@@ -53,9 +53,25 @@ fn expand_home(text: &str) -> PathBuf {
 }
 
 pub fn load(data_dir: &Path) -> NetworkSettings {
-    std::fs::read_to_string(data_dir.join("config.yaml"))
+    let own = std::fs::read_to_string(data_dir.join("config.yaml"))
         .map(|text| from_yaml(&text))
-        .unwrap_or_default()
+        .unwrap_or_default();
+    pinned(own, &super::managed::read().network)
+}
+
+/// *own* with the machine policy's `network` pins over it (TD-5419), as the
+/// daemon applies them over config.yaml. `None` pins a key to none.
+pub fn pinned(
+    mut own: NetworkSettings,
+    pins: &std::collections::BTreeMap<String, Option<String>>,
+) -> NetworkSettings {
+    if let Some(ca_file) = pins.get("ca_file") {
+        own.ca_file = ca_file.as_deref().map(expand_home);
+    }
+    if let Some(proxy) = pins.get("proxy") {
+        own.proxy = proxy.clone();
+    }
+    own
 }
 
 /// Apply *settings* to a client being built. A CA file that cannot be read
@@ -170,5 +186,24 @@ mod tests {
         assert!(apply(reqwest::Client::builder(), &good)
             .and_then(|b| b.build().map_err(|e| e.to_string()))
             .is_ok());
+    }
+
+    #[test]
+    fn a_policy_pin_wins_over_config_yaml() {
+        let own = NetworkSettings {
+            ca_file: Some(PathBuf::from("/home/me/mine.pem")),
+            proxy: Some("http://mine.example:3128".into()),
+        };
+        let mut pins = std::collections::BTreeMap::new();
+        pins.insert(
+            "proxy".to_string(),
+            Some("http://corp.example:8080".to_string()),
+        );
+        pins.insert("ca_file".to_string(), None);
+        let merged = pinned(own, &pins);
+        assert_eq!(merged.proxy.as_deref(), Some("http://corp.example:8080"));
+        assert_eq!(merged.ca_file, None, "pinned to none");
+        let unpinned = pinned(NetworkSettings::default(), &Default::default());
+        assert_eq!(unpinned, NetworkSettings::default());
     }
 }

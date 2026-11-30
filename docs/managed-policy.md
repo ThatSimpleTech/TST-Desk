@@ -49,9 +49,19 @@ updates:
 
 Every section, and every key in `allow` and `updates`, may be left out.
 The file is one YAML document with no explicit tags (`!!bool` and the like).
-`automatic` is `true` or `false` (or `yes`/`no`, `on`/`off`), not a number,
-and `channel_pin` is quoted. Anything else makes the file unreadable, so the
-daemon and the updater, which read YAML a little differently, always agree.
+The updater reads only two parts of it, and so that it and TST Desk always
+agree, both read those parts line by line rather than as YAML:
+
+- `updates:` is written as indented lines, as above (not `updates: {...}`).
+  `automatic` is `true` or `false` (or `yes`/`no`, `on`/`off`), not a
+  number, and `channel_pin` is quoted.
+- A `network.proxy` or `network.ca_file` lock is written as its own line
+  under `lock:` (`network.proxy: "http://proxy.example:8080"`), or as
+  `network:` with `proxy:` / `ca_file:` lines under it. The updater uses
+  these over `config.yaml` too.
+
+Written any other way, the `updates:` block turns automatic updates off, and
+a network lock makes the file unreadable.
 
 - **`lock:`** pins config keys to a value. The value applies over the
   person's `config.yaml` every time it loads; their file is never changed.
@@ -103,9 +113,9 @@ know, or pins a value a key does not take, **fails closed**:
 - the shell runs nothing without asking, the sandbox is required with no
   network, remote attach is off, and every tool asks for approval;
 - no model host, MCP server or folder is allowed, so no chat can run;
-- automatic updates are off, unless the file is broken only by a `lock` or
-  `allow` entry: the updater checks only the file's shape and its
-  `updates:` section, so then updates follow what that section says;
+- updates follow the file's `updates:` lines, which both TST Desk and the
+  updater still read; if those lines cannot be read either, automatic
+  updates are off;
 - chats and their files stay readable.
 
 Doctor's `policy` row shows what the file pins and allows, why it was

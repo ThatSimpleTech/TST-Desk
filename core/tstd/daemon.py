@@ -2790,6 +2790,9 @@ class Daemon:
                     walk(item)
 
         walk(self.config.presets)
+        # TD-5419: Doctor asks no host the machine policy refuses.
+        policy = self.config.managed
+        urls = [u for u in urls if policy.host_allowed(u)]
         hosts = network_trust.https_hosts(urls)
         checked = hosts[:_TLS_HOSTS]
         results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))

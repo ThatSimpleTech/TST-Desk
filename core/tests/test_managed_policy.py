@@ -104,14 +104,17 @@ def test_a_file_that_does_not_parse_names_its_line(text: str, line: int, words: 
     assert words in policy.reason
 
 
-def test_updates_still_read_when_only_a_lock_is_wrong() -> None:
-    """The updater judges shape and updates only; both readers agree (DECISIONS)."""
+def test_updates_follow_their_own_lines_whatever_else_is_wrong() -> None:
+    """The updater reads only the updates block's lines (managed_scan); so
+    does the daemon, so both agree on any file (review rounds 3 and 4)."""
     policy = _policy("lock:\n  sandbox.nonsense: 1\nupdates:\n  automatic: true\n")
     assert policy.broken and policy.updates_readable
     assert policy.effective_updates().automatic is True
-    shape = _policy("lock: [1]\nupdates:\n  automatic: true\n")
-    assert shape.broken and not shape.updates_readable
-    assert shape.effective_updates().automatic is False
+    yaml_broken = _policy("lock: [1]\nupdates:\n  automatic: true\n")
+    assert yaml_broken.broken and yaml_broken.effective_updates().automatic is True
+    unreadable = _policy("updates:\n  automatic: sometimes\n")
+    assert not unreadable.updates_readable
+    assert unreadable.effective_updates().automatic is False
 
 
 def test_a_broken_file_allows_nothing() -> None:
@@ -304,9 +307,8 @@ def test_nothing_the_reader_throws_stops_the_load(text: str) -> None:
         ("updates:\n  automatic: 0b1\n", False, False),
         ("updates:\n  automatic: 1\n", False, False),
         ("updates:\n  automatic: !!bool no\n", False, False),
-        ("updates:\n  channel_pin: 09\n", False, False),
         ("updates: {automatic: true}\n---\nlock: {}\n", False, False),
-        ("lock:\n  1: x\nupdates: {automatic: false}\n", True, False),
+        ("lock:\n  1: x\nupdates:\n  automatic: false\n", True, False),
         ("lock:\n  ? [a]\n  : 1\n", True, None),
         ("lock:\n  sandbox.default: 2024-13-45\nupdates:\n  automatic: true\n", True, True),
     ],
@@ -324,3 +326,15 @@ def test_a_plain_yes_and_a_quoted_pin_still_read() -> None:
     policy = _policy("updates:\n  automatic: yes\n  channel_pin: '0.5'\n")
     assert policy.active and policy.updates.automatic is True
     assert policy.updates.channel_pin == "0.5"
+
+
+def test_an_unquoted_pin_turns_updates_off_on_both_sides() -> None:
+    policy = _policy("updates:\n  channel_pin: 09\n")
+    assert not policy.updates_readable and policy.effective_updates().automatic is False
+
+
+def test_a_network_lock_the_updater_would_read_otherwise_breaks_the_file() -> None:
+    ok = _policy('lock:\n  network.proxy: "http://proxy.example:8080"\n')
+    assert ok.active and ok.scan.network == {"proxy": "http://proxy.example:8080"}
+    flow = _policy('lock: {network.proxy: "http://proxy.example:8080"}\n')
+    assert flow.broken and "plain line" in flow.reason

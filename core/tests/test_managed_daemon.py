@@ -163,7 +163,9 @@ async def test_a_broken_policy_runs_at_its_most_restrictive(
     assert managed["state"] == "broken" and managed["line"] == 3
     assert managed["closed"] and all(str(WHERE) in s for s in managed["closed"])
     assert managed["allow"] == {"mcp_servers": [], "model_hosts": [], "workspace_roots": []}
-    assert managed["automatic_updates"] is False
+    # The file says nothing readable about updates: they follow the
+    # person's own setting, as the updater reads the same lines.
+    assert managed["automatic_updates"] is None
     row = next(c for c in report["checks"] if c["name"] == "policy")
     assert row["status"] == "fail" and row["fix"]
     assert opened["code"] == "managed_by_policy"
@@ -381,3 +383,36 @@ async def test_pairing_under_a_remote_lock_names_the_policy(start: Callable[[str
     if refused["code"] == "pairing_unavailable":
         # Only when pairing is unavailable for a reason before remote attach.
         assert "Tailscale" not in refused["message"]
+
+
+async def test_doctor_asks_no_host_the_policy_refuses(
+    start: Callable[[str], Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 4: the TLS row (TD-5424) probed every model host."""
+    from tstd import network_trust
+    from tstd.config import Preset
+
+    daemon: Daemon = await start("allow:\n  model_hosts: [models.corp.example]\n")
+    asked: list[str] = []
+
+    async def record(host: str, wait: float = 5.0) -> network_trust.TlsResult:
+        asked.append(host)
+        return network_trust.TlsResult(host, True, False, f"{host}: ok")
+
+    monkeypatch.setattr(network_trust, "probe", record)
+
+    def tier(url: str) -> TierConfig:
+        return TierConfig(
+            base_url=url,
+            slug="m",
+            input_price=0.0,
+            output_price=0.0,
+            cache_read_price=0.0,
+            context_window=8192,
+            max_output_tokens=1024,
+        )
+
+    ok, other = tier("https://models.corp.example/v1"), tier("https://api.other.example/v1")
+    daemon.config.presets["corp"] = Preset(label="Corp", brain=ok, worker=other, validator=ok)
+    await daemon._check_tls()
+    assert asked == ["models.corp.example"], asked

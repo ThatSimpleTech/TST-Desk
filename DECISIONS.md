@@ -21219,5 +21219,16 @@ plan left open:
   while `model_hosts` is set. A chat outside `workspace_roots` can still be
   read, renamed, archived or deleted. The window is sent what a broken file
   holds closed and which MCP servers are refused, and derives neither.
+- **One line rule for what the updater reads (review rounds 3 and 4).** Two
+  YAML readers (PyYAML, YAML 1.1; serde_yml over noyalib, 1.2) disagreed on
+  odd files however narrowly each was fenced: tags, merge keys, document
+  markers, a byte-order mark, line breaks, nesting depth. So the updater
+  reads no YAML at all: both sides read the `updates:` block and the
+  `network` locks by one small line rule (core/tstd/managed_scan.py,
+  shell/src/updater/managed_scan.rs), pinned by one fixture both test
+  suites run. Updates follow those lines even when the rest of the file is
+  broken; a network lock the YAML reader and the line rule read differently
+  makes the policy broken. The updater applies the network pins over
+  config.yaml, as the daemon does.
 - **Not built:** pre-seeding presets and keys (out of the story, as
   planned); registry and managed-preferences domains (a file serves all).

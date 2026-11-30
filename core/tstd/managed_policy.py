@@ -25,6 +25,7 @@ person who can run other software as themselves.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import stat
 import sys
@@ -43,6 +44,8 @@ from pydantic import (
     ValidationError,
     field_validator,
 )
+
+from .managed_scan import Scan, scan
 
 POLICY_NAME = "policy.yaml"
 
@@ -156,10 +159,14 @@ class ManagedPolicy:
     lock: dict[str, Any] = field(default_factory=dict)
     allow: AllowLists = field(default_factory=AllowLists)
     updates: UpdatesPolicy = field(default_factory=UpdatesPolicy)
-    # A broken file whose ``updates:`` section still reads: the updater
-    # judges only the file's shape and that section, so both readers agree
-    # on updates (DECISIONS, TD-5419).
-    updates_readable: bool = False
+    # The lines the updater reads too (managed_scan): updates and the
+    # pinned network keys, read alike by both (review rounds 3 and 4).
+    scan: Scan = field(default_factory=Scan)
+
+    @property
+    def updates_readable(self) -> bool:
+        """Whether the updates block reads; a broken file elsewhere does not matter."""
+        return not self.scan.updates_problem
 
     @property
     def active(self) -> bool:
@@ -231,9 +238,11 @@ class ManagedPolicy:
 
     def effective_updates(self) -> UpdatesPolicy:
         """Automatic updates off for a file whose shape is broken."""
-        if self.broken:
-            return self.updates if self.updates_readable else UpdatesPolicy(automatic=False)
-        return self.updates if self.active else UpdatesPolicy()
+        if self.state not in ("active", "broken"):
+            return UpdatesPolicy()
+        if self.scan.updates_problem:
+            return UpdatesPolicy(automatic=False)
+        return UpdatesPolicy(automatic=self.scan.automatic, channel_pin=self.scan.channel_pin)
 
 
 #: No policy file: nothing is pinned or restricted.
@@ -255,7 +264,9 @@ def read_policy(path: Path | None = None) -> ManagedPolicy:
     try:
         text = where.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        return ManagedPolicy(where, "broken", f"it could not be read ({type(exc).__name__})")
+        # The updater cannot read it either: automatic updates are off.
+        why = f"it could not be read ({type(exc).__name__})"
+        return ManagedPolicy(where, "broken", why, scan=Scan(updates_problem=why))
     return parse_policy(text, where)
 
 
@@ -290,16 +301,10 @@ def _shape_problem(text: str, node: Any) -> tuple[str, int] | None:
                 stack.append((value, (*path, str(getattr(key, "value", "")))))
         elif isinstance(current, yaml.SequenceNode):
             stack.extend((item, path) for item in current.value)
-        elif (
-            path == ("updates", "channel_pin")
-            and current.style is None
-            and current.value not in ("", "~", "null")
-        ):
-            return 'updates.channel_pin must be quoted, as "0.5"', current.start_mark.line + 1
     return None
 
 
-def parse_policy(text: str, where: Path) -> ManagedPolicy:
+def _parse_yaml(text: str, where: Path) -> ManagedPolicy:
     """*text* as a policy, or a broken one naming the line that failed.
 
     Never raises: anything the YAML reader throws (a bad tag, deep nesting)
@@ -316,7 +321,7 @@ def parse_policy(text: str, where: Path) -> ManagedPolicy:
         mark = getattr(exc, "problem_mark", None)
         line = mark.line + 1 if mark is not None else None
         reason = str(getattr(exc, "problem", None) or "it could not be read")
-        return _broken(where, reason, line, _updates_from_node(node))
+        return _broken(where, reason, line)
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = mark.line + 1 if mark is not None else None
@@ -330,63 +335,46 @@ def parse_policy(text: str, where: Path) -> ManagedPolicy:
         data = {}
     if not isinstance(data, dict):
         return ManagedPolicy(where, "broken", "it must be a mapping of lock, allow and updates", 1)
-    updates = readable_updates(data)
     try:
         parsed = PolicyFile.model_validate(data)
     except ValidationError as exc:
         first = exc.errors()[0]
         loc = tuple(first["loc"])
         named = ".".join(str(p) for p in loc)
-        return _broken(where, f"{named}: {first['msg']}", line_of(text, loc), updates)
+        return _broken(where, f"{named}: {first['msg']}", line_of(text, loc))
     problem = lock_problem(parsed.lock)
     if problem:
         key, why = problem
-        return _broken(where, f"lock.{key}: {why}", line_of(text, ("lock", key)), updates)
+        return _broken(where, f"lock.{key}: {why}", line_of(text, ("lock", key)))
     return ManagedPolicy(
         where, "active", lock=dict(parsed.lock), allow=parsed.allow, updates=parsed.updates
     )
 
 
-def _broken(
-    where: Path, reason: str, line: int | None, updates: UpdatesPolicy | None
-) -> ManagedPolicy:
-    return ManagedPolicy(
-        where,
-        "broken",
-        reason,
-        line,
-        updates=updates or UpdatesPolicy(),
-        updates_readable=updates is not None,
-    )
+def _broken(where: Path, reason: str, line: int | None) -> ManagedPolicy:
+    return ManagedPolicy(where, "broken", reason, line)
 
 
-def _updates_from_node(node: Any) -> UpdatesPolicy | None:
-    """``updates:`` alone from the composed file, when the rest cannot load."""
-    if not isinstance(node, yaml.MappingNode):
-        return None
-    for key, value in node.value:
-        if isinstance(key, yaml.ScalarNode) and key.value == "updates":
-            try:
-                section = _PolicyLoader("").construct_object(value, deep=True)
-                return UpdatesPolicy.model_validate({} if section is None else section)
-            except Exception:  # the section itself does not read
-                return None
-    return UpdatesPolicy()
-
-
-def readable_updates(data: dict[str, Any]) -> UpdatesPolicy | None:
-    """The ``updates:`` section when the file's shape holds, as the updater reads it."""
-    if not set(data) <= {"lock", "allow", "updates"}:
-        return None
-    if not isinstance(data.get("lock", {}), dict) or not isinstance(data.get("allow", {}), dict):
-        return None
-    section = data.get("updates")
-    try:
-        # Only null is an empty section: false, 0 or "" is broken, as the
-        # updater reads it (review round 2).
-        return UpdatesPolicy.model_validate({} if section is None else section)
-    except ValidationError:
-        return None
+def parse_policy(text: str, where: Path) -> ManagedPolicy:
+    """*text* as a policy: the YAML for the daemon, and the lines both the
+    daemon and the updater act on (updates, network pins) by managed_scan."""
+    lines = scan(text)
+    policy = dataclasses.replace(_parse_yaml(text, where), scan=lines)
+    if not policy.active:
+        return policy
+    # A network pin the updater would read otherwise, or not at all, makes
+    # the file broken: both must use the same proxy and CA file.
+    for key in ("proxy", "ca_file"):
+        pinned, value = policy.pinned(f"network.{key}")
+        read_alike = pinned == (key in lines.network) and (
+            not pinned or value == lines.network[key]
+        )
+        if lines.network_problem or not read_alike:
+            why = lines.network_problem or f"lock.network.{key} is not written as a plain line"
+            return dataclasses.replace(
+                policy, state="broken", reason=why, line=line_of(text, ("lock",)), lock={}
+            )
+    return policy
 
 
 def lock_problem(lock: dict[str, Any]) -> tuple[str, str] | None:
