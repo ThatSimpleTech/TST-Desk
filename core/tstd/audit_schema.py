@@ -32,13 +32,21 @@ WORKER_COLUMNS = ("worker_id", "parent_call_id")
 #: ledger decisions and its model calls. Its approvals name its tool call
 #: row (``approvals.tool_call``), so they carry no copy of the two ids.
 WORKER_TABLES = ("tool_calls", "decisions", "model_calls")
+#: Also v11, on a ``delegate`` or ``workflow`` call's own ``tool_calls`` row:
+#: the runs it started, their ``worker_id`` values separated by spaces, as
+#: the daemon said at spawn (``worker_run_started``). Call ids repeat across
+#: replies, so this, not ``parent_call_id``, is what joins a run to its call.
+SPAWNED_RUNS = "spawned_runs"
+#: Data columns added after the chain columns, in the order they were added.
+LATE_COLUMNS: dict[str, tuple[str, ...]] = {
+    **{t: WORKER_COLUMNS for t in WORKER_TABLES},
+    "tool_calls": (*WORKER_COLUMNS, SPAWNED_RUNS),
+}
 SCHEMA_V11 = "\n".join(
     f"ALTER TABLE {table} ADD COLUMN {column} TEXT;"
-    for table in WORKER_TABLES
-    for column in WORKER_COLUMNS
+    for table, columns in LATE_COLUMNS.items()
+    for column in columns
 )
-#: Data columns added after the chain columns, in the order they were added.
-LATE_COLUMNS: dict[str, tuple[str, ...]] = {t: WORKER_COLUMNS for t in WORKER_TABLES}
 
 #: Each chained table's data columns, in schema order; every one also has
 #: :data:`CHAIN_COLUMNS`.
@@ -55,6 +63,7 @@ DATA_COLUMNS: dict[str, tuple[str, ...]] = {
         "result_hash",
         "ts",
         *WORKER_COLUMNS,
+        SPAWNED_RUNS,
     ),
     "decisions": (
         "session_id",

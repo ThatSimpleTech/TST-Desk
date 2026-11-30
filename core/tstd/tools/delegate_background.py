@@ -22,6 +22,7 @@ from ..worker_jobs import CURRENT_JOB, WorkerJob
 from .delegate import ChildTask, bound_runtime, run_child_task
 from .delegate_child import WorkerLimits, resolve_kind
 from .delegate_named import resolve_named_worker
+from .delegate_relay import announce_run, worker_tag
 from .delegate_worktree import close_child_tree, open_child_tree
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
@@ -135,10 +136,29 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
         job.cost_usd += cost
         await jobs.changed(job, progress=True)
 
+    # TD-5423: the run is named now and announced below, while its delegate
+    # call is being dispatched: it may wait for a slot until after that call
+    # returned, and a later call may have the same id.
+    tag = worker_tag(spec.call_id, spec.parent_call_id)
+    job.run_id = tag.worker_id
     ready = replace(
-        spec, opened=tree, limits=limits, steps=job.steps, progress=progress, isolate_writer=True
+        spec,
+        opened=tree,
+        limits=limits,
+        steps=job.steps,
+        progress=progress,
+        isolate_writer=True,
+        tag=tag,
     )
-    job.handle = asyncio.create_task(_run(parent, job, ready, settings.max_running))
+    announced = asyncio.Event()
+    job.handle = asyncio.create_task(_run(parent, job, ready, settings.max_running, announced))
+    # The task exists first, so a cancel landing here leaves a worker the
+    # usual stops reach; it waits for the announcement, so none of its
+    # events comes before it.
+    try:
+        await announce_run(parent, tag)
+    finally:
+        announced.set()
     await jobs.changed(job)
     where = (
         f" It works in its own worktree on branch {tree.branch}, from your last commit: "
@@ -152,13 +172,16 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
     )
 
 
-async def _run(parent: Session, job: WorkerJob, spec: ChildTask, max_running: int) -> None:
+async def _run(
+    parent: Session, job: WorkerJob, spec: ChildTask, max_running: int, announced: asyncio.Event
+) -> None:
     """The worker's task: wait for a slot, run, settle. Never raises."""
     # Its own task's context: a card the child waits on reads who stopped it.
     CURRENT_JOB.set(job)
     jobs = parent.workers
     started = False
     try:
+        await announced.wait()
         while jobs.running_count() >= max_running:
             await jobs.wait_change()
         job.state = "running"

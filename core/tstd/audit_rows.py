@@ -143,7 +143,8 @@ def _row(spec: Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> Au
         raise ValueError(f"{spec.table} row {rowid} has no usable session")
     fields: dict[str, DetailValue] = {}
     for name, value in shared.items():
-        shown = _shown(value, limit)
+        # The runs a call started are ids the view joins on: never cut.
+        shown = _shown(value, None if name == "spawned_runs" else limit)
         if name in NUMERIC:
             if shown is not None and (isinstance(shown, str) or not 0 <= shown <= LAST_TS):
                 raise ValueError(

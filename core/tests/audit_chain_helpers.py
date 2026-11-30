@@ -32,13 +32,13 @@ def as_build(version: int) -> Iterator[None]:
     """Within the block, this process is an older build whose schema stops at ``version``.
 
     Its migrations and its expected columns both stop there: a build before
-    v11 (TD-5423) knew no worker columns, so its rows never named them.
+    v11 (TD-5423) knew no worker columns (nor ``spawned_runs``), so its rows
+    never named them.
     """
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(audit_module, "MIGRATIONS", MIGRATIONS[:version])
         if version < 11:
-            late = audit_schema.WORKER_COLUMNS
-            for table in audit_schema.WORKER_TABLES:
+            for table, late in dict(audit_schema.LATE_COLUMNS).items():
                 kept = tuple(c for c in audit_schema.DATA_COLUMNS[table] if c not in late)
                 mp.setitem(audit_schema.DATA_COLUMNS, table, kept)
                 mp.setitem(audit_schema.LATE_COLUMNS, table, ())

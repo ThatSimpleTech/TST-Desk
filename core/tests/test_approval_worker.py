@@ -71,7 +71,11 @@ class TestTheCard:
 
         assert card.worker is not None
         assert card.worker.via == "delegate" and card.worker.kind == "worker"
-        assert card.worker.id == "call_ab12" and card.worker.parent_call_id == "call_ab12"
+        # TD-5423: the run, not the call (call ids repeat); the card says it
+        # as relayed events do, and the call that started it.
+        assert card.worker.id.startswith("run-") and card.worker.id == card.worker_id
+        assert card.worker.parent_call_id == "call_ab12" == card.parent_call_id
+        assert card.tool_call_id.startswith(f"{card.worker_id}/")
         assert card.worker.index is None and card.worker.agent is None
         assert card.worker.label == "Run the test suite and report what fails"
         assert card.worker.tier == "worker"
@@ -101,7 +105,8 @@ class TestTheCard:
         assert card.worker is not None
         assert card.worker.via == "workflow"
         assert card.worker.index == 2 and card.worker.label == "API module"
-        assert card.worker.parent_call_id == "call_wf" and card.worker.id == "call_wf.2"
+        assert card.worker.parent_call_id == "call_wf" == card.parent_call_id
+        assert card.worker.id == card.worker_id and card.worker_id.startswith("run-")
         assert card.summary.startswith("Worker 2: ")
 
     async def test_the_sessions_own_card_is_as_it_was(self, tmp_path: Path) -> None:

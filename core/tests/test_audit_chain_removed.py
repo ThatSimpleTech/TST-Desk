@@ -22,7 +22,7 @@ from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, V9_TABLES
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_marker import MARKER_FILE, chain_begun_account
-from tstd.audit_schema import WORKER_COLUMNS, WORKER_TABLES
+from tstd.audit_schema import LATE_COLUMNS
 from tstd.audit_verify import REMOVED_WHY
 
 _NULL_CHAIN = "".join(
@@ -92,9 +92,9 @@ def test_without_a_keychain_the_marker_is_a_0600_file(db: Path) -> None:
 def test_a_downgraded_schema_running_v9_again_is_reported(db: Path) -> None:
     _chained_log(db)
     drops = "".join(f"ALTER TABLE {t} DROP COLUMN {c};" for t in V9_TABLES for c in CHAIN_COLUMNS)
-    # v11's worker columns (TD-5423) go too: the steps from v9 on run again.
+    # v11's columns (TD-5423) go too: the steps from v9 on run again.
     drops += "".join(
-        f"ALTER TABLE {t} DROP COLUMN {c};" for t in WORKER_TABLES for c in WORKER_COLUMNS
+        f"ALTER TABLE {t} DROP COLUMN {c};" for t, late in LATE_COLUMNS.items() for c in late
     )
     raw(
         db,

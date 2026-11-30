@@ -13,7 +13,10 @@ subscriber of the parent's log or none: a cancel of the worker waits until
 it was delivered (:func:`deliver_whole`). Every one carries
 ``worker_id`` (this child's run) and ``parent_call_id`` (the ``delegate``
 or ``workflow`` call that started it), and its id is ``<worker_id>/<the
-child's own id>``, unique to the run.
+child's own id>``, unique to the run. Before any of them, the run itself
+is announced once, while the call that starts it is being dispatched
+(:func:`announce_run`): that is what links the run to that one call, since
+call ids repeat.
 
 The parent's log is the audit record: the writer subscribed to it records
 the calls in ``tool_calls`` and ``decisions`` with the two ids, and an
@@ -33,7 +36,7 @@ from dataclasses import dataclass
 from functools import partial
 from typing import Any, Literal
 
-from ..protocol import DaemonEvent, DecisionLogged
+from ..protocol import DaemonEvent, DecisionLogged, WorkerRunStarted
 from ..protocol import ToolCall as ToolCallEvent
 from ..protocol import ToolResult as ToolResultEvent
 from ..session import Session, SessionEventLog
@@ -60,6 +63,26 @@ def worker_tag(call_id: str, parent_call_id: str) -> WorkerTag:
         worker_id=f"run-{uuid.uuid4().hex[:12]}",
         parent_call_id=parent_call_id or call_id or None,
     )
+
+
+async def announce_run(parent: Session, tag: WorkerTag) -> None:
+    """Say on the parent's log which call started this run (TD-5423).
+
+    Called while that call is being dispatched, so the call it names is the
+    latest ``tool_call`` with that id: Activity nests the run under it and
+    the audit writer records the run on that call's own row. Delivered
+    whole, like the run's own events: a run whose link was lost would stand
+    alone. A run with no parent call (a test's bare child) is not announced.
+    """
+    if tag.parent_call_id is None:
+        return
+    event = WorkerRunStarted(
+        session_id=parent.id,
+        worker_id=tag.worker_id,
+        parent_call_id=tag.parent_call_id,
+        seq=1,
+    )
+    await deliver_whole(parent.event_log, event, _delivered)
 
 
 async def _decision_class(
@@ -92,6 +115,8 @@ NOT_FINISHED_STOPPED = (
     "Not finished: the worker was stopped during this call. It may have partly run; "
     "check before running it again."
 )
+# One stopped while its approval card was still open never ran.
+NOT_RUN_AT_CARD = "Not run: the worker was stopped while this call waited for approval."
 
 
 def _not_finished_failed(error: BaseException) -> str:
@@ -99,6 +124,10 @@ def _not_finished_failed(error: BaseException) -> str:
         f"Not finished: the worker failed during this call ({type(error).__name__}). "
         "It may have partly run; check before running it again."
     )
+
+
+def _delivered() -> None:
+    """A decision or a run's start needs no bookkeeping once it was delivered."""
 
 
 async def deliver_whole(log: SessionEventLog, event: DaemonEvent, then: Callable[[], None]) -> None:
@@ -179,12 +208,23 @@ class CallRelay:
         )
 
     async def settle(self, error: BaseException) -> None:
-        """Answer each call the batch left open when *error* ended it."""
+        """Answer each call the batch left open when *error* ended it.
+
+        A stopped call whose approval card was still open is answered
+        ``approval_stopped``: nobody approved it and it never ran. One that
+        was running (approved, or needing no approval) is ``cancelled``, so
+        Activity keeps an approval the person gave (review round 3).
+        """
         stopped = isinstance(error, asyncio.CancelledError)
-        output = NOT_FINISHED_STOPPED if stopped else _not_finished_failed(error)
-        code = "cancelled" if stopped else "worker_failed"
         while self._open:
-            await self._emit(self._open[0], status="error", output=output, error_code=code)
+            call_id = self._open[0]
+            if stopped and self._parent.take_cut_card(call_id):
+                output, code = NOT_RUN_AT_CARD, "approval_stopped"
+            elif stopped:
+                output, code = NOT_FINISHED_STOPPED, "cancelled"
+            else:
+                output, code = _not_finished_failed(error), "worker_failed"
+            await self._emit(call_id, status="error", output=output, error_code=code)
 
     async def _emit(self, call_id: str, **fields: Any) -> None:
         """One result, delivered whole; the call is answered only once it was."""
@@ -197,10 +237,6 @@ class CallRelay:
             **fields,
         )
         await deliver_whole(self._parent.event_log, event, partial(self._open.remove, call_id))
-
-
-def _delivered() -> None:
-    """A decision needs no bookkeeping once it was delivered."""
 
 
 def relay_decisions(child: Session, parent: Session, tag: WorkerTag) -> None:

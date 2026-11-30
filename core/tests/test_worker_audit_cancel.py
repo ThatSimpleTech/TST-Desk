@@ -73,8 +73,9 @@ async def test_a_run_cancelled_at_its_card_records_the_call(tmp_path: Path) -> N
 
     [result] = _one_result_each(parent)
     assert result.tool_call_id == card.tool_call_id
-    assert (result.status, result.error_code) == ("error", "cancelled")
-    assert result.output.startswith("Not finished")
+    # Its card was still open: nobody approved it and it never ran (round 3).
+    assert (result.status, result.error_code) == ("error", "approval_stopped")
+    assert result.output.startswith("Not run")
     [(name, call_id, _cls, status, worker_id, parent_call)] = _calls(db)
     assert (name, call_id, status, parent_call) == ("shell", card.tool_call_id, "error", "c_x")
     assert worker_id == result.worker_id
@@ -97,7 +98,7 @@ async def test_a_run_stopped_after_one_of_two_calls_records_both(tmp_path: Path)
     results = _one_result_each(parent)
     assert [(r.status, r.error_code) for r in results] == [
         ("success", None),
-        ("error", "cancelled"),
+        ("error", "approval_stopped"),
     ]
     assert "hello from notes" in results[0].output
     rows = _calls(db)

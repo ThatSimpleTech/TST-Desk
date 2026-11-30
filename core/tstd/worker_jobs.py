@@ -77,6 +77,9 @@ class WorkerJob:
     #: TST Desk for delegate_stop and a turn's end, the connection for the
     #: window's Stop on it.
     stopped_by: Approver = TST_DESK
+    #: Its run's ``worker_id`` (TD-5423), named at spawn: the id its cards,
+    #: relayed calls and audit rows carry. ``w-1`` is only the handle.
+    run_id: str = ""
     _shown_at: float = 0.0
 
     @property
@@ -147,8 +150,9 @@ class WorkerJobs:
     def get(self, worker_id: str) -> WorkerJob | None:
         return self._jobs.get(worker_id)
 
-    def by_call(self, call_id: str) -> WorkerJob | None:
-        return next((j for j in self._jobs.values() if j.call_id == call_id), None)
+    def by_run(self, run_id: str) -> WorkerJob | None:
+        """The worker running *run_id*: call ids repeat (``call_0``), runs do not."""
+        return next((j for j in self._jobs.values() if run_id and j.run_id == run_id), None)
 
     def all(self) -> list[WorkerJob]:
         return list(self._jobs.values())
@@ -203,9 +207,9 @@ class WorkerJobs:
             )
         )
 
-    async def asking(self, call_id: str, waiting: bool) -> None:
+    async def asking(self, run_id: str, waiting: bool) -> None:
         """A worker's approval card opened (or closed)."""
-        job = self.by_call(call_id)
+        job = self.by_run(run_id)
         if job is None or not job.live:
             return
         job.state = "awaiting_approval" if waiting else "running"
@@ -236,8 +240,10 @@ class WorkerJobs:
             await self._end(job, why)
 
     async def _end(self, job: WorkerJob, why: str, by: Approver = TST_DESK) -> None:
-        job.stopped = job.stopped or why
-        job.stopped_by = by
+        if job.stopped is None:
+            # The first stop says who: a second one landing before the first
+            # cancel finished stops nothing more (review round 3).
+            job.stopped, job.stopped_by = why, by
         task = job.handle
         if task is not None and not task.done():
             task.cancel()

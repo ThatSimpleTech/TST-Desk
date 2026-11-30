@@ -328,8 +328,10 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V10,
     # v11 adds worker_id and parent_call_id to tool_calls, decisions and
     # model_calls (TD-5423): a delegate, workflow task or checker child's
-    # rows say which run wrote them and which call started it. Rows already
-    # there keep NULLs, which the chain leaves out of a row's hash.
+    # rows say which run wrote them and which call started it; and
+    # spawned_runs to tool_calls: the runs a delegate or workflow call
+    # started. Rows already there keep NULLs, which the chain leaves out of
+    # a row's hash.
     SCHEMA_V11,
 )
 
@@ -585,11 +587,15 @@ class AuditStore(KeepingStore):
         approvals: Sequence[ApprovalDecision] = (),
         worker_id: str | None = None,
         parent_call_id: str | None = None,
+        spawned_runs: Sequence[str] = (),
     ) -> int:
         """Record a tool call and its outcome. Arguments are scrubbed first.
 
         ``worker_id`` and ``parent_call_id`` are set for a child's call
         (TD-5423): which run made it, and the call that started that run.
+        ``spawned_runs`` are the runs a ``delegate`` or ``workflow`` call
+        started, as the daemon announced them while it ran: what joins a
+        run's rows to this one row, since call ids repeat.
         ``allowed_by`` names the read-only shell list entries that let the
         call run without asking (TD-5103). They go in ``allowed_calls`` in
         the same transaction, against this row's id. ``approvals`` are the
@@ -609,6 +615,8 @@ class AuditStore(KeepingStore):
             "result_hash": _result_hash(result_output),
             "ts": ts or time.time(),
             **_worker_values(worker_id, parent_call_id),
+            # NULL, not "", when it started none: left out of the row's hash.
+            **({"spawned_runs": " ".join(spawned_runs)} if spawned_runs else {}),
         }
 
         allowed = (

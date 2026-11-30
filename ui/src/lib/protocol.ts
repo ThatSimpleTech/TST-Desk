@@ -1316,6 +1316,9 @@ export interface AuditRow {
   worker_id?: string | null;
   /** TD-5423: the `delegate` or `workflow` call that started that child. */
   parent_call_id?: string | null;
+  /** TD-5423: on a `delegate` or `workflow` call's own row, the runs it
+   *  started, their `worker_id` values separated by spaces. */
+  spawned_runs?: string | null;
   summary: string;
   detail: Record<string, string | number | null>;
 }
@@ -2046,6 +2049,10 @@ export interface ApprovalRequest extends DaemonEvent {
   proposed_always_allow?: PolicyRuleSummary | null;
   /** TD-5268: the child that is asking; absent for the session's own agent. */
   worker?: ApprovalWorker | null;
+  /** TD-5423: the child's run and the call that started it, as on its
+   *  relayed `tool_call`: the card goes with that run. */
+  worker_id?: string | null;
+  parent_call_id?: string | null;
   /** TD-5294: what a shell call would run in. Absent: not a shell call. */
   sandbox?: ApprovalSandbox | null;
 }
@@ -3618,6 +3625,17 @@ export interface WorkerResult extends DaemonEvent {
   stopped?: string | null;
 }
 
+/** TD-5423: a `delegate` or `workflow` call started a child's run. Logged
+ *  once per run, at spawn, while that call is being dispatched, so the call
+ *  it names is the latest earlier `tool_call` with `parent_call_id`. Every
+ *  event of the run carries the same `worker_id`. */
+export interface WorkerRunStarted extends DaemonEvent {
+  type: "worker_run_started";
+  session_id: string;
+  worker_id: string;
+  parent_call_id: string;
+}
+
 /** A session's worktree changed: made, set up, or closed (TD-5126). */
 export interface WorktreeState extends DaemonEvent {
   type: "worktree_state";
@@ -4056,6 +4074,7 @@ export type DaemonEventUnion =
   | ScheduleProposalDecision
   | WorkerJobs
   | WorkerResult
+  | WorkerRunStarted
   | McpImportPreview
   | MachineList
   | ApiKeyValidated

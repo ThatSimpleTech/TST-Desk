@@ -65,6 +65,7 @@ KINDS: dict[AuditKind, Kind] = {
                 "decision": "status",
                 "tool_call_id": "tool_call_id",
                 **_WORKER,
+                "spawned_runs": "spawned_runs",
             },
             lambda r: f"{_text(r['tool'])} ({_text(r['decision'])})",
             ("allowed_calls", "approvals"),
@@ -127,6 +128,7 @@ SHARED = (
     "tool_call_id",
     "worker_id",
     "parent_call_id",
+    "spawned_runs",
 )
 #: Shared fields that are numbers, not text.
 NUMERIC = frozenset({"approval_ts"})

@@ -13,11 +13,19 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+import pytest
+
 from tests.audit_chain_helpers import as_build, kept_files, raw
 from tstd.audit import MIGRATIONS, AuditStore, audit_db_path
 from tstd.audit_queries import export_rows
 from tstd.audit_rows import read_all
-from tstd.audit_schema import LATE_COLUMNS, WORKER_COLUMNS, WORKER_TABLES, expected_columns
+from tstd.audit_schema import (
+    LATE_COLUMNS,
+    SPAWNED_RUNS,
+    WORKER_COLUMNS,
+    WORKER_TABLES,
+    expected_columns,
+)
 from tstd.audit_structure import expected_master, read_master, structure_problem
 from tstd.audit_wire import ROW_COLUMNS, AuditFilters
 
@@ -41,11 +49,13 @@ def _v10_log(db: Path) -> None:
         conn.close()
 
 
-def test_v11_adds_the_two_columns_after_the_chain_columns() -> None:
-    assert "worker_id" in MIGRATIONS[10]
+def test_v11_adds_its_columns_after_the_chain_columns() -> None:
+    assert "worker_id" in MIGRATIONS[10] and SPAWNED_RUNS in MIGRATIONS[10]
+    assert LATE_COLUMNS["tool_calls"] == (*WORKER_COLUMNS, SPAWNED_RUNS)
     for table in WORKER_TABLES:
-        assert LATE_COLUMNS[table] == WORKER_COLUMNS
-        assert expected_columns(table)[-2:] == WORKER_COLUMNS
+        late = LATE_COLUMNS[table]
+        assert late[:2] == WORKER_COLUMNS
+        assert expected_columns(table)[-len(late) :] == late
 
 
 def test_a_v10_log_with_chained_rows_still_verifies_after_v11(tmp_path: Path) -> None:
@@ -145,6 +155,7 @@ def test_a_kept_file_from_before_v11_still_reads_with_empty_worker_columns(
         rows = read_all(store, AuditFilters(), tmp_path)
         calls = [r for r in rows if r.kind == "tool_call"]
         assert calls and all(r.worker_id is None and r.parent_call_id is None for r in calls)
+        assert all(r.spawned_runs is None for r in calls)
         usage = export_rows(store, tmp_path)
         assert usage and all(r["worker_id"] is None for r in usage)
     finally:
@@ -153,4 +164,75 @@ def test_a_kept_file_from_before_v11_still_reads_with_empty_worker_columns(
 
 def test_the_export_has_the_two_columns() -> None:
     at = ROW_COLUMNS.index("tool_call_id")
-    assert ROW_COLUMNS[at + 1 : at + 3] == ("worker_id", "parent_call_id")
+    assert ROW_COLUMNS[at + 1 : at + 4] == ("worker_id", "parent_call_id", SPAWNED_RUNS)
+
+
+def _delegate_row(store: AuditStore, runs: tuple[str, ...]) -> int:
+    return store.append_tool_call(
+        "s1", "call_0", "delegate", {}, "A", "success", "ok", 1001.0, spawned_runs=runs
+    )
+
+
+def test_the_runs_a_call_started_are_on_its_row_chained_and_shown(tmp_path: Path) -> None:
+    """``spawned_runs`` (round 3) is a data column: hashed, read whole, exported."""
+    db = audit_db_path(tmp_path)
+    store = AuditStore(db)
+    store.append_session("s1", "/ws", 1000.0)
+    _delegate_row(store, ("run-a", "run-b"))
+    store.append_tool_call("s1", "call_1", "fs_read", {}, "A", "success", "x", 1002.0)
+    try:
+        assert store.verify_chain().ok
+        rows = read_all(store, AuditFilters(kinds=["tool_call"]))
+        assert sorted((r.tool, r.spawned_runs) for r in rows) == [
+            ("delegate", "run-a run-b"),
+            ("fs_read", None),
+        ]
+    finally:
+        store.close()
+    raw(db, "UPDATE tool_calls SET spawned_runs = 'run-z' WHERE id = 1;")
+    store = AuditStore(db)
+    try:
+        bad = store.verify_chain().first_bad
+        assert bad is not None and (bad.table, bad.rowid) == ("tool_calls", 1)
+    finally:
+        store.close()
+
+
+def test_a_kept_write_keeps_the_runs_its_call_started(tmp_path: Path) -> None:
+    db = audit_db_path(tmp_path)
+    store = AuditStore(db)
+    store.append_session("s1", "/ws", 1.0)
+    store._conn.execute("PRAGMA busy_timeout=50")
+    other = sqlite3.connect(db, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            _delegate_row(store, ("run-a",))
+        (row,) = read_all(store, AuditFilters(tool="delegate"))
+        assert (row.source, row.spawned_runs) == ("kept audit writes", "run-a")
+    finally:
+        other.rollback()
+        other.close()
+    try:
+        (row,) = read_all(store, AuditFilters(tool="delegate"))
+        assert (row.source, row.spawned_runs) == ("audit.db", "run-a")
+        assert store.verify_chain().ok
+    finally:
+        store.close()
+
+
+def test_a_set_aside_file_still_names_the_runs_its_calls_started(tmp_path: Path) -> None:
+    db = audit_db_path(tmp_path)
+    store = AuditStore(db)
+    store.append_session("s1", "/ws", 1.0)
+    _delegate_row(store, ("run-a",))
+    store.close()
+    # A changed structure: the file is set aside and a new audit.db started.
+    raw(db, "CREATE TRIGGER forge AFTER INSERT ON turns BEGIN SELECT 1; END;")
+    store = AuditStore(db)
+    try:
+        (kept,) = kept_files(db)
+        (row,) = read_all(store, AuditFilters(tool="delegate"), tmp_path)
+        assert (row.source, row.spawned_runs) == (kept.name, "run-a")
+    finally:
+        store.close()

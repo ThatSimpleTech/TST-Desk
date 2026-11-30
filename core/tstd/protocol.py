@@ -2738,9 +2738,30 @@ class ToolCall(DaemonEvent):
     # TD-5423: set when a delegate, workflow task or checker child made the
     # call: ``worker_id`` names that child's run, ``parent_call_id`` the
     # ``delegate`` or ``workflow`` call that started it. The child's events
-    # are relayed onto the parent's log, so a window nests them there.
+    # are relayed onto the parent's log; a window nests them under the call
+    # its ``worker_run_started`` named, never by matching this id.
     worker_id: str | None = None
     parent_call_id: str | None = None
+
+
+class WorkerRunStarted(DaemonEvent):
+    """A ``delegate`` or ``workflow`` call started a child's run (TD-5423).
+
+    Logged on the parent's log once per run, at spawn, while that call is
+    the one being dispatched: a foreground ``delegate``, a ``workflow``
+    task or checker, or a background ``delegate`` (whose run may wait for a
+    slot after its call returned). So the call it names is the latest
+    earlier ``tool_call`` with ``parent_call_id``: call ids repeat across
+    replies (``call_0``), and this is what says which one started the run.
+    Every event of the run carries the same ``worker_id``; the audit writer
+    records the run on that call's own ``tool_calls`` row
+    (``spawned_runs``).
+    """
+
+    type: Literal["worker_run_started"] = "worker_run_started"
+    session_id: str
+    worker_id: str
+    parent_call_id: str
 
 
 class WorkerStep(BaseModel):
@@ -2858,10 +2879,10 @@ class ApprovalWorker(BaseModel):
 
     A ``delegate`` or ``workflow`` child's call parks on its parent's
     session, and the card used to read as if the session's own agent had
-    asked. ``id`` is the prefix of the child's tool-call ids;
-    ``parent_call_id`` is the ``delegate`` or ``workflow`` call that started
-    it, so a window can drop the card when that call returns. ``tier`` is
-    the tier's name, never a model slug.
+    asked. ``id`` is the child's run (its ``worker_id`` since TD-5423, the
+    prefix of its tool-call ids); ``parent_call_id`` is the ``delegate`` or
+    ``workflow`` call that started it. ``tier`` is the tier's name, never a
+    model slug.
     """
 
     id: str
@@ -2929,6 +2950,10 @@ class ApprovalRequest(DaemonEvent):
     # TD-5268: the child that is asking. None: the session's own agent.
     # Additive; an older viewer reads the same thing in ``summary``.
     worker: ApprovalWorker | None = None
+    # TD-5423: the child's run and the call that started it, as on its
+    # relayed ``tool_call``: a window puts the card with that run.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
 
     @field_validator("summary")
     @classmethod
@@ -5949,6 +5974,7 @@ DaemonEventT = Annotated[
     | ScheduleProposalDecision
     | WorkerJobs
     | WorkerResult
+    | WorkerRunStarted
     | SteeringDecision
     | SessionList
     | PolicyRules
@@ -6242,6 +6268,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "schedule_proposal_decision",
         "worker_jobs",
         "worker_result",
+        "worker_run_started",
         "steering_decision",
         "session_list",
         "policy_rules",

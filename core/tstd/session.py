@@ -490,6 +490,11 @@ class Session:
         # TD-5421: where each decided approval is recorded (the audit writer
         # sets it when it attaches); None records nothing.
         self.approval_recorder: Callable[[ApprovalDecision], None] | None = None
+        # TD-5423: a worker's calls whose card was still open when its run
+        # was stopped. The relay answers each such call ``approval_stopped``
+        # (and takes it out), so Activity can tell a card nobody answered
+        # from one approved before the run was stopped mid-call.
+        self._cut_worker_cards: set[str] = set()
         # TD-5121: ask_user questions parked the same way, by tool call id.
         # Skip-all never answers one; only answer_question, Stop or cancel.
         self.pending_questions: dict[str, PendingQuestion] = {}
@@ -1028,6 +1033,8 @@ class Session:
                 reason=reason,
                 proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
                 worker=worker,
+                worker_id=worker.id if worker is not None else None,
+                parent_call_id=worker.parent_call_id or None if worker is not None else None,
                 sandbox=self._approval_sandbox(tool.name, arguments),
                 diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
                 seq=1,
@@ -1041,8 +1048,21 @@ class Session:
         await self.workers.asking(worker.id, True)
         try:
             return await self._await_approval_resolution(tool_call_id, fut)
+        except asyncio.CancelledError:
+            # Its run was stopped here. A card decided just before keeps
+            # its decision, as the audit does (_record_cut_card).
+            if not fut.done() or fut.cancelled():
+                self._cut_worker_cards.add(tool_call_id)
+            raise
         finally:
             await self.workers.asking(worker.id, False)
+
+    def take_cut_card(self, tool_call_id: str) -> bool:
+        """Whether a worker's call was stopped at its open card; asked once (TD-5423)."""
+        if tool_call_id not in self._cut_worker_cards:
+            return False
+        self._cut_worker_cards.discard(tool_call_id)
+        return True
 
     def _approval_sandbox(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         """What a shell call on this card would run in (TD-5294)."""

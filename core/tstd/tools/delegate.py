@@ -77,7 +77,14 @@ from .delegate_named import (
     resolve_named_worker,
     worker_tier,
 )
-from .delegate_relay import CallRelay, child_call_id, relay_decisions, worker_tag
+from .delegate_relay import (
+    CallRelay,
+    WorkerTag,
+    announce_run,
+    child_call_id,
+    relay_decisions,
+    worker_tag,
+)
 from .delegate_worktree import (
     bind_child_root,
     branch_diff,
@@ -177,6 +184,10 @@ class ChildTask:
     limits: WorkerLimits | None = None
     steps: list[WorkerStep] | None = None
     progress: Callable[[float], Awaitable[None]] | None = None
+    # TD-5423: a background worker's run, named and announced at spawn while
+    # its delegate call was dispatched. None: named when the child starts,
+    # which for a foreground child is during its call.
+    tag: WorkerTag | None = None
 
 
 @dataclass(frozen=True)
@@ -406,6 +417,7 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
             label=spec.label,
             limits=spec.limits,
             progress=spec.progress,
+            tag=spec.tag,
         )
     except HandlerRefusal as e:
         await close_child_tree(own_tree, spec.task, steps)
@@ -484,9 +496,19 @@ async def _child_loop(
     label: str = "",
     limits: WorkerLimits | None = None,
     progress: Callable[[float], Awaitable[None]] | None = None,
+    tag: WorkerTag | None = None,
 ) -> _ChildEnd:
-    """:func:`run_worker_child`'s loop, also saying why it stopped early."""
+    """:func:`run_worker_child`'s loop, also saying why it stopped early.
+
+    *tag* is the run a background worker was given at spawn; without one the
+    run is named and announced here, while its call is being dispatched.
+    """
     parent, runtime = bound_runtime(parent, "delegate")
+    # TD-5423: the run is named first, so its cards, calls and rows all carry
+    # it, and announced before any of them, so they are linked to its call.
+    if tag is None:
+        tag = worker_tag(call_id, parent_call_id)
+        await announce_run(parent, tag)
 
     from ..cost import CostTracker
     from ..loop import _tool_message_content, dispatch_worker_child_tools
@@ -515,8 +537,9 @@ async def _child_loop(
         parent_dispatcher,
         child_dispatcher,
         ApprovalWorker(
-            id=call_id,
-            parent_call_id=parent_call_id or call_id,
+            # The run, not the call: call ids repeat (TD-5423).
+            id=tag.worker_id,
+            parent_call_id=tag.parent_call_id or "",
             via="workflow" if index is not None or source == "check" else "delegate",
             kind="check" if source == "check" else kind,
             agent=named.name if named is not None else None,
@@ -583,7 +606,6 @@ async def _child_loop(
     child.delegate_runtime = child_runtime
     # TD-5423: the child's calls and decisions go on the parent's log, tagged,
     # so the parent's audit writer records them and its window nests them.
-    tag = worker_tag(call_id, parent_call_id)
     relay_decisions(child, parent, tag)
 
     last_text = ""
