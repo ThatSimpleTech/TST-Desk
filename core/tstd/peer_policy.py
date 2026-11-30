@@ -176,6 +176,11 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         # computer's call, as for its config (trust_workspace_config).
         "decide_folder_trust",
         "revoke_folder_trust",
+        # TD-5421: the audit log says what was done on this computer, by
+        # whom; it is read and exported there, never from a phone or
+        # another computer.
+        "get_audit_rows",
+        "export_audit",
     }
 )
 

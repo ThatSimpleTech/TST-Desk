@@ -115,3 +115,39 @@ def kept_spend(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
         f"INSERT INTO model_calls VALUES ({', '.join('?' * len(MODEL_CALL_COLUMNS))})", rows
     )
     return conn
+
+
+def kept_tables(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
+    """Every row of kept, unwritten ops, as in-memory tables; None if none (TD-5421).
+
+    For the Audit view, which shows every kind of row: a write a lock kept
+    from landing is still on record. Each table has the columns TST Desk
+    makes, its row number as ``rowid``, and a row that refers to an earlier
+    row of its op (an ``allowed_calls`` row's tool call) takes that row's
+    number here, as it would in the file.
+    """
+    from .audit_schema import DATA_COLUMNS, ROWID_ALIAS
+
+    rows = [op for op in ops if isinstance(op, RowsOp) and op.inserts]
+    if not rows:
+        return None
+    conn = sqlite3.connect(":memory:", check_same_thread=False)
+    for table, cols in DATA_COLUMNS.items():
+        alias = ROWID_ALIAS.get(table)
+        head = [f"{alias} INTEGER PRIMARY KEY"] if alias and alias not in cols else []
+        body = [f"{c} INTEGER PRIMARY KEY" if c == alias else c for c in cols]
+        conn.execute(f"CREATE TABLE {table} ({', '.join(head + body)})")
+    for op in rows:
+        made: list[int | None] = []
+        for insert in op.inserts:
+            values = {c: insert.values.get(c) for c in DATA_COLUMNS[insert.table]}
+            for col, earlier in insert.refs.items():
+                values[col] = made[earlier] if 0 <= earlier < len(made) else None
+            # A NULL row number is given the next one, as in the file.
+            cur = conn.execute(
+                f"INSERT INTO {insert.table} ({', '.join(values)})"
+                f" VALUES ({', '.join('?' * len(values))})",
+                list(values.values()),
+            )
+            made.append(cur.lastrowid)
+    return conn

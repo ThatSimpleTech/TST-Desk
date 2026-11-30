@@ -46,7 +46,7 @@ from .audit_conn import cannot_write, is_corrupt, is_memory, said
 from .audit_guard import SET_ASIDE_LOCK, GuardedStore, _Failure
 from .audit_hash import lenient_text
 from .audit_insert import ChainTx
-from .audit_ops import RowsOp, SessionOp, WriteOp, kept_spend
+from .audit_ops import RowsOp, SessionOp, WriteOp, kept_spend, kept_tables
 from .audit_pending import PendingWrites
 from .audit_structure import StructureMismatch
 from .audit_tamper import record_lost_at_quit
@@ -256,6 +256,9 @@ class KeepingStore(GuardedStore):
 
     def _kept_spend(self) -> sqlite3.Connection | None:
         return kept_spend(self._pending)
+
+    def _kept_rows(self) -> sqlite3.Connection | None:
+        return kept_tables(self._pending)
 
     # ── Closing ────────────────────────────────────────────────────────
 

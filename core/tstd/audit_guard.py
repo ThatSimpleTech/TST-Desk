@@ -344,6 +344,10 @@ class GuardedStore:
         """The ``model_calls`` rows of kept, unwritten ops, in memory (:mod:`tstd.audit_keep`)."""
         return None
 
+    def _kept_rows(self) -> sqlite3.Connection | None:
+        """Every row of kept, unwritten ops, in memory, for the Audit view (TD-5421)."""
+        return None
+
     def verify_chain(self) -> ChainReport:
         """Check the whole chain and name the first row that does not hold.
 

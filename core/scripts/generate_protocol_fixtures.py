@@ -14,6 +14,7 @@ from pathlib import Path
 # Add core to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tstd.audit_wire import AuditChainCheck, AuditFilters, AuditRow
 from tstd.config_editor_wire import ConfigEdit, ConfigField, ConfigModelDef, ConfigNode
 from tstd.peer_policy import FORWARDED_VERBS
 from tstd.protocol import (
@@ -42,6 +43,8 @@ from tstd.protocol import (
     Attach,
     Attachment,
     AttachmentExtracted,
+    AuditExported,
+    AuditRows,
     AutonomyStart,
     AutonomySummary,
     BoundaryUpdate,
@@ -96,12 +99,14 @@ from tstd.protocol import (
     EndSession,
     Error,
     EventUnreadable,
+    ExportAudit,
     ExportUsage,
     ExtractAttachment,
     FilesRestored,
     FilesRestorePreview,
     FocusWindow,
     ForkFrom,
+    GetAuditRows,
     GetCharter,
     GetConfigEditor,
     GetHooks,
@@ -650,6 +655,13 @@ FIXTURES = {
     # Usage and cost (TD-1706)
     "get_usage": GetUsage(),
     "export_usage": ExportUsage(format="csv"),
+    # TD-5421: the Audit view's pages and export, loopback-only.
+    "get_audit_rows": GetAuditRows(
+        filters=AuditFilters(kinds=["tool_call"], decision_class="C", since=1_786_000_000.0),
+        cursor='[1786000000.5,"audit.db","tool_call",7]',
+        page_size=50,
+    ),
+    "export_audit": ExportAudit(format="csv", filters=AuditFilters(session_id="sess-1")),
     # Artifacts (TD-3201): list/open on the wire; record is a daemon API.
     "list_artifacts": ListArtifacts(session_id="sess-1"),
     "open_artifact": OpenArtifact(session_id="sess-1", artifact_id="art-1"),
@@ -1932,6 +1944,44 @@ FIXTURES = {
         decision="accepted",
         files=[_STEERING_DIFF],
         seq=25,
+    ),
+    "audit_rows": AuditRows(
+        rows=[
+            AuditRow(
+                source="audit.db",
+                kind="tool_call",
+                id=7,
+                ts=1_786_000_000.5,
+                session_id="sess-1",
+                tool="shell",
+                decision_class="A",
+                decision="success",
+                approver="git log",
+                tool_call_id="call-1",
+                summary="shell (success)",
+                detail={"arguments": '{"cmd": "git log"}', "result_hash": None},
+            )
+        ],
+        next_cursor='[1786000000.5,"audit.db","tool_call",7]',
+        chain=AuditChainCheck(
+            status="ok",
+            detail="Audit log intact: 12 rows checked; integrity key in the OS keychain",
+            rows_checked=12,
+            checked_at="2026-08-17T12:00:00+00:00",
+        ),
+        sources=["audit.db"],
+    ),
+    "audit_exported": AuditExported(
+        format="jsonl",
+        path="/home/user/.local/share/tst-desk/exports/audit-20260817T120000Z.jsonl",
+        rows=12,
+        chain=AuditChainCheck(
+            status="broken",
+            detail="The audit log was changed: tool_calls row 3: was changed after it was written",
+            first_bad="tool_calls row 3: was changed after it was written",
+            rows_checked=2,
+            checked_at="2026-08-17T12:00:00+00:00",
+        ),
     ),
     "usage_exported": UsageExported(
         format="csv",

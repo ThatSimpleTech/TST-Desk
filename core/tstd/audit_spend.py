@@ -91,12 +91,17 @@ def _on_disk(store: GuardedStore | None, folder: Path | None) -> list[Path]:
 
 @contextlib.contextmanager
 def sources(
-    store: GuardedStore | None, folder: Path | None, failures: list[Failure]
+    store: GuardedStore | None,
+    folder: Path | None,
+    failures: list[Failure],
+    every_table: bool = False,
 ) -> Iterator[list[Source]]:
     """Every database to read spend from, each once; one that cannot be opened goes in ``failures``.
 
     ``folder`` is the data folder for a store held only in memory (whose
     own path names none). ``store`` None reads the folder's files alone.
+    ``every_table``: the kept writes hold every table, not only model calls
+    (the Audit view, TD-5421).
     """
     found: list[Source] = []
     seen: set[tuple[int, int]] = set()
@@ -112,7 +117,7 @@ def sources(
         found.append((own, store._conn))
         if store._identity is not None and not is_memory(store._live):
             seen.add(store._identity)
-        kept = store._kept_spend()
+        kept = store._kept_rows() if every_table else store._kept_spend()
         if kept is not None:
             opened.append(kept)
             found.append(("kept audit writes", kept))

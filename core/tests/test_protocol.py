@@ -10,6 +10,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 from pydantic.fields import FieldInfo
 
+from tstd.audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
 from tstd.protocol import (
     _KNOWN_CLIENT_TYPES,
     _KNOWN_EVENT_TYPES,
@@ -27,6 +28,8 @@ from tstd.protocol import (
     AssistantDelta,
     AssistantReasoning,
     Attach,
+    AuditExported,
+    AuditRows,
     Cancel,
     ClientMessageT,
     CostUpdate,
@@ -41,7 +44,9 @@ from tstd.protocol import (
     Detach,
     EndSession,
     Error,
+    ExportAudit,
     ExportUsage,
+    GetAuditRows,
     GetInstructionStack,
     GetUsage,
     HandshakeError,
@@ -594,6 +599,23 @@ class TestClientMessages:
         with pytest.raises(ValidationError):
             ExportUsage(format="parquet")  # type: ignore[arg-type]
 
+    def test_get_audit_rows_carries_filters_a_cursor_and_a_capped_page(self) -> None:
+        msg = GetAuditRows(
+            filters=AuditFilters(tool="shell", approver="git", until=5.0), cursor="[1]"
+        )
+        back = _roundtrip(msg)
+        assert isinstance(back, GetAuditRows)
+        assert back.filters.tool == "shell" and back.cursor == "[1]" and back.page_size == 100
+        with pytest.raises(ValidationError):
+            GetAuditRows(page_size=MAX_PAGE_SIZE + 1)
+        with pytest.raises(ValidationError):
+            AuditFilters(decision_class="D")  # type: ignore[arg-type]
+
+    def test_export_audit_defaults_to_jsonl_and_names_no_path(self) -> None:
+        back = _roundtrip(ExportAudit())
+        assert isinstance(back, ExportAudit) and back.format == "jsonl"
+        assert "path" not in ExportAudit.model_fields
+
     def test_read_artifact_chunk_validation(self) -> None:
         """TD-5143: an id and a range, nothing that could name a path."""
         aid = "0123456789abcdef" * 2
@@ -990,6 +1012,15 @@ class TestDaemonEvents:
         assert back.format == "csv"
         assert back.path == "/data/exports/usage.csv"
         assert back.rows == 42
+
+    def test_audit_rows_and_audit_exported(self) -> None:
+        check = AuditChainCheck(status="broken", detail="d", first_bad="x", checked_at="t")
+        row = AuditRow(source="a", kind="decision", id=1, ts=1.0, session_id="s", summary="w")
+        back = _roundtrip(AuditRows(rows=[row], chain=check, next_cursor="c"))
+        assert isinstance(back, AuditRows)
+        assert back.rows == [row] and back.chain == check and back.seq == 1
+        done = _roundtrip(AuditExported(format="csv", path="/p", rows=1, chain=check))
+        assert isinstance(done, AuditExported) and done.chain.status == "broken"
 
     def test_cu_kill_state(self) -> None:
         evt = CuKillState(killed=True)

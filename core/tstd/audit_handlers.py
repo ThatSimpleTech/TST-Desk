@@ -1,0 +1,104 @@
+"""The daemon's answers to ``get_audit_rows`` and ``export_audit`` (TD-5421).
+
+Both are loopback-only (``peer_policy.LOOPBACK_VERBS``): a phone or another
+computer never gets them, and they answer only the connection that asked.
+The rows and the chain check are read in one turn of the audit writer, from
+its own store (``read``), so writes a lock kept are shown and the check and
+the rows describe the same log. The export file is written outside that turn.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sqlite3
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Protocol, TypeVar
+
+from .audit import AuditStore
+from .audit_export import chain_check, export_path, in_memory_check, write_export
+from .audit_rows import AuditUnreadable, Page, read_all, read_page
+from .audit_spend import unreadable_files
+from .audit_wire import AuditChainCheck, AuditFilters, AuditRow
+from .logging import get_logger
+from .protocol import AuditExported, AuditRows, ExportAudit, GetAuditRows, build_error
+
+log = get_logger("tstd.audit")
+
+_T = TypeVar("_T")
+
+
+class StoreRead(Protocol):
+    """Runs a read on the audit store in the writer's turn (or a reader's)."""
+
+    def __call__(self, read: Callable[[AuditStore], _T]) -> Awaitable[_T]: ...
+
+
+def _check(store: AuditStore, folder: Path, in_memory: bool) -> AuditChainCheck:
+    if in_memory:
+        # Checking the in-memory log would vouch for a file it never read.
+        return in_memory_check(unreadable_files(folder, True))
+    return chain_check(store.verify_chain())
+
+
+def _unreadable(kind: str, e: Exception) -> str:
+    text = f"The audit log could not be read: {e}"
+    return build_error("audit_unreadable", text, in_reply_to=kind)
+
+
+def _failed(kind: str, text: str) -> str:
+    return build_error("export_failed", text, in_reply_to=kind)
+
+
+async def get_audit_rows(msg: GetAuditRows, read: StoreRead, folder: Path, in_memory: bool) -> str:
+    """One page; the first page carries the chain check."""
+    filters = msg.filters
+
+    def _page(store: AuditStore) -> tuple[Page, AuditChainCheck | None]:
+        page = read_page(store, filters, msg.cursor, msg.page_size, folder)
+        return page, (_check(store, folder, in_memory) if msg.cursor is None else None)
+
+    try:
+        found = await read(_page)
+    except ValueError as e:
+        return build_error("bad_request", str(e), in_reply_to=msg.type)
+    except (sqlite3.Error, OSError, RuntimeError) as e:
+        return _unreadable(msg.type, e)
+    page, chain = found
+    return AuditRows(
+        rows=page.rows,
+        next_cursor=page.next_cursor,
+        chain=chain,
+        sources=page.sources,
+        cursor=msg.cursor,
+    ).model_dump_json()
+
+
+async def export_audit(msg: ExportAudit, read: StoreRead, folder: Path, in_memory: bool) -> str:
+    """Write the filtered rows, headed by the chain check, to the exports folder.
+
+    A broken chain still exports, marked in the header: the rows are the
+    evidence. A file that cannot be read stops it, naming the file.
+    """
+    filters: AuditFilters = msg.filters
+
+    def _rows(store: AuditStore) -> tuple[AuditChainCheck, list[AuditRow]]:
+        return _check(store, folder, in_memory), read_all(store, filters, folder)
+
+    path = export_path(folder / "exports", msg.format)
+    try:
+        chain, rows = await read(_rows)
+        count = await asyncio.to_thread(write_export, msg.format, chain, rows, path)
+    except AuditUnreadable as e:
+        return _failed(msg.type, f"The audit export was not written: {e}")
+    except OSError as e:
+        return _failed(msg.type, f"Could not write the audit export: {e}")
+    except (sqlite3.Error, RuntimeError) as e:
+        return _failed(msg.type, f"The audit export was not written: {e}")
+    log.info(
+        "audit exported",
+        extra={"extra_fields": {"format": msg.format, "rows": count, "chain": chain.status}},
+    )
+    return AuditExported(
+        format=msg.format, path=str(path), rows=count, chain=chain
+    ).model_dump_json()

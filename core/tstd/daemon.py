@@ -23,7 +23,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, Literal, TypeVar, cast
 from urllib.parse import urlsplit
 
 import websockets.exceptions
@@ -51,6 +51,7 @@ from .attachments import (
 from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
+from .audit_handlers import export_audit, get_audit_rows
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -367,10 +368,12 @@ from .protocol import (
     EmailNotifyState,
     EndpointModels,
     EndSession,
+    ExportAudit,
     ExportUsage,
     ExtractAttachment,
     FocusWindow,
     ForkFrom,
+    GetAuditRows,
     GetCharter,
     GetConfigEditor,
     GetHooks,
@@ -732,6 +735,7 @@ _INDEXED_KINDS = frozenset(
 )
 
 log = get_logger("tstd.daemon")
+_R = TypeVar("_R")
 
 #: Seconds after start before the first background card refresh (TD-5197):
 #: revived sessions and the first turns go first.
@@ -3075,6 +3079,21 @@ class Daemon:
                 store.close()
 
         return UsageReport(seq=1, rows=await asyncio.to_thread(_query))
+
+    async def _read_audit(self, read: Callable[[AuditStore], _R]) -> _R:
+        """``read`` on the writer's own store in its turn, or on a reader with no writer."""
+        writer = self._audit_writer
+        if writer is not None:
+            return await writer.read_store(read)
+
+        def _query() -> _R:
+            store = self._audit_reader()
+            try:
+                return read(store)
+            finally:
+                store.close()
+
+        return await asyncio.to_thread(_query)
 
     async def _usage_export(self, fmt: Literal["jsonl", "csv"]) -> str:
         """Write the TD-903 export to the daemon's exports directory.
@@ -5858,6 +5877,15 @@ class Daemon:
 
         if isinstance(msg, ExportUsage):
             return await self._usage_export(msg.format)
+
+        # ── The audit view and export (TD-5421); loopback-only in peer_policy ──
+        if isinstance(msg, GetAuditRows):
+            return await get_audit_rows(
+                msg, self._read_audit, self.data_dir, self._audit_in_memory()
+            )
+
+        if isinstance(msg, ExportAudit):
+            return await export_audit(msg, self._read_audit, self.data_dir, self._audit_in_memory())
 
         if isinstance(msg, CheckCuPermissions):
             return (await self._cu_permissions_event(first_run=False)).model_dump_json()
