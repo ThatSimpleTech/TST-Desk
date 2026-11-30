@@ -276,3 +276,24 @@ def test_a_workers_class_b_decision_does_not_feed_the_drift_check() -> None:
     own = child.model_copy(update={"worker_id": None, "parent_call_id": None})
     note_class_b(session, own)
     assert session.autonomy_class_b is True
+
+
+async def test_a_workers_web_fetch_question_pass_is_its_runs_spend() -> None:
+    """TD-5423 review round 5: web_fetch's question pass was recorded as the session's own."""
+    from types import SimpleNamespace
+
+    from tstd.tools.delegate_relay import WorkerTag
+    from tstd.tools.web_extract import _record_cost
+
+    seen: list[dict[str, object]] = []
+
+    class Spy:
+        def record(self, *args: object, **kwargs: object) -> float:
+            seen.append(kwargs)
+            return 0.0
+
+    child = SimpleNamespace(
+        cost_tracker=Spy(), worker_tag=WorkerTag(worker_id="run-2", parent_call_id="call_d2")
+    )
+    await _record_cost(child, object(), None)  # type: ignore[arg-type]
+    assert (seen[0]["worker_id"], seen[0]["parent_call_id"]) == ("run-2", "call_d2")

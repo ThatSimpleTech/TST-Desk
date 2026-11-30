@@ -558,6 +558,7 @@ async def _child_loop(
     child = Session(parent.workspace_path if worktree is None else str(worktree.root))
     child.delegate_depth = 1
     child.parent_id = parent.id
+    child.worker_tag = tag
     child.boundary_config = parent.boundary_config
     # The session's own config, not the library cache (TD-4843): web_search
     # and web_fetch read their endpoints from it, the registry's host

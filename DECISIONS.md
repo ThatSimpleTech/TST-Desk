@@ -22039,7 +22039,10 @@ attached to and no audit writer subscribed to: its tool calls went through the
 parent's classifier, policy and approval cards (TD-4602, TD-5268), but left no
 `tool_calls` or `decisions` row, and only the capped transcript on the
 parent's `tool_result` said what it did. Its model calls were already on the
-parent's tracker, tagged `source` `worker` or `check`. Rather than give the
+parent's tracker, tagged `source` `worker` or `check`; the child session now
+holds its run's tag (`Session.worker_tag`), so a tool that records model spend
+on the child, `consult` and `web_fetch`'s question pass, names the run too
+(review round 5: they recorded it as the session's own). Rather than give the
 child a writer of its own, its events are relayed onto the parent's event log
 (`core/tstd/tools/delegate_relay.py`): a `tool_call` per call before any runs,
 classified as the parent loop classifies its own (the dispatcher's gate

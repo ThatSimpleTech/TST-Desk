@@ -603,3 +603,20 @@ async def test_the_parents_stop_ends_a_childs_consult(tmp_path: Path) -> None:
     assert summary == "Worker stopped: parent stopped the turn."
     assert closed == ["test-brain"]
     assert [c.model for c in mock.calls].count("test-worker") == 1
+
+
+async def test_a_workers_consult_is_its_runs_spend(tmp_path: Path) -> None:
+    """TD-5423 review round 5: a worker's consult was recorded as the session's own spend."""
+    from tstd.tools.delegate_relay import WorkerTag
+
+    mock = MockProvider(sequences={"test-brain": [Script(kind="text", content="ok")]})
+    session = _worker_session(tmp_path, mock, _config())
+    session.worker_tag = WorkerTag(worker_id="run-1", parent_call_id="call_d1")
+    tracker = session.cost_tracker
+    assert tracker is not None
+    tracker.begin_turn()
+
+    await handle_consult(session=session, question=QUESTION)
+
+    [record] = tracker.calls
+    assert (record.worker_id, record.parent_call_id) == ("run-1", "call_d1")

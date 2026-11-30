@@ -561,6 +561,10 @@ class Session:
         # Children are not registered, persisted, or revived.
         self.delegate_depth: int = 0
         self.parent_id: str | None = None
+        # TD-5423: a delegate child's run (its worker_id and the call that
+        # started it), so a tool that records model spend on the child
+        # (consult, web_fetch's question pass) names the run. None otherwise.
+        self.worker_tag: Any = None
         # Bound by agent_loop so ``delegate`` can spawn a worker child.
         self.delegate_runtime: Any = None
         # TD-5119: the tier making the model call whose tools are being
