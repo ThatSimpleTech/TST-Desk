@@ -21589,6 +21589,11 @@ row), `keychain_secret_tool.py` (Linux reads).
     busy, the write is kept and retried, and is lost only if TST Desk quits
     first; a lost write still says activity is not being recorded, and is
     told even after a kept one.
+  - *A flush of buffered calls tries every call* (found while fixing round
+    10). A turn that ended without completing writes its buffered model
+    calls in one op; the first that met a lock ended the loop, so the rest
+    were neither written, kept nor counted. Each is now tried, so each is
+    kept or counted by the store, and the last error is reported.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

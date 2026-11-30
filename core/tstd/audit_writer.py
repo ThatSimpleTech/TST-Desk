@@ -306,8 +306,17 @@ class AuditWriter:
             return
 
         def _op() -> None:
+            # Every call is tried (review round 10): one kept on a lock must not
+            # leave the rest unwritten, unkept and uncounted. The store keeps or
+            # counts each; the last error is reported, as it says how things stand.
+            last: Exception | None = None
             for rec in buffered:
-                _write_model_call(self._store, sid, None, rec, is_classifier=False)
+                try:
+                    _write_model_call(self._store, sid, None, rec, is_classifier=False)
+                except Exception as e:
+                    last = e
+            if last is not None:
+                raise last
 
         self._enqueue(sid, _op)
 

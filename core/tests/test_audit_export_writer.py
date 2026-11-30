@@ -215,3 +215,31 @@ async def test_a_kept_write_says_it_is_kept_and_a_lost_one_says_not_recorded(
     assert lost.code == "audit_write_failed"
     assert "not being recorded" in lost.message
     await writer.close()
+
+
+# ── Round 10, found while fixing: a flush of buffered calls ───────────
+
+
+async def test_every_buffered_call_is_kept_when_the_first_meets_a_lock(tmp_path: Path) -> None:
+    """One kept call ended the flush: the calls after it were never written, kept or counted."""
+    from tests.test_audit_writer import make_record
+
+    db = audit_db_path(tmp_path)
+    store = busy(AuditStore(db), 50)
+    session = Session("/ws")
+    writer = AuditWriter(store)
+    writer.start()
+    writer.attach_session(session)
+    await writer._queue.join()
+    for cost in (1.0, 2.0, 3.0):
+        writer.record_model_call(session.id, make_record(cost=cost), is_classifier=False)
+    with locked(db):
+        writer._flush_pending_model_calls(session.id)
+        await writer._queue.join()
+        assert store.verify_chain().waiting == 3
+    store._land_kept()
+    costs = sorted(
+        r[0] for r in sqlite3.connect(db).execute("SELECT cost FROM model_calls").fetchall()
+    )
+    assert costs == [1.0, 2.0, 3.0]
+    await writer.close()
