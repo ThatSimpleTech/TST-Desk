@@ -12,6 +12,7 @@ import type { AuditChainCheck, AuditRow, ClientMessageUnion, DaemonEventUnion } 
 
 const mocks = vi.hoisted(() => ({
 	handler: null as ((e: DaemonEventUnion) => void) | null,
+	state: null as ((s: string) => void) | null,
 	sent: [] as ClientMessageUnion[],
 }));
 
@@ -20,6 +21,12 @@ vi.mock("./connection-status.svelte.js", () => ({
 		mocks.handler = handler;
 		return () => {
 			mocks.handler = null;
+		};
+	},
+	onConnectionState: (handler: (s: string) => void) => {
+		mocks.state = handler;
+		return () => {
+			mocks.state = null;
 		};
 	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
@@ -41,6 +48,8 @@ const BROKEN: AuditChainCheck = {
 	unsigned: 0,
 	unchecked: 0,
 	set_aside: [],
+	checked_sources: ["audit.db"],
+	unchecked_sources: [],
 	checked_at: "2026-11-30T09:00:00+00:00",
 };
 
@@ -155,6 +164,34 @@ describe("Settings → Audit", () => {
 		deliver({ type: "audit_exported", seq: 1, format: "csv", path: "/d/exports/audit-1.csv", rows: 2, chain: BROKEN });
 		const text = (target.textContent ?? "").replace(/\s+/g, " ");
 		expect(text).toContain("2 rows written (chain broken) to /d/exports/audit-1.csv");
+	});
+
+	it("reopened, the date inputs show the dates still filtering, and Clear empties both", () => {
+		const inputs = (): HTMLInputElement[] => [...target.querySelectorAll<HTMLInputElement>("input[type='date']")];
+		const answer = (): void =>
+			deliver({ type: "audit_rows", seq: 1, rows: [], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		answer();
+		const [from, to] = inputs();
+		from.value = "2026-11-02";
+		from.dispatchEvent(new Event("change", { bubbles: true }));
+		answer();
+		to.value = "2026-11-05";
+		to.dispatchEvent(new Event("change", { bubbles: true }));
+		answer();
+		const asked = lastSent();
+		expect(asked.type === "get_audit_rows" && asked.filters?.since).toBeTypeOf("number");
+		if (component) unmount(component);
+		component = mount(SettingsAudit, { target });
+		flushSync();
+		expect(inputs().map((i) => i.value)).toEqual(["2026-11-02", "2026-11-05"]);
+		const again = lastSent();
+		expect(again.type === "get_audit_rows" && again.filters?.until).toBe(asked.type === "get_audit_rows" ? asked.filters?.until : -1);
+		answer();
+		button("Clear").click();
+		flushSync();
+		expect(inputs().map((i) => i.value)).toEqual(["", ""]);
+		const cleared = lastSent();
+		expect(cleared.type === "get_audit_rows" && cleared.filters?.since).toBeNull();
 	});
 
 	it("a window that is not this computer is sent to the computer", () => {

@@ -258,7 +258,33 @@ class KeepingStore(GuardedStore):
         return kept_spend(self._pending)
 
     def _kept_rows(self) -> sqlite3.Connection | None:
-        return kept_tables(self._pending)
+        return kept_tables(self._pending, self._next_rowids()) if len(self._pending) else None
+
+    def _next_rowids(self) -> dict[str, int]:
+        """The row number each chained table's next insert gets in the open file.
+
+        AUTOINCREMENT gives one past both the newest row and the sequence.
+        Unreadable (the file is locked or changed), the kept rows number from
+        1, as before: a page may then show a landed row twice, never skip it.
+        """
+        from .audit_schema import DATA_COLUMNS, ROWID_ALIAS
+
+        try:
+            seqs = {
+                str(name): seq
+                for name, seq in self._conn.execute("SELECT name, seq FROM sqlite_sequence")
+                if isinstance(seq, int)
+            }
+            out: dict[str, int] = {}
+            for table in DATA_COLUMNS:
+                if ROWID_ALIAS.get(table) != "id":
+                    continue  # sessions and allowed_calls take no number of their own
+                newest = self._conn.execute(f"SELECT MAX(rowid) FROM {table}").fetchone()[0]
+                newest = newest if isinstance(newest, int) else 0
+                out[table] = max(newest, seqs.get(table, 0)) + 1
+            return out
+        except sqlite3.Error:
+            return {}
 
     # ── Closing ────────────────────────────────────────────────────────
 

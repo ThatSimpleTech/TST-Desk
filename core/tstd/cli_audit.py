@@ -22,6 +22,7 @@ from typing import Any
 
 from .cli import CliError, _print_error, _recv_event, _send
 from .cli_pairing import _with_daemon
+from .logging import redact_secrets
 
 # The daemon reads every file of the folder and checks the chain first.
 _EXPORT_WAIT_SECS = 300.0
@@ -85,10 +86,24 @@ def _copy(source: Path, output: Path | None) -> None:
                 sys.stdout.buffer.flush()
                 return
             fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            # The mode is only applied to a new file: one already there keeps
+            # its own (0644) unless narrowed before a byte is written (round 1).
+            _owner_only(fd, output)
             with open(fd, "wb") as dst:
                 shutil.copyfileobj(src, dst)
     except OSError as e:
         raise CliError(f"could not copy the export: {e}") from e
+
+
+def _owner_only(fd: int, path: Path) -> None:
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        else:  # Windows: no fchmod; the path is the file just opened.
+            os.chmod(path, 0o600)
+    except OSError:
+        os.close(fd)
+        raise
 
 
 async def _export(ws: Any, args: argparse.Namespace) -> int:
@@ -106,9 +121,11 @@ async def _export(ws: Any, args: argparse.Namespace) -> int:
     chain: dict[str, Any] = raw if isinstance(raw, dict) else {}
     status = chain.get("status", "unchecked")
     where = str(args.output) if args.output is not None else "stdout"
-    print(f"{event.get('rows', 0)} audit rows to {where}; chain: {status}", file=sys.stderr)
+    # Scrubbed: the daemon's reply was, but the CLI says it again here.
+    line = f"{event.get('rows', 0)} audit rows to {where}; chain: {status}"
+    print(redact_secrets(line), file=sys.stderr)
     if status != "ok":
-        print(f"chain check: {chain.get('detail', '')}", file=sys.stderr)
+        print(redact_secrets(f"chain check: {chain.get('detail', '')}"), file=sys.stderr)
     return 0
 
 

@@ -9,6 +9,8 @@ import stat
 import time
 from pathlib import Path
 
+from .logging import redact_secrets
+
 #: How long a running audit store waits on a lock once open and migrated
 #: (TD-5420, review round 10). Opening and migrating wait sqlite3's usual
 #: 5 s for another opener; a running write waits 1 s, is kept and retried,
@@ -127,8 +129,12 @@ def is_closed(conn: sqlite3.Connection) -> bool:
 
 
 def said(exc: BaseException | str) -> str:
-    """What SQLite said, shown short: it can quote names from the file."""
-    text = str(exc) or type(exc).__name__
+    """What SQLite said, scrubbed and shown short: it can quote names and text from the file.
+
+    Scrubbed before it is cut (TD-5421 review): cut first, a token quoted at
+    the cut lost the tail its pattern needs, and its first part got out.
+    """
+    text = redact_secrets(str(exc) or type(exc).__name__)
     return text if len(text) <= 120 else text[:117] + "..."
 
 

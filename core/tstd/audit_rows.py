@@ -32,8 +32,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audit_conn import said
+from .audit_rows_check import LAST_TS, check_values, present_tables
 from .audit_schema import DATA_COLUMNS
-from .audit_spend import Failure, sources
+from .audit_spend import KEPT_SOURCE, Failure, sources
 from .audit_wire import (
     AUDIT_KINDS,
     MAX_PAGE_SIZE,
@@ -49,8 +50,6 @@ if TYPE_CHECKING:
 
 #: The longest text value a page shows; the export carries it whole.
 VIEW_TEXT_LIMIT = 2000
-#: A time datetime can show: 0 to the year 9999.
-_LAST_TS = 253402300799.0
 #: (time, file, kind, id): the order rows are shown in, newest first.
 Key = tuple[float, str, str, int]
 
@@ -77,6 +76,8 @@ class _Kind:
     #: The shared fields this table has, as a column of it; absent ones are NULL.
     fields: Mapping[str, str]
     summary: Callable[[Mapping[str, Any]], str]
+    #: Other tables this kind's rows read from, by its rowid.
+    joined: tuple[str, ...] = ()
 
     @property
     def detail(self) -> tuple[str, ...]:
@@ -102,6 +103,7 @@ _KINDS: dict[AuditKind, _Kind] = {
                 "tool_call_id": "tool_call_id",
             },
             lambda r: f"{_text(r['tool'])} ({_text(r['decision'])})",
+            ("allowed_calls",),
         ),
         _Kind(
             "decision",
@@ -136,6 +138,8 @@ _KINDS: dict[AuditKind, _Kind] = {
     )
 }
 _SHARED = ("tool", "decision_class", "decision", "approver", "tool_call_id")
+#: The joined tables, and their columns the filters match as text.
+_JOINED: dict[str, tuple[str, ...]] = {"allowed_calls": ("allowed_by",)}
 
 
 def encode_cursor(key: Key) -> str:
@@ -215,10 +219,22 @@ def _where(
     return clauses, params
 
 
+def _order_name(source: str) -> str:
+    """The file a source's rows sort as.
+
+    Writes a lock kept sort as audit.db, at the row numbers they will get
+    there (:func:`tstd.audit_ops.kept_tables`): when one lands between two
+    pages it keeps its place, so the next page neither repeats it nor
+    skips it (review round 1).
+    """
+    return "audit.db" if source == KEPT_SOURCE else source
+
+
 def _after(source: str, kind: str, key: Key | None) -> tuple[str, list[Any]] | None:
     """The clause for rows past ``key`` in (time, file, kind, id) order, newest first."""
     if key is None:
         return None
+    source = _order_name(source)
     ts, k_source, k_kind, rowid = key
     if (source, kind) < (k_source, k_kind):
         return "t.ts <= ?", [ts]
@@ -251,7 +267,7 @@ def _row(spec: _Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> A
     detail_raw = dict(zip(spec.detail, raw[3 + len(_SHARED) :], strict=True))
     if not isinstance(rowid, int) or isinstance(ts, bool) or not isinstance(ts, int | float):
         raise ValueError(f"a {spec.table} row has no usable id or time")
-    if not 0 <= float(ts) <= _LAST_TS:
+    if not 0 <= float(ts) <= LAST_TS:
         raise ValueError(f"{spec.table} row {rowid} has a time that is not a time")
     if not isinstance(session_id, str):
         raise ValueError(f"{spec.table} row {rowid} has no usable session")
@@ -263,7 +279,8 @@ def _row(spec: _Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> A
     detail = {k: _shown(v, limit) for k, v in detail_raw.items()}
     return AuditRow.model_validate(
         {
-            "source": source,
+            # A kept file's name is whatever someone gave it: scrubbed too.
+            "source": redact_secrets(source),
             "kind": spec.kind,
             "id": rowid,
             "ts": float(ts),
@@ -275,8 +292,22 @@ def _row(spec: _Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> A
     )
 
 
-def _tables(conn: sqlite3.Connection) -> set[str]:
-    return {str(r[0]) for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+def _checked_tables(conn: sqlite3.Connection, source: str, specs: list[_Kind]) -> set[str]:
+    """The tables this read touches that the file has, each checked before any filter runs.
+
+    The kept writes are tables this process made from its own ops: not checked.
+    """
+    wanted = [t for spec in specs for t in (spec.table, *spec.joined)]
+    if source == KEPT_SOURCE:
+        return set(DATA_COLUMNS) & set(wanted)
+    tables = present_tables(conn, dict.fromkeys(wanted))
+    for spec in specs:
+        if spec.table in tables:
+            check_values(conn, spec.table, spec.fields.values())
+    for joined, texts in _JOINED.items():
+        if joined in tables:
+            check_values(conn, joined, texts)
+    return tables
 
 
 def _read_source(
@@ -288,17 +319,17 @@ def _read_source(
     text_limit: int | None,
 ) -> list[AuditRow]:
     """One file's matching rows, newest first, at most ``limit`` of each kind."""
-    tables = _tables(conn)
+    specs = [_KINDS[kind] for kind in filters.kinds or AUDIT_KINDS]
+    tables = _checked_tables(conn, source, specs)
     out: list[AuditRow] = []
-    for kind in filters.kinds or AUDIT_KINDS:
-        spec = _KINDS[kind]
+    for spec in specs:
         if spec.table not in tables:
-            continue  # an older kept file, or kept writes of other tables only
+            continue  # a kept file older than the table: checked in _checked_tables
         found = _where(spec, filters, tables)
         if found is None:
             continue
         clauses, params = found
-        after = _after(source, kind, key)
+        after = _after(source, spec.kind, key)
         if after is not None:
             clauses.append(after[0])
             params.extend(after[1])
@@ -317,7 +348,7 @@ def _read_source(
 
 
 def _key(row: AuditRow) -> Key:
-    return row.ts, row.source, row.kind, row.id
+    return row.ts, _order_name(row.source), row.kind, row.id
 
 
 def _collect(
@@ -378,8 +409,24 @@ def read_page(
     return Page(page, encode_cursor(_key(page[-1])) if more and page else None, names)
 
 
+@dataclass(frozen=True)
+class Found:
+    """Every matching row, and the files they were read from."""
+
+    rows: list[AuditRow]
+    sources: list[str]
+
+
+def read_found(
+    store: GuardedStore | None, filters: AuditFilters, folder: Path | None = None
+) -> Found:
+    """Every matching row, newest first, its text whole (the export), and the files read."""
+    rows, names = _collect(store, folder, filters, None, None, None)
+    return Found(rows, names)
+
+
 def read_all(
     store: GuardedStore | None, filters: AuditFilters, folder: Path | None = None
 ) -> list[AuditRow]:
-    """Every matching row, newest first, its text whole (the export). Raises as read_page does."""
-    return _collect(store, folder, filters, None, None, None)[0]
+    """Every matching row, newest first, its text whole. Raises as read_page does."""
+    return read_found(store, filters, folder).rows

@@ -16,8 +16,17 @@ A CSV cell that a spreadsheet would run as a formula (one starting with
 leading ``'``: an agent's tool arguments are text anyone could have
 steered, and opening the export must not run them.
 
-The file is created owner-only (0600) in the daemon's exports folder: its
-rows are scrubbed, but they still say what was done on this computer.
+The file is created owner-only (0600) in the daemon's exports folder, under
+a name no other export has, never over a file already there: its rows are
+scrubbed, but they still say what was done on this computer. Every text in
+it, the header's included, is scrubbed as it is written: the file never
+passes the wire's scrub.
+
+The header names the files the rows came from that were chain-checked
+(``checked_sources``: audit.db, the log TST Desk records in) and those that
+were not (``unchecked_sources``: a kept file, writes kept in memory, audit.db
+read from disk by a run in memory). With any of the second, the status is
+never ``ok``.
 """
 
 from __future__ import annotations
@@ -26,16 +35,18 @@ import csv
 import dataclasses
 import json
 import os
-from collections.abc import Iterator
+import secrets
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import IO, Literal
+from typing import IO, Any, Literal, cast
 
 from .audit_chain import ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row
 from .audit_verify import UNANCHORED_WHY
 from .audit_wire import ROW_COLUMNS, AuditChainCheck, AuditRow, ChainStatus
+from .logging import redact_structure
 
 ExportFormat = Literal["jsonl", "csv"]
 CHAIN_COLUMNS = (
@@ -46,6 +57,8 @@ CHAIN_COLUMNS = (
     "unsigned",
     "unchecked",
     "set_aside",
+    "checked_sources",
+    "unchecked_sources",
     "checked_at",
 )
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")
@@ -56,29 +69,61 @@ def _now() -> str:
 
 
 def _status(report: ChainReport) -> ChainStatus:
-    if report.not_checked is not None:
-        return "unchecked"
+    """The documented order: a changed or set-aside log is broken before anything else."""
     bad = report.first_bad
-    if bad is not None and bad.why == UNANCHORED_WHY:
-        # The keychain could not be read to tell: not shown to be changed.
-        return "unchecked"
-    if bad is not None or report.set_aside or report.unreadable:
+    unanchored = bad is not None and bad.why == UNANCHORED_WHY
+    if (bad is not None and not unanchored) or report.set_aside or report.unreadable:
         return "broken"
-    if report.unchecked:
+    if report.not_checked is not None or unanchored or report.unchecked:
+        # Not checked just now, or the keychain could not be read to tell:
+        # not shown to be changed.
         return "unchecked"
     if report.unsigned:
         return "unsigned"
     return "ok"
 
 
-def chain_check(report: ChainReport) -> AuditChainCheck:
+def _unchecked_text(names: list[str]) -> str:
+    return (
+        f"The rows read from {', '.join(names)} are not chain-checked: only the log TST "
+        "Desk records in now is, so they cannot be vouched for."
+    )
+
+
+def _with_sources(
+    check: AuditChainCheck, sources: Sequence[str], checked: str | None
+) -> AuditChainCheck:
+    """``check``, naming the files it covers; never ``ok`` with rows from one it does not.
+
+    A kept file, writes kept in memory, and audit.db read from disk by a run
+    in memory are read but never checked (review round 1 of TD-5421).
+    """
+    done = [s for s in sources if s == checked]
+    not_done = [s for s in sources if s != checked]
+    if not not_done:
+        return check.model_copy(update={"checked_sources": done})
+    status: ChainStatus = "unchecked" if check.status in ("ok", "unsigned") else check.status
+    return check.model_copy(
+        update={
+            "status": status,
+            "detail": f"{check.detail.rstrip('.')}. {_unchecked_text(not_done)}",
+            "checked_sources": done,
+            "unchecked_sources": not_done,
+        }
+    )
+
+
+def chain_check(
+    report: ChainReport, sources: Sequence[str] = (), checked: str | None = "audit.db"
+) -> AuditChainCheck:
     """What ``report`` found, in Doctor's words, for the view and the export's header.
 
-    Writes waiting or lost say nothing about the rows that are there, so they
-    are left to Doctor, as the usage export's gate leaves them.
+    ``sources`` are the files the rows were read from; ``checked`` is the one
+    ``report`` checked. Writes waiting or lost say nothing about the rows that
+    are there, so they are left to Doctor, as the usage export's gate leaves them.
     """
     rows = dataclasses.replace(report, waiting=0, lost=0, lost_at_quit=None)
-    return AuditChainCheck(
+    check = AuditChainCheck(
         status=_status(rows),
         detail=audit_doctor_row(rows).detail,
         first_bad=rows.first_bad.describe() if rows.first_bad is not None else None,
@@ -88,22 +133,33 @@ def chain_check(report: ChainReport) -> AuditChainCheck:
         set_aside=[n.kept_as for n in rows.set_aside if n.kept_as],
         checked_at=_now(),
     )
+    return _with_sources(check, sources, checked)
 
 
-def in_memory_check(unreadable: list[tuple[str, str]]) -> AuditChainCheck:
+def in_memory_check(
+    unreadable: list[tuple[str, str]], sources: Sequence[str] = ()
+) -> AuditChainCheck:
     """A run that records in memory has no chain on disk to check: unchecked, as Doctor says."""
-    return AuditChainCheck(
+    check = AuditChainCheck(
         status="unchecked",
         detail=audit_in_memory_row(unreadable).detail,
         checked_at=_now(),
     )
+    return _with_sources(check, sources, None)
 
 
-def _record(row: AuditRow) -> dict[str, object]:
-    """One row as the export writes it, its time in ISO-8601 UTC."""
+def _record(row: AuditRow) -> dict[str, Any]:
+    """One row as the export writes it, its time in ISO-8601 UTC, every text scrubbed."""
     data = row.model_dump()
     data["ts"] = datetime.fromtimestamp(row.ts, tz=UTC).isoformat()
-    return {col: data[col] for col in ROW_COLUMNS}
+    # The rows were scrubbed when read; the file bypasses the wire's scrub,
+    # so every text in it is scrubbed here too (review round 1).
+    return cast("dict[str, Any]", redact_structure({col: data[col] for col in ROW_COLUMNS}))
+
+
+def _header(chain: AuditChainCheck) -> dict[str, Any]:
+    """The chain check as written: its detail, first bad row and file names scrubbed."""
+    return cast("dict[str, Any]", redact_structure(chain.model_dump()))
 
 
 def _cell(value: object) -> str:
@@ -117,14 +173,15 @@ def _cell(value: object) -> str:
 
 @contextmanager
 def _owner_only(path: Path) -> Iterator[IO[str]]:
+    """A new file, owner-only: one already there is never written over (review round 1)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with open(fd, "w", encoding="utf-8", newline="") as f:
         yield f
 
 
 def write_jsonl_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> int:
-    out.write(json.dumps({"chain": chain.model_dump()}, ensure_ascii=False) + "\n")
+    out.write(json.dumps({"chain": _header(chain)}, ensure_ascii=False) + "\n")
     for row in rows:
         out.write(json.dumps(_record(row), ensure_ascii=False) + "\n")
     return len(rows)
@@ -132,7 +189,7 @@ def write_jsonl_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -
 
 def write_csv_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> int:
     writer = csv.writer(out)
-    check = chain.model_dump()
+    check = _header(chain)
     writer.writerow(CHAIN_COLUMNS)
     writer.writerow(
         [
@@ -143,6 +200,8 @@ def write_csv_to(out: IO[str], chain: AuditChainCheck, rows: list[AuditRow]) -> 
             check["unsigned"],
             check["unchecked"],
             _cell("; ".join(check["set_aside"])),
+            _cell("; ".join(check["checked_sources"])),
+            _cell("; ".join(check["unchecked_sources"])),
             _cell(check["checked_at"]),
         ]
     )
@@ -163,5 +222,6 @@ def write_export(
 
 
 def export_path(exports: Path, fmt: ExportFormat) -> Path:
-    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-    return exports / f"audit-{stamp}.{fmt}"
+    """A name no other export has: two in the same second each get their own file (round 1)."""
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    return exports / f"audit-{stamp}-{secrets.token_hex(4)}.{fmt}"

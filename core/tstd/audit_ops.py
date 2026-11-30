@@ -117,7 +117,9 @@ def kept_spend(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
     return conn
 
 
-def kept_tables(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
+def kept_tables(
+    ops: Iterable[WriteOp], start: Mapping[str, int] | None = None
+) -> sqlite3.Connection | None:
     """Every row of kept, unwritten ops, as in-memory tables; None if none (TD-5421).
 
     For the Audit view, which shows every kind of row: a write a lock kept
@@ -125,6 +127,11 @@ def kept_tables(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
     makes, its row number as ``rowid``, and a row that refers to an earlier
     row of its op (an ``allowed_calls`` row's tool call) takes that row's
     number here, as it would in the file.
+
+    ``start`` is the row number each table's next row gets in the file the
+    ops will land in. Numbered from there, oldest op first as they land, a
+    kept row has here the number it will have there, so a page cursor past
+    it still holds once it lands (review round 1).
     """
     from .audit_schema import DATA_COLUMNS, ROWID_ALIAS
 
@@ -137,13 +144,18 @@ def kept_tables(ops: Iterable[WriteOp]) -> sqlite3.Connection | None:
         head = [f"{alias} INTEGER PRIMARY KEY"] if alias and alias not in cols else []
         body = [f"{c} INTEGER PRIMARY KEY" if c == alias else c for c in cols]
         conn.execute(f"CREATE TABLE {table} ({', '.join(head + body)})")
+    following = dict(start or {})
     for op in rows:
         made: list[int | None] = []
         for insert in op.inserts:
-            values = {c: insert.values.get(c) for c in DATA_COLUMNS[insert.table]}
+            values: dict[str, Any] = {c: insert.values.get(c) for c in DATA_COLUMNS[insert.table]}
             for col, earlier in insert.refs.items():
                 values[col] = made[earlier] if 0 <= earlier < len(made) else None
-            # A NULL row number is given the next one, as in the file.
+            numbered = insert.table in following and ROWID_ALIAS.get(insert.table) not in values
+            if numbered:
+                values = {"rowid": following[insert.table], **values}
+                following[insert.table] += 1
+            # Otherwise a NULL row number is given the next one, as in the file.
             cur = conn.execute(
                 f"INSERT INTO {insert.table} ({', '.join(values)})"
                 f" VALUES ({', '.join('?' * len(values))})",

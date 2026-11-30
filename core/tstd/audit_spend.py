@@ -44,6 +44,8 @@ _NUMBER = "typeof({col}) NOT IN ('integer', 'real') OR NOT ({col} BETWEEN -1e300
 Source = tuple[str, sqlite3.Connection]
 #: The source name of the rows a run whose log is in memory recorded itself.
 IN_MEMORY_SOURCE = "this run (in memory)"
+#: The source name of the writes a lock kept in memory, not yet in a file.
+KEPT_SOURCE = "kept audit writes"
 #: A file of the data folder that could not be read, and what SQLite said.
 Failure = tuple[str, str]
 
@@ -120,7 +122,7 @@ def sources(
         kept = store._kept_rows() if every_table else store._kept_spend()
         if kept is not None:
             opened.append(kept)
-            found.append(("kept audit writes", kept))
+            found.append((KEPT_SOURCE, kept))
     try:
         for path in _on_disk(store, folder):
             identity = file_identity(path)

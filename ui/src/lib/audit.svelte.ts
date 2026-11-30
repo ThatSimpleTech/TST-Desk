@@ -10,7 +10,7 @@
 // loopback-only; a window attached from elsewhere gets `loopback_only`,
 // shown as "only on the computer itself".
 
-import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { onConnectionState, onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import type {
 	AuditChainCheck,
 	AuditFilters,
@@ -65,11 +65,36 @@ let started = false;
 export function startAudit(): () => void {
 	if (started) return () => {};
 	started = true;
-	const off = onEvent(reduce);
+	const offEvents = onEvent(reduce);
+	const offState = onConnectionState(connectionChanged);
 	return () => {
 		started = false;
-		off();
+		offEvents();
+		offState();
 	};
+}
+
+/** A page or an export lost with the connection: its reply never comes. */
+let lostPage = false;
+
+function connectionChanged(state: string): void {
+	if (state !== "connected") {
+		// The daemon dropped or restarted: what was asked is not answered,
+		// so nothing may stay waiting on it (review round 1). Reopening the
+		// pane, or Export, works again.
+		if (audit.pending !== undefined) lostPage = true;
+		audit.pending = undefined;
+		reloadQueued = false;
+		if (audit.exporting) {
+			audit.exporting = false;
+			audit.error = "The connection to the daemon dropped before the export finished.";
+		}
+		return;
+	}
+	if (lostPage) {
+		lostPage = false;
+		loadAudit();
+	}
 }
 
 /** Reset for tests. */
@@ -85,6 +110,7 @@ export function resetAudit(): void {
 	audit.lastExport = null;
 	audit.error = null;
 	reloadQueued = false;
+	lostPage = false;
 }
 
 /** The filters as sent: empty text means "any". */
@@ -118,17 +144,26 @@ function ask(cursor: string | null): void {
 		audit.pending = undefined;
 		audit.status = "error";
 		audit.error = "No connection to the daemon.";
+		audit.nextCursor = null;
 	}
 }
 
-/** Load the first page for the current filters. */
+/** Load the first page for the current filters.
+ *
+ * The rows, cursor and check on screen answer the filters before: they go
+ * first, so a failed reload never leaves a "Load more" that would send the
+ * new filters with the old cursor (review round 1). */
 export function loadAudit(): void {
+	audit.rows = [];
+	audit.nextCursor = null;
+	audit.chain = null;
+	audit.sources = [];
+	audit.status = "loading";
 	if (audit.pending !== undefined) {
 		// The page in flight answers the old filters: ask again when it lands.
 		reloadQueued = true;
 		return;
 	}
-	audit.status = "loading";
 	ask(null);
 }
 
@@ -161,6 +196,22 @@ export function exportAudit(format: "jsonl" | "csv"): void {
 	}
 }
 
+/** A row's identity in the list: its file, kind and row number there. */
+export function auditRowKey(row: AuditRow): string {
+	return `${row.source}:${row.kind}:${row.id}`;
+}
+
+/** Each row once: a list keyed by row cannot hold the same key twice. */
+function unique(rows: AuditRow[]): AuditRow[] {
+	const seen = new Set<string>();
+	return rows.filter((row) => {
+		const key = auditRowKey(row);
+		if (seen.has(key)) return false;
+		seen.add(key);
+		return true;
+	});
+}
+
 function reduce(event: DaemonEventUnion): void {
 	if (event.type === "audit_rows") {
 		if (audit.pending === undefined || event.cursor !== audit.pending) return;
@@ -170,7 +221,7 @@ function reduce(event: DaemonEventUnion): void {
 			loadAudit();
 			return;
 		}
-		audit.rows = event.cursor === null ? event.rows : [...audit.rows, ...event.rows];
+		audit.rows = event.cursor === null ? unique(event.rows) : unique([...audit.rows, ...event.rows]);
 		if (event.cursor === null) {
 			audit.chain = event.chain;
 			audit.sources = event.sources;
@@ -195,6 +246,7 @@ function reduce(event: DaemonEventUnion): void {
 		reloadQueued = false;
 		audit.status = event.code === "loopback_only" ? "computer_only" : "error";
 		audit.error = event.code === "loopback_only" ? null : event.message;
+		audit.nextCursor = null;
 		return;
 	}
 	if (event.in_reply_to === "export_audit" && audit.exporting) {

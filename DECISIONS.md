@@ -21853,3 +21853,43 @@ text a model wrote. The file is created 0600. `tst audit export` sends
 `export_audit` over loopback and copies the daemon's file to `-o` (0600) or
 stdout, rather than paging `get_audit_rows`, so the CLI and the window export
 the same bytes and no page has to fit the client's frame limit.
+
+## 2026-11-30 — TD-5421, review round 1: what the view checks, and what the header says (Class B)
+
+**A file is checked before it is filtered.** The view filters in SQL, so a
+value of the wrong kind in a file no chain covers (a text time under `until`,
+a BLOB session under a session filter) was dropped, not named. Every table a
+read touches is now checked first (`audit_rows_check`): there as a table
+unless the file's own `schema_migrations` version predates the step that made
+it (worked out from `MIGRATIONS`, not a hand list), no column shadowing the
+rowid, and every value one the view can show and the filters can match. Every
+file but the in-memory kept writes is checked, `audit.db` too: it costs a scan
+per table per page, and a hand edit there is otherwise dropped by a filter
+while the chain only says "broken".
+
+**The header names what was chain-checked.** `AuditChainCheck` gains
+`checked_sources` (audit.db, the log recording now) and `unchecked_sources`
+(every other file the rows came from). With any unchecked source the status is
+never `ok` (`ok` and `unsigned` become `unchecked`, the detail names the
+files): once the set-aside note is deleted, a forged row in a kept file was
+exported under "intact". The status order is the documented one: a bad row, a
+set-aside or an unreadable kept file is `broken` before an unanchored marker
+is `unchecked`.
+
+**Kept writes sort where they will land.** A write a lock kept is shown under
+source `kept audit writes` but numbered and ordered as the `audit.db` row it
+will become (the table's next AUTOINCREMENT number, in landing order), so a
+cursor past it still holds when it lands between pages. If the numbers cannot
+be read, they start at 1 as before: a page may then repeat a row, never skip one.
+
+**Scrubbing and files.** `audit_conn.said` scrubs before it shortens (a token
+cut in half no longer matches its pattern); the export scrubs every text it
+writes, header included, and the kept file's name in each row; the CLI scrubs
+what it prints. Export files are `audit-<UTC time to the microsecond>-<8 hex>`
+and opened with `O_EXCL`; `tst audit export -o` narrows an existing file to
+0600 before writing.
+
+**The window.** The store frees a page and an export when the connection drops
+(and asks again for a lost page once it is back), clears rows, cursor and
+check when the filters change, offers no Load more after a failed reload, and
+lists a row once. The date inputs show the dates the store filters by.

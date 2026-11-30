@@ -7,6 +7,7 @@
 	import { onMount } from 'svelte';
 	import {
 		audit,
+		auditRowKey,
 		clearAuditFilters,
 		exportAudit,
 		loadAudit,
@@ -14,14 +15,24 @@
 		setAuditFilters,
 		startAudit,
 	} from '../audit.svelte.js';
-	import { AUDIT_KINDS, AUDIT_KIND_LABEL, CHAIN_LABEL, dayEnd, dayStart } from '../audit';
+	import {
+		AUDIT_KINDS,
+		AUDIT_KIND_LABEL,
+		CHAIN_LABEL,
+		dayEnd,
+		dayOf,
+		dayStart,
+		lastDayOf,
+	} from '../audit';
 	import type { AuditKind } from '../protocol';
 	import { openInEditor } from '../open-file';
 	import AuditRowItem from './AuditRowItem.svelte';
 	import EmptyState from './EmptyState.svelte';
 
-	let fromDay = $state('');
-	let toDay = $state('');
+	// The dates shown are the ones the store applies: the pane can close and
+	// open again while the filters stay (review round 1).
+	const fromDay = $derived(dayOf(audit.filters.since));
+	const toDay = $derived(lastDayOf(audit.filters.until));
 
 	onMount(() => {
 		startAudit();
@@ -42,13 +53,15 @@
 		setAuditFilters({ decision_class: value === '' ? null : (value as 'A' | 'B' | 'C') });
 	}
 
-	function dates(): void {
-		setAuditFilters({ since: dayStart(fromDay), until: dayEnd(toDay) });
+	function from(e: Event): void {
+		setAuditFilters({ since: dayStart((e.currentTarget as HTMLInputElement).value) });
+	}
+
+	function to(e: Event): void {
+		setAuditFilters({ until: dayEnd((e.currentTarget as HTMLInputElement).value) });
 	}
 
 	function clear(): void {
-		fromDay = '';
-		toDay = '';
 		clearAuditFilters();
 	}
 
@@ -102,8 +115,8 @@
 			<label>Allowed by
 				<input value={audit.filters.approver ?? ''} onchange={(e) => text('approver', e)} />
 			</label>
-			<label>From <input type="date" bind:value={fromDay} onchange={dates} /></label>
-			<label>To <input type="date" bind:value={toDay} onchange={dates} /></label>
+			<label>From <input type="date" value={fromDay} onchange={from} /></label>
+			<label>To <input type="date" value={toDay} onchange={to} /></label>
 			<button class="button" type="button" onclick={clear}>Clear</button>
 		</form>
 
@@ -117,7 +130,7 @@
 			<EmptyState compact body="No audit rows match these filters." />
 		{:else}
 			<ul class="rows" aria-label="Audit rows">
-				{#each audit.rows as row (`${row.source}:${row.kind}:${row.id}`)}
+				{#each audit.rows as row (auditRowKey(row))}
 					<AuditRowItem {row} />
 				{/each}
 			</ul>

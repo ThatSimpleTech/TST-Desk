@@ -1746,18 +1746,28 @@ another program held locked, or a run that keeps its log in memory).
 Rows come from `audit.db`, the writes a lock kept in memory, and every
 `audit.db.tampered-*` and `audit.db.damaged-*` kept in the data folder, read
 only. If one of those cannot be read, the view and the export answer with an
-error naming it rather than leave its rows out. Every text value is passed
+error naming it rather than leave its rows out. Before any filter runs, each
+table read in a file is checked: a table the file's schema version says it
+has but which is gone, renamed or a view, a column that hides the real row
+number, or a value no filter can match (a time that is not a time, a session
+that is not text, a BLOB) makes that file an error, never a row a filter
+quietly dropped. Only a kept file older than a table may lack it. A write a
+lock kept in memory sorts where it will land in `audit.db`, so a page does
+not show it twice when it lands between pages. Every text value is passed
 through the credential redactor again on the way out. Approvals are not yet
 recorded with who approved a call or from which device, so the view cannot
 filter by them; what it can show is the allow list entry that let a call run.
 
 **Export** (CSV or JSONL in the view; `tst audit export` from a shell) writes
-every row the filters match, its text whole, to `exports/audit-<time>.<format>`
-in the data folder, owner-only (0600). The file starts with the chain check:
+every row the filters match, its text whole, to
+`exports/audit-<time>-<random>.<format>` in the data folder, a new file each
+time (never one already there), owner-only (0600). Every text in it, the
+header's included, is passed through the credential redactor as it is
+written. The file starts with the chain check:
 
 - JSONL: the first line is `{"chain": {"status": …, "detail": …, "first_bad": …,
   "rows_checked": …, "unsigned": …, "unchecked": …, "set_aside": […],
-  "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
+  "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
   `session_id`, `tool`, `decision_class`, `decision`, `approver`,
   `tool_call_id`, `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
@@ -1771,6 +1781,12 @@ in the data folder, owner-only (0600). The file starts with the chain check:
 
 Unlike the usage export, a log whose chain is broken still exports, with
 `broken` and the first bad row in the header: those rows are the evidence.
+Only `audit.db`, the log TST Desk records in, is chain-checked:
+`checked_sources` names it, and `unchecked_sources` names every other file the
+rows came from (a kept file, `kept audit writes`, `audit.db` read from disk by
+a run in memory). With any of those the status is never `ok`, and the view's
+check says the same. The status is `broken` for a changed row, a set-aside or
+an unreadable kept file, before `unchecked`, `unsigned` and `ok`.
 
 ```bash
 cd core
@@ -1782,7 +1798,8 @@ uv run tst audit export --session <session id> --class C          # JSONL to std
 offset is given; `--until` is exclusive), and `--session`, `--tool`,
 `--class`, `--decision` and `--approver` match as in the view. The CLI talks to
 the daemon on this computer, like `tst run`; the daemon writes the file and the
-CLI copies it to `-o` (created owner-only) or stdout, and says on stderr how
+CLI copies it to `-o` (owner-only, a file already there made 0600 before it is
+written) or stdout, and says on stderr how
 many rows and what the chain check found. The view and the export are this
 computer's: a phone or another computer asking for either is refused
 (`loopback_only`).

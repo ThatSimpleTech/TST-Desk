@@ -3111,6 +3111,10 @@
       "unsigned": 0,
       "unchecked": 0,
       "set_aside": [],
+      "checked_sources": [
+        "audit.db"
+      ],
+      "unchecked_sources": [],
       "checked_at": "2026-08-17T12:00:00+00:00"
     },
     "sources": [
@@ -3121,7 +3125,7 @@
     "type": "audit_exported",
     "seq": 1,
     "format": "jsonl",
-    "path": "/home/user/.local/share/tst-desk/exports/audit-20260817T120000Z.jsonl",
+    "path": "/home/user/.local/share/tst-desk/exports/audit-20260817T120000000000Z-0a1b2c3d.jsonl",
     "rows": 12,
     "chain": {
       "status": "broken",
@@ -3131,6 +3135,12 @@
       "unsigned": 0,
       "unchecked": 0,
       "set_aside": [],
+      "checked_sources": [
+        "audit.db"
+      ],
+      "unchecked_sources": [
+        "audit.db.tampered-20260801T090000Z"
+      ],
       "checked_at": "2026-08-17T12:00:00+00:00"
     }
   },

@@ -9,6 +9,7 @@ import type { AuditChainCheck, AuditRow, ClientMessageUnion, DaemonEventUnion } 
 
 const mocks = vi.hoisted(() => ({
 	handler: null as ((e: DaemonEventUnion) => void) | null,
+	state: null as ((s: string) => void) | null,
 	sent: [] as ClientMessageUnion[],
 	sendOk: true,
 }));
@@ -18,6 +19,12 @@ vi.mock("./connection-status.svelte.js", () => ({
 		mocks.handler = handler;
 		return () => {
 			mocks.handler = null;
+		};
+	},
+	onConnectionState: (handler: (s: string) => void) => {
+		mocks.state = handler;
+		return () => {
+			mocks.state = null;
 		};
 	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
@@ -37,7 +44,7 @@ import {
 	startAudit,
 	wireFilters,
 } from "./audit.svelte.js";
-import { dayEnd, dayStart } from "./audit";
+import { dayEnd, dayOf, dayStart, lastDayOf } from "./audit";
 
 const CHAIN: AuditChainCheck = {
 	status: "ok",
@@ -47,6 +54,8 @@ const CHAIN: AuditChainCheck = {
 	unsigned: 0,
 	unchecked: 0,
 	set_aside: [],
+	checked_sources: ["audit.db"],
+	unchecked_sources: [],
 	checked_at: "2026-11-30T09:00:00+00:00",
 };
 
@@ -182,7 +191,75 @@ describe("audit store", () => {
 	});
 });
 
+describe("audit store, review round 1", () => {
+	it("a dropped connection frees a page and an export in flight", () => {
+		loadAudit();
+		exportAudit("csv");
+		expect(audit.pending).toBeNull();
+		expect(audit.exporting).toBe(true);
+		mocks.state?.("reconnecting");
+		expect(audit.pending).toBeUndefined();
+		expect(audit.exporting).toBe(false);
+		expect(audit.error).toContain("dropped");
+		// The page lost with it is asked again once the daemon is back.
+		const before = mocks.sent.length;
+		mocks.state?.("connected");
+		expect(mocks.sent).toHaveLength(before + 1);
+		expect(mocks.sent.at(-1)).toEqual(expect.objectContaining({ type: "get_audit_rows", cursor: null }));
+		// And export works again.
+		exportAudit("jsonl");
+		expect(mocks.sent.at(-1)).toEqual(expect.objectContaining({ type: "export_audit", format: "jsonl" }));
+	});
+
+	it("reopening after a lost reply asks again", () => {
+		loadAudit();
+		mocks.state?.("disconnected");
+		const before = mocks.sent.length;
+		loadAudit();
+		expect(mocks.sent).toHaveLength(before + 1);
+	});
+
+	it("a filter change clears the rows and cursor before it asks", () => {
+		loadAudit();
+		page([row(2), row(1)], null, "cursor-1", CHAIN);
+		expect(audit.nextCursor).toBe("cursor-1");
+		setAuditFilters({ tool: "read" });
+		expect(audit.rows).toEqual([]);
+		expect(audit.nextCursor).toBeNull();
+		expect(audit.chain).toBeNull();
+	});
+
+	it("a failed reload shows the error with no Load more to mix the views", () => {
+		loadAudit();
+		page([row(2)], null, "cursor-1", CHAIN);
+		setAuditFilters({ tool: "read" });
+		deliver({ type: "error", code: "audit_unreadable", message: "could not be read", in_reply_to: "get_audit_rows" });
+		expect(audit.status).toBe("error");
+		expect(audit.nextCursor).toBeNull();
+		const before = mocks.sent.length;
+		loadMoreAudit();
+		expect(mocks.sent).toHaveLength(before);
+	});
+
+	it("a row sent twice is listed once", () => {
+		loadAudit();
+		page([row(3), row(2)], null, "c", CHAIN);
+		loadMoreAudit();
+		page([row(2), row(1)], "c", null);
+		expect(audit.rows.map((r) => r.id)).toEqual([3, 2, 1]);
+	});
+});
+
 describe("audit dates", () => {
+	it("the inputs read back the days the filters hold", () => {
+		const since = dayStart("2026-11-02");
+		const until = dayEnd("2026-11-05");
+		expect(dayOf(since)).toBe("2026-11-02");
+		expect(lastDayOf(until)).toBe("2026-11-05");
+		expect(dayOf(null)).toBe("");
+		expect(lastDayOf(null)).toBe("");
+	});
+
 	it("a day runs from local midnight to the next", () => {
 		const start = dayStart("2026-11-30");
 		const end = dayEnd("2026-11-30");

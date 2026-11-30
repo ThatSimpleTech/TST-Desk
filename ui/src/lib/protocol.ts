@@ -1307,6 +1307,11 @@ export interface AuditChainCheck {
   unsigned: number;
   unchecked: number;
   set_aside: string[];
+  /** The files the rows came from that this check covered (audit.db). */
+  checked_sources: string[];
+  /** The files the rows came from that no check covers (a kept file, writes
+   *  kept in memory, audit.db read by a run in memory): never "ok" with any. */
+  unchecked_sources: string[];
   checked_at: string;
 }
 

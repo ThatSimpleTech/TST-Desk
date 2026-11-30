@@ -94,8 +94,9 @@ class AuditChainCheck(BaseModel):
 
     ``broken``: a row was changed, or a log was set aside; ``first_bad`` names
     the first bad row. ``unsigned``: rows carry no signature. ``unchecked``:
-    rows could not be checked (their key is not here, the file was locked, or
-    this run keeps its log in memory). ``detail`` is Doctor's own wording.
+    rows could not be checked (their key is not here, the file was locked,
+    this run keeps its log in memory, or rows came from a file no check
+    covers: ``unchecked_sources``). ``detail`` is Doctor's own wording.
     """
 
     status: ChainStatus
@@ -106,5 +107,11 @@ class AuditChainCheck(BaseModel):
     unchecked: int = Field(default=0, ge=0)
     #: Kept files (set aside) whose rows are read with audit.db's.
     set_aside: list[str] = Field(default_factory=list)
+    #: The files the rows came from that this check covered (audit.db).
+    checked_sources: list[str] = Field(default_factory=list)
+    #: The files the rows came from that no check covers: a kept file, the
+    #: writes kept in memory, audit.db read from disk by a run in memory.
+    #: With any, ``status`` is never ``ok``.
+    unchecked_sources: list[str] = Field(default_factory=list)
     #: When the check ran, ISO-8601 UTC.
     checked_at: str

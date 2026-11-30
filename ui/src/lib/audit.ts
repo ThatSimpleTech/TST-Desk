@@ -38,10 +38,26 @@ export function dayEnd(value: string): number | null {
 	return when.getTime() / 1000;
 }
 
+function pad(n: number): string {
+	return String(n).padStart(2, "0");
+}
+
+/** The local `YYYY-MM-DD` a Unix time falls on; "" for none. */
+export function dayOf(ts: number | null | undefined): string {
+	if (ts === null || ts === undefined) return "";
+	const d = new Date(ts * 1000);
+	if (Number.isNaN(d.getTime())) return "";
+	return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The last day an exclusive end (`dayEnd`) covers, for the "to" input; "" for none. */
+export function lastDayOf(until: number | null | undefined): string {
+	return until === null || until === undefined ? "" : dayOf(until - 1);
+}
+
 /** A Unix time as a local `YYYY-MM-DD HH:MM:SS`. */
 export function formatAuditTime(ts: number): string {
 	const d = new Date(ts * 1000);
-	const pad = (n: number): string => String(n).padStart(2, "0");
 	return (
 		`${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ` +
 		`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
