@@ -484,7 +484,9 @@ delivered, and the relay counts a call as owed or answered only then. The call's
 runs under one parent id (`call_0` again in a later reply) never share a card, a result pairing
 or an approval link. The parent's log is the audit record, so the writer subscribed to it records
 them in `tool_calls` and `decisions`, and its model calls in `model_calls`, with the two ids
-(schema v11); an approval the call waited on is written with the worker's own row.
+(schema v11), except a classifier or judgment call made while classifying a child's call, which
+the parent loop's classifier records as the session's own; an approval the call waited on is
+written with the worker's own row.
 
 Which call started a run is said once, exactly, never guessed from ids or times (call ids
 repeat: `call_0` in successive replies). When a `delegate` or `workflow` call starts a run
