@@ -1623,8 +1623,13 @@ Before the chain first begins in a data folder, that is recorded in the
 keychain (`audit-chain-begun-<folder id>`), or, without one, in
 `audit.chain-begun` (0600) in the data folder. Afterwards a table that has rows
 never gets a new genesis: if its chain markers are gone, Doctor reports "the
-chain was removed" and new rows still record. The file protects only against
-someone who cannot write the data folder.
+chain was removed" and new rows still record. The file record is copied to the
+keychain the first time TST Desk runs with a usable keychain. The file protects
+only against someone who cannot write the data folder, so a log that has never
+run with a usable keychain is only as safe as that folder. When the keychain is
+locked or cannot be read, no table with rows gets a new genesis: Doctor fails
+with "Unlock the OS keychain and restart TST Desk". An `audit.key` that is not a
+regular file (a FIFO, a folder, a symbolic link) counts as unreadable.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it

@@ -21244,7 +21244,8 @@ chain columns; `sort_keys`, `(",", ":")`, `ensure_ascii=False`). `mac` is
 HMAC-SHA256 of `row_hash`; `key_id` is the first 16 hex of SHA-256 over the
 key. A fixed vector in `tests/test_audit_chain_format.py` pins the format.
 Code: `core/tstd/audit_hash.py` (hashing), `audit_chain.py` (chain,
-genesis), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
+genesis), `audit_insert.py` (chained insert), `audit_schema.py` (expected
+columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
 `audit_verify.py` (walk), `audit_doctor.py` (Doctor row).
 
 - **One chained insert.** Every `append_*` goes through one helper: under a
@@ -21259,10 +21260,26 @@ genesis), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   default is filled in) and fixes the rowid that is hashed.
 - **Rowid hashed, NULLs left out** (review round 1). Without the rowid, an
   order-preserving renumbering verified and detached `allowed_calls` from
-  tool calls and `model_calls` from turns. Leaving NULLs out means a later
-  `ALTER TABLE … ADD COLUMN` (NULL in old rows) leaves old hashes valid. The
+  tool calls and `model_calls` from turns. Leaving NULLs out means a column a
+  later migration adds (NULL in old rows) leaves old hashes valid. The
   genesis digest lines use the same canonical JSON. This changed the format:
   logs written by de20070d/b13dd050 builds (never released) no longer verify.
+- **The schema is not trusted** (review round 2). What is hashed was read
+  from `PRAGMA table_info`, so a column named `rowid`/`_rowid_`/`oid`
+  shadowed the real rowid (a forged row was skipped, renumbering verified,
+  inserts raised) and a generated column, which `table_info` omits, showed a
+  value no insert wrote. Now `audit_schema.DATA_COLUMNS` lists every table's
+  columns in code (a test compares it with the migrated schema, so a
+  migration that adds a column must add it there), and `PRAGMA table_xinfo`
+  is compared with it: any extra, missing, generated or rowid-named column,
+  an `id` that is no longer the `INTEGER PRIMARY KEY`, or no rowid at all
+  makes verification name the table (`chain_genesis` too) and read none of
+  its rows. This replaces round 1's "an added column keeps old hashes valid"
+  for columns the code does not know. Inserts into such a table still
+  record: the expected columns that still accept an insert are written,
+  without naming the rowid (taken from `cursor.lastrowid`), linked to the
+  fixed `prev_hash` "schema-changed" and hashed over the values given. A
+  table that is gone entirely still makes its insert fail.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over
@@ -21282,6 +21299,23 @@ genesis), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   write the folder (README). If the record is written and the genesis commit
   then fails, a later start reports the chain removed: a false alarm, never a
   silent pass.
+- **The record, read and kept** (review round 2). Whenever the keychain can
+  be used and the log shows any sign of chaining (a `chain_genesis` row, a
+  row with `row_hash`, or the file record), the keychain record is written
+  if the keychain answers it is not there, so a log begun while the
+  keychain was locked does not depend on the file once a run had a usable
+  keychain. Only "not found" (and no file) means never chained. When the
+  record's read is locked, times out or fails, no genesis is made over a
+  table with rows that run: its new rows link to the fixed `prev_hash`
+  "unanchored", and Doctor fails ("cannot be vouched for") with the fix
+  "Unlock the OS keychain and restart TST Desk"; export refuses. A keychain
+  that does not exist on this computer (`KeychainUnavailable` when the key
+  was read: no backend, or its helper is not installed) is not asked, and
+  the file decides: nothing there can be locked, and otherwise a log from
+  before the chain could never begin on such a computer. The cost: a log
+  first chained while the record could not be read keeps those tables
+  failing, as "removed" once restarted, since their rows were already
+  chained; we prefer that false alarm to a blessed wipe.
 - **The key** (review round 1). One keychain account per data folder,
   `audit-integrity-key-<first 16 hex of SHA-256 of the resolved absolute
   path>` (resolved, so a symlinked path is the same folder), so two daemons
@@ -21292,7 +21326,11 @@ genesis), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   what is stored. Locked, timed out, unavailable, or a store that did not
   stick: the keychain "cannot be used", and `audit.key` is used or made. Any
   other read failure: an existing `audit.key` is used, else rows are
-  unsigned; nothing is minted. `audit.key` is written to a temp file,
+  unsigned; nothing is minted. `audit.key` is read only if it is a regular
+  file (`lstat` first, then opened `O_NONBLOCK | O_NOFOLLOW` and checked
+  again with `fstat`, at most 4 KiB): a FIFO there made verification, and
+  the writer's drain turn that Doctor runs it in, block forever (round 2).
+  Anything else is "could not be read". `audit.key` is written to a temp file,
   fsynced, published with `os.link` (`O_EXCL` without hard links), and never
   replaced: one that cannot be read, or is not a key, leaves the run
   unsigned. The old shared `audit-integrity-key` is read for verification
@@ -21327,7 +21365,9 @@ genesis), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
 
 **What it guarantees** (README, "The promises"): an edit, insertion,
 deletion or renumbering of any row before the newest is detected, and so is
-removing every chain marker once the folder's log was chained. Deleting the
+removing every chain marker once the folder's log was chained, and any
+change to an audit table's columns. A log that never ran with a usable
+keychain is only as safe as the data folder. Deleting the
 newest rows of a table, or the whole file, is not. Someone with the database
 and the key can rewrite history: evidence, not prevention. With the key in a
 file in the data folder, anyone who can read that folder, or a full backup

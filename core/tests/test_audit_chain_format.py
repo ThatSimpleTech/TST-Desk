@@ -72,14 +72,19 @@ def test_renumbered_rows_are_detected(store: AuditStore, db: Path) -> None:
     assert "changed" in bad.why
 
 
-def test_a_column_added_later_leaves_old_rows_verifying(store: AuditStore, db: Path) -> None:
+def test_a_column_added_outside_tst_desk_is_reported(store: AuditStore, db: Path) -> None:
+    """Round 2 replaced "an added column keeps verifying": the columns are fixed in code.
+
+    A column a later migration adds is listed in ``audit_schema``; older
+    rows hold NULL there, which the hash leaves out (next test).
+    """
     store.close()
     raw(db, "ALTER TABLE turns ADD COLUMN reviewed_by TEXT")
     again = AuditStore(db)
     try:
-        assert again.verify_chain().ok
         again.append_turn("s1", 9, "brain", 1, 0.5, 0.1, ts=2000.0)
-        assert again.verify_chain().ok
+        bad = again.verify_chain().first_bad
+        assert bad is not None and bad.table == "turns" and bad.whole_table
     finally:
         again.close()
 

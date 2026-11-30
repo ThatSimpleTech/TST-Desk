@@ -3,7 +3,8 @@
 Runs inside one read transaction that :meth:`Chain.verify` opens, so the
 writer cannot add rows halfway through a table, and with text read
 leniently, so no stored value can make it raise: a malformed value is a
-bad row, named.
+bad row, named. Every table's columns are compared with the expected ones
+first; a table that differs is named and none of its rows are read.
 """
 
 from __future__ import annotations
@@ -20,6 +21,10 @@ if TYPE_CHECKING:
 Found = tuple[int, BadRow | None, int, float | None, int]
 
 REMOVED_WHY = "the chain was removed: the marker where it begins is gone"
+UNANCHORED_WHY = (
+    "the marker where its chain begins is gone, and the OS keychain could not be read "
+    "to tell whether this log was chained before"
+)
 FOLDER_KEY_WHY = (
     "is signed with the data-folder key, which anyone who can write that folder could have made"
 )
@@ -46,11 +51,29 @@ class Verifier:
         self.unsigned_since: float | None = None
         self.unchecked = 0
 
+    def _found(self, bad: BadRow | None) -> Found:
+        return self.rows, bad, self.unsigned, self.unsigned_since, self.unchecked
+
+    def _changed_table(self, exists: bool) -> BadRow | None:
+        # A missing chain_genesis is reported per table, as removed.
+        for table in (("chain_genesis",) if exists else ()) + CHAINED_TABLES:
+            changed = self._chain.shape(table).changed
+            if changed is not None:
+                why = (
+                    f"its columns are not the ones TST Desk made ({changed}),"
+                    " so none of its rows can be trusted"
+                )
+                return BadRow(table, None, why, whole_table=True)
+        return None
+
     def run(self) -> Found:
         conn = self._chain.conn
         exists = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chain_genesis'"
         ).fetchone()
+        changed = self._changed_table(exists is not None)
+        if changed is not None:
+            return self._found(changed)
         rows = (
             conn.execute(
                 "SELECT table_name, through_rowid, digest, mac, key_id, created FROM chain_genesis"
@@ -62,8 +85,8 @@ class Verifier:
         for table in CHAINED_TABLES:
             bad = self._table(table, genesis.get(table))
             if bad is not None:
-                return self.rows, bad, self.unsigned, self.unsigned_since, self.unchecked
-        return self.rows, None, self.unsigned, self.unsigned_since, self.unchecked
+                return self._found(bad)
+        return self._found(None)
 
     def _signature(
         self, table: str, rowid: int | None, message: str, mac: Any, key_id: Any, when: Any
@@ -90,7 +113,8 @@ class Verifier:
 
     def _table(self, table: str, genesis: tuple[Any, ...] | None) -> BadRow | None:
         if genesis is None:
-            return BadRow(table, None, REMOVED_WHY)
+            why = UNANCHORED_WHY if table in self._chain.unanchored else REMOVED_WHY
+            return BadRow(table, None, why)
         through, digest, mac, key_id, created = genesis
         if not isinstance(through, int) or isinstance(through, bool) or not _is_hex(digest, HEX64):
             return BadRow(table, None, "the marker where its chain begins is malformed")

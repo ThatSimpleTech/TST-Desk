@@ -87,15 +87,24 @@ class FakeKeychain:
     """A working OS keychain: one value per account, with optional failures.
 
     ``fail_reads`` makes the next reads raise a plain KeychainError (a
-    transient failure that is not "not found").
+    transient failure that is not "not found"). ``locked`` makes every call
+    raise KeychainLockedError; ``broken`` maps an account prefix to the
+    error every read of a matching account raises.
     """
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.items: dict[str, str] = {}
         self.stores: list[str] = []
         self.fail_reads = 0
+        self.locked = False
+        self.broken: dict[str, keychain.KeychainError] = {}
 
         async def get(account: str) -> str:
+            if self.locked:
+                raise keychain.KeychainLockedError("locked")
+            for prefix, error in self.broken.items():
+                if account.startswith(prefix):
+                    raise error
             if self.fail_reads:
                 self.fail_reads -= 1
                 raise keychain.KeychainError("Failed to read keychain: D-Bus hiccup")
@@ -104,6 +113,8 @@ class FakeKeychain:
             return self.items[account]
 
         async def put(account: str, value: str) -> None:
+            if self.locked:
+                raise keychain.KeychainLockedError("locked")
             self.stores.append(account)
             self.items[account] = value
 

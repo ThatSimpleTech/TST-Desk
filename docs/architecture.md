@@ -52,7 +52,10 @@ The audit database (`core/tstd/audit.py`) is insert-only in code and tamper-evid
 `BEGIN IMMEDIATE` transaction as the row by one chained insert (`core/tstd/audit_chain.py`).
 `chain_genesis` holds, per table, a signed digest over the rows written before chaining; before
 the first one, `core/tstd/audit_marker.py` records outside the database that the folder's log was
-chained, so a genesis is never made again over rows that exist. The integrity key is in the OS
+chained (copied to the keychain whenever it can be used), so a genesis is never made again over
+rows that exist, nor while that record cannot be read. The columns hashed are fixed in code
+(`core/tstd/audit_schema.py`) and compared with `PRAGMA table_xinfo`: a table whose columns
+changed is reported and its rows are not trusted. The integrity key is in the OS
 keychain under a per-folder account, or `audit.key` in the data folder when that cannot be used
 (`core/tstd/audit_key.py`); it is looked up in the writer's thread, never on the event loop.
 `AuditStore.verify_chain` (`core/tstd/audit_verify.py`) walks every chain and names the first bad

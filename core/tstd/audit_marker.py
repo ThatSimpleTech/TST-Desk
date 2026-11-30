@@ -8,17 +8,25 @@ account ``audit-chain-begun-<folder id>``, or, when the keychain cannot be
 used, in ``audit.chain-begun`` (0600) in the data folder. Once it is there, no
 genesis is made over rows that already exist; the chain is reported removed.
 
+Only the keychain answering "not found" (with no file) means the log was
+never chained. A locked, timed-out or failing keychain leaves it unknown,
+and an unknown answer never lets a genesis cover rows that exist. Whenever
+the keychain can be used and the log shows any sign of chaining, the
+keychain record is made if it is missing, so a log begun while the
+keychain was locked does not rely on the file for long.
+
 The file, like ``audit.key``, protects only against someone who cannot write
-the data folder.
+the data folder; so does a log that has never run with a usable keychain.
 """
 
 from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Literal
 
 from . import keychain
-from .audit_key import blocking, folder_id, keychain_get, publish_private
+from .audit_key import Answer, blocking, folder_id, keychain_get, publish_private
 from .logging import get_logger
 
 log = get_logger("tstd.audit_marker")
@@ -30,16 +38,46 @@ def chain_begun_account(data_dir: Path) -> str:
     return f"audit-chain-begun-{folder_id(data_dir)}"
 
 
-def chain_was_begun(data_dir: Path, ask_keychain: bool = True) -> bool:
-    """Whether this folder's log was chained before. Never raises.
+AnchorState = Literal["begun", "never", "unknown"]
 
-    ``ask_keychain`` False skips a keychain this run already found locked
-    or absent; only the file is read then.
-    """
-    if ask_keychain and keychain_get(chain_begun_account(data_dir))[0] == "found":
-        return True
+
+def file_anchor_exists(data_dir: Path) -> bool:
     # Anything at the file's path counts, even a file that cannot be read.
     return (data_dir / MARKER_FILE).exists() or (data_dir / MARKER_FILE).is_symlink()
+
+
+def chain_begun_state(data_dir: Path, key_answer: Answer) -> AnchorState:
+    """Whether this folder's log was chained before. Never raises.
+
+    ``key_answer`` is what the keychain said when this run read the key. A
+    locked keychain is not asked again (each call would wait out the same
+    timeout); one that does not exist on this computer cannot hold the
+    record, so the file decides. Otherwise only "not found" means never.
+    """
+    if file_anchor_exists(data_dir):
+        return "begun"
+    if key_answer == "unavailable":
+        return "never"
+    if key_answer == "locked":
+        return "unknown"
+    answer = keychain_get(chain_begun_account(data_dir))[0]
+    if answer == "found":
+        return "begun"
+    return "never" if answer == "missing" else "unknown"
+
+
+def ensure_keychain_anchor(data_dir: Path) -> None:
+    """Store the keychain record if the keychain answers it holds none. Never raises."""
+    account = chain_begun_account(data_dir)
+    if keychain_get(account)[0] != "missing":
+        return
+    try:
+        blocking(lambda: keychain.store_audit_secret(account, f"chained {int(time.time())}"))
+    except Exception as exc:  # recording goes on; the next start tries again
+        log.info(
+            "audit chain marker not copied to the OS keychain",
+            extra={"extra_fields": {"error": type(exc).__name__}},
+        )
 
 
 def record_chain_begun(data_dir: Path, ask_keychain: bool = True) -> bool:

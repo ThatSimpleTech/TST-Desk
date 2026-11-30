@@ -23,6 +23,12 @@ from .audit_key import IntegrityKey
 #: What a row links to when its table's genesis is gone or its predecessor's
 #: hash is not text: recording carries on, and verification reports the break.
 REMOVED = "removed"
+#: What a row links to when its table's columns are not the ones TST Desk
+#: made (``audit_schema``): its rows are not trusted, but still recorded.
+SCHEMA_CHANGED = "schema-changed"
+#: What a row links to when its table has no genesis and this run could not
+#: read where the chain begins (the keychain was locked or failed).
+UNANCHORED = "unanchored"
 HEX64 = re.compile(r"[0-9a-f]{64}")
 HEX16 = re.compile(r"[0-9a-f]{16}")
 

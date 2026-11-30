@@ -5,10 +5,16 @@ from __future__ import annotations
 from datetime import datetime
 
 from .audit_chain import ChainReport
+from .audit_verify import UNANCHORED_WHY
 from .protocol import DiagnosticCheck
 
 KEY_NOT_IN_KEYCHAIN = "integrity key not in the OS keychain"
 NOT_CHECKED_IN_MEMORY = "The audit log on disk was not checked this run"
+
+UNANCHORED_FIX = (
+    "Unlock the OS keychain and restart TST Desk, then run Doctor again. Until then the "
+    "rows of these tables cannot be vouched for."
+)
 
 _BROKEN_FIX = (
     "Keep this audit.db as it is: it is the evidence. Compare it with a backup to see "
@@ -82,13 +88,15 @@ def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
     """ok when intact and signed with a keychain key; warn or fail otherwise."""
     rows = f"{report.rows_checked} rows checked"
     if report.first_bad is not None:
+        unanchored = report.first_bad.why == UNANCHORED_WHY
         return DiagnosticCheck(
             name="audit",
             status="fail",
             detail=(
-                f"The audit log was changed: {report.first_bad.describe()} ({rows} before it)."
+                f"The audit log {'cannot be vouched for' if unanchored else 'was changed'}: "
+                f"{report.first_bad.describe()} ({rows} before it)."
             ),
-            fix=_BROKEN_FIX,
+            fix=UNANCHORED_FIX if unanchored else _BROKEN_FIX,
         )
     details, fixes = _failures(report)
     warnings = _warnings(report)

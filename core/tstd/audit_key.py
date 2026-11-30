@@ -25,6 +25,7 @@ import hashlib
 import os
 import re
 import secrets
+import stat
 import tempfile
 import threading
 from collections.abc import Callable, Coroutine
@@ -159,18 +160,42 @@ def _keychain_mint(account: str) -> tuple[Answer, IntegrityKey | None]:
     return answer if key is not None or answer != "missing" else "unavailable", key
 
 
+#: Opening never waits (a FIFO would block open() forever) and never follows a link.
+_OPEN_FLAGS = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+#: A key file is 65 bytes; more than this is not a key, and is not read whole.
+_MAX_KEY_FILE = 4096
+
+
+def _unreadable(path: Path, why: str) -> tuple[FileState, None]:
+    log.warning(
+        "audit integrity key file not readable",
+        extra={"extra_fields": {"path": str(path), "error": why}},
+    )
+    return "unreadable", None
+
+
 def read_key_file(path: Path) -> tuple[FileState, IntegrityKey | None]:
-    """The key in ``path``. A file that is there but is not a readable key is unreadable."""
+    """The key in ``path``. Anything there that is not a readable key is unreadable.
+
+    Only a regular file is opened: a FIFO, device, folder or symbolic link
+    at that path is unreadable (and, like any unreadable key file, never
+    replaced). The type is checked before opening and again on the open file.
+    """
     try:
-        text = path.read_text(encoding="utf-8")
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return _unreadable(path, "not a regular file")
+        fd = os.open(path, _OPEN_FLAGS)
     except FileNotFoundError:
         return "absent", None
+    except OSError as exc:
+        return _unreadable(path, type(exc).__name__)
+    try:
+        with os.fdopen(fd, "rb") as f:
+            if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+                return _unreadable(path, "not a regular file")
+            text = f.read(_MAX_KEY_FILE).decode("utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        log.warning(
-            "audit integrity key file not readable",
-            extra={"extra_fields": {"path": str(path), "error": type(exc).__name__}},
-        )
-        return "unreadable", None
+        return _unreadable(path, type(exc).__name__)
     key = _parse(text, "file")
     if key is None:
         log.warning(
@@ -252,6 +277,8 @@ class Resolved:
     file_unreadable: bool
     #: Whether the keychain can be asked again this run (not locked, not absent).
     keychain_usable: bool
+    #: What the keychain answered when the key was read (before any mint).
+    keychain_answer: Answer = "unavailable"
 
 
 def resolve_key(data_dir: Path | None) -> Resolved:
@@ -268,22 +295,23 @@ def resolve_key(data_dir: Path | None) -> Resolved:
     with _RESOLVE_LOCK:
         account = integrity_key_account(data_dir)
         answer, key = _keychain_key(account)
+        read = answer
         if answer == "missing":
             answer, key = _keychain_mint(account)
         usable = answer not in ("locked", "unavailable")
         if key is not None:
-            return Resolved(key, False, usable)
+            return Resolved(key, False, usable, read)
         path = data_dir / KEY_FILE
         state, from_file = read_key_file(path)
         if state == "unreadable":
             # Never replaced: rows it signed would no longer verify.
-            return Resolved(None, True, usable)
+            return Resolved(None, True, usable, read)
         if from_file is not None:
-            return Resolved(from_file, False, usable)
+            return Resolved(from_file, False, usable, read)
         if not usable:
-            return Resolved(_file_mint(path), False, usable)
+            return Resolved(_file_mint(path), False, usable, read)
         log.warning("audit integrity key not read from the OS keychain; new rows stay unsigned")
-        return Resolved(None, False, usable)
+        return Resolved(None, False, usable, read)
 
 
 def known_keys(data_dir: Path | None, current: IntegrityKey | None) -> KeyRing:

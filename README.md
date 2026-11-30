@@ -250,7 +250,9 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   Exactly what that guarantees:
   - an edit, an insertion, a deletion or a renumbering of any row before the newest is
     detected: the chain breaks there. Removing every chain marker is reported too ("the chain
-    was removed"), and the log keeps recording;
+    was removed"), and the log keeps recording. The columns of every audit table are fixed in
+    the code: a table whose columns were changed (one added, removed, made generated, or named
+    `rowid`) is named by Doctor and none of its rows are vouched for;
   - deleting the newest rows, or the whole file, cannot be detected from the log alone;
   - someone who has both the database and the integrity key can rewrite history: it is
     evidence, not prevention;
@@ -264,8 +266,12 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     could forge the log. An `audit.key` that cannot be read is never replaced; that run
     records unsigned rows;
   - a record that the log was chained (in the keychain, or `audit.chain-begun` in the data
-    folder) stops anyone from making the chain start over on edited rows. The file, like
-    `audit.key`, protects only against someone who cannot write the data folder;
+    folder) stops anyone from making the chain start over on edited rows. It is copied to the
+    keychain the first time TST Desk runs with a usable keychain. The file, like `audit.key`,
+    protects only against someone who cannot write the data folder, and so a log that has
+    never run with a usable keychain is only as safe as the data folder. When the keychain is
+    locked or cannot be read, a log whose markers are gone is never started over: Doctor's
+    audit row fails ("unlock the OS keychain and restart TST Desk") and export refuses;
   - Doctor's audit row fails for rows it cannot vouch for: unsigned rows (a run with no key
     store writes them, and so can someone who changes a row) and rows whose key is not here
     (unlock the keychain and run Doctor again). The key and the record stay with this computer
