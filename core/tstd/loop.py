@@ -30,6 +30,7 @@ from typing import Any, Literal, Protocol
 
 from . import cu_gate
 from .abortable import call_until_abort, until_abort
+from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
 from .autonomy import (
     AmbiguousClassifier,
@@ -546,6 +547,24 @@ SPEND_UNKNOWN = (
     "TST Desk could not read this chat's earlier spend, so its budget cannot be "
     "checked. Resume to go on without it."
 )
+
+
+def spend_unknown_reason(exc: BaseException) -> str:
+    """The pause for a spend read that failed: the files, and the two ways out (review round 5).
+
+    A kept audit.db that cannot be read pauses every chat, so the person
+    must be able to act from the chat itself, as the docs say.
+    """
+    if not isinstance(exc, SpendUnreadable) or not exc.names:
+        return SPEND_UNKNOWN
+    one = len(exc.names) == 1
+    return (
+        f"TST Desk could not read the earlier spend in {', '.join(exc.names)} in the data "
+        "folder, so this chat's budget cannot be checked. Move "
+        f"{'that file' if one else 'those files'} out of the data folder (keep "
+        f"{'it' if one else 'them'} somewhere else: {'it is' if one else 'they are'} the "
+        "audit log's evidence), or Resume to go on without the earlier spend."
+    )
 
 
 def _cap_violation(
@@ -1837,12 +1856,12 @@ async def agent_loop(
     # the meter and the spend cap go on across a restart. Before the tracker
     # is published, so nothing recorded meanwhile is counted twice. A read
     # that fails must not start the chat at $0: it pauses, and says why.
-    spend_unknown = False
+    spend_unknown: str | None = None
     if session.prior_spend_loader is not None:
         try:
             tracker.carry(await session.prior_spend_loader())
-        except Exception:
-            spend_unknown = True
+        except Exception as exc:
+            spend_unknown = spend_unknown_reason(exc)
             log.exception(
                 "could not read this chat's earlier spend",
                 extra={"extra_fields": {"session_id": session.id}},
@@ -2762,8 +2781,12 @@ async def agent_loop(
                 )
                 # As _cap_violation: skip-all is interactive; an unattended
                 # run still stops (spec §12.7).
-                if violation is None and spend_unknown and not (skip_all and not session.autonomy):
-                    violation = SPEND_UNKNOWN
+                if (
+                    violation is None
+                    and spend_unknown is not None
+                    and not (skip_all and not session.autonomy)
+                ):
+                    violation = spend_unknown
                 if violation is None:
                     break
                 if session.autonomy:
@@ -2784,8 +2807,8 @@ async def agent_loop(
                 if session.cancel_requested or session.stop_turn_requested:
                     break
                 # The person chose to go on without the earlier spend.
-                if violation == SPEND_UNKNOWN:
-                    spend_unknown = False
+                if violation == spend_unknown:
+                    spend_unknown = None
                 # PERF2-07: Resume past a call or clock cap is the person
                 # granting another stretch, as the banner says. The spend
                 # cap is money, so it still waits for the cap to be raised.

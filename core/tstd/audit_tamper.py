@@ -40,6 +40,11 @@ KEPT_PREFIXES = ("audit.db.tampered-", "audit.db.damaged-")
 #: How a note for a file that could not be moved begins.
 UNMOVED = "audit.db, which could not be moved, so it was left in place"
 UNREADABLE_NOTE = f"the note {NOTE_FILE} in the data folder could not be read"
+#: Why a kept file an earlier version left is in the note (review round 5).
+EARLIER_WHY = (
+    "an earlier version of TST Desk set it aside; it was found in the data folder "
+    "when this version first started"
+)
 # The note is read, changed and replaced whole: one writer at a time.
 _NOTE_LOCK = threading.Lock()
 
@@ -176,6 +181,25 @@ def record_note(data_dir: Path, kept_as: str, why: str) -> None:
     with _NOTE_LOCK:
         notes = _merged(read_notes(data_dir), TamperNote(kept_as, why, stamp()))
         _write_note(data_dir, notes)
+
+
+def note_earlier_kept(data_dir: Path) -> None:
+    """Add each kept file the note does not name yet: an earlier version set it aside.
+
+    Before this version an ``audit.db.damaged-*`` was kept with no note, so
+    one that cannot be read paused every chat while Doctor named nothing
+    (review round 5). Run on the first start after the upgrade. Never raises.
+    """
+    with _NOTE_LOCK:
+        notes = read_notes(data_dir)
+        named = {n.kept_as for n in notes}
+        found = [p.name for p in kept_files(data_dir) if p.name not in named]
+        if not found:
+            return
+        merged = list(notes)
+        for name in found:
+            merged = _merged(tuple(merged), TamperNote(name, EARLIER_WHY, stamp()))
+        _write_note(data_dir, merged)
 
 
 def _write_note(data_dir: Path, notes: list[TamperNote]) -> None:

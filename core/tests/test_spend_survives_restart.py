@@ -188,6 +188,45 @@ async def test_a_spend_that_cannot_be_read_pauses_instead_of_starting_at_zero(
         await runner.cancel()
 
 
+async def test_the_pause_names_the_unreadable_file_and_the_way_out(tmp_path: Path) -> None:
+    """TD-5420, review round 5: the person can act from the chat, as the docs say."""
+    from tstd.audit_spend import SpendUnreadable
+
+    session, dispatcher = make_echo_session(
+        tmp_path, BoundaryConfig(caps=CapsSection(spend_usd=0.10))
+    )
+
+    async def unreadable() -> PriorSpend:
+        raise SpendUnreadable([("audit.db.damaged-20260101T000000Z", "file is not a database")])
+
+    session.prior_spend_loader = unreadable
+    mock = MockProvider(sequences=big_tool_call_sequence())
+    runner = await start_loop(
+        session, TierRouter(lead_turns=3), mock, make_config(), None, dispatcher
+    )
+    try:
+        await session.add_user_message("hi")
+        await wait_for_state(session, "paused")
+        (reason,) = [
+            e.reason
+            for e in session.event_log.all_events
+            if isinstance(e, SessionStateEvent) and e.state == "paused"
+        ]
+        assert reason is not None
+        assert "audit.db.damaged-20260101T000000Z" in reason
+        assert "Move that file out of the data folder" in reason
+        assert "Resume to go on without the earlier spend" in reason
+        assert mock.calls == []
+        await session.resume()
+        for _ in range(250):
+            if mock.calls:
+                break
+            await asyncio.sleep(0.02)
+        assert mock.calls, "after Resume the turn runs"
+    finally:
+        await runner.cancel()
+
+
 def test_yesterdays_carried_spend_is_not_todays_after_midnight() -> None:
     from datetime import date, timedelta
 

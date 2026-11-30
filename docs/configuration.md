@@ -1643,7 +1643,11 @@ after the connection is reopened, checked and the write tried once more) is set
 aside as `audit.db.damaged-<stamp>`. Each keeps its `-wal` and `-shm` beside it
 (0600, never deleted), and a new `audit.db` takes the whole write that was
 being made (a turn and its model calls in one transaction, so their ids agree).
-All of it runs under one lock in the daemon. Doctor's `audit` row then fails,
+All of it runs under one lock in the daemon. Every set-aside is noted, one
+found when the daemon starts included; on the first start after upgrading from
+a version before the chain (the folder's `data_version.json` format below 2,
+or none), each `audit.db.damaged-*` that version left is noted too. Doctor's
+`audit` row then fails,
 naming every kept file and what differed, until you delete
 `audit.tampered.json` from the data folder; no kept file's name is ever
 dropped from it, and repeated "could not be moved" entries are one entry with a
@@ -1655,15 +1659,23 @@ today's totals count) and the usage report are read from `audit.db` plus every
 `audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,
 summed by chat; when a run records in memory, the `audit.db` left on disk is
 read too. If any of them cannot be read, the spend is unknown rather than $0:
-each chat pauses when its loop starts and says so (Resume goes on without it),
-and the usage report answers with an error, until that file is moved out of the
-data folder. A kept file cannot say which chats it holds, so every chat pauses.
+each chat pauses when its loop starts, naming the file and the two ways out
+(move it out of the data folder, or Resume to go on without the earlier spend),
+Doctor's `audit` row fails naming each such file, and the usage report and the
+export answer with an error, until that file is moved out of the data folder.
+A kept file cannot say which chats it holds, so every chat pauses.
+
+A budget counts the spend the log holds now; editing or deleting rows, or
+removing a kept file, can lower it, and that fails Doctor's audit row but does
+not by itself pause chats.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
 unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
-only be checked there). The usage export refuses whenever Doctor's row fails.
+only be checked there). The usage export refuses whenever Doctor's row fails;
+otherwise it holds the model calls of `audit.db` and every kept file, each
+row naming its file in a `source` column, so it adds up to the usage report.
 A run whose audit log is in memory says the file was not checked. An edit,
 insertion, deletion or renumbering of any row but the newest is detected;
 removing the newest rows, or the file, is not, and anyone with the database and

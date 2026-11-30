@@ -158,6 +158,20 @@ def guard_write(what: str) -> None:
         )
 
 
+def stamped_format(data_dir: Path) -> int | None:
+    """The format on the folder's stamp as found, or None (no stamp, or unreadable).
+
+    Read before :func:`check_and_stamp`, so a start can tell it is the first
+    since an upgrade (TD-5420, review round 5).
+    """
+    try:
+        raw = json.loads((data_dir / STAMP_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    found = raw.get("format") if isinstance(raw, dict) else None
+    return found if isinstance(found, int) and not isinstance(found, bool) else None
+
+
 def check_and_stamp(data_dir: Path, version: str) -> NewerData | None:
     """Read the stamp; a newer or unreadable one is left as it is, else stamp ours."""
     path = data_dir / STAMP_NAME

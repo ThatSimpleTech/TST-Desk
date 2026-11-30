@@ -246,7 +246,9 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   it, its own hash (over its row number and its values), and an HMAC made with an integrity key
   ([`audit_chain.py`](core/tstd/audit_chain.py)). Rows written before this existed are covered
   by one digest per table, taken when the chain began. Doctor checks the whole chain and names
-  the first bad row; an export of model calls refuses whenever Doctor's audit row fails.
+  the first bad row; an export of model calls refuses whenever Doctor's audit row fails, and
+  otherwise holds the rows of `audit.db` and every kept file below, each naming its file in a
+  `source` column, so it adds up to the usage report.
   Exactly what that guarantees:
   - an edit, an insertion, a deletion or a renumbering of any row before the newest is
     detected: the chain breaks there. Removing every chain marker is reported too ("the chain
@@ -262,19 +264,24 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     `-wal` and `-shm` beside it (0600, never deleted), and a new `audit.db` is started at once
     with the whole write that was being made (a turn and its model calls together), so
     recording never stops. This is done under one lock, so two writers never set aside two
-    files or lose a note. Doctor's audit row then fails, naming every kept file (none is ever
-    dropped from the note; a file that could not be moved is one entry with a count) and what
-    differed, after every restart, until you delete `audit.tampered.json` from the data
-    folder. If the file cannot be moved, that run records in memory. A folder written by a
-    newer TST Desk is not checked (last point below);
+    files or lose a note. Every set-aside is noted, one found when TST Desk starts included,
+    and on the first start after upgrading from a version before this chain, each
+    `audit.db.damaged-*` the earlier version left is noted too. Doctor's audit row then fails,
+    naming every kept file (none is ever dropped from the note; a file that could not be moved
+    is one entry with a count) and what differed, after every restart, until you delete
+    `audit.tampered.json` from the data folder. If the file cannot be moved, that run records
+    in memory. A folder written by a newer TST Desk is not checked (last point below);
   - spend and caps survive a set-aside: the rows before it are only in the kept file, but a
     chat's spend (what its project's spend cap and today's totals count) and the usage report
     are read from `audit.db` and every `audit.db.tampered-*` and `audit.db.damaged-*` in the
     data folder, read-only, summed by chat, and from the file left in place when a run records
     in memory. If any of those files cannot be read, the spend is unknown, not $0: each chat
-    pauses when its loop starts and says its earlier spend could not be read (Resume goes on
-    without it), and the usage report answers with an error, until that file is moved out of
+    pauses when its loop starts, naming the file and the two ways out (move it out of the data
+    folder, or Resume to go on without the earlier spend), Doctor's audit row fails naming it,
+    and the usage report and the export answer with an error, until that file is moved out of
     the data folder. A kept file cannot say which chats it holds, so that is every chat;
+  - a budget counts the spend the log holds now; editing or deleting rows, or removing a kept
+    file, can lower it, and that fails Doctor's audit row but does not by itself pause chats;
   - deleting the newest rows, or the whole file, cannot be detected from the log alone;
   - someone who has both the database and the integrity key can rewrite history: it is
     evidence, not prevention;

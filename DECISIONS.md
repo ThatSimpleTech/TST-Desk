@@ -21391,6 +21391,32 @@ row), `keychain_secret_tool.py` (Linux reads).
     transaction; the writer uses it. A failure rolls all of it back and the
     same function runs again in the new file, so its ids are that file's
     and nothing is counted in both.
+- **A kept file that cannot be read is named; the export adds up** (review
+  round 5; Class B).
+  - *Reopen* (item 1). The guard opens the new connection first and swaps
+    it in only once it works; a lock or "unable to open" keeps the old
+    connection and identity, so the next write tries again. A closed
+    connection is reopened, and `cannot_write` counts "closed database" as
+    the handle's fault, so it is never filed as tampering.
+  - *Notes* (items 2, 3). The startup set-aside (`audit_open.py`) writes
+    the note like every other. An earlier version's `audit.db.damaged-*`
+    had none, so on the first start after the upgrade (the stamp's format,
+    read before `check_and_stamp` rewrites it, below `DATA_FORMAT` or
+    missing) each kept file the note does not name is added with
+    `EARLIER_WHY`. Once only, not every start: deleting the note after
+    dealing with it must keep working as Doctor's fix says, and a kept file
+    still in the folder is then counted in spend, not lost. Doctor reads
+    each kept file (and `audit.db` when the run is in memory) as the spend
+    read does and fails naming each that cannot be read, note or not,
+    since each one pauses every chat. `SpendUnreadable` names every such
+    file; the chat's pause names them and the two ways out the docs give.
+  - *Export* (item 5). It holds the rows of `audit.db` and every kept
+    file, with a `source` column naming each row's file, sorted by time,
+    file, id, so it adds up to the usage report; it still refuses when
+    Doctor's row fails, and a file that cannot be read is `export_failed`.
+  - *Stated limit* (item 6). A budget counts the spend the log holds now;
+    editing or deleting rows, or removing a kept file, can lower it, and
+    that fails Doctor's audit row but does not by itself pause chats.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

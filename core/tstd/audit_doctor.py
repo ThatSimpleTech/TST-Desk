@@ -23,6 +23,12 @@ SET_ASIDE_FIX = (
     f"delete {NOTE_FILE} in the data folder and Doctor stops reporting it."
 )
 
+UNREADABLE_FIX = (
+    "Move each file named out of the data folder and keep it somewhere else: it is the "
+    "evidence. Until then every chat pauses when it starts, and Resume goes on without "
+    "its earlier spend. Then run Doctor again."
+)
+
 _BROKEN_FIX = (
     "Keep this audit.db as it is: it is the evidence. Compare it with a backup to see "
     "what changed, and find out who could write to the data folder. TST Desk keeps "
@@ -115,8 +121,33 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
     )
 
 
+def unreadable_text(unreadable: tuple[tuple[str, str], ...] | list[tuple[str, str]]) -> str:
+    """The sentence naming each kept file that cannot be read (review round 5)."""
+    named = "; ".join(f"{name} ({why})" for name, why in unreadable)
+    return (
+        "These files in the data folder cannot be read, so every chat's earlier spend is "
+        f"unknown and each chat pauses when it starts: {named}."
+    )
+
+
+def _with_unreadable(row: DiagnosticCheck, report: ChainReport) -> DiagnosticCheck:
+    """``row``, failing and naming the kept files that cannot be read, if any."""
+    if not report.unreadable:
+        return row
+    return DiagnosticCheck(
+        name="audit",
+        status="fail",
+        detail=f"{unreadable_text(report.unreadable)} {row.detail}",
+        fix=f"{UNREADABLE_FIX} {row.fix}" if row.fix else UNREADABLE_FIX,
+    )
+
+
 def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
     """ok when intact and signed with a keychain key; warn or fail otherwise."""
+    return _with_unreadable(_chain_row(report), report)
+
+
+def _chain_row(report: ChainReport) -> DiagnosticCheck:
     rows = f"{report.rows_checked} rows checked"
     if report.set_aside:
         return _set_aside_row(report, rows)
@@ -163,14 +194,21 @@ def audit_unreadable_row(error: Exception) -> DiagnosticCheck:
     )
 
 
-def audit_in_memory_row() -> DiagnosticCheck:
-    """This run's log is in memory: the file on disk was not read, so nothing is vouched for."""
-    return DiagnosticCheck(
-        name="audit",
-        status="warn",
-        detail=(
-            f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because the "
-            "data folder is read-only, locked, or belongs to a newer TST Desk."
-        ),
-        fix="Make the data folder writable (or update TST Desk), restart, and run Doctor again.",
+def audit_in_memory_row(unreadable: list[tuple[str, str]] | None = None) -> DiagnosticCheck:
+    """This run's log is in memory: the file on disk was not read, so nothing is vouched for.
+
+    It fails when a file whose spend is read cannot be (``unreadable``): every chat pauses.
+    """
+    detail = (
+        f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because the "
+        "data folder is read-only, locked, or belongs to a newer TST Desk."
     )
+    fix = "Make the data folder writable (or update TST Desk), restart, and run Doctor again."
+    if unreadable:
+        return DiagnosticCheck(
+            name="audit",
+            status="fail",
+            detail=f"{unreadable_text(unreadable)} {detail}",
+            fix=f"{UNREADABLE_FIX} {fix}",
+        )
+    return DiagnosticCheck(name="audit", status="warn", detail=detail, fix=fix)

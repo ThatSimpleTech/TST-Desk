@@ -7,7 +7,9 @@ kept on its own column, never folded into main-loop cost.
 
 Exports carry the individual ``model_calls`` records — the source of
 truth — in JSONL or CSV form for spreadsheets and billing audits, and only
-from a log whose hash chain holds (TD-5420).
+from a log whose hash chain holds (TD-5420). Like the usage report, they
+cover every audit database of the folder, the kept files included, and
+each row names the file it came from (``source``, review round 5).
 """
 
 from __future__ import annotations
@@ -18,12 +20,12 @@ import sqlite3
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
 from .audit_chain import ChainBroken
+from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
-from .audit_spend import usage_totals
 
 if TYPE_CHECKING:
     from .cost import PriorSpend
@@ -197,26 +199,39 @@ _EXPORT_COLUMNS = (
     "is_classifier",
     "ts",
 )
+#: The file a row came from: ``audit.db`` or a kept ``audit.db.tampered-*``
+#: or ``audit.db.damaged-*``.
+_COLUMNS = (*_EXPORT_COLUMNS, "source")
+
+
+def _calls(conn: sqlite3.Connection) -> list[tuple[Any, ...]]:
+    cols = ", ".join(_EXPORT_COLUMNS)
+    return conn.execute(f"SELECT {cols}, id FROM model_calls").fetchall()
 
 
 def _export_rows(store: AuditStore) -> list[dict[str, object]]:
-    """Individual model-call records with ISO-8601 UTC timestamps.
+    """Individual model-call records with ISO-8601 UTC timestamps, from every file.
 
     The chain is checked first (TD-5420): whenever Doctor's audit row would
-    fail (a changed row, rows unsigned or whose key is not here) it raises
-    :class:`ChainBroken` with that row's detail, and nothing is written.
+    fail (a changed row, rows unsigned or whose key is not here, a kept file
+    that cannot be read) it raises :class:`ChainBroken` with that row's
+    detail, and nothing is written. The rows are then read from audit.db and
+    every kept file, as the usage report reads them (review round 5), so the
+    export adds up to the report; ``sqlite3.Error`` if one cannot be read.
     """
     from .audit_doctor import audit_doctor_row
 
     verdict = audit_doctor_row(store.verify_chain())
     if verdict.status == "fail":
         raise ChainBroken(verdict.detail)
-    cols = ", ".join(_EXPORT_COLUMNS)
-    rows = store._conn.execute(f"SELECT {cols} FROM model_calls ORDER BY ts, id").fetchall()
+    found = [(name, row) for name, rows in read_each(store, _calls) for row in rows]
+    # By time, then file, then id: a file's ids say nothing about another's.
+    found.sort(key=lambda f: (float(f[1][-2]), f[0], int(f[1][-1])))
     out: list[dict[str, object]] = []
-    for row in rows:
-        record = dict(zip(_EXPORT_COLUMNS, row, strict=True))
-        record["ts"] = datetime.fromtimestamp(float(record["ts"]), tz=UTC).isoformat()
+    for name, row in found:
+        record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
+        record["ts"] = datetime.fromtimestamp(float(row[-2]), tz=UTC).isoformat()
+        record["source"] = name
         out.append(record)
     return out
 
@@ -236,7 +251,7 @@ def export_csv(store: AuditStore, path: Path) -> int:
     rows = _export_rows(store)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=list(_EXPORT_COLUMNS))
+        writer = csv.DictWriter(f, fieldnames=list(_COLUMNS))
         writer.writeheader()
         writer.writerows(rows)
     return len(rows)

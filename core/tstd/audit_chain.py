@@ -120,10 +120,12 @@ class ChainReport:
     key_file_unreadable: bool = False
     #: Every audit.db of this folder set aside because its structure changed.
     set_aside: tuple[TamperNote, ...] = ()
+    #: Each kept file whose spend cannot be read, and why: every chat pauses.
+    unreadable: tuple[tuple[str, str], ...] = ()
 
     @property
     def ok(self) -> bool:
-        return self.first_bad is None and not self.set_aside
+        return self.first_bad is None and not self.set_aside and not self.unreadable
 
 
 class Chain:

@@ -11,11 +11,12 @@ written, checkpointed or created: :func:`tstd.audit_conn.open_read_only`),
 summed by chat. A file is read once,
 by identity, however many names lead to it.
 
-A file that cannot be read makes the read raise ``sqlite3.Error`` naming
-it: that spend is unknown, never $0, and the chat pauses and says so
-(JOURNEY1-14). A kept file cannot say which chats it holds, so one that
-cannot be read makes every chat's spend unknown until it is moved out of
-the data folder.
+A file that cannot be read makes the read raise :class:`SpendUnreadable`,
+naming every such file: that spend is unknown, never $0, and the chat
+pauses and says which files and what to do (JOURNEY1-14, review round 5).
+A kept file cannot say which chats it holds, so one that cannot be read
+makes every chat's spend unknown until it is moved out of the data folder;
+Doctor's audit row names it too (:func:`unreadable_files`).
 """
 
 from __future__ import annotations
@@ -27,7 +28,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from .audit_conn import is_memory, open_read_only
+from .audit_conn import is_memory, open_read_only, said
 from .audit_tamper import file_identity, kept_files
 
 if TYPE_CHECKING:
@@ -36,6 +37,22 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 Source = tuple[str, sqlite3.Connection]
+#: A file of the data folder that could not be read, and what SQLite said.
+Failure = tuple[str, str]
+
+
+class SpendUnreadable(sqlite3.DatabaseError):
+    """Spend is unknown: ``names`` are the files of the data folder that could not be read."""
+
+    def __init__(self, failures: list[Failure]) -> None:
+        self.failures = tuple(failures)
+        self.names = tuple(dict.fromkeys(name for name, _ in failures))
+        said = "; ".join(f"{name}: {error}" for name, error in failures)
+        super().__init__(
+            f"{', '.join(self.names)} in the data folder could not be read, "
+            f"so spend is unknown: {said}"
+        )
+
 
 #: The body of the ``costs`` view, read from ``model_calls`` itself so a kept
 #: file's own (possibly changed) view is not believed; a test compares them.
@@ -65,8 +82,10 @@ def _on_disk(store: GuardedStore | None, folder: Path | None) -> list[Path]:
 
 
 @contextlib.contextmanager
-def sources(store: GuardedStore | None, folder: Path | None = None) -> Iterator[list[Source]]:
-    """Every database to read spend from, each once; raises naming one that cannot be opened.
+def sources(
+    store: GuardedStore | None, folder: Path | None, failures: list[Failure]
+) -> Iterator[list[Source]]:
+    """Every database to read spend from, each once; one that cannot be opened goes in ``failures``.
 
     ``folder`` is the data folder for a store held only in memory (whose
     own path names none). ``store`` None reads the folder's files alone.
@@ -86,10 +105,17 @@ def sources(store: GuardedStore | None, folder: Path | None = None) -> Iterator[
             if identity is None or identity in seen:
                 continue
             seen.add(identity)
-            conn = _read(path.name, partial(open_read_only, path))
+            try:
+                conn = open_read_only(path)
+            except sqlite3.Error as exc:
+                failures.append((path.name, said(exc)))
+                continue
             opened.append(conn)
-            if _read(path.name, partial(_has_tables, conn)):
-                found.append((path.name, conn))
+            try:
+                if _has_tables(conn):
+                    found.append((path.name, conn))
+            except sqlite3.Error as exc:
+                failures.append((path.name, said(exc)))
         yield found
     finally:
         for conn in opened:
@@ -105,13 +131,52 @@ def _fetch(conn: sqlite3.Connection, sql: str) -> list[Any]:
     return conn.execute(sql).fetchall()
 
 
-def _read(name: str, read: Callable[[], _T]) -> _T:
-    try:
-        return read()
-    except sqlite3.Error as exc:
-        raise sqlite3.DatabaseError(
-            f"{name} in the data folder could not be read, so spend is unknown: {exc}"
-        ) from exc
+def read_each(
+    store: GuardedStore | None,
+    read: Callable[[sqlite3.Connection], _T],
+    folder: Path | None = None,
+) -> list[tuple[str, _T]]:
+    """``read`` run on every database of the folder, by name.
+
+    Every file is tried; raises :class:`SpendUnreadable` naming each one
+    that could not be opened or read.
+    """
+    failures: list[Failure] = []
+    results: list[tuple[str, _T]] = []
+    with sources(store, folder, failures) as found:
+        for name, conn in found:
+            try:
+                results.append((name, read(conn)))
+            except sqlite3.Error as exc:
+                failures.append((name, said(exc)))
+    if failures:
+        raise SpendUnreadable(failures)
+    return results
+
+
+def unreadable_files(folder: Path, live_too: bool = False) -> list[Failure]:
+    """The kept files (and audit.db, with ``live_too``) whose spend cannot be read.
+
+    For Doctor (review round 5): each one makes every chat's spend unknown.
+    """
+    paths = [*([folder / "audit.db"] if live_too else []), *kept_files(folder)]
+    failures: list[Failure] = []
+    for path in paths:
+        if not path.exists():
+            continue
+        try:
+            conn = open_read_only(path)
+        except sqlite3.Error as exc:
+            failures.append((path.name, said(exc)))
+            continue
+        try:
+            if _has_tables(conn):
+                conn.execute(f"SELECT COUNT(*) FROM {COSTS}").fetchone()
+        except sqlite3.Error as exc:
+            failures.append((path.name, said(exc)))
+        finally:
+            conn.close()
+    return failures
 
 
 def session_spend(
@@ -120,10 +185,7 @@ def session_spend(
     """Everything *session_id* has spent, from every database of the folder (JOURNEY1-14)."""
     from .cost import PriorSpend
 
-    parts: list[PriorSpend] = []
-    with sources(store, folder) as found:
-        for name, conn in found:
-            parts.append(_read(name, partial(_spend, conn, session_id)))
+    parts = [part for _, part in read_each(store, partial(_spend, session_id=session_id), folder)]
     by_tier: dict[str, float] = {}
     for part in parts:
         for tier, cost in part.by_tier.items():
@@ -186,18 +248,16 @@ def usage_totals(store: GuardedStore | None, key_expr: str, folder: Path | None 
         " SUM(completion_tokens), SUM(cost), SUM(classifier_cost), MAX(day)"
         f" FROM {COSTS} GROUP BY {key_expr}, tier"
     )
-    with sources(store, folder) as found:
-        for name, conn in found:
-            rows = _read(name, partial(_fetch, conn, sql))
-            for key, tier, prompt, cached, completion, cost, classifier, day in rows:
-                k = (str(key), str(tier))
-                p0, c0, o0, cost0, cls0, day0 = totals.get(k, (0, 0, 0, 0.0, 0.0, ""))
-                totals[k] = (
-                    p0 + int(prompt or 0),
-                    c0 + int(cached or 0),
-                    o0 + int(completion or 0),
-                    cost0 + float(cost or 0.0),
-                    cls0 + float(classifier or 0.0),
-                    max(day0, str(day)),
-                )
+    for _name, rows in read_each(store, partial(_fetch, sql=sql), folder):
+        for key, tier, prompt, cached, completion, cost, classifier, day in rows:
+            k = (str(key), str(tier))
+            p0, c0, o0, cost0, cls0, day0 = totals.get(k, (0, 0, 0, 0.0, 0.0, ""))
+            totals[k] = (
+                p0 + int(prompt or 0),
+                c0 + int(cached or 0),
+                o0 + int(completion or 0),
+                cost0 + float(cost or 0.0),
+                cls0 + float(classifier or 0.0),
+                max(day0, str(day)),
+            )
     return totals

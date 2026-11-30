@@ -11,6 +11,7 @@ memory-only fallback reads the file it could not move.
 
 from __future__ import annotations
 
+import csv
 import os
 import re
 import sqlite3
@@ -21,9 +22,11 @@ import pytest
 
 from tests.audit_chain_helpers import kept_files, raw
 from tstd.audit import AuditStore, audit_db_path
+from tstd.audit_chain import ChainBroken
 from tstd.audit_open import open_audit_store
-from tstd.audit_queries import session_spend, usage_rollup
+from tstd.audit_queries import export_csv, session_spend, usage_rollup
 from tstd.audit_spend import COSTS
+from tstd.audit_tamper import NOTE_FILE
 from tstd.daemon import Daemon
 
 _FORGE = "CREATE TRIGGER forge AFTER INSERT ON turns BEGIN SELECT 1; END;"
@@ -171,5 +174,35 @@ def test_the_inline_costs_query_matches_the_view(tmp_path: Path) -> None:
         view = store._conn.execute("SELECT * FROM costs ORDER BY 1, 2, 3, 4").fetchall()
         inline = store._conn.execute(f"SELECT * FROM {COSTS} ORDER BY 1, 2, 3, 4").fetchall()
         assert view == inline and view
+    finally:
+        store.close()
+
+
+def test_the_export_adds_up_to_the_usage_report_and_names_each_rows_file(
+    tmp_path: Path,
+) -> None:
+    """Review round 5, item 5: the export held $2 where the report said $32."""
+    db = _spent(tmp_path)
+    raw(db, _FORGE)
+    store = AuditStore(db)
+    try:
+        store.append_session("s1", "/ws", 1.0)
+        store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 2.0, ts=time.time())
+        (kept,) = kept_files(db)
+        with pytest.raises(ChainBroken):  # a set-aside not yet dealt with: nothing handed out
+            export_csv(store, tmp_path / "refused.csv")
+        (tmp_path / NOTE_FILE).unlink()  # dealt with, as Doctor's fix says
+        out = tmp_path / "calls.csv"
+        assert export_csv(store, out) == 2
+        with out.open(newline="") as f:
+            rows = list(csv.DictReader(f))
+        assert sorted((r["source"], float(r["cost"])) for r in rows) == sorted(
+            [(kept.name, 30.0), ("audit.db", 2.0)]
+        )
+        (row,) = usage_rollup(store, "session")
+        assert sum(float(r["cost"]) for r in rows) == row.cost == 32.0
+        kept.write_bytes(b"not a database at all")
+        with pytest.raises(ChainBroken, match=re.escape(kept.name)):
+            export_csv(store, tmp_path / "unreadable.csv")
     finally:
         store.close()

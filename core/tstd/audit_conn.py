@@ -86,13 +86,23 @@ def open_read_only(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def said(exc: BaseException | str) -> str:
+    """What SQLite said, shown short: it can quote names from the file."""
+    text = str(exc) or type(exc).__name__
+    return text if len(text) <= 120 else text[:117] + "..."
+
+
 def cannot_write(exc: sqlite3.Error) -> bool:
     """The log could not be written now; it is not changed or damaged, so it is not set aside.
 
     A lock held past the wait (another process writing for a long time) is
-    one of these (TD-5403 review): this run keeps its log in memory.
+    one of these (TD-5403 review): this run keeps its log in memory. So is
+    a connection already closed (review round 5): that is the handle, not
+    the file.
     """
     text = str(exc).lower()
+    if isinstance(exc, sqlite3.ProgrammingError):
+        return "closed" in text
     return (
         "readonly" in text
         or "read-only" in text

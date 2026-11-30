@@ -2,7 +2,8 @@
 
 The audit log records the work; nothing depends on it. A file that is not
 a database or is cut short is kept aside as ``audit.db.damaged-<stamp>``
-(its ``-wal`` and ``-shm`` under the same name) and a new log is started.
+(its ``-wal`` and ``-shm`` under the same name), noted in
+``audit.tampered.json`` like every set-aside, and a new log is started.
 A data folder the daemon cannot write keeps this run's records in memory
 only. Either way the
 daemon starts, and its windows are told (``store_recovered``, store
@@ -15,8 +16,8 @@ import sqlite3
 from pathlib import Path
 
 from .audit import AuditStore, audit_db_path
-from .audit_conn import cannot_write
-from .audit_tamper import set_aside_kept
+from .audit_conn import cannot_write, said
+from .audit_tamper import UNMOVED, note_earlier_kept, record_note, set_aside_kept
 from .logging import get_logger
 from .store_recovery import Recovery
 
@@ -26,9 +27,17 @@ log = get_logger("tstd.audit_open")
 MEMORY = Path(":memory:")
 
 
-def open_audit_store(data_dir: Path) -> tuple[AuditStore, Recovery | None]:
-    """The daemon's audit store, and what was done to open it, if anything."""
+def open_audit_store(
+    data_dir: Path, *, earlier_version: bool = False
+) -> tuple[AuditStore, Recovery | None]:
+    """The daemon's audit store, and what was done to open it, if anything.
+
+    ``earlier_version``: the folder was last run by a version before the
+    hash chain, so each kept file it left goes into the note (review round 5).
+    """
     path = audit_db_path(data_dir)
+    if earlier_version:
+        note_earlier_kept(data_dir)
     try:
         return AuditStore(path), None
     except (sqlite3.Error, OSError) as exc:
@@ -39,6 +48,12 @@ def open_audit_store(data_dir: Path) -> tuple[AuditStore, Recovery | None]:
     # Its -wal and -shm keep their endings beside it, so the copy opens with
     # its WAL and the spend in it is still read (TD-5420, round 4).
     kept = set_aside_kept(path, "damaged")
+    # Noted like every other set-aside, so Doctor names it after a restart
+    # (review round 5: one damaged at start had no note).
+    why = f"SQLite could not open it as the audit log when TST Desk started ({said(error)})"
+    record_note(
+        data_dir, kept.name if kept is not None else "", why if kept else f"{UNMOVED}: {why}"
+    )
     try:
         store = AuditStore(path)
     except (sqlite3.Error, OSError) as exc:

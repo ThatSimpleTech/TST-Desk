@@ -192,6 +192,22 @@ describe("export", () => {
 		expect(usage.error).toContain("disk full");
 	});
 
+	it("a usage report that could not be read ends loading and shows why (TD-5420)", () => {
+		startUsage();
+		refreshUsage();
+		expect(usage.loading).toBe(true);
+		emit({
+			type: "error",
+			seq: 1,
+			code: "usage_unreadable",
+			message: "Usage could not be read: audit.db.damaged-x in the data folder could not be read",
+		} as DaemonEventUnion);
+		expect(usage.loading).toBe(false);
+		expect(usage.error).toContain("audit.db.damaged-x");
+		refreshUsage();
+		expect(mocks.sent.filter((m) => m.type === "get_usage")).toHaveLength(2);
+	});
+
 	it("an unrelated error while idle is not mistaken for an export failure", () => {
 		startUsage();
 		emit({

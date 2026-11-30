@@ -34,8 +34,9 @@ from pathlib import Path
 from typing import TypeVar
 
 from .audit_chain import Chain, ChainReport
-from .audit_conn import cannot_write, connect, is_corrupt, is_memory, open_read_only
+from .audit_conn import cannot_write, connect, is_corrupt, is_memory, open_read_only, said
 from .audit_insert import ChainTx
+from .audit_spend import unreadable_files
 from .audit_structure import StructureMismatch, schema_cookie, structure_problem
 from .audit_tamper import (
     UNMOVED,
@@ -59,10 +60,12 @@ SET_ASIDE_LOCK = threading.RLock()
 _Failure = sqlite3.Error | StructureMismatch
 
 
-def _said(exc: BaseException) -> str:
-    # SQLite's message can quote names from the file: shown, never at length.
-    text = str(exc) or type(exc).__name__
-    return text if len(text) <= 120 else text[:117] + "..."
+def _closed(conn: sqlite3.Connection) -> bool:
+    try:
+        conn.total_changes  # noqa: B018 - raises on a closed connection
+    except sqlite3.ProgrammingError:
+        return True
+    return False
 
 
 def _opens_as_sqlite(path: Path) -> bool:
@@ -94,25 +97,48 @@ class GuardedStore:
     def _apply_migrations(self, conn: sqlite3.Connection) -> None:
         raise NotImplementedError
 
-    def _open(self) -> None:
-        memory = is_memory(self._live)
-        # The file a failed open was trying is the one to set aside.
-        self._identity = None if memory else file_identity(self._live)
+    def _connect(self) -> sqlite3.Connection:
         conn = connect(self._live)
         try:
             self._apply_migrations(conn)
         except BaseException:
             conn.close()
             raise
+        return conn
+
+    def _adopt(self, conn: sqlite3.Connection) -> None:
+        memory = is_memory(self._live)
         self._conn = conn
         self._chain = Chain(conn, None if memory else self._db_path.parent)
         self._identity = None if memory else file_identity(self._live)
         self._cookie = None
 
+    def _open(self) -> None:
+        """Open the path with no usable connection held (at start, or after a set-aside)."""
+        # The file a failed open was trying is the one to set aside.
+        self._identity = None if is_memory(self._live) else file_identity(self._live)
+        self._adopt(self._connect())
+
     def _reopen(self) -> None:
+        """Open what is at the path now; the old connection stays until the new one works.
+
+        Review round 5: closing first left a closed handle when the open hit
+        a lock, and the next write's "closed database" set a healthy file
+        aside. A lock or an unopenable path keeps the old connection and
+        identity, so the next write tries again.
+        """
+        target = None if is_memory(self._live) else file_identity(self._live)
+        try:
+            conn = self._connect()
+        except sqlite3.Error as exc:
+            if not cannot_write(exc):
+                # The file at the path is what failed: it is the one to set aside.
+                self._identity = target
+            raise
+        old = self._conn
+        self._adopt(conn)
         with contextlib.suppress(sqlite3.Error):
-            self._conn.close()
-        self._open()
+            old.close()
         self._carry_sessions()
 
     def _guarded(self) -> bool:
@@ -139,9 +165,10 @@ class GuardedStore:
         if not self._guarded():
             return
         try:
-            if file_identity(self._live) != self._identity:
+            if file_identity(self._live) != self._identity or _closed(self._conn):
                 # Another opener set it aside, it was removed, or something
-                # else is at the path now: open what is there.
+                # else is at the path now: open what is there. A closed
+                # handle is opened again, never taken for a changed file.
                 force = True
                 self._reopen()
             cookie = schema_cookie(self._conn)
@@ -183,7 +210,7 @@ class GuardedStore:
         if cannot_write(failure):
             raise failure
         if is_corrupt(failure):
-            return "damaged", f"SQLite cannot read it as a database ({_said(failure)})"
+            return "damaged", f"SQLite cannot read it as a database ({said(failure)})"
         try:
             # An insert that fails may be the structure (a unique index, a
             # sequence at its ceiling).
@@ -192,8 +219,8 @@ class GuardedStore:
             if cannot_write(exc):
                 raise failure from exc
             if not _opens_as_sqlite(self._live):
-                return "damaged", f"SQLite cannot read it as a database ({_said(exc)})"
-            return "tampered", f"its structure could not be read ({_said(exc)})"
+                return "damaged", f"SQLite cannot read it as a database ({said(exc)})"
+            return "tampered", f"its structure could not be read ({said(exc)})"
         if why is None:
             raise failure
         return "tampered", why
@@ -305,14 +332,17 @@ class GuardedStore:
         """Check the whole chain and name the first row that does not hold.
 
         The structure is checked first, and every audit.db set aside in
-        this folder is reported. Can take a while on a large log and may
-        wait on the keychain: call it from a worker thread.
+        this folder is reported, with each kept file that cannot be read.
+        Can take a while on a large log and may wait on the keychain: call
+        it from a worker thread.
         """
         self._ensure_structure()
         report = self._chain.verify()
         if is_memory(self._db_path):
             return report
-        notes = read_notes(self._db_path.parent)
+        folder = self._db_path.parent
+        notes = read_notes(folder)
         if is_memory(self._live):
             notes += (TamperNote("", IN_MEMORY_WHY, ""),)
-        return replace(report, set_aside=notes)
+        unreadable = tuple(unreadable_files(folder, live_too=is_memory(self._live)))
+        return replace(report, set_aside=notes, unreadable=unreadable)

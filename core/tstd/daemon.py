@@ -59,6 +59,7 @@ from .audit_queries import (
     session_spend,
     usage_rollup,
 )
+from .audit_spend import unreadable_files
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -148,7 +149,14 @@ from .cu_indicators import (
 )
 from .cu_policy import CuPolicy, load_cu_policy, save_cu_policy, save_overlay_prefs
 from .data_dir_lock import acquire_data_dir_lock
-from .data_version import READ_ONLY_MESSAGES, check_and_stamp, read_only, set_read_only
+from .data_version import (
+    DATA_FORMAT,
+    READ_ONLY_MESSAGES,
+    check_and_stamp,
+    read_only,
+    set_read_only,
+    stamped_format,
+)
 from .desktop import (
     AccessibilityDriver,
     DesktopDriver,
@@ -1375,6 +1383,10 @@ class Daemon:
         self.data_dir = data_dir or user_data_dir()
         # UPGRADE-02: first, before any store opens. A folder a newer version
         # wrote is read-only for this process: nothing in it changes.
+        found = stamped_format(self.data_dir)
+        # The first start since a version before the audit hash chain: the
+        # kept audit files it left go into the note (TD-5420, round 5).
+        self._earlier_format = found is None or found < DATA_FORMAT
         set_read_only(check_and_stamp(self.data_dir, self._version()))
         self.state = DaemonState()
         self._shutdown_event = asyncio.Event()
@@ -2962,14 +2974,19 @@ class Daemon:
         # migration or write ever reaches its audit.db.
         if read_only() is not None:
             return AuditStore(MEMORY)
-        store, self._audit_recovery = open_audit_store(self.data_dir)
+        store, self._audit_recovery = open_audit_store(
+            self.data_dir, earlier_version=self._earlier_format
+        )
         return store
 
     async def _check_audit_chain(self) -> DiagnosticCheck:
         """Verify the audit hash chain (TD-5420), in the writer's turn when it runs."""
         if self._audit_in_memory():
             # Checking the in-memory log would say "intact" about a file it never read.
-            return audit_in_memory_row()
+            # Its spend is still read from the files on disk: name any that cannot be.
+            return audit_in_memory_row(
+                await asyncio.to_thread(unreadable_files, self.data_dir, True)
+            )
         try:
             if self._audit_writer is not None:
                 report = await self._audit_writer.verify_chain()
@@ -3075,6 +3092,10 @@ class Daemon:
             return build_error("export_failed", f"Could not write the usage export: {e}")
         except ChainBroken as e:
             # TD-5420: rows from a log that fails its check are not handed out.
+            return build_error("export_failed", f"The usage export was not written: {e}")
+        except sqlite3.Error as e:
+            # A kept audit.db that cannot be read: a short export would
+            # understate the spend, as a short report would (review round 5).
             return build_error("export_failed", f"The usage export was not written: {e}")
         log.info(
             "usage exported",
