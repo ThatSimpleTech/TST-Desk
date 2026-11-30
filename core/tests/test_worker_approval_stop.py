@@ -10,16 +10,21 @@ the connection whose Stop on that worker did, and linked to the row.
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
+
+import pytest
 
 from tests.test_approval_worker import DONE, SHELL
 from tests.test_delegate import _bind_runtime, _parent_dispatcher
-from tests.test_worker_audit import _calls, _recorded, _rows
+from tests.test_worker_audit import _calls, _recorded, _relayed, _rows
 from tests.test_worker_audit_cancel import _cards
 from tests.test_worktree import make_repo
 from tstd.approval_record import Approver
 from tstd.mock import MockProvider
 from tstd.policy import PolicyConfig
+from tstd.protocol import ApprovalRequest, SessionState, ToolResult, WorkerJobs
 from tstd.session import Session
 from tstd.tools.delegate import handle_delegate
 from tstd.tools.delegate_background import delegate_stop
@@ -90,3 +95,48 @@ async def test_a_turn_end_at_a_card_records_it_stopped_by_tst_desk(tmp_path: Pat
 async def test_the_windows_stop_on_the_worker_records_the_window(tmp_path: Path) -> None:
     db = await _stopped_at_card(tmp_path, "window")
     assert _approval_of_the_call(db) == ("stopped", "window", None)
+
+
+def _holds(point: str) -> Callable[[object], bool]:
+    """Which event on the parent's log a subscriber holds while the card opens."""
+    if point == "card":
+        return lambda e: isinstance(e, ApprovalRequest)
+    if point == "state":
+        return lambda e: isinstance(e, SessionState) and e.state == "awaiting_approval"
+    return lambda e: (
+        isinstance(e, WorkerJobs) and any(w.state == "awaiting_approval" for w in e.workers)
+    )
+
+
+@pytest.mark.parametrize("point", ["card", "state", "asking"])
+async def test_a_stop_while_the_card_opens_records_it_stopped_once(
+    tmp_path: Path, point: str
+) -> None:
+    """Review round 4: a stop while the card's event, the session's state or
+    the worker's "asking" was still being logged answered the call
+    ``cancelled`` (Activity showed it approved), wrote no approval and left
+    the card pending and the session parked."""
+    parent, dispatcher = await _asking_repo_parent(tmp_path)
+    _bind_runtime(parent, dispatcher, MockProvider(sequences={"test-worker": [SHELL, DONE]}))
+    writer, db = await _recorded(parent, tmp_path)
+    held, release = asyncio.Event(), asyncio.Event()
+    wanted = _holds(point)
+
+    async def hold(event: object, _log: object) -> None:
+        if not held.is_set() and wanted(event):
+            held.set()
+            await release.wait()
+
+    parent.event_log.subscribe(hold)
+    try:
+        await handle_delegate(parent, task="run the tests", background=True, tool_call_id="c_bg")
+        await asyncio.wait_for(held.wait(), 5)
+        await delegate_stop(session=parent, worker_id="w-1")
+    finally:
+        release.set()
+        await writer.close()
+    [result] = [e for e in _relayed(parent, ToolResult)]
+    assert (result.status, result.error_code) == ("error", "approval_stopped")
+    assert _approval_of_the_call(db) == ("stopped", "tst_desk", None)
+    assert not parent._pending_approvals
+    assert parent.state == "running"

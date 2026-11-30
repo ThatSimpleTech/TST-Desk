@@ -22302,3 +22302,19 @@ checker ids (`<base>.<n>`, `<base>.<n>.check`) and a child's
 is split on spaces but holds only daemon-made `run-` ids, and the CLI's
 `external-import:` prefix is a label for a result with no call. The
 tests run a workflow under `functions.workflow:0` and `tools/workflow.1`.
+
+**A stop while the card opens.** A worker's card is open from the moment it
+is registered, but logging it takes awaits (the `approval_request` event,
+the session's `awaiting_approval`, the worker's "asking"), and those ran
+before the `try` that records a stopped card. A `delegate_stop` there
+answered the call `cancelled`, which Activity reads as approved, wrote no
+approval and left the card pending and the session parked. Opening the
+card (`Session._open_card`) and the "asking" now run inside their own
+`try`: a cancel there drops the card as a stop at the open card does
+(`_drop_opening_card`): recorded `stopped` once, through the same
+`_record_cut_card` (a card decided in that window keeps its decision, and
+the session's own cancel records nothing, as before), noted for the relay
+so the call is answered `approval_stopped`, removed from the pending cards,
+the session back to `running` once nothing else is parked, and the worker
+no longer asking. The test holds a log subscriber on each of the three
+events in turn and stops the worker there.

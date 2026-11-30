@@ -984,9 +984,6 @@ class Session:
         concurrent pending approvals share one ``awaiting_approval``
         transition, and ``running`` resumes when the last one resolves.
         """
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
-        from .tools.diff_preview import preview_write_diff
-
         denial = self.unattended_denial(reason)
         if denial is not None:
             return denial
@@ -996,13 +993,74 @@ class Session:
         if self.stop_turn_requested or self.cancel_requested:
             return ApprovalOutcome(False, "Denied by user: stopped")
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
-        self._pending_approvals[tool_call_id] = PendingApproval(
+        record = PendingApproval(
             future=fut,
             tool=tool,
             arguments=arguments,
             decision_class=decision_class,
             from_worker=worker is not None,
         )
+        self._pending_approvals[tool_call_id] = record
+        try:
+            await self._open_card(
+                tool_call_id, tool, arguments, decision_class, summary, reason, worker
+            )
+            if worker is not None:
+                # TD-5299: a background worker shows as waiting on its card.
+                await self.workers.asking(worker.id, True)
+        except asyncio.CancelledError:
+            # Stopped while its card was still being logged (review round
+            # 4): the card is registered already, so this is a stop at it.
+            await self._drop_opening_card(tool_call_id, fut, record, worker)
+            raise
+        if worker is None:
+            return await self._await_approval_resolution(tool_call_id, fut)
+        try:
+            return await self._await_approval_resolution(tool_call_id, fut)
+        except asyncio.CancelledError:
+            # Its run was stopped here. A card decided just before keeps
+            # its decision, as the audit does (_record_cut_card).
+            if not fut.done() or fut.cancelled():
+                self._cut_worker_cards.add(tool_call_id)
+            raise
+        finally:
+            await self.workers.asking(worker.id, False)
+
+    async def _drop_opening_card(
+        self,
+        tool_call_id: str,
+        fut: asyncio.Future[tuple[bool, str | None]],
+        record: PendingApproval,
+        worker: ApprovalWorker | None,
+    ) -> None:
+        """Close a card whose waiter was cancelled before it was fully open (TD-5423).
+
+        Recorded once, as :meth:`_await_approval_resolution` records a card
+        cut while open, and the call is answered ``approval_stopped``: the
+        card and the parked state go, and the worker is no longer asking.
+        """
+        self._record_cut_card(tool_call_id, fut, record)
+        if worker is not None and (not fut.done() or fut.cancelled()):
+            self._cut_worker_cards.add(tool_call_id)
+        self._pending_approvals.pop(tool_call_id, None)
+        await self.leave_awaiting("approval resolved")
+        if worker is not None:
+            await self.workers.asking(worker.id, False)
+
+    async def _open_card(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        decision_class: DecisionClass,
+        summary: str,
+        reason: str,
+        worker: ApprovalWorker | None,
+    ) -> None:
+        """Log the card and park the session on it."""
+        from .protocol import ApprovalRequest as ApprovalRequestEvent
+        from .tools.diff_preview import preview_write_diff
+
         # The rule "always allow" would write (TD-803), surfaced on the
         # card so the user sees it before committing to save it.  None for
         # a class-C call — the boundary can never be always-allowed — and
@@ -1042,20 +1100,6 @@ class Session:
         )
         if self._state != "awaiting_approval":
             await self.set_state("awaiting_approval", reason=reason)
-        if worker is None:
-            return await self._await_approval_resolution(tool_call_id, fut)
-        # TD-5299: a background worker shows as waiting on its card.
-        await self.workers.asking(worker.id, True)
-        try:
-            return await self._await_approval_resolution(tool_call_id, fut)
-        except asyncio.CancelledError:
-            # Its run was stopped here. A card decided just before keeps
-            # its decision, as the audit does (_record_cut_card).
-            if not fut.done() or fut.cancelled():
-                self._cut_worker_cards.add(tool_call_id)
-            raise
-        finally:
-            await self.workers.asking(worker.id, False)
 
     def take_cut_card(self, tool_call_id: str) -> bool:
         """Whether a worker's call was stopped at its open card; asked once (TD-5423)."""

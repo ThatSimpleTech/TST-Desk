@@ -475,7 +475,9 @@ call whose run ends first gets a result too: status `error`, `error_code` `cance
 run was cancelled or stopped (`delegate_stop`, a turn's end stopping a background worker, a
 session cancel) while the call ran, with an output that starts "Not finished" and says it may
 have partly run; `approval_stopped` when it was stopped while the call's approval card was still
-open, with an output that starts "Not run"; or `worker_failed` when a crash escaped dispatch. So every relayed call has exactly one result and one
+open or still being opened (its event, the session's `awaiting_approval` or the worker's
+"asking" being logged), with an output that starts "Not run", the card recorded `stopped` once
+and the session no longer parked on it; or `worker_failed` when a crash escaped dispatch. So every relayed call has exactly one result and one
 row. Each relayed event reaches every subscriber of the parent's log (persistence, then the audit
 writer) or none: its add is shielded from the worker's cancel, which takes effect once it is
 delivered, and the relay counts a call as owed or answered only then. The call's id is `<worker_id>/<the child model's own id>`: unique to the run, so two live
