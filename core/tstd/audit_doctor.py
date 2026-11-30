@@ -34,6 +34,23 @@ def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
             ),
             fix=_BROKEN_FIX,
         )
+    if report.unsigned:
+        # Unsigned rows cannot be vouched for: a run with no key store writes
+        # them, and so does someone who nulls a MAC and rehashes the rows after
+        # it, which needs no key. Either way they are not evidence.
+        return DiagnosticCheck(
+            name="audit",
+            status="fail",
+            detail=(
+                f"{report.unsigned} audit rows carry no signature{_when(report.unsigned_since)}, "
+                "so they cannot be vouched for: no integrity key could be kept when they "
+                "were written, or they were changed after"
+            ),
+            fix=(
+                "If no key store was available then, this is expected; otherwise treat these "
+                "rows as changed. Make the OS keychain available so new rows are signed."
+            ),
+        )
     warnings: list[str] = []
     if report.key_source == "file":
         warnings.append(
@@ -45,11 +62,6 @@ def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
         warnings.append(
             f"{KEY_NOT_IN_KEYCHAIN}, nor in the data folder: neither could be used, so "
             "new rows are recorded unsigned"
-        )
-    if report.unsigned:
-        warnings.append(
-            f"{report.unsigned} rows are unsigned{_when(report.unsigned_since)}: no "
-            "integrity key could be kept when they were written"
         )
     if report.unchecked:
         warnings.append(

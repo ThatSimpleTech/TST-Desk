@@ -256,7 +256,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   - the key lives in the OS keychain (`audit-integrity-key`). When the keychain cannot be used
     it is `audit.key` in the data folder (0600), and Doctor says "integrity key not in the OS
     keychain": then anyone who can read that folder has the key. When neither can be used the
-    log keeps recording, unsigned, and Doctor says so.
+    log keeps recording, unsigned, and Doctor fails its audit row: unsigned rows cannot be
+    vouched for, since someone who changes a row could also leave it unsigned.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open

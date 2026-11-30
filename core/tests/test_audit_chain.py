@@ -313,9 +313,10 @@ def test_no_key_store_at_all_still_records_unsigned_rows(db: Path) -> None:
         assert report.key_source == "none"
         assert report.unsigned == report.rows_checked + len(CHAINED_TABLES)  # + genesis rows
         row = audit_doctor_row(report)
-        assert row.status == "warn"
-        assert "unsigned" in row.detail
-        assert KEY_NOT_IN_KEYCHAIN in row.detail
+        # Unsigned rows cannot be vouched for (an attacker can make them too),
+        # so they fail Doctor's row; recording itself carried on.
+        assert row.status == "fail"
+        assert "no signature" in row.detail and row.fix
     finally:
         store.close()
 

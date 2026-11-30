@@ -21282,8 +21282,9 @@ first 16 hex of SHA-256 over the key. Code: `core/tstd/audit_chain.py`
   memory-only log counts.
 - **Doctor.** Row `audit` after `tls`: `ok` "Audit log intact: N rows
   checked; integrity key in the OS keychain"; `warn` with "integrity key not
-  in the OS keychain" for the file key or no key, and for unsigned or
-  unchecked rows; `fail` naming the table and row, with a fix.
+  in the OS keychain" for the file key or no key, and for rows whose key is
+  not found (a locked keychain); `fail` naming the table and row, or for
+  unsigned rows, with a fix.
 - **File modes.** A new `audit.db` is created 0600 before sqlite opens it,
   so SQLite gives `-wal` and `-shm` the same mode; all three are chmodded
   0600 after WAL is on, which narrows a file an older version made.
@@ -21297,9 +21298,9 @@ since chaining began together with every genesis row, since the log then
 looks as if chaining had not begun. Someone with the database and the key
 can rewrite history: evidence, not prevention. With the key in a file in
 the data folder, anyone who can read that folder has the key. Setting a
-row's `mac` to NULL and rehashing after it shows as unsigned rows (a
-Doctor warning), not a failure, because a run with no key store writes
-exactly such rows.
+row's `mac` to NULL and rehashing after it needs no key, so unsigned rows
+fail Doctor's row ("cannot be vouched for"), though a run with no key store
+writes them too: either way they are not evidence.
 
 **Test pins extended.** `test_audit.py` pins the table set (adds
 `chain_genesis`) and the public `AuditStore` methods (adds

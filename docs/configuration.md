@@ -1607,7 +1607,9 @@ written. When the keychain cannot be used (no Secret Service, locked, or slow
 to answer) the key is `audit.key` in the data folder, created owner-only, and
 Doctor's `audit` row warns "integrity key not in the OS keychain": anyone who
 can read the data folder then has the key. When neither works, rows are
-recorded unsigned and Doctor says since when. Doctor checks the chain and names
+recorded unsigned and Doctor's row fails, saying since when: unsigned rows
+cannot be vouched for, since someone who changes a row could leave it
+unsigned too. Doctor checks the chain and names
 the first bad row; the usage export refuses a log that fails the check. An
 edit, insertion or deletion of any row but the newest is detected; removing the
 newest rows, or the file, is not, and anyone with the database and the key can
