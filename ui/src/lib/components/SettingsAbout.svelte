@@ -26,7 +26,10 @@
 		managed ? (settings.managed?.automatic_updates ?? false) : (status?.automatic ?? true),
 	);
 	let channelPin = $derived(
-		settings.managed?.state === 'active' ? (settings.managed.channel_pin ?? null) : null,
+		// The daemon sends the line the updater keeps, broken file or not.
+		settings.managed && settings.managed.state !== 'ignored'
+			? (settings.managed.channel_pin ?? null)
+			: null,
 	);
 	let busy = $derived(status?.phase === 'checking' || status?.phase === 'downloading');
 	let version = $derived(status?.current ?? pkg.version);

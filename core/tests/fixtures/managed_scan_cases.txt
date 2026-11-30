@@ -247,3 +247,19 @@ lock:
     enabled: false
 --- expect
 {"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a double-quoted escape in a network value
+lock:
+  network.ca_file: "C:\\corp\\ca.pem"
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a single-quoted Windows path
+lock:
+  network.ca_file: 'C:\corp\ca.pem'
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"ca_file": "C:\\corp\\ca.pem"}, "network_problem": false}
+=== a block scalar where lock keys belong
+lock:
+  |
+  network.proxy: http://proxy.example:8080
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}

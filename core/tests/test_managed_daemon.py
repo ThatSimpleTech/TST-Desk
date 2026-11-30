@@ -425,3 +425,42 @@ def test_a_broken_file_still_shows_its_network_pins_as_managed() -> None:
     assert config.managed.broken
     assert locked_refusal(config, ["network.proxy"]) is not None
     assert ["network", "proxy"] in managed_paths(config)
+
+
+# ── Review of TD-5419, round 9 ─────────────────────────────────────────
+
+
+def test_the_pinned_default_model_cannot_be_deleted() -> None:
+    from tstd import protocol as p
+    from tstd.managed_messages import message_refusal
+
+    config = _config_with("lock:\n  active_preset: one\n")
+    one = p.DeletePreset.model_construct(type="delete_preset", name="one")
+    two = p.DeletePreset.model_construct(type="delete_preset", name="two")
+    assert message_refusal(config, one) is not None
+    assert message_refusal(config, two) is None
+
+
+def test_a_pinned_default_the_computer_lacks_fails_closed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import yaml
+
+    from tstd.config import config_from_data, default_config_yaml
+
+    _policy_is(monkeypatch, "lock:\n  active_preset: nosuch\n")
+    config = config_from_data(yaml.safe_load(default_config_yaml()), Path("config.yaml"))
+    assert config.managed.broken and "nosuch" in config.managed.reason
+
+
+def test_a_reload_keeps_the_pinned_default_over_the_live_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = Daemon(data_dir=tmp_path / "d")
+    names = sorted(daemon.config.presets)
+    assert len(names) >= 2, "the test catalog has several models"
+    live, pinned = names[0], names[1]
+    daemon.config = daemon.config.model_copy(update={"active_preset": live})
+    _policy_is(monkeypatch, f"lock:\n  active_preset: {pinned}\n")
+    daemon._reload_user_config()
+    assert daemon.config.active_preset == pinned

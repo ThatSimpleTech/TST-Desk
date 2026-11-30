@@ -4302,6 +4302,8 @@ class ManagedState(BaseModel):
     blocked_mcp_servers: list[str] = Field(default_factory=list)
     # Services model_hosts turned off at load (embeddings, TypeSafe), a sentence each.
     refused: list[str] = Field(default_factory=list)
+    # The model the policy pins as the default, if any.
+    active_preset: str | None = None
 
 
 class SetupState(DaemonEvent):

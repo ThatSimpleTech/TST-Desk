@@ -79,7 +79,8 @@ describe("managedNote", () => {
 describe("updates and MCP servers", () => {
 	it("manages automatic updates when the daemon says the updater follows the policy", () => {
 		expect(updatesManaged(policy({ automatic_updates: false }))).toBe(true);
-		expect(updatesManaged(policy({ channel_pin: "0.5" }))).toBe(true);
+		// A release line alone leaves the switch to the person (round 9).
+		expect(updatesManaged(policy({ channel_pin: "0.5" }))).toBe(false);
 		expect(updatesManaged(policy({ automatic_updates: null }))).toBe(false);
 		// Broken only by a lock: the updater still follows update.yaml.
 		expect(updatesManaged(policy({ state: "broken", automatic_updates: null }))).toBe(false);

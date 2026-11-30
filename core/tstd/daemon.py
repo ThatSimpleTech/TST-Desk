@@ -2059,6 +2059,10 @@ class Daemon:
         # A live preset the file no longer has (or none yet, TD-5172) falls
         # back to what the loader chose.
         keep = live if live in loaded.presets else loaded.active_preset
+        # TD-5419: a pinned model wins over the live one at every reload.
+        pinned_here, pinned_preset = loaded.managed.pinned("active_preset")
+        if pinned_here and pinned_preset in loaded.presets:
+            keep = pinned_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.

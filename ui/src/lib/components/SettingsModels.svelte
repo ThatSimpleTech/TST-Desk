@@ -106,6 +106,8 @@
 	// TD-5419: what the organisation's policy pins in the model being edited.
 	// A pin anywhere in it holds Refresh, which rewrites every role's card.
 	const presetManaged = $derived(target !== null && isManaged(settings.managed, `presets.${target}`));
+	// Adding a model makes it the active one, which a pinned default forbids.
+	const addManaged = $derived(isManaged(settings.managed, "active_preset"));
 	function managed(key: string): boolean {
 		return target !== null && isManaged(settings.managed, `presets.${target}.${key}`);
 	}
@@ -124,10 +126,11 @@
 	</p>
 {/if}
 <div class="actions">
-	<button class="btn" type="button" onclick={addModel}>Add a model</button>
+	<button class="btn" type="button" onclick={addModel} disabled={addManaged}>Add a model</button>
 	<button class="btn btn--ghost" type="button" onclick={() => openDoc(MODELS_DOC_URL)}>
 		How models work
 	</button>
+	{#if addManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
 </div>
 
 <ModelCatalog />

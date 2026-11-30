@@ -82,7 +82,7 @@ fn cases() -> Vec<(String, String, serde_json::Value)> {
 #[test]
 fn every_shared_case_reads_as_the_daemon_reads_it() {
     let all = cases();
-    assert_eq!(all.len(), 44, "the daemon's test counts the same cases");
+    assert_eq!(all.len(), 47, "the daemon's test counts the same cases");
     for (name, text, want) in all {
         let got = super::super::managed_scan::scan(&text);
         assert_eq!(got.automatic, want["automatic"].as_bool(), "{name}");

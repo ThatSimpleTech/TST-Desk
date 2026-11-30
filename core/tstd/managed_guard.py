@@ -171,7 +171,13 @@ def managed_state(config: ModelConfig) -> ManagedState | None:
             if mcp_refusal(policy, server_id, spec) is not None
         ),
         refused=config.managed_refused,
+        active_preset=_pinned_text(policy, "active_preset"),
     )
+
+
+def _pinned_text(policy: ManagedPolicy, dotted: str) -> str | None:
+    pinned, value = policy.pinned(dotted)
+    return value if pinned and isinstance(value, str) else None
 
 
 def _locked_keys(config: ModelConfig) -> list[str]:

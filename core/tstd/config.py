@@ -2553,6 +2553,11 @@ def _close_section(config: ModelConfig, section: str) -> str:
 
 def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, Any]) -> None:
     """Record the machine policy on *config*; close everything when it is unreadable."""
+    pinned, preset = policy.pinned("active_preset")
+    if pinned and preset not in config.presets:
+        # A model this computer does not have: the policy fails closed
+        # (config_from_data's fallback) rather than fall back quietly.
+        raise ConfigError(f"lock.active_preset names {preset!r}, a model this computer lacks")
     config._managed = policy
     config.mcp._managed = policy
     # Services that are not a preset but post to a host: one the policy does

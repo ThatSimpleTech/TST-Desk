@@ -69,6 +69,9 @@ def message_refusal(config: ModelConfig, msg: p.ClientMessage) -> str | None:
     keys = _keys(msg)
     if keys and (reason := locked_refusal(config, keys)) is not None:
         return reason
+    pinned_active, active = policy.pinned("active_preset")
+    if isinstance(msg, p.DeletePreset) and pinned_active and msg.name == active:
+        return locked_refusal(config, ["active_preset"])
     remote_off = policy.broken or remote_pinned_off(config)
     if isinstance(msg, p.SetRemoteAttach) and msg.enabled and remote_off:
         return locked_refusal(config, ["remote.bind"]) or f"{MANAGED}: remote attach is off."

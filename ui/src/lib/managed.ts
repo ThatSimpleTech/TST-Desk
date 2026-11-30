@@ -32,11 +32,12 @@ export function managedNote(managed: ManagedState | null | undefined): string {
 	return managed.state === "active" ? `Managed by your organisation (${managed.path}).` : "";
 }
 
-/** Whether the policy decides automatic updates: the daemon sends the value
- *  the updater follows (null when the file leaves updates alone). */
+/** Whether the policy decides the automatic-updates switch: the daemon
+ *  sends the value the updater follows (null when the file leaves it to the
+ *  person). A release line alone does not decide the switch (review round 9). */
 export function updatesManaged(managed: ManagedState | null | undefined): boolean {
 	if (!managed || managed.state === "ignored") return false;
-	return managed.automatic_updates != null || managed.channel_pin != null;
+	return managed.automatic_updates != null;
 }
 
 /**

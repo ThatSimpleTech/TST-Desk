@@ -2528,6 +2528,8 @@ export interface ManagedState {
   blocked_mcp_servers?: string[];
   // Services model_hosts turned off at load, a sentence each.
   refused?: string[];
+  // The model the policy pins as the default, if any.
+  active_preset?: string | null;
 }
 
 export interface SetupState extends DaemonEvent {

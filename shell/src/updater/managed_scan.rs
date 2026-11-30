@@ -59,6 +59,9 @@ fn value(raw: &str) -> Option<(String, bool)> {
         if !rest.is_empty() && !rest.starts_with('#') {
             return None;
         }
+        if quote == '"' && raw[1..end].contains('\\') {
+            return None; // YAML would read an escape this rule does not (round 9)
+        }
         return Some((raw[1..end].to_string(), true));
     }
     let cut = raw.find(" #").or_else(|| raw.find("\t#"));
@@ -297,11 +300,10 @@ fn network(blocks: &[(&str, Vec<&str>)]) -> Result<Pins, String> {
         let here = indent(line);
         let parsed = key_line(line);
         if here == base {
+            // Under a mapping every line at this indent is a key; anything
+            // else (a | block, a list) means YAML reads lock otherwise.
             let Some((name, raw)) = parsed else {
-                if state != After::Other {
-                    return Err("a network lock is followed by a line that is not a key".into());
-                }
-                continue;
+                return Err("lock: holds a line that is not a key".into());
             };
             state = After::Other;
             child = None;

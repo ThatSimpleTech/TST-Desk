@@ -59,8 +59,10 @@ agree, both read those parts line by line rather than as YAML:
   number, and `channel_pin` is quoted.
 - A `network.proxy` or `network.ca_file` lock is written as its own line
   under `lock:` (`network.proxy: "http://proxy.example:8080"`), or as
-  `network:` with `proxy:` / `ca_file:` lines under it. An empty value or
-  `null` pins it to none. TST Desk and the updater both use these over
+  `network:` with `proxy:` / `ca_file:` lines under it, each value on its
+  own line. An empty value or `null` pins it to none. Write a Windows path
+  in single quotes (`'C:\corp\ca.pem'`): a backslash in double quotes is a
+  YAML escape. TST Desk and the updater both use these over
   `config.yaml`, even when something else in the file cannot be read.
 
 Written any other way, the `updates:` block turns automatic updates off, and
@@ -76,7 +78,9 @@ a network lock makes the file unreadable.
   a section (`remote: {bind: ""}`); it pins the keys it names and leaves the
   section's others alone. A key whose value is a map, such as an MCP
   server's `env`, is pinned whole, exactly as written. A key inside a named entry can be pinned too
-  (`presets.<name>.brain_every_message`). `policy.skip_all` is the one key
+  (`presets.<name>.brain_every_message`). Pinning `active_preset` needs that
+  model to be on the computer; it cannot then be removed, and no new model
+  can be added (adding one makes it the default). `policy.skip_all` is the one key
   that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
   lock that names a key this version does not know, pins a value the key
   does not take, or does not fit this computer's `config.yaml` (a key of a

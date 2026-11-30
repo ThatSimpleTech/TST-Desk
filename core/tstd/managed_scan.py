@@ -89,6 +89,8 @@ def _value(raw: str) -> tuple[str, bool] | None:
         rest = raw[end + 1 :].strip(" \t")
         if rest and not rest.startswith("#"):
             return None
+        if raw[0] == '"' and "\\" in raw[1:end]:
+            return None  # YAML would read an escape this rule does not (round 9)
         return raw[1:end], True
     cut = raw.find(" #")
     if cut < 0:
@@ -257,9 +259,9 @@ def _network(blocks: list[tuple[str, list[str]]]) -> tuple[dict[str, str | None]
         parsed = _key_line(line)
         if indent == base:
             if parsed is None:
-                if state != "other":
-                    return {}, "a network lock is followed by a line that is not a key"
-                continue
+                # Under a mapping every line at this indent is a key; anything
+                # else (a | block, a list) means YAML reads lock otherwise.
+                return {}, "lock: holds a line that is not a key"
             name, value_text = parsed
             state, child = "other", None
             if name == "network":

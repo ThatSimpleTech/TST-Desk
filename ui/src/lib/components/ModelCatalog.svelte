@@ -39,7 +39,11 @@
 	// TD-5419: a pinned entry is not renamed or removed here. Duplicate stays:
 	// the copy is a new entry the policy does not name.
 	function managed(name: string): boolean {
-		return isManaged(settings.managed, `presets.${name}`);
+		// The pinned default (active_preset) cannot be removed either.
+		return (
+			isManaged(settings.managed, `presets.${name}`) ||
+			settings.managed?.active_preset === name
+		);
 	}
 
 	function send(name: string, sent: boolean): void {
