@@ -24,7 +24,8 @@ import contextlib
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Protocol, cast
+from functools import partial
+from typing import TYPE_CHECKING, Any, Protocol, TypeVar, cast
 
 from .audit import AuditStore, DecisionClass, ToolCallStatus
 from .autonomy.worker import JudgmentAudit
@@ -47,7 +48,10 @@ from .sandbox.proxy import EgressDecision
 from .session import EventSubscriber, Session, SessionEventLog
 
 if TYPE_CHECKING:
+    from .audit_chain import ChainReport
     from .cost import CallRecord, PriorSpend
+
+_R = TypeVar("_R")
 
 log = get_logger("tstd.audit")
 
@@ -164,24 +168,33 @@ class AuditWriter:
         from .audit_queries import session_spend
 
         self._flush_pending_model_calls(session_id)
+        return await self._read(session_id, lambda store: session_spend(store, session_id))
+
+    async def verify_chain(self) -> ChainReport:
+        """Check this writer's store's hash chain (TD-5420), after queued writes.
+
+        The writer's own store knows the key it signs with, so Doctor
+        reports the key this run really uses.
+        """
+        return await self._read(None, lambda store: store.verify_chain())
+
+    async def _read(self, session_id: str | None, read: Callable[[AuditStore], _R]) -> _R:
+        """Run *read* on the store in the drain's turn; raises what it raises."""
         loop = asyncio.get_running_loop()
-        done: asyncio.Future[PriorSpend] = loop.create_future()
+        done: asyncio.Future[_R] = loop.create_future()
+
+        def _settle(outcome: Callable[[], None]) -> None:
+            if not done.done():
+                outcome()
 
         def _op() -> None:
             try:
-                found = session_spend(self._store, session_id)
+                found = read(self._store)
             except Exception as e:
-                loop.call_soon_threadsafe(_settle, None, e)
+                # partial binds e now; the name is gone once the block ends.
+                loop.call_soon_threadsafe(_settle, partial(done.set_exception, e))
                 return
-            loop.call_soon_threadsafe(_settle, found, None)
-
-        def _settle(found: PriorSpend | None, error: Exception | None) -> None:
-            if done.done():
-                return
-            if error is not None:
-                done.set_exception(error)
-            elif found is not None:
-                done.set_result(found)
+            loop.call_soon_threadsafe(_settle, partial(done.set_result, found))
 
         drain = self._drain_task
         if drain is None or drain.done():

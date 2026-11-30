@@ -13,6 +13,7 @@ import contextlib
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,8 @@ from .attachments import (
     render_user_content,
 )
 from .audit import AuditStore, audit_db_path
+from .audit_chain import ChainBroken, ChainReport
+from .audit_doctor import audit_doctor_row, audit_unreadable_row
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -2880,6 +2883,7 @@ class Daemon:
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
         checks.append(await self._check_tls())
+        checks.append(await self._check_audit_chain())
         checks.append(
             await asyncio.to_thread(_check_grok, self.config.engine.binary, self.config.engine.kind)
         )
@@ -2962,6 +2966,25 @@ class Daemon:
         store, self._audit_recovery = open_audit_store(self.data_dir)
         return store
 
+    async def _check_audit_chain(self) -> DiagnosticCheck:
+        """Verify the audit hash chain (TD-5420), in the writer's turn when it runs."""
+        try:
+            if self._audit_writer is not None:
+                report = await self._audit_writer.verify_chain()
+            else:
+
+                def _verify() -> ChainReport:
+                    store = self._audit_reader()
+                    try:
+                        return store.verify_chain()
+                    finally:
+                        store.close()
+
+                report = await asyncio.to_thread(_verify)
+        except (sqlite3.Error, OSError, RuntimeError) as e:
+            return audit_unreadable_row(e)
+        return audit_doctor_row(report)
+
     def _audit_reader(self) -> AuditStore:
         # A run whose audit log is in memory has nothing on disk to read.
         if read_only() is not None or (
@@ -3043,6 +3066,9 @@ class Daemon:
         except OSError as e:
             # A half-written export must not be reported as a success.
             return build_error("export_failed", f"Could not write the usage export: {e}")
+        except ChainBroken as e:
+            # TD-5420: rows from a log that fails its check are not handed out.
+            return build_error("export_failed", f"The usage export was not written: {e}")
         log.info(
             "usage exported",
             extra={"extra_fields": {"format": fmt, "rows": rows}},

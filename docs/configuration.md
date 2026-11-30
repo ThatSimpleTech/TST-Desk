@@ -1598,6 +1598,21 @@ are not contacted. The
 `SSL_CERT_FILE` environment variable still works when the daemon is started
 from a shell; `network.ca_file` is the way that also reaches the desktop app.
 
+### The audit log's integrity key (no setting)
+
+Nothing in `config.yaml` turns the audit log's hash chain off or moves its key
+(TD-5420). Every row of `audit.db` is chained and signed with an HMAC key kept
+in the OS keychain as `audit-integrity-key`, made the first time a row is
+written. When the keychain cannot be used (no Secret Service, locked, or slow
+to answer) the key is `audit.key` in the data folder, created owner-only, and
+Doctor's `audit` row warns "integrity key not in the OS keychain": anyone who
+can read the data folder then has the key. When neither works, rows are
+recorded unsigned and Doctor says since when. Doctor checks the chain and names
+the first bad row; the usage export refuses a log that fails the check. An
+edit, insertion or deletion of any row but the newest is detected; removing the
+newest rows, or the file, is not, and anyone with the database and the key can
+rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are owner-only (0600).
+
 ### `remote`
 
 Opt-in bind on a Tailscale address (TD-3601). Empty is off: the daemon

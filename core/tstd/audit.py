@@ -1,15 +1,18 @@
-"""Append-only audit store (TD-901).
+"""Tamper-evident audit store (TD-901, TD-5420).
 
 Every turn, tool call, decision, and model call is recorded in SQLite at
 ``<data dir>/audit.db``. A daemon passes its data directory.
 :meth:`AuditStore.open_default` is the library path and still uses the
-user data directory. INSERT-only is a property of this codebase,
-not of the file: no UPDATE or DELETE statements exist anywhere in tstd
-(asserted by a source-level test in ``tests/test_audit.py``), but the
-connection is read-write — inserts and migrations need it, and migration
-v2 below itself runs DROP TABLE — so anyone with write access to audit.db
-can alter or destroy any table. Parameterized statements keep recorded
-values from becoming SQL; they are not tamper protection.
+user data directory.
+
+No UPDATE or DELETE statement exists anywhere in tstd (asserted by a
+source-level test in ``tests/test_audit.py``), but that is a property of
+this code, not of the file: anyone with write access to audit.db can
+change it. What makes a change visible is the hash chain
+(:mod:`tstd.audit_chain`): every row carries ``prev_hash``, ``row_hash``
+and an HMAC, and :meth:`AuditStore.verify_chain` names the first row that
+does not hold. It is evidence, not prevention: the newest rows can be
+removed unseen, and someone holding the integrity key can rewrite it all.
 
 Secrets are scrubbed with the same redaction patterns as the logs
 (:func:`tstd.logging.redact_secrets`) before anything is written —
@@ -31,6 +34,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
+from .audit_chain import SCHEMA_V9, Chain, ChainReport
 from .logging import redact_secrets, redact_structure, user_data_dir
 
 DecisionClass = Literal["A", "B", "C"]
@@ -40,7 +44,8 @@ ToolCallStatus = Literal["success", "error", "refused"]
 #
 # Schema objects: sessions, turns, tool_calls, decisions, model_calls,
 # judgments (TD-708), allowed_calls (TD-5103), steers (TD-5112), questions
-# (TD-5121), hook_runs (TD-5134) — and
+# (TD-5121), hook_runs (TD-5134), network_egress (TD-5305), chain_genesis
+# (TD-5420, where each table's hash chain begins) — and
 # `costs`, which is a
 # VIEW over model_calls, not a table. Rollup rows would duplicate truth in
 # a store that can never correct them; a view aggregates on read instead
@@ -278,6 +283,10 @@ MIGRATIONS: tuple[str, ...] = (
     _SCHEMA_V6,
     _SCHEMA_V7,
     _SCHEMA_V8,
+    # v9 adds prev_hash, row_hash, mac and key_id to every audit table, and
+    # chain_genesis (TD-5420). Rows already there keep NULLs; the genesis
+    # digest covers them.
+    SCHEMA_V9,
 )
 
 
@@ -326,11 +335,23 @@ def _wal(conn: sqlite3.Connection, wait: float = 5.0) -> None:
             time.sleep(0.05)
 
 
-class AuditStore:
-    """INSERT-only handle over the audit database.
+def _create_owner_only(db_path: Path) -> None:
+    """Make a new audit.db 0600 before sqlite opens it (TD-5420).
 
-    Not thread-safe by itself; the writer serializes access. All methods
-    are synchronous — wrap in ``asyncio.to_thread`` from the event loop.
+    SQLite gives its ``-wal`` and ``-shm`` files the database file's mode, so
+    they are owner-only from their first byte too. An existing file is left
+    for the chmod after opening.
+    """
+    with contextlib.suppress(FileExistsError):
+        os.close(os.open(db_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+
+
+class AuditStore:
+    """INSERT-only handle over the audit database; every insert is chained.
+
+    Inserts and verification take the chain's lock, so the store is safe
+    to call from any thread; the writer still serializes its calls. All
+    methods are synchronous — wrap in ``asyncio.to_thread`` from the loop.
     """
 
     def __init__(self, db_path: Path) -> None:
@@ -340,14 +361,21 @@ class AuditStore:
         # asyncio.to_thread, whose worker pool is not one fixed thread.
         # Safety comes from the writer's single drain task serializing
         # every call, not from sqlite's thread affinity.
+        in_memory = str(db_path) == ":memory:"
+        if not in_memory:
+            _create_owner_only(db_path)
         self._conn = sqlite3.connect(db_path, check_same_thread=False)
-        # Owner-only (LIVE-08: it was 0644), and its WAL files with it.
-        for path in (db_path, db_path.with_name(db_path.name + "-wal")):
-            with contextlib.suppress(OSError):
-                os.chmod(path, 0o600)
         _wal(self._conn)
+        if not in_memory:
+            # Owner-only (LIVE-08: it was 0644), with its WAL and shared-memory
+            # files, which exist only once WAL is on. A file made by an older
+            # version is narrowed here too.
+            for suffix in ("", "-wal", "-shm"):
+                with contextlib.suppress(OSError):
+                    os.chmod(db_path.with_name(db_path.name + suffix), 0o600)
         self._conn.execute("PRAGMA foreign_keys=ON")
         self._migrate(self._conn, MIGRATIONS)
+        self._chain = Chain(self._conn, None if in_memory else db_path.parent)
 
     @classmethod
     def open_default(cls) -> AuditStore:
@@ -405,9 +433,22 @@ class AuditStore:
     def close(self) -> None:
         self._conn.close()
 
+    def verify_chain(self) -> ChainReport:
+        """Check the whole chain and name the first row that does not hold.
+
+        Can take a while on a large log and may wait on the keychain: call
+        it from a worker thread.
+        """
+        return self._chain.verify()
+
     # ── Appends ────────────────────────────────────────────────────────
     # One row per completed fact. Nothing is ever updated: a tool call is
     # recorded after it resolves, paired with its result, not patched.
+    # Every insert goes through the chain (TD-5420), one transaction each.
+
+    def _insert(self, table: str, **values: object) -> int:
+        with self._chain.transaction() as tx:
+            return tx.insert(table, values)
 
     def _session_row(self, session_id: str) -> tuple[str, float] | None:
         row = self._conn.execute(
@@ -427,17 +468,11 @@ class AuditStore:
         existing = self._session_row(session_id)
         if existing == (workspace_path, float(started_at)):
             return
-        try:
-            self._conn.execute(
-                "INSERT INTO sessions (session_id, workspace_path, started_at) VALUES (?, ?, ?)",
-                (session_id, workspace_path, started_at),
-            )
-            self._conn.commit()
-        except sqlite3.IntegrityError:
-            # The failed INSERT leaves a deferred transaction open. Roll
-            # it back so the next write is not stuck in it; nothing committed.
-            self._conn.rollback()
-            raise
+        # A conflicting id raises IntegrityError; the chain's transaction
+        # rolls back, so nothing is committed and the next write is free.
+        self._insert(
+            "sessions", session_id=session_id, workspace_path=workspace_path, started_at=started_at
+        )
 
     def record_session_attach(
         self, session_id: str, workspace_path: str, started_at: float
@@ -463,13 +498,16 @@ class AuditStore:
         ts: float | None = None,
     ) -> int:
         """Record a completed turn; returns the row id for model_calls."""
-        cur = self._conn.execute(
-            "INSERT INTO turns (session_id, turn_index, tier, tokens, cost, duration, ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (session_id, turn_index, tier, tokens, cost, duration, ts or time.time()),
+        return self._insert(
+            "turns",
+            session_id=session_id,
+            turn_index=turn_index,
+            tier=tier,
+            tokens=tokens,
+            cost=cost,
+            duration=duration,
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_tool_call(
         self,
@@ -492,27 +530,23 @@ class AuditStore:
         from .tools.typed_text import mask_typed_text
 
         scrubbed = redact_structure(mask_typed_text(name, dict(arguments)))
-        cur = self._conn.execute(
-            "INSERT INTO tool_calls (session_id, tool_call_id, name, arguments,"
-            " decision_class, status, result_hash, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                tool_call_id,
-                name,
-                json.dumps(scrubbed, ensure_ascii=False, default=str),
-                decision_class,
-                status,
-                _result_hash(result_output),
-                ts or time.time(),
-            ),
-        )
-        if allowed_by:
-            self._conn.execute(
-                "INSERT INTO allowed_calls (tool_call, allowed_by) VALUES (?, ?)",
-                (cur.lastrowid, ", ".join(allowed_by)),
+        with self._chain.transaction() as tx:
+            row = tx.insert(
+                "tool_calls",
+                {
+                    "session_id": session_id,
+                    "tool_call_id": tool_call_id,
+                    "name": name,
+                    "arguments": json.dumps(scrubbed, ensure_ascii=False, default=str),
+                    "decision_class": decision_class,
+                    "status": status,
+                    "result_hash": _result_hash(result_output),
+                    "ts": ts or time.time(),
+                },
             )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
+            if allowed_by:
+                tx.insert("allowed_calls", {"tool_call": row, "allowed_by": ", ".join(allowed_by)})
+        return row
 
     def append_decision(
         self,
@@ -532,20 +566,15 @@ class AuditStore:
         are scrubbed like every other stored string (TD-4802) — this
         insert bypassed the redactor while ``append_tool_call`` scrubbed.
         """
-        cur = self._conn.execute(
-            "INSERT INTO decisions (session_id, decision_class, what, why, commit_sha, ts)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                decision_class,
-                redact_secrets(what),
-                redact_secrets(why),
-                commit_sha,
-                ts or time.time(),
-            ),
+        return self._insert(
+            "decisions",
+            session_id=session_id,
+            decision_class=decision_class,
+            what=redact_secrets(what),
+            why=redact_secrets(why),
+            commit_sha=commit_sha,
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_model_call(
         self,
@@ -561,25 +590,19 @@ class AuditStore:
         ts: float | None = None,
     ) -> int:
         """Record one provider call with usage and computed cost."""
-        cur = self._conn.execute(
-            "INSERT INTO model_calls (session_id, turn_id, tier, model, prompt_tokens,"
-            " cached_prompt_tokens, completion_tokens, cost, is_classifier, ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                turn_id,
-                tier,
-                model,
-                prompt_tokens,
-                cached_prompt_tokens,
-                completion_tokens,
-                cost,
-                1 if is_classifier else 0,
-                ts or time.time(),
-            ),
+        return self._insert(
+            "model_calls",
+            session_id=session_id,
+            turn_id=turn_id,
+            tier=tier,
+            model=model,
+            prompt_tokens=prompt_tokens,
+            cached_prompt_tokens=cached_prompt_tokens,
+            completion_tokens=completion_tokens,
+            cost=cost,
+            is_classifier=1 if is_classifier else 0,
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_steer(
         self,
@@ -592,21 +615,16 @@ class AuditStore:
         ts: float | None = None,
     ) -> int:
         """Record where a message sent mid-turn joined the running turn (TD-5112)."""
-        cur = self._conn.execute(
-            "INSERT INTO steers (session_id, message_id, into_turn_id, turn_index, step,"
-            " after_tool_calls, ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                message_id,
-                into_turn_id,
-                turn_index,
-                step,
-                json.dumps(list(after_tool_call_ids)),
-                ts or time.time(),
-            ),
+        return self._insert(
+            "steers",
+            session_id=session_id,
+            message_id=message_id,
+            into_turn_id=into_turn_id,
+            turn_index=turn_index,
+            step=step,
+            after_tool_calls=json.dumps(list(after_tool_call_ids)),
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_question(
         self,
@@ -621,20 +639,15 @@ class AuditStore:
 
         Both sides are scrubbed first, as tool arguments are.
         """
-        cur = self._conn.execute(
-            "INSERT INTO questions (session_id, tool_call_id, questions, outcome, answers, ts)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                tool_call_id,
-                json.dumps(redact_structure(list(questions)), ensure_ascii=False),
-                outcome,
-                json.dumps(redact_structure(list(answers)), ensure_ascii=False),
-                ts or time.time(),
-            ),
+        return self._insert(
+            "questions",
+            session_id=session_id,
+            tool_call_id=tool_call_id,
+            questions=json.dumps(redact_structure(list(questions)), ensure_ascii=False),
+            outcome=outcome,
+            answers=json.dumps(redact_structure(list(answers)), ensure_ascii=False),
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_hook_run(
         self,
@@ -652,27 +665,21 @@ class AuditStore:
         ts: float | None = None,
     ) -> int:
         """Record one hook run and what it decided (TD-5134), scrubbed."""
-        cur = self._conn.execute(
-            "INSERT INTO hook_runs (session_id, hook_id, source, event, command, tool_call_id,"
-            " result, exit_code, reason, context, duration_ms, ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                hook_id,
-                source,
-                event,
-                redact_secrets(command),
-                tool_call_id,
-                result,
-                exit_code,
-                redact_secrets(reason),
-                redact_secrets(context),
-                duration_ms,
-                ts or time.time(),
-            ),
+        return self._insert(
+            "hook_runs",
+            session_id=session_id,
+            hook_id=hook_id,
+            source=source,
+            event=event,
+            command=redact_secrets(command),
+            tool_call_id=tool_call_id,
+            result=result,
+            exit_code=exit_code,
+            reason=redact_secrets(reason),
+            context=redact_secrets(context),
+            duration_ms=duration_ms,
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_network_egress(
         self,
@@ -686,22 +693,17 @@ class AuditStore:
         ts: float | None = None,
     ) -> int:
         """Record one egress proxy decision (TD-5305), scrubbed."""
-        cur = self._conn.execute(
-            "INSERT INTO network_egress (session_id, tool_call_id, host, port, address,"
-            " verdict, reason, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                tool_call_id,
-                redact_secrets(host),
-                port,
-                address,
-                verdict,
-                redact_secrets(reason),
-                ts or time.time(),
-            ),
+        return self._insert(
+            "network_egress",
+            session_id=session_id,
+            tool_call_id=tool_call_id,
+            host=redact_secrets(host),
+            port=port,
+            address=address,
+            verdict=verdict,
+            reason=redact_secrets(reason),
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)
 
     def append_judgment(
         self,
@@ -722,22 +724,16 @@ class AuditStore:
         paths and the text that were hashed are not columns — storing
         them would put workspace layout in the audit database.
         """
-        cur = self._conn.execute(
-            "INSERT INTO judgments (session_id, connector, payload_digest, label,"
-            " confidence, latency_ms, cost, cache_hit, decision_class, ts)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                session_id,
-                redact_secrets(connector),
-                payload_digest,
-                redact_secrets(label) if label is not None else None,
-                confidence,
-                latency_ms,
-                cost,
-                1 if cache_hit else 0,
-                decision_class,
-                ts or time.time(),
-            ),
+        return self._insert(
+            "judgments",
+            session_id=session_id,
+            connector=redact_secrets(connector),
+            payload_digest=payload_digest,
+            label=redact_secrets(label) if label is not None else None,
+            confidence=confidence,
+            latency_ms=latency_ms,
+            cost=cost,
+            cache_hit=1 if cache_hit else 0,
+            decision_class=decision_class,
+            ts=ts or time.time(),
         )
-        self._conn.commit()
-        return int(cur.lastrowid or 0)

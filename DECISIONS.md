@@ -21232,3 +21232,77 @@ plan left open:
   config.yaml, as the daemon does.
 - **Not built:** pre-seeding presets and keys (out of the story, as
   planned); registry and managed-preferences domains (a file serves all).
+## 2026-11-30 — TD-5420: a hash chain per audit table, signed with a keychain key (Class B)
+
+**Decision.** Every audit table is its own hash chain in rowid order. Schema
+v9 adds `prev_hash`, `row_hash`, `mac` and `key_id` (TEXT, NULL on rows
+written before chaining) to the eleven audit tables, and an insert-only
+`chain_genesis` table. `row_hash` is SHA-256 hex of `prev_hash + "\n" +`
+the canonical JSON of the row's data columns (every column but `id`, the
+rowid and the four chain columns; `sort_keys`, `(",", ":")`,
+`ensure_ascii=False`). `mac` is HMAC-SHA256 of `row_hash`; `key_id` is the
+first 16 hex of SHA-256 over the key. Code: `core/tstd/audit_chain.py`
+(chain, genesis), `audit_key.py` (key), `audit_verify.py` (walk),
+`audit_doctor.py` (Doctor row).
+
+- **One chained insert.** Every `append_*` goes through one helper: under a
+  `threading.Lock` and in one `BEGIN IMMEDIATE` transaction it reads the
+  table's last `row_hash` (or its genesis digest), hashes, inserts and
+  commits. The public signatures are unchanged. A tool call and its
+  `allowed_calls` row share one transaction, as before.
+- **Hashing what SQLite stores.** The plan said to normalise values as SQLite
+  would return them. Instead the row is inserted inside a savepoint, read
+  back, the savepoint rolled back, and the read-back values inserted with
+  their chain columns. That covers column affinity exactly (`1000` in a REAL
+  column is `1000.0`, `True` is `1`, a column default is filled in) without a
+  table of rules to drift from SQLite's.
+- **Genesis without UPDATE.** The first time the chain is used (first insert
+  or first verification), one `chain_genesis` row per table is inserted in
+  one transaction, holding a digest over that table's existing rows (one
+  canonical JSON line each, rowid order) and the rowid it runs through. Its
+  MAC covers table name, bound and digest. A genesis is never remade once
+  the chain has begun: a missing one is reported ("the marker where its
+  chain begins was removed"), since making a new one would bless the
+  damage. A table a later migration adds must insert its genesis row in
+  that migration.
+- **The key.** `audit-integrity-key` in the OS keychain, 64 hex characters,
+  made on first use. A key that exists but cannot be read is never
+  replaced (`has_secret` first), and a locked or timed-out keychain is not
+  asked again in that lookup. Otherwise `<data dir>/audit.key`, 0600,
+  published with `os.link` so two processes keep one key. If neither works,
+  rows keep `prev_hash`/`row_hash` with `mac` and `key_id` NULL. The lookup
+  runs in the writer's thread (it can wait 5 s), never on the event loop.
+- **Verification.** Genesis MAC and digest, then each row's link, hash and
+  MAC, inside one read transaction; it stops at the first bad row. Keys are
+  matched by `key_id` against the store's key, the keychain's and the
+  file's. A `key_id` nobody has is a failure when the keychain gave its key
+  (every key there is was tried) and only "unchecked" (warn) when it did
+  not, since the keychain may be locked. Doctor runs it through the audit
+  writer's queue, so it reports the key this run signs with and a
+  memory-only log counts.
+- **Doctor.** Row `audit` after `tls`: `ok` "Audit log intact: N rows
+  checked; integrity key in the OS keychain"; `warn` with "integrity key not
+  in the OS keychain" for the file key or no key, and for unsigned or
+  unchecked rows; `fail` naming the table and row, with a fix.
+- **File modes.** A new `audit.db` is created 0600 before sqlite opens it,
+  so SQLite gives `-wal` and `-shm` the same mode; all three are chmodded
+  0600 after WAL is on, which narrows a file an older version made.
+- **Export.** The usage export verifies first and refuses with the first bad
+  row named, writing nothing.
+
+**What it guarantees** (README, "The promises"): an edit, insertion or
+deletion of any row before the newest is detected. Deleting the newest rows
+of a table, or the whole file, is not; nor is deleting every row written
+since chaining began together with every genesis row, since the log then
+looks as if chaining had not begun. Someone with the database and the key
+can rewrite history: evidence, not prevention. With the key in a file in
+the data folder, anyone who can read that folder has the key. Setting a
+row's `mac` to NULL and rehashing after it shows as unsigned rows (a
+Doctor warning), not a failure, because a run with no key store writes
+exactly such rows.
+
+**Test pins extended.** `test_audit.py` pins the table set (adds
+`chain_genesis`) and the public `AuditStore` methods (adds
+`verify_chain`, which reads and may insert genesis rows, never changes
+one). Its v1 fixture now builds the whole v1 schema, since v9 alters every
+v1 table.

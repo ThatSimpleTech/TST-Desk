@@ -241,6 +241,22 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   way is marked "Proposed by the agent" and does not run under Skip all approvals unless you tick
   that on the job. A delegated task or an unattended run cannot propose one, and the agent can list
   only the current workspace's jobs (`schedule_list`).
+- **The audit log shows tampering; it does not prevent it.** Every row of `audit.db` (in the
+  data folder, owner-only with its `-wal` and `-shm` files) carries the hash of the row before
+  it, its own hash, and an HMAC made with an integrity key
+  ([`audit_chain.py`](core/tstd/audit_chain.py)). Rows written before this existed are covered
+  by one digest per table, taken when the chain began. Doctor checks the whole chain and names
+  the first bad row; an export of model calls refuses a log that fails the check. Exactly what
+  that guarantees:
+  - an edit, an insertion or a deletion of any row before the newest is detected: the chain
+    breaks there;
+  - deleting the newest rows, or the whole file, cannot be detected from the log alone;
+  - someone who has both the database and the integrity key can rewrite history: it is
+    evidence, not prevention;
+  - the key lives in the OS keychain (`audit-integrity-key`). When the keychain cannot be used
+    it is `audit.key` in the data folder (0600), and Doctor says "integrity key not in the OS
+    keychain": then anyone who can read that folder has the key. When neither can be used the
+    log keeps recording, unsigned, and Doctor says so.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open
@@ -263,7 +279,7 @@ built by large teams, and this table is only useful if it says so.
 | **Model choice** | Any OpenAI-compatible endpoint; three tiers you pick, with routing pinnable mid-session | The vendor's models |
 | **Whose key** | Yours. You see the bill and the meter | The vendor's, folded into the subscription |
 | **Offline** | Runs against a local model server — no key asked for, none sent | No |
-| **Audit trail** | Append-only SQLite on your disk — INSERT-only by construction; model calls export to CSV or JSONL | The vendor's logs, on the vendor's terms |
+| **Audit trail** | SQLite on your disk, every row hash-chained and signed, so an edit or a removed row shows up in Doctor; model calls export to CSV or JSONL | The vendor's logs, on the vendor's terms |
 | **Steering** | `AGENTS.md` hierarchy you own, with an inspector showing the resolved stack and its token cost | Project instructions, less visible |
 | **Source** | Apache-2.0. Fork it, audit it, change the model table | Closed |
 | **Account** | None | Required |
@@ -295,7 +311,7 @@ repository secret). The hand-built APK gets the same check before upload:
 What works: streaming chat, the three-tier router, the steering assembler and instruction
 inspector, filesystem and shell tools behind a decision classifier and approval cards, path
 boundaries and spend/time/iteration caps, the live cost meter and usage export, the
-append-only audit log, agent memory that rides the brain prompt and accepts distilled
+tamper-evident audit log, agent memory that rides the brain prompt and accepts distilled
 updates, sessions that revive from disk after a restart or a closed window (close vs quit
 below), headless runs via `tst run`, computer-use — a screenshot and clicks through the
 same classifier, behind a kill switch — on macOS, Windows, and Linux X11 via `tst-cu-mcp` (the browser

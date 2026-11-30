@@ -274,6 +274,10 @@ _KEYCHAIN_SEAMS = (
     "tstd.keychain.store_github_oauth",
     "tstd.keychain.delete_github_oauth",
     "tstd.keychain.github_oauth_is_stored",
+    # TD-5420: the audit integrity key. Callers reach it through the module.
+    "tstd.keychain.get_audit_integrity_key",
+    "tstd.keychain.store_audit_integrity_key",
+    "tstd.keychain.audit_integrity_key_is_stored",
     # TD-5110: MCP server values. Callers reach them through the module.
     "tstd.keychain_mcp.store_mcp_secret",
     "tstd.keychain_mcp.get_mcp_secret",

@@ -6,7 +6,8 @@ there is no rollup table to disagree with. Classifier spend (TD-703) is
 kept on its own column, never folded into main-loop cost.
 
 Exports carry the individual ``model_calls`` records — the source of
-truth — in JSONL or CSV form for spreadsheets and billing audits.
+truth — in JSONL or CSV form for spreadsheets and billing audits, and only
+from a log whose hash chain holds (TD-5420).
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from .audit import AuditStore
+from .audit_chain import ChainBroken
 
 if TYPE_CHECKING:
     from .cost import PriorSpend
@@ -196,7 +198,14 @@ _EXPORT_COLUMNS = (
 
 
 def _export_rows(store: AuditStore) -> list[dict[str, object]]:
-    """Individual model-call records with ISO-8601 UTC timestamps."""
+    """Individual model-call records with ISO-8601 UTC timestamps.
+
+    The chain is checked first (TD-5420): a log that was changed raises
+    :class:`ChainBroken` naming the first bad row, and nothing is written.
+    """
+    report = store.verify_chain()
+    if report.first_bad is not None:
+        raise ChainBroken(report.first_bad)
     cols = ", ".join(_EXPORT_COLUMNS)
     rows = store._conn.execute(f"SELECT {cols} FROM model_calls ORDER BY ts, id").fetchall()
     out: list[dict[str, object]] = []

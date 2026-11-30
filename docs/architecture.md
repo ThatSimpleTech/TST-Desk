@@ -45,6 +45,18 @@ audit database. It binds a WebSocket server to loopback by default. A non-loopba
 refused by `validate_interface` in `core/tstd/ws.py` unless `remote.bind` names a Tailscale
 address (never `0.0.0.0` / `::`) — prime directive §2.1, with the spec §8 opt-in.
 
+The audit database (`core/tstd/audit.py`) is insert-only in code and tamper-evident on disk
+(TD-5420). Each audit table is a hash chain in rowid order: `prev_hash`, `row_hash` (SHA-256 of
+`prev_hash`, a newline and the row's canonical JSON), `mac` (HMAC-SHA256 of `row_hash`) and
+`key_id`, written in the same `BEGIN IMMEDIATE` transaction as the row by one chained insert
+(`core/tstd/audit_chain.py`). `chain_genesis` holds, per table, a signed digest over the rows
+written before chaining. The integrity key is in the OS keychain, or `audit.key` in the data
+folder when that cannot be used (`core/tstd/audit_key.py`); it is looked up in the writer's
+thread, never on the event loop. `AuditStore.verify_chain` (`core/tstd/audit_verify.py`) walks
+every chain and names the first bad row; Doctor runs it through the audit writer's queue. It
+detects an edit, insertion or deletion of any row but the newest; it cannot see the newest rows
+removed, and anyone with the database and the key can rewrite it.
+
 **The host (`shell/`)** manages the window and the daemon process lifecycle: it resolves the
 `tstd` binary, attaches when `port.json` names a live listener, and otherwise spawns with
 `--data-dir` and `--parent-pid`. It probes the handshake and
@@ -829,7 +841,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `preset_roles` | connection | Reply to `get_preset_roles` (TD-5241): for preset `preset`, the four maps `setup_state` carries for the active one: `tier_slugs`, `tier_credentials`, `tier_loopback` and `tier_cards`. All empty for a preset with no tiers (TD-5239). Never a key's value. |
 | `config_editor` | connection | Reply to `get_config_editor`, and the ack of each config edit (TD-5203). `defs` (every config model and its fields: kind, bounds, choices, default, description, unit) and `defaults` (reset values by JSON-encoded path) come on the reply to `get_config_editor` only; an edit's ack leaves both empty. `values` is the effective config with each `secrets` map's values replaced by where they live (`keychain` or `config`), never the value, and a password in a URL masked. `set_paths` lists every key path the file sets, and `locked_paths` each one it writes through a YAML anchor, alias or merge (those, and the keys under them, are edited in the file by hand); `version` identifies its bytes; `edit` names the edit acknowledged. |
 | `config_value_rejected` | connection | A config edit that was not written: `code` (`invalid`, `not_editable`, `secret`, `stale`, `not_found`, `write_failed`) and a message for the field at `path`, never echoing the value. The file is untouched (TD-5203). |
-| `diagnostics_report` | connection | Doctor results: one row per check, with a fix when it failed. The `skills` row names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps, `skip` when it cannot run here (TD-5294). |
+| `diagnostics_report` | connection | Doctor results: one row per check, with a fix when it failed. The `skills` row names each skill's ignored frontmatter keys (TD-5107). The `sandbox` row is the shell sandbox's backend and level, probed afresh: `ok` full, `warn` partial with its gaps, `skip` when it cannot run here (TD-5294). The `audit` row is the audit log's chain check (TD-5420): `ok` intact with the key in the OS keychain, `warn` when the key is the data folder's `audit.key` ("integrity key not in the OS keychain") or rows are unsigned or could not be checked, `fail` naming the first bad table and row. |
 | `folder_trust_local` | connection | The folder trust card's own text, for this computer's window only (TD-5401): each file's raw text, unmasked (audit of 0.5.12), and `marks` where it has a value the log redactor would mask. Trust (`decide_folder_trust`) is accepted only from a window that asked for it with the `local_card` hello feature. Written straight to a loopback window's connection after the card's `boundary_update`; never logged, saved, or sent to a phone, another computer or a model. |
 | `replay_done` | session | An attach's replay is over and what follows is live (TD-5411); `seq` is the last event replayed. Written straight to an attaching connection that asked for it with the `replay_done` hello feature, never logged. The window announces "Reply ready" to a screen reader only for a turn that ends after it. |
 | `data_backup_plan` | connection | Where the backup would go, its size, the free space there, and which version wrote the data (TD-5399). |

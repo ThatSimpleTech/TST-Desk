@@ -717,6 +717,30 @@ async def smtp_password_is_stored() -> bool:
     return await backend.has_secret(SMTP_PASSWORD_ACCOUNT)
 
 
+# ── Audit integrity key (TD-5420) ─────────────────────────────────────
+
+AUDIT_INTEGRITY_KEY_ACCOUNT = "audit-integrity-key"
+
+
+async def get_audit_integrity_key() -> str:
+    """The HMAC key that signs audit rows: 64 hex characters. Never log it."""
+    backend = _get_backend()
+    return await backend.get_secret(AUDIT_INTEGRITY_KEY_ACCOUNT)
+
+
+async def store_audit_integrity_key(key: str) -> None:
+    """Store the audit HMAC key. Called once, when none exists yet."""
+    _reject_api_key_value(key)
+    backend = _get_backend()
+    await backend.set_secret(AUDIT_INTEGRITY_KEY_ACCOUNT, key)
+
+
+async def audit_integrity_key_is_stored() -> bool:
+    """Whether an audit HMAC key exists, so a failed read never replaces it."""
+    backend = _get_backend()
+    return await backend.has_secret(AUDIT_INTEGRITY_KEY_ACCOUNT)
+
+
 def has_keychain_backend() -> bool:
     """Check if a keychain backend is available for this platform."""
     try:
