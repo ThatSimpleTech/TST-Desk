@@ -18,8 +18,9 @@ client that says ``bridge`` is not thereby a paired computer.
 - ``phone``: a paired phone, named by its device record;
 - ``paired_computer``: another computer's hub, named by its device record;
 - ``remote_token``: the legacy remote token, which is no device;
-- ``tst_desk``: no person: the approval timed out, or a Stop came with no
-  connection to name.
+- ``tst_desk``: no person: the approval timed out, a Stop came with no
+  connection to name, or the worker asking was stopped by ``delegate_stop``
+  or its turn's end (TD-5423).
 
 Never a token, a key, a pairing secret or an address: a device is its
 display name, or its public id when the record is gone, and the store
@@ -50,7 +51,8 @@ APPROVER_KINDS: tuple[ApproverKind, ...] = (
 
 #: approved / denied: Approve or Deny. always_allowed: Always allow saved a
 #: rule and let the call run. skip_all: the "skip all approvals" switch
-#: released it. stopped: Stop answered it. timed_out: approval_timeout_seconds.
+#: released it. stopped: Stop answered it, or the worker asking was stopped at
+#: it (TD-5423). timed_out: approval_timeout_seconds.
 ApprovalResult = Literal["approved", "denied", "always_allowed", "skip_all", "stopped", "timed_out"]
 APPROVAL_RESULTS: tuple[ApprovalResult, ...] = (
     "approved",

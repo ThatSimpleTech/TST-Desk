@@ -22182,3 +22182,20 @@ checker). Chosen over adding a start time to `tool_calls`, which would change
 the chained schema for a view hint. Known limit: a background delegate whose
 run has no row on the page (filtered out by kind) is free, and a later
 same-id delegate's run could take it.
+
+**A worker stopped at its card records the card `stopped`.** `delegate_stop`
+or a turn's end cancels a background worker's task; at an open card that
+cancelled the waiter in `Session._await_approval_resolution` before
+`approval_recorder` ran, so the child's row had its `error` result and no
+approval outcome while Activity showed the card cancelled. The waiter now
+catches the cancel and records TD-5421's `stopped`, the outcome for a card
+Stop answered, linked to the child's row like any approval (the writer still
+holds the call, whose "Not finished" result comes after). Who: `tst_desk` for
+`delegate_stop` (the agent, not a person) and a turn's end (no person stopped
+it); the window's Stop on that worker (`worker_stop`) passes its connection's
+approver to `WorkerJobs.stop`, so it is that window or device. The stopping
+worker is found through a context variable its own task sets
+(`worker_jobs.CURRENT_JOB`). A card decided just before the cancel keeps its
+decision. A session cancel still records nothing: it was not asked, and a
+task's cancel also cancels the future it awaits, so it is told apart by the
+session's own cancel flag, not the future.

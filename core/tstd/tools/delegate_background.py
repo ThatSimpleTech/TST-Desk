@@ -18,7 +18,7 @@ import time
 from dataclasses import replace
 
 from ..session import Session
-from ..worker_jobs import WorkerJob
+from ..worker_jobs import CURRENT_JOB, WorkerJob
 from .delegate import ChildTask, bound_runtime, run_child_task
 from .delegate_child import WorkerLimits, resolve_kind
 from .delegate_named import resolve_named_worker
@@ -154,6 +154,8 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
 
 async def _run(parent: Session, job: WorkerJob, spec: ChildTask, max_running: int) -> None:
     """The worker's task: wait for a slot, run, settle. Never raises."""
+    # Its own task's context: a card the child waits on reads who stopped it.
+    CURRENT_JOB.set(job)
     jobs = parent.workers
     started = False
     try:

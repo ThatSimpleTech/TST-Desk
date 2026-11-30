@@ -88,7 +88,9 @@ registry held at the handshake, `WSServer.device_kind_of`), never a hello featur
 no one a paired computer); without a device, a remote connection is the legacy `remote_token`,
 the window is told by its `local_card` feature and any other loopback client is `cli`; and the
 window adds `via: "os_notification"` to an Approve or Deny from the OS notification's buttons,
-believed only from the window. A timeout is `tst_desk`. No token, key, pairing secret or address
+believed only from the window. A timeout is `tst_desk`. A background worker stopped at its
+card (TD-5423) records it `stopped`: by `tst_desk` for `delegate_stop` or its turn's end, by the
+connection for the window's Stop on that worker; a session cancel records none, as before. No token, key, pairing secret or address
 is ever stored. The audit writer holds the decision of a tool call still waiting on its result
 and writes it in the same op as that call's `tool_calls` row, its `tool_call` that row's id
 (`Insert.refs`, as `allowed_calls`); a Grok permission whose call is already waiting under the same

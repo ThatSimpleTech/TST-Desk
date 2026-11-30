@@ -62,7 +62,7 @@ from .provider import ChatMessage
 from .questions import PendingQuestion, resolve_all
 from .shell_jobs import ShellJobs
 from .task_list import follow_branch
-from .worker_jobs import WorkerJobs
+from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
 
@@ -1109,6 +1109,9 @@ class Session:
                     approved, detail = await asyncio.wait_for(asyncio.shield(fut), timeout)
                 except TimeoutError:
                     timed_out, approved, detail = True, False, None
+        except asyncio.CancelledError:
+            self._record_cut_card(tool_call_id, fut, record)
+            raise
         finally:
             self._pending_approvals.pop(tool_call_id, None)
             await self.leave_awaiting("approval resolved")
@@ -1125,6 +1128,32 @@ class Session:
                 False, f"Approval timed out after {timeout}s — treated as denial"
             )
         return ApprovalOutcome(False, f"Denied by user: {detail}" if detail else "Denied by user")
+
+    def _record_cut_card(
+        self,
+        tool_call_id: str,
+        fut: asyncio.Future[tuple[bool, str | None]],
+        record: PendingApproval | None,
+    ) -> None:
+        """Record a card whose waiter was cancelled while it was open (TD-5423).
+
+        A worker stopped at its card (``delegate_stop``, a turn's end, the
+        window's Stop on that worker) cancels the task waiting on it: the
+        card is ``stopped``, by who stopped the worker. A card already
+        decided as the cancel landed keeps its decision. The session's own
+        cancel records nothing, as before. (The task's cancel also cancels
+        the future it awaits, so the future cannot tell the two apart.)
+        """
+        if self.approval_recorder is None or self.cancel_requested:
+            return
+        decided = record.decided if record is not None else None
+        if fut.done() and not fut.cancelled():
+            approved, detail = fut.result()
+        else:
+            decided, approved, detail = ("stopped", stopper()), False, None
+        self.approval_recorder(
+            decision_for(tool_call_id, decided, approved, detail, False, time.time())
+        )
 
     async def request_import_approval(self, path: Path) -> ApprovalOutcome:
         """Park the session awaiting approval to read an external import (TD-505).

@@ -1766,12 +1766,13 @@ before schema v11 have neither.
 Every pending approval that is decided is recorded, once, in the audit log's
 `approvals` table: the outcome (`approved`, `denied`, `always_allowed`,
 `skip_all` when the skip-all switch released it, `stopped` when Stop answered
-it, `timed_out` after `approval_timeout_seconds`), the approver's device kind
+it or the background worker asking was stopped at it, `timed_out` after `approval_timeout_seconds`), the approver's device kind
 (`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
 for `tst run`, `tst attach` or any other client on this computer, `phone`,
 `paired_computer` (each as its paired-device record says, never as the client
 claims), `remote_token` for the legacy remote token, `tst_desk` when no person
-decided, as on a timeout), the device's name (a phone's or another
+decided, as on a timeout or a worker stopped by `delegate_stop` or its turn's
+end; the window's Stop on a worker is that window), the device's name (a phone's or another
 computer's as it was paired; its id if the pairing is gone), a deny reason, and
 the time. It never holds a token, a key, a pairing secret or an address, and
 the name and reason pass through the credential redactor. A question

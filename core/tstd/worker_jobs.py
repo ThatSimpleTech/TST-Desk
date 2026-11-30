@@ -19,8 +19,10 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from .approval_record import TST_DESK, Approver
 from .protocol import WorkerJobInfo, WorkerResult, WorkerState, WorkerStep
 
 #: Settled workers kept in the list beside the live ones.
@@ -31,6 +33,17 @@ _LIVE: frozenset[WorkerState] = frozenset({"queued", "running", "awaiting_approv
 
 Emit = Callable[[list[WorkerJobInfo]], Awaitable[None]]
 EmitResult = Callable[[WorkerResult], Awaitable[None]]
+
+
+#: The background worker the running task belongs to: set in its own task,
+#: so a card it waits on can tell who stopped it (TD-5423).
+CURRENT_JOB: ContextVar[WorkerJob | None] = ContextVar("tstd_worker_job", default=None)
+
+
+def stopper() -> Approver:
+    """Who stopped the worker this task runs, or TST Desk when none is known."""
+    job = CURRENT_JOB.get()
+    return TST_DESK if job is None else job.stopped_by
 
 
 def _cut(text: str, limit: int) -> str:
@@ -60,6 +73,10 @@ class WorkerJob:
     steps: list[WorkerStep] = field(default_factory=list)
     delivered: bool = False
     handle: asyncio.Task[None] | None = None
+    #: Who stopped it, for an approval card it was stopped at (TD-5423):
+    #: TST Desk for delegate_stop and a turn's end, the connection for the
+    #: window's Stop on it.
+    stopped_by: Approver = TST_DESK
     _shown_at: float = 0.0
 
     @property
@@ -202,20 +219,25 @@ class WorkerJobs:
     def clear_change(self) -> None:
         self._changed.clear()
 
-    async def stop(self, worker_id: str, why: str = "stopped") -> bool:
-        """Stop one live worker and wait for it to settle. False when none."""
+    async def stop(self, worker_id: str, why: str = "stopped", by: Approver = TST_DESK) -> bool:
+        """Stop one live worker and wait for it to settle. False when none.
+
+        *by* is who stopped it: an approval card it was stopped at is
+        recorded ``stopped`` by them.
+        """
         job = self._jobs.get(worker_id)
         if job is None or not job.live:
             return False
-        await self._end(job, why)
+        await self._end(job, why, by)
         return True
 
     async def stop_all(self, why: str = "the turn ended") -> None:
         for job in self.live():
             await self._end(job, why)
 
-    async def _end(self, job: WorkerJob, why: str) -> None:
+    async def _end(self, job: WorkerJob, why: str, by: Approver = TST_DESK) -> None:
         job.stopped = job.stopped or why
+        job.stopped_by = by
         task = job.handle
         if task is not None and not task.done():
             task.cancel()
