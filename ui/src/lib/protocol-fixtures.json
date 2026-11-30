@@ -1163,7 +1163,9 @@
     "arguments": {
       "path": "test.txt"
     },
-    "decision_class": "B"
+    "decision_class": "B",
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result": {
     "type": "tool_result",
@@ -1177,7 +1179,9 @@
     "diff": null,
     "allowed_by": [],
     "transcript": [],
-    "hooks": []
+    "hooks": [],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result_truncated": {
     "type": "tool_result",
@@ -1191,7 +1195,9 @@
     "diff": null,
     "allowed_by": [],
     "transcript": [],
-    "hooks": []
+    "hooks": [],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result_diff": {
     "type": "tool_result",
@@ -1205,7 +1211,9 @@
     "diff": "--- a/test.txt\n+++ b/test.txt\n@@ -1 +1 @@\n-old line\n+new line",
     "allowed_by": [],
     "transcript": [],
-    "hooks": []
+    "hooks": [],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result_read_only": {
     "type": "tool_result",
@@ -1222,7 +1230,9 @@
       "head"
     ],
     "transcript": [],
-    "hooks": []
+    "hooks": [],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result_delegate": {
     "type": "tool_result",
@@ -1265,7 +1275,9 @@
         "truncated": false
       }
     ],
-    "hooks": []
+    "hooks": [],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result_after_write": {
     "type": "tool_result",
@@ -1294,7 +1306,9 @@
         "duration_ms": 310,
         "changed": false
       }
-    ]
+    ],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "tool_result_denied": {
     "type": "tool_result",
@@ -1308,7 +1322,9 @@
     "diff": null,
     "allowed_by": [],
     "transcript": [],
-    "hooks": []
+    "hooks": [],
+    "worker_id": null,
+    "parent_call_id": null
   },
   "question_request": {
     "type": "question_request",
@@ -1430,7 +1446,9 @@
     "reason": "decision class C requires approval",
     "proposed_always_allow": null,
     "sandbox": null,
-    "worker": null
+    "worker": null,
+    "worker_id": null,
+    "parent_call_id": null
   },
   "approval_request_always_allow": {
     "type": "approval_request",
@@ -1452,7 +1470,9 @@
       "exact": "npm test"
     },
     "sandbox": null,
-    "worker": null
+    "worker": null,
+    "worker_id": null,
+    "parent_call_id": null
   },
   "decision_logged": {
     "type": "decision_logged",
@@ -1461,7 +1481,9 @@
     "decision_class": "A",
     "what": "Formatted file",
     "why": "Ruff format",
-    "commit": "abc123"
+    "commit": "abc123",
+    "worker_id": null,
+    "parent_call_id": null
   },
   "checkpoint_notice": {
     "type": "checkpoint_notice",
@@ -2564,6 +2586,13 @@
     "branch": "tst/child-1",
     "stopped": null
   },
+  "worker_run_started": {
+    "type": "worker_run_started",
+    "seq": 10,
+    "session_id": "sess-1",
+    "worker_id": "run-0123456789ab",
+    "parent_call_id": "call_0"
+  },
   "event_unreadable": {
     "type": "event_unreadable",
     "seq": 10,
@@ -3110,6 +3139,9 @@
         "approver": "Pixel 9",
         "approval_ts": 1786000000.25,
         "tool_call_id": "call-1",
+        "worker_id": null,
+        "parent_call_id": null,
+        "spawned_runs": null,
         "summary": "shell (success)",
         "detail": {
           "arguments": "{\"cmd\": \"git log\"}",
@@ -3131,9 +3163,11 @@
         "approver": "Pixel 9",
         "approval_ts": 1786000000.25,
         "tool_call_id": "call-1",
+        "worker_id": null,
+        "parent_call_id": null,
+        "spawned_runs": null,
         "summary": "approved from phone Pixel 9",
         "detail": {
-          "tool_call": 7,
           "reason": null
         }
       }

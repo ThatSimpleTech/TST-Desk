@@ -42,9 +42,12 @@
 	let filter = $state<TimelineFilter>('all');
 	// Header ids the user folded shut. A SvelteSet so `has` is tracked.
 	const collapsed = new SvelteSet<string>();
+	// Delegate and workflow rows whose workers' calls are shown (TD-5423);
+	// shut by default.
+	const openWorkers = new SvelteSet<string>();
 
 	let counts = $derived(filterCounts(entries));
-	let view = $derived(foldTimeline(entries, filter, collapsed));
+	let view = $derived(foldTimeline(entries, filter, collapsed, openWorkers));
 	let headers = $derived(turnIds(entries));
 	let anyCollapsed = $derived(headers.some((id) => collapsed.has(id)));
 	let win = $derived(computeWindow(view.rows.length, ROW_HEIGHT, scrollTop, viewportHeight));
@@ -56,6 +59,11 @@
 
 	function toggle(id: string): void {
 		expandedId = expandedId === id ? null : id;
+	}
+
+	function toggleWorkers(id: string): void {
+		if (openWorkers.has(id)) openWorkers.delete(id);
+		else openWorkers.add(id);
 	}
 
 	function toggleTurn(id: string): void {
@@ -132,6 +140,9 @@
 							{entry}
 							expanded={expandedId === entry.id}
 							ontoggle={() => toggle(entry.id)}
+							nested={view.nested.has(entry.id)}
+							workers={view.workers.get(entry.id) ?? null}
+							onworkers={() => toggleWorkers(entry.id)}
 						/>
 					{/if}
 				{/each}

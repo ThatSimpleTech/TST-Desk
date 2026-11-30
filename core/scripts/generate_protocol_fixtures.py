@@ -330,6 +330,7 @@ from tstd.protocol import (
     WorkerJobInfo,
     WorkerJobs,
     WorkerResult,
+    WorkerRunStarted,
     WorkerStep,
     WorkerStop,
     WorktreeState,
@@ -1696,6 +1697,9 @@ FIXTURES = {
         summary="Fixed the parser; 12 tests pass.",
         transcript=[WorkerStep(kind="reply", text="Fixed the parser; 12 tests pass.")],
         branch="tst/child-1",
+    ),
+    "worker_run_started": WorkerRunStarted(
+        session_id="sess-1", seq=10, worker_id="run-0123456789ab", parent_call_id="call_0"
     ),
     "event_unreadable": EventUnreadable(session_id="s1", seq=10, kind="a_newer_event"),
     "store_recovered": StoreRecovered(

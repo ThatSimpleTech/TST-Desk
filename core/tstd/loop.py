@@ -549,6 +549,21 @@ SPEND_UNKNOWN = (
 )
 
 
+def note_class_b(session: Session, event: DaemonEvent) -> None:
+    """Mark an autonomous run as having made a Class B decision (the drift check reads it).
+
+    A worker's decision relayed onto the parent's log (TD-5423) is skipped,
+    as before the relay existed: whether the drift check should count it is
+    an open question, not a change that story makes.
+    """
+    if (
+        isinstance(event, DecisionLogged)
+        and event.decision_class == "B"
+        and event.worker_id is None
+    ):
+        session.autonomy_class_b = True
+
+
 def spend_unknown_reason(exc: BaseException) -> str:
     """The pause for a spend read that failed: the files, and the two ways out (review round 5).
 
@@ -1504,14 +1519,16 @@ async def dispatch_worker_child_tools(
     dispatcher: ToolDispatcher,
     session: Session,
     items: list[tuple[str, str, dict[str, Any]]],
+    on_result: Callable[[Any], Awaitable[None]] | None = None,
 ) -> list[Any]:
     """Run child-worker tools through the same classifier gate (TD-4602).
 
     Lives here so the chokepoint inventory keeps seeing ``dispatch_many``
     only in ``loop.py`` / ``dispatch.py`` / ``dod.py``.  Results stay on
-    *session* (the transient child), not the parent timeline.
+    *session* (the transient child); *on_result* gets each one as its call
+    ends, which is how the relay reports it on the parent's log (TD-5423).
     """
-    return await dispatcher.dispatch_many(items, session)
+    return await dispatcher.dispatch_many(items, session, on_result=on_result)
 
 
 def _assembler_for(
@@ -2069,8 +2086,7 @@ async def agent_loop(
     if session.autonomy:
 
         async def _note_class_b(event: DaemonEvent, _log: SessionEventLog) -> None:
-            if isinstance(event, DecisionLogged) and event.decision_class == "B":
-                session.autonomy_class_b = True
+            note_class_b(session, event)
 
         session.event_log.subscribe(_note_class_b)  # type: ignore[arg-type]
         attach_drift_check(session, config=config, client_for=client_for, tracker=tracker)

@@ -1752,15 +1752,34 @@ its approval on its line (for example "Approved · Phone Pixel"): the outcome,
 who decided it and from which device; its detail adds when. A row opens to
 everything it holds and the file it was read from.
 
+A `delegate`, `workflow` task or checker child's tool calls, decisions and
+model calls (TD-5423) are recorded with `worker_id` (that child's run) and
+`parent_call_id` (the `delegate` or `workflow` call that started it), with one
+exception: a classifier or judgment model call that classifying a child's call
+needs (for example a call missing a path) is recorded as the session's own,
+with both empty; a child
+call's `tool_call_id` is `<worker_id>/<its own id>`. A child call its run never
+finished (the worker was stopped or cancelled, or crashed) still has a row:
+`error`, its result starting "Not finished" (or "Not run" when it was stopped
+while its approval card was still open). The `delegate` or `workflow` call's
+own row names the runs it started (`spawned_runs`, the daemon's record made
+when each run started), and the view lists each run's rows under exactly that
+call, shut by default ("Show 2 worker rows"). Call ids repeat (`call_0` in
+successive replies), so nothing is matched by id or time: a run whose call's
+row is not shown (filtered out, on a later page, or not written yet) stays on
+its own, never under another call. Rows from before schema v11 have none of
+these.
+
 Every pending approval that is decided is recorded, once, in the audit log's
 `approvals` table: the outcome (`approved`, `denied`, `always_allowed`,
 `skip_all` when the skip-all switch released it, `stopped` when Stop answered
-it, `timed_out` after `approval_timeout_seconds`), the approver's device kind
+it or the background worker asking was stopped at it, `timed_out` after `approval_timeout_seconds`), the approver's device kind
 (`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
 for `tst run`, `tst attach` or any other client on this computer, `phone`,
 `paired_computer` (each as its paired-device record says, never as the client
 claims), `remote_token` for the legacy remote token, `tst_desk` when no person
-decided, as on a timeout), the device's name (a phone's or another
+decided, as on a timeout or a worker stopped by `delegate_stop` or its turn's
+end; the window's Stop on a worker is that window), the device's name (a phone's or another
 computer's as it was paired; its id if the pairing is gone), a deny reason, and
 the time. It never holds a token, a key, a pairing secret or an address, and
 the name and reason pass through the credential redactor. A question
@@ -1768,10 +1787,11 @@ the name and reason pass through the credential redactor. A question
 An approval a tool call waited on is written with that call's row, in one
 transaction, and names it; a tool call shows only that approval, so a model
 that repeats call ids (`call_0` every turn) never makes an approval show on a
-call nobody asked about. An approval with no call row written with it (an
-external import, a worker's call, a Grok permission asked before its call is
-announced, two calls in one reply sharing an id, a call whose turn ended first)
-is written at once and names none; a Grok permission whose call is already
+call nobody asked about. A `delegate`, `workflow` task or checker child's call
+(TD-5423) has a row of its own, so its approval names that row. An approval
+with no call row written with it (an external import, a Grok permission asked
+before its call is announced, two calls in one reply sharing an id, a call
+whose turn ended first) is written at once and names none; a Grok permission whose call is already
 waiting is linked to it like any other; every approval row shows on its own
 too.
 
@@ -1814,7 +1834,11 @@ written. The file starts with the chain check:
   "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
   `session_id`, `tool`, `decision_class`, `decision`, `allowed_by`,
   `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
-  UTC), `tool_call_id`, `summary`, `source`, `id`, `detail`).
+  UTC), `tool_call_id`, `worker_id`, `parent_call_id` (TD-5423: a child's
+  run and the call that started it, empty for the session's own rows),
+  `spawned_runs` (on a `delegate` or `workflow` call's row, the runs it
+  started, separated by spaces; empty otherwise),
+  `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
   `chain_detail`, …) and the second holds its values; the third is the rows'
   header and every later line a row, with `detail` as JSON. There is no `#`

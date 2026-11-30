@@ -229,7 +229,16 @@ async def handle_consult(
             "Carry on without it.",
         )
     if response.usage is not None and tracker is not None:
-        tracker.record(target, response.usage, target_cfg, source="consult")
+        # A worker's consult is its run's spend, not the session's (review round 5).
+        tag = getattr(session, "worker_tag", None)
+        tracker.record(
+            target,
+            response.usage,
+            target_cfg,
+            source="consult",
+            worker_id=getattr(tag, "worker_id", None),
+            parent_call_id=getattr(tag, "parent_call_id", None),
+        )
         shown = meter if isinstance(meter, Session) else session
         await shown.event_log.add(tracker.emit_cost_update(shown.id))
     answer = redact_secrets(content_as_text(response.message.content)).strip()

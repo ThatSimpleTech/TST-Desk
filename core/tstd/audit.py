@@ -37,6 +37,7 @@ from .approval_record import ApprovalDecision, ApprovalResult, Approver, Approve
 from .audit_chain import SCHEMA_V9
 from .audit_keep import KeepingStore
 from .audit_ops import Insert, RowsOp, SessionOp, valid_text, valid_values
+from .audit_schema import SCHEMA_V11
 from .logging import redact_secrets, redact_structure, user_data_dir
 
 DecisionClass = Literal["A", "B", "C"]
@@ -281,9 +282,10 @@ CREATE INDEX idx_network_egress_session ON network_egress(session_id, ts);
 # ``tool_call`` is the tool_calls row it decided, written in the same
 # transaction as that row (review round 2): a model that repeats call ids
 # (``call_0`` every turn) cannot make it name another call. NULL when no
-# call of the session ran under it (a worker's call, a Grok permission whose
-# call is not already waiting under its id, a call whose result never came,
-# two calls sharing one id: review round 3).
+# call of the session ran under it (a Grok permission whose call is not
+# already waiting under its id, a call whose result never came, two calls
+# sharing one id: review round 3). A worker's call has its own row since
+# v11 (TD-5423), so its approval names that row.
 # Chained from the start: the chain columns are in the table, and its
 # genesis is made the first time the chain is used (Chain._late_genesis).
 _SCHEMA_V10 = """
@@ -324,6 +326,13 @@ MIGRATIONS: tuple[str, ...] = (
     # digest covers them.
     SCHEMA_V9,
     _SCHEMA_V10,
+    # v11 adds worker_id and parent_call_id to tool_calls, decisions and
+    # model_calls (TD-5423): a delegate, workflow task or checker child's
+    # rows say which run wrote them and which call started it; and
+    # spawned_runs to tool_calls: the runs a delegate or workflow call
+    # started. Rows already there keep NULLs, which the chain leaves out of
+    # a row's hash.
+    SCHEMA_V11,
 )
 
 
@@ -355,6 +364,15 @@ class ModelCallRow:
     cost: float
     is_classifier: bool = False
     ts: float | None = None
+    #: A child's call (TD-5423): its run, and the call that started it.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
+
+
+def _worker_values(worker_id: str | None, parent_call_id: str | None) -> dict[str, str]:
+    """A child's two ids (TD-5423), only those set: a session's own row leaves them NULL."""
+    given = {"worker_id": worker_id, "parent_call_id": parent_call_id}
+    return {k: v for k, v in given.items() if v is not None}
 
 
 def _approval_values(session_id: str, d: ApprovalDecision) -> dict[str, Any]:
@@ -384,6 +402,7 @@ def _model_call_values(
         "cost": call.cost,
         "is_classifier": 1 if call.is_classifier else 0,
         "ts": call.ts or time.time(),
+        **_worker_values(call.worker_id, call.parent_call_id),
     }
 
 
@@ -566,9 +585,17 @@ class AuditStore(KeepingStore):
         ts: float | None = None,
         allowed_by: Sequence[str] = (),
         approvals: Sequence[ApprovalDecision] = (),
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
+        spawned_runs: Sequence[str] = (),
     ) -> int:
         """Record a tool call and its outcome. Arguments are scrubbed first.
 
+        ``worker_id`` and ``parent_call_id`` are set for a child's call
+        (TD-5423): which run made it, and the call that started that run.
+        ``spawned_runs`` are the runs a ``delegate`` or ``workflow`` call
+        started, as the daemon announced them while it ran: what joins a
+        run's rows to this one row, since call ids repeat.
         ``allowed_by`` names the read-only shell list entries that let the
         call run without asking (TD-5103). They go in ``allowed_calls`` in
         the same transaction, against this row's id. ``approvals`` are the
@@ -587,6 +614,9 @@ class AuditStore(KeepingStore):
             "status": status,
             "result_hash": _result_hash(result_output),
             "ts": ts or time.time(),
+            **_worker_values(worker_id, parent_call_id),
+            # NULL, not "", when it started none: left out of the row's hash.
+            **({"spawned_runs": " ".join(spawned_runs)} if spawned_runs else {}),
         }
 
         allowed = (
@@ -608,8 +638,12 @@ class AuditStore(KeepingStore):
         why: str,
         commit_sha: str | None,
         ts: float | None = None,
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
     ) -> int:
         """Record a classified decision (mirrors the TD-704 ledger entry).
+
+        A child's decision carries its run and parent call (TD-5423).
 
         ``commit_sha`` is NULL for Class B decisions: the TD-704 rule
         binds Class A to a commit but Class B stands on judgment alone.
@@ -626,6 +660,7 @@ class AuditStore(KeepingStore):
             why=redact_secrets(why),
             commit_sha=commit_sha,
             ts=ts or time.time(),
+            **_worker_values(worker_id, parent_call_id),
         )
 
     def append_model_call(
@@ -640,8 +675,10 @@ class AuditStore(KeepingStore):
         cost: float,
         is_classifier: bool = False,
         ts: float | None = None,
+        worker_id: str | None = None,
+        parent_call_id: str | None = None,
     ) -> int:
-        """Record one provider call with usage and computed cost."""
+        """Record one provider call with usage and computed cost; a child's names its run."""
         call = ModelCallRow(
             tier=tier,
             model=model,
@@ -651,6 +688,8 @@ class AuditStore(KeepingStore):
             cost=cost,
             is_classifier=is_classifier,
             ts=ts,
+            worker_id=worker_id,
+            parent_call_id=parent_call_id,
         )
         values = _model_call_values(session_id, turn_id, call)
         return self._rows(session_id, Insert("model_calls", values))

@@ -28,6 +28,9 @@ export interface PendingApproval {
   proposedAlwaysAllow: PolicyRuleSummary | null;
   /** TD-5268: the child that is asking, or null for the session's own agent. */
   worker: ApprovalWorker | null;
+  /** TD-5423: the child's run, from the daemon; null for the session's own
+   *  agent and for an older daemon's card. */
+  workerId: string | null;
   /** TD-5294: what a shell call would run in, or null. */
   sandbox: ApprovalSandbox | null;
   /** APPROVE-03: the diff a write would make, from the daemon, or null. */
@@ -56,6 +59,7 @@ export function approvalFromEvent(event: ApprovalRequest): PendingApproval {
     reason: event.reason,
     proposedAlwaysAllow: event.proposed_always_allow ?? null,
     worker: event.worker ?? null,
+    workerId: event.worker_id ?? null,
     sandbox: event.sandbox ?? null,
     diff: event.diff ?? null,
   };
@@ -81,12 +85,15 @@ export function workerLine(approval: PendingApproval): string {
   return `${who} is asking${what}${where}.`;
 }
 
-/** Whether a finished call takes this card with it: the call itself, or the
- *  delegate or workflow call whose child was asking (TD-5268). A child's own
- *  call never reports a result on the session's log, so without this its card
- *  came back on every reattach. */
+/** Whether a finished call takes this card with it: the call itself. Since
+ *  TD-5423 a child's every call is answered on the session's log, so a card
+ *  that names its run goes with its own result alone: call ids repeat, and a
+ *  later `call_0` must not take a background worker's open card. An older
+ *  daemon's child card (no run) also goes with the delegate or workflow call
+ *  that started the child (TD-5268), whose own calls reported no result. */
 export function settledBy(approval: PendingApproval, toolCallId: string): boolean {
-  return approval.toolCallId === toolCallId || approval.worker?.parent_call_id === toolCallId;
+  if (approval.toolCallId === toolCallId) return true;
+  return approval.workerId === null && approval.worker?.parent_call_id === toolCallId;
 }
 
 /**

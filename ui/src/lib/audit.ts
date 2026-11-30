@@ -105,3 +105,61 @@ export function formatAuditTime(ts: number): string {
 		`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 	);
 }
+
+/** An Audit view row and, for a delegate or workflow call, its workers' rows (TD-5423),
+ *  each with the rows of any run it started in turn. */
+export interface AuditGroup {
+	row: AuditRow;
+	workers: AuditGroup[];
+}
+
+/** The runs a `delegate` or `workflow` call's own row says it started. */
+function spawnedRuns(row: AuditRow): string[] {
+	return (row.spawned_runs ?? "").split(" ").filter((id) => id !== "");
+}
+
+/** Whether following `parentOf` up from `row` comes back to it (an edited file). */
+function loops(row: AuditRow, parentOf: ReadonlyMap<AuditRow, AuditRow>): boolean {
+	const seen = new Set<AuditRow>([row]);
+	for (let up = parentOf.get(row); up !== undefined; up = parentOf.get(up)) {
+		if (seen.has(up)) return true;
+		seen.add(up);
+	}
+	return false;
+}
+
+/**
+ * The rows as the view lists them: a child's tool calls, decisions and model
+ * calls (TD-5423) under the call whose own row names its run in
+ * `spawned_runs`, in the order they came; every other row where it was. The
+ * daemon wrote that link when the run started, so nothing is guessed from
+ * call ids, which repeat (`call_0`), or from times. Runs are told apart by
+ * session and file as well as `worker_id`. A run whose call's row is not on
+ * the page (filtered out, on a later page, or not written yet) stays where it
+ * was, never under another call.
+ */
+export function nestAuditRows(rows: readonly AuditRow[]): AuditGroup[] {
+	const runKey = (row: AuditRow, run: string): string =>
+		`${row.source}\u0000${row.session_id}\u0000${run}`;
+	const starter = new Map<string, AuditRow>();
+	for (const row of rows) {
+		if (row.kind !== "tool_call") continue;
+		for (const run of spawnedRuns(row)) starter.set(runKey(row, run), row);
+	}
+	const parentOf = new Map<AuditRow, AuditRow>();
+	for (const row of rows) {
+		if (!row.worker_id) continue;
+		const parent = starter.get(runKey(row, row.worker_id));
+		if (parent !== undefined) parentOf.set(row, parent);
+	}
+	for (const row of rows) if (loops(row, parentOf)) parentOf.delete(row);
+	const groups = new Map<AuditRow, AuditGroup>(rows.map((row) => [row, { row, workers: [] }]));
+	const top: AuditGroup[] = [];
+	for (const row of rows) {
+		const group = groups.get(row) as AuditGroup;
+		const parent = parentOf.get(row);
+		if (parent === undefined) top.push(group);
+		else groups.get(parent)?.workers.push(group);
+	}
+	return top;
+}

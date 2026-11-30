@@ -44,6 +44,7 @@ from .protocol import (
     ToolResult,
     TurnComplete,
     UserTurn,
+    WorkerRunStarted,
 )
 from .protocol import ToolCall as ToolCallEvent
 from .sandbox.proxy import EgressDecision
@@ -110,6 +111,13 @@ class _PendingCall:
     #: Its turn ended without its result: kept so a late result still gets its
     #: name, but a later call reusing the id is not ambiguous (review round 4).
     abandoned: bool = False
+    #: A delegate, workflow task or checker child's call (TD-5423): its run,
+    #: and the call that started it, from the relayed ``tool_call`` event.
+    worker_id: str | None = None
+    parent_call_id: str | None = None
+    #: The runs this call started (TD-5423), as announced while it ran:
+    #: written on its own row, which is what joins each run to it.
+    spawned_runs: list[str] = field(default_factory=list)
 
 
 class AuditWriter:
@@ -282,8 +290,10 @@ class AuditWriter:
         The decision for a tool call still waiting on its result is held and
         written with that call's row, in one transaction, naming its row id
         (review round 2): call ids repeat across turns (``call_0``), so only
-        the row itself says which call was asked. Any other (an external
-        import, a worker's call, a Grok permission whose call is not already
+        the row itself says which call was asked. A worker's call is relayed
+        onto its parent's log before it runs (TD-5423), so its decision is
+        held and written with the worker's own row the same way. Any other
+        (an external import, a Grok permission whose call is not already
         waiting under its id, or an id two waiting calls share) is written
         now, naming none (review round 3). The same chained insert as every
         write, kept on a lock like every write.
@@ -398,6 +408,8 @@ class AuditWriter:
                 self._on_turn_complete(sid, event)
             elif isinstance(event, DecisionLogged):
                 self._on_decision(sid, event)
+            elif isinstance(event, WorkerRunStarted):
+                self._on_run_started(sid, event)
             elif isinstance(event, UserTurn) and event.steer is not None:
                 self._on_steer(sid, event)
             elif isinstance(event, QuestionRequest):
@@ -437,7 +449,26 @@ class AuditWriter:
             # A call left by a turn that ended is not waiting: reusing its id
             # (``call_0`` next turn) is no ambiguity (review round 4).
             ambiguous=earlier is not None and not earlier.abandoned,
+            worker_id=event.worker_id,
+            parent_call_id=event.parent_call_id,
         )
+
+    def _on_run_started(self, sid: str, event: WorkerRunStarted) -> None:
+        """Note a run on the call that started it, for that call's own row (TD-5423).
+
+        It is announced while that call is being dispatched, so the call is
+        the one waiting under the id. None waiting, or two sharing the id (or
+        one left by a turn that ended): no row names the run, and the view
+        shows it on its own rather than under a guess.
+        """
+        pending = self._pending_calls.get(sid, {}).get(event.parent_call_id)
+        if pending is None or pending.ambiguous or pending.abandoned:
+            log.warning(
+                "a worker run whose call is not waiting",
+                extra={"extra_fields": {"session_id": sid, "worker_id": event.worker_id}},
+            )
+            return
+        pending.spawned_runs.append(event.worker_id)
 
     def _on_tool_result(self, sid: str, event: ToolResult) -> None:
         pending = self._pending_calls.get(sid, {}).pop(event.tool_call_id, None)
@@ -470,6 +501,9 @@ class AuditWriter:
                 ts=time.time(),
                 allowed_by=tuple(event.allowed_by),
                 approvals=tuple(pending.approvals),
+                worker_id=pending.worker_id or event.worker_id,
+                parent_call_id=pending.parent_call_id or event.parent_call_id,
+                spawned_runs=tuple(pending.spawned_runs),
             ),
         )
 
@@ -568,6 +602,8 @@ class AuditWriter:
                 why=event.why,
                 commit_sha=event.commit,
                 ts=time.time(),
+                worker_id=event.worker_id,
+                parent_call_id=event.parent_call_id,
             ),
         )
 
@@ -671,6 +707,8 @@ def _model_call_row(rec: CallRecord, is_classifier: bool) -> ModelCallRow:
         cost=rec.cost,
         is_classifier=is_classifier,
         ts=rec.timestamp.timestamp(),
+        worker_id=rec.worker_id,
+        parent_call_id=rec.parent_call_id,
     )
 
 
@@ -694,4 +732,6 @@ def _write_model_call(
         cost=row.cost,
         is_classifier=row.is_classifier,
         ts=row.ts,
+        worker_id=row.worker_id,
+        parent_call_id=row.parent_call_id,
     )

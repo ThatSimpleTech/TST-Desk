@@ -66,10 +66,24 @@ describe("settledBy", () => {
 		expect(settledBy(own, "call_wf")).toBe(false);
 	});
 
-	it("is also the delegate or workflow call for a child's card", () => {
+	it("is also the delegate or workflow call for an older daemon's child card", () => {
 		const child = approvalFromEvent(event({}));
 		expect(settledBy(child, "call_wf.2/call_0")).toBe(true);
 		expect(settledBy(child, "call_wf")).toBe(true);
 		expect(settledBy(child, "call_other")).toBe(false);
+	});
+
+	it("is only the call itself for a card that names its run (TD-5423)", () => {
+		// A background worker's card stays open when a later reply's call_wf
+		// (call ids repeat) returns: its own result is what takes it.
+		const child = approvalFromEvent({
+			...event({ id: "run-a" }),
+			tool_call_id: "run-a/call_0",
+			worker_id: "run-a",
+			parent_call_id: "call_wf",
+		});
+		expect(child.workerId).toBe("run-a");
+		expect(settledBy(child, "run-a/call_0")).toBe(true);
+		expect(settledBy(child, "call_wf")).toBe(false);
 	});
 });

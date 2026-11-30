@@ -15935,10 +15935,10 @@ Approvals are recorded in a chained `approvals` table (schema v10, the manager's
 
 ### TD-5423 — A worker's tool calls are in the audit log and Activity (STATES2-01)
 
-- [ ] Delegate, workflow task and checker sessions record each tool call, its class, the approval outcome and its result with `worker_id` and `parent_call_id`.
-- [ ] They show in Activity nested under the delegate or workflow row, and in the export.
+- [x] Delegate, workflow task and checker sessions record each tool call, its class, the approval outcome and its result with `worker_id` and `parent_call_id`.
+- [x] They show in Activity nested under the delegate or workflow row, and in the export.
 
-**Size:** 5 · **Status:** Ready
+**Size:** 5 · **Status:** In review
 
 ### TD-5422 — The audit log forwarded with no server (ENTERPRISE-02)
 

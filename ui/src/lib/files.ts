@@ -138,6 +138,9 @@ export function foldFileWrites(entries: readonly TimelineEntry[]): FilesSummary 
 	let writeCount = 0;
 
 	for (const entry of entries) {
+		// A child's write (TD-5423) may be in its own worktree, not this
+		// folder: its delegate's result names the branch instead.
+		if (entry.workerId !== undefined) continue;
 		if (entry.kind === "tool_call") {
 			if (entry.toolCallId !== undefined) toolOf.set(entry.toolCallId, entry.title);
 			continue;

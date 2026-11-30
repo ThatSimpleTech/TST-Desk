@@ -208,7 +208,16 @@ async def _record_cost(session: object, usage: Any, cfg: TierConfig) -> None:
     tracker = getattr(session, "cost_tracker", None)
     if usage is None or tracker is None:
         return
-    tracker.record("worker", usage, cfg, source="web_fetch")
+    # A worker's web_fetch question pass is its run's spend (review round 5).
+    tag = getattr(session, "worker_tag", None)
+    tracker.record(
+        "worker",
+        usage,
+        cfg,
+        source="web_fetch",
+        worker_id=getattr(tag, "worker_id", None),
+        parent_call_id=getattr(tag, "parent_call_id", None),
+    )
     event_log = getattr(session, "event_log", None)
     session_id = getattr(session, "id", None)
     if event_log is not None and isinstance(session_id, str):

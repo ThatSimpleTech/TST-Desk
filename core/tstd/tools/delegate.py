@@ -30,7 +30,6 @@ import asyncio
 import contextlib
 import json
 import time
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -77,6 +76,14 @@ from .delegate_named import (
     named_tool_names,
     resolve_named_worker,
     worker_tier,
+)
+from .delegate_relay import (
+    CallRelay,
+    WorkerTag,
+    announce_run,
+    child_call_id,
+    relay_decisions,
+    worker_tag,
 )
 from .delegate_worktree import (
     bind_child_root,
@@ -177,6 +184,10 @@ class ChildTask:
     limits: WorkerLimits | None = None
     steps: list[WorkerStep] | None = None
     progress: Callable[[float], Awaitable[None]] | None = None
+    # TD-5423: a background worker's run, named and announced at spawn while
+    # its delegate call was dispatched. None: named when the child starts,
+    # which for a foreground child is during its call.
+    tag: WorkerTag | None = None
 
 
 @dataclass(frozen=True)
@@ -406,6 +417,7 @@ async def run_child_task(parent: Session, spec: ChildTask) -> ChildDone:
             label=spec.label,
             limits=spec.limits,
             progress=spec.progress,
+            tag=spec.tag,
         )
     except HandlerRefusal as e:
         await close_child_tree(own_tree, spec.task, steps)
@@ -484,9 +496,19 @@ async def _child_loop(
     label: str = "",
     limits: WorkerLimits | None = None,
     progress: Callable[[float], Awaitable[None]] | None = None,
+    tag: WorkerTag | None = None,
 ) -> _ChildEnd:
-    """:func:`run_worker_child`'s loop, also saying why it stopped early."""
+    """:func:`run_worker_child`'s loop, also saying why it stopped early.
+
+    *tag* is the run a background worker was given at spawn; without one the
+    run is named and announced here, while its call is being dispatched.
+    """
     parent, runtime = bound_runtime(parent, "delegate")
+    # TD-5423: the run is named first, so its cards, calls and rows all carry
+    # it, and announced before any of them, so they are linked to its call.
+    if tag is None:
+        tag = worker_tag(call_id, parent_call_id)
+        await announce_run(parent, tag)
 
     from ..cost import CostTracker
     from ..loop import _tool_message_content, dispatch_worker_child_tools
@@ -515,8 +537,9 @@ async def _child_loop(
         parent_dispatcher,
         child_dispatcher,
         ApprovalWorker(
-            id=call_id,
-            parent_call_id=parent_call_id or call_id,
+            # The run, not the call: call ids repeat (TD-5423).
+            id=tag.worker_id,
+            parent_call_id=tag.parent_call_id or "",
             via="workflow" if index is not None or source == "check" else "delegate",
             kind="check" if source == "check" else kind,
             agent=named.name if named is not None else None,
@@ -535,6 +558,7 @@ async def _child_loop(
     child = Session(parent.workspace_path if worktree is None else str(worktree.root))
     child.delegate_depth = 1
     child.parent_id = parent.id
+    child.worker_tag = tag
     child.boundary_config = parent.boundary_config
     # The session's own config, not the library cache (TD-4843): web_search
     # and web_fetch read their endpoints from it, the registry's host
@@ -581,6 +605,9 @@ async def _child_loop(
         meter=runtime.meter or parent,
     )
     child.delegate_runtime = child_runtime
+    # TD-5423: the child's calls and decisions go on the parent's log, tagged,
+    # so the parent's audit writer records them and its window nests them.
+    relay_decisions(child, parent, tag)
 
     last_text = ""
     # The child's results go back to its tier: an image fs_read opens is
@@ -631,10 +658,6 @@ async def _child_loop(
         extra_body = with_effort(
             extra_body, router.effort, tier_supports=worker_cfg.reasoning_effort
         )
-    # TD-5195: two children on one model both say ``call_0``; the parent's
-    # call id in front keeps their approvals apart.
-    prefix = call_id or uuid.uuid4().hex[:12]
-
     child_max = runtime.config.delegate.max_iterations if limits is None else limits.max_calls
     spent = 0.0
     for _ in range(child_max):
@@ -676,7 +699,14 @@ async def _child_loop(
             return stop(resp.message)
         cost = 0.0
         if resp.usage is not None:
-            cost = tracker.record(acting, resp.usage, worker_cfg, source=source)
+            cost = tracker.record(
+                acting,
+                resp.usage,
+                worker_cfg,
+                source=source,
+                worker_id=tag.worker_id,
+                parent_call_id=tag.parent_call_id,
+            )
             await parent.event_log.add(tracker.emit_cost_update(parent.id))
         spent += cost
         if progress is not None:
@@ -721,10 +751,23 @@ async def _child_loop(
                 parsed = loaded if isinstance(loaded, dict) else {"_raw": raw}
             except json.JSONDecodeError:
                 parsed = {"_raw": raw}
-            items.append((f"{prefix}/{tc.id}", name, parsed))
+            # TD-5195: two children on one model both say ``call_0``; the
+            # run's id in front keeps their cards, results and rows apart,
+            # even under one parent id (TD-5423).
+            items.append((child_call_id(tag, tc.id), name, parsed))
             record.add("tool_call", raw or "{}", tool=name)
 
-        results = await dispatch_worker_child_tools(child_dispatcher, child, items)
+        relay = CallRelay(parent, child_dispatcher, tag)
+        try:
+            await relay.announce(items)
+            results = await dispatch_worker_child_tools(
+                child_dispatcher, child, items, on_result=relay.report
+            )
+        except BaseException as e:
+            # Cancelled or crashed mid-batch: the calls that never ended are
+            # answered on the parent's log before the run unwinds (TD-5423).
+            await asyncio.shield(relay.settle(e))
+            raise
         # Results come back in call order; the child's model is answered
         # under its own ids.
         for tc, r in zip(tool_calls, results, strict=True):

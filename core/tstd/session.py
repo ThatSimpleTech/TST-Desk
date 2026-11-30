@@ -62,7 +62,7 @@ from .provider import ChatMessage
 from .questions import PendingQuestion, resolve_all
 from .shell_jobs import ShellJobs
 from .task_list import follow_branch
-from .worker_jobs import WorkerJobs
+from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
 
@@ -490,6 +490,11 @@ class Session:
         # TD-5421: where each decided approval is recorded (the audit writer
         # sets it when it attaches); None records nothing.
         self.approval_recorder: Callable[[ApprovalDecision], None] | None = None
+        # TD-5423: a worker's calls whose card was still open when its run
+        # was stopped. The relay answers each such call ``approval_stopped``
+        # (and takes it out), so Activity can tell a card nobody answered
+        # from one approved before the run was stopped mid-call.
+        self._cut_worker_cards: set[str] = set()
         # TD-5121: ask_user questions parked the same way, by tool call id.
         # Skip-all never answers one; only answer_question, Stop or cancel.
         self.pending_questions: dict[str, PendingQuestion] = {}
@@ -556,6 +561,10 @@ class Session:
         # Children are not registered, persisted, or revived.
         self.delegate_depth: int = 0
         self.parent_id: str | None = None
+        # TD-5423: a delegate child's run (its worker_id and the call that
+        # started it), so a tool that records model spend on the child
+        # (consult, web_fetch's question pass) names the run. None otherwise.
+        self.worker_tag: Any = None
         # Bound by agent_loop so ``delegate`` can spawn a worker child.
         self.delegate_runtime: Any = None
         # TD-5119: the tier making the model call whose tools are being
@@ -979,9 +988,6 @@ class Session:
         concurrent pending approvals share one ``awaiting_approval``
         transition, and ``running`` resumes when the last one resolves.
         """
-        from .protocol import ApprovalRequest as ApprovalRequestEvent
-        from .tools.diff_preview import preview_write_diff
-
         denial = self.unattended_denial(reason)
         if denial is not None:
             return denial
@@ -991,13 +997,74 @@ class Session:
         if self.stop_turn_requested or self.cancel_requested:
             return ApprovalOutcome(False, "Denied by user: stopped")
         fut: asyncio.Future[tuple[bool, str | None]] = asyncio.get_running_loop().create_future()
-        self._pending_approvals[tool_call_id] = PendingApproval(
+        record = PendingApproval(
             future=fut,
             tool=tool,
             arguments=arguments,
             decision_class=decision_class,
             from_worker=worker is not None,
         )
+        self._pending_approvals[tool_call_id] = record
+        try:
+            await self._open_card(
+                tool_call_id, tool, arguments, decision_class, summary, reason, worker
+            )
+            if worker is not None:
+                # TD-5299: a background worker shows as waiting on its card.
+                await self.workers.asking(worker.id, True)
+        except asyncio.CancelledError:
+            # Stopped while its card was still being logged (review round
+            # 4): the card is registered already, so this is a stop at it.
+            await self._drop_opening_card(tool_call_id, fut, record, worker)
+            raise
+        if worker is None:
+            return await self._await_approval_resolution(tool_call_id, fut)
+        try:
+            return await self._await_approval_resolution(tool_call_id, fut)
+        except asyncio.CancelledError:
+            # Its run was stopped here. A card decided just before keeps
+            # its decision, as the audit does (_record_cut_card).
+            if not fut.done() or fut.cancelled():
+                self._cut_worker_cards.add(tool_call_id)
+            raise
+        finally:
+            await self.workers.asking(worker.id, False)
+
+    async def _drop_opening_card(
+        self,
+        tool_call_id: str,
+        fut: asyncio.Future[tuple[bool, str | None]],
+        record: PendingApproval,
+        worker: ApprovalWorker | None,
+    ) -> None:
+        """Close a card whose waiter was cancelled before it was fully open (TD-5423).
+
+        Recorded once, as :meth:`_await_approval_resolution` records a card
+        cut while open, and the call is answered ``approval_stopped``: the
+        card and the parked state go, and the worker is no longer asking.
+        """
+        self._record_cut_card(tool_call_id, fut, record)
+        if worker is not None and (not fut.done() or fut.cancelled()):
+            self._cut_worker_cards.add(tool_call_id)
+        self._pending_approvals.pop(tool_call_id, None)
+        await self.leave_awaiting("approval resolved")
+        if worker is not None:
+            await self.workers.asking(worker.id, False)
+
+    async def _open_card(
+        self,
+        tool_call_id: str,
+        tool: Tool,
+        arguments: dict[str, Any],
+        decision_class: DecisionClass,
+        summary: str,
+        reason: str,
+        worker: ApprovalWorker | None,
+    ) -> None:
+        """Log the card and park the session on it."""
+        from .protocol import ApprovalRequest as ApprovalRequestEvent
+        from .tools.diff_preview import preview_write_diff
+
         # The rule "always allow" would write (TD-803), surfaced on the
         # card so the user sees it before committing to save it.  None for
         # a class-C call — the boundary can never be always-allowed — and
@@ -1028,6 +1095,8 @@ class Session:
                 reason=reason,
                 proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
                 worker=worker,
+                worker_id=worker.id if worker is not None else None,
+                parent_call_id=worker.parent_call_id or None if worker is not None else None,
                 sandbox=self._approval_sandbox(tool.name, arguments),
                 diff=preview_write_diff(tool.name, arguments, Path(self.workspace_path)),
                 seq=1,
@@ -1035,14 +1104,13 @@ class Session:
         )
         if self._state != "awaiting_approval":
             await self.set_state("awaiting_approval", reason=reason)
-        if worker is None:
-            return await self._await_approval_resolution(tool_call_id, fut)
-        # TD-5299: a background worker shows as waiting on its card.
-        await self.workers.asking(worker.id, True)
-        try:
-            return await self._await_approval_resolution(tool_call_id, fut)
-        finally:
-            await self.workers.asking(worker.id, False)
+
+    def take_cut_card(self, tool_call_id: str) -> bool:
+        """Whether a worker's call was stopped at its open card; asked once (TD-5423)."""
+        if tool_call_id not in self._cut_worker_cards:
+            return False
+        self._cut_worker_cards.discard(tool_call_id)
+        return True
 
     def _approval_sandbox(self, tool_name: str, arguments: dict[str, Any]) -> Any:
         """What a shell call on this card would run in (TD-5294)."""
@@ -1109,6 +1177,9 @@ class Session:
                     approved, detail = await asyncio.wait_for(asyncio.shield(fut), timeout)
                 except TimeoutError:
                     timed_out, approved, detail = True, False, None
+        except asyncio.CancelledError:
+            self._record_cut_card(tool_call_id, fut, record)
+            raise
         finally:
             self._pending_approvals.pop(tool_call_id, None)
             await self.leave_awaiting("approval resolved")
@@ -1125,6 +1196,32 @@ class Session:
                 False, f"Approval timed out after {timeout}s — treated as denial"
             )
         return ApprovalOutcome(False, f"Denied by user: {detail}" if detail else "Denied by user")
+
+    def _record_cut_card(
+        self,
+        tool_call_id: str,
+        fut: asyncio.Future[tuple[bool, str | None]],
+        record: PendingApproval | None,
+    ) -> None:
+        """Record a card whose waiter was cancelled while it was open (TD-5423).
+
+        A worker stopped at its card (``delegate_stop``, a turn's end, the
+        window's Stop on that worker) cancels the task waiting on it: the
+        card is ``stopped``, by who stopped the worker. A card already
+        decided as the cancel landed keeps its decision. The session's own
+        cancel records nothing, as before. (The task's cancel also cancels
+        the future it awaits, so the future cannot tell the two apart.)
+        """
+        if self.approval_recorder is None or self.cancel_requested:
+            return
+        decided = record.decided if record is not None else None
+        if fut.done() and not fut.cancelled():
+            approved, detail = fut.result()
+        else:
+            decided, approved, detail = ("stopped", stopper()), False, None
+        self.approval_recorder(
+            decision_for(tool_call_id, decided, approved, detail, False, time.time())
+        )
 
     async def request_import_approval(self, path: Path) -> ApprovalOutcome:
         """Park the session awaiting approval to read an external import (TD-505).

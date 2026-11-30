@@ -10,14 +10,20 @@
 	import type { WorkerStep } from '../protocol';
 	import { formatWorkerTranscript } from '../worker-transcript';
 	import { KIND_LABELS, entryIcon, entryTone, isQuietEntry, isScalarDetail } from '../entry-view';
+	import { workerLabel, type WorkerFold } from '../timeline-view';
 
 	interface Props {
 		entry: TimelineEntry;
 		expanded: boolean;
 		ontoggle: () => void;
+		/** TD-5423: drawn under its delegate or workflow row, indented. */
+		nested?: boolean;
+		/** TD-5423: a delegate or workflow row's children, and their toggle. */
+		workers?: WorkerFold | null;
+		onworkers?: () => void;
 	}
 
-	let { entry, expanded, ontoggle }: Props = $props();
+	let { entry, expanded, ontoggle, nested = false, workers = null, onworkers }: Props = $props();
 
 	let tone = $derived(entryTone(entry));
 	let icon = $derived(entryIcon(entry));
@@ -50,17 +56,33 @@
 	}
 </script>
 
-<div class="row row--{tone}" class:row--quiet={quiet} class:expanded>
-	<button class="row-main" type="button" onclick={ontoggle} aria-expanded={expanded}>
-		<span class="glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
-		<span class="kind">{kindLabel}</span>
-		<span class="title">{reveal(entry.title)}</span>
-		<span class="preview">{reveal(entry.preview)}</span>
-		{#if entry.progress}<span class="progress" aria-live="polite">{entry.progress}</span>{/if}
-		<span class="chevron" class:chevron--open={expanded} aria-hidden="true">
-			<Icon name="chevron-right" size={14} />
-		</span>
-	</button>
+<div class="row row--{tone}" class:row--quiet={quiet} class:row--nested={nested} class:expanded>
+	<div class="row-line">
+		<button class="row-main" type="button" onclick={ontoggle} aria-expanded={expanded}>
+			<span class="glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
+			<span class="kind">{kindLabel}</span>
+			<span class="title">{reveal(entry.title)}</span>
+			<span class="preview">{reveal(entry.preview)}</span>
+			{#if entry.progress}<span class="progress" aria-live="polite">{entry.progress}</span>{/if}
+			<span class="chevron" class:chevron--open={expanded} aria-hidden="true">
+				<Icon name="chevron-right" size={14} />
+			</span>
+		</button>
+		{#if workers && workers.rows > 0}
+			<button
+				class="workers"
+				type="button"
+				aria-expanded={workers.open}
+				title={workers.open ? 'Hide what the workers did' : 'Show what the workers did'}
+				onclick={onworkers}
+			>
+				<span class="chevron" class:chevron--open={workers.open} aria-hidden="true">
+					<Icon name="chevron-right" size={12} />
+				</span>
+				{workerLabel(workers)}
+			</button>
+		{/if}
+	</div>
 
 	{#if expanded}
 		<div class="details">
@@ -122,10 +144,24 @@
 		height: auto;
 	}
 
+	/* The row's line: the row itself, and a delegate or workflow row's
+	   worker toggle beside it (TD-5423). */
+	.row-line {
+		display: flex;
+		align-items: stretch;
+		height: 100%;
+	}
+
+	.row.expanded .row-line {
+		height: auto;
+	}
+
 	.row-main {
 		display: flex;
 		align-items: center;
 		gap: var(--space-2);
+		flex: 1 1 auto;
+		min-width: 0;
 		width: 100%;
 		height: 100%;
 		padding: 0 var(--space-3);
@@ -141,6 +177,39 @@
 
 	.row-main:hover {
 		background: var(--color-sunken);
+	}
+
+	/* A worker's row sits a step in from its delegate or workflow row. */
+	.row--nested .row-main {
+		padding-left: calc(var(--space-3) + var(--space-4));
+	}
+
+	.row--nested {
+		box-shadow: inset var(--border-width) 0 0 var(--color-hairline);
+	}
+
+	.workers {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+		flex-shrink: 0;
+		padding: 0 var(--space-3);
+		border: none;
+		border-left: var(--border-width) solid var(--color-hairline);
+		background: transparent;
+		color: var(--color-ink-secondary);
+		font-size: var(--text-xs);
+		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.workers:hover {
+		color: var(--color-ink);
+		background: var(--color-sunken);
+	}
+
+	.workers:focus-visible {
+		outline-offset: -2px;
 	}
 
 	/* Keep the ring inside the 32px row; the virtual list clips outside it. */

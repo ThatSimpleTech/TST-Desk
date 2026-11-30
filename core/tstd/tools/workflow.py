@@ -215,9 +215,7 @@ async def handle_workflow(
             outcome = await _run(parent, spec)
             if not check or outcome.failed is not None:
                 return outcome
-            return await _check(
-                parent, plan, outcome, checker, f"{base}.{plan.number}.check", budget
-            )
+            return await _check(parent, plan, outcome, checker, base, budget)
 
     # Every task finishes, and settles its worktree, before a cancellation
     # (Stop, a cancelled approval) ends the call: a plain gather would raise
@@ -284,20 +282,25 @@ async def _check(
     plan: _Plan,
     outcome: _Outcome,
     tier: TierName,
-    call_id: str,
+    base: str,
     budget: int,
 ) -> _Outcome:
-    """*outcome* with a reviewer's verdict on it."""
+    """*outcome* with a reviewer's verdict on it.
+
+    *base* is the workflow call's own id, passed in rather than read back
+    out of the checker's: a provider's id may itself hold dots
+    (``functions.workflow:0``).
+    """
     task, context = _check_brief(plan, outcome)
     spec = ChildTask(
         task=task,
         context=context,
         kind="research",
-        call_id=call_id,
+        call_id=f"{base}.{plan.number}.check",
         tier=tier,
         source="check",
         transcript_budget=budget,
-        parent_call_id=call_id.split(".", 1)[0],
+        parent_call_id=base,
         index=plan.number,
         label=plan.label,
     )

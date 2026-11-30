@@ -5429,7 +5429,7 @@ class Daemon:
         if isinstance(msg, WorkerStop):
             found = self.session_registry.get(msg.session_id)
             if found is None or not await found.workers.stop(
-                msg.worker_id, "stopped from the window"
+                msg.worker_id, "stopped from the window", by=self._approver(_connection)
             ):
                 return build_error(
                     "worker_not_found",

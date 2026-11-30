@@ -575,6 +575,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "tool_call": {
       if (event.session_id !== state.sessionId) return;
+      // A child's call relayed onto the log (TD-5423) is Activity's, nested
+      // under its delegate row; the chat shows the delegate call alone.
+      if (event.worker_id) return;
       // A tool call is a turn in flight, same as a delta (TD-1902).
       state.turnState = "running";
       wait.end();
@@ -604,6 +607,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "tool_result": {
       if (event.session_id !== state.sessionId) return;
+      if (event.worker_id) return;
       for (const block of findToolCopies(state, event.tool_call_id)) {
         block.status = event.status;
         block.output = event.output;

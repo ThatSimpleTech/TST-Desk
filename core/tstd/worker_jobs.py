@@ -19,8 +19,10 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from .approval_record import TST_DESK, Approver
 from .protocol import WorkerJobInfo, WorkerResult, WorkerState, WorkerStep
 
 #: Settled workers kept in the list beside the live ones.
@@ -31,6 +33,17 @@ _LIVE: frozenset[WorkerState] = frozenset({"queued", "running", "awaiting_approv
 
 Emit = Callable[[list[WorkerJobInfo]], Awaitable[None]]
 EmitResult = Callable[[WorkerResult], Awaitable[None]]
+
+
+#: The background worker the running task belongs to: set in its own task,
+#: so a card it waits on can tell who stopped it (TD-5423).
+CURRENT_JOB: ContextVar[WorkerJob | None] = ContextVar("tstd_worker_job", default=None)
+
+
+def stopper() -> Approver:
+    """Who stopped the worker this task runs, or TST Desk when none is known."""
+    job = CURRENT_JOB.get()
+    return TST_DESK if job is None else job.stopped_by
 
 
 def _cut(text: str, limit: int) -> str:
@@ -60,6 +73,13 @@ class WorkerJob:
     steps: list[WorkerStep] = field(default_factory=list)
     delivered: bool = False
     handle: asyncio.Task[None] | None = None
+    #: Who stopped it, for an approval card it was stopped at (TD-5423):
+    #: TST Desk for delegate_stop and a turn's end, the connection for the
+    #: window's Stop on it.
+    stopped_by: Approver = TST_DESK
+    #: Its run's ``worker_id`` (TD-5423), named at spawn: the id its cards,
+    #: relayed calls and audit rows carry. ``w-1`` is only the handle.
+    run_id: str = ""
     _shown_at: float = 0.0
 
     @property
@@ -130,8 +150,9 @@ class WorkerJobs:
     def get(self, worker_id: str) -> WorkerJob | None:
         return self._jobs.get(worker_id)
 
-    def by_call(self, call_id: str) -> WorkerJob | None:
-        return next((j for j in self._jobs.values() if j.call_id == call_id), None)
+    def by_run(self, run_id: str) -> WorkerJob | None:
+        """The worker running *run_id*: call ids repeat (``call_0``), runs do not."""
+        return next((j for j in self._jobs.values() if run_id and j.run_id == run_id), None)
 
     def all(self) -> list[WorkerJob]:
         return list(self._jobs.values())
@@ -186,9 +207,9 @@ class WorkerJobs:
             )
         )
 
-    async def asking(self, call_id: str, waiting: bool) -> None:
+    async def asking(self, run_id: str, waiting: bool) -> None:
         """A worker's approval card opened (or closed)."""
-        job = self.by_call(call_id)
+        job = self.by_run(run_id)
         if job is None or not job.live:
             return
         job.state = "awaiting_approval" if waiting else "running"
@@ -202,20 +223,27 @@ class WorkerJobs:
     def clear_change(self) -> None:
         self._changed.clear()
 
-    async def stop(self, worker_id: str, why: str = "stopped") -> bool:
-        """Stop one live worker and wait for it to settle. False when none."""
+    async def stop(self, worker_id: str, why: str = "stopped", by: Approver = TST_DESK) -> bool:
+        """Stop one live worker and wait for it to settle. False when none.
+
+        *by* is who stopped it: an approval card it was stopped at is
+        recorded ``stopped`` by them.
+        """
         job = self._jobs.get(worker_id)
         if job is None or not job.live:
             return False
-        await self._end(job, why)
+        await self._end(job, why, by)
         return True
 
     async def stop_all(self, why: str = "the turn ended") -> None:
         for job in self.live():
             await self._end(job, why)
 
-    async def _end(self, job: WorkerJob, why: str) -> None:
-        job.stopped = job.stopped or why
+    async def _end(self, job: WorkerJob, why: str, by: Approver = TST_DESK) -> None:
+        if job.stopped is None:
+            # The first stop says who: a second one landing before the first
+            # cancel finished stops nothing more (review round 3).
+            job.stopped, job.stopped_by = why, by
         task = job.handle
         if task is not None and not task.done():
             task.cancel()

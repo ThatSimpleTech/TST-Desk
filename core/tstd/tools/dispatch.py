@@ -998,12 +998,18 @@ class ToolDispatcher:
         self,
         tool_calls: list[tuple[str, str, dict[str, Any]]],
         session: Any = None,
+        *,
+        on_result: Callable[[ToolResult], Awaitable[None]] | None = None,
     ) -> list[ToolResult]:
         """Dispatch multiple tool calls, parallelising where safe.
 
         Args:
             tool_calls: List of ``(tool_call_id, name, arguments)`` tuples.
             session: Optional session object, passed to each handler.
+            on_result: Awaited with each call's result as soon as that call
+                ends, before the rest of the batch (TD-5423): a batch cut
+                short by a cancel or a crash still reported the calls that
+                ran.
 
         Returns:
             Results in the same order as the input tool calls.  Order is
@@ -1022,7 +1028,9 @@ class ToolDispatcher:
             tool = self.registry.get(name)
             if tool is not None and tool.parallel_safe:
                 parallel_calls.append((index, tc_id, name))
-                parallel_coros.append(self.dispatch(tc_id, name, args, session))
+                parallel_coros.append(
+                    _reported(self.dispatch(tc_id, name, args, session), on_result)
+                )
             else:
                 sequential_calls.append((index, tc_id, name, args))
 
@@ -1051,19 +1059,22 @@ class ToolDispatcher:
                         exc_info=outcome,
                         extra={"extra_fields": {"tool_call_id": tc_id, "tool": name}},
                     )
-                    by_index[index] = ToolResult(
+                    failed = ToolResult(
                         tool_call_id=tc_id,
                         name=name,
                         status="error",
                         output=f"Concurrent dispatch failed: {outcome}",
                         error_code="concurrent_error",
                     )
+                    if on_result is not None:
+                        await on_result(failed)
+                    by_index[index] = failed
                 else:
                     by_index[index] = outcome
 
         # Run sequential batch one at a time
         for index, tc_id, name, args in sequential_calls:
-            by_index[index] = await self.dispatch(tc_id, name, args, session)
+            by_index[index] = await _reported(self.dispatch(tc_id, name, args, session), on_result)
 
         return [by_index[index] for index in range(len(tool_calls))]
 
@@ -1094,6 +1105,17 @@ class ToolDispatcher:
                 f"Expected schema: {json.dumps(tool.parameters, indent=2)}"
             )
         return None
+
+
+async def _reported(
+    call: Coroutine[Any, Any, ToolResult],
+    on_result: Callable[[ToolResult], Awaitable[None]] | None,
+) -> ToolResult:
+    """*call*'s result, handed to *on_result* the moment it is known."""
+    result = await call
+    if on_result is not None:
+        await on_result(result)
+    return result
 
 
 def _hook_note(context: str) -> str:

@@ -122,6 +122,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "schedule_proposal_decision",
   "worker_jobs", // TD-5299
   "worker_result",
+  "worker_run_started", // TD-5423
   "mcp_import_preview", // TD-5253
   "machine_list", // TD-5015
   "api_key_validated", // TD-1101

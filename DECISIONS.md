@@ -21947,8 +21947,11 @@ has `tool_call` (v10 is unreleased, so the table changed in place), the
 `tool_calls` row it decided: the audit writer holds the decision of a call
 still waiting on its result and writes it in the same op as that call's row,
 by `Insert.refs` as `allowed_calls` does, so the id is that file's and cannot
-be another call's. The view joins by that id alone. A decision with no
-waiting call (an external import's synthetic id, a worker's prefixed id, a
+be another call's. The view joins by that id alone. A delegate, workflow
+task or checker child's call is relayed onto its parent's log before it runs
+since TD-5423, so it is a waiting call too: its decision is held and written
+with the worker's own `tool_calls` row, and names it. A decision with no
+waiting call (an external import's synthetic id, a
 Grok permission asked before its call; review round 3: one whose call is
 already waiting under the same id is linked like any call) is written at
 once naming none, and so is one for an id two waiting calls share (round 3); so is a held one when the
@@ -21956,8 +21959,8 @@ turn ends without the result, the same id is called again first, or TST Desk
 quits. The cost: an approval's row lands when its call finishes, not when it
 is decided (its `ts` is still the decision's), and a crash in between loses it
 along with the call's own row, which was never written either. `tool_calls`
-is unchanged: a column added there would need every older kept file's reader
-to know it.
+was unchanged by TD-5421; TD-5423's v11 adds `worker_id` and `parent_call_id`
+to it, and the readers treat both as NULL in a kept file older than v11.
 
 **The view.** The allow-list text, called `approver` before, is now
 `allowed_by`, with its own filter; `approver` is the device name, and the
@@ -21965,8 +21968,8 @@ approver filter matches the kind or the name. New row fields:
 `approval_outcome`, `approver_kind`, `approver`, `approval_ts`; a new kind,
 `approval`, lists each decision; an ordinary denied call has its tool call
 row too (its result is the refusal), with the approval linked (review rounds
-5 and 6; the cases the Join paragraph lists, such as a worker's call before
-TD-5423, name none).
+5 and 6; the cases the Join paragraph lists name none; a worker's call names
+its own row since TD-5423).
 
 **The genesis of a table added after v9.** "A table a later migration adds must
 insert its own genesis row in that migration" could not hold: a migration
@@ -22025,3 +22028,319 @@ folder newer in `data_version.json` does not hide one either.
 
 TD-5420's test that a claimed newer version is "not believed" is restored,
 adapted: it is set aside as `newer`, not `tampered`, and Doctor fails.
+
+## 2026-11-30 — TD-5423: a worker's tool calls in the audit log and Activity, schema v11 (Class B)
+
+STATES2-01. A schema step, three event fields and two export columns.
+
+**Where the record comes from.** Before this story a `delegate`, `workflow`
+task or checker child ran its tools on a transient `Session` that nobody
+attached to and no audit writer subscribed to: its tool calls went through the
+parent's classifier, policy and approval cards (TD-4602, TD-5268), but left no
+`tool_calls` or `decisions` row, and only the capped transcript on the
+parent's `tool_result` said what it did. Its model calls were already on the
+parent's tracker, tagged `source` `worker` or `check`; the child session now
+holds its run's tag (`Session.worker_tag`), so a tool that records model spend
+on the child, `consult` and `web_fetch`'s question pass, names the run too
+(review round 5: they recorded it as the session's own). One exception is
+left, said in the docs: a classifier or judgment model call made while
+classifying a child's call (a call missing a path, or a hosted judgment) is
+recorded by the parent loop's classifier, which does not know the run, so it
+names none (review round 6). Fixing it needs the run set for the whole child
+loop (a context variable around `_child_loop`); it is a follow-up, not part of
+this story's criteria, which are about tool calls. Rather than give the
+child a writer of its own, its events are relayed onto the parent's event log
+(`core/tstd/tools/delegate_relay.py`): a `tool_call` per call before any runs,
+classified as the parent loop classifies its own (the dispatcher's gate
+classifies again when it runs, so §2.6 holds whatever the event says), a
+`tool_result` per call after, and each `decision_logged` the child's ledger
+appends. The parent's log is the audit record, so the writer already
+subscribed to it records them through the same chained insert, and a window
+attached to the parent sees them. Nothing new reaches a phone or a
+notification: they are the parent's own event types, with two more fields.
+
+**The two ids.** `worker_id` is `run-` and twelve hex digits, new for each
+run: call ids repeat across turns (`call_0`), so the parent call's id cannot
+name a run, and a background worker's `w-1` is a per-session handle for
+`delegate_output`. `parent_call_id` is the `delegate` or `workflow` call that
+started the run (`ChildTask.parent_call_id`, else the call's own id; a
+checker's is its workflow call). A task and its checker are two runs under
+one workflow call.
+
+**Schema v11.** `ALTER TABLE ... ADD COLUMN worker_id TEXT, parent_call_id
+TEXT` (and, since review round 3, `spawned_runs TEXT` on `tool_calls`) on
+`tool_calls`, `decisions` and `model_calls`, the tables a child
+writes rows of its own to. `approvals` gets neither: a worker's approval names
+the worker's `tool_calls` row. The columns land after the chain columns, so
+`audit_schema.LATE_COLUMNS` puts them there in the expected order, while
+`DATA_COLUMNS` (what is hashed) lists them with the rest. NULL is left out of
+a row's hash, so rows chained before v11 verify unchanged, and the session's
+own rows never set them. The structure check is built from `MIGRATIONS` as
+before. A kept file older than v11 lacks the columns: the Audit view and both
+exports read them as NULL there, and a file that claims v11 or later without
+them is named unreadable, as a missing table is. DATA_FORMAT is unchanged
+(v9 to v11 ship together); a v12 log is still set aside as `newer`.
+
+**Readers that must not see them as the parent's.** The chat (`chat-events`),
+the Files pane, `tst run`'s refusals and the history before an attach window
+skip events with a `worker_id`: the chat shows the delegate call, and a
+child's write may be in its own worktree. So do a scheduled run's parked
+receipt (a child's denied call is its delegate's to report), the mail's
+"text after the last tool call", and the rail's busy flag (a background
+worker's call can come after its turn ended). So does an autonomous run's
+drift check (`loop._note_class_b`): a child's Class B decision never reached
+the parent's log before this story, so counting it would change what the
+drift check does; that is left as an open question, not decided here. Activity and the Audit
+view nest them under the call that started their run, shut by default with a
+count; how that call is found was guessed from ids and times until review
+round 3 replaced it with an exact link (below).
+
+### TD-5423 review round 1: results per call, a run-unique child id, nesting by tool
+
+**Results per call, and the call a run never finished.** A child's results
+were relayed only after its whole batch returned, so a run cancelled
+(`delegate_stop`, a turn's end stopping a background worker, a session cancel)
+or crashing mid-batch left every announced call, even ones that had run, with
+no `tool_result` and no `tool_calls` row. `ToolDispatcher.dispatch_many` now
+takes `on_result`, awaited with each call's result as soon as it ends (also
+for a parallel call whose dispatch raised); the relay
+(`delegate_relay.CallRelay`) reports it then, and answers once per call. When
+the batch is ended by a `CancelledError` or a crash, `CallRelay.settle` answers
+each call still open before the run unwinds. The parent's own calls were the
+model to copy, and they have no such result: a session cancel cancels the loop
+task, so a parent call cut that way gets no `tool_result` and no row (its held
+approval is written naming none), and Stop answers an open card "Denied by
+user: stopped". The story asks for one result and one row per announced child
+call, so the child's comes from the nearest precedent that does write one, the
+reply a restart gives a cut call (`turn_seal.CUT_BY_RESTART`): status `error`,
+`error_code` `cancelled` (or `worker_failed` for a crash), output "Not
+finished: the worker was stopped during this call. It may have partly run;
+check before running it again." (a crash names the exception's type, never its
+text). That result also clears the worker's open approval card in the window,
+which a stopped worker used to leave behind; Activity marks that approval
+entry `cancelled`, not `approved` (narrowed in round 3 to a card still open
+when the run was stopped).
+
+**A child call's id is `<worker_id>/<child id>`.** It was `<parent call
+id>/<child id>`. The parent's id repeats (`call_0` in successive replies, and
+background workers outlive their turn), so two live runs under one parent id
+shared ids: the writer paired one run's result with the other's call (a row
+`<unknown>` with no class, or one taking the other run's name, arguments and
+worker), an approval linked to no row, and, since cards are keyed by call id
+alone (`Session._pending_approvals`), the second card replaced the first and
+that worker waited forever. The run's id is new per run, so the same change
+fixes the cards: no change to the card store was needed. `parent_call_id`
+stays the parent's id; nothing parses the id's prefix.
+
+**Nesting only under a call that starts workers.** Activity and the Audit view
+nested a run under any call of the session with its `parent_call_id`, so a
+later `fs_read` that was also `call_0` took a background worker's rows.
+Now only a `delegate` or `workflow` call (`ui/src/lib/worker-calls.ts`; a
+checker is not a call: it names its workflow call) takes a run: in Activity
+the latest earlier such call with that id, in the Audit view the nearest in
+time in the same session and file. A run with no such call is shown on its
+own.
+
+### TD-5423 review round 2: whole delivery, review comments, one parent per run, a stopped card
+
+**A relayed event reaches every subscriber or none.** The parent's log tells
+its subscribers in turn, and the daemon subscribes persistence before the audit
+writer. A cancel of the worker (`delegate_stop`, a turn's end, a session
+cancel) while persistence saved, or waited on its lock, stopped the relayed add
+there: the writer never saw it. A result had already left the relay's open
+list, so a call that ran showed success with no row; a call's row was later
+`<unknown>` with no class and no arguments; a decision was lost. Each relayed
+event (call, result, decision) is now added by `delegate_relay.deliver_whole`:
+the add runs as its own task, shielded from the worker's cancel, and the cancel
+takes effect once the event reached every subscriber and the relay's
+bookkeeping ran (a call joins the open list, or a result leaves it, only once
+delivered). Chosen over making the log itself shield every add: the parent's
+own events are not relayed and keep the log's behaviour, and the guarantee is
+needed only where a cancel of another task (the worker) can land mid-add. The
+cost: a cancel waits for the slowest subscriber of one event, which is bounded
+by the save it waits on.
+
+**Review comments skip a worker's writes.** `sentComments`
+(`ui/src/lib/review-comments.ts`) resolved, outdated or moved a person's
+comment on any `tool_result` diff naming its file, a worker's too. A worktree
+worker's diff names its own copy (worktrees are on by default), so a comment
+on the main folder's file read "resolved" though that file never changed. It
+now reads only the session's own writes, as the Files pane does. The other UI
+readers of tool results were checked: the chat, the Files pane and the Work
+stack (which folds the Files pane) already skip worker entries; the approval,
+question and plan stores pair a result with its own call id, which is unique
+to the run; the screen, cursor and design-pick stores pair a computer-use
+call with its own result by id and are about this computer's screen, which a
+worker's call drives too; the permissions panel opens on a refusal of this
+computer's grants, which is accurate for a worker's call.
+
+**One parent per run** (superseded in round 3 by an exact link: the daemon
+says which call started each run). Activity chose a parent per row (the latest earlier
+`delegate` or `workflow` call with the id), so a server that numbers every
+reply's calls from `call_0` put a background run's rows after a later delegate
+under that delegate, splitting the run; the Audit view's nearest-in-time moved
+the whole run there. The parent is now chosen once per run (`worker_id`) and
+every row of the run goes with it. Activity has the log order, so it is the
+latest earlier such call before the run's first row; none there, the run is
+drawn on its own, even if a later call shares the id. The Audit view has only
+each row's time, and a tool call's row is written when it ends: a background
+`delegate` ends as its worker starts, one that waited on its child ends after
+it. Runs are taken in the order they began; each takes the latest such call
+that ended at or before its first row (it surely began before the run), else
+the earliest that ended at or after its last row; a `delegate` call starts one
+run, so one already taken is passed over (a `workflow` starts one per task and
+checker). Chosen over adding a start time to `tool_calls`, which would change
+the chained schema for a view hint. Known limit: a background delegate whose
+run has no row on the page (filtered out by kind) is free, and a later
+same-id delegate's run could take it.
+
+**A worker stopped at its card records the card `stopped`.** `delegate_stop`
+or a turn's end cancels a background worker's task; at an open card that
+cancelled the waiter in `Session._await_approval_resolution` before
+`approval_recorder` ran, so the child's row had its `error` result and no
+approval outcome while Activity showed the card cancelled. The waiter now
+catches the cancel and records TD-5421's `stopped`, the outcome for a card
+Stop answered, linked to the child's row like any approval (the writer still
+holds the call, whose "Not finished" result comes after). Who: `tst_desk` for
+`delegate_stop` (the agent, not a person) and a turn's end (no person stopped
+it); the window's Stop on that worker (`worker_stop`) passes its connection's
+approver to `WorkerJobs.stop`, so it is that window or device. The stopping
+worker is found through a context variable its own task sets
+(`worker_jobs.CURRENT_JOB`). A card decided just before the cancel keeps its
+decision. A session cancel still records nothing: it was not asked, and a
+task's cancel also cancels the future it awaits, so it is told apart by the
+session's own cancel flag, not the future.
+
+### TD-5423 review round 3: the daemon says which call started each run (Class B)
+
+**Why the heuristics went.** Rounds 1 and 2 nested a run under a call found
+by its id (`parent_call_id`) plus a rule about order (Activity: the latest
+such call before the run's first row) or time (the Audit view: the latest
+call that ended at or before the run began). Call ids repeat (`call_0` in
+successive replies), and a background `delegate` returns as its worker
+starts, so two background delegates both `call_0`, each ending before either
+run's first row, still went wrong: Activity put both runs under the second
+call, the Audit view swapped them, and an approval card (which carried only
+the parent's id) picked a parent of its own and split its run. No rule over
+ids and times can tell those apart; only the daemon knows which call was
+being dispatched when it started the run. So it says so, and the window and
+the audit join on that.
+
+**The event.** `worker_run_started` {`worker_id`, `parent_call_id`}, logged
+on the parent's log once per run, while the call that starts it is being
+dispatched, before any event of the run. A new event rather than a field on
+an existing one: `tool_progress` is thinned and is about a call's progress,
+`worker_jobs` covers only background workers and carries the `w-1` handle,
+and a relayed `tool_call` comes only once the child's model has answered,
+by which time the parent call may have returned. The run is named first in
+`_child_loop` (a foreground `delegate`, a `workflow` task and its checker,
+all inside their call's dispatch), and for a background `delegate` at
+spawn, inside its call: the job keeps the run id, its task is created first
+(so a cancel there leaves a worker the usual stops reach) and waits for the
+announcement before it runs. Delivered whole (`deliver_whole`), as the run's
+own events are. Activity links the run to the latest `tool_call` with that
+id when the event comes, fixed for the run, and stamps every later entry of
+the run with it (`runParent`); the first-row rule and the delegate/workflow
+name check (`worker-calls.ts`) are gone. A run with no such event in the
+window stands alone.
+
+**The column.** `spawned_runs TEXT` on `tool_calls`, in v11 (unreleased, so
+changed in place): the run ids a `delegate` or `workflow` call started,
+separated by spaces (the ids are `run-` and hex, so nothing needs quoting and
+the CSV stays readable). The writer adds each announced run to the call
+waiting under that id and writes the list with that call's own row; none
+waiting, two sharing the id, or one a finished turn left: no row names it,
+and the run stands alone. Chosen over a small chained table of one row per
+run because the link is a fact about that one call, known before its row is
+written, and riding on that row puts it under the row's hash, the structure
+check, the kept writes, a set-aside file and the export with no new
+machinery: `LATE_COLUMNS` and `DATA_COLUMNS` list it (it lands after the
+chain columns, as the worker columns do), NULL is left out of a row's hash so
+every other row hashes as before, and a kept file older than v11 reads it as
+NULL. A table would need its own chain entry, structure entry, genesis
+handling and kept writes, and a join, for one id. The Audit view nests a
+run's rows under the row whose `spawned_runs` names it, in the same session
+and file; the time-based rule and its stated limit (a filtered-out
+delegate's run taken by a later one) are gone: a run whose call's row is not
+on the page stands alone. Both views nest to any depth, and in the Audit
+view a loop in an edited file is broken rather than hiding rows. A worker
+cannot start a run in this build (`delegate` refuses to nest), so a nested
+run is covered by the window's tests only.
+
+**Cards.** `ApprovalRequest` carries `worker_id` and `parent_call_id` as the
+relayed events do, and `ApprovalWorker.id` is now the run (it was the
+parent's call id, which its docstring called the prefix of the child's ids,
+untrue since round 1). Activity puts a card with its run by that field;
+nothing reads a prefix of `tool_call_id`. Two more readers guessed from the
+parent's id and now use the run: the card store (`approval.settledBy`) took
+a child's card away when any result came for its `parent_call_id`, so a
+later reply's `call_0` cleared a background worker's open card; a card that
+names its run now goes only with its own call's result, which round 1
+guarantees (an older daemon's child card keeps the TD-5268 rule). And
+`WorkerJobs.asking` found the job by the delegate's call id, so of two
+background workers from `call_0` the first was marked waiting for the
+second's card; it finds it by run.
+
+**An approval given stays approved.** A run stopped after the person
+approved a call that was then running answered it `cancelled`, and Activity
+read every `cancelled` as an unanswered card, while the audit said
+`approved`. A call stopped while its card was still open is now answered
+`approval_stopped` ("Not run: the worker was stopped while this call waited
+for approval."): the session notes the call when its waiter is cancelled
+with the card undecided (a card decided just before keeps its decision, as
+the audit does) and the relay's settle takes the note. Activity reads only
+`approval_stopped` as cancelled.
+
+**A second stop.** `WorkerJobs._end` set `stopped_by` on every stop, so a
+second stop landing before the first cancel finished changed who the card
+was recorded as stopped by. The first stop now says why and who.
+
+---
+
+### TD-5423 review round 4: provider ids, a stop as the card opens, two calls on one id
+
+**A checker's parent is passed, not parsed.** The workflow checker's
+`parent_call_id` was read back out of its own id (`<base>.<n>.check`) up to
+the first dot, so a provider whose ids hold dots (`functions.workflow:0`,
+as some OpenAI-compatible servers send) gave `functions`: the checker's
+rows and export named the wrong call, `spawned_runs` left its run out, and
+it nested nowhere. `_check` now takes the workflow call's own id. Nothing
+else in the daemon or the window takes a call id apart: the task and
+checker ids (`<base>.<n>`, `<base>.<n>.check`) and a child's
+`<worker_id>/<child id>` are only built and compared whole, `spawned_runs`
+is split on spaces but holds only daemon-made `run-` ids, and the CLI's
+`external-import:` prefix is a label for a result with no call. The
+tests run a workflow under `functions.workflow:0` and `tools/workflow.1`.
+
+**A stop while the card opens.** A worker's card is open from the moment it
+is registered, but logging it takes awaits (the `approval_request` event,
+the session's `awaiting_approval`, the worker's "asking"), and those ran
+before the `try` that records a stopped card. A `delegate_stop` there
+answered the call `cancelled`, which Activity reads as approved, wrote no
+approval and left the card pending and the session parked. Opening the
+card (`Session._open_card`) and the "asking" now run inside their own
+`try`: a cancel there drops the card as a stop at the open card does
+(`_drop_opening_card`): recorded `stopped` once, through the same
+`_record_cut_card` (a card decided in that window keeps its decision, and
+the session's own cancel records nothing, as before), noted for the relay
+so the call is answered `approval_stopped`, removed from the pending cards,
+the session back to `running` once nothing else is parked, and the worker
+no longer asking. The test holds a log subscriber on each of the three
+events in turn and stops the worker there.
+
+**Two calls on one id: Activity agrees with the audit.** With two
+`delegate` calls sharing an id in one reply, both are waiting when each run
+starts. The audit writer already names the run on neither row (ambiguous);
+Activity put both runs under the second call (the latest `tool_call` with
+the id). Activity now keeps the audit writer's own bookkeeping: per call id,
+the call waiting under it and whether another with that id was still
+waiting when it came, cleared by its result and by a turn's end (complete,
+failed, cancelled, interrupted). A run whose `worker_run_started` finds no
+call waiting, or a shared one, stands alone. Chosen over having the daemon
+name the exact call (the parent `tool_call` event's seq on
+`worker_run_started`): the loop logs a reply's calls before dispatching
+them and the handler does not see the event's seq, so that is a protocol
+field plus plumbing through dispatch; and the audit pairs a result, a card
+and a decision with its call by id, so the second call's row and result
+would still be ambiguous there. Two calls alike in one reply is a provider
+fault; showing both runs on their own, in both views, says what is known.

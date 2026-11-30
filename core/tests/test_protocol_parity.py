@@ -94,3 +94,40 @@ def test_every_daemon_message_model_is_reachable_from_the_ui() -> None:
     accepted = _wire_types(protocol.ClientMessage)
     undeclared = sorted(set(accepted) - _declared(_MESSAGE_DECL))
     assert undeclared == [], f"client messages the UI cannot construct: {undeclared}"
+
+
+@pytest.mark.parametrize("name", ["ToolCall", "ToolResult", "DecisionLogged", "ApprovalRequest"])
+def test_a_workers_ids_are_on_both_sides_of_its_relayed_events(name: str) -> None:
+    """TD-5423: a child's call relayed onto its parent's log names its run and parent call.
+
+    Its approval card too (review round 3): the window puts it with its run
+    by this field, never by a prefix of its ``tool_call_id``.
+    """
+    if not _PROTOCOL_TS.is_file():
+        pytest.skip("the UI tree is not checked out beside core")
+    model = getattr(protocol, name)
+    body = re.search(
+        rf"interface {name} extends DaemonEvent \{{(.*?)\n\}}",
+        _PROTOCOL_TS.read_text(encoding="utf-8"),
+        re.S,
+    )
+    assert body is not None, name
+    for field in ("worker_id", "parent_call_id"):
+        assert model.model_fields[field].default is None
+        assert re.search(rf"^\s+{field}\?: string \| null;", body.group(1), re.M), (name, field)
+
+
+def test_a_runs_start_is_on_both_sides() -> None:
+    """TD-5423 round 3: the event that links a run to the call that started it."""
+    if not _PROTOCOL_TS.is_file():
+        pytest.skip("the UI tree is not checked out beside core")
+    body = re.search(
+        r"interface WorkerRunStarted extends DaemonEvent \{(.*?)\n\}",
+        _PROTOCOL_TS.read_text(encoding="utf-8"),
+        re.S,
+    )
+    assert body is not None
+    assert re.search(r'^\s+type: "worker_run_started";', body.group(1), re.M)
+    for field in ("session_id", "worker_id", "parent_call_id"):
+        assert protocol.WorkerRunStarted.model_fields[field].is_required()
+        assert re.search(rf"^\s+{field}: string;", body.group(1), re.M), field

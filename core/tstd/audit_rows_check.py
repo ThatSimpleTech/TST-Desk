@@ -7,7 +7,8 @@ view was skipped as if the file were older, while the file was listed as
 read. So, before any filter runs, every table the read touches is checked:
 
 - it is there, as a table, unless the file's own ``schema_migrations``
-  version predates the step that made it (an older kept file);
+  version predates the step that made it (an older kept file); a column a
+  later step added (``LATE_COLUMNS``, TD-5423) likewise;
 - no column shadows the real row number (``rowid``, ``_rowid_``, ``oid``,
   a TD-5420 tamper): every page would show one id and repeat rows;
 - every value is one the view can show and the filters can match: the
@@ -23,7 +24,7 @@ import functools
 import sqlite3
 from collections.abc import Iterable, Mapping
 
-from .audit_schema import DATA_COLUMNS
+from .audit_schema import DATA_COLUMNS, LATE_COLUMNS
 
 #: A time datetime can show: 0 to the year 9999.
 LAST_TS = 253402300799.0
@@ -84,6 +85,32 @@ def present_tables(conn: sqlite3.Connection, wanted: Iterable[str]) -> set[str]:
     return found
 
 
+@functools.cache
+def late_since() -> int:
+    """The schema version that added the late columns (TD-5423), read from MIGRATIONS."""
+    from .audit import MIGRATIONS
+
+    return next(i for i, sql in enumerate(MIGRATIONS, start=1) if "worker_id" in sql)
+
+
+def absent_late(conn: sqlite3.Connection, table: str) -> frozenset[str]:
+    """``table``'s late columns this file lacks; ValueError when it should have them.
+
+    Only a file whose schema version predates the step lacks them; a newer
+    one without them was changed, and is named rather than read short.
+    """
+    late = LATE_COLUMNS.get(table, ())
+    if not late:
+        return frozenset()
+    have = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})")}
+    absent = frozenset(c for c in late if c not in have)
+    version = file_version(conn)
+    if absent and (version is None or version >= late_since()):
+        said = f"schema version {version}" if version is not None else "no schema version"
+        raise ValueError(f"column {min(absent)} of {table} is missing, though it has {said}")
+    return absent
+
+
 def _check_rowid(conn: sqlite3.Connection, table: str) -> None:
     names = [str(r[1]) for r in conn.execute(f"PRAGMA table_xinfo({table})")]
     shadow = sorted(n for n in names if n.lower() in _SHADOW)
@@ -99,7 +126,8 @@ def check_values(conn: sqlite3.Connection, table: str, text_columns: Iterable[st
     text that does not decode, and for a column that is gone.
     """
     have = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})")}
-    columns = DATA_COLUMNS[table]
+    absent = absent_late(conn, table)
+    columns = tuple(c for c in DATA_COLUMNS[table] if c not in absent)
     missing = sorted(set(columns) - have)
     if missing:
         raise sqlite3.OperationalError(f"no such column in {table}: {', '.join(missing)}")

@@ -792,6 +792,21 @@ describe("turn activity (TD-1720)", () => {
     expect(liveActivity(sessions.rows[0]!)).toBe("finished");
   });
 
+  it("a background worker's relayed call after the turn ended is no turn evidence (TD-5423)", () => {
+    emit(sessionList([["s1", "2026-08-14T09:00:00Z", "running"]]));
+    emit({
+      type: "tool_call",
+      seq: 8,
+      session_id: "s1",
+      tool_call_id: "call_d/c0",
+      name: "fs_read",
+      arguments: {},
+      worker_id: "run-a",
+      parent_call_id: "call_d",
+    });
+    expect(sessions.rows[0]?.busy).toBe(false);
+  });
+
   it("the bound pane's turn overlays the attached row", () => {
     emit(sessionList([["s1", "2026-08-14T09:00:00Z", "running"]]));
     mocks.chatState.sessionId = "s1";

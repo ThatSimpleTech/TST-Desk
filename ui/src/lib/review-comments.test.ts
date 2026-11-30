@@ -160,6 +160,26 @@ describe("sentComments", () => {
     expect(done[0].resolvedSeq).toBe(3);
   });
 
+  it("a worker's write never resolves, outdates or moves a comment (TD-5423)", () => {
+    // A worktree worker's diff names its own copy of the file: the folder
+    // the person commented on did not change.
+    const touching = diff("@@ -4,1 +4,1 @@", "-c", "+C");
+    const above = diff("@@ -1,0 +1,2 @@", "+x", "+y");
+    const worker = (seq: number, body: string): TimelineEntry => ({
+      ...write(seq, body),
+      workerId: "run-0123456789ab",
+      parentCallId: "call_0",
+    });
+    const after = sentComments([write(1, FIRST), turn(2, [anchor("c1", 4, 4)]), worker(3, touching)]);
+    expect(after.map((c) => [c.status, c.resolvedSeq])).toEqual([["open", null]]);
+    const queued = sentComments([write(1, FIRST), worker(2, touching), turn(3, [anchor("c1", 4, 4, 1)])]);
+    expect(queued[0].status).toBe("open");
+    // Not carried down by the worker's two added lines: the person's own
+    // write at line 4 still resolves it.
+    const own = sentComments([turn(1, [anchor("c1", 4, 4)]), worker(2, above), write(3, touching)]);
+    expect(own.map((c) => [c.status, c.resolvedSeq])).toEqual([["resolved", 3]]);
+  });
+
   it("a write before the turn never resolves it", () => {
     const touching = diff("@@ -4,1 +4,1 @@", "-c", "+C");
     const out = sentComments([write(1, touching), turn(2, [anchor("c1", 4, 4)])]);

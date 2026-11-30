@@ -270,6 +270,10 @@ class _TurnReader:
             self.end_line()
             print(f"{APPROVAL_NEEDED}: {PLAN_WAITING}", file=sys.stderr)
             return self.outcome("approval_needed", APPROVAL_NEEDED, PLAN_WAITING)
+        if typ in ("tool_call", "tool_result") and event.get("worker_id"):
+            # A child's call relayed onto the log (TD-5423): the delegate
+            # call's own result says how the child did.
+            return None
         if typ == "tool_call":
             self.tool_names[str(event.get("tool_call_id"))] = str(event.get("name") or "tool")
             return None

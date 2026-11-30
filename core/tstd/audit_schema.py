@@ -11,7 +11,10 @@ compared with them. A table that differs in any way is reported as
 changed and its rows are not trusted.
 
 ``tests/test_audit_chain_schema.py`` checks this list against the
-migrations: a migration that adds a column must add it here.
+migrations: a migration that adds a column must add it here. A column a
+migration adds to a table that already has the chain columns lands after
+them (``ALTER TABLE ... ADD COLUMN``): it is listed in
+:data:`LATE_COLUMNS` too, so the expected order is the real one.
 """
 
 from __future__ import annotations
@@ -20,6 +23,30 @@ import sqlite3
 from dataclasses import dataclass
 
 CHAIN_COLUMNS = ("prev_hash", "row_hash", "mac", "key_id")
+
+#: Schema v11 (TD-5423): which delegate, workflow task or checker child's run
+#: wrote a row, and the ``delegate`` or ``workflow`` call that started it.
+#: NULL for the session's own rows, so rows from before v11 hash as they did.
+WORKER_COLUMNS = ("worker_id", "parent_call_id")
+#: The tables a child's run writes rows of its own to: its tool calls, its
+#: ledger decisions and its model calls. Its approvals name its tool call
+#: row (``approvals.tool_call``), so they carry no copy of the two ids.
+WORKER_TABLES = ("tool_calls", "decisions", "model_calls")
+#: Also v11, on a ``delegate`` or ``workflow`` call's own ``tool_calls`` row:
+#: the runs it started, their ``worker_id`` values separated by spaces, as
+#: the daemon said at spawn (``worker_run_started``). Call ids repeat across
+#: replies, so this, not ``parent_call_id``, is what joins a run to its call.
+SPAWNED_RUNS = "spawned_runs"
+#: Data columns added after the chain columns, in the order they were added.
+LATE_COLUMNS: dict[str, tuple[str, ...]] = {
+    **{t: WORKER_COLUMNS for t in WORKER_TABLES},
+    "tool_calls": (*WORKER_COLUMNS, SPAWNED_RUNS),
+}
+SCHEMA_V11 = "\n".join(
+    f"ALTER TABLE {table} ADD COLUMN {column} TEXT;"
+    for table, columns in LATE_COLUMNS.items()
+    for column in columns
+)
 
 #: Each chained table's data columns, in schema order; every one also has
 #: :data:`CHAIN_COLUMNS`.
@@ -35,8 +62,18 @@ DATA_COLUMNS: dict[str, tuple[str, ...]] = {
         "status",
         "result_hash",
         "ts",
+        *WORKER_COLUMNS,
+        SPAWNED_RUNS,
     ),
-    "decisions": ("session_id", "decision_class", "what", "why", "commit_sha", "ts"),
+    "decisions": (
+        "session_id",
+        "decision_class",
+        "what",
+        "why",
+        "commit_sha",
+        "ts",
+        *WORKER_COLUMNS,
+    ),
     "model_calls": (
         "session_id",
         "turn_id",
@@ -48,6 +85,7 @@ DATA_COLUMNS: dict[str, tuple[str, ...]] = {
         "cost",
         "is_classifier",
         "ts",
+        *WORKER_COLUMNS,
     ),
     "judgments": (
         "session_id",
@@ -128,7 +166,9 @@ def expected_columns(table: str) -> tuple[str, ...]:
         return GENESIS_COLUMNS
     alias = ROWID_ALIAS.get(table)
     head = (alias,) if alias is not None and alias not in DATA_COLUMNS[table] else ()
-    return head + DATA_COLUMNS[table] + CHAIN_COLUMNS
+    late = LATE_COLUMNS.get(table, ())
+    data = tuple(c for c in DATA_COLUMNS[table] if c not in late)
+    return head + data + CHAIN_COLUMNS + late
 
 
 @dataclass(frozen=True)

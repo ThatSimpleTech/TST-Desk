@@ -10,17 +10,43 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
-from tstd import keychain
+from tstd import audit as audit_module
+from tstd import audit_schema, keychain
 from tstd.approval_record import ApprovalDecision, Approver
-from tstd.audit import AuditStore
+from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAINED_TABLES
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_hash import row_hash, sign
 from tstd.audit_key import IntegrityKey
+from tstd.audit_structure import expected_master
+
+
+@contextmanager
+def as_build(version: int) -> Iterator[None]:
+    """Within the block, this process is an older build whose schema stops at ``version``.
+
+    Its migrations and its expected columns both stop there: a build before
+    v11 (TD-5423) knew no worker columns (nor ``spawned_runs``), so its rows
+    never named them.
+    """
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(audit_module, "MIGRATIONS", MIGRATIONS[:version])
+        if version < 11:
+            for table, late in dict(audit_schema.LATE_COLUMNS).items():
+                kept = tuple(c for c in audit_schema.DATA_COLUMNS[table] if c not in late)
+                mp.setitem(audit_schema.DATA_COLUMNS, table, kept)
+                mp.setitem(audit_schema.LATE_COLUMNS, table, ())
+        expected_master.cache_clear()
+        try:
+            yield
+        finally:
+            expected_master.cache_clear()
 
 
 def fill(store: AuditStore) -> None:
