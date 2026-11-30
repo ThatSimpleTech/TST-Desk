@@ -73,3 +73,18 @@ async def test_the_daemon_starts_on_a_garbage_log_and_says_so(tmp_path: Path, fl
     assert event["store"] == "audit"
     assert event["kept_as"].startswith("audit.db.damaged-")
     assert event["memory_only"] is False
+
+
+async def test_doctor_does_not_call_an_in_memory_log_intact(tmp_path: Path) -> None:
+    """TD-5420: a run whose log is in memory never read the file, so it vouches for nothing."""
+    from tstd.daemon import Daemon
+    from tstd.store_recovery import Recovery
+
+    daemon = Daemon(data_dir=tmp_path)
+    daemon._audit_recovery = Recovery(
+        store="audit", kept_as="", from_backup=0, rebuilt=0, error="locked", memory_only=True
+    )
+    row = await daemon._check_audit_chain()
+    assert row.status in {"warn", "skip"}
+    assert "not checked" in row.detail
+    assert "intact" not in row.detail

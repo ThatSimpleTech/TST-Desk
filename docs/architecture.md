@@ -47,15 +47,19 @@ address (never `0.0.0.0` / `::`) — prime directive §2.1, with the spec §8 op
 
 The audit database (`core/tstd/audit.py`) is insert-only in code and tamper-evident on disk
 (TD-5420). Each audit table is a hash chain in rowid order: `prev_hash`, `row_hash` (SHA-256 of
-`prev_hash`, a newline and the row's canonical JSON), `mac` (HMAC-SHA256 of `row_hash`) and
-`key_id`, written in the same `BEGIN IMMEDIATE` transaction as the row by one chained insert
-(`core/tstd/audit_chain.py`). `chain_genesis` holds, per table, a signed digest over the rows
-written before chaining. The integrity key is in the OS keychain, or `audit.key` in the data
-folder when that cannot be used (`core/tstd/audit_key.py`); it is looked up in the writer's
-thread, never on the event loop. `AuditStore.verify_chain` (`core/tstd/audit_verify.py`) walks
-every chain and names the first bad row; Doctor runs it through the audit writer's queue. It
-detects an edit, insertion or deletion of any row but the newest; it cannot see the newest rows
-removed, and anyone with the database and the key can rewrite it.
+`prev_hash`, a newline and the canonical JSON of the rowid and the row's non-NULL columns,
+`core/tstd/audit_hash.py`), `mac` (HMAC-SHA256 of `row_hash`) and `key_id`, written in the same
+`BEGIN IMMEDIATE` transaction as the row by one chained insert (`core/tstd/audit_chain.py`).
+`chain_genesis` holds, per table, a signed digest over the rows written before chaining; before
+the first one, `core/tstd/audit_marker.py` records outside the database that the folder's log was
+chained, so a genesis is never made again over rows that exist. The integrity key is in the OS
+keychain under a per-folder account, or `audit.key` in the data folder when that cannot be used
+(`core/tstd/audit_key.py`); it is looked up in the writer's thread, never on the event loop.
+`AuditStore.verify_chain` (`core/tstd/audit_verify.py`) walks every chain and names the first bad
+row, whatever is stored in it; Doctor runs it through the audit writer's queue, and says the file
+was not checked when this run's log is in memory. It detects an edit, insertion, deletion or
+renumbering of any row but the newest; it cannot see the newest rows removed, and anyone with
+the database and the key can rewrite it.
 
 **The host (`shell/`)** manages the window and the daemon process lifecycle: it resolves the
 `tstd` binary, attaches when `port.json` names a live listener, and otherwise spawns with

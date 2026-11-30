@@ -34,6 +34,7 @@ from typing import Any
 from .keychain import (
     KeychainError,
     KeychainLockedError,
+    KeychainNotFound,
     _await_cli,
     _classify_cli_failure,
     _reject_api_key_value,
@@ -250,7 +251,11 @@ async def read_secret(account: str, service: str = _SERVICE) -> str:
         # empty-key error; a hex string is returned unchanged.
         return _require_api_key_value(stdout.decode().strip(), account)
     stderr_text = stderr.decode(errors="replace").strip()
+    if "could not be found" in stderr_text:
+        raise KeychainNotFound(_missing_message(account, service))
     if _not_found(stderr_text):
+        # "The specified item" alone also names other Security errors: it is
+        # not proof the item is absent, so it is not KeychainNotFound.
         raise KeychainError(_missing_message(account, service))
     err = _classify_cli_failure(stderr_text, "Failed to read keychain")
     return await _copy_if_present(account, service, err)

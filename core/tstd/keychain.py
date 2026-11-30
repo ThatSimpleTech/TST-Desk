@@ -28,6 +28,20 @@ class KeychainError(Exception):
     """Raised when a keychain operation fails."""
 
 
+class KeychainNotFound(KeychainError):
+    """The keychain answered, and holds no item under that account (TD-5420).
+
+    Raised by every backend's ``get_secret`` for a missing item, and only
+    for that: any other failure is a plain :class:`KeychainError`, so a
+    caller that mints a value on "not found" never mints over one it merely
+    could not read.
+    """
+
+
+class KeychainUnavailable(KeychainError):
+    """No keychain can be used on this computer: no backend, or its helper is missing."""
+
+
 class KeychainLockedError(KeychainError):
     """The login keychain is locked or its password drifted (TD-1105).
 
@@ -110,7 +124,7 @@ async def _spawn_cli(*args: str, stdin: bool = False) -> asyncio.subprocess.Proc
             hint = "The macOS security CLI was not found."
         else:
             hint = f"{name} was not found."
-        raise KeychainError(f"Keychain helper {name!r} is not installed. {hint}") from exc
+        raise KeychainUnavailable(f"Keychain helper {name!r} is not installed. {hint}") from exc
 
 
 def _classify_cli_failure(stderr_text: str, fallback: str) -> KeychainError:
@@ -133,7 +147,8 @@ class KeychainBackend(ABC):
         """Retrieve a secret from the keychain.
 
         Raises:
-            KeychainError: If the secret is not found or retrieval fails.
+            KeychainNotFound: If no item exists under that account.
+            KeychainError: If retrieval fails for any other reason.
         """
         ...
 
@@ -223,8 +238,10 @@ class LinuxSecretService(KeychainBackend):
         stdout, stderr = await _await_cli(proc)
         if proc.returncode != 0:
             stderr_text = stderr.decode().strip()
-            if "not found" in stderr_text or "does not exist" in stderr_text:
-                raise KeychainError(
+            # secret-tool prints nothing and exits 1 when no item matches; every
+            # real failure (no D-Bus, a locked collection) prints its error.
+            if not stderr_text or "not found" in stderr_text or "does not exist" in stderr_text:
+                raise KeychainNotFound(
                     f"API key not found in keychain. "
                     f"Run: secret-tool store "
                     f"--label='TST Desk {account}' "
@@ -290,7 +307,7 @@ def _detect_backend() -> KeychainBackend:
 
         return WindowsCredentialManager()
 
-    raise KeychainError(f"Unsupported platform: {system}.")
+    raise KeychainUnavailable(f"Unsupported platform: {system}.")
 
 
 # Module-level singleton backend
@@ -717,28 +734,37 @@ async def smtp_password_is_stored() -> bool:
     return await backend.has_secret(SMTP_PASSWORD_ACCOUNT)
 
 
-# ── Audit integrity key (TD-5420) ─────────────────────────────────────
+# ── Audit integrity key and chain marker (TD-5420) ─────────────────────
+# Accounts are per data folder (``audit_key`` names them); the bare
+# ``audit-integrity-key`` is the shared account of the first chained builds,
+# still read so their rows verify.
 
+AUDIT_ACCOUNT_PREFIX = "audit-"
 AUDIT_INTEGRITY_KEY_ACCOUNT = "audit-integrity-key"
 
 
-async def get_audit_integrity_key() -> str:
-    """The HMAC key that signs audit rows: 64 hex characters. Never log it."""
+def _audit_account(account: str) -> str:
+    if not account.startswith(AUDIT_ACCOUNT_PREFIX):
+        raise KeychainError("not an audit keychain account")
+    return account
+
+
+async def get_audit_secret(account: str) -> str:
+    """An audit value (the HMAC key, or the chain marker). Never log it.
+
+    Raises:
+        KeychainNotFound: If the account holds nothing.
+        KeychainError: If it could not be read.
+    """
     backend = _get_backend()
-    return await backend.get_secret(AUDIT_INTEGRITY_KEY_ACCOUNT)
+    return await backend.get_secret(_audit_account(account))
 
 
-async def store_audit_integrity_key(key: str) -> None:
-    """Store the audit HMAC key. Called once, when none exists yet."""
-    _reject_api_key_value(key)
+async def store_audit_secret(account: str, value: str) -> None:
+    """Store an audit value. Callers store only after reading "not found"."""
+    _reject_api_key_value(value)
     backend = _get_backend()
-    await backend.set_secret(AUDIT_INTEGRITY_KEY_ACCOUNT, key)
-
-
-async def audit_integrity_key_is_stored() -> bool:
-    """Whether an audit HMAC key exists, so a failed read never replaces it."""
-    backend = _get_backend()
-    return await backend.has_secret(AUDIT_INTEGRITY_KEY_ACCOUNT)
+    await backend.set_secret(_audit_account(account), value)
 
 
 def has_keychain_backend() -> bool:

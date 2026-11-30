@@ -50,7 +50,7 @@ from .attachments import (
 )
 from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
-from .audit_doctor import audit_doctor_row, audit_unreadable_row
+from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -2968,6 +2968,9 @@ class Daemon:
 
     async def _check_audit_chain(self) -> DiagnosticCheck:
         """Verify the audit hash chain (TD-5420), in the writer's turn when it runs."""
+        if self._audit_in_memory():
+            # Checking the in-memory log would say "intact" about a file it never read.
+            return audit_in_memory_row()
         try:
             if self._audit_writer is not None:
                 report = await self._audit_writer.verify_chain()
@@ -2985,11 +2988,14 @@ class Daemon:
             return audit_unreadable_row(e)
         return audit_doctor_row(report)
 
+    def _audit_in_memory(self) -> bool:
+        return read_only() is not None or (
+            self._audit_recovery is not None and self._audit_recovery.memory_only
+        )
+
     def _audit_reader(self) -> AuditStore:
         # A run whose audit log is in memory has nothing on disk to read.
-        if read_only() is not None or (
-            self._audit_recovery is not None and self._audit_recovery.memory_only
-        ):
+        if self._audit_in_memory():
             return AuditStore(MEMORY)
         return AuditStore(audit_db_path(self.data_dir))
 

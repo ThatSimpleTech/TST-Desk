@@ -1,0 +1,84 @@
+"""How an audit row is hashed and signed (TD-5420), and how stored text is read for it.
+
+``row_hash`` is SHA-256 hex of ``prev_hash + "\\n" + canonical JSON``; the
+canonical JSON holds the row's rowid (key ``rowid``) and every data column
+that is not NULL, keys sorted, no spaces, non-ASCII kept. ``mac`` is
+HMAC-SHA256 of ``row_hash``. ``tests/test_audit_chain_format.py`` pins a
+fixed vector: changing any of this breaks every stored chain.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import re
+import sqlite3
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any
+
+from .audit_key import IntegrityKey
+
+#: What a row links to when its table's genesis is gone or its predecessor's
+#: hash is not text: recording carries on, and verification reports the break.
+REMOVED = "removed"
+HEX64 = re.compile(r"[0-9a-f]{64}")
+HEX16 = re.compile(r"[0-9a-f]{16}")
+
+
+def canonical(rowid: int, row: Mapping[str, Any]) -> str:
+    """The one JSON text hashed for a row: its rowid and its non-NULL columns.
+
+    NULLs are left out, so a column added later (NULL in older rows) leaves
+    older rows' hashes as they were.
+    """
+    data = {k: v for k, v in row.items() if v is not None}
+    data["rowid"] = rowid
+    return json.dumps(
+        data,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=lambda v: v.hex() if isinstance(v, bytes) else str(v),
+    )
+
+
+def _sha(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+def row_hash(prev_hash: str, rowid: int, row: Mapping[str, Any]) -> str:
+    return _sha(prev_hash + "\n" + canonical(rowid, row))
+
+
+def sign(key: IntegrityKey, message: str) -> str:
+    return hmac.new(key.secret, message.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def mac_matches(key: IntegrityKey, message: str, mac: object) -> bool:
+    """Whether ``mac`` is this key's signature; any stored value is safe to pass."""
+    if not isinstance(mac, str) or not HEX64.fullmatch(mac):
+        return False
+    return hmac.compare_digest(sign(key, message), mac)
+
+
+def genesis_message(table: str, through: int, digest: str) -> str:
+    """What a genesis row's MAC covers: moving its bound is detected too."""
+    return f"{table}\n{through}\n{digest}"
+
+
+def _lenient(raw: bytes) -> str:
+    # Text that is not UTF-8 is read rather than raised: it then fails its hash.
+    return raw.decode("utf-8", "surrogateescape")
+
+
+@contextmanager
+def lenient_text(conn: sqlite3.Connection) -> Iterator[None]:
+    """Read any stored text without raising, for the span of a chain read."""
+    before = conn.text_factory
+    conn.text_factory = _lenient
+    try:
+        yield
+    finally:
+        conn.text_factory = before

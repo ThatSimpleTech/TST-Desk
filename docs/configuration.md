@@ -1601,19 +1601,41 @@ from a shell; `network.ca_file` is the way that also reaches the desktop app.
 ### The audit log's integrity key (no setting)
 
 Nothing in `config.yaml` turns the audit log's hash chain off or moves its key
-(TD-5420). Every row of `audit.db` is chained and signed with an HMAC key kept
-in the OS keychain as `audit-integrity-key`, made the first time a row is
-written. When the keychain cannot be used (no Secret Service, locked, or slow
-to answer) the key is `audit.key` in the data folder, created owner-only, and
-Doctor's `audit` row warns "integrity key not in the OS keychain": anyone who
-can read the data folder then has the key. When neither works, rows are
-recorded unsigned and Doctor's row fails, saying since when: unsigned rows
-cannot be vouched for, since someone who changes a row could leave it
-unsigned too. Doctor checks the chain and names
-the first bad row; the usage export refuses a log that fails the check. An
-edit, insertion or deletion of any row but the newest is detected; removing the
-newest rows, or the file, is not, and anyone with the database and the key can
-rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are owner-only (0600).
+(TD-5420). Every row of `audit.db` is chained (its hash covers its row number
+and its non-NULL values) and signed with an HMAC key kept in the OS keychain
+under an account of its own for each data folder,
+`audit-integrity-key-<first 16 hex of SHA-256 of the folder's absolute path>`.
+It is made the first time a row is written, and only when the keychain answers
+that the account is empty: any other failure never replaces it (that run uses
+`audit.key` if there is one, or records unsigned). The shared
+`audit-integrity-key` of the first chained builds is still read, so their rows
+verify. While the keychain holds the key, a row signed with any other key
+fails, including a key in the data folder.
+
+When the keychain cannot be used (none on this computer, locked, or slow to
+answer) the key is `audit.key` in the data folder, created owner-only and never
+replaced once it exists, and Doctor's `audit` row warns "integrity key not in
+the OS keychain": anyone who can read the data folder, or a backup of it, then
+has the key. An `audit.key` that cannot be read is left as it is; rows are
+recorded unsigned and Doctor says the key file could not be read.
+
+Before the chain first begins in a data folder, that is recorded in the
+keychain (`audit-chain-begun-<folder id>`), or, without one, in
+`audit.chain-begun` (0600) in the data folder. Afterwards a table that has rows
+never gets a new genesis: if its chain markers are gone, Doctor reports "the
+chain was removed" and new rows still record. The file protects only against
+someone who cannot write the data folder.
+
+Doctor checks the chain and names the first bad row. Its row fails for rows it
+cannot vouch for: unsigned rows (since someone who changes a row could leave it
+unsigned too) and rows whose key is not available (unlock the keychain and run
+Doctor again; rows signed in another data folder or on another computer can
+only be checked there). The usage export refuses whenever Doctor's row fails.
+A run whose audit log is in memory says the file was not checked. An edit,
+insertion, deletion or renumbering of any row but the newest is detected;
+removing the newest rows, or the file, is not, and anyone with the database and
+the key can rewrite it. `audit.db`, `audit.db-wal` and `audit.db-shm` are
+owner-only (0600).
 
 ### `remote`
 

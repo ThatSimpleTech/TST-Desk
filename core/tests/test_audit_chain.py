@@ -18,46 +18,17 @@ from pathlib import Path
 
 import pytest
 
+from tests.audit_chain_helpers import FakeKeychain, rehash
+from tests.audit_chain_helpers import count_rows as _rows
+from tests.audit_chain_helpers import fill as _fill
+from tests.audit_chain_helpers import raw as _raw
 from tstd import audit_key
 from tstd.audit import MIGRATIONS, AuditStore
-from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, ChainBroken, row_hash
+from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, ChainBroken
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
 from tstd.audit_queries import export_csv, export_jsonl
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
-
-
-def _fill(store: AuditStore) -> None:
-    """A row or more in every chained table, with ints where REALs go."""
-    store.append_session("s1", "/ws", started_at=1000)
-    for i in range(1, 4):
-        store.append_turn("s1", i, "brain", tokens=10 * i, cost=0, duration=1, ts=1000 + i)
-    store.append_tool_call(
-        "s1", "c1", "shell", {"cmd": "git log"}, "A", "success", "out", 1001, ["git log"]
-    )
-    store.append_decision("s1", "B", "read", "judgment", None, ts=1002)
-    store.append_model_call("s1", 1, "brain", "m", 5, 0, 5, 0.01, is_classifier=True, ts=1003)
-    store.append_judgment("s1", "worker", "d" * 8, "safe", 0.9, 1, 0, True, "A", ts=1004)
-    store.append_steer("s1", "m1", "t1", 1, 1, ["c1"], ts=1005)
-    store.append_question("s1", "c2", [{"q": "?"}], "answered", [{"a": "y"}], ts=1006)
-    store.append_hook_run(
-        "s1", "user:pre:1", "user", "pre", "echo", "c1", "ok", 0, "", "", 3, ts=1007
-    )
-    store.append_network_egress("s1", "c1", "example.com", 443, "1.2.3.4", "allow", "", 1008)
-
-
-def _rows(store: AuditStore) -> int:
-    return sum(
-        store._conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in CHAINED_TABLES
-    )
-
-
-def _raw(path: Path, sql: str) -> None:
-    conn = sqlite3.connect(path)
-    try:
-        conn.executescript(sql)
-    finally:
-        conn.close()
 
 
 @pytest.fixture
@@ -71,28 +42,6 @@ def store(db: Path) -> Iterator[AuditStore]:
     _fill(s)
     yield s
     s.close()
-
-
-class _Keychain:
-    """A working OS keychain holding one account."""
-
-    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.value: str | None = None
-
-        async def get() -> str:
-            if self.value is None:
-                raise audit_key.keychain.KeychainError("not found")
-            return self.value
-
-        async def put(key: str) -> None:
-            self.value = key
-
-        async def present() -> bool:
-            return self.value is not None
-
-        monkeypatch.setattr("tstd.keychain.get_audit_integrity_key", get)
-        monkeypatch.setattr("tstd.keychain.store_audit_integrity_key", put)
-        monkeypatch.setattr("tstd.keychain.audit_integrity_key_is_stored", present)
 
 
 # ── An intact chain ────────────────────────────────────────────────────
@@ -154,19 +103,7 @@ def test_an_edited_row_is_named(store: AuditStore, db: Path) -> None:
 def test_an_edit_with_rehashed_rows_fails_on_the_signature(store: AuditStore, db: Path) -> None:
     """Recomputing row_hash for the rest of the chain is easy; the MAC needs the key."""
     _raw(db, "UPDATE turns SET tokens = 999 WHERE id = 2")
-    conn = sqlite3.connect(db)
-    cols = store._chain.data_columns("turns")
-    prev = conn.execute("SELECT row_hash FROM turns WHERE id = 1").fetchone()[0]
-    for rowid, *data in conn.execute(
-        f"SELECT id, {', '.join(cols)} FROM turns WHERE id >= 2 ORDER BY id"
-    ).fetchall():
-        digest = row_hash(prev, dict(zip(cols, data, strict=True)))
-        conn.execute(
-            "UPDATE turns SET prev_hash = ?, row_hash = ? WHERE id = ?", (prev, digest, rowid)
-        )
-        prev = digest
-    conn.commit()
-    conn.close()
+    rehash(store, db, "turns", 2)
     bad = store.verify_chain().first_bad
     assert bad is not None
     assert (bad.table, bad.rowid) == ("turns", 2)
@@ -286,9 +223,8 @@ def test_a_locked_keychain_is_not_asked_again_and_the_file_is_used(
         calls.append("other")
         raise AssertionError("a locked keychain must not be asked to store a key")
 
-    monkeypatch.setattr("tstd.keychain.get_audit_integrity_key", locked)
-    monkeypatch.setattr("tstd.keychain.store_audit_integrity_key", refuse)
-    monkeypatch.setattr("tstd.keychain.audit_integrity_key_is_stored", refuse)
+    monkeypatch.setattr("tstd.keychain.get_audit_secret", locked)
+    monkeypatch.setattr("tstd.keychain.store_audit_secret", refuse)
     store = AuditStore(db)
     try:
         store.append_session("s1", "/ws", 1.0)
@@ -321,31 +257,46 @@ def test_no_key_store_at_all_still_records_unsigned_rows(db: Path) -> None:
         store.close()
 
 
-def test_each_row_verifies_with_its_own_key(
+def test_file_signed_rows_fail_once_the_keychain_holds_the_key(
     store: AuditStore, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Rows signed while the keychain could not be used no longer vouch once it can.
+
+    They cannot be told apart from rows someone re-signed with a key they
+    put in the data folder (review round 1, item 1).
+    """
     store.close()
-    keychain = _Keychain(monkeypatch)
+    keychain = FakeKeychain(monkeypatch)
     again = AuditStore(db)
     try:
         again.append_turn("s1", 4, "brain", 1, 0.5, 0.1, ts=2000.0)
         ids = [r[0] for r in again._conn.execute("SELECT key_id FROM turns ORDER BY id")]
         assert len(set(ids)) == 2
-        assert keychain.value is not None
+        assert keychain.key_for("audit-integrity-key-") is not None
         report = again.verify_chain()
-        assert report.ok
         assert report.key_source == "keychain"
-        assert report.unchecked == 0
-        assert audit_doctor_row(report).status == "ok"
-        assert audit_doctor_row(report).detail.endswith("integrity key in the OS keychain")
-        # Without the file, the keychain answered, so a row signed with a key
-        # nobody has is reported.
-        (db.parent / audit_key.KEY_FILE).unlink()
-        bad = again.verify_chain().first_bad
-        assert bad is not None
-        assert "integrity key" in bad.why
+        assert report.first_bad is not None
+        assert report.first_bad.table == "sessions"
+        assert "data-folder key" in report.first_bad.why
+        assert audit_doctor_row(report).status == "fail"
     finally:
         again.close()
+
+
+def test_a_keychain_signed_log_is_ok(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeKeychain(monkeypatch)
+    store = AuditStore(db)
+    try:
+        _fill(store)
+        report = store.verify_chain()
+        assert report.ok and report.key_source == "keychain"
+        assert (report.unchecked, report.unsigned) == (0, 0)
+        row = audit_doctor_row(report)
+        assert row.status == "ok"
+        assert row.detail.endswith("integrity key in the OS keychain")
+        assert not (db.parent / audit_key.KEY_FILE).exists()
+    finally:
+        store.close()
 
 
 def test_a_forged_mac_is_reported(store: AuditStore, db: Path) -> None:

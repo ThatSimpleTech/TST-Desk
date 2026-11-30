@@ -179,3 +179,14 @@ async def test_the_window_hears_why_templates_and_phone_grants_are_missing(
         assert refused["code"] == "templates_newer"
         state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
         assert state["phone_permissions_newer"] is True
+
+
+def test_a_folder_this_build_stamped_is_read_only_to_a_format_1_build(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5420: the chained audit log is format 2. A format-1 build's unchained
+    inserts would fail Doctor for good, so it must only read the folder."""
+    assert check_and_stamp(tmp_path, "0.5.10") is None
+    monkeypatch.setattr(data_version, "DATA_FORMAT", 1)
+    found = check_and_stamp(tmp_path, "0.5.10")
+    assert found is not None and found.format >= 2

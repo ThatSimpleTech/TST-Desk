@@ -27,7 +27,9 @@ log = get_logger("tstd.data_version")
 
 #: This build's data format. Raise it when a store changes in a way an older
 #: build would misread; an older build then opens the folder read-only.
-DATA_FORMAT = 1
+#: 2: the audit log's hash chain (TD-5420, schema v9). An older build's
+#: unchained inserts would break the chain for good, so it reads only.
+DATA_FORMAT = 2
 STAMP_NAME = "data_version.json"
 
 

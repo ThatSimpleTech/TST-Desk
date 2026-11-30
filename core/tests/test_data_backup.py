@@ -59,7 +59,7 @@ def test_the_copy_is_whole_and_verified_before_the_stamp_changes(tmp_path: Path)
     assert json.loads((done.target / STAMP_NAME).read_text())["written_by"] == "0.9.0"
     stamp = json.loads((data / STAMP_NAME).read_text())
     assert stamp == {
-        "format": 1,
+        "format": data_version.DATA_FORMAT,
         "written_by": "0.5.12",
         "continued_from": "0.9.0",
         "carried_keys": ["remote.future_switch"],
@@ -127,7 +127,10 @@ def test_a_later_build_drops_the_carried_marker(tmp_path: Path) -> None:
         data, "0.5.12", "0.9.0", data_backup.plan(data, "0.9.0")
     ).ok
     check_and_stamp(data, "0.9.1")
-    assert json.loads((data / STAMP_NAME).read_text()) == {"format": 1, "written_by": "0.9.1"}
+    assert json.loads((data / STAMP_NAME).read_text()) == {
+        "format": data_version.DATA_FORMAT,
+        "written_by": "0.9.1",
+    }
     assert data_version.newer_writer() is None
 
 

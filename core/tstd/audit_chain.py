@@ -4,25 +4,25 @@ Each table is its own chain, in rowid order. A row stores:
 
 - ``prev_hash``: the previous row's ``row_hash``, or the table's genesis digest;
 - ``row_hash``: SHA-256 hex of ``prev_hash + "\\n" + canonical JSON`` of the
-  row's data columns (every column but ``id``, the rowid, and these four);
+  row: its rowid (key ``rowid``) and every data column that is not NULL
+  (every column but ``id``, which is the rowid, and these four);
 - ``mac``: HMAC-SHA256 of ``row_hash`` with the integrity key (``audit_key``);
 - ``key_id``: which key, as its first 16 hex of SHA-256.
 
 Rows written before chaining began have all four NULL. They are covered by
-``chain_genesis``: one row per table, made for every table at once the first
-time the chain is used, holding a digest over those older rows. Nothing here
-updates or deletes a row; the genesis is inserted, never rewritten.
+``chain_genesis``: one row per table, made the first time the chain is used,
+holding a digest over those older rows. Nothing here updates or deletes a
+row; a genesis is inserted, never rewritten, and once a data folder's log
+was chained (``audit_marker``) no genesis is made over rows that exist.
 
-What it guarantees: an edit, insertion or deletion of any row before the
-newest is detected. Deleting the newest rows, or the whole file, is not;
-anyone holding both the database and the key can rewrite history.
+What it guarantees: an edit, insertion, deletion or renumbering of any row
+before the newest is detected. Deleting the newest rows, or the whole file,
+is not; anyone holding both the database and the key can rewrite history.
 """
 
 from __future__ import annotations
 
 import hashlib
-import hmac
-import json
 import sqlite3
 import threading
 import time
@@ -32,7 +32,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from .audit_hash import (
+    HEX64,
+    REMOVED,
+    canonical,
+    genesis_message,
+    lenient_text,
+    row_hash,
+    sign,
+)
 from .audit_key import IntegrityKey, known_keys, resolve_key
+from .audit_marker import chain_was_begun, record_chain_begun
+from .logging import get_logger
+
+log = get_logger("tstd.audit_chain")
 
 CHAINED_TABLES: tuple[str, ...] = (
     "sessions",
@@ -49,7 +62,6 @@ CHAINED_TABLES: tuple[str, ...] = (
 )
 CHAIN_COLUMNS = ("prev_hash", "row_hash", "mac", "key_id")
 _NOT_DATA = {"id", *CHAIN_COLUMNS}
-
 # A table a later migration adds must insert its own genesis row in that
 # migration: a missing genesis beside others is reported as removed.
 SCHEMA_V9 = "\n".join(
@@ -69,38 +81,6 @@ SCHEMA_V9 = "\n".join(
 KeyState = Literal["keychain", "file", "none"]
 
 
-def canonical(row: Mapping[str, Any]) -> str:
-    """The row's data columns as the one JSON text that is hashed."""
-    return json.dumps(
-        dict(row),
-        sort_keys=True,
-        separators=(",", ":"),
-        ensure_ascii=False,
-        default=lambda v: v.hex() if isinstance(v, bytes) else str(v),
-    )
-
-
-def _sha(text: str) -> str:
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
-
-
-def row_hash(prev_hash: str, row: Mapping[str, Any]) -> str:
-    return _sha(prev_hash + "\n" + canonical(row))
-
-
-def sign(key: IntegrityKey, message: str) -> str:
-    return hmac.new(key.secret, message.encode("utf-8"), hashlib.sha256).hexdigest()
-
-
-def mac_matches(key: IntegrityKey, message: str, mac: str) -> bool:
-    return hmac.compare_digest(sign(key, message), mac)
-
-
-def genesis_message(table: str, through: int, digest: str) -> str:
-    """What a genesis row's MAC covers: moving its bound is detected too."""
-    return f"{table}\n{through}\n{digest}"
-
-
 @dataclass(frozen=True)
 class BadRow:
     """The first place the chain does not hold. ``rowid`` None is the genesis."""
@@ -115,11 +95,11 @@ class BadRow:
 
 
 class ChainBroken(Exception):
-    """An export was refused because the chain check failed (TD-5420)."""
+    """An export was refused because Doctor's audit row fails (TD-5420)."""
 
-    def __init__(self, bad: BadRow) -> None:
-        super().__init__(f"the audit log was changed at {bad.describe()}")
-        self.bad = bad
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 @dataclass(frozen=True)
@@ -132,6 +112,7 @@ class ChainReport:
     unsigned_since: float | None
     unchecked: int
     key_source: KeyState
+    key_file_unreadable: bool = False
 
     @property
     def ok(self) -> bool:
@@ -146,16 +127,21 @@ class Chain:
         self._data_dir = data_dir
         self._lock = threading.Lock()
         self._key: IntegrityKey | None = None
+        self._key_file_unreadable = False
+        self._keychain_usable = False
         self._key_looked_up = False
         self._columns: dict[str, tuple[str, ...]] = {}
-        self._genesis: dict[str, tuple[int, str]] = {}
+        # Per table, the digest its first chained row links to. None until read.
+        self._genesis: dict[str, str] | None = None
 
     # ── Key ────────────────────────────────────────────────────────────
 
     def _signing_key(self) -> IntegrityKey | None:
         # Looked up on first use, in the caller's (worker) thread.
         if not self._key_looked_up:
-            self._key = resolve_key(self._data_dir)
+            found = resolve_key(self._data_dir)
+            self._key, self._key_file_unreadable = found.key, found.file_unreadable
+            self._keychain_usable = found.keychain_usable
             self._key_looked_up = True
         return self._key
 
@@ -170,15 +156,13 @@ class Chain:
         """One write transaction; every insert inside it is chained."""
         key = self._signing_key()
         with self._lock:
+            self._begin(key)
             self._conn.execute("BEGIN IMMEDIATE")
             try:
-                self._ensure_genesis(key)
                 yield ChainTx(self, key)
                 self._conn.commit()
             except BaseException:
                 self._conn.rollback()
-                # Genesis rows made in this transaction are gone with it.
-                self._genesis = {}
                 raise
 
     def data_columns(self, table: str) -> tuple[str, ...]:
@@ -189,29 +173,75 @@ class Chain:
             self._columns[table] = cols
         return cols
 
-    def _ensure_genesis(self, key: IntegrityKey | None) -> None:
-        """Make every table's genesis, once, if the chain has not begun.
+    def _begin(self, key: IntegrityKey | None) -> None:
+        """Read the genesis rows, making them first if the chain has not begun.
 
-        A chain that has begun and lost a genesis is left as it is for
-        verification to report; making a new one would bless the damage.
+        Its own transaction, committed before any chained insert, so a failed
+        first insert cannot take the genesis with it. Call with the lock held.
         """
-        if len(self._genesis) == len(CHAINED_TABLES):
+        if self._genesis is not None:
             return
-        rows = self._conn.execute(
-            "SELECT table_name, through_rowid, digest FROM chain_genesis"
-        ).fetchall()
-        if not rows and not self._any_chained_row():
-            now = time.time()
-            for table in CHAINED_TABLES:
-                through, digest, _ = self.pre_chain_digest(table, None)
-                mac = sign(key, genesis_message(table, through, digest)) if key else None
-                self._conn.execute(
-                    "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
-                    " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
-                    (table, through, digest, mac, key.key_id if key else None, now),
-                )
-                rows.append((table, through, digest))
-        self._genesis = {str(t): (int(r), str(d)) for t, r, d in rows}
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            genesis = self._read_genesis()
+            if genesis is not None and not genesis and not self._any_chained_row():
+                genesis = self._make_genesis(key)
+            self._conn.commit()
+        except BaseException:
+            self._conn.rollback()
+            raise
+        self._genesis = genesis or {}
+
+    def _read_genesis(self) -> dict[str, str] | None:
+        """Each table's genesis digest (REMOVED if malformed); None if the table is gone."""
+        exists = self._conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'chain_genesis'"
+        ).fetchone()
+        if exists is None:
+            return None
+        with lenient_text(self._conn):
+            rows = self._conn.execute("SELECT table_name, digest FROM chain_genesis").fetchall()
+        return {
+            name: digest if isinstance(digest, str) and HEX64.fullmatch(digest) else REMOVED
+            for name, digest in rows
+            if isinstance(name, str)
+        }
+
+    def _make_genesis(self, key: IntegrityKey | None) -> dict[str, str]:
+        """Begin the chain: a genesis for every table, or only the empty ones.
+
+        Once this folder's log was chained, a genesis over rows that exist
+        would bless whatever was done to them, so those tables are left
+        without one and reported removed. An empty table always gets one.
+        """
+        filled = [t for t in CHAINED_TABLES if self._has_rows(t)]
+        folder = self._data_dir
+        ask = self._keychain_usable
+        removed = bool(filled) and folder is not None and chain_was_begun(folder, ask)
+        if removed:
+            log.warning(
+                "audit chain markers are gone from a log that was chained; not remade",
+                extra={"extra_fields": {"tables": filled}},
+            )
+        elif folder is not None:
+            record_chain_begun(folder, ask)
+        now = time.time()
+        made: dict[str, str] = {}
+        for table in CHAINED_TABLES:
+            if removed and table in filled:
+                continue
+            through, digest, _ = self.pre_chain_digest(table, None)
+            mac = sign(key, genesis_message(table, through, digest)) if key else None
+            self._conn.execute(
+                "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
+                " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (table, through, digest, mac, key.key_id if key else None, now),
+            )
+            made[table] = digest
+        return made
+
+    def _has_rows(self, table: str) -> bool:
+        return self._conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
 
     def _any_chained_row(self) -> bool:
         return any(
@@ -231,19 +261,24 @@ class Chain:
         for row in cur:
             last = int(row[0])
             count += 1
-            line = canonical(dict(zip(cols, row[1:], strict=True))) + "\n"
+            line = canonical(last, dict(zip(cols, row[1:], strict=True))) + "\n"
             digest.update(line.encode("utf-8", "surrogatepass"))
         return (last if through is None else through), digest.hexdigest(), count
 
     def head(self, table: str) -> str:
-        """The hash a new row in ``table`` links to."""
+        """The hash a new row in ``table`` links to. Never fails on a stored value."""
         last = self._conn.execute(
-            f"SELECT row_hash FROM {table} ORDER BY rowid DESC LIMIT 1"
+            f"SELECT typeof(row_hash), CAST(row_hash AS BLOB) FROM {table}"
+            " ORDER BY rowid DESC LIMIT 1"
         ).fetchone()
-        if last is not None and last[0] is not None:
-            return str(last[0])
-        genesis = self._genesis.get(table)
-        return genesis[1] if genesis is not None else ""
+        if last is not None and last[0] != "null":
+            if last[0] != "text":
+                return REMOVED
+            try:
+                return bytes(last[1]).decode("utf-8")
+            except UnicodeDecodeError:
+                return REMOVED
+        return (self._genesis or {}).get(table, REMOVED)
 
     # ── Verifying ──────────────────────────────────────────────────────
 
@@ -251,18 +286,23 @@ class Chain:
         """Check every genesis and every chained row; stop at the first bad one."""
         from .audit_verify import Verifier
 
-        if len(self._genesis) < len(CHAINED_TABLES):
+        key = self._signing_key()
+        with self._lock:
             # Begin the chain if no insert has yet, so a fresh log verifies.
-            with self.transaction():
-                pass
-        keys, keychain_answered = known_keys(self._data_dir, self._signing_key())
+            self._begin(key)
+        ring = known_keys(self._data_dir, key)
         with self._lock:
             self._conn.execute("BEGIN")
             try:
-                found = Verifier(self, keys, keychain_answered).run()
+                with lenient_text(self._conn):
+                    found = Verifier(self, ring).run()
             finally:
                 self._conn.rollback()
-        return ChainReport(*found, key_source=self.key_state())
+        return ChainReport(
+            *found,
+            key_source=self.key_state(),
+            key_file_unreadable=self._key_file_unreadable or ring.file_unreadable,
+        )
 
     @property
     def conn(self) -> sqlite3.Connection:
@@ -282,8 +322,9 @@ class ChainTx:
         The row is first inserted inside a savepoint and read back, so the
         values hashed are exactly what SQLite stores (column affinity:
         ``1000`` in a REAL column comes back ``1000.0``, ``True`` as ``1``,
-        a column default filled in). The savepoint is rolled back and the
-        stored values are inserted with their chain columns.
+        a column default filled in) and its rowid is known. The savepoint is
+        rolled back and the stored values are inserted at that rowid with
+        their chain columns.
         """
         conn = self._chain.conn
         cols = self._chain.data_columns(table)
@@ -294,15 +335,16 @@ class ChainTx:
                 f"INSERT INTO {table} ({', '.join(names)}) VALUES ({', '.join('?' * len(names))})",
                 tuple(values[n] for n in names),
             )
+            rowid = int(cur.lastrowid or 0)
             stored = conn.execute(
-                f"SELECT {', '.join(cols)} FROM {table} WHERE rowid = ?", (cur.lastrowid,)
+                f"SELECT {', '.join(cols)} FROM {table} WHERE rowid = ?", (rowid,)
             ).fetchone()
         finally:
             conn.execute("ROLLBACK TO chain_probe")
             conn.execute("RELEASE chain_probe")
         data = dict(zip(cols, stored, strict=True))
         prev = self._chain.head(table)
-        digest = row_hash(prev, data)
+        digest = row_hash(prev, rowid, data)
         key = self._key
         chain_values = (
             prev,
@@ -310,10 +352,10 @@ class ChainTx:
             sign(key, digest) if key else None,
             key.key_id if key else None,
         )
-        all_cols = [*cols, *CHAIN_COLUMNS]
-        cur = conn.execute(
+        all_cols = ["rowid", *cols, *CHAIN_COLUMNS]
+        conn.execute(
             f"INSERT INTO {table} ({', '.join(all_cols)})"
             f" VALUES ({', '.join('?' * len(all_cols))})",
-            (*data.values(), *chain_values),
+            (rowid, *data.values(), *chain_values),
         )
-        return int(cur.lastrowid or 0)
+        return rowid

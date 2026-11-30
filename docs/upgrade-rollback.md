@@ -1,6 +1,8 @@
 # Data from a newer TST Desk, and going back
 
-TST Desk stamps its data folder (`data_version.json`) with the version that last ran on it.
+TST Desk stamps its data folder (`data_version.json`) with the version that last ran on it and its data format.
+
+The data format is 2 since the audit log became a hash chain (TD-5420). An older TST Desk (format 1) opens a format-2 folder read-only, as below: its audit rows would carry no chain, and Doctor would fail the audit log from then on.
 
 ## Opening a folder a newer version wrote
 

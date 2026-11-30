@@ -200,12 +200,15 @@ _EXPORT_COLUMNS = (
 def _export_rows(store: AuditStore) -> list[dict[str, object]]:
     """Individual model-call records with ISO-8601 UTC timestamps.
 
-    The chain is checked first (TD-5420): a log that was changed raises
-    :class:`ChainBroken` naming the first bad row, and nothing is written.
+    The chain is checked first (TD-5420): whenever Doctor's audit row would
+    fail (a changed row, rows unsigned or whose key is not here) it raises
+    :class:`ChainBroken` with that row's detail, and nothing is written.
     """
-    report = store.verify_chain()
-    if report.first_bad is not None:
-        raise ChainBroken(report.first_bad)
+    from .audit_doctor import audit_doctor_row
+
+    verdict = audit_doctor_row(store.verify_chain())
+    if verdict.status == "fail":
+        raise ChainBroken(verdict.detail)
     cols = ", ".join(_EXPORT_COLUMNS)
     rows = store._conn.execute(f"SELECT {cols} FROM model_calls ORDER BY ts, id").fetchall()
     out: list[dict[str, object]] = []

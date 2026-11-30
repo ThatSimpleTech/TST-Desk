@@ -243,21 +243,36 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   only the current workspace's jobs (`schedule_list`).
 - **The audit log shows tampering; it does not prevent it.** Every row of `audit.db` (in the
   data folder, owner-only with its `-wal` and `-shm` files) carries the hash of the row before
-  it, its own hash, and an HMAC made with an integrity key
+  it, its own hash (over its row number and its values), and an HMAC made with an integrity key
   ([`audit_chain.py`](core/tstd/audit_chain.py)). Rows written before this existed are covered
   by one digest per table, taken when the chain began. Doctor checks the whole chain and names
-  the first bad row; an export of model calls refuses a log that fails the check. Exactly what
-  that guarantees:
-  - an edit, an insertion or a deletion of any row before the newest is detected: the chain
-    breaks there;
+  the first bad row; an export of model calls refuses whenever Doctor's audit row fails.
+  Exactly what that guarantees:
+  - an edit, an insertion, a deletion or a renumbering of any row before the newest is
+    detected: the chain breaks there. Removing every chain marker is reported too ("the chain
+    was removed"), and the log keeps recording;
   - deleting the newest rows, or the whole file, cannot be detected from the log alone;
   - someone who has both the database and the integrity key can rewrite history: it is
     evidence, not prevention;
-  - the key lives in the OS keychain (`audit-integrity-key`). When the keychain cannot be used
-    it is `audit.key` in the data folder (0600), and Doctor says "integrity key not in the OS
-    keychain": then anyone who can read that folder has the key. When neither can be used the
-    log keeps recording, unsigned, and Doctor fails its audit row: unsigned rows cannot be
-    vouched for, since someone who changes a row could also leave it unsigned.
+  - the key lives in the OS keychain, one per data folder (`audit-integrity-key-<folder id>`),
+    and is made only when the keychain says it holds none, so a failed read never replaces it.
+    While the keychain holds it, only rows signed with it vouch: a row signed with a key in the
+    data folder fails, since anyone who can write that folder could have put one there;
+  - when the keychain cannot be used, the key is `audit.key` in the data folder (0600), and
+    Doctor says "integrity key not in the OS keychain": then anyone who can read that folder
+    has the key, and a full backup of the data folder holds it too, so whoever has the backup
+    could forge the log. An `audit.key` that cannot be read is never replaced; that run
+    records unsigned rows;
+  - a record that the log was chained (in the keychain, or `audit.chain-begun` in the data
+    folder) stops anyone from making the chain start over on edited rows. The file, like
+    `audit.key`, protects only against someone who cannot write the data folder;
+  - Doctor's audit row fails for rows it cannot vouch for: unsigned rows (a run with no key
+    store writes them, and so can someone who changes a row) and rows whose key is not here
+    (unlock the keychain and run Doctor again). The key and the record stay with this computer
+    and this folder path: after moving or renaming the data folder, or copying it to another
+    computer, rows signed before cannot be checked there;
+  - a run that keeps its audit log in memory (the data folder read-only, locked, or written
+    by a newer TST Desk) does not check the file on disk, and Doctor says so.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open
