@@ -1757,11 +1757,15 @@ model calls (TD-5423) are recorded with `worker_id` (that child's run) and
 `parent_call_id` (the `delegate` or `workflow` call that started it); a child
 call's `tool_call_id` is `<worker_id>/<its own id>`. A child call its run never
 finished (the worker was stopped or cancelled, or crashed) still has a row:
-`error`, its result starting "Not finished". The view lists them under that
-call, shut by default ("Show 2 worker rows"), and only under a `delegate` or
-`workflow` call, never another tool's call that shares the id; a row whose
-call is on a later page stays on its own until that page is loaded. Rows from
-before schema v11 have neither.
+`error`, its result starting "Not finished" (or "Not run" when it was stopped
+while its approval card was still open). The `delegate` or `workflow` call's
+own row names the runs it started (`spawned_runs`, the daemon's record made
+when each run started), and the view lists each run's rows under exactly that
+call, shut by default ("Show 2 worker rows"). Call ids repeat (`call_0` in
+successive replies), so nothing is matched by id or time: a run whose call's
+row is not shown (filtered out, on a later page, or not written yet) stays on
+its own, never under another call. Rows from before schema v11 have none of
+these.
 
 Every pending approval that is decided is recorded, once, in the audit log's
 `approvals` table: the outcome (`approved`, `denied`, `always_allowed`,
@@ -1829,6 +1833,8 @@ written. The file starts with the chain check:
   `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
   UTC), `tool_call_id`, `worker_id`, `parent_call_id` (TD-5423: a child's
   run and the call that started it, empty for the session's own rows),
+  `spawned_runs` (on a `delegate` or `workflow` call's row, the runs it
+  started, separated by spaces; empty otherwise),
   `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
   `chain_detail`, …) and the second holds its values; the third is the rows'
