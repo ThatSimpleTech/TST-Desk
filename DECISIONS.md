@@ -22086,3 +22086,47 @@ with a count; the Audit view nests a run under the call of that id in its
 session and file nearest in time (a call that waited on its child ends after
 it, a background one before).
 
+### TD-5423 review round 1: results per call, a run-unique child id, nesting by tool
+
+**Results per call, and the call a run never finished.** A child's results
+were relayed only after its whole batch returned, so a run cancelled
+(`delegate_stop`, a turn's end stopping a background worker, a session cancel)
+or crashing mid-batch left every announced call, even ones that had run, with
+no `tool_result` and no `tool_calls` row. `ToolDispatcher.dispatch_many` now
+takes `on_result`, awaited with each call's result as soon as it ends (also
+for a parallel call whose dispatch raised); the relay
+(`delegate_relay.CallRelay`) reports it then, and answers once per call. When
+the batch is ended by a `CancelledError` or a crash, `CallRelay.settle` answers
+each call still open before the run unwinds. The parent's own calls were the
+model to copy, and they have no such result: a session cancel cancels the loop
+task, so a parent call cut that way gets no `tool_result` and no row (its held
+approval is written naming none), and Stop answers an open card "Denied by
+user: stopped". The story asks for one result and one row per announced child
+call, so the child's comes from the nearest precedent that does write one, the
+reply a restart gives a cut call (`turn_seal.CUT_BY_RESTART`): status `error`,
+`error_code` `cancelled` (or `worker_failed` for a crash), output "Not
+finished: the worker was stopped during this call. It may have partly run;
+check before running it again." (a crash names the exception's type, never its
+text). That result also clears the worker's open approval card in the window,
+which a stopped worker used to leave behind; Activity marks that approval
+entry `cancelled`, not `approved`.
+
+**A child call's id is `<worker_id>/<child id>`.** It was `<parent call
+id>/<child id>`. The parent's id repeats (`call_0` in successive replies, and
+background workers outlive their turn), so two live runs under one parent id
+shared ids: the writer paired one run's result with the other's call (a row
+`<unknown>` with no class, or one taking the other run's name, arguments and
+worker), an approval linked to no row, and, since cards are keyed by call id
+alone (`Session._pending_approvals`), the second card replaced the first and
+that worker waited forever. The run's id is new per run, so the same change
+fixes the cards: no change to the card store was needed. `parent_call_id`
+stays the parent's id; nothing parses the id's prefix.
+
+**Nesting only under a call that starts workers.** Activity and the Audit view
+nested a run under any call of the session with its `parent_call_id`, so a
+later `fs_read` that was also `call_0` took a background worker's rows.
+Now only a `delegate` or `workflow` call (`ui/src/lib/worker-calls.ts`; a
+checker is not a call: it names its workflow call) takes a run: in Activity
+the latest earlier such call with that id, in the Audit view the nearest in
+time in the same session and file. A run with no such call is shown on its
+own.

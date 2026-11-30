@@ -1754,8 +1754,12 @@ everything it holds and the file it was read from.
 
 A `delegate`, `workflow` task or checker child's tool calls, decisions and
 model calls (TD-5423) are recorded with `worker_id` (that child's run) and
-`parent_call_id` (the `delegate` or `workflow` call that started it). The view
-lists them under that call, shut by default ("Show 2 worker rows"); a row whose
+`parent_call_id` (the `delegate` or `workflow` call that started it); a child
+call's `tool_call_id` is `<worker_id>/<its own id>`. A child call its run never
+finished (the worker was stopped or cancelled, or crashed) still has a row:
+`error`, its result starting "Not finished". The view lists them under that
+call, shut by default ("Show 2 worker rows"), and only under a `delegate` or
+`workflow` call, never another tool's call that shares the id; a row whose
 call is on a later page stays on its own until that page is loaded. Rows from
 before schema v11 have neither.
 
