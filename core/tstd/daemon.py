@@ -52,6 +52,7 @@ from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
 from .audit_open import MEMORY, open_audit_store
+from .audit_pending import waiting_in_journal
 from .audit_queries import (
     UsageBucket,
     export_csv,
@@ -2986,7 +2987,8 @@ class Daemon:
             # Checking the in-memory log would say "intact" about a file it never read.
             # Its spend is still read from the files on disk: name any that cannot be.
             return audit_in_memory_row(
-                await asyncio.to_thread(unreadable_files, self.data_dir, True)
+                await asyncio.to_thread(unreadable_files, self.data_dir, True),
+                await asyncio.to_thread(waiting_in_journal, self.data_dir),
             )
         try:
             if self._audit_writer is not None:

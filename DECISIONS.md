@@ -21437,12 +21437,65 @@ row), `keychain_secret_tool.py` (Linux reads).
     that opens but fails the structure check is set aside as `tampered`.
     Each is noted, and recording goes on in a fresh file.
   - *A lock keeps the write* (`audit_pending.py`). When the path is locked
-    while it is opened afresh, the whole op is kept (at most 10,000, the
-    oldest dropped with a warning), the lock is raised as before, and kept
-    ops are written first on the next write, into the file then at the
-    path; never anywhere else. One that then fails other than by a lock is
-    logged and not retried. Closing the store logs any still kept. A write
-    that cannot land in any file goes to memory with the existing warning.
+    while it is opened afresh, the whole op is kept, the lock is raised as
+    before, and kept ops are written first on the next write, into the file
+    then at the path; never anywhere else. Round 7 widened this to every
+    lock and every op (next entry).
+- **Every write op lands whole, or is kept** (review round 7; Class B).
+  Round 6 kept only a write whose reopen hit a lock: a lock in the session
+  carry, in a session attach's read, in the reopen inside a write, or in
+  the transaction itself raised with nothing kept, and after the lock went
+  that session's writes failed FOREIGN KEY. Close discarded kept writes and
+  a spend read ignored them.
+  - *Ops are data* (`audit_ops.py`). Every write is a `SessionOp` (attach
+    or create: the read of the existing row and the insert are one op) or a
+    `RowsOp` (the rows of one fact; a row that takes an earlier row's id
+    names it by position), JSON-able, so it can be kept, replayed in any
+    file, and journaled. `AuditStore` builds ops; `KeepingStore._write`
+    (`audit_keep.py`) is the one path that runs them.
+  - *One path, any lock.* A lock, busy, unwritable-folder or `OSError`
+    raised anywhere in `_write` (the replay of kept ops, the structure
+    check, opening the path afresh, the reopen inside `_write_one`, the
+    transaction) keeps the whole op behind the kept ones and raises. Kept
+    ops are written oldest first before the next write, a spend read, a
+    verification, and at close.
+  - *Parents, not drops.* `_carry_sessions` is gone: every `RowsOp` writes
+    its session's start row first, in the op's transaction, when the file has
+    none, from what this store knows of the session or the details the op
+    carries (filled in when it is journaled). A session is known as soon as
+    its attach is made, so a kept turn can write its parent even when the
+    attach itself was never written. An attach into a file with no row for
+    it writes the start already known for that workspace, not a new clock.
+    A kept op that still fails other than by a lock (its session never
+    known, a conflicting attach) is counted, not retried.
+  - *Spend counts kept ops* (`audit_ops.kept_spend`): their `model_calls`
+    rows go in an in-memory table read as one more source, after the store
+    tries to write them, so a row is counted once.
+  - *Journal* (`audit.pending.jsonl`, 0600, temp file, fsync, rename, folder
+    fsync). Close tries to write kept ops; the rest are journaled (after any
+    journal this store did not read). `open_audit_store` replays it first,
+    outside its open's `try` so nothing a replay raises sets the log aside,
+    and removes it once written; while some remain it is rewritten with
+    only those, so a crash replays nothing twice. Only the daemon's store
+    replays (Doctor's reader would race it); `verify_chain` reports the
+    journal's ops as waiting. A run in memory leaves it for a run with the
+    file. One that cannot be parsed is renamed `.unreadable-<stamp>`, noted.
+    `AuditStore.replay_journal` is a new public method (test pin updated).
+  - *No silent drop.* At most 10,000 ops are kept; past it a new op is not
+    kept and is counted, as is an op that can never be written and one a
+    journal could not take (that also goes in the note). `ChainReport`
+    gains `waiting` and `lost`; Doctor's audit row warns with the waiting
+    count and fails with the lost count.
+  - *Unusable path* (`audit_tamper.unusable_path`). Before SQLite opens the
+    path, something there that is not a regular file this process can read
+    and write is set aside: a directory, FIFO or socket as
+    `audit.db.unusable-<stamp>` (not a kept database: no spend is read from
+    it, and opening a FIFO would block; a kept directory is 0700 so its
+    contents stay reachable), a 0400 file as `tampered` (opens as SQLite,
+    its spend still read) or `damaged`. If it cannot be renamed, the run
+    records in memory with the existing warning and a note, and
+    `verify_chain` reports that instead of raising. Spend reads and Doctor
+    skip a non-regular `audit.db`.
   - *Earlier kept files, once* (item 6). That the first start after the
     upgrade noted an earlier version's kept files is recorded in
     `audit.earlier-noted` (0600), not inferred from `data_version.json`: an

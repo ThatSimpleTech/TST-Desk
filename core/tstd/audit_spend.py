@@ -9,7 +9,9 @@ connection, plus audit.db read-only when that store records in memory,
 plus every kept file of the folder read-only (nothing is migrated,
 written, checkpointed or created: :func:`tstd.audit_conn.open_read_only`),
 summed by chat. A file is read once,
-by identity, however many names lead to it.
+by identity, however many names lead to it. Write ops a lock kept from
+landing are written first if they can be, and the rest are read from memory
+(review round 7), so their spend is never read as $0.
 
 A file that cannot be read makes the read raise :class:`SpendUnreadable`,
 naming every such file: that spend is unknown, never $0, and the chat
@@ -28,7 +30,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
-from .audit_conn import is_memory, open_read_only, said
+from .audit_conn import is_memory, is_regular, open_read_only, said
 from .audit_tamper import file_identity, kept_files
 
 if TYPE_CHECKING:
@@ -76,7 +78,8 @@ def _on_disk(store: GuardedStore | None, folder: Path | None) -> list[Path]:
         return []
     paths: list[Path] = []
     live = folder / "audit.db"
-    if (store is None or is_memory(store._live)) and live.exists():
+    # A directory or FIFO at the path holds no spend, and opening a FIFO blocks.
+    if (store is None or is_memory(store._live)) and is_regular(live):
         paths.append(live)
     return [*paths, *kept_files(folder)]
 
@@ -92,13 +95,20 @@ def sources(
     """
     found: list[Source] = []
     seen: set[tuple[int, int]] = set()
+    opened: list[sqlite3.Connection] = []
     if store is not None:
+        # Kept writes land first if they can now (review round 7); the rest
+        # are read from memory, so their spend is never read as $0.
+        store._land_kept()
         # Follow a file another opener set aside, so it is not read twice.
         store._ensure_structure()
         found.append(("audit.db", store._conn))
         if store._identity is not None and not is_memory(store._live):
             seen.add(store._identity)
-    opened: list[sqlite3.Connection] = []
+        kept = store._kept_spend()
+        if kept is not None:
+            opened.append(kept)
+            found.append(("kept audit writes", kept))
     try:
         for path in _on_disk(store, folder):
             identity = file_identity(path)
@@ -162,7 +172,7 @@ def unreadable_files(folder: Path, live_too: bool = False) -> list[Failure]:
     paths = [*([folder / "audit.db"] if live_too else []), *kept_files(folder)]
     failures: list[Failure] = []
     for path in paths:
-        if not path.exists():
+        if not is_regular(path):
             continue
         try:
             conn = open_read_only(path)

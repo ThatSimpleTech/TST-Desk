@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import sqlite3
+import stat
 import time
 from pathlib import Path
 
@@ -75,6 +76,9 @@ def open_read_only(path: Path) -> sqlite3.Connection:
     Raises ``sqlite3.Error`` when it cannot be opened or is not a database.
     """
     path = Path(path).resolve()
+    if not is_regular(path):
+        # A FIFO would block the open; a directory holds no database (round 7).
+        raise sqlite3.DatabaseError("unable to open database file: not a regular file")
     wal = path.with_name(path.name + "-wal").exists()
     uri = path.as_uri() + ("?mode=ro" if wal else "?mode=ro&immutable=1")
     conn = sqlite3.connect(uri, uri=True, timeout=5)
@@ -84,6 +88,14 @@ def open_read_only(path: Path) -> sqlite3.Connection:
         conn.close()
         raise
     return conn
+
+
+def is_regular(path: Path) -> bool:
+    """``path`` is a regular file (followed through a link)."""
+    try:
+        return stat.S_ISREG(os.stat(path).st_mode)
+    except OSError:
+        return False
 
 
 def opens_as_sqlite(path: Path) -> bool:

@@ -25,8 +25,13 @@ or it differs too), this run records in memory, and Doctor says so.
 Round 6: the file at the path is the log. A connection whose file is no
 longer the one at the path (by device and inode, stat'ed when it was
 opened) is closed, never written through or judged; the path is opened
-afresh and judged by its own content. A lock then keeps the write for the
-next one (:mod:`tstd.audit_pending`).
+afresh and judged by its own content. A lock anywhere in a write keeps the
+whole op for the next one (:mod:`tstd.audit_keep`, round 7).
+
+Round 7: a path that is not a writable regular file (a directory, a FIFO,
+a 0400 file) is set aside before SQLite opens it, as ``unusable`` (not a
+file: it holds no spend) or as ``tampered``/``damaged``, and a new file is
+started; if it cannot be moved, this run records in memory, with a note.
 """
 
 from __future__ import annotations
@@ -34,10 +39,8 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 import threading
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TypeVar
 
 from .audit_chain import Chain, ChainReport
 from .audit_conn import (
@@ -49,8 +52,6 @@ from .audit_conn import (
     opens_as_sqlite,
     said,
 )
-from .audit_insert import ChainTx
-from .audit_pending import PendingWrites
 from .audit_spend import unreadable_files
 from .audit_structure import StructureMismatch, schema_cookie, structure_problem
 from .audit_tamper import (
@@ -61,13 +62,13 @@ from .audit_tamper import (
     read_notes,
     record_note,
     set_aside_kept,
+    unusable_path,
 )
 from .data_version import read_only
 from .logging import get_logger
 
 log = get_logger("tstd.audit_guard")
 
-_T = TypeVar("_T")
 MEMORY = Path(":memory:")
 IN_MEMORY_WHY = "a new audit.db could not be started either, so this run records in memory only"
 #: Held for the whole of a set-aside, by every store in the process (review round 4).
@@ -98,8 +99,6 @@ class GuardedStore:
         # Sessions this store recorded or saw, so a new database holds the
         # rows their later inserts refer to (sessions is a foreign key).
         self._known_sessions: dict[str, tuple[str, float]] = {}
-        # Writes a lock on the path kept from landing: written first next time.
-        self._pending = PendingWrites()
         self._open()
         self._ensure_structure(force=True)
 
@@ -113,6 +112,8 @@ class GuardedStore:
         there in between, the two differ and the next check opens the path
         again, rather than taking the other file for the one open.
         """
+        if self._guarded():
+            self._clear_unusable()
         memory = is_memory(self._live)
         before = None if memory else file_identity(self._live)
         conn = connect(self._live)
@@ -124,6 +125,30 @@ class GuardedStore:
         if memory:
             return conn, None
         return conn, before if before is not None else file_identity(self._live)
+
+    def _clear_unusable(self) -> None:
+        """Set aside what is at the path if it is not a writable regular file (round 7).
+
+        SQLite is never pointed at it: a FIFO would block it, a directory or
+        a 0400 file fails every write and check. If it cannot be renamed,
+        this run records in memory, with a note.
+        """
+        with SET_ASIDE_LOCK:
+            found = unusable_path(self._live)
+            if found is None:
+                return
+            regular, why = found
+            kind: Kind = "unusable"
+            if regular:
+                kind = "tampered" if opens_as_sqlite(self._live) else "damaged"
+            kept = set_aside_kept(self._live, kind)
+            folder = self._db_path.parent
+            if kept is not None:
+                record_note(folder, kept.name, why)
+                return
+            record_note(folder, "", f"{UNMOVED}: {why}")
+            log.warning("a new audit log could not be started; this run records in memory")
+            self._live = MEMORY
 
     def _adopt(self, conn: sqlite3.Connection, identity: tuple[int, int] | None) -> None:
         self._conn = conn
@@ -185,7 +210,6 @@ class GuardedStore:
             self._replace("tampered", why, self._identity)
             return
         self._cookie = schema_cookie(self._conn)
-        self._carry_sessions()
 
     def _guarded(self) -> bool:
         return not is_memory(self._live) and read_only() is None
@@ -300,87 +324,13 @@ class GuardedStore:
             self._open()
         else:
             self._cookie = schema_cookie(self._conn)
-        self._carry_sessions()
 
-    def _carry_sessions(self) -> None:
-        for session_id, (workspace, started_at) in self._known_sessions.items():
-            try:
-                with self._chain.transaction() as tx:
-                    found = self._conn.execute(
-                        "SELECT 1 FROM sessions WHERE session_id = ?", (session_id,)
-                    ).fetchone()
-                    if found is None:
-                        tx.insert(
-                            "sessions",
-                            {
-                                "session_id": session_id,
-                                "workspace_path": workspace,
-                                "started_at": started_at,
-                            },
-                        )
-            except (sqlite3.Error, StructureMismatch) as exc:
-                log.warning(
-                    "a session was not carried into the new audit log",
-                    extra={"extra_fields": {"error": str(exc)}},
-                )
+    def _land_kept(self) -> None:
+        """Write the kept ops if they can be written now; :mod:`tstd.audit_keep` keeps them."""
 
-    def _transact(self, fn: Callable[[ChainTx], _T]) -> _T:
-        with self._chain.transaction() as tx:
-            return fn(tx)
-
-    def _write(self, fn: Callable[[ChainTx], _T]) -> _T:
-        """Run ``fn`` in one chained transaction, in a new database if this one is not ours.
-
-        ``fn`` is the whole writer op (a turn and its model calls are one),
-        so when it is run again in a new database every id it hands out is
-        that database's. When the path is locked while it is being opened
-        afresh, ``fn`` is kept and written first on the next write (review
-        round 6), and the lock is raised; it is written nowhere else.
-        """
-        try:
-            self._ensure_structure()
-        except sqlite3.Error as exc:
-            if self._guarded() and cannot_write(exc):
-                self._pending.keep(fn)
-            raise
-        if len(self._pending):
-            self._pending.land(self._write_one, fn)
-        return self._write_one(fn)
-
-    def _write_one(self, fn: Callable[[ChainTx], _T]) -> _T:
-        used = self._conn
-        try:
-            return self._transact(fn)
-        except (sqlite3.Error, StructureMismatch) as exc:
-            if not self._guarded():
-                raise
-            failure: _Failure = exc
-        with SET_ASIDE_LOCK:
-            if self._conn is not used:
-                # Another thread already moved this store on: write there.
-                try:
-                    return self._transact(fn)
-                except (sqlite3.Error, StructureMismatch) as exc:
-                    if not self._guarded():
-                        raise
-                    failure = exc
-            if not self._current() or is_corrupt(failure):
-                # Another opener moved the file, or this connection's schema
-                # is stale (a table rebuilt behind its back, with the schema
-                # version put back, reads as malformed): open what is at the
-                # path afresh, judge it, and try once more.
-                self._open_path()
-                try:
-                    return self._transact(fn)
-                except (sqlite3.Error, StructureMismatch) as exc:
-                    if not self._guarded():
-                        raise
-                    failure = exc
-            self._replace(*self._verdict(failure), self._identity)
-            return self._transact(fn)
-
-    def _discard_pending(self) -> None:
-        self._pending.discard()
+    def _kept_spend(self) -> sqlite3.Connection | None:
+        """The ``model_calls`` rows of kept, unwritten ops, in memory (:mod:`tstd.audit_keep`)."""
+        return None
 
     def verify_chain(self) -> ChainReport:
         """Check the whole chain and name the first row that does not hold.

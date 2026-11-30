@@ -122,6 +122,10 @@ class ChainReport:
     set_aside: tuple[TamperNote, ...] = ()
     #: Each kept file whose spend cannot be read, and why: every chat pauses.
     unreadable: tuple[tuple[str, str], ...] = ()
+    #: Write ops kept through a lock, not yet written (in memory or the journal).
+    waiting: int = 0
+    #: Write ops that could not be kept, or never written: Doctor fails.
+    lost: int = 0
 
     @property
     def ok(self) -> bool:

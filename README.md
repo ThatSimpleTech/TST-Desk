@@ -272,6 +272,21 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     is one entry with a count) and what differed, after every restart, until you delete
     `audit.tampered.json` from the data folder. If the file cannot be moved, that run records
     in memory. A folder written by a newer TST Desk is not checked (last point below);
+  - recording never stops: every write (a turn with its model calls, a tool call, a session
+    starting or reattaching) lands whole, in order, in the file at the path, or is kept until it
+    can. If any lock or busy error is raised anywhere in a write, the whole write is kept, and
+    the kept writes go in first, oldest first, before the next one. A kept write whose chat has
+    no start row in that file (a new file after a set-aside) writes that row first. A chat's
+    spend counts kept writes too. On quit, what still cannot be written goes to
+    `audit.pending.jsonl` in the data folder (0600, written whole and flushed to disk), which the
+    next start writes first and then removes. Doctor's audit row says how many writes are
+    waiting. At most 10,000 are kept; if a write ever cannot be kept, or can never be written,
+    Doctor's audit row fails with the count;
+  - something at `audit.db` that is not a regular file TST Desk can read and write (a directory,
+    a FIFO, a 0400 file) is set aside too, never deleted: as `audit.db.unusable-<stamp>` when it
+    is not a file (its spend is not read: it holds none), otherwise as tampered or damaged.
+    Recording goes on in a new file. If it cannot be moved, the run records in memory, and
+    Doctor's audit row says so;
   - spend and caps survive a set-aside: the rows before it are only in the kept file, but a
     chat's spend (what its project's spend cap and today's totals count) and the usage report
     are read from `audit.db` and every `audit.db.tampered-*` and `audit.db.damaged-*` in the

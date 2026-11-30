@@ -154,18 +154,22 @@ def test_a_table_rebuilt_behind_the_connection_is_reopened_and_written(db: Path)
         store.close()
 
 
-def test_a_write_still_malformed_after_a_reopen_sets_it_aside_as_damaged(db: Path) -> None:
+def test_a_write_still_malformed_after_a_reopen_sets_it_aside_as_damaged(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store = AuditStore(db)
     calls: list[int] = []
+    real = ChainTx.insert
 
-    def write(tx: ChainTx) -> int:
+    def insert(tx: ChainTx, table: str, values: dict[str, object]) -> int:
         calls.append(1)
         if len(calls) <= 2:
             raise sqlite3.DatabaseError("database disk image is malformed")
-        return tx.insert("sessions", {"session_id": "s7", "workspace_path": "/w", "started_at": 1})
+        return real(tx, table, values)
 
+    monkeypatch.setattr(ChainTx, "insert", insert)
     try:
-        store._write(write)
+        store.append_session("s7", "/w", 1)
         assert len(calls) == 3
         (kept,) = _damaged(db)
         assert [n.kept_as for n in read_notes(db.parent)] == [kept.name]

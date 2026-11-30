@@ -34,8 +34,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from .audit_chain import SCHEMA_V9
-from .audit_guard import GuardedStore
-from .audit_insert import ChainTx
+from .audit_keep import KeepingStore
+from .audit_ops import Insert, RowsOp, SessionOp
 from .logging import redact_secrets, redact_structure, user_data_dir
 
 DecisionClass = Literal["A", "B", "C"]
@@ -349,14 +349,16 @@ def audit_db_path(data_dir: Path | None = None) -> Path:
     return root / "audit.db"
 
 
-class AuditStore(GuardedStore):
+class AuditStore(KeepingStore):
     """INSERT-only handle over the audit database; every insert is chained.
 
     Inserts and verification take the chain's lock, so the store is safe
     to call from any thread; the writer still serializes its calls. All
     methods are synchronous — wrap in ``asyncio.to_thread`` from the loop.
     The connection, its structure check and the set-aside of a changed
-    database are :class:`GuardedStore`'s (TD-5420).
+    database are :class:`tstd.audit_guard.GuardedStore`'s; every write is an
+    op (:mod:`tstd.audit_ops`) that lands whole or is kept
+    (:mod:`tstd.audit_keep`) (TD-5420).
     """
 
     def _apply_migrations(self, conn: sqlite3.Connection) -> None:
@@ -419,43 +421,31 @@ class AuditStore(GuardedStore):
                     raise
 
     def close(self) -> None:
-        self._discard_pending()
-        self._conn.close()
+        """Write the kept ops if possible; the rest go to the journal (review round 7)."""
+        self._close_keeping()
 
     # ── Appends ────────────────────────────────────────────────────────
     # One row per completed fact. Nothing is ever updated: a tool call is
     # recorded after it resolves, paired with its result, not patched.
     # Every insert goes through the chain (TD-5420), one transaction each.
 
-    def _insert(self, table: str, **values: object) -> int:
-        return self._write(lambda tx: tx.insert(table, values))
+    def _rows(self, session_id: str, *inserts: Insert) -> int:
+        """Write the rows of one fact as one op; see :mod:`tstd.audit_keep`."""
+        return self._write_rows(
+            RowsOp(session_id, inserts, session=self._known_sessions.get(session_id))
+        )
 
-    def _session_row(self, session_id: str) -> tuple[str, float] | None:
-        self._ensure_structure()
-        row = self._conn.execute(
-            "SELECT workspace_path, started_at FROM sessions WHERE session_id = ?",
-            (session_id,),
-        ).fetchone()
-        if row is None:
-            return None
-        return (str(row[0]), float(row[1]))
+    def _insert(self, table: str, **values: object) -> int:
+        return self._rows(str(values["session_id"]), Insert(table, values))
 
     def append_session(self, session_id: str, workspace_path: str, started_at: float) -> None:
         """Record a session start. An identical row is a no-op.
 
         The same id with different content raises ``IntegrityError``.
-        The stored row is not rewritten.
+        The stored row is not rewritten. The check and the insert are one
+        op, kept whole through a lock (review round 7).
         """
-        existing = self._session_row(session_id)
-        if existing == (workspace_path, float(started_at)):
-            self._known_sessions[session_id] = existing
-            return
-        # A conflicting id raises IntegrityError; the chain's transaction
-        # rolls back, so nothing is committed and the next write is free.
-        self._insert(
-            "sessions", session_id=session_id, workspace_path=workspace_path, started_at=started_at
-        )
-        self._known_sessions[session_id] = (workspace_path, float(started_at))
+        self._session(SessionOp(session_id, workspace_path, float(started_at), attach=False))
 
     def record_session_attach(
         self, session_id: str, workspace_path: str, started_at: float
@@ -465,11 +455,13 @@ class AuditStore(GuardedStore):
         Same workspace: the original row stands. A different workspace is
         a conflict and raises, because the stored row cannot be rewritten.
         """
-        existing = self._session_row(session_id)
-        if existing is not None and existing[0] == workspace_path:
-            self._known_sessions[session_id] = existing
-            return
-        self.append_session(session_id, workspace_path, started_at)
+        self._session(SessionOp(session_id, workspace_path, float(started_at), attach=True))
+
+    def _session(self, op: SessionOp) -> None:
+        # Known before it lands, so a kept op of this session can write its
+        # parent in a new file even if the attach itself is never written.
+        self._known_sessions.setdefault(op.session_id, (op.workspace, op.started_at))
+        self._write(op)
 
     def append_turn(
         self,
@@ -498,13 +490,11 @@ class AuditStore(GuardedStore):
             "ts": ts or time.time(),
         }
 
-        def write(tx: ChainTx) -> int:
-            turn = tx.insert("turns", values)
-            for call in model_calls:
-                tx.insert("model_calls", _model_call_values(session_id, turn, call))
-            return turn
-
-        return self._write(write)
+        calls = (
+            Insert("model_calls", _model_call_values(session_id, None, call), {"turn_id": 0})
+            for call in model_calls
+        )
+        return self._rows(session_id, Insert("turns", values), *calls)
 
     def append_tool_call(
         self,
@@ -538,13 +528,12 @@ class AuditStore(GuardedStore):
             "ts": ts or time.time(),
         }
 
-        def write(tx: ChainTx) -> int:
-            row = tx.insert("tool_calls", values)
-            if allowed_by:
-                tx.insert("allowed_calls", {"tool_call": row, "allowed_by": ", ".join(allowed_by)})
-            return row
-
-        return self._write(write)
+        allowed = (
+            (Insert("allowed_calls", {"allowed_by": ", ".join(allowed_by)}, {"tool_call": 0}),)
+            if allowed_by
+            else ()
+        )
+        return self._rows(session_id, Insert("tool_calls", values), *allowed)
 
     def append_decision(
         self,
@@ -599,7 +588,7 @@ class AuditStore(GuardedStore):
             ts=ts,
         )
         values = _model_call_values(session_id, turn_id, call)
-        return self._write(lambda tx: tx.insert("model_calls", values))
+        return self._rows(session_id, Insert("model_calls", values))
 
     def append_steer(
         self,

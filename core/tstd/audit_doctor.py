@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from .audit_chain import ChainReport
+from .audit_pending import JOURNAL_FILE
 from .audit_tamper import NOTE_FILE, TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .protocol import DiagnosticCheck
@@ -142,9 +143,50 @@ def _with_unreadable(row: DiagnosticCheck, report: ChainReport) -> DiagnosticChe
     )
 
 
+def waiting_text(waiting: int) -> str:
+    """The sentence saying write ops wait to be written (review round 7)."""
+    return (
+        f"{waiting} audit write{'s are' if waiting != 1 else ' is'} waiting to be written: "
+        "audit.db was locked or could not be written, so they are kept (in "
+        f"{JOURNAL_FILE} in the data folder while TST Desk is closed) and written first "
+        "once it can be."
+    )
+
+
+LOST_FIX = (
+    "Find out what held audit.db locked or kept it from being written (another program, "
+    "a full or read-only disk). Those writes are not in the log; restart TST Desk to "
+    "clear this."
+)
+
+
+def _with_kept(row: DiagnosticCheck, report: ChainReport) -> DiagnosticCheck:
+    """``row``, failing when write ops could not be kept, warning when some wait."""
+    if report.lost:
+        return DiagnosticCheck(
+            name="audit",
+            status="fail",
+            detail=(
+                f"{report.lost} audit write{'s' if report.lost != 1 else ''} could not be kept "
+                f"or written, so {'they are' if report.lost != 1 else 'it is'} not in the log. "
+                + (waiting_text(report.waiting) + " " if report.waiting else "")
+                + row.detail
+            ),
+            fix=f"{LOST_FIX} {row.fix}" if row.fix else LOST_FIX,
+        )
+    if not report.waiting:
+        return row
+    return DiagnosticCheck(
+        name="audit",
+        status="warn" if row.status == "ok" else row.status,
+        detail=f"{waiting_text(report.waiting)} {row.detail}",
+        fix=row.fix or "Close the program holding audit.db, or free the disk, then run Doctor.",
+    )
+
+
 def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
     """ok when intact and signed with a keychain key; warn or fail otherwise."""
-    return _with_unreadable(_chain_row(report), report)
+    return _with_kept(_with_unreadable(_chain_row(report), report), report)
 
 
 def _chain_row(report: ChainReport) -> DiagnosticCheck:
@@ -194,15 +236,20 @@ def audit_unreadable_row(error: Exception) -> DiagnosticCheck:
     )
 
 
-def audit_in_memory_row(unreadable: list[tuple[str, str]] | None = None) -> DiagnosticCheck:
+def audit_in_memory_row(
+    unreadable: list[tuple[str, str]] | None = None, waiting: int = 0
+) -> DiagnosticCheck:
     """This run's log is in memory: the file on disk was not read, so nothing is vouched for.
 
     It fails when a file whose spend is read cannot be (``unreadable``): every chat pauses.
+    ``waiting``: write ops in the journal, written at a start that has the file.
     """
     detail = (
         f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because the "
         "data folder is read-only, locked, or belongs to a newer TST Desk."
     )
+    if waiting:
+        detail += " " + waiting_text(waiting)
     fix = "Make the data folder writable (or update TST Desk), restart, and run Doctor again."
     if unreadable:
         return DiagnosticCheck(

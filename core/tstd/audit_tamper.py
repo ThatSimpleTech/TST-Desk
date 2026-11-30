@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import tempfile
 import threading
 from dataclasses import dataclass
@@ -35,7 +36,9 @@ log = get_logger("tstd.audit_tamper")
 
 NOTE_FILE = "audit.tampered.json"
 _SIDES = ("-wal", "-shm")
-Kind = Literal["tampered", "damaged"]
+#: ``unusable``: not a writable regular file at all (a directory, a FIFO); it
+#: holds no spend, so it is not among the kept databases (review round 7).
+Kind = Literal["tampered", "damaged", "unusable"]
 #: Every kept audit database's name begins with one of these.
 KEPT_PREFIXES = ("audit.db.tampered-", "audit.db.damaged-")
 #: How a note for a file that could not be moved begins.
@@ -75,6 +78,29 @@ def file_identity(path: Path) -> tuple[int, int] | None:
     except OSError:
         return None
     return (st.st_dev, st.st_ino)
+
+
+def unusable_path(path: Path) -> tuple[bool, str] | None:
+    """Why ``path`` cannot be the audit log, and whether it is a regular file; None if it can.
+
+    Nothing there (a new file is started) or a regular file this process can
+    read and write is usable. Review round 7: a directory, a FIFO, or a 0400
+    file at the path failed every write and every check.
+    """
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        return False, f"it could not be examined ({exc.strerror or type(exc).__name__})"
+    if stat.S_ISDIR(st.st_mode):
+        return False, "a directory was at the path, not a file"
+    if not stat.S_ISREG(st.st_mode):
+        return False, "something that is not a regular file (a FIFO, socket or device) was there"
+    if not os.access(path, os.R_OK | os.W_OK):
+        mode = stat.S_IMODE(st.st_mode)
+        return True, f"it cannot be read and written (its permissions are {mode:04o})"
+    return None
 
 
 def kept_files(data_dir: Path) -> list[Path]:
@@ -120,8 +146,10 @@ def set_aside_kept(path: Path, kind: Kind) -> Path | None:
             fields = {"path": str(path) + side, "error": exc.strerror or type(exc).__name__}
             log.warning("could not set an audit WAL file aside", extra={"extra_fields": fields})
     for name in ("", *_SIDES):
+        kept = base.with_name(base.name + name)
         with contextlib.suppress(OSError):
-            os.chmod(base.with_name(base.name + name), 0o600)
+            # A kept directory keeps its own contents reachable (review round 7).
+            os.chmod(kept, 0o700 if kept.is_dir() else 0o600)
     log.warning(
         "audit log not the one TST Desk made; kept aside",
         extra={"extra_fields": {"path": str(base), "kind": kind}},
