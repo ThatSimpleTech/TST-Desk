@@ -122,7 +122,7 @@ class GuardedStore:
             self._clear_unusable()
         memory = is_memory(self._live)
         before = None if memory else file_identity(self._live)
-        conn = connect(self._live)
+        conn = connect(self._live, self._busy_ms)
         try:
             if self._busy_ms is not None:
                 conn.execute(f"PRAGMA busy_timeout={self._busy_ms}")

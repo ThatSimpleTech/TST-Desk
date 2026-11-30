@@ -354,3 +354,24 @@ def test_an_export_while_a_write_is_kept_holds_that_write(db: Path) -> None:
     store.close()
     assert sorted(float(str(row["cost"])) for row in rows) == [1.0, 9.0]
     assert {row["source"] for row in rows} == {"audit.db", "kept audit writes"}
+
+
+def test_a_quit_that_must_reconnect_under_an_exclusive_lock_fits_the_budget(db: Path) -> None:
+    """Round 11: reconnecting while closing waited sqlite3's 5 s, past the budget."""
+    store = busy(AuditStore(db), 50)
+    store.record_session_attach("s1", "/ws", 1.0)
+    with locked(db), pytest.raises(sqlite3.OperationalError):
+        call(store, 9.0)  # kept: close tries it again
+    store._conn.close()  # the handle is gone: close has to reconnect
+    other = sqlite3.connect(db, isolation_level=None)
+    other.execute("PRAGMA locking_mode=EXCLUSIVE")
+    other.execute("BEGIN EXCLUSIVE")
+    try:
+        started = time.monotonic()
+        store.close()
+        took = time.monotonic() - started
+    finally:
+        other.rollback()
+        other.close()
+    assert took < SHUTDOWN_BUDGET_SECONDS / 2, took
+    assert read_lost_at_quit(db.parent) is not None  # the kept write is counted

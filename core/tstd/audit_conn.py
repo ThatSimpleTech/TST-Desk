@@ -49,8 +49,13 @@ def _create_owner_only(db_path: Path) -> None:
         os.close(os.open(db_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
 
 
-def connect(db_path: Path) -> sqlite3.Connection:
-    """A WAL connection with foreign keys on; the file and its WAL files owner-only."""
+def connect(db_path: Path, wait_ms: int | None = None) -> sqlite3.Connection:
+    """A WAL connection with foreign keys on; the file and its WAL files owner-only.
+
+    ``wait_ms`` bounds every lock wait while opening, sqlite3's own and the
+    WAL switch's, when not sqlite3's 5 s: a store closing must not wait 5 s
+    to reconnect (review round 11).
+    """
     memory = is_memory(db_path)
     if not memory:
         db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -59,8 +64,9 @@ def connect(db_path: Path) -> sqlite3.Connection:
     # asyncio.to_thread, whose worker pool is not one fixed thread.
     # Safety comes from the writer's single drain task serializing
     # every call, not from sqlite's thread affinity.
-    conn = sqlite3.connect(db_path, check_same_thread=False)
-    _wal(conn)
+    wait = 5.0 if wait_ms is None else wait_ms / 1000
+    conn = sqlite3.connect(db_path, check_same_thread=False, timeout=wait)
+    _wal(conn, wait)
     if not memory:
         # Owner-only (LIVE-08: it was 0644), with its WAL and shared-memory
         # files, which exist only once WAL is on. A file made by an older

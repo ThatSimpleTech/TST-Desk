@@ -21585,15 +21585,25 @@ row), `keychain_secret_tool.py` (Linux reads).
     named "this run (in memory)", not "audit.db" (that names the file).
   - *A kept write is not called lost.* The writer asks the store
     (`KeepingStore.was_kept(exc)`) whether a failed write was kept: if so
-    the session's `audit_write_failed` event says the database is locked or
-    busy, the write is kept and retried, and is lost only if TST Desk quits
-    first; a lost write still says activity is not being recorded, and is
-    told even after a kept one.
+    the session's `audit_write_failed` event says the database cannot be
+    written just now (locked, busy, or its folder cannot be written), the
+    write is kept and retried, and is lost only if TST Desk quits first; a
+    lost write still says activity is not being recorded, and is told even
+    after a kept one. A write past the 10,000 cap is lost, not kept: the
+    store's queue says whether it stored the op, and only a stored one is
+    "kept" (round 11).
   - *A flush of buffered calls tries every call* (found while fixing round
     10). A turn that ended without completing writes its buffered model
     calls in one op; the first that met a lock ended the loop, so the rest
     were neither written, kept nor counted. Each is now tried, so each is
-    kept or counted by the store, and the last error is reported.
+    kept or counted by the store; a lost call is reported before a kept one,
+    so a loss is never hidden behind "kept" (round 11).
+  - *A reconnect while closing waits the closing wait* (round 11). Opening a
+    connection (sqlite3's own wait and the WAL switch's retry) took the
+    usual 5 s even while closing, so a quit that had to reconnect under
+    another process's exclusive lock ran past the 5 s shutdown budget.
+    `audit_conn.connect` now takes the wait, and a store closing passes
+    `CLOSE_WAIT_MS`.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

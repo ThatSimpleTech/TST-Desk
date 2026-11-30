@@ -243,3 +243,62 @@ async def test_every_buffered_call_is_kept_when_the_first_meets_a_lock(tmp_path:
     )
     assert costs == [1.0, 2.0, 3.0]
     await writer.close()
+
+
+# ── Round 11: a write past the cap is lost; a flush tells a loss first ──
+
+
+async def test_a_write_past_the_cap_is_told_as_lost_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tstd.audit_pending
+
+    monkeypatch.setattr(tstd.audit_pending, "MAX_PENDING", 0)
+    db = audit_db_path(tmp_path)
+    store = busy(AuditStore(db), 50)
+    session = Session("/ws")
+    writer = AuditWriter(store)
+    writer.start()
+    writer.attach_session(session)
+    await writer._queue.join()
+    with locked(db):
+        writer._enqueue(
+            session.id,
+            lambda: store.append_model_call(session.id, None, "brain", "m", 1, 0, 1, 9.0),
+        )
+        await writer._queue.join()
+    (told,) = _errors(session)
+    assert "not being recorded" in told.message
+    report = store.verify_chain()
+    assert (report.waiting, report.lost) == (0, 1)
+    await writer.close()
+
+
+async def test_a_flush_tells_a_lost_call_before_a_kept_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tstd.audit_writer
+    from tests.test_audit_writer import make_record
+
+    store = AuditStore(audit_db_path(tmp_path))
+    session = Session("/ws")
+    writer = AuditWriter(store)
+    writer.start()
+    writer.attach_session(session)
+    await writer._queue.join()
+    lost = sqlite3.OperationalError("database or disk is full")
+    kept = sqlite3.OperationalError("database is locked")
+    raised = iter([lost, kept])
+
+    def failing(*_args: object, **_kwargs: object) -> None:
+        raise next(raised)
+
+    monkeypatch.setattr(tstd.audit_writer, "_write_model_call", failing)
+    monkeypatch.setattr(store, "was_kept", lambda exc: exc is kept)
+    for cost in (1.0, 2.0):
+        writer.record_model_call(session.id, make_record(cost=cost), is_classifier=False)
+    writer._flush_pending_model_calls(session.id)
+    await writer._queue.join()
+    (told,) = _errors(session)
+    assert "not being recorded" in told.message
+    await writer.close()

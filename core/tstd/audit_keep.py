@@ -90,9 +90,9 @@ class KeepingStore(GuardedStore):
         with self._write_lock:
             if self._locked_at_close:
                 # Closing, and audit.db was locked: close tries once more.
-                self._pending.keep(op)
                 quitting = sqlite3.OperationalError("database is locked (TST Desk is quitting)")
-                self._kept_error = quitting
+                # Past the cap the op is lost, not kept: the writer must say so (round 11).
+                self._kept_error = quitting if self._pending.keep(op) else None
                 raise quitting
             self._short_wait()
             try:
@@ -101,8 +101,7 @@ class KeepingStore(GuardedStore):
                 return self._write_one(op)
             except BaseException as exc:
                 if self._guarded() and cannot_yet(exc):
-                    self._pending.keep(op)
-                    self._kept_error = exc
+                    self._kept_error = exc if self._pending.keep(op) else None
                     self._locked_at_close = self._closing
                 elif isinstance(exc, Exception) and not isinstance(exc, sqlite3.IntegrityError):
                     self._pending.lose(1, f"an audit write could not be recorded: {said(exc)}")

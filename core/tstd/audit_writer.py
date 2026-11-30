@@ -308,15 +308,21 @@ class AuditWriter:
         def _op() -> None:
             # Every call is tried (review round 10): one kept on a lock must not
             # leave the rest unwritten, unkept and uncounted. The store keeps or
-            # counts each; the last error is reported, as it says how things stand.
-            last: Exception | None = None
+            # counts each; a lost one is reported before a kept one (round 11).
+            lost: Exception | None = None
+            kept: Exception | None = None
             for rec in buffered:
                 try:
                     _write_model_call(self._store, sid, None, rec, is_classifier=False)
                 except Exception as e:
-                    last = e
-            if last is not None:
-                raise last
+                    if self._was_kept(e):
+                        kept = e
+                    elif lost is None:
+                        lost = e
+            if lost is not None:
+                raise lost
+            if kept is not None:
+                raise kept
 
         self._enqueue(sid, _op)
 
@@ -540,7 +546,8 @@ class AuditWriter:
         self._told = "kept" if kept else "lost"
         if kept:
             message = (
-                f"The audit database is locked or busy ({error}). The write is kept and "
+                f"The audit database cannot be written just now ({error}: it is locked "
+                "or busy, or its folder cannot be written). The write is kept and "
                 "retried while TST Desk runs, and is lost only if TST Desk quits before "
                 "it can be written (Doctor's audit row says how many are waiting)."
             )

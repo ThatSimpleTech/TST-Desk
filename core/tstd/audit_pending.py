@@ -45,12 +45,14 @@ class PendingWrites:
         with self._lock:
             return iter(list(self._ops))
 
-    def keep(self, op: WriteOp) -> None:
+    def keep(self, op: WriteOp) -> bool:
+        """Keep ``op``; False when it was lost instead (too many are waiting)."""
         with self._lock:
             if len(self._ops) >= MAX_PENDING:
                 self.lose(1, "an audit write could not be kept: too many are waiting")
-                return
+                return False
             self._ops.append(op)
+            return True
 
     def head(self) -> WriteOp | None:
         with self._lock:

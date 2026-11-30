@@ -33,7 +33,7 @@ def test_a_reopen_that_hits_a_lock_does_not_set_a_healthy_log_aside(
         AuditStore(db).close()  # another opener sets it aside and starts a new audit.db
         assert len(kept_files(db)) == 1
 
-        def refuse(_path: Path) -> sqlite3.Connection:
+        def refuse(_path: Path, _wait_ms: int | None = None) -> sqlite3.Connection:
             raise sqlite3.OperationalError(error)
 
         with monkeypatch.context() as m:

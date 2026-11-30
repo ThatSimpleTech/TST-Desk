@@ -33,8 +33,9 @@ _FORGE = "CREATE TRIGGER forge AFTER INSERT ON turns BEGIN SELECT 1; END;"
 def db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """The audit.db path; every connection the store opens waits 50 ms on a lock, not 5 s."""
 
-    def short(path: Path) -> sqlite3.Connection:
-        conn = real_connect(path)
+    def short(path: Path, wait_ms: int | None = None) -> sqlite3.Connection:
+        # Opening waits 50 ms too (connect's wait, review round 11).
+        conn = real_connect(path, 50 if wait_ms is None else min(wait_ms, 50))
         conn.execute("PRAGMA busy_timeout=50")
         return conn
 
@@ -54,7 +55,7 @@ def locked(db: Path) -> Iterator[None]:
         other.close()
 
 
-def refuse(_path: Path) -> sqlite3.Connection:
+def refuse(_path: Path, _wait_ms: int | None = None) -> sqlite3.Connection:
     raise sqlite3.OperationalError("database is locked")
 
 

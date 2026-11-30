@@ -126,11 +126,11 @@ def test_one_passing_error_on_reopen_never_sends_a_write_elsewhere(
     real = audit_guard.connect
     calls: list[Path] = []
 
-    def flaky(path: Path) -> sqlite3.Connection:
+    def flaky(path: Path, wait_ms: int | None = None) -> sqlite3.Connection:
         calls.append(path)
         if len(calls) == 1:
             raise sqlite3.OperationalError("disk I/O error")
-        return real(path)
+        return real(path, wait_ms)
 
     try:
         kept = _moved_by_another(db, how)
@@ -154,7 +154,7 @@ def test_a_locked_path_keeps_the_write_for_the_next_one_and_writes_it_nowhere_el
     db = tmp_path / "audit.db"
     writer = _writer(db)
 
-    def locked(_path: Path) -> sqlite3.Connection:
+    def locked(_path: Path, _wait_ms: int | None = None) -> sqlite3.Connection:
         raise sqlite3.OperationalError("database is locked")
 
     try:
