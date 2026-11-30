@@ -356,15 +356,21 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     holds the rows of the files on disk and this run's (source "this run (in memory)"), and
     refuses only when a file on disk cannot be read, as Doctor's row fails then.
   - **Settings → Audit** shows the log itself: tool calls (with the allow list entries that let
-    one run without asking), decisions, classifier judgments, hook runs, network egress and
-    model calls, newest first, filtered by session, tool, class, outcome, allow list entry and
-    date, with the chain check at the top. Its export (CSV or JSONL, or
-    `tst audit export --format csv --since 2026-11-01`) holds every matching row and starts
+    one run without asking, and each call's approval), approvals, decisions, classifier
+    judgments, hook runs, network egress and model calls, newest first, filtered by session,
+    tool, class, outcome, approver, allow list entry and date, with the chain check at the top.
+    Every approval is recorded with who decided it and from which device: this computer's
+    window, the OS notification, the CLI, a phone or another computer by the name it was paired
+    with, never a token, key or address; each is a chained row like any other. Its export
+    (CSV or JSONL, or `tst audit export --format csv --since 2026-11-01`) holds every
+    matching row and starts
     with the chain check; unlike the usage export, a log whose chain is broken still exports,
     marked broken in that header, because those rows are the evidence. Both read `audit.db`
     and every kept file, each row naming its file, and only on this computer: a phone or
-    another computer is refused. Approvals are not yet recorded with who approved them or from
-    which device, so the view cannot show that ([docs/configuration.md](docs/configuration.md#the-audit-view-and-its-export-no-setting)).
+    another computer is refused ([docs/configuration.md](docs/configuration.md#the-audit-view-and-its-export-no-setting)).
+  - an audit log a newer TST Desk wrote (a schema version this build does not know) is opened
+    read-only, not set aside as changed: this run records in memory and Doctor says the log is
+    not checked here. "Tampered" means a changed or broken log, never an older build.
 - **The agent cannot rewrite its own rules.** `AGENTS.md`, `CLAUDE.md` and `.tst/rules/**` are
   refused by the filesystem tool itself ([`tools/boundary.py`](core/tstd/tools/boundary.py)),
   ahead of the workspace check and ahead of any approval — so no `writable_paths` grant can open

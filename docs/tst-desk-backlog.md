@@ -15925,13 +15925,13 @@ The report's "Fix first" item 12: SETREST-36, DOCS-25, ENTERPRISE-02, STATES2-01
 
 ### TD-5421 — An audit view and export (DOCS-25)
 
-- [ ] An Audit view shows tool calls, decisions, approvals (who, from which device), judgments, hook runs, network egress and model calls, filtered by session, tool, class, decision, approver, date.
+- [x] An Audit view shows tool calls, decisions, approvals (who, from which device), judgments, hook runs, network egress and model calls, filtered by session, tool, class, decision, approver, date.
 - [x] CSV or JSONL export of the filtered rows, with the chain check in its header; `tst audit export`.
 - [x] `get_audit_rows` / `audit_rows` are loopback-only and paged.
 
-Open: the view shows every kind but approvals, and filters by every field but the approver. The audit log does not record who approved a call or from which device (`allowed_calls` holds only the allow list entry that let a call run, shown as "Allowed by"). Recording approvals needs a new chained table (an audit schema step): asked of the manager.
+Approvals are recorded in a chained `approvals` table (schema v10, the manager's decision): outcome, the approver's device kind and name or id, a deny reason, time. A newer audit schema opens read-only, not as tampered. DATA_FORMAT stays 2: v9 to v11 ship together in 0.5.14.
 
-**Size:** 5 · **Status:** In progress
+**Size:** 5 · **Status:** In review
 
 ### TD-5423 — A worker's tool calls are in the audit log and Activity (STATES2-01)
 

@@ -21893,3 +21893,87 @@ and opened with `O_EXCL`; `tst audit export -o` narrows an existing file to
 (and asks again for a lost page once it is back), clears rows, cursor and
 check when the filters change, offers no Load more after a failed reload, and
 lists a row once. The date inputs show the dates the store filters by.
+
+## 2026-11-30 — TD-5421: an approvals table, schema v10 (Class B, the manager's decision)
+
+The manager decided the open question: TD-5421 adds the table criterion 1
+needs. "Record the approver as a device kind plus name or id ... Never store a
+token or key in it. Cover it in the chain check and the export."
+
+**The table.** `approvals` (chained, insert-only): `session_id` (references
+`sessions`), `tool_call_id`, `outcome`, `approver_kind`, `approver`, `reason`,
+`ts`, and the chain columns, made in the table from the start. One row per
+decided approval, written by the session's audit writer (the same chained
+insert, kept on a lock like every write). Covered by every part of TD-5420:
+`DATA_COLUMNS` / `ROWID_ALIAS` / `CHAINED_TABLES`, the expected structure from
+`MIGRATIONS`, verification, kept writes, set-aside files, Doctor, the view
+and the export.
+
+**Outcome values**, the ones the daemon really has: `approved`, `denied`
+(Approve, Deny, or Always allow refused by a stricter `never` rule, with that
+rule as the reason), `always_allowed` (a rule was saved; Always allow that
+saved none, for a worker's call or an untrusted config, is `approved`),
+`skip_all` (the skip-all switch released it), `stopped` (Stop answered the
+card), `timed_out` (`approval_timeout_seconds`). A cancelled session's parked
+call is not recorded: it was never decided, and the call never ran.
+
+**Approver kinds**, the ones the daemon can tell apart from the connection:
+`window` (loopback with the window's `local_card` hello feature),
+`os_notification` (the window's Approve or Deny with `via: "os_notification"`,
+which the main window adds for the notification's buttons, TD-5320; believed
+only from the window), `cli` (any other loopback client: `tst run`, `tst attach`,
+a script), `phone` and `paired_computer` (named by the paired-device record;
+its id when the record is gone), `remote_token` (the legacy token, no device),
+and `tst_desk` (no person: a timeout, or a Stop with no connection). The
+manager's list named the first five; the last two exist in the daemon, so they
+are recorded as what they are rather than folded into another kind. Questions
+(`ask_user`) and plan reviews are not approvals in the code and are not
+recorded here; questions keep their own `questions` table.
+
+**Join.** A tool call's approval is the newest `approvals` row of the same
+file with its session and tool call id: the approval is written before the
+call's row, which is written when it finishes. An approval in one file and its
+call in another (a set-aside between them) shows as the approval row only.
+
+**The view.** The allow-list text, called `approver` before, is now
+`allowed_by`, with its own filter; `approver` is the device name, and the
+approver filter matches the kind or the name. New row fields:
+`approval_outcome`, `approver_kind`, `approver`, `approval_ts`; a new kind,
+`approval`, lists each decision (a denied call has no tool call row).
+
+**The genesis of a table added after v9.** "A table a later migration adds must
+insert its own genesis row in that migration" could not hold: a migration
+cannot sign, and an unsigned genesis fails Doctor. Instead the chain makes a
+signed genesis, the first time it is used, for a table a step after v9 added,
+while that table is empty (`Chain._late_genesis`). One with rows and no
+genesis is still reported removed. It opens no gap: such a table starts empty,
+so its genesis covers no row, and emptying it is removing its newest rows,
+which the chain does not claim to detect. `SCHEMA_V9` now alters only the
+eleven tables it always did, so its SQL, and every v9 database, stay the same.
+
+**DATA_FORMAT stays 2.** By the manager's decision, schema v9 (the chain), v10
+(this) and v11 (TD-5423) ship together in 0.5.14 under DATA_FORMAT 2: no
+release has v9 without v10, so there is no older build to protect with a
+format bump.
+
+## 2026-11-30 — TD-5421: a newer audit schema is read-only, not tampered (Class B, the manager's decision)
+
+"A build that meets a newer audit schema than it knows should open the log
+read-only and say so, not set it aside as 'tampered'. Tampered should mean a
+broken chain, not an older build."
+
+An `audit.db` whose `schema_migrations` holds a version greater than
+`len(MIGRATIONS)` is peeked at read-only before it is opened
+(`audit_open.py`), and opened the way a newer data folder is: this run
+records in memory, spend and the Audit view read the file from disk
+read-only, nothing in it changes, and Doctor's audit row says it was written
+by a newer TST Desk and is not checked here (warn). The guard applies the same
+rule to a file put at the path while running (`GuardedStore._problem`). A log
+at a known version whose structure differs is still set aside as tampered.
+This replaces TD-5420's "a row in the file claiming it is not believed".
+
+Bumping the stored version to hide an edit gives the same "not checked" row
+as marking the folder newer in `data_version.json`, which anyone who can write
+the folder can already do, so it opens no new gap: the log is then not
+vouched for, and Doctor says so.
+

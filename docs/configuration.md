@@ -1717,6 +1717,12 @@ only be checked there). The usage export refuses whenever Doctor's row fails
 for the rows themselves (writes lost at a quit, a full disk or past the 10,000
 do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
 row naming its file in a `source` column, so it adds up to the usage report.
+An `audit.db` a newer TST Desk migrated past this build's last schema step
+(its `schema_migrations` names a version this build does not know) is opened
+read-only, not set aside: this run records in memory, spend and the Audit view
+read the file from disk, nothing in it changes, and Doctor's audit row says it
+was written by a newer TST Desk and is not checked here. A log at a version
+this build knows whose structure differs is still set aside as tampered.
 A run whose audit log is in memory says the file was not checked; its export
 holds the files on disk and this run's rows (source "this run (in memory)"),
 and refuses only when a file on disk cannot be read. An edit,
@@ -1728,14 +1734,35 @@ owner-only (0600).
 
 ### The Audit view and its export (no setting)
 
-**Settings → Audit** (TD-5421) reads the audit log back: tool calls, decisions
-(the agent's Class A/B/C log), classifier judgments, hook runs, network egress
-and model calls, newest first, in one list. A row opens to everything it holds
-and the file it was read from. Filters: kind, session, tool (a judgment's
-connector counts as its tool), class, decision (the outcome: a tool call's
-`success`, `error` or `refused`, a judgment's label, a hook's result, an egress
-`allow` or `deny`), allowed by (part of the shell allow list entry that let a
-tool call run without asking) and a date range in local days. A filter a kind
+**Settings → Audit** (TD-5421) reads the audit log back: tool calls, approvals,
+decisions (the agent's Class A/B/C log), classifier judgments, hook runs,
+network egress and model calls, newest first, in one list. A tool call shows
+its approval on its line (for example "Approved · Phone Pixel"): the outcome,
+who decided it and from which device; its detail adds when. A row opens to
+everything it holds and the file it was read from.
+
+Every pending approval that is decided is recorded, once, in the audit log's
+`approvals` table: the outcome (`approved`, `denied`, `always_allowed`,
+`skip_all` when the skip-all switch released it, `stopped` when Stop answered
+it, `timed_out` after `approval_timeout_seconds`), the approver's device kind
+(`window`, `os_notification` for the OS notification's Approve or Deny, `cli`
+for `tst run`, `tst attach` or any other client on this computer, `phone`,
+`paired_computer`, `remote_token` for the legacy remote token, `tst_desk` when
+no person decided, as on a timeout), the device's name (a phone's or another
+computer's as it was paired; its id if the pairing is gone), a deny reason, and
+the time. It never holds a token, a key, a pairing secret or an address, and
+the name and reason pass through the credential redactor. A question
+(`ask_user`) and a plan review are not approvals and stay in their own records.
+A tool call's approval is read from the same file as the call; an approval row
+shows on its own too, so one whose call never ran (a denial) is still listed.
+
+Filters: kind, session, tool (a judgment's connector counts as its tool),
+class, decision (the outcome: a tool call's `success`, `error` or `refused`,
+an approval's outcome, a judgment's label, a hook's result, an egress `allow`
+or `deny`), approver (part of the approver's device kind or name: "phone",
+"window", "OS notification", a device's name), allowed by (part of the shell
+allow list entry that let a tool call run without asking) and a date range in
+local days. A filter a kind
 has no field for (a tool for a model call) leaves that kind out. Pages hold 100
 rows; **Load more** asks for the next, by a cursor, so rows recorded meanwhile
 never shift a page. The hash chain check (the same one Doctor runs) is shown at
@@ -1754,9 +1781,7 @@ that is not text, a BLOB) makes that file an error, never a row a filter
 quietly dropped. Only a kept file older than a table may lack it. A write a
 lock kept in memory sorts where it will land in `audit.db`, so a page does
 not show it twice when it lands between pages. Every text value is passed
-through the credential redactor again on the way out. Approvals are not yet
-recorded with who approved a call or from which device, so the view cannot
-filter by them; what it can show is the allow list entry that let a call run.
+through the credential redactor again on the way out.
 
 **Export** (CSV or JSONL in the view; `tst audit export` from a shell) writes
 every row the filters match, its text whole, to
@@ -1768,8 +1793,9 @@ written. The file starts with the chain check:
 - JSONL: the first line is `{"chain": {"status": …, "detail": …, "first_bad": …,
   "rows_checked": …, "unsigned": …, "unchecked": …, "set_aside": […],
   "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
-  `session_id`, `tool`, `decision_class`, `decision`, `approver`,
-  `tool_call_id`, `summary`, `source`, `id`, `detail`).
+  `session_id`, `tool`, `decision_class`, `decision`, `allowed_by`,
+  `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
+  UTC), `tool_call_id`, `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
   `chain_detail`, …) and the second holds its values; the third is the rows'
   header and every later line a row, with `detail` as JSON. There is no `#`
@@ -1796,7 +1822,8 @@ uv run tst audit export --session <session id> --class C          # JSONL to std
 
 `--since` and `--until` take a date or a date and time (local unless an
 offset is given; `--until` is exclusive), and `--session`, `--tool`,
-`--class`, `--decision` and `--approver` match as in the view. The CLI talks to
+`--class`, `--decision`, `--approver` (device kind or name) and `--allowed-by`
+(allow list entry) match as in the view. The CLI talks to
 the daemon on this computer, like `tst run`; the daemon writes the file and the
 CLI copies it to `-o` (owner-only, a file already there made 0600 before it is
 written) or stdout, and says on stderr how
