@@ -607,6 +607,9 @@ def _mcp_server_lines(server_id: str, spec: McpServerConfig) -> list[str]:
     # TD-5136: the off-box opt-in is hand-set too.
     if spec.allow_remote:
         block.append("      allow_remote: true")
+    # TD-5424: so is opting out of the proxy.
+    if not spec.use_proxy:
+        block.append("      use_proxy: false")
     for key, mapping in (("env", spec.env), ("headers", spec.headers)):
         if mapping:
             block.append(f"      {key}:")

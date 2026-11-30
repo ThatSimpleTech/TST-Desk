@@ -1577,6 +1577,27 @@ command would start as soon as the agent wrote a file. An autonomous session sta
 commands run only in its container, and a server has no container path yet), so it gets no
 diagnostics and the tools refuse. A Grok-engine session has its own loop and uses none of this.
 
+### `network`
+
+How the daemon and the desktop updater reach the network (TD-5424). Both
+trust the operating system's certificate store (the macOS keychain, the
+Windows certificate store, the system bundle on Linux) as well as their own
+built-in list, so a TLS-inspecting proxy whose root your organisation has
+installed works with no setting. These two keys are for when it has not, or
+when a GUI-launched app does not see the proxy your shell uses.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `ca_file` | path | *none* | A PEM bundle trusted as well as the OS store: your organisation's root certificate, say. A leading `~` is your home folder (`~name` is not expanded). The daemon loads it first, then passes a bundle of the system's own roots (on Windows, the public roots TST Desk ships; Windows' own store is trusted anyway) and this file as `SSL_CERT_FILE` (kept in your cache folder: `SSL_CERT_FILE` replaces an OpenSSL client's roots, and this keeps them); a file that is missing or not PEM is not used, and Doctor says why. A file changed while TST Desk runs is checked again before the next connection. The updater adds each certificate; a file it cannot read, or that holds no PEM certificate, stops its check with a message naming the file. |
+| `proxy` | URL | *none* | An `http://` or `https://` proxy for outbound requests: model providers, web search, hosted MCP servers and the updater. It may not hold a user name or password (no secret goes in config.yaml); a proxy that needs one is set in `HTTPS_PROXY`. An IPv6 address with a zone (`%`) is not supported. A loopback address (a model on this computer), a paired computer on the tailnet, and `web_fetch` (which pins each address it checks) never go through it; children that inherit it (MCP servers, hooks, the shell) get `NO_PROXY` with this computer's addresses added. Unset, the daemon takes `HTTPS_PROXY`/`HTTP_PROXY` or, on macOS and Windows, the system proxy; the updater takes `HTTPS_PROXY`/`HTTP_PROXY` only. A change from Settings applies it and reconnects running MCP servers; a hand edit takes effect at the next start, or sooner when a Settings change re-reads the file. |
+
+Doctor makes one TLS request to each hosted model host (the host each model's
+key really calls, up to six; it says how many it left out) and says which
+certificate is not trusted, or which host could not be reached. Other services
+are not contacted. The
+`SSL_CERT_FILE` environment variable still works when the daemon is started
+from a shell; `network.ca_file` is the way that also reaches the desktop app.
+
 ### `remote`
 
 Opt-in bind on a Tailscale address (TD-3601). Empty is off: the daemon
@@ -1873,6 +1894,7 @@ loaded five tools.
 | `read_only_tools` | list of strings | `[]` | The server's tools, by the name the server gives them (not the `<id>__` name), that only read (TD-5123). Read-only plan mode lets these run and refuses every other tool of the server. Only this list counts: a server's own `readOnlyHint` is not trusted. Names are matched exactly, no globs. It changes nothing outside plan mode: a listed tool still asks like any MCP tool. Settings keeps it when it toggles or edits the server. |
 | `env` | mapping of name → string | `{}` | stdio only. This server's own environment values, given to its child and no other process. Names are `[A-Za-z_][A-Za-z0-9_]*`. A value is a literal or `keychain:<entry>` (entry: lowercase letters, digits, `_` and `-`, at most 64). Numbers become strings; a YAML boolean is refused, so quote it. A value may not hold a line break or NUL. These are set last, over anything inherited. |
 | `inherit_env` | list of names | `[]` | stdio only. Variables from the daemon's own environment that this server needs, by name (TD-5304). A stdio server gets an allow-list, not the daemon's environment: the list the MCP SDKs use (POSIX: `HOME`, `LOGNAME`, `PATH`, `SHELL`, `TERM`, `USER`; Windows: `APPDATA`, `COMSPEC`, `HOMEDRIVE`, `HOMEPATH`, `LOCALAPPDATA`, `PATH`, `PATHEXT`, `PROCESSOR_ARCHITECTURE`, `PROGRAMDATA`, `PROGRAMFILES`, `PROGRAMFILES(X86)`, `PROGRAMW6432`, `SYSTEMDRIVE`, `SYSTEMROOT`, `TEMP`, `USERNAME`, `USERPROFILE`, `WINDIR`), plus `LANG`, `LANGUAGE`, every `LC_*`, `TMPDIR` and `TZ` (Windows: `TMP`, `TZ`), and `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` and `ALL_PROXY` in either case when the value carries no password. A value that is an exported shell function is never passed. Anything else, such as `NODE_OPTIONS`, `JAVA_HOME`, `PYTHONPATH` or a token exported in your shell profile, is passed only when named here, and then whatever it looks like. Names are `[A-Za-z_][A-Za-z0-9_]*`, or `PROGRAMFILES(X86)`; on Windows they match in any case. A server that fails to start says to look here. Config only; the Settings form keeps the list while the command stays the same. |
+| `use_proxy` | bool | `true` | Whether this server goes through `network.proxy` (or the proxy the daemon was started with): a hosted http server's requests, or a stdio server's `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY`/`ALL_PROXY` (TD-5424). `false` keeps it direct. A loopback http server is always direct. Config only; a Settings save keeps it. |
 | `headers` | mapping of name → string | `{}` | http only. Extra headers on every request to this server, same value rules as `env`. Names are HTTP field names, one spelling each (case is ignored). `Accept`, `Connection`, `Content-Length`, `Content-Type`, `Host`, `Transfer-Encoding` and MCP's own `MCP-Protocol-Version`, `Mcp-Session-Id`, `Mcp-Method`, `Mcp-Name` and `Mcp-Param-*` are TST Desk's own and are refused. Another `Mcp-` name, such as a server's `Mcp-Api-Key`, is allowed (TD-5161). |
 
 <!-- verify: model -->

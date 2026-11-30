@@ -20,6 +20,7 @@ dependencies = [
     # it is imported at module level, so PyInstaller's analysis sees it.
     "segno>=1.6",
     # zoneinfo has no tz database on Windows; job time zones need one (TD-3808).
+    "truststore>=0.10.4",
     "tzdata>=2024.1; sys_platform == 'win32'",
     "websockets>=17.0.1",
 ]

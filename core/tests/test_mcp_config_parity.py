@@ -39,6 +39,7 @@ EVERY_FIELD: dict[str, dict[str, Any]] = {
         "headers": {},
         "read_only_tools": ["list_files", "read_file"],
         "allow_remote": False,
+        "use_proxy": False,
     },
     "http": {
         "transport": "http",
@@ -53,6 +54,7 @@ EVERY_FIELD: dict[str, dict[str, Any]] = {
         "headers": {"Authorization": "keychain:bearer", "X-Team": "tools"},
         "read_only_tools": ["search"],
         "allow_remote": True,
+        "use_proxy": False,
     },
 }
 
@@ -62,7 +64,13 @@ EVERY_FIELD: dict[str, dict[str, Any]] = {
 SENT_BY_SETTINGS = {"transport", "command", "url", "enabled"}
 # ``inherit_env`` is bound tighter still: to the command (TD-5304).
 BOUND_TO_THE_HOST = {"allow_remote", "env", "headers", "inherit_env"}
-CARRIED = {"timeout_seconds", "startup_timeout_seconds", "max_call_seconds", "read_only_tools"}
+CARRIED = {
+    "timeout_seconds",
+    "startup_timeout_seconds",
+    "max_call_seconds",
+    "read_only_tools",
+    "use_proxy",
+}
 
 
 def _config(tmp_path: Path) -> Path:

@@ -26,10 +26,18 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 
 import websockets.exceptions
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp, managed_guard
+from . import (
+    cu_gate,
+    cu_stopfile,
+    data_backup,
+    fast_switch,
+    keychain_mcp,
+    managed_guard,
+    network_trust,
+)
 from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -1008,6 +1016,48 @@ def _win_parent_alive(pid: int) -> bool:
         return True
 
 
+_TLS_HOSTS = 6
+
+
+def _tls_row(
+    results: list[network_trust.TlsResult],
+    problems: Sequence[str] = (),
+    skipped: int = 0,
+) -> DiagnosticCheck:
+    """One Doctor row for the network settings and the hosts reached over TLS (TD-5424)."""
+    more = f" ({skipped} more not checked)" if skipped else ""
+    if problems:
+        return DiagnosticCheck(
+            name="tls",
+            status="fail",
+            detail="; ".join(problems),
+            fix="Point network.ca_file in config.yaml at a PEM file of certificates.",
+        )
+    if not results:
+        return DiagnosticCheck(name="tls", status="skip", detail="no hosted model set up")
+    bad = [r for r in results if r.certificate]
+    unreachable = [r for r in results if not r.ok and not r.certificate]
+    if bad:
+        return DiagnosticCheck(
+            name="tls",
+            status="fail",
+            detail="; ".join(r.detail for r in bad) + more,
+            fix="Add your organisation's root certificate to this computer's certificate store, "
+            "or set network.ca_file in config.yaml to a PEM file that holds it.",
+        )
+    if unreachable:
+        return DiagnosticCheck(
+            name="tls",
+            status="warn",
+            detail="; ".join(r.detail for r in unreachable) + more,
+            fix="If your network needs a proxy, set network.proxy in config.yaml.",
+        )
+    hosts = ", ".join(r.host for r in results)
+    return DiagnosticCheck(
+        name="tls", status="ok", detail=f"certificates trusted for {hosts}{more}"
+    )
+
+
 def _check_sandbox() -> DiagnosticCheck:
     """The shell sandbox's backend and level, probed afresh (TD-5294).
 
@@ -1348,6 +1398,8 @@ class Daemon:
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
         self._start_step("read config.yaml")
         _name_log_hosts(self.config)
+        # TD-5424: the OS certificate store, network.ca_file, network.proxy.
+        network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -1638,6 +1690,8 @@ class Daemon:
         Unbound loopback stays keyless (TD-1801). Unbound remote uses
         the historical ``openrouter`` keychain account.
         """
+        # TD-5424: a CA file removed since start is no longer passed on.
+        await asyncio.to_thread(network_trust.recheck)
         retry_cfg = RetryConfig(
             max_retries=self.config.provider_retry.max_retries,
             initial_delay=self.config.provider_retry.initial_delay,
@@ -1993,9 +2047,13 @@ class Daemon:
             for cid, name in items
         ]
 
-    def _reload_user_config(self) -> None:
-        """Re-read this daemon's config.yaml, keep the live preset, drop clients."""
+    def _reload_user_config(self, *, reconnect_mcp: bool = True) -> None:
+        """Re-read this daemon's config.yaml, keep the live preset, drop clients.
+
+        ``reconnect_mcp=False``: the caller reloads MCP itself right after.
+        """
         loaded = call_config_loader(load_config, self.config_path)
+        network_before = self.config.network
         self.config_trouble = None  # the file loads again
         live = self.config.active_preset
         # A live preset the file no longer has (or none yet, TD-5172) falls
@@ -2003,10 +2061,27 @@ class Daemon:
         keep = live if live in loaded.presets else loaded.active_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
         _name_log_hosts(self.config)
+        # TD-5424: the OS certificate store, network.ca_file, network.proxy.
+        network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        if reconnect_mcp and self.config.network != network_before:
+            # MCP clients and stdio children took the old settings when they
+            # started: start them again (review of TD-5424). Provider
+            # clients are dropped below and rebuilt on next use.
+            self._reconnect_mcp()
         # TD-5295: the trust card judges a repo's sandbox against this.
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
         self._drop_provider_clients()
+
+    def _reconnect_mcp(self) -> None:
+        """Reload MCP servers in the background, if any were started."""
+        if not self._mcp.started:
+            return  # none started yet: they start with the new settings
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return  # no loop yet: servers start with the new settings
+        self._tasks.append(loop.create_task(self._mcp.reload(self.config.mcp), name="mcp-network"))
 
     async def _refresh_model_cards(
         self, preset: str, tier: str | None, *, auto: bool = False
@@ -2373,6 +2448,8 @@ class Daemon:
         the caller already chose it.
         """
         await resolve_tier_slugs(self.config)
+        # TD-5424: a CA file changed since start is followed before a client.
+        await asyncio.to_thread(network_trust.recheck)
         if credential and api_key is None:
             # TD-5182: a saved key is tested only where it is already sent.
             target = probe or key_probe(self.config, credential)
@@ -2686,6 +2763,38 @@ class Daemon:
             ),
         ]
 
+    async def _check_tls(self) -> DiagnosticCheck:
+        """One TLS request to each hosted model host (TD-5424).
+
+        Only the models the person added (presets and their backups), not
+        every ``base_url`` the config could name: a feature that is off is
+        not contacted (review of TD-5424). Doctor runs only when asked.
+        """
+        urls: list[str] = []
+
+        def walk(node: object) -> None:
+            # Every tier and backup, at the host it really calls: a key's
+            # own host replaces the tier's (review round 15).
+            if isinstance(node, TierConfig):
+                # A malformed URL is not probed (review round 16).
+                with contextlib.suppress(ValueError):
+                    urls.append(resolve_base_url(self.config, node))
+            if isinstance(node, BaseModel):
+                for name in type(node).model_fields:
+                    walk(getattr(node, name))
+            elif isinstance(node, dict):
+                for value in node.values():
+                    walk(value)
+            elif isinstance(node, list | tuple):
+                for item in node:
+                    walk(item)
+
+        walk(self.config.presets)
+        hosts = network_trust.https_hosts(urls)
+        checked = hosts[:_TLS_HOSTS]
+        results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))
+        return _tls_row(results, network_trust.problems(), len(hosts) - len(checked))
+
     async def _diagnostics_report(self) -> DiagnosticsReport:
         """Run the doctor checks (TD-1104) and return the report.
 
@@ -2695,6 +2804,8 @@ class Daemon:
         worker threads; the live provider probe is the only slow row (one
         token, worst case the provider timeout).
         """
+        # TD-5424: a CA file removed since start is named, not raised.
+        await asyncio.to_thread(network_trust.recheck)
         checks: list[DiagnosticCheck] = [
             # The reply itself proves reachability; the row carries versions
             # so a pasted report is self-describing.
@@ -2755,6 +2866,7 @@ class Daemon:
         checks.append(managed_guard.doctor_row(self.config))
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
+        checks.append(await self._check_tls())
         checks.append(
             await asyncio.to_thread(_check_grok, self.config.engine.binary, self.config.engine.kind)
         )
@@ -5574,6 +5686,8 @@ class Daemon:
                     max_call_seconds=prior.max_call_seconds if prior else None,
                     # Nor the plan-mode read-only list (TD-5123).
                     read_only_tools=list(prior.read_only_tools) if prior else [],
+                    # Nor the proxy opt-out (TD-5424), hand-set too.
+                    use_proxy=prior.use_proxy if prior else True,
                     # Nor the off-box opt-in (TD-5136), which is hand-set.
                     allow_remote=prior.allow_remote if prior and kept else False,
                     # Nor env or headers (TD-5110): only set_mcp_secret edits
@@ -5595,7 +5709,7 @@ class Daemon:
                 await forget_server_secrets(msg.id, prior)
                 self._invalidate_stored_probe()
             try:
-                self._reload_user_config()
+                self._reload_user_config(reconnect_mcp=False)
             except ConfigError as e:
                 return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
             await self._mcp.reload(self.config.mcp)
@@ -5617,7 +5731,7 @@ class Daemon:
                 await forget_server_secrets(msg.id, removed)
                 self._invalidate_stored_probe()
             try:
-                self._reload_user_config()
+                self._reload_user_config(reconnect_mcp=False)
             except ConfigError as e:
                 return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
             await self._mcp.reload(self.config.mcp)
@@ -7007,7 +7121,7 @@ class Daemon:
                 extra={"extra_fields": {"server_id": server_id, "device_id": device_id}},
             )
         try:
-            self._reload_user_config()
+            self._reload_user_config(reconnect_mcp=False)
         except ConfigError as e:
             return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         await self._mcp.reload(self.config.mcp)
@@ -7872,7 +7986,7 @@ class Daemon:
         finally:
             self._invalidate_stored_probe()
         try:
-            self._reload_user_config()
+            self._reload_user_config(reconnect_mcp=False)
         except ConfigError as e:
             return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         await self._mcp.reload(self.config.mcp)
@@ -7952,7 +8066,7 @@ class Daemon:
         finally:
             self._invalidate_stored_probe()
         try:
-            self._reload_user_config()
+            self._reload_user_config(reconnect_mcp=False)
         except ConfigError as e:
             return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         await self._mcp.reload(self.config.mcp)
@@ -8019,7 +8133,8 @@ class Daemon:
             ).model_dump_json()
         if written is not None:
             try:
-                self._reload_user_config()
+                # An mcp.* edit reloads MCP below; don't restart it twice.
+                self._reload_user_config(reconnect_mcp=path[0] != "mcp")
             except ConfigError as e:
                 reason = f"Saved, but the config no longer loads: {e}"
                 return build_error("bad_request", reason, in_reply_to=msg.type)

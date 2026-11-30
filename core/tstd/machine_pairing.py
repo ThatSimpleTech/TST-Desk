@@ -207,6 +207,9 @@ async def dial(host: str, port: int, policy: DialPolicy) -> ClientConnection:
         open_timeout=OPEN_TIMEOUT_SECONDS,
         close_timeout=CLOSE_TIMEOUT_SECONDS,
         ping_interval=None,
+        # TD-5424: a paired computer is on the tailnet; its link and key
+        # never go through a proxy (review: network.proxy reached it).
+        proxy=None,
     )
 
 

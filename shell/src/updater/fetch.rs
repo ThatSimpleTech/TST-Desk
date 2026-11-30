@@ -14,7 +14,11 @@ use super::plan::{
 };
 
 pub fn client() -> Result<reqwest::Client, String> {
-    reqwest::Client::builder()
+    // TD-5424: the OS certificate store (a reqwest feature), plus
+    // network.ca_file and network.proxy from config.yaml.
+    let settings = super::network::load(&crate::daemon::data_dir());
+    let builder = super::network::apply(reqwest::Client::builder(), &settings)?;
+    builder
         .user_agent("TST-Desk-updater/0.1 (release check)")
         .connect_timeout(std::time::Duration::from_secs(15))
         .timeout(std::time::Duration::from_secs(15 * 60))

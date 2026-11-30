@@ -52,6 +52,7 @@ SECTION_TITLES: dict[str, str] = {
     "computer_use": "Computer use",
     "judgments": "Judgments",
     "remote": "Remote attach",
+    "network": "Network",
     "notify": "Notifications",
     "connectors": "Connectors",
     "speech": "Speech",
@@ -140,6 +141,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.engine": "Which agent loop new sessions use.",
     "ModelConfig.voice": "An optional speech-to-text endpoint for hold-to-talk dictation.",
     "ModelConfig.mcp": "MCP servers you list, and when their tool schemas wait behind tool_search.",
+    "ModelConfig.network": "How this computer reaches the network: a CA file to trust as "
+    "well as the OS store, and a proxy.",
     "ModelConfig.hooks": "Commands that run at points in a session, and after the agent "
     "writes a file.",
     "ModelConfig.lsp": "Language servers: errors after a write, and definition, reference "

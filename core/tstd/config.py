@@ -1704,6 +1704,9 @@ class McpServerConfig(BaseModel):
     max_call_seconds: float | None = Field(default=None, gt=0)
     #: A stdio child's own values (TD-5110), set last.
     env: dict[str, str] = Field(default_factory=dict)
+    #: TD-5424: whether this server takes ``network.proxy`` (and the
+    #: proxy the daemon itself was started with). Off keeps it direct.
+    use_proxy: bool = True
     #: Names of the daemon's own environment variables this stdio server
     #: needs beyond the ordinary ones every server gets (TD-5304). Passed
     #: as they are, whatever they look like: the person named them here.
@@ -1870,6 +1873,36 @@ class JudgmentsConfig(BaseModel):
         return api_key_name("judgments.typesafe_credential", value)
 
 
+class NetworkConfig(BaseModel):
+    """How the daemon reaches the network (TD-5424, ENTERPRISE-01).
+
+    The OS certificate store is always trusted. ``ca_file`` adds a PEM bundle
+    (an inspecting proxy's root, say); ``proxy`` sends outbound requests
+    through a proxy (an ``http`` or ``https`` address with a host and port).
+    A loopback address never takes the proxy. The desktop shell's updater
+    reads the same two keys.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    ca_file: str | None = None
+    proxy: str | None = None
+
+    @field_validator("proxy")
+    @classmethod
+    def _proxy_url(cls, value: str | None) -> str | None:
+        if not value:
+            return None
+        # The check parses the URL as the clients will; it lives with them,
+        # so this module never imports an HTTP client (§2.3).
+        from .network_trust import proxy_problem
+
+        problem = proxy_problem(value)
+        if problem:
+            raise ValueError(problem)
+        return value
+
+
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
@@ -1976,6 +2009,7 @@ class ModelConfig(BaseModel):
     mcp: McpConfig = Field(default_factory=McpConfig)
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)
+    network: NetworkConfig = Field(default_factory=NetworkConfig)
     # Language servers (TD-5139). User config only; none by default.
     lsp: LspConfig = Field(default_factory=LspConfig)
 

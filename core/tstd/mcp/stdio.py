@@ -60,10 +60,12 @@ class StdioMcpClient:
         startup_timeout: float | None = None,
         env: Mapping[str, str] | None = None,
         inherit: Sequence[str] = (),
+        use_proxy: bool = True,
     ) -> None:
         if not command:
             raise McpError("stdio MCP command must be a non-empty argv")
         self._command = command
+        self._use_proxy = use_proxy
         self._env = dict(env or {})
         self._inherit = list(inherit)
         self._timeout = timeout
@@ -100,7 +102,7 @@ class StdioMcpClient:
                     # A server is somebody else's program; it gets the
                     # ordinary variables a program needs to start, the ones
                     # it names in inherit_env, and its own values.
-                    env=child_env(self._inherit, self._env),
+                    env=child_env(self._inherit, self._env, use_proxy=self._use_proxy),
                 )
             except OSError as e:
                 raise McpError(f"failed to start stdio MCP: {e}") from e
