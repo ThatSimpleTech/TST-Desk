@@ -505,6 +505,9 @@ function eventSessionId(event: DaemonEventUnion): string | null {
   return event.session_id ?? null;
 }
 
+/** The states after which a turn's calls wait no more (the audit writer's). */
+const TURN_ENDS: ReadonlySet<SessionState["state"]> = new Set(["complete", "failed", "cancelled", "interrupted"]);
+
 /** Accumulates a session's events into an ordered list of timeline entries. */
 export class Timeline {
   private _entries: TimelineEntry[];
@@ -517,6 +520,10 @@ export class Timeline {
   /** TD-5423: per worker run, the entry of the call that started it, fixed
    *  when its `worker_run_started` came; null when that call was not here. */
   private _runs = new Map<string, string | null>();
+  /** TD-5423: each call id waiting for its result, as the audit writer keeps
+   *  it: the entry of the latest call under it, and whether another call
+   *  with that id was still waiting when it came (two in one reply). */
+  private _waiting = new Map<string, { entry: string; shared: boolean }>();
 
   /** Storage is injected so the caller can supply a reactive (`$state`) array. */
   constructor(storage: TimelineEntry[] = []) {
@@ -598,6 +605,9 @@ export class Timeline {
       return;
     }
     if (event.type === "session_state") {
+      // A turn that ended leaves nothing waiting: its id reused next turn
+      // (`call_0`) shares it with no one, as the audit writer has it.
+      if (TURN_ENDS.has(event.state)) this._waiting.clear();
       this._settleTurn(event.state);
       return;
     }
@@ -610,7 +620,12 @@ export class Timeline {
       const parent = entry.workerId === undefined ? undefined : this._runs.get(entry.workerId);
       if (parent) entry.runParent = parent;
       this._entries.push(entry);
+      if (event.type === "tool_call") {
+        const shared = this._waiting.has(event.tool_call_id);
+        this._waiting.set(event.tool_call_id, { entry: entry.id, shared });
+      }
     }
+    if (event.type === "tool_result") this._waiting.delete(event.tool_call_id);
     // A tool_result resolves the pending approval for its tool call: reflect
     // the choice on the approval entry so resolved cards show what was chosen
     // (TD-1007 AC #6).
@@ -643,22 +658,18 @@ export class Timeline {
     this._lastSeq = 0;
     this._turns = 0;
     this._runs.clear();
+    this._waiting.clear();
   }
 
   /** TD-5423: link a run to the call being dispatched when it started: the
-   *  latest `tool_call` with that id so far. Fixed for the whole run; a later
-   *  call reusing the id never takes it. */
+   *  one waiting under that id. Fixed for the whole run; a later call reusing
+   *  the id never takes it. None waiting, or two sharing the id (review round
+   *  4): the run stands alone, as the audit leaves it on no call's row, rather
+   *  than under a guess. */
   private _startRun(workerId: string, parentCallId: string): void {
     if (this._runs.has(workerId)) return;
-    let parent: string | null = null;
-    for (let i = this._entries.length - 1; i >= 0; i--) {
-      const e = this._entries[i];
-      if (e.kind === "tool_call" && e.toolCallId === parentCallId) {
-        parent = e.id;
-        break;
-      }
-    }
-    this._runs.set(workerId, parent);
+    const waiting = this._waiting.get(parentCallId);
+    this._runs.set(workerId, waiting === undefined || waiting.shared ? null : waiting.entry);
   }
 
   /** Fill the open turn's header with what the daemon measured. A

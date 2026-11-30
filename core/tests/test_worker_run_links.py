@@ -281,3 +281,40 @@ async def test_a_second_stop_does_not_change_who_stopped_it() -> None:
     gate.set()
     await asyncio.gather(first, second)
     assert (job.stopped, job.stopped_by) == ("stopped", window)
+
+
+async def test_two_delegates_in_one_reply_sharing_an_id_name_no_run(tmp_path: Path) -> None:
+    """Both calls wait under ``call_0`` as each run starts: no row names either run.
+
+    Activity leaves both runs alone too (timeline-workers.test.ts), rather
+    than both under the second call (review round 4).
+    """
+    parent = _parent(_workspace(tmp_path), _Provider(_read_then_answer))
+    writer, db = await _recorded(parent, tmp_path)
+    try:
+        for _ in range(2):
+            await parent.event_log.add(
+                ToolCall(
+                    session_id=parent.id,
+                    tool_call_id="call_0",
+                    name="delegate",
+                    arguments={},
+                    seq=1,
+                )
+            )
+        for task in ("read a", "read b"):
+            await run_child_task(parent, ChildTask(task, call_id="call_0"))
+            await parent.event_log.add(
+                ToolResult(
+                    session_id=parent.id,
+                    tool_call_id="call_0",
+                    status="success",
+                    output="ok",
+                    seq=1,
+                )
+            )
+    finally:
+        await writer.close()
+
+    assert len(_started(parent)) == 2
+    assert [r[2] for r in _spawned(db)] == [None, None]

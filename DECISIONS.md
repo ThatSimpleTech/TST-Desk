@@ -22318,3 +22318,20 @@ so the call is answered `approval_stopped`, removed from the pending cards,
 the session back to `running` once nothing else is parked, and the worker
 no longer asking. The test holds a log subscriber on each of the three
 events in turn and stops the worker there.
+
+**Two calls on one id: Activity agrees with the audit.** With two
+`delegate` calls sharing an id in one reply, both are waiting when each run
+starts. The audit writer already names the run on neither row (ambiguous);
+Activity put both runs under the second call (the latest `tool_call` with
+the id). Activity now keeps the audit writer's own bookkeeping: per call id,
+the call waiting under it and whether another with that id was still
+waiting when it came, cleared by its result and by a turn's end (complete,
+failed, cancelled, interrupted). A run whose `worker_run_started` finds no
+call waiting, or a shared one, stands alone. Chosen over having the daemon
+name the exact call (the parent `tool_call` event's seq on
+`worker_run_started`): the loop logs a reply's calls before dispatching
+them and the handler does not see the event's seq, so that is a protocol
+field plus plumbing through dispatch; and the audit pairs a result, a card
+and a decision with its call by id, so the second call's row and result
+would still be ambiguous there. Two calls alike in one reply is a provider
+fault; showing both runs on their own, in both views, says what is known.

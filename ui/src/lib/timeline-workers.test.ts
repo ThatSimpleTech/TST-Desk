@@ -369,6 +369,60 @@ describe("worker rows in Activity (TD-5423)", () => {
     expect(view.workers.get(second.id)).toEqual({ calls: 1, rows: 2, open: true });
   });
 
+  it("leaves both runs alone when two delegates in one reply share an id, as the audit does", () => {
+    // Review round 4: both calls are waiting when each run starts, so the
+    // daemon's link cannot say which; the audit names the run on neither
+    // row, and Activity put both under the second.
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const a = { w: "run-a", parent: "call_0" };
+    const b = { w: "run-b", parent: "call_0" };
+    timeline.pushAll([
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
+      call("call_0", "delegate"),
+      call("call_0", "delegate"),
+      started(a),
+      call("run-a/c0", "fs_read", a),
+      result("run-a/c0", a),
+      result("call_0"),
+      started(b),
+      call("run-b/c0", "fs_grep", b),
+      result("run-b/c0", b),
+      result("call_0"),
+    ]);
+    const entries = [...timeline.entries];
+    const delegates = entries.filter((e) => e.title === "delegate").map((e) => e.id);
+    const view = foldTimeline(entries, "all", new Set(), new Set(delegates));
+    expect(view.workers.size).toBe(0);
+    expect(view.nested.size).toBe(0);
+    expect(entries.filter((e) => e.runParent !== undefined)).toEqual([]);
+  });
+
+  it("nests a run under a call_0 of this turn, though last turn's call_0 got no result", () => {
+    // A turn that ended (here, cut) leaves its call waiting on nothing; the
+    // audit writer does not count it, and nor does Activity.
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const a = { w: "run-a", parent: "call_0" };
+    timeline.pushAll([
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
+      call("call_0", "shell"),
+      { type: "session_state", seq: ++seq, session_id: SID, state: "cancelled" } as DaemonEventUnion,
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t2", content: "again" } as DaemonEventUnion,
+      call("call_0", "delegate"),
+      started(a),
+      call("run-a/c0", "fs_read", a),
+      result("run-a/c0", a),
+      result("call_0"),
+    ]);
+    const entries = [...timeline.entries];
+    const delegate = entries.find((e) => e.title === "delegate")!;
+    const view = foldTimeline(entries, "all", new Set(), new Set([delegate.id]));
+    expect(view.workers.get(delegate.id)).toEqual({ calls: 1, rows: 2, open: true });
+  });
+
   it("puts a worker's card with its run, not under a later call with the same id", () => {
     seq = 0;
     const timeline = new Timeline();
