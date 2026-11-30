@@ -394,7 +394,9 @@ async def test_childrens_call_ids_are_prefixed_so_approvals_do_not_collide(
 
     await handle_workflow(parent, _tasks("build one", "build two"), check=False, tool_call_id="wf9")
 
-    assert sorted(asked) == ["wf9.1/call_mock_1", "wf9.2/call_mock_1"]
+    # Each card under its own run's id (TD-5423), so the two never share one.
+    assert len(set(asked)) == 2
+    assert all(a.startswith("run-") and a.endswith("/call_mock_1") for a in asked)
     # Each child's model is answered under the id it gave.
     replies = [m for c in provider.calls for m in c.messages if m.role == "tool"]
     assert replies and {m.tool_call_id for m in replies} == {"call_mock_1"}

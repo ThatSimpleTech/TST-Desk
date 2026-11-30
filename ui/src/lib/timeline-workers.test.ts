@@ -133,6 +133,41 @@ describe("worker rows in Activity (TD-5423)", () => {
     expect(view.rows.filter((r) => r.parentCallId === "call_d")).toHaveLength(4);
   });
 
+  it("does not call a card approved when its worker was stopped at it", () => {
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const w = { w: "run-x", parent: "call_d" };
+    timeline.pushAll([
+      call("run-x/c0", "shell", w),
+      {
+        type: "approval_request",
+        seq: ++seq,
+        session_id: SID,
+        tool_call_id: "run-x/c0",
+        tool_name: "shell",
+        arguments: {},
+        decision_class: "B",
+        summary: "make",
+        reason: "asks",
+      } as DaemonEventUnion,
+      {
+        type: "tool_result",
+        seq: ++seq,
+        session_id: SID,
+        tool_call_id: "run-x/c0",
+        status: "error",
+        error_code: "cancelled",
+        output: "Not finished: the worker was stopped during this call.",
+        truncated: false,
+        worker_id: "run-x",
+        parent_call_id: "call_d",
+      } as DaemonEventUnion,
+    ]);
+    const card = timeline.entries.find((e) => e.kind === "approval")!;
+    expect(card.details.status).toBe("cancelled");
+  });
+
   it("leaves a child's write out of the Files pane", () => {
     seq = 0;
     const timeline = new Timeline();

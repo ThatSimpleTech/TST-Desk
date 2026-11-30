@@ -358,16 +358,24 @@ async def test_child_tool_call_ids_carry_the_delegate_call_id(
     seen: list[str] = []
     real = loop_mod.dispatch_worker_child_tools
 
-    async def spy(d: ToolDispatcher, s: Session, items: list[tuple[str, str, dict[str, Any]]]):  # type: ignore[no-untyped-def]
+    async def spy(
+        d: ToolDispatcher,
+        s: Session,
+        items: list[tuple[str, str, dict[str, Any]]],
+        on_result: Any = None,
+    ) -> list[Any]:
         seen.extend(i[0] for i in items)
-        return await real(d, s, items)
+        return await real(d, s, items, on_result)
 
     monkeypatch.setattr(loop_mod, "dispatch_worker_child_tools", spy)
 
     out = await handle_delegate(parent, "Read notes.md", tool_call_id="call_parent")
 
     assert out.text == "Read it."
-    assert seen == ["call_parent/call_mock_1"]
+    # The run's id in front (TD-5423): unique to this run, whatever the parent's id.
+    [only] = seen
+    run, _, own = only.partition("/")
+    assert run.startswith("run-") and own == "call_mock_1"
     # The worker's own model is answered under the id it gave.
     second = [c for c in mock.calls if c.model == "test-worker"][1]
     assert [m.tool_call_id for m in second.messages if m.role == "tool"] == ["call_mock_1"]

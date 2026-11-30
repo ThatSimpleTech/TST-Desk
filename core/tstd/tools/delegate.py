@@ -30,7 +30,6 @@ import asyncio
 import contextlib
 import json
 import time
-import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
@@ -78,7 +77,7 @@ from .delegate_named import (
     resolve_named_worker,
     worker_tier,
 )
-from .delegate_relay import announce_calls, relay_decisions, report_results, worker_tag
+from .delegate_relay import CallRelay, child_call_id, relay_decisions, worker_tag
 from .delegate_worktree import (
     bind_child_root,
     branch_diff,
@@ -636,10 +635,6 @@ async def _child_loop(
         extra_body = with_effort(
             extra_body, router.effort, tier_supports=worker_cfg.reasoning_effort
         )
-    # TD-5195: two children on one model both say ``call_0``; the parent's
-    # call id in front keeps their approvals apart.
-    prefix = call_id or uuid.uuid4().hex[:12]
-
     child_max = runtime.config.delegate.max_iterations if limits is None else limits.max_calls
     spent = 0.0
     for _ in range(child_max):
@@ -733,12 +728,23 @@ async def _child_loop(
                 parsed = loaded if isinstance(loaded, dict) else {"_raw": raw}
             except json.JSONDecodeError:
                 parsed = {"_raw": raw}
-            items.append((f"{prefix}/{tc.id}", name, parsed))
+            # TD-5195: two children on one model both say ``call_0``; the
+            # run's id in front keeps their cards, results and rows apart,
+            # even under one parent id (TD-5423).
+            items.append((child_call_id(tag, tc.id), name, parsed))
             record.add("tool_call", raw or "{}", tool=name)
 
-        await announce_calls(parent, child_dispatcher, tag, items)
-        results = await dispatch_worker_child_tools(child_dispatcher, child, items)
-        await report_results(parent, tag, results)
+        relay = CallRelay(parent, child_dispatcher, tag)
+        try:
+            await relay.announce(items)
+            results = await dispatch_worker_child_tools(
+                child_dispatcher, child, items, on_result=relay.report
+            )
+        except BaseException as e:
+            # Cancelled or crashed mid-batch: the calls that never ended are
+            # answered on the parent's log before the run unwinds (TD-5423).
+            await asyncio.shield(relay.settle(e))
+            raise
         # Results come back in call order; the child's model is answered
         # under its own ids.
         for tc, r in zip(tool_calls, results, strict=True):

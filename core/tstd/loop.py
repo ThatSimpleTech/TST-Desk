@@ -1519,14 +1519,16 @@ async def dispatch_worker_child_tools(
     dispatcher: ToolDispatcher,
     session: Session,
     items: list[tuple[str, str, dict[str, Any]]],
+    on_result: Callable[[Any], Awaitable[None]] | None = None,
 ) -> list[Any]:
     """Run child-worker tools through the same classifier gate (TD-4602).
 
     Lives here so the chokepoint inventory keeps seeing ``dispatch_many``
     only in ``loop.py`` / ``dispatch.py`` / ``dod.py``.  Results stay on
-    *session* (the transient child), not the parent timeline.
+    *session* (the transient child); *on_result* gets each one as its call
+    ends, which is how the relay reports it on the parent's log (TD-5423).
     """
-    return await dispatcher.dispatch_many(items, session)
+    return await dispatcher.dispatch_many(items, session, on_result=on_result)
 
 
 def _assembler_for(

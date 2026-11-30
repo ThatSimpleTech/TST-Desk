@@ -106,8 +106,8 @@ async def test_a_delegate_with_two_tool_calls_records_both_with_ids(tmp_path: Pa
     assert [r[0] for r in rows] == ["fs_read", "fs_list"]
     worker_ids = {r[4] for r in rows}
     assert len(worker_ids) == 1 and None not in worker_ids
-    for _name, call_id, decision_class, status, _worker, parent_call in rows:
-        assert call_id.startswith("call_d1/")
+    for _name, call_id, decision_class, status, worker, parent_call in rows:
+        assert call_id.startswith(f"{worker}/")
         assert decision_class in ("A", "B") and status == "success"
         assert parent_call == "call_d1"
     # Its model calls name the run too (the usage export's two columns).
@@ -239,11 +239,12 @@ async def test_a_workflow_task_and_its_checker_record_their_calls(tmp_path: Path
     rows = _calls(db)
     assert [r[0] for r in rows] == ["fs_read", "fs_read"]
     assert {r[5] for r in rows} == {"call_wf"}
-    task_row = next(r for r in rows if r[1].startswith("call_wf.1/"))
-    check_row = next(r for r in rows if r[1].startswith("call_wf.1.check/"))
-    # The task and its checker are two runs under one workflow call.
+    # The task and its checker are two runs under one workflow call, each
+    # call under its own run's id.
+    task_row, check_row = rows
     assert task_row[4] is not None and check_row[4] is not None
     assert task_row[4] != check_row[4]
+    assert all(r[1].startswith(f"{r[4]}/") for r in rows)
     assert all(r[2] is not None and r[3] == "success" for r in rows)
     calls = _relayed(parent, ToolCall)
     assert {c.parent_call_id for c in calls} == {"call_wf"} and len(calls) == 2

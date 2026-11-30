@@ -6,9 +6,12 @@ window and no audit row: only the capped transcript on the parent's
 ``tool_result`` said what it did. Now each call is announced on the
 parent's log before it runs, classified as the parent loop classifies its
 own (the dispatcher's gate decides again when it runs), its result follows
-it, and a decision the ledger logged for it is copied across. Every one
-carries ``worker_id`` (this child's run) and ``parent_call_id`` (the
-``delegate`` or ``workflow`` call that started it).
+it as soon as the call ends, and a decision the ledger logged for it is
+copied across. A call the run never finished (cancelled, crashed) is
+answered too, so it has one result and one row. Every one carries
+``worker_id`` (this child's run) and ``parent_call_id`` (the ``delegate``
+or ``workflow`` call that started it), and its id is ``<worker_id>/<the
+child's own id>``, unique to the run.
 
 The parent's log is the audit record: the writer subscribed to it records
 the calls in ``tool_calls`` and ``decisions`` with the two ids, and an
@@ -21,6 +24,7 @@ fields: nothing else reaches a phone or a notification.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -67,46 +71,103 @@ async def _decision_class(
     return None if found.decision_class is None else found.decision_class.value
 
 
-async def announce_calls(
-    parent: Session,
-    dispatcher: ToolDispatcher,
-    tag: WorkerTag,
-    items: Sequence[tuple[str, str, dict[str, Any]]],
-) -> None:
-    """One ``tool_call`` on the parent's log per child call, before any runs."""
-    for call_id, name, arguments in items:
-        await parent.event_log.add(
-            ToolCallEvent(
-                session_id=parent.id,
+def child_call_id(tag: WorkerTag, model_id: str) -> str:
+    """The id a child's call runs, asks and is recorded under: unique to its run.
+
+    The child's model numbers its calls (``call_0``) and the parent's call
+    id repeats across replies and turns, so two live runs under one
+    parent id would share ``<parent id>/call_0``: the audit writer pairs a
+    result with its call, an approval with its row, and a card with its
+    waiting call by this id alone (review round 1).
+    """
+    return f"{tag.worker_id}/{model_id}"
+
+
+# The result a call gets when its run ends before it does. The call may
+# have partly run, as with a turn a restart cut (turn_seal.CUT_BY_RESTART).
+NOT_FINISHED_STOPPED = (
+    "Not finished: the worker was stopped during this call. It may have partly run; "
+    "check before running it again."
+)
+
+
+def _not_finished_failed(error: BaseException) -> str:
+    return (
+        f"Not finished: the worker failed during this call ({type(error).__name__}). "
+        "It may have partly run; check before running it again."
+    )
+
+
+class CallRelay:
+    """One batch of a child's calls on the parent's log: each announced, each answered once.
+
+    A result is relayed the moment its call ends, not when the batch does, so
+    a run cancelled (``delegate_stop``, the turn's end stopping a background
+    worker, a session cancel) or crashing mid-batch has still reported every
+    call that ran. :meth:`settle` answers each call announced but never
+    finished, so every announced call has exactly one ``tool_result``, and
+    with it one audit row.
+    """
+
+    def __init__(self, parent: Session, dispatcher: ToolDispatcher, tag: WorkerTag) -> None:
+        self._parent = parent
+        self._dispatcher = dispatcher
+        self._tag = tag
+        #: Announced calls still owed a result, in call order.
+        self._open: list[str] = []
+
+    async def announce(self, items: Sequence[tuple[str, str, dict[str, Any]]]) -> None:
+        """One ``tool_call`` on the parent's log per child call, before any runs."""
+        for call_id, name, arguments in items:
+            event = ToolCallEvent(
+                session_id=self._parent.id,
                 tool_call_id=call_id,
                 name=name,
                 # CU-08: the log and the screen get the length of typed text.
                 arguments=mask_typed_text(name, arguments),
-                decision_class=await _decision_class(dispatcher, name, arguments),
-                worker_id=tag.worker_id,
-                parent_call_id=tag.parent_call_id,
+                decision_class=await _decision_class(self._dispatcher, name, arguments),
+                worker_id=self._tag.worker_id,
+                parent_call_id=self._tag.parent_call_id,
                 seq=1,
             )
+            # Owed a result from here: the log stores the event before it
+            # tells its subscribers, so a cancel during the add still owes one.
+            self._open.append(call_id)
+            await self._parent.event_log.add(event)
+
+    async def report(self, r: ToolResult) -> None:
+        """A child call's ``tool_result`` on the parent's log, as the loop writes its own."""
+        if r.tool_call_id not in self._open:
+            return  # answered already: one result per call
+        self._open.remove(r.tool_call_id)
+        await self._emit(
+            r.tool_call_id,
+            status=r.status,
+            output=r.output,
+            truncated=r.truncated,
+            error_code=r.error_code,
+            diff=r.diff,
+            allowed_by=list(r.allowed_by),
+            hooks=list(r.hooks),
         )
 
+    async def settle(self, error: BaseException) -> None:
+        """Answer each call the batch left open when *error* ended it."""
+        stopped = isinstance(error, asyncio.CancelledError)
+        output = NOT_FINISHED_STOPPED if stopped else _not_finished_failed(error)
+        code = "cancelled" if stopped else "worker_failed"
+        while self._open:
+            await self._emit(self._open.pop(0), status="error", output=output, error_code=code)
 
-async def report_results(parent: Session, tag: WorkerTag, results: Sequence[ToolResult]) -> None:
-    """Each child call's ``tool_result`` on the parent's log, as the loop writes its own."""
-    for r in results:
-        await parent.event_log.add(
+    async def _emit(self, call_id: str, **fields: Any) -> None:
+        await self._parent.event_log.add(
             ToolResultEvent(
-                session_id=parent.id,
-                tool_call_id=r.tool_call_id,
-                status=r.status,
-                output=r.output,
-                truncated=r.truncated,
-                error_code=r.error_code,
-                diff=r.diff,
-                allowed_by=list(r.allowed_by),
-                hooks=list(r.hooks),
-                worker_id=tag.worker_id,
-                parent_call_id=tag.parent_call_id,
+                session_id=self._parent.id,
+                tool_call_id=call_id,
+                worker_id=self._tag.worker_id,
+                parent_call_id=self._tag.parent_call_id,
                 seq=1,
+                **fields,
             )
         )
 

@@ -76,8 +76,10 @@ class TestTheCard:
         assert card.worker.label == "Run the test suite and report what fails"
         assert card.worker.tier == "worker"
         assert card.worker.worktree_branch is None
-        # The child's call id still starts with the child's own.
-        assert card.tool_call_id.startswith("call_ab12/")
+        # The child's call id starts with its run's id (TD-5423), unique to
+        # the run; the card names the child through ``worker``.
+        assert card.tool_call_id.startswith("run-")
+        assert card.tool_call_id.endswith("/call_mock_1")
         # Every surface that only shows the summary says who asked.
         assert card.summary.startswith("Worker: ")
         assert "make test" in card.summary

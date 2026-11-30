@@ -604,7 +604,14 @@ export class Timeline {
     if (event.type === "tool_result") {
       const approval = this._findApproval(event.tool_call_id);
       if (approval !== null) {
-        approval.details.status = event.error_code === "approval_denied" ? "denied" : "approved";
+        // A worker stopped while its card was open is answered "cancelled"
+        // (TD-5423): nobody approved it.
+        approval.details.status =
+          event.error_code === "approval_denied"
+            ? "denied"
+            : event.error_code === "cancelled"
+              ? "cancelled"
+              : "approved";
       }
     }
   }

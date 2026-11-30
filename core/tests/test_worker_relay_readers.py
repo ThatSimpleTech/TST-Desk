@@ -18,7 +18,7 @@ from tstd.session import Session
 
 def _relayed(parent_call: str) -> list[DaemonEvent]:
     tag = {"worker_id": "run-1", "parent_call_id": parent_call}
-    call_id = f"{parent_call}/call_0"
+    call_id = "run-1/call_0"
     return [
         ToolCall(session_id=SID, tool_call_id=call_id, name="fs_read", arguments={}, seq=1, **tag),
         ToolResult(
