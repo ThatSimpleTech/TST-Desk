@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.audit_chain_helpers import assert_set_aside, fill, raw
+from tests.audit_chain_helpers import add_column, assert_set_aside, fill, raw
 from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAINED_TABLES, Chain
 from tstd.audit_hash import SCHEMA_CHANGED
@@ -56,11 +56,17 @@ def test_the_expected_columns_are_the_migrated_schema() -> None:
         assert real == expected_columns(table), table
 
 
+# Both ways a rowid-alias column can be made: newer SQLite allows only the
+# rebuild (CI), older ones both.
+BOTH_WAYS = pytest.mark.parametrize("rebuild", [False, True], ids=["alter", "rebuild"])
+
+
+@BOTH_WAYS
 @pytest.mark.parametrize("name", ["rowid", "_rowid_", "oid", "ROWID"])
-def test_a_rowid_column_cannot_hide_a_forged_row(db: Path, name: str) -> None:
+def test_a_rowid_column_cannot_hide_a_forged_row(db: Path, name: str, rebuild: bool) -> None:
+    add_column(db, "model_calls", f"{name} INTEGER", rebuild=rebuild)
     raw(
         db,
-        f"ALTER TABLE model_calls ADD COLUMN {name} INTEGER;"
         "INSERT INTO model_calls (session_id, tier, model, prompt_tokens,"
         " cached_prompt_tokens, completion_tokens, cost, ts)"
         " VALUES ('s1', 'brain', 'm', 1, 0, 1, 99.0, 5000.0);",
@@ -70,17 +76,16 @@ def test_a_rowid_column_cannot_hide_a_forged_row(db: Path, name: str) -> None:
     chain.conn.close()
 
 
-def test_renumbered_ids_behind_a_rowid_column_are_reported(db: Path) -> None:
-    raw(
-        db,
-        "ALTER TABLE turns ADD COLUMN rowid INTEGER;"
-        "UPDATE turns SET rowid = id; UPDATE turns SET id = id + 100;",
-    )
+@BOTH_WAYS
+def test_renumbered_ids_behind_a_rowid_column_are_reported(db: Path, rebuild: bool) -> None:
+    add_column(db, "turns", "rowid INTEGER", rebuild=rebuild)
+    raw(db, "UPDATE turns SET rowid = id; UPDATE turns SET id = id + 100;")
     _assert_table_reported(db, "turns").conn.close()
 
 
-def test_rows_still_record_into_a_table_with_a_rowid_column(db: Path) -> None:
-    raw(db, "ALTER TABLE turns ADD COLUMN rowid INTEGER")
+@BOTH_WAYS
+def test_rows_still_record_into_a_table_with_a_rowid_column(db: Path, rebuild: bool) -> None:
+    add_column(db, "turns", "rowid INTEGER", rebuild=rebuild)
     conn = sqlite3.connect(db)
     chain = Chain(conn, None)
     try:

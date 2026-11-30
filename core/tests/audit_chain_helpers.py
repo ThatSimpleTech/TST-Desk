@@ -8,6 +8,7 @@ test installs a :class:`FakeKeychain`.
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 
@@ -74,6 +75,57 @@ def raw(path: Path, sql: str) -> None:
     conn = sqlite3.connect(path)
     try:
         conn.executescript(sql)
+    finally:
+        conn.close()
+
+
+def add_column(path: Path, table: str, decl: str, *, rebuild: bool = False) -> None:
+    """``ALTER TABLE … ADD COLUMN`` *decl*, or the same change by a rebuild.
+
+    Newer SQLite refuses to add a column named rowid, _rowid_ or oid with
+    ALTER TABLE ("cannot add rowid alias"); a rebuild still makes one, so
+    the attack stays tested on every SQLite (CI runs a newer one).
+    """
+    conn = sqlite3.connect(path)
+    try:
+        if not rebuild:
+            try:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {decl}")
+                conn.commit()
+                return
+            except sqlite3.OperationalError as exc:
+                if "rowid alias" not in str(exc):
+                    raise
+        sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone()[0]
+        indexes = [
+            row[0]
+            for row in conn.execute(
+                "SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ?"
+                " AND sql IS NOT NULL",
+                (table,),
+            )
+        ]
+        columns = ", ".join(str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})"))
+        rebuilt = f"{table}__rebuilt"
+        create = re.sub(
+            rf"(CREATE TABLE(?: IF NOT EXISTS)?\s+){re.escape(table)}\b",
+            rf"\g<1>{rebuilt}",
+            sql,
+            count=1,
+        )
+        create = create.rstrip().removesuffix(")") + f", {decl})"
+        # Views over the table (costs) block the rename: drop and recreate them.
+        views = conn.execute("SELECT name, sql FROM sqlite_master WHERE type = 'view'").fetchall()
+        script = "".join(f"DROP VIEW {name};" for name, _ in views)
+        script += f"{create};"
+        script += f"INSERT INTO {rebuilt} ({columns}) SELECT {columns} FROM {table};"
+        script += f"DROP TABLE {table};"
+        script += f"ALTER TABLE {rebuilt} RENAME TO {table};"
+        script += "".join(f"{index};" for index in indexes)
+        script += "".join(f"{view_sql};" for _, view_sql in views)
+        conn.executescript(script)
     finally:
         conn.close()
 
