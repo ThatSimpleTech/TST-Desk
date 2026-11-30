@@ -65,8 +65,11 @@ build does not know as `audit.db.newer-<stamp>` (below), all noted in
 takes the whole pending write. Spend (caps, today's totals, the usage report) is read from
 `audit.db` and every kept file, read-only (`core/tstd/audit_spend.py`). A run
 that cannot read the chain-begun record makes no genesis at all. The integrity key is in the OS
-keychain under a per-folder account, or `audit.key` in the data folder when that cannot be used
-(`core/tstd/audit_key.py`); it is looked up in the writer's thread, never on the event loop.
+keychain under a per-folder account, or `audit.key` in the data folder on a computer with no
+keychain helper or with `audit.key_store: data_folder` (`core/tstd/audit_key.py`); the order of
+the key store rules is `core/tstd/audit_chain_key.py`, and a run that cannot sign records its
+rows unsigned inside an outage window (`core/tstd/audit_key_store.py`). The key is looked up in
+the writer's thread, never on the event loop.
 `AuditStore.verify_chain` (`core/tstd/audit_verify.py`) walks every chain and names the first bad
 row, whatever is stored in it; Doctor runs it through the audit writer's queue, and says the file
 was not checked when this run's log is in memory. It detects an edit, insertion, deletion or

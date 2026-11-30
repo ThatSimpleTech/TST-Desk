@@ -22441,3 +22441,112 @@ usage export working for these users."
   before the rows would break exactly the 0.5.13 export the decision keeps.
   So it is an `integrity` field on every record (the last CSV column), the
   same text in each.
+
+## 2026-11-30 — TD-5420: the four audit key store rules (Class B, by the manager's approval)
+
+An independent security review of the `audit.key_store` change found seven
+issues: the leftover `audit.key` could re-sign keychain rows after a switch
+(the cutoff came from the editable rows); a data-folder writer could set
+`data_folder` and re-sign; one outage record explained nulled signatures
+forever; a whole-second outage time refused an untampered export; switching
+keychain → data_folder → keychain broke the log; a locked keychain still
+minted `audit.key`; and a set-aside file's rows exported as "verified" once
+its note was deleted. Four rules were proposed to the manager, who answered
+"A, B, C and D are all approved as written":
+
+- **(A)** data_folder is ignored when the OS keychain already holds this
+  folder's key or its chain-begun record, and Doctor says so; it applies only
+  to folders the keychain has never keyed.
+- **(B)** Switching data_folder→keychain: the keychain mints a NEW key, and the
+  folder key stays trusted only for rows up to per-table heads recorded in the
+  keychain at the switch. That replaces copying audit.key in, which let the
+  leftover file re-sign.
+- **(C)** "Not verified" exports cover only rows written inside a recorded
+  outage window (precise start and end, ended by the next run that reads the
+  keychain). Unsigned rows outside a window are a break, so the export
+  refuses.
+- **(D)** A locked or timed-out keychain stops creating audit.key. Rows are
+  written unsigned during the outage. audit.key is made only with no keychain
+  helper installed (TD-5420 criterion 2) or data_folder.
+
+Also approved: the usage export's per-record `integrity` column, last in the
+CSV ("so 0.5.13 scripts that read columns by position keep working"), a field
+in the JSONL; and "Add each of the four rules to the admin and security guide
+in one plain sentence." There is no admin guide yet (TD-5426), so the four
+sentences are in `docs/managed-policy.md` ("The audit key store"), README "The
+promises" and `docs/configuration.md`, and TD-5426 notes that the guide must
+carry them. This entry supersedes, in the entry above, the copy of
+`audit.key` into the keychain and `audit.key-store-unavailable`.
+
+- **A, when the keychain cannot answer** (no secret service, locked, failing).
+  Decided: the log decides. If any row or genesis carries a signature by a key
+  other than `audit.key`'s (or any signature, with no `audit.key`), another key
+  store signed it, so data_folder is ignored and the run is an outage (rows
+  unsigned in a window): nothing the keychain might hold is re-signed with a
+  folder key. Otherwise data_folder applies and Doctor warns that the keychain
+  could not be asked. Rejected: never applying data_folder while the keychain
+  cannot answer, the strict safe side, because it is exactly the case the
+  manager's scenario and Doctor's no-secret-service fix exist for (a Linux
+  computer with no keyring never answers), so data_folder would never work
+  there. Residual, documented: while the keychain cannot answer, someone who
+  can write the folder can re-sign every row and genesis with their own key;
+  Doctor and the exports then say the key is in the data folder, and the first
+  run that can read the keychain names the rows (A then ignores data_folder).
+  A only reads the keychain; it never writes it. "No keychain helper" counts as
+  "never keyed" (it can hold nothing).
+- **B, where the heads live.** The heads (per table with a genesis: its
+  `through` and digest, and the rowid and `row_hash` of its newest row) go to
+  `audit.key-switch-heads` (0600) in the data folder; the keychain item
+  `audit-folder-key-<folder id>` holds `kept <folder key> <time> <SHA-256 of
+  that file>`. Not the heads themselves: Windows credentials hold at most 2560
+  bytes, stored UTF-16, and twelve tables' heads are past that. Pinning the
+  head's hash pins every row before it (each row's hash covers the one
+  before), so with the leftover key a forger can sign rows but neither make an
+  earlier row read as written ("was changed after the audit key moved to the OS
+  keychain") nor a later one pass (it is "signed with the data-folder key").
+  Order: heads file, then the keychain record, then the new key; if the record
+  cannot be made, no key is made and the run is an outage (the next one tries
+  again), so the old rows never lose their key. A changed or missing heads file
+  vouches for nothing: every folder-key row fails, loudly. The switch needs the
+  keychain to answer "missing" for both the chain-begun record and the switch
+  record; any other answer is an outage, not a mint.
+- **C, the windows.** `audit.key-store-outages` (0600), append-only, times as
+  Python `repr` (full precision). `start <t>`: written by an outage run before
+  its first row (the key is looked up before any insert); `t` is when that run
+  started (the module's import time), so a row it stamped before it found the
+  outage is inside (review finding 4). `window <start> <end> <key id> <mac>`:
+  written by the first run that can sign again, `end` being when it opened the
+  log, HMAC-signed with its key; for a keychain key, `start` is first raised to
+  the last time a run read this folder's key from the keychain
+  (`audit-key-store-seen-<folder id>`, written at each start and each chain
+  check). A run that can sign trusts only windows a key it trusts signed (the
+  switch's folder key only for windows that ended by the switch); in an outage
+  every window in the file is trusted, as nothing else can be read. Chosen
+  over pinning a window list in the keychain (size, and a list to keep in
+  step) and over a single stamp (finding 3). What can be prevented: a forged
+  or edited window, once a run reads the keychain; an open start moved back
+  over rows a keychain run signed before it last recorded reading the
+  keychain. What cannot: during an outage, a data-folder writer can make a
+  break read "not verified" until the keychain answers; rows a keychain run
+  wrote after its last seen record (its start or last chain check) can be
+  stripped and covered by a forged open window before the next start (the
+  seen time is not written at quit: a keychain write there could hold up the
+  five-second shutdown). Deleting the file makes the rows it covered breaks.
+  Doctor still fails on unsigned rows, naming the window, or calling rows
+  outside every window changed.
+- **D.** In keychain mode `audit.key` is read or made only when the keychain
+  answers "no keychain helper". Locked, timed out, no secret service, any
+  failure, a store the keychain refused, or a key it stored but would not read
+  back: an outage, rows unsigned, and an existing `audit.key` is not used
+  either (a leftover folder key signing post-switch rows would fail them).
+- **Finding 7.** The usage export's `integrity` is per record: a record from
+  a file the check did not cover (a kept file, writes kept in memory, or every
+  file for a run in memory) gets the audit export's downgrade, `integrity: not
+  verified, the rows read from <file> are not chain-checked`, never
+  "verified". An empty export has no record and so no integrity value; it is
+  still refused when the chain is broken. Rejected: a line before the records
+  (breaks 0.5.13 scripts).
+- **Structure.** `audit_key_file` (the file key), `audit_switch` (heads),
+  `audit_key_store` (windows), `audit_chain_key` (the order A, B, C/D at key
+  lookup), `audit_doctor_key` (Doctor's key words): split so each module
+  stays under ~400 lines.

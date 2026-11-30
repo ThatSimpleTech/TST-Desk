@@ -185,6 +185,6 @@ def test_a_dropped_genesis_table_is_reported_and_inserts_go_on(store: AuditStore
 
 @pytest.mark.parametrize("since", [1e300, float("inf"), -1e300])
 def test_an_unrepresentable_time_on_an_unsigned_row_does_not_break_doctor(since: float) -> None:
-    report = ChainReport(5, None, 1, since, 0, "file")
+    report = ChainReport(5, None, 1, since, 0, "file", unsigned_outside=1)
     row = audit_doctor_row(report)
     assert row.status == "fail" and "carry no signature" in row.detail

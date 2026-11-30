@@ -13,6 +13,7 @@ import os
 import sqlite3
 import stat
 import sys
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from tstd import audit_key
 from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, ChainBroken
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
+from tstd.audit_key_file import parse_key
 from tstd.audit_queries import export_csv, export_jsonl
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
@@ -197,7 +199,7 @@ def test_keychain_failure_uses_a_0600_key_file_and_doctor_warns(
 ) -> None:
     key_file = db.parent / audit_key.KEY_FILE
     assert stat.S_IMODE(os.stat(key_file).st_mode) == 0o600
-    key = audit_key._parse(key_file.read_text(encoding="utf-8"), "file")
+    key = parse_key(key_file.read_text(encoding="utf-8"), "file")
     assert key is not None
     ids = {r[0] for r in store._conn.execute("SELECT key_id FROM turns")}
     assert ids == {key.key_id}
@@ -209,10 +211,14 @@ def test_keychain_failure_uses_a_0600_key_file_and_doctor_warns(
     assert key_file.read_text(encoding="utf-8").strip() not in row.detail
 
 
-def test_a_locked_keychain_is_not_asked_again_and_the_file_is_used(
+def test_a_locked_keychain_is_not_asked_again_and_mints_no_file(
     db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A locked keychain waits out a 5 s timeout per call; one call is enough."""
+    """A locked keychain waits out a 5 s timeout per call; one call is enough.
+
+    Rule D (TD-5420): it is an outage, so no audit.key is made and rows are
+    recorded unsigned inside the outage window.
+    """
     calls: list[str] = []
 
     async def locked(*_args: object) -> str:
@@ -227,10 +233,12 @@ def test_a_locked_keychain_is_not_asked_again_and_the_file_is_used(
     monkeypatch.setattr("tstd.keychain.store_audit_secret", refuse)
     store = AuditStore(db)
     try:
-        store.append_session("s1", "/ws", 1.0)
+        store.append_session("s1", "/ws", time.time())
         assert calls == ["get"]
-        assert store.verify_chain().key_source == "file"
-        assert (db.parent / audit_key.KEY_FILE).exists()
+        report = store.verify_chain()
+        assert report.key_source == "none" and report.unavailable_since is not None
+        assert report.unsigned and not report.unsigned_outside
+        assert not (db.parent / audit_key.KEY_FILE).exists()
     finally:
         store.close()
 

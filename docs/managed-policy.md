@@ -121,6 +121,28 @@ unreadable.
   keeps the computer on one release line: a newer release on another line is
   not offered.
 
+## The audit key store
+
+Locking `audit.key_store` decides where the audit log's integrity key is
+kept; these four rules decide what each choice can and cannot do
+(`docs/configuration.md`, `audit`):
+
+- **A.** `audit.key_store: data_folder` is ignored when the OS keychain already
+  holds this folder's key or its chain-begun record, and Doctor says so; it
+  applies only to folders the keychain has never keyed.
+- **B.** Switching from `data_folder` to `keychain`, the keychain makes a new
+  key, and the folder key stays trusted only for rows up to the per-table heads
+  recorded in the keychain at the switch.
+- **C.** "Not verified" exports cover only rows written inside a recorded
+  outage window; an unsigned row outside every window is a break, and the
+  export refuses.
+- **D.** A locked or timed-out keychain never makes `audit.key`: rows are
+  written unsigned during the outage, and `audit.key` is made only on a
+  computer with no keychain helper, or with `data_folder`.
+
+So a `data_folder` lock on a computer whose keychain already keyed a data
+folder leaves that folder's key in the keychain.
+
 ## When it cannot be read
 
 A file that is used but does not parse, has a key this version does not

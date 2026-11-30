@@ -35,6 +35,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .audit_chain_key import KeyInfo, acquire
 from .audit_hash import (
     HEX64,
     REMOVED,
@@ -45,13 +46,8 @@ from .audit_hash import (
     sign,
 )
 from .audit_insert import ChainTx
-from .audit_key import Answer, IntegrityKey, KeyStore, known_keys, resolve_key
-from .audit_key_store import (
-    clear_unavailable,
-    note_unavailable,
-    store_unavailable,
-    unavailable_since,
-)
+from .audit_key import IntegrityKey, KeyStore
+from .audit_key_store import open_window
 from .audit_marker import (
     chain_begun_state,
     ensure_keychain_anchor,
@@ -121,11 +117,9 @@ class Chain:
         self._data_dir = data_dir
         self._key_store: KeyStore = key_store
         self._lock = threading.Lock()
-        self._key: IntegrityKey | None = None
-        self._key_file_unreadable = False
-        self._keychain_usable = False
-        self._key_answer: Answer = "unavailable"
-        self._key_looked_up = False
+        self._info: KeyInfo | None = None
+        self._opened = time.time()
+        self._outage_since: float | None = None
         # Tables left without a genesis because this run could not tell
         # whether the log was chained before (the keychain could not be read).
         self.unanchored: set[str] = set()
@@ -140,17 +134,20 @@ class Chain:
 
     # ── Key ────────────────────────────────────────────────────────────
 
+    def _key_info(self) -> KeyInfo:
+        # Looked up on first use, in the caller's (worker) thread, before any
+        # row is written: an outage window opens before the first unsigned row.
+        if self._info is None:
+            with self._lock:
+                info = acquire(
+                    self._conn, CHAINED_TABLES, self._data_dir, self._key_store, self._opened
+                )
+            self._info = info
+            self._outage_since = info.outage_since
+        return self._info
+
     def _signing_key(self) -> IntegrityKey | None:
-        # Looked up on first use, in the caller's (worker) thread.
-        if not self._key_looked_up:
-            found = resolve_key(self._data_dir, self._key_store)
-            if self._data_dir is not None and store_unavailable(found):
-                note_unavailable(self._data_dir)
-            self._key, self._key_file_unreadable = found.key, found.file_unreadable
-            self._keychain_usable = found.keychain_usable
-            self._key_answer = found.keychain_answer
-            self._key_looked_up = True
-        return self._key
+        return self._key_info().key
 
     def key_state(self) -> KeyState:
         key = self._signing_key()
@@ -216,18 +213,16 @@ class Chain:
             # a full disk or a kill in between left the record without the
             # genesis, and every later start called the log's chain removed.
             self._begun_to_record = False
-            record_chain_begun(folder, self._keychain_usable)
-            if key is not None:
-                clear_unavailable(folder)
+            record_chain_begun(folder, self._key_info().keychain_usable)
             return
         # A genesis or a chained row says the chain began here: a record lost
         # to a crash just after the genesis commit is written again, and one
         # made while the keychain was locked is copied to it once it can be used.
         if bool(genesis) or chained:
-            stored = self._keychain_usable and ensure_keychain_anchor(folder)
+            stored = self._key_info().keychain_usable and ensure_keychain_anchor(folder)
             if not stored and not file_anchor_exists(folder):
                 record_chain_begun(folder, False)  # the keychain cannot, or refused (round 18)
-        elif self._keychain_usable and file_anchor_exists(folder):
+        elif self._key_info().keychain_usable and file_anchor_exists(folder):
             ensure_keychain_anchor(folder)
 
     def _read_genesis(self) -> dict[str, str] | None:
@@ -270,14 +265,14 @@ class Chain:
         folder = self._data_dir
         state = "never"
         if filled and folder is not None:
-            state = chain_begun_state(folder, self._key_answer)
+            state = chain_begun_state(folder, self._key_info().answer)
         if state == "never":
             # Recorded by _begin once this genesis is committed (round 17).
             self._begun_to_record = folder is not None
         else:
             if state == "unknown" and folder is not None:
                 self.unanchored.update(intact)
-                note_unavailable(folder)
+                self._outage_since = self._outage_since or open_window(folder)
                 log.warning(
                     "audit chain not begun: the OS keychain could not say whether this log"
                     " was chained before",
@@ -374,29 +369,18 @@ class Chain:
 
     def verify(self) -> ChainReport:
         """Check every genesis and every chained row; stop at the first bad one."""
-        from .audit_verify import Verifier
+        from .audit_verify import check
 
-        key = self._signing_key()
+        info = self._key_info()
         with self._lock:
             # Begin the chain if no insert has yet, so a fresh log verifies.
-            self._begin(key)
-        ring = known_keys(self._data_dir, key, self._key_store)
-        with self._lock:
-            self._conn.execute("BEGIN")
-            try:
-                with lenient_text(self._conn):
-                    found = Verifier(self, ring).run()
-            finally:
-                self._conn.rollback()
-        return ChainReport(
-            *found,
-            key_source=self.key_state(),
-            key_file_unreadable=self._key_file_unreadable or ring.file_unreadable,
-            key_store=self._key_store,
-            no_secret_service=self._key_answer == "no_service",
-            unavailable_since=unavailable_since(self._data_dir),
-        )
+            self._begin(info.key)
+        return check(self, info, self._outage_since, self._lock)
 
     @property
     def conn(self) -> sqlite3.Connection:
         return self._conn
+
+    @property
+    def data_dir(self) -> Path | None:
+        return self._data_dir

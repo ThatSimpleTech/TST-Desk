@@ -1,0 +1,141 @@
+"""Doctor's words for the audit key store (TD-5420): failures, warnings and fixes.
+
+Kept apart from :mod:`tstd.audit_doctor`, which uses them, so each stays
+the size AGENTS.md asks for.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+
+from .audit_report import ChainReport
+
+KEY_NOT_IN_KEYCHAIN = "integrity key not in the OS keychain"
+UNANCHORED_FIX = (
+    "Unlock the OS keychain and restart TST Desk, then run Doctor again. Until then the "
+    "rows of these tables cannot be vouched for."
+)
+
+#: The keychain could not answer because no secret service is running (Linux;
+#: the 0.5.14 packaged check). Said instead of the unlock fixes.
+NO_SERVICE_FIX = (
+    "No secret service is running. Start your keyring once and restart TST Desk, "
+    "or set audit.key_store: data_folder."
+)
+
+BROKEN_FIX = (
+    "Keep this audit.db as it is: it is the evidence. Compare it with a backup to see "
+    "what changed, and find out who could write to the data folder. TST Desk keeps "
+    "recording; new rows chain on from the newest one."
+)
+
+
+def _when(stamp: float | None) -> str:
+    if stamp is None:
+        return ""
+    try:
+        return " since " + datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
+    except (ValueError, OverflowError, OSError):
+        # A stored time no calendar holds: the row is named elsewhere.
+        return ""
+
+
+def _outages(report: ChainReport) -> str:
+    """`` (since <time>)`` or `` (from <time> to <time>)``, each window unsigned rows fell in."""
+    spans = []
+    for start, end in report.outages:
+        first = _when(start).removeprefix(" since ")
+        if not first:
+            continue
+        last = _when(end).removeprefix(" since ") if end is not None else ""
+        spans.append(f"from {first} to {last}" if last else f"since {first}")
+    return f" ({', '.join(spans)})" if spans else ""
+
+
+def _store_note(report: ChainReport) -> str | None:
+    """Rule A: what Doctor says when audit.key_store: data_folder was not simply applied."""
+    if report.key_store_note == "keyed":
+        return (
+            "audit.key_store: data_folder is ignored: the OS keychain already holds this "
+            "data folder's audit key, so the key stays there. Set audit.key_store: keychain "
+            "to stop this warning"
+        )
+    if report.key_store_note == "signed_elsewhere":
+        return (
+            "audit.key_store: data_folder is ignored: the OS keychain could not be asked "
+            "whether it keyed this data folder, and this log carries signatures by a key that "
+            "is not audit.key, so its key stays in the keychain"
+        )
+    if report.key_store_note == "unconfirmed":
+        return (
+            "the OS keychain could not be asked whether it already holds this data folder's "
+            "key, so audit.key_store: data_folder is used; the first run that can ask it "
+            "checks again"
+        )
+    return None
+
+
+def key_failures(report: ChainReport) -> tuple[list[str], list[str]]:
+    """What makes the row fail, and the fixes for it."""
+    details: list[str] = []
+    fixes: list[str] = []
+    if report.unchecked:
+        details.append(
+            f"{report.unchecked} audit rows could not be checked: their integrity key is not "
+            "available here, so they cannot be vouched for"
+        )
+        fixes.append(
+            "Unlock the OS keychain and run Doctor again. Rows signed on another computer or "
+            "in another data folder can only be checked there"
+        )
+    inside = report.unsigned - report.unsigned_outside
+    if inside:
+        # Rule C: written while the key store could not be used, inside a
+        # recorded outage window. Not shown changed; still not evidence.
+        details.append(
+            f"{inside} audit rows carry no signature: they were written while the key store "
+            f"was unavailable{_outages(report)}, so they cannot be vouched for"
+        )
+        fixes.append("Make the OS keychain available so new rows are signed")
+    if report.unsigned_outside:
+        # Nulling a MAC and rehashing the rows after it needs no key.
+        details.append(
+            f"{report.unsigned_outside} audit rows carry no signature"
+            f"{_when(report.unsigned_since)} outside any recorded key store outage, so "
+            "they were changed after they were written"
+        )
+        fixes.append(BROKEN_FIX.rstrip("."))
+    if report.no_secret_service and fixes and not report.unsigned_outside:
+        # The keychain did not answer at all: say what to do, not "unlock it".
+        fixes = [NO_SERVICE_FIX.rstrip(".")]
+    return details, fixes
+
+
+def key_warnings(report: ChainReport) -> list[str]:
+    note = _store_note(report)
+    warnings: list[str] = [note] if note is not None else []
+    if report.key_source == "file" and report.key_store == "data_folder":
+        warnings.append(
+            f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, as "
+            "audit.key_store: data_folder chose, so anyone who can write that folder can "
+            "rewrite the log unseen. Set audit.key_store: keychain and restart TST Desk to "
+            "keep new rows' key in the OS keychain"
+        )
+    elif report.key_source == "file":
+        warnings.append(
+            f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, so anyone who "
+            "can read that folder can rewrite the log unseen. Make the OS keychain "
+            "available and restart TST Desk to keep new rows' key there"
+        )
+    elif report.key_file_unreadable:
+        warnings.append(
+            f"{KEY_NOT_IN_KEYCHAIN}, and the key file audit.key in the data folder could not "
+            "be read, so new rows are recorded unsigned. It is left as it is: replacing it "
+            "would leave the rows it signed unverifiable. Restore its read permission"
+        )
+    elif report.key_source == "none":
+        warnings.append(
+            f"{KEY_NOT_IN_KEYCHAIN}, nor in the data folder: neither could be used, so "
+            "new rows are recorded unsigned"
+        )
+    return warnings

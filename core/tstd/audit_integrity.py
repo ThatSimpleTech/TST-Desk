@@ -17,18 +17,20 @@ store unavailable since <time>``.
 - Not verified, handed out: the chain could not begin over the old rows
   because the keychain could not say whether it was chained (``UNANCHORED``);
   a log a newer TST Desk wrote, set aside; a run that records in memory.
-- Rows whose key is not here (``unchecked``) are not verified when this
-  folder recorded its key store unavailable, or ``audit.key_store`` is
+- Rows whose key is not here (``unchecked``) are not verified when this run
+  is in a key store outage, or ``audit.key_store`` in effect is
   ``data_folder`` (the keychain's key is then not asked for); otherwise the
   key store answered and holds no such key: a break. With the keychain
   unreadable, a made-up key id cannot be told from the keychain's own.
-- Unsigned rows are not verified only when this folder recorded its key
-  store unavailable at or before the first of them
-  (:mod:`tstd.audit_key_store`). Without such a record they are treated as
-  a break: nulling a MAC and rehashing the rows after it needs no key.
-  With one, a MAC nulled on a row written after that time cannot be told
-  from a row written unsigned, nor can a record written by someone who can
-  write the data folder.
+- Unsigned rows are not verified only inside a trusted outage window
+  (rule C, :mod:`tstd.audit_key_store`): one a key the run trusts signed,
+  or, during an outage, any the data folder holds. An unsigned row outside
+  every window is a break: nulling a MAC and rehashing the rows after it
+  needs no key.
+
+A row read from a file the check did not cover (a kept file, writes kept in
+memory) is never "verified": :func:`downgraded` says so, record by record in
+the usage export and once in the audit export's header.
 """
 
 from __future__ import annotations
@@ -60,15 +62,39 @@ class Integrity:
     refuse: bool = False
 
 
+def _iso(stamp: float) -> str | None:
+    try:
+        return datetime.fromtimestamp(stamp, tz=UTC).isoformat(timespec="seconds")
+    except (ValueError, OverflowError, OSError):
+        return None
+
+
 def since_text(stamp: float | None) -> str:
     """``key store unavailable since <ISO-8601 UTC>``, or without a time it cannot show."""
-    if stamp is None:
+    when = _iso(stamp) if stamp is not None else None
+    return f"{_KEY_STORE} since {when}" if when is not None else _KEY_STORE
+
+
+def window_text(start: float, end: float | None) -> str:
+    """One outage window: ``since <start>`` while open, ``from <start> to <end>`` after."""
+    if end is None:
+        return since_text(start)
+    first, last = _iso(start), _iso(end)
+    if first is None or last is None:
         return _KEY_STORE
-    try:
-        when = datetime.fromtimestamp(stamp, tz=UTC).isoformat(timespec="seconds")
-    except (ValueError, OverflowError, OSError):
-        return _KEY_STORE
-    return f"{_KEY_STORE} since {when}"
+    return f"{_KEY_STORE} from {first} to {last}"
+
+
+def downgraded(text: str, names: Sequence[str]) -> str:
+    """``text``, never "verified" for rows read from ``names``, files no check covered."""
+    if not names:
+        return text
+    why = f"the rows read from {', '.join(names)} are not chain-checked"
+    if text in (VERIFIED, VERIFIED_FOLDER_KEY):
+        return f"{NOT_VERIFIED}, {why}"
+    if text.startswith(NOT_VERIFIED):
+        return f"{text}; {why}"
+    return text
 
 
 def _tampered(notes: Sequence[TamperNote]) -> bool:
@@ -83,11 +109,6 @@ def _unchecked_explained(report: ChainReport) -> bool:
     return report.unavailable_since is not None or report.key_store == "data_folder"
 
 
-def _unsigned_explained(report: ChainReport) -> bool:
-    since, first = report.unavailable_since, report.unsigned_since
-    return since is not None and first is not None and first >= since
-
-
 def of_report(report: ChainReport) -> Integrity:
     """The verdict on a chain check of the log TST Desk records in."""
     bad = report.first_bad
@@ -96,13 +117,17 @@ def of_report(report: ChainReport) -> Integrity:
         return Integrity(BROKEN, refuse=True)
     if report.not_checked is not None:
         return Integrity(f"{NOT_VERIFIED}, {_NOT_CHECKED}", refuse=True)
-    if report.unsigned and not _unsigned_explained(report):
+    if report.unsigned_outside:
         return Integrity(BROKEN, refuse=True)
     if report.unchecked and not _unchecked_explained(report):
         return Integrity(BROKEN, refuse=True)
     reasons: list[str] = []
-    if unanchored or report.unchecked or report.unsigned:
+    if unanchored or report.unchecked:
         reasons.append(since_text(report.unavailable_since))
+    for start, end in report.outages if report.unsigned else ():
+        text = window_text(start, end)
+        if text not in reasons:
+            reasons.append(text)
     if report.set_aside:
         reasons.append(_NEWER)
     if reasons:

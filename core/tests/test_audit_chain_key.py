@@ -85,16 +85,16 @@ def test_a_transient_read_error_never_replaces_the_stored_key(
     assert not (tmp_path / KEY_FILE).exists()
 
 
-def test_a_transient_read_error_uses_an_existing_file_key(
+def test_a_transient_read_error_never_uses_an_existing_file_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Rule D (TD-5420): an outage records rows unsigned, even beside an audit.key."""
     on_file = IntegrityKey(bytes(range(32)), "file")
     (tmp_path / KEY_FILE).write_text(on_file.secret.hex(), encoding="utf-8")
     keychain = FakeKeychain(monkeypatch)
     keychain.items[audit_key.integrity_key_account(tmp_path)] = "ab" * 32
     keychain.fail_reads = 1
-    found = resolve_key(tmp_path).key
-    assert found is not None and found.key_id == on_file.key_id
+    assert resolve_key(tmp_path).key is None
     assert keychain.stores == []
 
 

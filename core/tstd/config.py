@@ -1907,10 +1907,11 @@ class AuditConfig(BaseModel):
     """Where the audit log's integrity key is kept (TD-5420).
 
     ``keychain`` (the default) keeps it in the OS keychain, with ``audit.key``
-    in the data folder only while the keychain cannot be used. ``data_folder``
-    is a deliberate choice for a computer with no secret service: the key is
-    ``audit.key`` alone and the keychain is never asked. Read when the daemon
-    starts.
+    in the data folder only on a computer with no keychain helper.
+    ``data_folder`` is a deliberate choice for a computer with no secret
+    service: the key is ``audit.key``, for a folder the keychain has never
+    keyed (the keychain is only read, to tell; :mod:`tstd.audit_chain_key`).
+    Read when the daemon starts.
     """
 
     model_config = ConfigDict(extra="forbid")

@@ -36,7 +36,7 @@ def publish_private(path: Path, text: str) -> None:
     finally:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
-    _sync_dir(path.parent)
+    sync_dir(path.parent)
 
 
 def _create_exclusive(path: Path, text: str) -> None:
@@ -51,7 +51,7 @@ def _create_exclusive(path: Path, text: str) -> None:
         os.fsync(f.fileno())
 
 
-def _sync_dir(folder: Path) -> None:
+def sync_dir(folder: Path) -> None:
     # The new name survives a crash too. Not every platform can open a folder.
     with contextlib.suppress(OSError):
         fd = os.open(folder, os.O_RDONLY)

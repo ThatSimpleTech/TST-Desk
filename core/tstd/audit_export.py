@@ -51,7 +51,7 @@ from typing import IO, Any, Literal, cast
 
 from .audit_chain import ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row
-from .audit_integrity import NOT_VERIFIED, VERIFIED, VERIFIED_FOLDER_KEY, Integrity
+from .audit_integrity import Integrity, downgraded
 from .audit_tamper import TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .audit_wire import ROW_COLUMNS, AuditChainCheck, AuditRow, ChainStatus
@@ -169,15 +169,7 @@ def in_memory_check(
 
 def integrity_line(check: AuditChainCheck, verdict: Integrity) -> str:
     """``verdict``'s line, never "verified" with rows from a file no check covers."""
-    names = check.unchecked_sources
-    if not names:
-        return verdict.text
-    why = f"the rows read from {', '.join(names)} are not chain-checked"
-    if verdict.text in (VERIFIED, VERIFIED_FOLDER_KEY):
-        return f"{NOT_VERIFIED}, {why}"
-    if verdict.text.startswith(NOT_VERIFIED):
-        return f"{verdict.text}; {why}"
-    return verdict.text
+    return downgraded(verdict.text, check.unchecked_sources)
 
 
 def _record(row: AuditRow) -> dict[str, Any]:

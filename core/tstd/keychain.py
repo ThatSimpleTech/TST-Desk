@@ -761,7 +761,11 @@ async def get_audit_secret(account: str) -> str:
 
 
 async def store_audit_secret(account: str, value: str) -> None:
-    """Store an audit value. Callers store only after reading "not found"."""
+    """Store an audit value.
+
+    Callers store a key or a record only after reading "not found"; the one
+    value replaced is the time a run last read its key (TD-5420, rule C).
+    """
     _reject_api_key_value(value)
     backend = _get_backend()
     await backend.set_secret(_audit_account(account), value)

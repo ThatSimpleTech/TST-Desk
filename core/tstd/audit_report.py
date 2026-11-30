@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from .audit_key import KeyStore
+from .audit_key import KeyStore, StoreNote
 from .audit_tamper import LostAtQuit, TamperNote
 
 KeyState = Literal["keychain", "file", "none"]
@@ -70,8 +70,14 @@ class ChainReport:
     key_store: KeyStore = "keychain"
     #: The keychain could not answer because no secret service is running (Linux).
     no_secret_service: bool = False
-    #: When this folder's key store was first found unavailable, if it was.
+    #: The start of the key store outage this run is in, if it is in one.
     unavailable_since: float | None = None
+    #: Unsigned rows outside every trusted outage window: a break (rule C).
+    unsigned_outside: int = 0
+    #: The trusted outage windows unsigned rows fell in; ``None`` end: still open.
+    outages: tuple[tuple[float, float | None], ...] = ()
+    #: Why ``audit.key_store: data_folder`` was not simply applied (rule A).
+    key_store_note: StoreNote | None = None
 
     @property
     def ok(self) -> bool:

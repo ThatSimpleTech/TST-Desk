@@ -1605,7 +1605,7 @@ chain itself off.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `key_store` | `keychain` \| `data_folder` | `keychain` | `keychain` keeps the key in the OS keychain, as below. `data_folder` keeps it in `audit.key` in the data folder and never asks the keychain, for the key or for the record that the chain began: choose it on a computer with no secret service running (a Linux desktop without a keyring). Read when TST Desk starts, so a change takes effect at the next start. A managed policy can lock it (`docs/managed-policy.md`). |
+| `key_store` | `keychain` \| `data_folder` | `keychain` | `keychain` keeps the key in the OS keychain, as below. `data_folder` keeps it in `audit.key` in the data folder, but only for a folder the OS keychain has never keyed: choose it on a computer with no secret service running (a Linux desktop without a keyring). Read when TST Desk starts, so a change takes effect at the next start. A managed policy can lock it (`docs/managed-policy.md`). |
 
 <!-- verify: model -->
 ```yaml
@@ -1623,27 +1623,63 @@ can rewrite the log unseen. It is a deliberate choice, so it is never made for
 you: a keyring that is only unreachable for one run never gets a key minted in
 the folder in its place.
 
-Switching back to `keychain`: the next start finds no key in the keychain for
-this folder, copies the readable `audit.key` into the keychain first (account
-`audit-folder-key-<folder id>`), then makes the keychain's own key, which signs
-every new row. The rows the folder key signed still verify, with that copy, as
-long as they come before the first row the keychain's key signed in their
-table; a row signed with the folder key after that fails ("signed with the
-data-folder key"), so a key put in the folder later is never trusted. Leaving
-`audit.key` in place does no harm; the keychain holds its own copy. Switching
-from `keychain` to `data_folder`: rows the keychain's key signed are not read
-with it any more, so they count as rows whose key is not here (not verified,
-below), until you switch back.
+The four key store rules, as approved:
+
+- **A.** `data_folder` is ignored when the OS keychain already holds this
+  folder's key or its chain-begun record, and Doctor says so; it applies only
+  to folders the keychain has never keyed.
+- **B.** Switching `data_folder` to `keychain`, the keychain makes a new key,
+  and the folder key stays trusted only for rows up to the per-table heads
+  recorded in the keychain at the switch.
+- **C.** "Not verified" exports cover only rows written inside a recorded
+  outage window; an unsigned row outside every window is a break, and the
+  export refuses.
+- **D.** A locked or timed-out keychain never makes `audit.key`: rows are
+  written unsigned during the outage, and `audit.key` is made only on a
+  computer with no keychain helper, or with `data_folder`.
+
+Rule A, at each start with `data_folder`: TST Desk reads (never writes) the
+keychain's `audit-integrity-key-<folder id>` and `audit-chain-begun-<folder
+id>`. If either is there, the key stays in the keychain, and Doctor's `audit`
+row warns "audit.key_store: data_folder is ignored: the OS keychain already
+holds this data folder's audit key". If the keychain answers that it holds
+neither, or there is no keychain helper, `data_folder` applies. If it cannot
+answer (no secret service, locked, failing), the log decides: a row or genesis
+signed with any key but `audit.key`'s shows another key store signed it, so
+`data_folder` is ignored and the run records unsigned rows in an outage window
+(rule C) until the keychain answers; otherwise `data_folder` applies and
+Doctor adds that the keychain could not be asked. That last case is what a
+computer with no secret service needs. What it cannot prevent: while the
+keychain cannot answer, someone who can write the data folder can re-sign
+every row and genesis with a key of their own; Doctor and the exports then say
+the key is in the data folder, and the first run that can read the keychain
+names the rows.
+
+Switching back to `keychain` (rule B): the next start finds no key in the
+keychain for this folder and no record that it keyed it. It writes each
+table's head then (its genesis, and the row number and hash of its newest row)
+to `audit.key-switch-heads` (0600) in the data folder, records the folder key
+with the SHA-256 of that file and the time in the keychain
+(`audit-folder-key-<folder id>`), and only then makes the keychain's own new
+key, which signs every new row. If the record cannot be made, no key is made
+either: that run records unsigned in an outage window and the next one tries
+again. The folder key then vouches only for rows up to those heads. A row after
+a head signed with it fails ("signed with the data-folder key"), and a row up
+to a head that no longer reads as it did fails ("was changed after the audit
+key moved to the OS keychain"): each head's hash covers every row before it, so
+the `audit.key` left in the folder can sign rows but cannot make them pass.
+Leaving `audit.key` in place does no harm. Editing or deleting
+`audit.key-switch-heads` makes every row the folder key signed fail, which is
+loud, not hidden. Switching from `keychain` to `data_folder` on a folder the
+keychain keyed does nothing (rule A).
 
 On Linux, `secret-tool` fails at once when no secret service is running on the
 session bus ("was not provided by any .service files", D-Bus `ServiceUnknown`)
 or there is no session bus ("Cannot autolaunch D-Bus"). That is not read as "no
 keychain on this computer": the keyring may only be unreachable for this run
-(KeePassXC not yet started, a run with no session bus), and minting
-`audit.key` then would leave rows signed with a folder key that Doctor reports
-as changed once the keyring is back. It is an unknown answer, like a locked
-keychain: an upgraded log's chain does not begin over its old rows, and
-Doctor's `audit` row fails with "No secret service is running. Start your
+(KeePassXC not yet started, a run with no session bus). It is an outage, like
+a locked keychain: an upgraded log's chain does not begin over its old rows,
+and Doctor's `audit` row fails with "No secret service is running. Start your
 keyring once and restart TST Desk, or set audit.key_store: data_folder." Both
 exports still work meanwhile (below).
 
@@ -1652,19 +1688,20 @@ and its non-NULL values) and signed with an HMAC key kept in the OS keychain
 under an account of its own for each data folder,
 `audit-integrity-key-<first 16 hex of SHA-256 of the folder's absolute path>`.
 It is made the first time a row is written, and only when the keychain answers
-that the account is empty: any other failure never replaces it (that run uses
-`audit.key` if there is one, or records unsigned). The shared
+that the account is empty: any other answer never replaces it. The shared
 `audit-integrity-key` of the first chained builds is still read, so their rows
 verify. While the keychain holds the key, a row signed with any other key
-fails, including a key in the data folder, except the folder key the keychain
-copied when it first made its own key (switching back, below).
+fails, including a key in the data folder, except the folder key recorded at a
+switch, for rows up to its heads (rule B above).
 
-When the keychain cannot be used (none on this computer, locked, or slow to
-answer) the key is `audit.key` in the data folder, created owner-only and never
-replaced once it exists, and Doctor's `audit` row warns "integrity key not in
-the OS keychain": anyone who can read the data folder, or a backup of it, then
-has the key. An `audit.key` that cannot be read is left as it is; rows are
-recorded unsigned and Doctor says the key file could not be read.
+Only on a computer with no keychain helper at all is the key `audit.key` in
+the data folder, created owner-only and never replaced once it exists, and
+Doctor's `audit` row warns "integrity key not in the OS keychain": anyone who
+can read the data folder, or a backup of it, then has the key. A keychain that
+is locked, slow to answer, has no secret service, or fails is an outage (rule
+D): no `audit.key` is made or used, and rows are recorded unsigned in an outage
+window. An `audit.key` that cannot be read is left as it is; rows are recorded
+unsigned and Doctor says the key file could not be read.
 
 When the chain first begins in a data folder (once its first genesis is
 saved), that is recorded in the keychain (`audit-chain-begun-<folder id>`), or, without one, in
@@ -1706,7 +1743,7 @@ alone whose schema version this build does not know is set aside as
 `audit.db.newer-<stamp>` (below).
 
 What recording promises: a missing or locked key store never stops it. When
-neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
+the key store cannot be used, rows are recorded unsigned in an outage window
 and Doctor's `audit` row says so. It does not promise to survive every lock,
 crash or full disk. A write that meets a lock or busy error anywhere (a turn
 with its model calls, a tool call, a session starting or reattaching) is kept
@@ -1775,25 +1812,49 @@ at a quit, a full disk or past the 10,000 do not stop it: they are not in the
 file to check. When the key store could not be used to verify the rows, the
 export works and says so: a chain that could not begin over an upgraded log's
 rows because the keychain could not say whether it was chained, rows whose key
-is not readable here once this folder's key store was found unavailable (or
-with `audit.key_store: data_folder`, which never reads the keychain's key), and
-unsigned rows written after the key store was first found unavailable. Rows
-whose key is not here while the key store answered are a break. That time is
-kept in
-`audit.key-store-unavailable` (0600, a time and nothing else) in the data
-folder, written once and removed when the chain begins with a key. Unsigned
-rows without such a record, or from before it, are treated as a break, since
-nulling a signature and rehashing the rows after it needs no key; a signature
-nulled on a row written after that time cannot be told from one written
-unsigned (nor can a record written by someone who can write the folder). A log
-set aside as written by a newer TST Desk is not tampering either: the export
-works, not verified. The export holds the model calls of `audit.db` and every
-kept file, each row naming its file in a `source` column, so it adds up to the
-usage report, and what the check could say in an `integrity` column:
-`integrity: verified` (`integrity: verified, with the key in the data folder`
-for the folder key), `integrity: not verified, key store unavailable since
-<ISO-8601 UTC time>` (or the other reason). It is a field of every record, not
-a line before them, so a script that read the 0.5.13 export reads this one.
+is not readable here while this run is in a key store outage (or with
+`audit.key_store: data_folder` in effect, which never reads the keychain's
+key), and unsigned rows written inside a recorded outage window. Rows whose
+key is not here while the key store answered are a break.
+
+Outage windows (rule C) are lines in `audit.key-store-outages` (0600) in the
+data folder, only ever appended to, every time in full precision. The first
+run of an outage writes `start <time>` before its first row, the time being
+when that run started, so a row it stamped before it found the outage is
+inside; later runs of the same outage leave it open. The first run that can
+sign again (reads its key from the keychain, or the folder key with
+`data_folder` or no keychain helper) closes it with `window <start> <end> <key
+id> <mac>`, `end` being when it opened the log, signed (HMAC) with its key.
+With a keychain key the start is first raised to the last time a run read this
+folder's key from the keychain (`audit-key-store-seen-<folder id>`, written at
+each start and each chain check). A run that can sign trusts only windows a key
+it trusts signed (the folder key recorded at a switch only for windows that
+ended by then); a forged or edited line vouches for nothing, so the rows it
+would cover stay a break. Unsigned rows outside every trusted window are a
+break, since nulling a signature and rehashing the rows after it needs no key.
+What cannot be prevented: during an outage nothing outside the data folder can
+be read, so that run trusts every window the file holds, and someone who can
+write the folder can make a break read "not verified" until a run reads the
+keychain again; and rows a keychain run wrote after it last recorded reading
+the keychain (its start or its last chain check) can be stripped of their
+signatures and covered by a forged open window before the next start. Deleting
+the file turns the rows it covered into breaks.
+
+A log set aside as written by a newer TST Desk is not tampering either: the
+export works, not verified. The export holds the model calls of `audit.db` and
+every kept file, each row naming its file in a `source` column, so it adds up
+to the usage report, and what the check could say for that row's file in an
+`integrity` column, the last one: `integrity: verified` (`integrity: verified,
+with the key in the data folder` for the folder key), `integrity: not verified,
+key store unavailable since <ISO-8601 UTC time>` (an outage still open) or
+`from <time> to <time>` (one that ended), or another reason. A row from a kept
+file (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) or the
+writes kept in memory is never "verified", since no check covers it:
+`integrity: not verified, the rows read from <file> are not chain-checked`. It
+is a field of every record, last in the CSV and a field of every JSONL record,
+not a line before them, so a script that read the 0.5.13 export by column
+position reads this one. An empty export has no record, so it carries no
+integrity value; it is still refused when the chain is broken.
 An `audit.db` whose `schema_migrations` names a version this build does not
 know (a newer TST Desk migrated it, for example before a downgrade and
 "Continue with a backup", or someone wrote the row), in a folder not marked

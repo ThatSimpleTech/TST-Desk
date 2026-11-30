@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
 from .audit_chain import ChainBroken
+from .audit_conn import is_memory
 from .audit_rows_check import absent_late
 from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
@@ -208,8 +209,12 @@ _EXPORT_COLUMNS = (
 #: The file a row came from: ``audit.db``, a kept ``audit.db.tampered-*``,
 #: ``audit.db.damaged-*`` or ``audit.db.newer-*``, the kept writes, or this
 #: run's in-memory log. Then the chain check's verdict, ``integrity: verified``
-#: or ``integrity: not verified, ...``: a field of every record, not a line
-#: before them, so a script that read 0.5.13's export reads this one.
+#: or ``integrity: not verified, ...``, for that record's file: a field of
+#: every record, last, not a line before them, so a script that read
+#: 0.5.13's export by column position reads this one. A record from a file
+#: the check did not cover is never "verified" (TD-5420, review finding 7).
+#: An empty export has no record, so no integrity value; a broken chain
+#: still refuses it.
 _COLUMNS = (*_EXPORT_COLUMNS, "source", "integrity")
 
 
@@ -238,7 +243,7 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]
     return out
 
 
-def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> str:
+def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str, str | None]:
     """The integrity line; :class:`ChainBroken`, with Doctor's words, when the chain is broken.
 
     By the manager's decision (TD-5420), only a real break refuses: a bad
@@ -248,6 +253,9 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> str:
     not verified (:mod:`tstd.audit_integrity`). Writes that were lost (a lock
     at quit, a full disk) say nothing about the rows that are there. A run
     whose log is in memory has no chain on disk to check.
+
+    Also the source the check covered: ``audit.db``, or None when it covered
+    none (a run in memory, or a failed set-aside that left the log in memory).
     """
     import dataclasses
 
@@ -256,6 +264,7 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> str:
     from .audit_spend import unreadable_files
     from .audit_tamper import read_notes
 
+    checked: str | None = None
     if in_memory:
         unreadable = unreadable_files(folder, True) if folder is not None else []
         notes = read_notes(folder) if folder is not None else ()
@@ -264,10 +273,11 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> str:
     else:
         report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
         verdict = of_report(report)
+        checked = None if is_memory(store._live) else "audit.db"
         detail = audit_doctor_row(report).detail
     if verdict.refuse:
         raise ChainBroken(detail)
-    return verdict.text
+    return verdict.text, checked
 
 
 def export_rows(
@@ -285,7 +295,9 @@ def export_rows(
     the data folder of a store held in memory; ``in_memory`` says this run
     records in memory (a newer version's or an unwritable folder).
     """
-    integrity = _gate(store, folder, in_memory)
+    from .audit_integrity import downgraded
+
+    integrity, checked = _gate(store, folder, in_memory)
     found = [
         (ts, name, rowid, row)
         for name, rows in read_each(store, _calls, folder)
@@ -298,7 +310,8 @@ def export_rows(
         record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
         record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
         record["source"] = name
-        record["integrity"] = integrity
+        # A kept file is not checked: its records never read "verified".
+        record["integrity"] = integrity if name == checked else downgraded(integrity, [name])
         out.append(record)
     return out
 

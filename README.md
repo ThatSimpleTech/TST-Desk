@@ -248,12 +248,14 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   by one digest per table, taken when the chain began. Doctor checks the whole chain and names
   the first bad row; an export of model calls refuses only when the chain is actually broken
   (a bad link, hash or signature, a removed marker, a log set aside as changed or damaged, a
-  kept file it cannot read, or unsigned rows no key-store outage explains; writes that were
-  lost, below, do not stop it). When the key store could not be used to verify the rows (no
-  secret service running, a locked keychain), it still works, and each row says
-  `integrity: not verified, key store unavailable since <time>`; otherwise
-  `integrity: verified`. It holds the rows of `audit.db` and every kept file below, each
-  naming its file in a `source` column, so it adds up to the usage report.
+  kept file it cannot read, or unsigned rows outside every recorded key store outage window;
+  writes that were lost, below, do not stop it). When the key store could not be used to
+  verify the rows (no secret service running, a locked keychain), it still works, and each
+  row says `integrity: not verified, key store unavailable since <time>` (or `from <time> to
+  <time>` for an outage that ended); otherwise `integrity: verified`. It holds the rows of
+  `audit.db` and every kept file below, each naming its file in a `source` column, so it adds
+  up to the usage report; a row from a kept file is never "verified", since no check covers
+  it.
   Exactly what that guarantees:
   - an edit, an insertion, a deletion or a renumbering of any row before the newest is
     detected: the chain breaks there. Removing every chain marker is reported too ("the chain
@@ -278,9 +280,9 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     `audit.tampered.json` from the data folder. If the file cannot be moved, that run records
     in memory. A folder written by a newer TST Desk is not checked; an `audit.db` alone
     written by one is set aside as `audit.db.newer-<stamp>` (last point below);
-  - a missing or locked key store never stops recording: when neither the OS keychain nor
-    `audit.key` can be used, rows are still written, unsigned, and Doctor's audit row says so
-    (below). That is the promise; surviving every lock, crash or full disk is not:
+  - a missing or locked key store never stops recording: when the key store cannot be used,
+    rows are still written, unsigned, inside a recorded outage window, and Doctor's audit row
+    says so (below). That is the promise; surviving every lock, crash or full disk is not:
   - a write (a turn with its model calls, a tool call, a session starting or reattaching) that
     meets a lock or busy error anywhere is kept whole, in memory, and the kept writes are
     retried, oldest first and each whole, before the next write, a spend read and Doctor's
@@ -334,19 +336,30 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     and is made only when the keychain says it holds none, so a failed read never replaces it.
     While the keychain holds it, only rows signed with it vouch: a row signed with a key in the
     data folder fails, since anyone who can write that folder could have put one there. The
-    one exception is the folder key the keychain itself copied when it first made its key for
-    a folder it knew nothing of (back from `audit.key_store: data_folder`, say): rows it signed
-    before the keychain's key signed one in their table still verify;
-  - when the keychain cannot be used, the key is `audit.key` in the data folder (0600), and
-    Doctor says "integrity key not in the OS keychain": then anyone who can read that folder
-    has the key, and a full backup of the data folder holds it too, so whoever has the backup
-    could forge the log. An `audit.key` that cannot be read is never replaced; that run
-    records unsigned rows. A Linux computer with no secret service running is not "no
-    keychain": the keyring may only be unreachable for that run, so nothing is minted in its
-    place, and Doctor says "No secret service is running. Start your keyring once and restart
-    TST Desk, or set audit.key_store: data_folder." Setting `audit.key_store: data_folder` is
-    the deliberate choice to keep the key in `audit.key` alone, with the same exposure (a
-    managed policy can lock it either way);
+    one exception is the folder key recorded when the keychain first made its key for a folder
+    it knew nothing of (back from `audit.key_store: data_folder`, say), for rows up to the
+    heads recorded then;
+  - only on a computer with no keychain helper is the key `audit.key` in the data folder
+    (0600), and Doctor says "integrity key not in the OS keychain": then anyone who can read
+    that folder has the key, and a full backup of the data folder holds it too, so whoever has
+    the backup could forge the log. An `audit.key` that cannot be read is never replaced; that
+    run records unsigned rows. A locked keychain, or a Linux computer with no secret service
+    running, is an outage, not "no keychain": nothing is minted in its place, and Doctor says
+    "No secret service is running. Start your keyring once and restart TST Desk, or set
+    audit.key_store: data_folder." Setting `audit.key_store: data_folder` is the deliberate
+    choice to keep the key in `audit.key` alone, with the same exposure (a managed policy can
+    lock it either way);
+  - the four key store rules
+    ([`docs/configuration.md`](docs/configuration.md#audit)): (A) `audit.key_store:
+    data_folder` is ignored when the OS keychain already holds this folder's key or its
+    chain-begun record, and Doctor says so; it applies only to folders the keychain has never
+    keyed. (B) Switching from `data_folder` to `keychain`, the keychain makes a new key, and
+    the folder key stays trusted only for rows up to the per-table heads recorded in the
+    keychain at the switch. (C) "Not verified" exports cover only rows written inside a
+    recorded outage window; an unsigned row outside every window is a break, and the export
+    refuses. (D) A locked or timed-out keychain never makes `audit.key`: rows are written
+    unsigned during the outage, and `audit.key` is made only on a computer with no keychain
+    helper, or with `data_folder`;
   - a record that the log was chained (in the keychain, or `audit.chain-begun` in the data
     folder) stops anyone from making the chain start over on edited rows. It is copied to the
     keychain the first time TST Desk runs with a usable keychain. The file, like `audit.key`,

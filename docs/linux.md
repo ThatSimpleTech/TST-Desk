@@ -59,9 +59,11 @@ unchained over its old rows: Doctor's `audit` row fails with "No secret service
 is running. Start your keyring once and restart TST Desk, or set
 audit.key_store: data_folder.", and the usage and audit exports still work,
 marked `integrity: not verified, key store unavailable since <time>`. Starting
-the keyring once and restarting begins the chain; `audit.key_store: data_folder`
-keeps the audit key in the data folder instead (`docs/configuration.md`,
-`audit`).
+the keyring once and restarting begins the chain and closes that outage window
+(rows written during it stay "not verified", from its start to its end);
+`audit.key_store: data_folder` keeps the audit key in the data folder instead,
+on a data folder the keychain has never keyed (`docs/configuration.md`,
+`audit`). A locked keyring is the same outage: no `audit.key` is made.
 
 ## 3. File permissions
 
