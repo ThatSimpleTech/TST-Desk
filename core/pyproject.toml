@@ -54,7 +54,7 @@ dev = [
 # collect them (TD-4834 — a frozen build without them has no eyes or hands).
 sidecar = [
     "mcp==2.2.0",
-    "pillow==12.3.0",
+    "pillow==13.0.0",
     "pyobjc-framework-applicationservices==12.2.2; sys_platform == 'darwin'",
     "pyobjc-framework-cocoa==12.2.2; sys_platform == 'darwin'",
     "pyobjc-framework-quartz==12.2.2; sys_platform == 'darwin'",
