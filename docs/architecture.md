@@ -59,7 +59,8 @@ changed is reported and its rows are not trusted. The whole structure must be wh
 migrations make (`core/tstd/audit_structure.py`, checked by `core/tstd/audit_guard.py` at open,
 whenever `PRAGMA schema_version` moves, after a failed insert, and by reading back each row): a
 database that differs is set aside as `audit.db.tampered-<stamp>`, one SQLite cannot read (after
-one reopen and retry for "malformed") as `audit.db.damaged-<stamp>`, both noted in
+one reopen and retry for "malformed") as `audit.db.damaged-<stamp>`, one whose schema version this
+build does not know as `audit.db.newer-<stamp>` (below), all noted in
 `audit.tampered.json` (`core/tstd/audit_tamper.py`) under one process-wide lock, and a new one
 takes the whole pending write. Spend (caps, today's totals, the usage report) is read from
 `audit.db` and every kept file, read-only (`core/tstd/audit_spend.py`). A run
@@ -75,28 +76,41 @@ the database and the key can rewrite it.
 **Approvals (TD-5421, schema v10).** Every pending approval (a tool call's card, an external
 import, a Grok permission request) is decided in one place,
 `Session._await_approval_resolution`, and each decision is one row of the chained, insert-only
-`approvals` table: `session_id` (references `sessions`), `tool_call_id`, `outcome` (`approved`,
+`approvals` table: `session_id` (references `sessions`), `tool_call_id`, `tool_call` (the
+`tool_calls` row it decided, or NULL), `outcome` (`approved`,
 `denied`, `always_allowed`, `skip_all`, `stopped`, `timed_out`), `approver_kind` (`window`,
 `os_notification`, `cli`, `phone`, `paired_computer`, `remote_token`, `tst_desk`), `approver`
 (the device's display name, or its public id when its record is gone; NULL when the kind says it
 all), `reason` (a deny reason, scrubbed), `ts`, and the chain columns. Whoever resolves the
-approval says who (`core/tstd/approval_record.py`): the daemon classifies the connection the
-decision came on with `peer_policy.classify` (the window by its `local_card` feature, any other
-loopback client as `cli`, a phone or another computer by its paired-device record), and the
+approval says who (`core/tstd/approval_record.py`): a connection that authenticated with a
+paired device is what that device's record says (`phone` or `paired_computer`, the kind the
+registry held at the handshake, `WSServer.device_kind_of`), never a hello feature (`bridge` makes
+no one a paired computer); without a device, a remote connection is the legacy `remote_token`,
+the window is told by its `local_card` feature and any other loopback client is `cli`; and the
 window adds `via: "os_notification"` to an Approve or Deny from the OS notification's buttons,
 believed only from the window. A timeout is `tst_desk`. No token, key, pairing secret or address
-is ever stored. The table is made with its chain columns; a log chained at v9 gets its genesis
+is ever stored. The audit writer holds the decision of a tool call still waiting on its result
+and writes it in the same op as that call's `tool_calls` row, its `tool_call` that row's id
+(`Insert.refs`, as `allowed_calls`); any other decision (an external import, a worker's call, a
+Grok permission) is written at once naming none, and so is a held one when the turn ends without
+the result or TST Desk quits. The Audit view joins a call to its approval by that id alone, never
+by call id: models repeat `call_0` across turns. The table is made with its chain columns; a log chained at v9 gets its genesis
 the first time the chain is used after the step, while the table is empty
 (`Chain._late_genesis`), so it verifies as before. `SCHEMA_V9` alters only the eleven tables v9
 knew (`audit_chain.V9_TABLES`), so it makes the same SQL however many tables later steps add.
 
 **A newer audit schema (TD-5421).** An `audit.db` whose `schema_migrations` names a version this
-build does not know was written by a newer TST Desk. It is read, never judged or set aside: it is
-peeked read-only before opening (`core/tstd/audit_open.py`), and the guard applies the same rule
-to a file put at the path later (`GuardedStore._problem`). This run records in memory, spend and
-the Audit view read the file from disk read-only, and Doctor's audit row says it was written by a
-newer TST Desk and is not checked here. A log at a known version whose structure differs is still
-set aside as tampered.
+build does not know, in a folder not marked newer, is set aside as `audit.db.newer-<stamp>` (its
+`-wal` and `-shm` with it, 0600, never deleted), noted with why "written by a newer TST Desk
+(schema vN); this version cannot check it", and a new `audit.db` is started at once
+(`GuardedStore._problem` returns a `StructureMismatch` of kind `newer`; at open, after a failed
+write and for a file put at the path mid-run alike), so recording stays on disk. Spend and the
+Audit view read it like every kept file. Doctor's audit row fails for it as for any set-aside,
+saying a newer TST Desk wrote it, never that it was changed, and the view's and export's check is
+`broken` and names it among the unchecked sources. A folder marked newer (`data_version.json`) is
+not checked and records in memory as before; Doctor's in-memory row, the view's check and the
+usage export's gate still fail while the note names a set-aside. A log at a known version whose
+structure differs is still set aside as tampered.
 
 **The host (`shell/`)** manages the window and the daemon process lifecycle: it resolves the
 `tstd` binary, attaches when `port.json` names a live listener, and otherwise spawns with
@@ -891,7 +905,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `data_backup_done` | connection | The backup's result: `ok`, where it went, files and bytes copied, and why it failed (TD-5399). |
 | `usage_report` | connection | The rollups `get_usage` asked for, bucketed and broken out by tier (TD-1706). |
 | `usage_exported` | connection | Where `export_usage` wrote, and how many rows (TD-1706). |
-| `audit_rows` | connection | One page of `get_audit_rows`, newest first by (time, file, kind, id): `rows`, `next_cursor` (none on the last page), the request's `cursor` echoed, the files read (`sources`) and, on the first page only, `chain`: the hash chain check (`ok`, `broken` with `first_bad`, `unsigned`, `unchecked`) in Doctor's words, with `checked_sources` (audit.db) and `unchecked_sources` (every other file the rows came from; with any, never `ok`) (TD-5421). Each row: `source`, `kind` (`tool_call`, `approval`, `decision`, `judgment`, `hook_run`, `network_egress`, `model_call`), `id`, `ts`, `session_id`, `tool`, `decision_class`, `decision` (the outcome), `allowed_by` (the shell allow list entries that let a tool call run), `approval_outcome`, `approver_kind`, `approver` and `approval_ts` (a tool call's approval, the newest in its file for its session and tool call id, or an approval row's own), `tool_call_id`, `summary` and `detail` (the table's other columns). Long text is cut at 2,000 characters, saying how much more there is; the export holds it whole. |
+| `audit_rows` | connection | One page of `get_audit_rows`, newest first by (time, file, kind, id): `rows`, `next_cursor` (none on the last page), the request's `cursor` echoed, the files read (`sources`) and, on the first page only, `chain`: the hash chain check (`ok`, `broken` with `first_bad`, `unsigned`, `unchecked`) in Doctor's words, with `checked_sources` (audit.db) and `unchecked_sources` (every other file the rows came from; with any, never `ok`) (TD-5421). Each row: `source`, `kind` (`tool_call`, `approval`, `decision`, `judgment`, `hook_run`, `network_egress`, `model_call`), `id`, `ts`, `session_id`, `tool`, `decision_class`, `decision` (the outcome), `allowed_by` (the shell allow list entries that let a tool call run), `approval_outcome`, `approver_kind`, `approver` and `approval_ts` (a tool call's approval, the newest in its file written with that call and naming its row, or an approval row's own), `tool_call_id`, `summary` and `detail` (the table's other columns). Long text is cut at 2,000 characters, saying how much more there is; the export holds it whole. |
 | `audit_exported` | connection | Where `export_audit` wrote, how many rows, and the chain check its header carries (TD-5421). |
 | `log_trimmed` | connection | Attach asked for a seq the on-disk window dropped. Replay continues from `earliest_seq` (TD-2901). |
 | `conversation_history` | connection | After `log_trimmed`, to a hello with `"history"`: the saved conversation's messages from before the window (user, assistant with its tool calls but not their results, compaction summaries), each string redacted and then capped, image bytes never sent; `user_turns` numbers the window's turns from the session's start, `null` with no messages when the two could not be lined up (TD-5201). |

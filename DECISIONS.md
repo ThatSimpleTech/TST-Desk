@@ -21926,14 +21926,36 @@ a script), `phone` and `paired_computer` (named by the paired-device record;
 its id when the record is gone), `remote_token` (the legacy token, no device),
 and `tst_desk` (no person: a timeout, or a Stop with no connection). The
 manager's list named the first five; the last two exist in the daemon, so they
-are recorded as what they are rather than folded into another kind. Questions
+are recorded as what they are rather than folded into another kind. Review
+round 2: `phone` and `paired_computer` are the kind of the device record the
+connection authenticated with (read from the registry at the handshake,
+`WSServer.device_kind_of`), never the peer's `machine` flag, which a hello's
+`bridge` feature sets: a modified phone, the legacy token or a loopback client
+saying `bridge` was recorded as a paired computer. Without a device record a
+remote connection is `remote_token` and a loopback one `window` or `cli` (the
+window is still told apart by `local_card`: the window and the CLI present the
+same loopback token, so nothing authenticated tells them apart). Questions
 (`ask_user`) and plan reviews are not approvals in the code and are not
 recorded here; questions keep their own `questions` table.
 
-**Join.** A tool call's approval is the newest `approvals` row of the same
-file with its session and tool call id: the approval is written before the
-call's row, which is written when it finishes. An approval in one file and its
-call in another (a set-aside between them) shows as the approval row only.
+**Join.** Revised in review round 2. Joined by session and tool call id, the
+newest approval attached to any call with that id: models repeat ids across
+turns (`call_0`), so a phone approval at t=500 showed on an unasked `fs_read`
+at t=10, and the approver filter returned both. A time bound would not fix it
+(an earlier approval would attach to a later unasked call). Now `approvals`
+has `tool_call` (v10 is unreleased, so the table changed in place), the
+`tool_calls` row it decided: the audit writer holds the decision of a call
+still waiting on its result and writes it in the same op as that call's row,
+by `Insert.refs` as `allowed_calls` does, so the id is that file's and cannot
+be another call's. The view joins by that id alone. A decision with no
+waiting call (an external import's synthetic id, a worker's prefixed id, a
+Grok permission) is written at once naming none; so is a held one when the
+turn ends without the result, the same id is called again first, or TST Desk
+quits. The cost: an approval's row lands when its call finishes, not when it
+is decided (its `ts` is still the decision's), and a crash in between loses it
+along with the call's own row, which was never written either. `tool_calls`
+is unchanged: a column added there would need every older kept file's reader
+to know it.
 
 **The view.** The allow-list text, called `approver` before, is now
 `allowed_by`, with its own filter; `approver` is the device name, and the
@@ -21956,24 +21978,45 @@ eleven tables it always did, so its SQL, and every v9 database, stay the same.
 release has v9 without v10, so there is no older build to protect with a
 format bump.
 
-## 2026-11-30 — TD-5421: a newer audit schema is read-only, not tampered (Class B, the manager's decision)
+## 2026-11-30 — TD-5421: a newer audit schema is set aside as "newer", not tampered (Class B, the manager's decision, revised in review round 2)
 
 "A build that meets a newer audit schema than it knows should open the log
 read-only and say so, not set it aside as 'tampered'. Tampered should mean a
 broken chain, not an older build."
 
-An `audit.db` whose `schema_migrations` holds a version greater than
-`len(MIGRATIONS)` is peeked at read-only before it is opened
-(`audit_open.py`), and opened the way a newer data folder is: this run
-records in memory, spend and the Audit view read the file from disk
-read-only, nothing in it changes, and Doctor's audit row says it was written
-by a newer TST Desk and is not checked here (warn). The guard applies the same
-rule to a file put at the path while running (`GuardedStore._problem`). A log
-at a known version whose structure differs is still set aside as tampered.
-This replaces TD-5420's "a row in the file claiming it is not believed".
+**First rule, replaced.** An `audit.db` whose `schema_migrations` held a
+version greater than `len(MIGRATIONS)` was opened the way a newer data folder
+is: this run recorded in memory, and Doctor's row said "not checked" (warn).
+Review round 2 found it wrong twice over. For a folder that is still
+writable, after a downgrade and "Continue with a backup" (TD-5399) audit.db
+keeps its newer schema, so every later start recorded audit and spend in
+memory only, gone after a restart, with no window notice. And one
+`INSERT INTO schema_migrations` by someone who can write the folder did the
+same while the app kept working, turned a set-aside's failing Doctor row into
+a warning and the export into "unchecked".
 
-Bumping the stored version to hide an edit gives the same "not checked" row
-as marking the folder newer in `data_version.json`, which anyone who can write
-the folder can already do, so it opens no new gap: the log is then not
-vouched for, and Doctor says so.
+**The rule now.** When audit.db's schema version is one this build does not
+know and the folder is not marked newer (`data_version.json`; that path stays
+read-only as it is), the file is set aside like a tampered one but as
+`audit.db.newer-<stamp>` (0600, with its `-wal`/`-shm`, never deleted),
+noted in `audit.tampered.json` with why "written by a newer TST Desk (schema
+vN); this version cannot check it", and a new audit.db is started on disk at
+once, so recording to disk never stops. At open, after a failed write and for
+a file put at the path mid-run alike (`GuardedStore._problem` returns a
+`StructureMismatch` of kind `newer`). Spend, budgets, the usage report and the
+Audit view read it read-only like every kept file (`KEPT_PREFIXES`). It keeps
+the manager's intent: the file is never called tampered or changed.
 
+**A version bump now fails Doctor like any set-aside.** This build cannot
+vouch for the rows of a file it cannot check, so Doctor's audit row fails for
+it as for every set-aside, in its own words ("written by a newer TST Desk,
+which this version cannot check"; never "changed outside TST Desk"; a mix of
+files names both), and the view's and export's check is `broken` and names it
+among the unchecked sources. So bumping the version to hide an edit no
+longer turns a failure into a warning. The same round closed the sibling
+path: Doctor's in-memory row, the view's in-memory check and the usage
+export's gate now fail while the note names a set-aside, so marking the
+folder newer in `data_version.json` does not hide one either.
+
+TD-5420's test that a claimed newer version is "not believed" is restored,
+adapted: it is set aside as `newer`, not `tampered`, and Doctor fails.
