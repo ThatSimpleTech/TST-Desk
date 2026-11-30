@@ -80,8 +80,9 @@ unreadable.
   section's others alone. A key whose value is a map, such as an MCP
   server's `env`, is pinned whole, exactly as written. A key inside a named entry can be pinned too
   (`presets.<name>.brain_every_message`). Pinning `active_preset` needs that
-  model to be on the computer; it cannot then be removed, and no new model
-  can be added (adding one makes it the default). `policy.skip_all` is the one key
+  model to be on the computer; it cannot then be removed, and "Add a model"
+  is refused (it makes the new one the default). A copy made with Duplicate
+  is allowed, since it does not become the default. `policy.skip_all` is the one key
   that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
   lock that names a key this version does not know, pins a value the key
   does not take, or does not fit this computer's `config.yaml` (a key of a

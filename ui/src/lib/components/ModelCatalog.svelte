@@ -38,13 +38,20 @@
 
 	// TD-5419: a pinned entry is not renamed or removed here. Duplicate stays:
 	// the copy is a new entry the policy does not name.
-	function managed(name: string): boolean {
-		return isManaged(settings.managed, `presets.${name}`);
+	// A rename writes only the label and description (as the daemon checks).
+	function renamable(name: string): boolean {
+		return (
+			!isManaged(settings.managed, `presets.${name}.label`) &&
+			!isManaged(settings.managed, `presets.${name}.description`)
+		);
 	}
 
 	// The pinned default (active_preset) can be renamed, not removed.
 	function removable(name: string): boolean {
-		return !managed(name) && settings.managed?.active_preset !== name;
+		return (
+			!isManaged(settings.managed, `presets.${name}`) &&
+			settings.managed?.active_preset !== name
+		);
 	}
 
 	function send(name: string, sent: boolean): void {
@@ -127,7 +134,9 @@
 						{#if modelDescription(name, settings.presetDescriptions)}
 							<span class="sub">{modelDescription(name, settings.presetDescriptions)}</span>
 						{/if}
-						{#if !removable(name)}<ManagedNote text={managedNote(settings.managed)} />{/if}
+						{#if !removable(name) || !renamable(name)}<ManagedNote
+								text={managedNote(settings.managed)}
+							/>{/if}
 					</div>
 					{#if confirming === name}
 						<div class="actions">
@@ -158,7 +167,7 @@
 								class="btn"
 								type="button"
 								aria-label={`Rename ${label(name)}`}
-								disabled={busy !== null || managed(name)}
+								disabled={busy !== null || !renamable(name)}
 								onclick={() => startRename(name)}>Rename</button
 							>
 							<button

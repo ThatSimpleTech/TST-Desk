@@ -67,12 +67,7 @@ def locked_refusal(config: ModelConfig, keys: Iterable[str]) -> str | None:
     from .config import STRICT_SECTIONS
 
     policy = config.managed
-    pinned_default, default = policy.pinned("active_preset")
     for key in keys:
-        # Removing the pinned default's entry (or every entry) undoes the
-        # pin as surely as changing it (review round 10).
-        if pinned_default and key in ("presets", f"presets.{default}"):
-            return note(policy)
         if policy.broken and key.split(".", 1)[0] in STRICT_SECTIONS:
             return (
                 f"This setting is held at its most restrictive: your organisation's "
@@ -107,6 +102,17 @@ def editor_note(config: ModelConfig) -> str:
     if policy.broken:
         return locked_refusal(config, ["shell"]) or ""
     return note(policy) if policy.active else ""
+
+
+def default_removal_refusal(config: ModelConfig, dotted: str) -> str | None:
+    """Why a config editor write at *dotted* is refused: it would replace or
+    remove the pinned default model's entry (or every entry), which undoes
+    the pin as surely as changing it (review rounds 10 and 11)."""
+    policy = config.managed
+    pinned, default = policy.pinned("active_preset")
+    if pinned and dotted in ("presets", f"presets.{default}"):
+        return note(policy)
+    return None
 
 
 def host_refusal(policy: ManagedPolicy, base_url: str) -> str | None:

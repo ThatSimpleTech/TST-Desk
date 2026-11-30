@@ -8118,7 +8118,9 @@ class Daemon:
         value = msg.value if isinstance(msg, SetConfigValue) else None
         path = list(msg.path)
         # TD-5419: a key the machine policy pins is not written.
-        refused = managed_guard.locked_refusal(self.config, [dotted(path)])
+        refused = managed_guard.locked_refusal(
+            self.config, [dotted(path)]
+        ) or managed_guard.default_removal_refusal(self.config, dotted(path))
         if refused is not None:
             return ConfigValueRejected(
                 action=action, path=path, code="managed", message=refused

@@ -468,13 +468,15 @@ def test_a_reload_keeps_the_pinned_default_over_the_live_one(
 
 def test_the_editor_cannot_remove_the_pinned_default() -> None:
     """Round 10: reset_config_value ["presets", <pinned>] removed it."""
-    from tstd.managed_guard import locked_refusal
+    from tstd.managed_guard import default_removal_refusal, locked_refusal
 
     config = _config_with("lock:\n  active_preset: one\n")
-    assert locked_refusal(config, ["presets.one"]) is not None
-    assert locked_refusal(config, ["presets"]) is not None
-    assert locked_refusal(config, ["presets.two"]) is None
-    assert locked_refusal(config, ["presets.one.brain_every_message"]) is None
+    assert default_removal_refusal(config, "presets.one") is not None
+    assert default_removal_refusal(config, "presets") is not None
+    assert default_removal_refusal(config, "presets.two") is None
+    assert default_removal_refusal(config, "presets.one.brain_every_message") is None
+    # Refreshing the default's cards is not a removal (round 11).
+    assert locked_refusal(config, ["presets.one"]) is None
     from tstd import protocol as p
     from tstd.managed_messages import message_refusal
 
