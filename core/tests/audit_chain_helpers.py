@@ -16,6 +16,7 @@ import pytest
 from tstd import keychain
 from tstd.audit import AuditStore
 from tstd.audit_chain import CHAINED_TABLES
+from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_hash import row_hash, sign
 from tstd.audit_key import IntegrityKey
 
@@ -37,6 +38,30 @@ def fill(store: AuditStore) -> None:
         "s1", "user:pre:1", "user", "pre", "echo", "c1", "ok", 0, "", "", 3, ts=1007
     )
     store.append_network_egress("s1", "c1", "example.com", 443, "1.2.3.4", "allow", "", 1008)
+
+
+def kept_files(db: Path) -> list[Path]:
+    """Each audit.db set aside beside ``db`` (not their -wal and -shm)."""
+    found = db.parent.glob(f"{db.name}.tampered-*")
+    return sorted(p for p in found if not p.name.endswith(("-wal", "-shm")))
+
+
+def assert_set_aside(db: Path, what: str, kept: int = 1) -> None:
+    """Opening sets the changed database aside, Doctor names it, and recording goes on."""
+    store = AuditStore(db)
+    try:
+        files = kept_files(db)
+        assert len(files) == kept, files
+        store.append_session("s9", "/ws", 3000.0)
+        store.append_turn("s9", 1, "brain", 1, 0.5, 0.1, ts=3001.0)
+        assert store._conn.execute("SELECT COUNT(*) FROM turns").fetchone()[0] >= 1
+        report = store.verify_chain()
+        assert report.first_bad is None and report.set_aside, report
+        row = audit_doctor_row(report)
+        assert row.status == "fail"
+        assert files[-1].name in row.detail and what in row.detail, row.detail
+    finally:
+        store.close()
 
 
 def count_rows(store: AuditStore) -> int:

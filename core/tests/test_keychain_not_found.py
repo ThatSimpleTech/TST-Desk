@@ -14,6 +14,7 @@ import pytest
 
 import tstd.keychain as kc_mod
 import tstd.keychain_macos as keychain_macos
+import tstd.keychain_secret_tool as keychain_secret_tool
 import tstd.keychain_windows as keychain_windows
 from tstd.keychain import (
     KeychainError,
@@ -48,11 +49,77 @@ def _answer(monkeypatch: pytest.MonkeyPatch, proc: _Proc) -> None:
 # ── Linux: secret-tool ─────────────────────────────────────────────────
 
 
-async def test_linux_no_match_is_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
+def _runner(
+    answers: dict[str, tuple[int, bytes, bytes] | Exception], calls: list[str]
+) -> keychain_secret_tool.Runner:
+    """A fake ``secret-tool``: one scripted answer per subcommand."""
+
+    async def run(args: tuple[str, ...]) -> tuple[int, bytes, bytes]:
+        calls.append(args[0])
+        assert args[1:] == ("service", "svc", "account", "audit-integrity-key-0")
+        answer = answers[args[0]]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    return run
+
+
+async def test_linux_no_match_is_not_found_once_a_search_confirms_it() -> None:
     # secret-tool exits 1 and prints nothing when no item matches.
-    _answer(monkeypatch, _Proc(1))
+    calls: list[str] = []
+    run = _runner({"lookup": (1, b"", b""), "search": (0, b"", b"")}, calls)
+    with pytest.raises(KeychainNotFound):
+        await keychain_secret_tool.lookup("svc", "audit-integrity-key-0", run)
+    assert calls == ["lookup", "search"]
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        # The item is there, behind a dismissed unlock prompt.
+        (0, b"[/org/freedesktop/secrets/collection/login/7]\nlabel = TST Desk\n", b""),
+        (1, b"", b"secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY"),
+        (1, b"", b""),
+        KeychainLockedError("timed out"),
+        KeychainError("spawn failed"),
+    ],
+)
+async def test_linux_a_silent_miss_that_a_search_does_not_confirm_is_locked(
+    search: tuple[int, bytes, bytes] | Exception,
+) -> None:
+    """Review round 3, item 9: a dismissed unlock prompt also exits 1 silently."""
+    run = _runner({"lookup": (1, b"", b""), "search": search}, [])
+    with pytest.raises(KeychainLockedError):
+        await keychain_secret_tool.lookup("svc", "audit-integrity-key-0", run)
+
+
+async def test_linux_a_found_item_needs_no_search() -> None:
+    calls: list[str] = []
+    run = _runner({"lookup": (0, b"ab" * 32 + b"\n", b"")}, calls)
+    assert await keychain_secret_tool.lookup("svc", "audit-integrity-key-0", run) == "ab" * 32
+    assert calls == ["lookup"]
+
+
+async def test_linux_backend_confirms_through_secret_tool_search(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[object, ...]] = []
+
+    async def fake_exec(*args: object, **_kwargs: object) -> _Proc:
+        seen.append(args)
+        return _Proc(1) if args[1] == "lookup" else _Proc(0)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
     with pytest.raises(KeychainNotFound):
         await kc_mod.LinuxSecretService().get_secret("audit-integrity-key-0")
+    assert [a[:2] for a in seen] == [("secret-tool", "lookup"), ("secret-tool", "search")]
+    assert seen[1][2:] == (
+        "service",
+        "com.thatsimpletech.tstdesk",
+        "account",
+        "audit-integrity-key-0",
+    )
 
 
 @pytest.mark.parametrize(

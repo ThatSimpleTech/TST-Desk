@@ -1627,9 +1627,21 @@ chain was removed" and new rows still record. The file record is copied to the
 keychain the first time TST Desk runs with a usable keychain. The file protects
 only against someone who cannot write the data folder, so a log that has never
 run with a usable keychain is only as safe as that folder. When the keychain is
-locked or cannot be read, no table with rows gets a new genesis: Doctor fails
-with "Unlock the OS keychain and restart TST Desk". An `audit.key` that is not a
+locked or cannot be read, that run begins no chain at all (a log with no rows
+still begins): Doctor fails with "Unlock the OS keychain and restart TST Desk",
+and the first run that can read the keychain begins it over every row then
+present, or reports it removed if the record is there. On a computer with no
+keychain at all the file record alone decides. An `audit.key` that is not a
 regular file (a FIFO, a folder, a symbolic link) counts as unreadable.
+
+The database's structure must be exactly what this version's migrations make.
+One that differs (a trigger, a renamed or dropped table or column, an added
+index, a `sqlite_sequence` at its ceiling, a row not stored as written) is set
+aside as `audit.db.tampered-<stamp>` with its `-wal` and `-shm` (0600, never
+deleted), and a new `audit.db` takes the row being written. Doctor's `audit` row
+then fails, naming the kept file and what differed, until you delete
+`audit.tampered.json` from the data folder. A folder written by a newer TST Desk
+is not checked.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it

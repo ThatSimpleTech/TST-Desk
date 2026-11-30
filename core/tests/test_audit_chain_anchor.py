@@ -10,13 +10,14 @@ from a fixed "unanchored" marker, and Doctor and export fail.
 
 from __future__ import annotations
 
+import sqlite3
 from pathlib import Path
 
 import pytest
 
 from tests.audit_chain_helpers import FakeKeychain, fill, raw
 from tstd import keychain as keychain_module
-from tstd.audit import AuditStore
+from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAINED_TABLES, ChainBroken
 from tstd.audit_doctor import UNANCHORED_FIX, audit_doctor_row
 from tstd.audit_hash import UNANCHORED
@@ -147,5 +148,72 @@ def test_a_locked_keychain_still_starts_an_empty_log(
     try:
         fill(store)
         assert store.verify_chain().ok
+    finally:
+        store.close()
+
+
+# ── Review round 3, item 3: a locked run makes no genesis at all ──────────
+
+
+def _v8_log(db: Path) -> None:
+    """A log from before the chain: rows in some tables, none in the rest."""
+    conn = sqlite3.connect(db)
+    try:
+        AuditStore._migrate(conn, MIGRATIONS[:8])
+        conn.execute("INSERT INTO sessions VALUES ('s1', '/ws', 1000.0)")
+        conn.execute(
+            "INSERT INTO turns (session_id, turn_index, tier, tokens, cost, duration, ts)"
+            " VALUES ('s1', 1, 'brain', 10, 0.0, 1.0, 1001.0)"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def test_upgrading_while_locked_then_unlocking_ends_ok(
+    db: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keychain = FakeKeychain(monkeypatch)
+    _v8_log(db)
+    keychain.locked = True
+    store = AuditStore(db)  # even Doctor alone used to give the empty tables a genesis
+    try:
+        report = store.verify_chain()
+        assert report.first_bad is not None and report.first_bad.why == UNANCHORED_WHY
+        store.append_turn("s1", 2, "brain", 1, 0.5, 0.1, ts=1500.0)
+        assert store._conn.execute("SELECT COUNT(*) FROM chain_genesis").fetchone()[0] == 0
+    finally:
+        store.close()
+    keychain.locked = False
+    for _ in range(2):  # the run that can read the anchor begins it; the next verifies
+        store = AuditStore(db)
+        try:
+            assert store.verify_chain().ok
+            store.append_turn("s1", 3, "brain", 1, 0.5, 0.1, ts=1600.0)
+            report = store.verify_chain()
+            assert report.ok and report.key_source == "keychain", report.first_bad
+        finally:
+            store.close()
+    assert chain_begun_account(db.parent) in keychain.items
+
+
+def test_wiping_while_locked_then_unlocking_with_an_anchor_still_fails(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    keychain = FakeKeychain(monkeypatch)
+    store = AuditStore(db)
+    fill(store)
+    store.close()
+    assert chain_begun_account(db.parent) in keychain.items
+    keychain.locked = True
+    _wipe(db)
+    _assert_unanchored(db, tmp_path)
+    keychain.locked = False
+    store = AuditStore(db)
+    try:
+        store.append_turn("s1", 10, "brain", 1, 0.5, 0.1, ts=2100.0)
+        report = store.verify_chain()
+        assert report.first_bad is not None and report.first_bad.why == REMOVED_WHY
+        assert audit_doctor_row(report).status == "fail"
     finally:
         store.close()

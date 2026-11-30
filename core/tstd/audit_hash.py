@@ -2,7 +2,9 @@
 
 ``row_hash`` is SHA-256 hex of ``prev_hash + "\\n" + canonical JSON``; the
 canonical JSON holds the row's rowid (key ``rowid``) and every data column
-that is not NULL, keys sorted, no spaces, non-ASCII kept. ``mac`` is
+that is not NULL, keys sorted, no spaces, non-ASCII kept. TEXT, INTEGER and
+REAL are a JSON string, int and float; a BLOB is ``{"blob": "<hex>"}``, so
+it never hashes like the TEXT of its hex. ``mac`` is
 HMAC-SHA256 of ``row_hash``. ``tests/test_audit_chain_format.py`` pins a
 fixed vector: changing any of this breaks every stored chain.
 """
@@ -37,7 +39,8 @@ def canonical(rowid: int, row: Mapping[str, Any]) -> str:
     """The one JSON text hashed for a row: its rowid and its non-NULL columns.
 
     NULLs are left out, so a column added later (NULL in older rows) leaves
-    older rows' hashes as they were.
+    older rows' hashes as they were. A BLOB is tagged (review round 3, item
+    7): untagged, ``SET col = unhex(col)`` changed a value's type unseen.
     """
     data = {k: v for k, v in row.items() if v is not None}
     data["rowid"] = rowid
@@ -46,8 +49,15 @@ def canonical(rowid: int, row: Mapping[str, Any]) -> str:
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=False,
-        default=lambda v: v.hex() if isinstance(v, bytes) else str(v),
+        default=_tagged,
     )
+
+
+def _tagged(value: object) -> object:
+    """What json cannot write itself: a BLOB, tagged so no TEXT hashes like it."""
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return {"blob": bytes(value).hex()}
+    return str(value)
 
 
 def _sha(text: str) -> str:

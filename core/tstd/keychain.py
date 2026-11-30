@@ -227,31 +227,10 @@ class LinuxSecretService(KeychainBackend):
     """Linux keychain via `secret-tool` (libsecret)."""
 
     async def get_secret(self, account: str, service: str = "com.thatsimpletech.tstdesk") -> str:
-        proc = await _spawn_cli(
-            "secret-tool",
-            "lookup",
-            "service",
-            service,
-            "account",
-            account,
-        )
-        stdout, stderr = await _await_cli(proc)
-        if proc.returncode != 0:
-            stderr_text = stderr.decode().strip()
-            # secret-tool prints nothing and exits 1 when no item matches; every
-            # real failure (no D-Bus, a locked collection) prints its error.
-            if not stderr_text or "not found" in stderr_text or "does not exist" in stderr_text:
-                raise KeychainNotFound(
-                    f"API key not found in keychain. "
-                    f"Run: secret-tool store "
-                    f"--label='TST Desk {account}' "
-                    f"service '{service}' account '{account}'"
-                )
-            raise _classify_cli_failure(stderr_text, "Failed to read keychain")
-        value = stdout.decode().strip()
-        if not value:
-            raise KeychainError("API key not found in keychain (empty value).")
-        return value
+        # A silent miss is confirmed before it counts as not found (TD-5420).
+        from . import keychain_secret_tool
+
+        return await keychain_secret_tool.lookup(service, account)
 
     async def set_secret(
         self, account: str, secret: str, service: str = "com.thatsimpletech.tstdesk"

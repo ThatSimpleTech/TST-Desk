@@ -21242,11 +21242,16 @@ the canonical JSON of the row: key `rowid` for its rowid, and every data
 column that is not NULL (every column but `id`, the rowid, and the four
 chain columns; `sort_keys`, `(",", ":")`, `ensure_ascii=False`). `mac` is
 HMAC-SHA256 of `row_hash`; `key_id` is the first 16 hex of SHA-256 over the
-key. A fixed vector in `tests/test_audit_chain_format.py` pins the format.
+key. TEXT, INTEGER and REAL are a JSON string, int and float; a BLOB is
+`{"blob": "<hex>"}` (review round 3). A fixed vector in
+`tests/test_audit_chain_format.py` pins the format.
 Code: `core/tstd/audit_hash.py` (hashing), `audit_chain.py` (chain,
 genesis), `audit_insert.py` (chained insert), `audit_schema.py` (expected
-columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
-`audit_verify.py` (walk), `audit_doctor.py` (Doctor row).
+columns), `audit_structure.py` (expected structure), `audit_guard.py`
+(connection, structure checks), `audit_tamper.py` (set-aside and its
+note), `audit_conn.py` (opening), `audit_key.py` (key), `audit_marker.py`
+(chain-begun record), `audit_verify.py` (walk), `audit_doctor.py` (Doctor
+row), `keychain_secret_tool.py` (Linux reads).
 
 - **One chained insert.** Every `append_*` goes through one helper: under a
   `threading.Lock` and in one `BEGIN IMMEDIATE` transaction it reads the
@@ -21264,6 +21269,12 @@ columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   later migration adds (NULL in old rows) leaves old hashes valid. The
   genesis digest lines use the same canonical JSON. This changed the format:
   logs written by de20070d/b13dd050 builds (never released) no longer verify.
+- **A value's type is hashed** (review round 3, item 7). A BLOB was hashed
+  as its hex string, so `SET col = unhex(col)` on a hex column (every
+  `result_hash`) went unseen. A BLOB is now `{"blob": "<hex>"}` in the
+  canonical JSON. The fixed test vector was changed on purpose (it gained a
+  BLOB value); only rows holding a BLOB hash differently, and TST Desk
+  writes none.
 - **The schema is not trusted** (review round 2). What is hashed was read
   from `PRAGMA table_info`, so a column named `rowid`/`_rowid_`/`oid`
   shadowed the real rowid (a forged row was skipped, renumbering verified,
@@ -21279,7 +21290,47 @@ columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   record: the expected columns that still accept an insert are written,
   without naming the rowid (taken from `cursor.lastrowid`), linked to the
   fixed `prev_hash` "schema-changed" and hashed over the values given. A
-  table that is gone entirely still makes its insert fail.
+  table that is gone entirely still makes its insert fail. Since round 3
+  any such change also sets the whole database aside (next point), so this
+  check now guards a `Chain` used on a file directly.
+- **The structure is what the migrations make; a changed database is set
+  aside** (review round 3, items 1, 2, 4, 5, 6, 8; Class B). Triggers,
+  rebuilt tables, renamed or dropped tables and columns, added unique
+  indexes and a `sqlite_sequence` at its ceiling forged, dropped or stopped
+  new rows while Doctor said ok. The expected structure is built once per
+  process: `MIGRATIONS` applied to a fresh in-memory database, its
+  `sqlite_master` read as (type, name, tbl_name, sql). The real
+  `sqlite_master` must equal it exactly (a v1 database migrated to v9 does,
+  tested, including the first v1 with `commit_sha TEXT NOT NULL`), and each
+  `sqlite_sequence` row must name an AUTOINCREMENT table once, with a value
+  at least the table's newest rowid and at most 2^62. It is checked when the
+  store opens (after migrations); before each write and verification when
+  `PRAGMA schema_version` moved since the last check or the file at the
+  path is no longer the one open; and after any failed insert (an
+  `IntegrityError` with the structure intact is re-raised as before). Each
+  chained insert is read back by rowid and compared, type and value, with
+  what was hashed; a row not stored, or stored otherwise, is a mismatch.
+  On a mismatch the connection is closed and `audit.db`, `audit.db-wal`
+  and `audit.db-shm` are renamed to `audit.db.tampered-<UTC stamp>` (with
+  the same `-wal`/`-shm` endings, so SQLite opens the copy with its WAL;
+  `-2`, `-3` when taken), made 0600 and never deleted, as `audit_open`
+  keeps a damaged file. A new `audit.db` is started at once, the sessions
+  this store recorded or saw are carried into it (their rows are foreign
+  keys of every other table), and the pending write goes into it: recording
+  never stops. `audit.tampered.json` (0600, the newest 20 entries: file
+  name, what differed, when) records it, so Doctor's audit row fails,
+  naming the kept file and what differed, after every restart, until the
+  person deletes the note; an unreadable note still fails. If the file
+  cannot be renamed (Windows, another process holding it) or the new one
+  differs too, that run records in memory and Doctor says so. Another
+  store in this process (a usage read) that set the file aside is followed
+  by file identity, never renamed twice. A folder a newer version wrote
+  (`data_version.read_only()`) is not checked: the daemon keeps that log in
+  memory (UPGRADE-02). A `schema_migrations` row in our folder claiming a
+  newer schema is not believed: the structure is checked as usual, and the
+  reason names the claim. The cost: rows before the set-aside are only in
+  the kept file, so a chat's spend read from the audit log starts again
+  from the new file, as after a damaged file (ERR2B-06).
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over
@@ -21291,8 +21342,8 @@ columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   rows never gets a genesis again: if every marker and hash were removed (or
   the schema downgraded so v9 runs again), the chain is reported removed,
   and new rows link to the fixed `prev_hash` "removed" so recording never
-  stops. An empty table always gets a genesis (a deleted `audit.db` starts
-  over). The record is also made when the first genesis covers only empty
+  stops. An empty table gets a genesis whenever genesis rows are made (a
+  deleted `audit.db` starts over). The record is also made when the first genesis covers only empty
   tables: the review asked for it over a non-empty table, but without it the
   same attack works on any log that began empty, which is every new install.
   With no usable keychain the file protects only against someone who cannot
@@ -21305,17 +21356,26 @@ columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   if the keychain answers it is not there, so a log begun while the
   keychain was locked does not depend on the file once a run had a usable
   keychain. Only "not found" (and no file) means never chained. When the
-  record's read is locked, times out or fails, no genesis is made over a
-  table with rows that run: its new rows link to the fixed `prev_hash`
-  "unanchored", and Doctor fails ("cannot be vouched for") with the fix
-  "Unlock the OS keychain and restart TST Desk"; export refuses. A keychain
+  record's read is locked, times out or fails, that run makes no genesis
+  at all, not even for an empty table (review round 3, item 3: genesis
+  rows for the empty tables made every later run take the log as begun,
+  and the tables with rows then failed as "removed" for good): every
+  table's new rows link to the fixed `prev_hash` "unanchored", and Doctor
+  fails ("cannot be vouched for") with the fix "Unlock the OS keychain and
+  restart TST Desk"; export refuses. Rows chained from "unanchored" do not
+  count as a begun chain, so the first run that can read the record and
+  finds none makes the genesis over every row then present, those included
+  (a new row after rows a genesis covers links to that genesis); if it
+  finds the record, the tables with rows are reported removed. A log with
+  no rows at all begins without reading the record: there is nothing to
+  bless. On Linux, `secret-tool lookup` exiting 1 with no output (which a
+  dismissed unlock prompt also does) counts as not found only when
+  `secret-tool search` for the same attributes succeeds and lists nothing;
+  if it lists an item or fails, it is `KeychainLockedError`. A keychain
   that does not exist on this computer (`KeychainUnavailable` when the key
   was read: no backend, or its helper is not installed) is not asked, and
   the file decides: nothing there can be locked, and otherwise a log from
-  before the chain could never begin on such a computer. The cost: a log
-  first chained while the record could not be read keeps those tables
-  failing, as "removed" once restarted, since their rows were already
-  chained; we prefer that false alarm to a blessed wipe.
+  before the chain could never begin on such a computer.
 - **The key** (review round 1). One keychain account per data folder,
   `audit-integrity-key-<first 16 hex of SHA-256 of the resolved absolute
   path>` (resolved, so a symlinked path is the same folder), so two daemons
@@ -21353,7 +21413,8 @@ columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
   table and row, for unsigned rows, and for rows that could not be checked
   (fix: unlock the keychain and run Doctor again). A run whose log is in
   memory (read-only, locked, or newer folder) warns that the file on disk
-  was not checked.
+  was not checked. A database set aside fails the row first, naming each
+  kept file and what differed, then the new log's state.
 - **Export.** The usage export refuses whenever Doctor's audit row would
   fail, with that row's detail, writing nothing.
 - **Data format 2.** `data_version.DATA_FORMAT` is 2, so an older build
@@ -21366,7 +21427,8 @@ columns), `audit_key.py` (key), `audit_marker.py` (chain-begun record),
 **What it guarantees** (README, "The promises"): an edit, insertion,
 deletion or renumbering of any row before the newest is detected, and so is
 removing every chain marker once the folder's log was chained, and any
-change to an audit table's columns. A log that never ran with a usable
+change to the database's structure (it is set aside and recording goes on
+in a new file). A log that never ran with a usable
 keychain is only as safe as the data folder. Deleting the
 newest rows of a table, or the whole file, is not. Someone with the database
 and the key can rewrite history: evidence, not prevention. With the key in a
@@ -21381,5 +21443,7 @@ once it can, since they cannot be told from a forgery.
 **Test pins extended.** `test_audit.py` pins the table set (adds
 `chain_genesis`) and the public `AuditStore` methods (adds
 `verify_chain`, which reads and may insert genesis rows, never changes
-one). Its v1 fixture now builds the whole v1 schema, since v9 alters every
-v1 table.
+one; round 3 added no public method). Its v1 fixture now builds the whole
+v1 schema, since v9 alters every v1 table. Round 3 moved the round-2
+column tests to a `Chain` over the changed file, and through `AuditStore`
+they now expect the file set aside.

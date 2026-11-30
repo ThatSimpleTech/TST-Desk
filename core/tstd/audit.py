@@ -24,17 +24,17 @@ loop must wrap calls in ``asyncio.to_thread``; the TD-902 writer does.
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import json
-import os
 import sqlite3
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Literal
 
-from .audit_chain import SCHEMA_V9, Chain, ChainReport
+from .audit_chain import SCHEMA_V9
+from .audit_guard import GuardedStore
+from .audit_insert import ChainTx
 from .logging import redact_secrets, redact_structure, user_data_dir
 
 DecisionClass = Literal["A", "B", "C"]
@@ -317,65 +317,18 @@ def audit_db_path(data_dir: Path | None = None) -> Path:
     return root / "audit.db"
 
 
-def _wal(conn: sqlite3.Connection, wait: float = 5.0) -> None:
-    """Switch to WAL, waiting for a second opener as sqlite's busy wait would.
-
-    The journal-mode switch on a new file answers "database is locked" at
-    once instead of waiting, so two openers racing on a fresh audit.db had
-    one fail (TD-5403 review). It is retried for the connect timeout.
-    """
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            conn.execute("PRAGMA journal_mode=WAL")
-            return
-        except sqlite3.OperationalError as exc:
-            if "locked" not in str(exc) or time.monotonic() >= deadline:
-                raise
-            time.sleep(0.05)
-
-
-def _create_owner_only(db_path: Path) -> None:
-    """Make a new audit.db 0600 before sqlite opens it (TD-5420).
-
-    SQLite gives its ``-wal`` and ``-shm`` files the database file's mode, so
-    they are owner-only from their first byte too. An existing file is left
-    for the chmod after opening.
-    """
-    with contextlib.suppress(FileExistsError):
-        os.close(os.open(db_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
-
-
-class AuditStore:
+class AuditStore(GuardedStore):
     """INSERT-only handle over the audit database; every insert is chained.
 
     Inserts and verification take the chain's lock, so the store is safe
     to call from any thread; the writer still serializes its calls. All
     methods are synchronous — wrap in ``asyncio.to_thread`` from the loop.
+    The connection, its structure check and the set-aside of a changed
+    database are :class:`GuardedStore`'s (TD-5420).
     """
 
-    def __init__(self, db_path: Path) -> None:
-        self._db_path = db_path
-        db_path.parent.mkdir(parents=True, exist_ok=True)
-        # check_same_thread=False: the TD-902 writer drives the store via
-        # asyncio.to_thread, whose worker pool is not one fixed thread.
-        # Safety comes from the writer's single drain task serializing
-        # every call, not from sqlite's thread affinity.
-        in_memory = str(db_path) == ":memory:"
-        if not in_memory:
-            _create_owner_only(db_path)
-        self._conn = sqlite3.connect(db_path, check_same_thread=False)
-        _wal(self._conn)
-        if not in_memory:
-            # Owner-only (LIVE-08: it was 0644), with its WAL and shared-memory
-            # files, which exist only once WAL is on. A file made by an older
-            # version is narrowed here too.
-            for suffix in ("", "-wal", "-shm"):
-                with contextlib.suppress(OSError):
-                    os.chmod(db_path.with_name(db_path.name + suffix), 0o600)
-        self._conn.execute("PRAGMA foreign_keys=ON")
-        self._migrate(self._conn, MIGRATIONS)
-        self._chain = Chain(self._conn, None if in_memory else db_path.parent)
+    def _apply_migrations(self, conn: sqlite3.Connection) -> None:
+        self._migrate(conn, MIGRATIONS)
 
     @classmethod
     def open_default(cls) -> AuditStore:
@@ -433,24 +386,16 @@ class AuditStore:
     def close(self) -> None:
         self._conn.close()
 
-    def verify_chain(self) -> ChainReport:
-        """Check the whole chain and name the first row that does not hold.
-
-        Can take a while on a large log and may wait on the keychain: call
-        it from a worker thread.
-        """
-        return self._chain.verify()
-
     # ── Appends ────────────────────────────────────────────────────────
     # One row per completed fact. Nothing is ever updated: a tool call is
     # recorded after it resolves, paired with its result, not patched.
     # Every insert goes through the chain (TD-5420), one transaction each.
 
     def _insert(self, table: str, **values: object) -> int:
-        with self._chain.transaction() as tx:
-            return tx.insert(table, values)
+        return self._write(lambda tx: tx.insert(table, values))
 
     def _session_row(self, session_id: str) -> tuple[str, float] | None:
+        self._ensure_structure()
         row = self._conn.execute(
             "SELECT workspace_path, started_at FROM sessions WHERE session_id = ?",
             (session_id,),
@@ -467,12 +412,14 @@ class AuditStore:
         """
         existing = self._session_row(session_id)
         if existing == (workspace_path, float(started_at)):
+            self._known_sessions[session_id] = existing
             return
         # A conflicting id raises IntegrityError; the chain's transaction
         # rolls back, so nothing is committed and the next write is free.
         self._insert(
             "sessions", session_id=session_id, workspace_path=workspace_path, started_at=started_at
         )
+        self._known_sessions[session_id] = (workspace_path, float(started_at))
 
     def record_session_attach(
         self, session_id: str, workspace_path: str, started_at: float
@@ -484,6 +431,7 @@ class AuditStore:
         """
         existing = self._session_row(session_id)
         if existing is not None and existing[0] == workspace_path:
+            self._known_sessions[session_id] = existing
             return
         self.append_session(session_id, workspace_path, started_at)
 
@@ -530,23 +478,24 @@ class AuditStore:
         from .tools.typed_text import mask_typed_text
 
         scrubbed = redact_structure(mask_typed_text(name, dict(arguments)))
-        with self._chain.transaction() as tx:
-            row = tx.insert(
-                "tool_calls",
-                {
-                    "session_id": session_id,
-                    "tool_call_id": tool_call_id,
-                    "name": name,
-                    "arguments": json.dumps(scrubbed, ensure_ascii=False, default=str),
-                    "decision_class": decision_class,
-                    "status": status,
-                    "result_hash": _result_hash(result_output),
-                    "ts": ts or time.time(),
-                },
-            )
+        values = {
+            "session_id": session_id,
+            "tool_call_id": tool_call_id,
+            "name": name,
+            "arguments": json.dumps(scrubbed, ensure_ascii=False, default=str),
+            "decision_class": decision_class,
+            "status": status,
+            "result_hash": _result_hash(result_output),
+            "ts": ts or time.time(),
+        }
+
+        def write(tx: ChainTx) -> int:
+            row = tx.insert("tool_calls", values)
             if allowed_by:
                 tx.insert("allowed_calls", {"tool_call": row, "allowed_by": ", ".join(allowed_by)})
-        return row
+            return row
+
+        return self._write(write)
 
     def append_decision(
         self,

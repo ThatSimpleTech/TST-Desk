@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from .audit_chain import ChainReport
+from .audit_tamper import NOTE_FILE
 from .audit_verify import UNANCHORED_WHY
 from .protocol import DiagnosticCheck
 
@@ -14,6 +15,12 @@ NOT_CHECKED_IN_MEMORY = "The audit log on disk was not checked this run"
 UNANCHORED_FIX = (
     "Unlock the OS keychain and restart TST Desk, then run Doctor again. Until then the "
     "rows of these tables cannot be vouched for."
+)
+
+SET_ASIDE_FIX = (
+    "Keep each set-aside file as it is: it is the evidence. Find out who could write to "
+    "the data folder. TST Desk records in the new audit.db. Once this is dealt with, "
+    f"delete {NOTE_FILE} in the data folder and Doctor stops reporting it."
 )
 
 _BROKEN_FIX = (
@@ -84,9 +91,30 @@ def _warnings(report: ChainReport) -> list[str]:
     return warnings
 
 
+def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
+    """An audit.db was set aside because its structure changed: fails until the note goes."""
+    kept = [f"{n.kept_as} ({n.why})" if n.kept_as else n.why for n in report.set_aside]
+    now = (
+        f"the new log: {report.first_bad.describe()}"
+        if report.first_bad is not None
+        else f"the new log is intact: {rows}"
+    )
+    return DiagnosticCheck(
+        name="audit",
+        status="fail",
+        detail=(
+            "The audit log's structure was changed outside TST Desk, so it was set aside "
+            f"and a new log started: {'; '.join(kept)}. Then {now}."
+        ),
+        fix=SET_ASIDE_FIX,
+    )
+
+
 def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
     """ok when intact and signed with a keychain key; warn or fail otherwise."""
     rows = f"{report.rows_checked} rows checked"
+    if report.set_aside:
+        return _set_aside_row(report, rows)
     if report.first_bad is not None:
         unanchored = report.first_bad.why == UNANCHORED_WHY
         return DiagnosticCheck(

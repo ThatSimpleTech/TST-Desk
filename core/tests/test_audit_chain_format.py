@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.audit_chain_helpers import fill, raw, rehash
+from tests.audit_chain_helpers import assert_set_aside, fill, raw, rehash
 from tstd.audit import AuditStore
 from tstd.audit_chain import ChainBroken, ChainReport
 from tstd.audit_doctor import audit_doctor_row
@@ -38,6 +38,10 @@ def store(db: Path) -> Iterator[AuditStore]:
 
 
 def test_the_hashing_format_matches_a_fixed_vector() -> None:
+    """Review round 3 (item 7) changed this vector on purpose: a BLOB is now tagged.
+
+    ``digest`` is a BLOB, written ``{"blob": "00ff"}``; the rest is as before.
+    """
     key = IntegrityKey(bytes(range(32)), "keychain")
     row = {
         "session_id": "s1",
@@ -49,15 +53,29 @@ def test_the_hashing_format_matches_a_fixed_vector() -> None:
         "ts": 1000.0,
         "note": None,
         "label": "é",
+        "digest": b"\x00\xff",
     }
     assert canonical(7, row) == (
-        '{"cost":0.5,"duration":1.0,"label":"é","rowid":7,"session_id":"s1",'
-        '"tier":"brain","tokens":10,"ts":1000.0,"turn_index":1}'
+        '{"cost":0.5,"digest":{"blob":"00ff"},"duration":1.0,"label":"é","rowid":7,'
+        '"session_id":"s1","tier":"brain","tokens":10,"ts":1000.0,"turn_index":1}'
     )
     digest = row_hash("0" * 64, 7, row)
-    assert digest == "8d07ef676de97a12c0e34680c63b88988ddffcc67271b958b6a416b7295f11c5"
-    assert sign(key, digest) == "105efc879f5dbdb30bb83b07058034e8778474b78af600c7ab39e2fd29c158ba"
+    assert digest == "649ff25a42ff04a78843478fb72880ebad5562481bccc2b2ac202ad7f80600cd"
+    assert sign(key, digest) == "2740f28871004300fd2ad65522f816320585790f134b1c077ce9db9dd7fa64fd"
     assert key.key_id == "630dcd2966c43366"
+
+
+def test_a_blob_never_hashes_like_the_text_of_its_hex() -> None:
+    assert canonical(1, {"h": b"\xab"}) != canonical(1, {"h": "ab"})
+
+
+def test_turning_hex_text_into_its_blob_is_detected(store: AuditStore, db: Path) -> None:
+    """Review round 3, item 7: ``SET col = unhex(col)`` hashed the same before."""
+    raw(db, "UPDATE tool_calls SET result_hash = unhex(result_hash) WHERE id = 1")
+    bad = store.verify_chain().first_bad
+    assert bad is not None
+    assert (bad.table, bad.rowid) == ("tool_calls", 1)
+    assert "changed" in bad.why
 
 
 # ── Item 6: the rowid is hashed; a NULL column is not ─────────────────────
@@ -76,17 +94,12 @@ def test_a_column_added_outside_tst_desk_is_reported(store: AuditStore, db: Path
     """Round 2 replaced "an added column keeps verifying": the columns are fixed in code.
 
     A column a later migration adds is listed in ``audit_schema``; older
-    rows hold NULL there, which the hash leaves out (next test).
+    rows hold NULL there, which the hash leaves out (next test). Since
+    round 3 the changed database is set aside and a new one started.
     """
     store.close()
     raw(db, "ALTER TABLE turns ADD COLUMN reviewed_by TEXT")
-    again = AuditStore(db)
-    try:
-        again.append_turn("s1", 9, "brain", 1, 0.5, 0.1, ts=2000.0)
-        bad = again.verify_chain().first_bad
-        assert bad is not None and bad.table == "turns" and bad.whole_table
-    finally:
-        again.close()
+    assert_set_aside(db, "table turns was changed")
 
 
 def test_a_null_column_is_left_out_of_the_hash() -> None:
@@ -167,13 +180,7 @@ def test_a_malformed_value_is_a_named_bad_row_and_inserts_go_on(
 def test_a_dropped_genesis_table_is_reported_and_inserts_go_on(store: AuditStore, db: Path) -> None:
     store.close()
     raw(db, "DROP TABLE chain_genesis")
-    again = AuditStore(db)
-    try:
-        again.append_turn("s1", 9, "brain", 1, 0.5, 0.1, ts=2000.0)
-        bad = again.verify_chain().first_bad
-        assert bad is not None and "removed" in bad.why
-    finally:
-        again.close()
+    assert_set_aside(db, "table chain_genesis is gone")
 
 
 @pytest.mark.parametrize("since", [1e300, float("inf"), -1e300])

@@ -55,6 +55,7 @@ from .audit_marker import (
     record_chain_begun,
 )
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
+from .audit_tamper import TamperNote
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
@@ -117,10 +118,12 @@ class ChainReport:
     unchecked: int
     key_source: KeyState
     key_file_unreadable: bool = False
+    #: Every audit.db of this folder set aside because its structure changed.
+    set_aside: tuple[TamperNote, ...] = ()
 
     @property
     def ok(self) -> bool:
-        return self.first_bad is None
+        return self.first_bad is None and not self.set_aside
 
 
 class Chain:
@@ -140,6 +143,9 @@ class Chain:
         self.unanchored: set[str] = set()
         # Per table, the digest its first chained row links to. None until read.
         self._genesis: dict[str, str] | None = None
+        # Per table, the newest rowid its genesis covers: a new row after
+        # rows that genesis covers links to the genesis, not to them.
+        self._through: dict[str, int] = {}
 
     # ── Key ────────────────────────────────────────────────────────────
 
@@ -217,21 +223,32 @@ class Chain:
         if exists is None:
             return None
         with lenient_text(self._conn):
-            rows = self._conn.execute("SELECT table_name, digest FROM chain_genesis").fetchall()
+            rows = self._conn.execute(
+                "SELECT table_name, digest, through_rowid FROM chain_genesis"
+            ).fetchall()
+        self._through = {
+            name: through
+            for name, _, through in rows
+            if isinstance(name, str) and isinstance(through, int) and not isinstance(through, bool)
+        }
         return {
             name: digest if isinstance(digest, str) and HEX64.fullmatch(digest) else REMOVED
-            for name, digest in rows
+            for name, digest, _ in rows
             if isinstance(name, str)
         }
 
     def _make_genesis(self, key: IntegrityKey | None) -> dict[str, str]:
-        """Begin the chain: a genesis for every table, or only the empty ones.
+        """Begin the chain: a genesis for every table, only the empty ones, or none.
 
         Once this folder's log was chained, a genesis over rows that exist
         would bless whatever was done to them, so those tables are left
-        without one and reported removed. So they are when the record of
-        that cannot be read this run (unanchored). An empty table always
-        gets one; a table whose columns changed never does.
+        without one and reported removed; the empty ones get one. When the
+        record of that cannot be read this run (unknown), no genesis is
+        made at all, not even for an empty table (review round 3, item 3):
+        the first run that can read it makes them all, over every row then
+        present, or none over rows if it says the log was chained. A log
+        with no rows needs no record to begin. A table whose columns
+        changed never gets one.
         """
         intact = [t for t in CHAINED_TABLES if self.shape(t).ok]
         filled = [t for t in intact if self._has_rows(t)]
@@ -244,7 +261,13 @@ class Chain:
                 record_chain_begun(folder, self._keychain_usable)
         else:
             if state == "unknown":
-                self.unanchored.update(filled)
+                self.unanchored.update(intact)
+                log.warning(
+                    "audit chain not begun: the OS keychain could not say whether this log"
+                    " was chained before",
+                    extra={"extra_fields": {"tables": filled}},
+                )
+                return {}
             log.warning(
                 "audit chain markers are gone from a log that was chained, or may have been;"
                 " not remade",
@@ -263,16 +286,25 @@ class Chain:
                 (table, through, digest, mac, key.key_id if key else None, now),
             )
             made[table] = digest
+            self._through[table] = through
         return made
 
     def _has_rows(self, table: str) -> bool:
         return self._conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
 
     def _any_chained_row(self) -> bool:
+        """Whether a table has a chain that did not start at the unanchored marker.
+
+        Rows a run that could not read the anchor wrote begin at
+        ``unanchored``: they wait for the genesis the next run makes.
+        """
         return any(
-            self._conn.execute(f"SELECT 1 FROM {t} WHERE row_hash IS NOT NULL LIMIT 1").fetchone()
+            self._conn.execute(
+                f"SELECT prev_hash FROM {t} WHERE row_hash IS NOT NULL ORDER BY rowid LIMIT 1"
+            ).fetchone()
+            not in (None, (UNANCHORED,))
             for t in CHAINED_TABLES
-            if "row_hash" in self.shape(t).insertable
+            if {"row_hash", "prev_hash"} <= self.shape(t).insertable
         )
 
     def pre_chain_digest(self, table: str, through: int | None) -> tuple[int, str, int]:
@@ -298,14 +330,16 @@ class Chain:
         ``rowid`` is the real one.
         """
         last = self._conn.execute(
-            f"SELECT typeof(row_hash), CAST(row_hash AS BLOB) FROM {table}"
+            f"SELECT rowid, typeof(row_hash), CAST(row_hash AS BLOB) FROM {table}"
             " ORDER BY rowid DESC LIMIT 1"
         ).fetchone()
-        if last is not None and last[0] != "null":
-            if last[0] != "text":
+        through = self._through.get(table)
+        covered = last is not None and through is not None and last[0] <= through
+        if last is not None and last[1] != "null" and not covered:
+            if last[1] != "text":
                 return REMOVED
             try:
-                return bytes(last[1]).decode("utf-8")
+                return bytes(last[2]).decode("utf-8")
             except UnicodeDecodeError:
                 return REMOVED
         missing = UNANCHORED if table in self.unanchored else REMOVED

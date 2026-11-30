@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from .audit_hash import SCHEMA_CHANGED, row_hash, sign
 from .audit_key import IntegrityKey
 from .audit_schema import CHAIN_COLUMNS, Shape
+from .audit_structure import StructureMismatch, readback_problem
 
 if TYPE_CHECKING:
     from .audit_chain import Chain
@@ -29,8 +30,10 @@ class ChainTx:
         exactly what SQLite stores (column affinity: ``1000`` in a REAL
         column comes back ``1000.0``, ``True`` as ``1``, a column default
         filled in); the savepoint is rolled back and the stored values are
-        inserted at that rowid with their chain columns. When they are not,
-        see :meth:`_insert_unexpected`.
+        inserted at that rowid with their chain columns, then read back by
+        rowid: a row not stored, or stored otherwise, raises
+        :class:`StructureMismatch`. When they are not, see
+        :meth:`_insert_unexpected`.
         """
         conn = self._chain.conn
         shape = self._chain.shape(table)
@@ -45,6 +48,8 @@ class ChainTx:
             rowid = int(cur.lastrowid or 0)
             stored = None
             if shape.ok:
+                if cur.rowcount != 1:  # dropped by a trigger or an ON CONFLICT IGNORE
+                    raise StructureMismatch(f"a row written to {table} was not stored")
                 stored = conn.execute(
                     f"SELECT {', '.join(cols)} FROM {table} WHERE rowid = ?", (rowid,)
                 ).fetchone()
@@ -52,15 +57,24 @@ class ChainTx:
             conn.execute("ROLLBACK TO chain_probe")
             conn.execute("RELEASE chain_probe")
         if stored is None:
+            if shape.ok:
+                raise StructureMismatch(f"a row written to {table} was not stored")
             return self._insert_unexpected(table, {n: values[n] for n in names}, rowid, shape)
         data = dict(zip(cols, stored, strict=True))
         prev = self._chain.head(table)
-        all_cols = ["rowid", *cols, *CHAIN_COLUMNS]
+        row = {
+            **data,
+            **dict(zip(CHAIN_COLUMNS, self._chain_values(prev, rowid, data), strict=True)),
+        }
         conn.execute(
-            f"INSERT INTO {table} ({', '.join(all_cols)})"
-            f" VALUES ({', '.join('?' * len(all_cols))})",
-            (rowid, *data.values(), *self._chain_values(prev, rowid, data)),
+            f"INSERT INTO {table} (rowid, {', '.join(row)}) VALUES (?{', ?' * len(row)})",
+            (rowid, *row.values()),
         )
+        # Read back: anything that is not exactly what was hashed is a
+        # structure TST Desk did not make (review round 3).
+        problem = readback_problem(conn, table, rowid, row)
+        if problem is not None:
+            raise StructureMismatch(problem)
         return rowid
 
     def _chain_values(
