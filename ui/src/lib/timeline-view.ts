@@ -15,6 +15,7 @@
 
 import { entryTone } from './entry-view';
 import type { TimelineEntry } from './timeline';
+import { startsWorkers } from './worker-calls';
 
 export type TimelineFilter = 'all' | 'tools' | 'approvals' | 'errors';
 
@@ -95,9 +96,11 @@ export interface TimelineView {
 
 /**
  * Which row each child's entry nests under (TD-5423): the latest earlier
- * tool call of the session's own whose id is the child's `parentCallId`.
- * A child whose row is not in the list (an attach window that opened
- * after it) has none and is drawn as an ordinary row.
+ * `delegate` or `workflow` call of the session's own whose id is the
+ * child's `parentCallId`. Call ids repeat, so any other call with that id
+ * (an `fs_read` that is also `call_0`) never takes a worker's rows. A
+ * child with no such row in the list (an attach window that opened after
+ * it) has none and is drawn as an ordinary row.
  */
 function workerParents(entries: readonly TimelineEntry[]): Map<string, TimelineEntry> {
   const calls = new Map<string, TimelineEntry>();
@@ -106,7 +109,11 @@ function workerParents(entries: readonly TimelineEntry[]): Map<string, TimelineE
     if (entry.parentCallId !== undefined) {
       const parent = calls.get(entry.parentCallId);
       if (parent !== undefined) parents.set(entry.id, parent);
-    } else if (entry.kind === 'tool_call' && entry.toolCallId !== undefined) {
+    } else if (
+      entry.kind === 'tool_call' &&
+      entry.toolCallId !== undefined &&
+      startsWorkers(entry.details.name)
+    ) {
       calls.set(entry.toolCallId, entry);
     }
   }

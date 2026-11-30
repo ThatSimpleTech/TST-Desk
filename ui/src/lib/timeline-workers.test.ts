@@ -133,6 +133,62 @@ describe("worker rows in Activity (TD-5423)", () => {
     expect(view.rows.filter((r) => r.parentCallId === "call_d")).toHaveLength(4);
   });
 
+  it("never nests a background worker's rows under a later fs_read with the same id", () => {
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const bg = { w: "run-bg", parent: "call_0" };
+    timeline.pushAll([
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t1", content: "go" } as DaemonEventUnion,
+      call("call_0", "delegate"),
+      result("call_0"),
+      { type: "user_turn", seq: ++seq, session_id: SID, turn_id: "t2", content: "more" } as DaemonEventUnion,
+      call("call_0", "fs_read"),
+      result("call_0"),
+      call("run-bg/c0", "fs_list", bg),
+      result("run-bg/c0", bg),
+    ]);
+    const entries = [...timeline.entries];
+    const delegate = entries.find((e) => e.title === "delegate")!;
+    const read = entries.find((e) => e.title === "fs_read")!;
+    const view = foldTimeline(entries, "all", new Set(), new Set([delegate.id, read.id]));
+    expect(view.workers.get(read.id)).toBeUndefined();
+    expect(view.workers.get(delegate.id)).toEqual({ calls: 1, rows: 2, open: true });
+    // Drawn under the delegate row in turn 1, nested, not after the fs_read.
+    expect(titles(view.rows)).toEqual([
+      "turn:Turn 1",
+      "tool_call:delegate",
+      "tool_call:fs_list",
+      "tool_result:Result",
+      "tool_result:Result",
+      "turn:Turn 2",
+      "tool_call:fs_read",
+      "tool_result:Result",
+    ]);
+  });
+
+  it("draws a run whose only same-id call is not a delegate or workflow on its own", () => {
+    seq = 0;
+    const timeline = new Timeline();
+    timeline.bind(SID);
+    const bg = { w: "run-bg", parent: "call_0" };
+    timeline.pushAll([
+      call("call_0", "fs_read"),
+      result("call_0"),
+      call("run-bg/c0", "fs_list", bg),
+      result("run-bg/c0", bg),
+    ]);
+    const view = foldTimeline([...timeline.entries], "all", new Set());
+    expect(view.workers.size).toBe(0);
+    expect(view.nested.size).toBe(0);
+    expect(titles(view.rows)).toEqual([
+      "tool_call:fs_read",
+      "tool_result:Result",
+      "tool_call:fs_list",
+      "tool_result:Result",
+    ]);
+  });
+
   it("does not call a card approved when its worker was stopped at it", () => {
     seq = 0;
     const timeline = new Timeline();

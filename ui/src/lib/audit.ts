@@ -2,6 +2,7 @@
 // the store and the components share them and tests need no DOM.
 
 import type { AuditChainCheck, AuditKind, AuditRow } from "./protocol";
+import { startsWorkers } from "./worker-calls";
 
 export const AUDIT_KIND_LABEL: Record<AuditKind, string> = {
 	tool_call: "Tool call",
@@ -130,14 +131,17 @@ function distance(parent: AuditRow, rows: AuditRow[]): number {
  * The rows as the view lists them: a child's tool calls, decisions and model
  * calls (TD-5423) under the delegate or workflow call that started them, in
  * the order they came; every other row where it was. Call ids repeat across
- * turns (`call_0`), so a run goes under the call of that id, in its session
- * and file, nearest in time. A child whose call is not loaded (on a later
- * page) stays where it was until it is.
+ * turns (`call_0`), so a run goes under the `delegate` or `workflow` call of
+ * that id, in its session and file, nearest in time; never under another
+ * tool's call. A child whose call is not loaded (on a later page) stays
+ * where it was until it is.
  */
 export function nestAuditRows(rows: readonly AuditRow[]): AuditGroup[] {
 	const calls = new Map<string, AuditRow[]>();
 	for (const row of rows) {
 		if (row.kind !== "tool_call" || row.worker_id || row.tool_call_id === null) continue;
+		// Only a call that starts workers: an fs_read sharing the id never adopts a run.
+		if (!startsWorkers(row.tool)) continue;
 		const key = callKey(row, row.tool_call_id);
 		calls.set(key, [...(calls.get(key) ?? []), row]);
 	}

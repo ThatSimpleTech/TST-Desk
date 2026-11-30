@@ -67,6 +67,39 @@ describe("nestAuditRows (TD-5423)", () => {
 		expect(groups[0].workers.map((r) => r.id)).toEqual([3]);
 	});
 
+	it("never nests a run under a call of another tool with the same id", () => {
+		// A background worker from a delegate call_0, then the parent's own
+		// fs_read, also call_0, that ended in the middle of the run.
+		const groups = nestAuditRows([
+			child(5, 500, "run-bg", "call_0"),
+			row(4, 300, { tool: "fs_read", tool_call_id: "call_0" }),
+			child(3, 200, "run-bg", "call_0"),
+			row(1, 100, { tool: "delegate", tool_call_id: "call_0" }),
+		]);
+		expect(groups.map((g) => g.row.id)).toEqual([4, 1]);
+		expect(groups[0].workers).toEqual([]);
+		expect(groups[1].workers.map((r) => r.id)).toEqual([5, 3]);
+	});
+
+	it("keeps a run on its own when its id's only call is not a delegate or workflow", () => {
+		const groups = nestAuditRows([
+			child(2, 200, "run-bg", "call_0"),
+			row(1, 100, { tool: "fs_read", tool_call_id: "call_0" }),
+		]);
+		expect(groups.map((g) => g.row.id)).toEqual([2, 1]);
+		expect(groups.every((g) => g.workers.length === 0)).toBe(true);
+	});
+
+	it("nests a workflow's tasks and checkers under the workflow call", () => {
+		const groups = nestAuditRows([
+			child(3, 300, "run-check", "call_wf"),
+			child(2, 200, "run-task", "call_wf"),
+			row(1, 400, { tool: "workflow", tool_call_id: "call_wf" }),
+		]);
+		expect(groups.map((g) => g.row.id)).toEqual([1]);
+		expect(groups[0].workers.map((r) => r.id)).toEqual([3, 2]);
+	});
+
 	it("never nests across sessions or files", () => {
 		const groups = nestAuditRows([
 			child(2, 90, "run-d", "call_0", { session_id: "s2" }),
