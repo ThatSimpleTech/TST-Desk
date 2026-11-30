@@ -300,7 +300,12 @@ def test_a_keychain_signed_log_is_ok(db: Path, monkeypatch: pytest.MonkeyPatch) 
 
 
 def test_a_forged_mac_is_reported(store: AuditStore, db: Path) -> None:
-    _raw(db, "UPDATE decisions SET mac = 'ab' || substr(mac, 3)")
+    # A prefix that differs from the stored one (round 16: 'ab' was a no-op 1 run in 256).
+    _raw(
+        db,
+        "UPDATE decisions SET mac = CASE WHEN substr(mac, 1, 2) = 'ab' THEN 'cd' ELSE 'ab' END"
+        " || substr(mac, 3)",
+    )
     bad = store.verify_chain().first_bad
     assert bad is not None
     assert bad.table == "decisions"

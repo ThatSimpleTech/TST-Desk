@@ -21631,17 +21631,21 @@ row), `keychain_secret_tool.py` (Linux reads).
     noted at upgrade. Every failing row now carries it, and a set-aside row
     names the new log's unsigned or uncheckable rows instead of calling it
     intact.
-  - *Values of the wrong kind, alike everywhere* (round 15).
+  - *Values no reader can use, alike everywhere* (rounds 15 and 16).
     `audit_spend.check_values` is one SQL query per file (only over the
     columns that file has, so an older file is not called unreadable for a
-    column it never had): a model call whose text is not text, whose count
-    is not a non-negative integer, whose cost is not a finite non-negative
-    number, or whose time is not between 1970 and 9999 makes the file
-    unreadable. `read_each` runs it before every read and Doctor's
-    unreadable-file check runs it too, so spend reads, the usage report,
-    the export and Doctor all name the same files; before, Doctor only
-    counted rows, an infinite count exported as `Infinity` and a bad time
-    gave the usage report a day of "None".
+    column it never had), plus a read of each text column's distinct values
+    so text that is not UTF-8 is found: a model call whose text is not text,
+    whose number is not a finite number, or whose time is not between 1970
+    and 9999 makes the file unreadable. It runs where a file not
+    chain-checked is opened (kept files, and audit.db read from disk when a
+    run records in memory) and in Doctor's unreadable-file check, so spend
+    reads, the usage report, the export and Doctor name the same files.
+    Round 16 narrowed round 15's version, which also ran on the live log and
+    required whole, non-negative counts: a provider that sends a fractional
+    or negative count wrote a signed row that then paused every chat. The
+    check is about readability, not a policy on values; the log records
+    what it was given, and the live log is the chain check's to judge.
   - *A start row edited past reading stands* (round 15). A `sessions` row
     whose start time is not a number, or whose path is not UTF-8, made
     every later write of that chat raise, so all were lost. It is read

@@ -38,6 +38,8 @@ if TYPE_CHECKING:
     from .cost import PriorSpend
 
 _T = TypeVar("_T")
+#: A number a reader can sum and convert: not text, not a BLOB, not infinite.
+_NUMBER = "typeof({col}) NOT IN ('integer', 'real') OR abs({col}) > 1e300"
 Source = tuple[str, sqlite3.Connection]
 #: The source name of the rows a run whose log is in memory recorded itself.
 IN_MEMORY_SOURCE = "this run (in memory)"
@@ -127,55 +129,64 @@ def sources(
             opened.append(conn)
             try:
                 if _has_tables(conn):
+                    # Not chain-checked: a value no reader can use makes it
+                    # unreadable to all of them (review rounds 15 and 16).
+                    check_values(conn)
                     found.append((path.name, conn))
             except sqlite3.Error as exc:
                 failures.append((path.name, said(exc)))
+            except ValueError as exc:
+                failures.append((path.name, f"a value of the wrong kind: {said(exc)}"))
         yield found
     finally:
         for conn in opened:
             conn.close()
 
 
-#: Each model_calls column and the SQL that says a value in it is of the wrong
-#: kind: what every reader of spend, usage and the export would choke on or
-#: misread (review rounds 14 and 15). Only the columns a file has are checked,
-#: so an older file is not called unreadable for a column it never had.
-_WRONG_KIND = {
+#: Each model_calls column and the SQL that says a value in it is one no
+#: reader can use: text that is not text, a number that is not a finite number,
+#: a time datetime cannot show (review rounds 15 and 16). Not a policy on
+#: values: a fractional or negative count a provider sent is readable, and the
+#: log records what it was given. Only the columns a file has are checked.
+_UNUSABLE = {
     "session_id": "typeof(session_id) != 'text'",
     "turn_id": "typeof(turn_id) NOT IN ('integer', 'null')",
     "tier": "typeof(tier) != 'text'",
     "model": "typeof(model) != 'text'",
-    "prompt_tokens": "typeof(prompt_tokens) != 'integer' OR prompt_tokens < 0",
-    "cached_prompt_tokens": (
-        "typeof(cached_prompt_tokens) != 'integer' OR cached_prompt_tokens < 0"
-    ),
-    "completion_tokens": "typeof(completion_tokens) != 'integer' OR completion_tokens < 0",
-    "cost": "typeof(cost) NOT IN ('real', 'integer') OR NOT (cost >= 0 AND cost < 1e300)",
-    "is_classifier": "typeof(is_classifier) != 'integer'",
+    "prompt_tokens": _NUMBER.format(col="prompt_tokens"),
+    "cached_prompt_tokens": _NUMBER.format(col="cached_prompt_tokens"),
+    "completion_tokens": _NUMBER.format(col="completion_tokens"),
+    "cost": _NUMBER.format(col="cost"),
+    "is_classifier": _NUMBER.format(col="is_classifier"),
     # 0 to the year 9999: a time datetime can show.
     "ts": "typeof(ts) NOT IN ('real', 'integer') OR NOT (ts BETWEEN 0 AND 253402300799)",
 }
+_TEXT = ("session_id", "tier", "model")
 
 
 def check_values(conn: sqlite3.Connection) -> None:
-    """Raise ValueError when a model call in this file holds a value of the wrong kind.
+    """Raise when a model call in this file holds a value no reader can use.
 
-    Kept files are not chain-checked, so one edited by hand (a BLOB for a
-    model, a count of 9e999, a time of 'x') is called unreadable by every
-    reader alike, and by Doctor, rather than crashing one and misleading
-    another (review round 15).
+    For the files that are not chain-checked: kept files, and audit.db read
+    from disk when a run records in memory. One edited by hand (a BLOB for a
+    model, a count of 9e999, a time of 'x', text that is not UTF-8) is then
+    unreadable to every reader alike, and to Doctor (review rounds 15, 16).
+    ValueError for a value of the wrong kind; sqlite3.Error for text that
+    is not UTF-8 (reading the distinct texts decodes them).
     """
     if not conn.execute(
         "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_calls'"
     ).fetchone():
         return
     have = {row[1] for row in conn.execute("PRAGMA table_info(model_calls)")}
-    tests = [f"({sql})" for col, sql in _WRONG_KIND.items() if col in have]
-    if not tests:
-        return
-    bad = conn.execute(f"SELECT 1 FROM model_calls WHERE {' OR '.join(tests)} LIMIT 1")
-    if bad.fetchone() is not None:
-        raise ValueError("a model call holds a value of the wrong kind")
+    tests = [f"({sql})" for col, sql in _UNUSABLE.items() if col in have]
+    if tests:
+        bad = conn.execute(f"SELECT 1 FROM model_calls WHERE {' OR '.join(tests)} LIMIT 1")
+        if bad.fetchone() is not None:
+            raise ValueError("a model call holds a value of the wrong kind")
+    for col in _TEXT:
+        if col in have:
+            conn.execute(f"SELECT DISTINCT {col} FROM model_calls").fetchall()
 
 
 def _has_tables(conn: sqlite3.Connection) -> bool:
@@ -221,7 +232,6 @@ def read_each(
     with sources(store, folder, failures) as found:
         for name, conn in found:
             try:
-                check_values(conn)
                 results.append((name, read(conn)))
             except sqlite3.Error as exc:
                 failures.append((name, said(exc)))

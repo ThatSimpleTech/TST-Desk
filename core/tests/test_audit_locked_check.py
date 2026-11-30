@@ -238,9 +238,9 @@ def test_a_start_row_edited_past_reading_stands_and_writes_go_on(db: Path, edit:
         "UPDATE model_calls SET model = x'00ff'",
         "UPDATE model_calls SET prompt_tokens = 9e999",
         "UPDATE model_calls SET ts = 'x'",
-        "UPDATE model_calls SET cost = -1",
+        "UPDATE model_calls SET tier = CAST(x'ff' AS TEXT)",
     ],
-    ids=["blob", "infinite", "bad-time", "negative"],
+    ids=["blob", "infinite", "bad-time", "not-utf8"],
 )
 def test_a_kept_value_of_the_wrong_kind_is_unreadable_to_every_reader_and_doctor(
     db: Path, tmp_path: Path, edit: str
@@ -261,3 +261,23 @@ def test_a_kept_value_of_the_wrong_kind_is_unreadable_to_every_reader_and_doctor
             assert caught.value.names == (kept.name,)
     finally:
         store.close()
+
+
+# ── Round 16: values a provider may send are readable, live or kept ──
+
+
+def test_a_fractional_or_negative_count_from_a_provider_pauses_nothing(db: Path) -> None:
+    """Round 16: round 15's check called a signed live row unreadable, pausing every chat."""
+    store = AuditStore(db)
+    store.record_session_attach("s1", "/ws", 1.0)
+    store.append_model_call("s1", None, "brain", "m", 12.5, -1, 1, 1.0)  # type: ignore[arg-type]
+    try:
+        spend = session_spend(store, "s1", db.parent)
+        usage_rollup(store, "day")
+        assert store.verify_chain().first_bad is None
+    finally:
+        store.close()
+    assert spend.by_tier == {"brain": 1.0}
+    kept = db.with_name("audit.db.tampered-20250102T000000Z")
+    shutil.move(db, kept)
+    assert unreadable_files(db.parent) == []  # set aside, it is still readable

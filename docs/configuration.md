@@ -1691,9 +1691,9 @@ today's totals count) and the usage report are read from `audit.db` plus every
 `audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,
 summed by chat; when a run records in memory, the `audit.db` left on disk is
 read too. If any of them cannot be read (SQLite cannot read it, or a model call
-in it holds a value of the wrong kind: text that is not text, a count or cost
-that is negative or not a finite number, a time that is not a time), the spend
-is unknown rather than $0:
+in it holds a value no reader can use: text that is not text or not UTF-8, a
+count or cost that is not a finite number, a time that is not a time), the
+spend is unknown rather than $0:
 each chat pauses when its loop starts, naming the file and the two ways out
 (move it out of the data folder, or Resume to go on without the earlier spend),
 Doctor's `audit` row fails naming each such file, and the usage report and the
@@ -1704,7 +1704,9 @@ A budget counts the spend the log holds now. Editing or deleting a row other
 than the newest in the current `audit.db` fails Doctor's audit row. Deleting
 the newest rows (or the whole file), editing or removing a kept (set-aside)
 file, or deleting `audit.tampered.json`, is not detected. Any of these can
-lower the spend a budget counts, and none of them by itself pauses chats.
+lower the spend a budget counts, and none of them by itself pauses chats,
+except an edit of a kept file that leaves a value no reader can use, which
+makes that file unreadable, as above.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
