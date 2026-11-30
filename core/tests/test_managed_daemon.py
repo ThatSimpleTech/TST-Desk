@@ -416,3 +416,12 @@ async def test_doctor_asks_no_host_the_policy_refuses(
     daemon.config.presets["corp"] = Preset(label="Corp", brain=ok, worker=other, validator=ok)
     await daemon._check_tls()
     assert asked == ["models.corp.example"], asked
+
+
+def test_a_broken_file_still_shows_its_network_pins_as_managed() -> None:
+    from tstd.managed_guard import locked_refusal, managed_paths
+
+    config = _config_with('bogus: 1\nlock:\n  network.proxy: "http://corp.example:8080"\n')
+    assert config.managed.broken
+    assert locked_refusal(config, ["network.proxy"]) is not None
+    assert ["network", "proxy"] in managed_paths(config)

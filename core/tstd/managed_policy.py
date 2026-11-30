@@ -403,7 +403,6 @@ def lock_problem(lock: dict[str, Any]) -> tuple[str, str] | None:
 
     shipped = yaml.safe_load(default_config_yaml())
     data = shipped if isinstance(shipped, dict) else {}
-    unknown = "is not a config.yaml key this version knows"
     for key, value in lock.items():
         if key in SPECIAL_LOCKS:
             if not isinstance(value, bool):
@@ -416,19 +415,24 @@ def lock_problem(lock: dict[str, Any]) -> tuple[str, str] | None:
             if not isinstance(value.get("skip_all", False), bool):
                 return key, "skip_all must be true or false"
             continue
-        parts = key.split(".")
-        if not all(parts):
-            return key, "is not a dotted config key"
-        problem, through_entry = _walk_schema(ModelConfig, parts, value)
-        if problem:
-            return key, problem or unknown
-        if through_entry:
-            continue
-        set_path(data, parts, value)
-        try:
-            ModelConfig.model_validate(data)
-        except ValidationError as exc:
-            return key, str(exc.errors()[0]["msg"])
+        # Each leaf as it will be applied (a section lock pins the keys it
+        # names, review round 6); a bad leaf names the lock it came from.
+        leaves: dict[str, Any] = {}
+        _flatten(key, value, leaves)
+        for leaf, leaf_value in leaves.items():
+            parts = leaf.split(".")
+            if not all(parts):
+                return key, "is not a dotted config key"
+            problem, through_entry = _walk_schema(ModelConfig, parts, leaf_value)
+            if problem:
+                return key, f"{leaf}: {problem}" if leaf != key else problem
+            if through_entry:
+                continue
+            set_path(data, parts, leaf_value)
+            try:
+                ModelConfig.model_validate(data)
+            except ValidationError as exc:
+                return key, str(exc.errors()[0]["msg"])
     return None
 
 
@@ -473,11 +477,42 @@ def _walk_schema(model: Any, parts: list[str], value: Any) -> tuple[str, bool]:
 
 
 def _flatten(key: str, value: Any, into: dict[str, Any]) -> None:
-    if isinstance(value, dict) and value:
+    """*key*'s pins as dotted leaves. Only a config section, or a map of
+    named entries, is opened up; a key whose value is itself a map (an MCP
+    server's ``env``) is pinned whole, as written (review round 6)."""
+    if key == "policy":  # the section form of policy.skip_all
+        if isinstance(value, dict):
+            into.update({f"policy.{name}": inner for name, inner in value.items()})
+        return
+    if isinstance(value, dict) and value and _opens(key):
         for name, inner in value.items():
             _flatten(f"{key}.{name}", inner, into)
     else:
         into[key] = value
+
+
+def _opens(dotted: str) -> bool:
+    """Whether *dotted* is a config section or a map of named entries."""
+    from .config import ModelConfig
+
+    node: Any = ModelConfig
+    parts = dotted.split(".")
+    i = 0
+    while i < len(parts):
+        if not (isinstance(node, type) and issubclass(node, BaseModel)):
+            return False
+        field = node.model_fields.get(parts[i])
+        if field is None:
+            return False
+        inner = _strip(field.annotation)
+        if get_origin(inner) is dict:
+            entry = _strip(get_args(inner)[1])
+            entry_is_model = isinstance(entry, type) and issubclass(entry, BaseModel)
+            if i + 1 >= len(parts):
+                return entry_is_model  # presets: {corp: ...} names entries
+            inner, i = entry, i + 1
+        node, i = inner, i + 1
+    return isinstance(node, type) and issubclass(node, BaseModel)
 
 
 def set_path(data: dict[str, Any], parts: list[str], value: Any) -> None:

@@ -377,3 +377,36 @@ def test_a_lone_carriage_return_is_read_as_written(
     monkeypatch.setattr(managed_policy, "untrusted_reason", lambda p: "")
     policy = read_policy(path)
     assert policy.effective_updates().automatic is None, "one comment line, as in the updater"
+
+
+# ── Review of TD-5419, round 6 ─────────────────────────────────────────
+
+
+def test_a_lock_that_does_not_fit_keeps_the_valid_network_pins(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _with(
+        monkeypatch,
+        'lock:\n  network.proxy: "http://corp.example:8080"\n'
+        "  presets.foo.brain_every_message: true\n",
+    )
+    data = _shipped()
+    data["network"] = {"proxy": "http://mine.example:3128"}
+    config = config_from_data(data, Path("config.yaml"))
+    assert config.managed.broken
+    assert config.network.proxy == "http://corp.example:8080", "as the updater applies it"
+
+
+def test_an_empty_policy_section_pins_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    _with(monkeypatch, "lock:\n  policy: {}\n")
+    assert config_from_data(_shipped(), Path("config.yaml")).managed.active
+
+
+def test_a_map_valued_key_is_pinned_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = _policy("lock:\n  mcp.servers.corp.env: {A: '1', MY.VAR: '2'}\n")
+    assert policy.active
+    assert policy.leaves() == {"mcp.servers.corp.env": {"A": "1", "MY.VAR": "2"}}
+    section = _policy(
+        "lock:\n  remote: {bind: ''}\n  presets: {corp: {brain_every_message: true}}\n"
+    )
+    assert set(section.leaves()) == {"remote.bind", "presets.corp.brain_every_message"}

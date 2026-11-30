@@ -48,7 +48,9 @@ updates:
 ```
 
 Every section, and every key in `allow` and `updates`, may be left out.
-The file is one YAML document with no explicit tags (`!!bool` and the like).
+The file is one YAML document with no explicit tags (`!!bool` and the like),
+and its top level is plain `lock:`, `allow:` and `updates:` lines, written
+from the start of a line (not quoted, not in braces).
 The updater reads only two parts of it, and so that it and TST Desk always
 agree, both read those parts line by line rather than as YAML:
 
@@ -72,7 +74,8 @@ a network lock makes the file unreadable.
   however it arrives. A Settings panel that saves a whole section (Judgments,
   for one) is refused when any key in it is pinned. A lock may be written as
   a section (`remote: {bind: ""}`); it pins the keys it names and leaves the
-  section's others alone. A key inside a named entry can be pinned too
+  section's others alone. A key whose value is a map, such as an MCP
+  server's `env`, is pinned whole, exactly as written. A key inside a named entry can be pinned too
   (`presets.<name>.brain_every_message`). `policy.skip_all` is the one key
   that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
   lock that names a key this version does not know, pins a value the key

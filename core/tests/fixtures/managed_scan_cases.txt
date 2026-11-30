@@ -180,3 +180,25 @@ lock:
 # note\rupdates:\r  automatic: false\r
 --- expect
 {"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a flow root with a comment-like text in quotes
+{allow: {mcp_servers: ["a #"]}, updates: {automatic: false}}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an escaped top-level key
+"upd\x61tes":
+  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an explicit top-level key
+? updates
+: {automatic: false}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a dash in a lock key and a commented marker
+--- # managed by IT
+lock:
+  mcp.servers.my-server.enabled: false
+updates:
+  automatic: true
+--- expect
+{"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}

@@ -73,7 +73,8 @@ def locked_refusal(config: ModelConfig, keys: Iterable[str]) -> str | None:
                 f"This setting is held at its most restrictive: your organisation's "
                 f"policy file ({policy.path}) could not be read."
             )
-        if policy.active and (
+        # A broken file still pins its network lines (review round 6).
+        if policy.state in ("active", "broken") and (
             policy.locks(key) or any(k.startswith(key + ".") for k in policy.leaves())
         ):
             return note(policy)
@@ -86,7 +87,8 @@ def managed_paths(config: ModelConfig) -> list[list[str | int]]:
 
     policy = config.managed
     if policy.broken:
-        return [[s] for s in sorted(STRICT_SECTIONS) if s != "policy"]
+        held: list[list[str | int]] = [[s] for s in sorted(STRICT_SECTIONS) if s != "policy"]
+        return held + [list(k.split(".")) for k in sorted(policy.leaves())]
     if not policy.active:
         return []
     from .managed_policy import SPECIAL_LOCKS
@@ -179,7 +181,7 @@ def _locked_keys(config: ModelConfig) -> list[str]:
     policy = config.managed
     if policy.broken:
         held = sorted(s for s in STRICT_SECTIONS if s != "policy")
-        return [*held, "policy.skip_all"]
+        return [*held, "policy.skip_all", *sorted(policy.leaves())]
     return sorted(policy.leaves()) if policy.active else []
 
 

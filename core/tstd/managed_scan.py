@@ -12,13 +12,16 @@ The rule:
 
 - A leading byte-order mark is dropped; lines end at ``\\n`` (a ``\\r``
   before it is dropped). Nothing else is a line break.
-- A *top* line starts with neither a space, a tab nor ``#``. A line that
+- A *top* line starts with neither a space, a tab nor ``#``. Every top
+  line is a plain ``key:`` (letters, digits, ``_ . -``), ``---``, ``...``
+  or a ``%`` directive, and the file does not start indented; otherwise
+  the updates block is a problem (a top-level key could hide in YAML's
+  other forms). A line that
   is empty or only a comment is skipped everywhere. Any other line is a
   *body* line and belongs to the block of the top line above it.
 - ``updates:`` is a top line with nothing after the colon but a comment,
   ``~`` or ``null``. Its body lines are ``automatic: <word>`` and
-  ``channel_pin: "<line>"``, each once, all at one indent. ``updates``
-  as a key anywhere else (quoted, indented, in braces) is a problem. A word is
+  ``channel_pin: "<line>"``, each once, all at one indent. A word is
   true/false, yes/no, on/off, y/n, t/f, quoted or not; a pin is quoted
   digits ``A`` or ``A.B``, optionally ending ``.x``. ``~``, ``null`` or
   nothing (unquoted) leaves a key unset. Anything else, a second
@@ -101,7 +104,7 @@ def _value(raw: str) -> tuple[str, bool] | None:
 def _key_line(line: str) -> tuple[str, str] | None:
     """``(key, rest)`` of ``key: rest``, or None."""
     body = line.strip(" \t")
-    match = re.fullmatch(r"([A-Za-z0-9_.]+)[ \t]*:(.*)", body)
+    match = re.fullmatch(r"([A-Za-z0-9_.-]+)[ \t]*:(.*)", body)
     if match is None or (match.group(2) and match.group(2)[0] not in " \t"):
         return None
     return match.group(1), match.group(2)
@@ -130,46 +133,38 @@ def _empty_head(rest: str) -> bool:
     return value is not None and not value[1] and value[0] in _UNSET
 
 
-def _other_updates_key(lines: list[str]) -> bool:
-    """Whether ``updates`` is a key anywhere but a top ``updates:`` line:
-    quoted, indented or inside braces. Read as nothing it would fail open,
-    so it is a problem instead (review round 5)."""
+def _top_level_problem(lines: list[str]) -> str:
+    """Why the file's top level is not plain ``key:`` lines, or "".
+
+    YAML can hide a top-level ``updates`` in many forms (quoted, escaped,
+    an explicit ``?`` key, a flow root, an indented root: review rounds 5
+    and 6). The only top-level keys are lock, allow and updates, so a top
+    level of plain keys loses nothing, and anything else turns automatic
+    updates off rather than read as nothing.
+    """
+    seen_top = False
     for line in lines:
         if _skipped(line):
             continue
-        if _is_top(line) and (parsed := _key_line(line)) is not None and parsed[0] == "updates":
+        if not _is_top(line):
+            if not seen_top:
+                return "the file starts indented"
             continue
-        # Not in a trailing comment.
-        cut = line.find(" #")
-        if cut < 0:
-            cut = line.find("\t#")
-        if cut >= 0:
-            line = line[:cut]
-        at = line.find("updates")
-        while at >= 0:
-            before = at - 1
-            if before >= 0 and line[before] in "'\"":
-                before -= 1
-            after = at + len("updates")
-            if after < len(line) and line[after] in "'\"":
-                after += 1
-            while after < len(line) and line[after] in " \t":
-                after += 1
-            bounded = before < 0 or not (
-                line[before].isascii() and (line[before].isalnum() or line[before] in "_.")
-            )
-            if bounded and after < len(line) and line[after] == ":":
-                return True
-            at = line.find("updates", at + 1)
-    return False
+        seen_top = True
+        stripped = line.rstrip(" \t")
+        if stripped in ("---", "...") or line.startswith(("--- #", "---\t#", "%")):
+            continue
+        if _key_line(line) is None:
+            return "every top-level line must be a plain key such as updates:"
+    return ""
 
 
 def scan(text: str) -> Scan:
     """The updates block and the pinned network keys, by the rule above."""
     lines = _lines(text)
     automatic, pin, problem = _updates(_blocks(lines, "updates"))
-    if not problem and _other_updates_key(lines):
-        automatic, pin, problem = None, None, "write updates: as a block at the start of a line"
+    if not problem and (top := _top_level_problem(lines)):
+        automatic, pin, problem = None, None, top
     network, network_problem = _network(_blocks(lines, "lock"))
     return Scan(automatic, pin, problem, network, network_problem)
 

@@ -80,7 +80,7 @@ fn key_line(line: &str) -> Option<(&str, &str)> {
     let named = !key.is_empty()
         && key
             .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.');
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-');
     let rest = &body[colon + 1..];
     if !named || rest.chars().next().is_some_and(|c| c != ' ' && c != '\t') {
         return None;
@@ -116,46 +116,35 @@ fn empty_head(rest: &str) -> bool {
     matches!(value(rest), Some((text, false)) if UNSET.contains(&text.as_str()))
 }
 
-/// Whether `updates` is a key anywhere but a top `updates:` line: quoted,
-/// indented or inside braces. Read as nothing it would fail open, so it is
-/// a problem instead (review round 5).
-fn other_updates_key(lines: &[&str]) -> bool {
+/// Why the file's top level is not plain `key:` lines, or `None`. YAML can
+/// hide a top-level `updates` in many forms (quoted, escaped, an explicit
+/// `?` key, a flow root, an indented root: review rounds 5 and 6); the
+/// only top-level keys are lock, allow and updates, so a top level of plain
+/// keys loses nothing, and anything else turns automatic updates off.
+fn top_level_problem(lines: &[&str]) -> Option<&'static str> {
+    let mut seen_top = false;
     for line in lines {
         if skipped(line) {
             continue;
         }
-        if is_top(line) && key_line(line).is_some_and(|(name, _)| name == "updates") {
+        if !is_top(line) {
+            if !seen_top {
+                return Some("the file starts indented");
+            }
             continue;
         }
-        // Not in a trailing comment.
-        let cut = line.find(" #").or_else(|| line.find("\t#"));
-        let line = cut.map_or(*line, |at| &line[..at]);
-        let bytes = line.as_bytes();
-        let mut from = 0;
-        while let Some(found) = line[from..].find("updates") {
-            let at = from + found;
-            let mut before = at.checked_sub(1);
-            if let Some(b) = before.filter(|b| matches!(bytes[*b], b'\'' | b'"')) {
-                before = b.checked_sub(1);
-            }
-            let mut after = at + "updates".len();
-            if after < bytes.len() && matches!(bytes[after], b'\'' | b'"') {
-                after += 1;
-            }
-            while after < bytes.len() && matches!(bytes[after], b' ' | b'\t') {
-                after += 1;
-            }
-            let bounded = before.map_or(true, |b| {
-                let c = bytes[b];
-                !(c.is_ascii_alphanumeric() || c == b'_' || c == b'.')
-            });
-            if bounded && after < bytes.len() && bytes[after] == b':' {
-                return true;
-            }
-            from = at + 1;
+        seen_top = true;
+        let stripped = line.trim_end_matches([' ', '\t']);
+        let marker = stripped == "---"
+            || stripped == "..."
+            || line.starts_with("--- #")
+            || line.starts_with("---\t#")
+            || line.starts_with('%');
+        if !marker && key_line(line).is_none() {
+            return Some("every top-level line must be a plain key such as updates:");
         }
     }
-    false
+    None
 }
 
 pub fn scan(text: &str) -> Scan {
@@ -165,10 +154,12 @@ pub fn scan(text: &str) -> Scan {
             Ok((automatic, pin)) => (automatic, pin, None),
             Err(why) => (None, None, Some(why)),
         };
-    if updates_problem.is_none() && other_updates_key(&lines) {
-        automatic = None;
-        channel_pin = None;
-        updates_problem = Some("write updates: as a block at the start of a line".into());
+    if updates_problem.is_none() {
+        if let Some(top) = top_level_problem(&lines) {
+            automatic = None;
+            channel_pin = None;
+            updates_problem = Some(top.into());
+        }
     }
     let (network, network_problem) = match network(&blocks(&lines, "lock")) {
         Ok(pins) => (pins, None),

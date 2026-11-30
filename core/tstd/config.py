@@ -2394,9 +2394,10 @@ def config_from_data(data: dict[str, Any], source: Path) -> ModelConfig:
             reason=f"its locks do not fit this computer's config.yaml ({e})",
             line=None,
             lock={},
-            # A pinned network value that does not load is dropped here too;
-            # the updater then fails its check on it, closed, not open.
-            scan=dataclasses.replace(policy.scan, network={}),
+            # Only a pinned network value that does not load is dropped; the
+            # valid ones still hold, as in the updater (review round 6). The
+            # updater fails its check on a dropped one: closed, not open.
+            scan=dataclasses.replace(policy.scan, network=_loadable_pins(policy.scan.network)),
         )
         return _config_from_data(data, source, broken)
 
@@ -2512,6 +2513,18 @@ def _close_sections(config: ModelConfig, unknown: list[str], newer: str) -> list
             f"{newer}, whose setting {named} this version does not know."
         )
     return effects
+
+
+def _loadable_pins(pins: dict[str, str | None]) -> dict[str, str | None]:
+    """The network pins that load on their own."""
+    kept: dict[str, str | None] = {}
+    for key, value in pins.items():
+        try:
+            NetworkConfig.model_validate({key: value})
+        except ValidationError:
+            continue
+        kept[key] = value
+    return kept
 
 
 def _close_section(config: ModelConfig, section: str) -> str:
