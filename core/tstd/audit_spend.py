@@ -136,6 +136,48 @@ def sources(
             conn.close()
 
 
+#: Each model_calls column and the SQL that says a value in it is of the wrong
+#: kind: what every reader of spend, usage and the export would choke on or
+#: misread (review rounds 14 and 15). Only the columns a file has are checked,
+#: so an older file is not called unreadable for a column it never had.
+_WRONG_KIND = {
+    "session_id": "typeof(session_id) != 'text'",
+    "turn_id": "typeof(turn_id) NOT IN ('integer', 'null')",
+    "tier": "typeof(tier) != 'text'",
+    "model": "typeof(model) != 'text'",
+    "prompt_tokens": "typeof(prompt_tokens) != 'integer' OR prompt_tokens < 0",
+    "cached_prompt_tokens": (
+        "typeof(cached_prompt_tokens) != 'integer' OR cached_prompt_tokens < 0"
+    ),
+    "completion_tokens": "typeof(completion_tokens) != 'integer' OR completion_tokens < 0",
+    "cost": "typeof(cost) NOT IN ('real', 'integer') OR NOT (cost >= 0 AND cost < 1e300)",
+    "is_classifier": "typeof(is_classifier) != 'integer'",
+    # 0 to the year 9999: a time datetime can show.
+    "ts": "typeof(ts) NOT IN ('real', 'integer') OR NOT (ts BETWEEN 0 AND 253402300799)",
+}
+
+
+def check_values(conn: sqlite3.Connection) -> None:
+    """Raise ValueError when a model call in this file holds a value of the wrong kind.
+
+    Kept files are not chain-checked, so one edited by hand (a BLOB for a
+    model, a count of 9e999, a time of 'x') is called unreadable by every
+    reader alike, and by Doctor, rather than crashing one and misleading
+    another (review round 15).
+    """
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'model_calls'"
+    ).fetchone():
+        return
+    have = {row[1] for row in conn.execute("PRAGMA table_info(model_calls)")}
+    tests = [f"({sql})" for col, sql in _WRONG_KIND.items() if col in have]
+    if not tests:
+        return
+    bad = conn.execute(f"SELECT 1 FROM model_calls WHERE {' OR '.join(tests)} LIMIT 1")
+    if bad.fetchone() is not None:
+        raise ValueError("a model call holds a value of the wrong kind")
+
+
 def _has_tables(conn: sqlite3.Connection) -> bool:
     # A database with no tables at all (a new, empty file) holds no spend.
     return bool(conn.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()[0])
@@ -179,6 +221,7 @@ def read_each(
     with sources(store, folder, failures) as found:
         for name, conn in found:
             try:
+                check_values(conn)
                 results.append((name, read(conn)))
             except sqlite3.Error as exc:
                 failures.append((name, said(exc)))
@@ -211,8 +254,11 @@ def unreadable_files(folder: Path, live_too: bool = False) -> list[Failure]:
         try:
             if _has_tables(conn):
                 conn.execute(f"SELECT COUNT(*) FROM {COSTS}").fetchone()
+                check_values(conn)  # as every reader does (review round 15)
         except sqlite3.Error as exc:
             failures.append((path.name, said(exc)))
+        except ValueError as exc:
+            failures.append((path.name, f"a value of the wrong kind: {said(exc)}"))
         finally:
             conn.close()
     return failures

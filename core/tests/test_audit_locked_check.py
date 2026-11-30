@@ -18,8 +18,14 @@ from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import connect as real_connect
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
-from tstd.audit_queries import ChainBroken, export_jsonl, export_rows, usage_rollup
-from tstd.audit_spend import SpendUnreadable
+from tstd.audit_queries import (
+    ChainBroken,
+    export_jsonl,
+    export_rows,
+    session_spend,
+    usage_rollup,
+)
+from tstd.audit_spend import SpendUnreadable, unreadable_files
 from tstd.audit_tamper import TamperNote, record_note
 
 
@@ -118,11 +124,11 @@ def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path
     conn.close()
     store = AuditStore(db)
     try:
-        with pytest.raises(SpendUnreadable) as caught:
+        # Doctor's row names the file now (round 15), so the gate refuses first.
+        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
             export_rows(store)
     finally:
         store.close()
-    assert caught.value.names == (kept.name,)
 
 
 # ── Round 14: failing rows keep the key warning; kept values of the wrong kind ──
@@ -182,11 +188,10 @@ def test_a_kept_blob_is_an_unreadable_file_not_a_crash(db: Path, tmp_path: Path)
     kept = _kept_with(db, "UPDATE model_calls SET model = x'00ff'")
     store = AuditStore(db)
     try:
-        with pytest.raises(SpendUnreadable) as caught:
+        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
             export_jsonl(store, tmp_path / "out.jsonl")
     finally:
         store.close()
-    assert caught.value.names == (kept.name,)
 
 
 def test_a_kept_count_past_any_integer_is_an_unreadable_file(db: Path) -> None:
@@ -198,3 +203,61 @@ def test_a_kept_count_past_any_integer_is_an_unreadable_file(db: Path) -> None:
     finally:
         store.close()
     assert caught.value.names == (kept.name,)
+
+
+# ── Round 15: an edited start row; every reader and Doctor treat bad values alike ──
+
+
+@pytest.mark.parametrize(
+    "edit",
+    ["UPDATE sessions SET started_at = 'x'", "UPDATE sessions SET workspace_path = x'ff'"],
+    ids=["start-time", "not-utf8-path"],
+)
+def test_a_start_row_edited_past_reading_stands_and_writes_go_on(db: Path, edit: str) -> None:
+    store = AuditStore(db)
+    store.record_session_attach("s1", "/ws", 1.0)
+    conn = sqlite3.connect(db)
+    conn.execute(edit.replace("x'ff'", "CAST(x'ff' AS TEXT)"))
+    conn.commit()
+    conn.close()
+    try:
+        call(store, 2.0)  # raised on every later write of this chat
+        store.record_session_attach("s1", "/ws", 1.0)
+        report = store.verify_chain()
+    finally:
+        store.close()
+    assert report.lost == 0 and report.first_bad is not None  # Doctor names the edit
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 1
+    conn.close()
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        "UPDATE model_calls SET model = x'00ff'",
+        "UPDATE model_calls SET prompt_tokens = 9e999",
+        "UPDATE model_calls SET ts = 'x'",
+        "UPDATE model_calls SET cost = -1",
+    ],
+    ids=["blob", "infinite", "bad-time", "negative"],
+)
+def test_a_kept_value_of_the_wrong_kind_is_unreadable_to_every_reader_and_doctor(
+    db: Path, tmp_path: Path, edit: str
+) -> None:
+    kept = _kept_with(db, edit)
+    assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
+    store = AuditStore(db)
+    try:
+        # The export's gate is Doctor's row, which now names the file.
+        with pytest.raises(ChainBroken, match=kept.name):
+            export_jsonl(store, tmp_path / "out.jsonl")
+        for read in (
+            lambda: usage_rollup(store, "day"),
+            lambda: session_spend(store, "s1", db.parent),
+        ):
+            with pytest.raises(SpendUnreadable) as caught:
+                read()
+            assert caught.value.names == (kept.name,)
+    finally:
+        store.close()

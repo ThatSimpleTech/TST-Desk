@@ -1690,7 +1690,10 @@ Spend and caps survive a set-aside. A chat's spend (what `caps.spend_usd` and
 today's totals count) and the usage report are read from `audit.db` plus every
 `audit.db.tampered-*` and `audit.db.damaged-*` in the data folder, read-only,
 summed by chat; when a run records in memory, the `audit.db` left on disk is
-read too. If any of them cannot be read, the spend is unknown rather than $0:
+read too. If any of them cannot be read (SQLite cannot read it, or a model call
+in it holds a value of the wrong kind: text that is not text, a count or cost
+that is negative or not a finite number, a time that is not a time), the spend
+is unknown rather than $0:
 each chat pauses when its loop starts, naming the file and the two ways out
 (move it out of the data folder, or Resume to go on without the earlier spend),
 Doctor's `audit` row fails naming each such file, and the usage report and the

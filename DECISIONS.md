@@ -21631,6 +21631,22 @@ row), `keychain_secret_tool.py` (Linux reads).
     noted at upgrade. Every failing row now carries it, and a set-aside row
     names the new log's unsigned or uncheckable rows instead of calling it
     intact.
+  - *Values of the wrong kind, alike everywhere* (round 15).
+    `audit_spend.check_values` is one SQL query per file (only over the
+    columns that file has, so an older file is not called unreadable for a
+    column it never had): a model call whose text is not text, whose count
+    is not a non-negative integer, whose cost is not a finite non-negative
+    number, or whose time is not between 1970 and 9999 makes the file
+    unreadable. `read_each` runs it before every read and Doctor's
+    unreadable-file check runs it too, so spend reads, the usage report,
+    the export and Doctor all name the same files; before, Doctor only
+    counted rows, an infinite count exported as `Infinity` and a bad time
+    gave the usage report a day of "None".
+  - *A start row edited past reading stands* (round 15). A `sessions` row
+    whose start time is not a number, or whose path is not UTF-8, made
+    every later write of that chat raise, so all were lost. It is read
+    leniently now: it is there, Doctor names it as changed, and the chat's
+    writes go on, as Doctor's fix text says.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

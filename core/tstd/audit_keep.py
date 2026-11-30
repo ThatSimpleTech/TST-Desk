@@ -44,6 +44,7 @@ from typing import Any
 from .audit_chain import ChainReport
 from .audit_conn import cannot_write, is_corrupt, is_memory, said
 from .audit_guard import SET_ASIDE_LOCK, GuardedStore, _Failure
+from .audit_hash import lenient_text
 from .audit_insert import ChainTx
 from .audit_ops import RowsOp, SessionOp, WriteOp, kept_spend
 from .audit_pending import PendingWrites
@@ -129,11 +130,28 @@ class KeepingStore(GuardedStore):
             ids.append(tx.insert(insert.table, values))
         return ids[0] if ids else None
 
-    def _session_in_file(self, session_id: str) -> tuple[str, float] | None:
-        row = self._conn.execute(
-            "SELECT workspace_path, started_at FROM sessions WHERE session_id = ?", (session_id,)
-        ).fetchone()
-        return None if row is None else (str(row[0]), float(row[1]))
+    def _session_in_file(self, session_id: str) -> tuple[bool, tuple[str, float] | None]:
+        """Whether this file has the chat's start row, and its values if they can be read.
+
+        A row edited past reading (a start time of 'x', a path that is not
+        UTF-8) is there: it stands as the evidence, Doctor names it, and the
+        chat's later writes go on rather than all being lost (review round 15).
+        """
+        with lenient_text(self._conn):
+            row = self._conn.execute(
+                "SELECT workspace_path, started_at FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return False, None
+        path, started = row
+        if not isinstance(path, str) or isinstance(started, bytes | str) or started is None:
+            return True, None
+        try:
+            path.encode("utf-8")  # read leniently: not UTF-8 holds lone surrogates
+            return True, (path, float(started))
+        except (TypeError, ValueError, OverflowError):
+            return True, None
 
     def _apply_session(self, tx: ChainTx, op: SessionOp) -> None:
         """Insert the start row once; an existing row that matches stands, one that differs raises.
@@ -143,7 +161,9 @@ class KeepingStore(GuardedStore):
         """
         sid = op.session_id
         mine = (op.workspace, op.started_at)
-        existing = self._session_in_file(sid)
+        found, existing = self._session_in_file(sid)
+        if found and existing is None:
+            return  # a start row edited past reading stands (review round 15)
         if existing is not None:
             self._known_sessions[sid] = existing
             if existing == mine or (op.attach and existing[0] == op.workspace):
@@ -161,7 +181,7 @@ class KeepingStore(GuardedStore):
         if sid is None:
             return
         details = self._known_sessions.get(sid) or op.session
-        if details is None or self._session_in_file(sid) is not None:
+        if details is None or self._session_in_file(sid)[0]:
             return
         tx.insert("sessions", _session_values(sid, details))
 
