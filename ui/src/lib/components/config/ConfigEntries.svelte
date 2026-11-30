@@ -9,12 +9,14 @@
 	import {
 		configEditor,
 		isLocked,
+		isManagedPath,
 		isOpen,
 		resetConfigValue,
 		saveConfigValue,
 		setOpen,
 	} from '../../config-editor.svelte.js';
 	import { entryLabel, getAt, LOCKED_NOTE, pathKey, type ConfigPath } from '../../config-editor.js';
+	import ManagedNote from '../ManagedNote.svelte';
 	import Icon from '../Icon.svelte';
 	import ConfigAddForm from './ConfigAddForm.svelte';
 	import ConfigGroup from './ConfigGroup.svelte';
@@ -45,8 +47,9 @@
 		return [];
 	});
 	const locked = $derived(isLocked(path));
+	const managed = $derived(isManagedPath(path));
 	const editable = $derived(
-		!readonly && !locked && node.editable && configEditor.status === 'ready',
+		!readonly && !locked && !managed && node.editable && configEditor.status === 'ready',
 	);
 	const idBase = $derived(
 		'cfg-entries-' + path.map((p) => String(p).replace(/[^A-Za-z0-9_-]/g, '_')).join('--'),
@@ -99,9 +102,13 @@
 	{#if configEditor.locked[pathKey(path)]}
 		<p class="cfg-note">{LOCKED_NOTE}</p>
 	{/if}
+	{#if configEditor.managed[pathKey(path)]}
+		<ManagedNote text={configEditor.managedNote} />
+	{/if}
 	{#each entries as entry (String(entry.key))}
 		{@const entryPath = [...path, entry.key]}
 		{@const open = visible !== null || isOpen(entryPath)}
+		{@const entryEditable = editable && !isManagedPath(entryPath)}
 		{#if visible === null || visible.has(pathKey(entryPath))}
 			<div class="cfg-entry">
 				<div class="cfg-entry-head">
@@ -114,7 +121,7 @@
 						<span class="cfg-chevron" class:cfg-chevron--open={open}><Icon name="chevron-right" size={12} /></span>
 						<span>{title(entry)}</span>
 					</button>
-					{#if editable && node.removable}
+					{#if entryEditable && node.removable}
 						{#if confirming === String(entry.key)}
 							<span class="cfg-row">
 								<button class="cfg-button cfg-button--danger" type="button" onclick={() => remove(entry.key)}
@@ -134,7 +141,7 @@
 				</div>
 				{#if open && entryNode}
 					<div class="cfg-entry-body">
-						<ConfigGroup node={entryNode} path={entryPath} name={title(entry)} readonly={!editable} {visible} flat />
+						<ConfigGroup node={entryNode} path={entryPath} name={title(entry)} readonly={!entryEditable} {visible} flat />
 					</div>
 				{/if}
 			</div>

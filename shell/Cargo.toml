@@ -43,8 +43,17 @@ hex = "0.4.3"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# TD-5419 adds the rest: the ProgramData folder, and who owns the managed
+# policy file.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 mac-notification-sys = "0.6"

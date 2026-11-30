@@ -15907,12 +15907,12 @@ The report's "Fix first" item 12: SETREST-36, DOCS-25, ENTERPRISE-02, STATES2-01
 
 ### TD-5419 — A managed policy file (SETREST-36, DOCS-13)
 
-- [ ] A machine-level `policy.yaml` (Linux `/etc/tst-desk/`, macOS `/Library/Application Support/TST Desk/`, Windows `%ProgramData%\TST Desk\`) is read only when owned by root, SYSTEM or an administrator and not writable by the user; otherwise it is ignored and Doctor says why.
-- [ ] `lock:` pins config keys; `allow:` lists MCP servers, model hosts and workspace roots; `updates:` sets automatic updates. It merges over config.yaml; what it overrides is named in Doctor.
-- [ ] Every locked control in Settings shows "Managed by your organisation" and the file's path.
-- [ ] A policy file that does not parse fails closed: the window opens, says which file and line failed, runs at its most restrictive, and the user's data stays readable.
+- [x] A machine-level `policy.yaml` (Linux `/etc/tst-desk/`, macOS `/Library/Application Support/TST Desk/`, Windows `%ProgramData%\TST Desk\`) is read only when owned by root, SYSTEM or an administrator and not writable by the user; otherwise it is ignored and Doctor says why.
+- [x] `lock:` pins config keys; `allow:` lists MCP servers, model hosts and workspace roots; `updates:` sets automatic updates. It merges over config.yaml; what it overrides is named in Doctor.
+- [x] Every locked control in Settings shows "Managed by your organisation" and the file's path.
+- [x] A policy file that does not parse fails closed: the window opens, says which file and line failed, runs at its most restrictive, and the user's data stays readable.
 
-**Size:** 8 · **Status:** Ready
+**Size:** 8 · **Status:** In review
 
 ### TD-5420 — A tamper-evident audit log (ENTERPRISE-02)
 

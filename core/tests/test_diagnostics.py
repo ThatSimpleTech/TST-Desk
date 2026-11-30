@@ -144,6 +144,7 @@ class TestWithoutWorkspace:
                 "daemon",
                 "api_key",
                 "provider",
+                "policy",
                 "git",
                 "sandbox",
                 "tls",

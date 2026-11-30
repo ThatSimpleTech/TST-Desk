@@ -31,6 +31,10 @@ export const configEditor = $state({
 	setPaths: {} as Record<string, true>,
 	/** Path keys written through a YAML anchor, alias or merge; their keys are hand-edited. */
 	locked: {} as Record<string, true>,
+	/** Path keys the organisation's policy file pins (TD-5419); their keys are not edited here. */
+	managed: {} as Record<string, true>,
+	/** What a pinned key says, as the daemon words it: it names the policy file. */
+	managedNote: "",
 	defaults: {} as Record<string, JsonValue>,
 	version: "",
 	file: "",
@@ -110,6 +114,14 @@ export function isLocked(path: ConfigPath): boolean {
 	return false;
 }
 
+/** Whether *path* is, or is under, a key the organisation's policy file pins. */
+export function isManagedPath(path: ConfigPath): boolean {
+	for (let i = 1; i <= path.length; i++) {
+		if (configEditor.managed[pathKey(path.slice(0, i))]) return true;
+	}
+	return false;
+}
+
 /** Reset for tests. Does not touch the daemon. */
 export function resetConfigEditor(): void {
 	configEditor.status = "idle";
@@ -119,6 +131,8 @@ export function resetConfigEditor(): void {
 	configEditor.values = {};
 	configEditor.setPaths = {};
 	configEditor.locked = {};
+	configEditor.managed = {};
+	configEditor.managedNote = "";
 	configEditor.defaults = {};
 	configEditor.version = "";
 	configEditor.file = "";
@@ -228,6 +242,10 @@ function apply(event: ConfigEditor): void {
 	configEditor.values = event.values;
 	configEditor.setPaths = Object.fromEntries(event.set_paths.map((p) => [pathKey(p), true as const]));
 	configEditor.locked = Object.fromEntries(event.locked_paths.map((p) => [pathKey(p), true as const]));
+	configEditor.managed = Object.fromEntries(
+		(event.managed_paths ?? []).map((p) => [pathKey(p), true as const]),
+	);
+	configEditor.managedNote = event.managed_note ?? "";
 	configEditor.version = event.version;
 	configEditor.file = event.file;
 	configEditor.status = "ready";
@@ -251,7 +269,8 @@ function reduce(event: DaemonEventUnion): void {
 			if (inFlight !== null && samePath(event.path, inFlight.path)) {
 				settle({ state: "error", message: event.message });
 			}
-			if (event.code === "stale") loadConfigEditor();
+			// A refusal for a pinned key means this view's policy is out of date.
+			if (event.code === "stale" || event.code === "managed") loadConfigEditor();
 			break;
 		case "error":
 			// Shown on the page or under its field, so no second, generic notice.

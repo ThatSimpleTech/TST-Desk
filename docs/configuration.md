@@ -21,6 +21,7 @@ suite rather than quietly mislead you.
 | `.tst/memory/*.md` in a workspace | Distill writes; you correct | **Yes.** Git-tracked on purpose. Standing rules stay in `AGENTS.md`. |
 | `.tst/autonomy/CHARTER.md` | You, from the Charter column | **Yes.** Human path only — the agent cannot write it. Spec §12.4. |
 | `.tst/agents/*.md`, `~/.tstdesk/agents/*.md` | You | **Yes.** Named workers for `delegate` (§4.11). Human path only — the agent cannot write either tree. |
+| `policy.yaml` in a machine folder (`/etc/tst-desk/`, `/Library/Application Support/TST Desk/`, `%ProgramData%\TST Desk\`) | Your organisation | **Only an administrator.** Pins keys of `config.yaml` and limits what may be used; see [managed-policy.md](managed-policy.md). |
 
 The packaged file is a seed, not a setting. On first load, if your user copy is missing, it is
 copied there verbatim — comments and all — and from then on nothing the daemon reads comes from

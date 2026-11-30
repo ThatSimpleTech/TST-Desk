@@ -11,6 +11,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use super::managed::on_line;
+
 pub const GITHUB_REPO: &str = "ThatSimpleTech/TST-Desk";
 pub const RELEASE_TAG_PREFIX: &str = "tstdesk-v";
 pub const CHECK_INTERVAL: Duration = Duration::from_secs(4 * 60 * 60);
@@ -149,9 +151,11 @@ pub fn parse_releases(body: &str) -> Result<Vec<Release>, String> {
     Ok(out)
 }
 
-pub fn newest(releases: &[Release]) -> Option<&Release> {
+/// The highest version, within the managed policy's release line if one is set.
+pub fn newest<'a>(releases: &'a [Release], pin: Option<&str>) -> Option<&'a Release> {
     releases
         .iter()
+        .filter(|r| pin.map_or(true, |pin| on_line(&r.version, pin)))
         .max_by(|a, b| compare_versions(&a.version, &b.version))
 }
 
@@ -351,8 +355,9 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
 mod copy;
 
 pub use copy::{
-    checksum_failed_detail, downloading_detail, manual_detail, no_release_detail, ready_detail,
-    unpackaged_detail, up_to_date_detail,
+    checksum_failed_detail, downloading_detail, held_detail, managed_toggle_detail, manual_detail,
+    no_release_detail, off_line_detail, policy_broken_detail, ready_detail, unpackaged_detail,
+    up_to_date_detail,
 };
 
 /// Absent or unreadable means on — the same default as Claude Desktop.

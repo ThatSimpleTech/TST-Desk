@@ -39,7 +39,7 @@ fn newest_is_the_highest_version() {
         release("0.2.0", &[]),
     ];
     // 0.1.10 has no assets that matter; newest is by version.
-    assert_eq!(newest(&releases).unwrap().version, "0.2.0");
+    assert_eq!(newest(&releases, None).unwrap().version, "0.2.0");
     assert_eq!(compare_versions("0.1.0", "0.2.0"), Ordering::Less);
     assert_eq!(compare_versions("1.0.0", "0.9.9"), Ordering::Greater);
     assert_eq!(compare_versions("0.1.0", "0.1.0"), Ordering::Equal);

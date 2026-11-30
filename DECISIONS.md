@@ -21168,3 +21168,67 @@ as `SSL_CERT_FILE`; the updater adds each certificate) and `network.proxy`
 are read by both from `config.yaml`. An MCP server opts out with
 `use_proxy: false`; a hosted http MCP server now takes the proxy, where it
 used to be always direct, and a loopback one stays direct.
+
+## 2026-11-29 — TD-5419: how the managed policy file is trusted, read and enforced (Class B)
+
+Within the approved item 12 plan and the manager's rule (read it only when
+root, SYSTEM or an administrator owns it and the user cannot change it; a
+parse error fails closed but the window opens), these are the choices the
+plan left open:
+- **Trust.** POSIX: owned by uid 0, no group or other write bit,
+  `access(W_OK)` false for this user, and a link must be root's too; an
+  admin user's own file is not "an administrator's", since it is the
+  person's. Windows: owner SYSTEM, Administrators or TrustedInstaller, and
+  every write right (data, append, EA, attributes, delete, DAC, owner)
+  refused when opened. ProgramData comes from the known-folder API, never
+  `%ProgramData%`, which the person could point at an empty folder.
+- **Schema.** `lock`, `allow`, `updates`; any other key, an unknown config
+  key in `lock`, or a value the key does not take makes the file broken (a
+  newer version's policy must not be half-applied). `policy.skip_all` is the
+  one lock outside config.yaml. `channel_pin` is a quoted string (YAML reads
+  0.10 as 0.1). A null value is unset.
+- **Merge.** Locks apply over the parsed file in `config_from_data`, so
+  every load, recovery and validation sees them; the file is never changed.
+  Keys whose own value the lock replaced are named in Doctor.
+- **Refusal.** One check at dispatch maps each Settings message to the keys
+  it writes and refuses a pinned one; the config editor refuses its own path
+  with code `managed`. A message that saves a whole section is refused when
+  any key in it is pinned: simpler to predict than diffing the section.
+- **Allow-lists at use.** Model hosts are matched exactly (lowercase, no
+  wildcard) in the one client builder, the key probe, card refresh, "Find
+  models" and the local scan; a refusal is a `KeychainError` subclass so
+  every caller fails only that call. MCP servers match by id, argv[0], the
+  full command or URL, in the supervisor. Folders match by resolved path at
+  start, move, autonomy start and every turn, so a revived chat outside the
+  roots stays readable but runs nothing.
+- **Broken.** The strict sections close as for newer data, every allow-list
+  is empty, automatic updates are off, with its own banner and Doctor row
+  (not the newer-version wording).
+- **The updater reads the file itself**, with the same trust rule, checking
+  only the file's shape and `updates:`. Asking the daemon would add a verb
+  (the plan said a field, not a verb) and the updater runs without a daemon.
+  So both agree on updates, a file broken only by a bad `lock` or `allow`
+  entry still sets updates as written (`updates_readable`).
+- **After review:** an MCP server matches by full command line or URL,
+  never its id or argv[0] (the id is the person's to pick; `npx` alone
+  would allow anything). A lock is checked against the config schema, so a
+  key inside a named entry can be pinned; at load, a lock that does not fit
+  the person's file makes the policy broken rather than stopping the load.
+  Embeddings and TypeSafe judgments on a host off `model_hosts` are turned
+  off at load; the Grok engine, whose host cannot be checked, does not run
+  while `model_hosts` is set. A chat outside `workspace_roots` can still be
+  read, renamed, archived or deleted. The window is sent what a broken file
+  holds closed and which MCP servers are refused, and derives neither.
+- **One line rule for what the updater reads (review rounds 3 and 4).** Two
+  YAML readers (PyYAML, YAML 1.1; serde_yml over noyalib, 1.2) disagreed on
+  odd files however narrowly each was fenced: tags, merge keys, document
+  markers, a byte-order mark, line breaks, nesting depth. So the updater
+  reads no YAML at all: both sides read the `updates:` block and the
+  `network` locks by one small line rule (core/tstd/managed_scan.py,
+  shell/src/updater/managed_scan.rs), pinned by one fixture both test
+  suites run. Updates follow those lines even when the rest of the file is
+  broken; a network lock the YAML reader and the line rule read differently
+  makes the policy broken. The updater applies the network pins over
+  config.yaml, as the daemon does.
+- **Not built:** pre-seeding presets and keys (out of the story, as
+  planned); registry and managed-preferences domains (a file serves all).

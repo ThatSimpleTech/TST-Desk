@@ -1093,13 +1093,18 @@ class _BackupReply:
 
 
 def _keychain_failure(error: KeychainError) -> StreamResult:
-    """A backup whose key is not stored fails the turn saying so (TD-1008)."""
+    """A backup whose key is not stored fails the turn saying so (TD-1008).
+
+    So does a host the machine policy does not allow (TD-5419), by name.
+    """
+    from .managed_guard import PolicyRefusal
+
     return StreamResult(
         content="",
         tool_calls={},
         failed=True,
         error_msg=str(error),
-        error_code="missing_api_key",
+        error_code="managed_by_policy" if isinstance(error, PolicyRefusal) else "missing_api_key",
         raw_detail="",
         finish_reason=None,
         reasoning_details=None,
@@ -2433,9 +2438,16 @@ async def agent_loop(
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
             cu_heavy = session_is_cu_heavy(session)
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
-            if tier == "worker" and cu_heavy and tier_cfg.slug is None:
+            if (
+                tier == "worker"
+                and cu_heavy
+                and tier_cfg.slug is None
+                and config.managed.host_allowed(tier_cfg.base_url)
+            ):
                 # First use of the remapped worker: discover or fail the
                 # turn the same way an unresolved active-preset slug does.
+                # A host the policy refuses is never asked (TD-5419); the
+                # client builder refuses the call by name.
                 try:
                     tier_cfg.slug = await discover_model(tier_cfg.base_url, tier="worker")
                 except ModelDiscoveryError as e:

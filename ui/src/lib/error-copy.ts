@@ -459,6 +459,11 @@ export function daemonErrorCopy(code: string, message: string): NoticeSpec {
 			body: `${message} Copy diagnostics and report it if this repeats.`,
 		};
 	}
+	if (code === "managed_by_policy") {
+		// TD-5419: Settings tried to change what the organisation's policy
+		// file pins. The daemon's message names the file; nothing changed.
+		return { severity: "toast", title: "Not saved", body: message };
+	}
 	if (code === "policy_rule_stricter") {
 		// TD-5149: Always allow met the user's own ask or never rule for this
 		// call. The message says whether the call ran once or was refused.

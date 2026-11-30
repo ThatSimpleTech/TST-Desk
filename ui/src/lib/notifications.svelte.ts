@@ -34,6 +34,7 @@ import {
 	failClosedNotice,
 } from "./error-copy";
 import { claimedInline } from "./inline-errors";
+import { managedBrokenNotice } from "./managed";
 import { phoneChangeNotice, phoneLapseNotice } from "./phone-permissions";
 import type { DaemonEventUnion } from "./protocol";
 import { redact } from "./redact";
@@ -203,6 +204,12 @@ export function notifyEvent(event: DaemonEventUnion): void {
 			for (const old of banners.filter((b) => b.key.startsWith("config:closed:"))) {
 				if (Number(old.key.slice("config:closed:".length)) >= closed.length) dismiss(old.id);
 			}
+			// TD-5419: a policy file that cannot be read stands until it can;
+			// an ignored one is Doctor's to explain, so it raises nothing.
+			const policy = managedBrokenNotice(event.managed);
+			const policyShown = banners.find((n) => n.key === "policy:broken");
+			if (policy !== null) notify("policy:broken", policy);
+			else if (policyShown) dismiss(policyShown.id);
 			break;
 		}
 		case "store_recovered":

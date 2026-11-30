@@ -6,12 +6,17 @@
 //! poll: `tauri dev` would otherwise hit GitHub on every reload, and a
 //! `target/` binary must not replace itself.
 //!
+//! A machine policy can turn the check off or keep the app on one release
+//! line (`managed`, TD-5419).
+//!
 //! The request carries no install id. Apple signing is still deferred;
 //! the checksum is the check the release notes already ask for.
 
 mod apply;
 mod drive;
 mod fetch;
+mod managed;
+mod managed_scan;
 mod network;
 mod plan;
 
@@ -24,7 +29,8 @@ use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
 use apply::{file_sha256, spawn_helper};
-use plan::{load_automatic, store_automatic, ChosenAsset, PackageKind};
+use managed::Managed;
+use plan::{load_automatic, ChosenAsset, PackageKind};
 
 pub struct UpdateMenu(pub tauri::menu::MenuItem<tauri::Wry>);
 
@@ -66,6 +72,8 @@ struct Inner {
     status: UpdateStatus,
     pending: Option<Pending>,
     staged: Option<Staged>,
+    /// What the last check says about a release the policy kept back.
+    held: Option<String>,
 }
 
 #[derive(Clone)]
@@ -84,6 +92,14 @@ impl Updater {
 
     fn from_app(app: &AppHandle) -> Self {
         app.state::<Updater>().inner.clone().into()
+    }
+
+    /// Reads the policy afresh and shows the preference as it now stands.
+    fn refresh_policy(&self) -> Managed {
+        let managed = managed::read();
+        let automatic = effective_automatic(&managed);
+        self.lock().status.automatic = automatic;
+        managed
     }
 
     fn emit(&self, app: &AppHandle, status: UpdateStatus) {
@@ -155,6 +171,18 @@ impl Updater {
         self.emit(app, status);
     }
 
+    /// The window shows only what is emitted, so a refused install says why
+    /// in the status as well as in the command's error.
+    fn allow_install(&self, app: &AppHandle, version: &str) -> Result<(), String> {
+        match self.refresh_policy().install_refusal(version) {
+            Some(refusal) => {
+                self.fail(app, true, &refusal);
+                Err(refusal)
+            }
+            None => Ok(()),
+        }
+    }
+
     pub async fn restart(&self, app: &AppHandle) -> Result<UpdateStatus, String> {
         let staged = self
             .lock()
@@ -164,6 +192,7 @@ impl Updater {
         if !staged.can_apply {
             return Err("this update opens in the system installer".into());
         }
+        self.allow_install(app, &staged.version)?;
         let payload = staged.payload.clone();
         let expected = staged.sha256.clone();
         let actual = tokio::task::spawn_blocking(move || file_sha256(&payload))
@@ -185,20 +214,28 @@ impl Updater {
     }
 
     pub fn open_installer(&self, app: &AppHandle) -> Result<(), String> {
-        let prepared = self
+        let (version, prepared) = self
             .lock()
             .staged
             .as_ref()
             .filter(|s| s.can_open_installer || s.can_apply)
-            .map(|s| s.prepared.clone())
+            .map(|s| (s.version.clone(), s.prepared.clone()))
             .ok_or_else(|| "there is no installer to open".to_string())?;
+        self.allow_install(app, &version)?;
         app.opener()
             .open_path(prepared.to_string_lossy().to_string(), None::<&str>)
             .map_err(|e| format!("couldn't open the installer: {e}"))
     }
 
     pub async fn set_automatic(&self, app: &AppHandle, on: bool) -> Result<UpdateStatus, String> {
-        store_automatic(&crate::daemon::data_dir(), on)?;
+        let managed = self.refresh_policy();
+        if let Err(err) = managed.store_preference(&crate::daemon::data_dir(), on) {
+            if managed.toggle_refusal().is_some() {
+                self.lock().status.detail = err.clone();
+                let _ = app.emit("update-status", &self.snapshot());
+            }
+            return Err(err);
+        }
         {
             let mut guard = self.lock();
             guard.status.automatic = on;
@@ -216,6 +253,11 @@ impl From<Arc<Mutex<Inner>>> for Updater {
     fn from(inner: Arc<Mutex<Inner>>) -> Self {
         Self { inner }
     }
+}
+
+/// The user's stored choice, unless the machine policy decides.
+fn effective_automatic(managed: &Managed) -> bool {
+    managed.automatic(load_automatic(&crate::daemon::data_dir()))
 }
 
 fn reset_stage(data_dir: &Path) -> PathBuf {
@@ -237,7 +279,7 @@ pub fn install(app: &AppHandle) {
         latest: None,
         release_url: None,
         detail: String::new(),
-        automatic: load_automatic(&crate::daemon::data_dir()),
+        automatic: effective_automatic(&managed::read()),
         can_apply: false,
         can_open_installer: false,
         announce: false,
@@ -248,6 +290,7 @@ pub fn install(app: &AppHandle) {
             status,
             pending: None,
             staged: None,
+            held: None,
         })),
     });
 }
@@ -269,10 +312,10 @@ pub fn start(app: &AppHandle) {
 }
 
 async fn poll(app: &AppHandle) {
-    if !load_automatic(&crate::daemon::data_dir()) {
+    let updater = Updater::from_app(app);
+    if !effective_automatic(&updater.refresh_policy()) {
         return;
     }
-    let updater = Updater::from_app(app);
     let _ = updater.check(app, false).await;
 }
 
@@ -291,7 +334,9 @@ pub fn on_menu(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn update_status(app: AppHandle) -> UpdateStatus {
-    Updater::from_app(&app).snapshot()
+    let updater = Updater::from_app(&app);
+    updater.refresh_policy();
+    updater.snapshot()
 }
 
 #[tauri::command]

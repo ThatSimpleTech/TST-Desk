@@ -4265,6 +4265,47 @@ class GoogleConnectorState(BaseModel):
     client_secret_stored: bool = False
 
 
+class ManagedAllow(BaseModel):
+    """A managed policy's allow-lists (TD-5419). None: not restricted."""
+
+    mcp_servers: list[str] | None = None
+    model_hosts: list[str] | None = None
+    workspace_roots: list[str] | None = None
+
+
+class ManagedState(BaseModel):
+    """The machine policy file as the daemon read it (TD-5419, SETREST-36).
+
+    ``state``: ``active`` (read and applied), ``ignored`` (this user could
+    change it, or root does not own it: ``reason`` says which), ``broken``
+    (it could not be read: ``reason`` and ``line``; TD Desk runs at its most
+    restrictive and ``closed`` says what that does). ``locked_keys`` are the
+    pinned config keys (``policy.skip_all`` included), ``overridden`` the
+    ones whose value in config.yaml the policy replaced. ``automatic_updates``
+    and ``channel_pin`` are its ``updates:`` section as the updater reads it.
+    """
+
+    path: str
+    state: Literal["active", "ignored", "broken"]
+    reason: str = ""
+    line: int | None = None
+    locked_keys: list[str] = Field(default_factory=list)
+    overridden: list[str] = Field(default_factory=list)
+    allow: ManagedAllow = Field(default_factory=ManagedAllow)
+    automatic_updates: bool | None = None
+    channel_pin: str | None = None
+    closed: list[str] = Field(default_factory=list)
+    # Remote attach cannot be turned on: pinned off, or the file is broken.
+    # A pin to an address leaves the switch to the person.
+    remote_attach_off: bool = False
+    # MCP servers in config.yaml the allow-list refuses (they never start).
+    blocked_mcp_servers: list[str] = Field(default_factory=list)
+    # Services model_hosts turned off at load (embeddings, TypeSafe), a sentence each.
+    refused: list[str] = Field(default_factory=list)
+    # The model the policy pins as the default, if any.
+    active_preset: str | None = None
+
+
 class SetupState(DaemonEvent):
     """Response to ``get_setup_state``; also the ack for ``set_api_key`` and
     ``set_preset`` (TD-1101).
@@ -4374,6 +4415,8 @@ class SetupState(DaemonEvent):
     # UPGRADE-02: a newer version wrote this data folder (its version), so
     # this one runs read-only and changes nothing in it. None: not so.
     data_written_by: str | None = None
+    # TD-5419: the machine policy file, when there is one. None: none.
+    managed: ManagedState | None = None
     # CU-20: why the policy file could not be trusted (it reads as Off), or None.
     cu_policy_damaged: str | None = None
 
@@ -4810,6 +4853,10 @@ class ConfigEditor(DaemonEvent):
     values: dict[str, JsonValue] = Field(default_factory=dict)
     set_paths: list[list[str | int]] = Field(default_factory=list)
     locked_paths: list[list[str | int]] = Field(default_factory=list)
+    # TD-5419: keys the machine policy pins (each with everything under it),
+    # shown disabled with ``managed_note``; an edit of one is refused.
+    managed_paths: list[list[str | int]] = Field(default_factory=list)
+    managed_note: str = ""
     defaults: dict[str, JsonValue] = Field(default_factory=dict)
     version: str = ""
     file: str = ""
@@ -4817,7 +4864,7 @@ class ConfigEditor(DaemonEvent):
 
 
 ConfigRejectCode = Literal[
-    "invalid", "not_editable", "secret", "stale", "not_found", "write_failed"
+    "invalid", "not_editable", "secret", "stale", "not_found", "write_failed", "managed"
 ]
 
 

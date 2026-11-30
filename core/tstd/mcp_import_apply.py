@@ -130,6 +130,11 @@ async def apply_import(
         if server is None:
             raise ConfigError(f"There is no server named {choice.source_name!r} in that text.")
         item = _ready(server, choice, mcp, taken)
+        # TD-5419: a server the machine policy would never start is not saved.
+        if mcp.managed is not None:
+            refused = mcp.managed.mcp_refusal(item.id, list(item.spec.command), item.spec.url)
+            if refused is not None:
+                raise ConfigError(refused)
         taken.add(item.id)
         ready.append(item)
     saved: list[tuple[str, ImportServer]] = []

@@ -7,6 +7,7 @@
 	import {
 		configEditor,
 		isLocked,
+		isManagedPath,
 		isOpen,
 		resetConfigValue,
 		saveConfigValue,
@@ -14,6 +15,7 @@
 	} from '../../config-editor.svelte.js';
 	import { getAt, LOCKED_NOTE, pathKey, type ConfigPath } from '../../config-editor.js';
 	import Icon from '../Icon.svelte';
+	import ManagedNote from '../ManagedNote.svelte';
 	import ConfigAddForm from './ConfigAddForm.svelte';
 	import ConfigNodeView from './ConfigNodeView.svelte';
 
@@ -38,8 +40,9 @@
 	const off = $derived(node.nullable && (value === null || value === undefined));
 	const open = $derived(flat || visible !== null || isOpen(path));
 	const anchored = $derived(isLocked(path));
+	const managed = $derived(isManagedPath(path));
 	const locked = $derived(
-		readonly || anchored || !node.editable || configEditor.status !== 'ready',
+		readonly || anchored || managed || !node.editable || configEditor.status !== 'ready',
 	);
 	const save = $derived(configEditor.saves[pathKey(path)]);
 	const headId = $derived(
@@ -74,6 +77,7 @@
 				{/if}
 			</div>
 			<p class="cfg-hint">{node.description}</p>
+			{#if managed}<ManagedNote text={configEditor.managedNote} />{/if}
 			{#if adding}
 				<ConfigAddForm {def} idPrefix={headId} label={`Turn on ${name}`} onsubmit={add} oncancel={() => (adding = false)} />
 			{/if}
@@ -107,6 +111,9 @@
 			{/if}
 			{#if configEditor.locked[pathKey(path)]}
 				<p class="cfg-note">{LOCKED_NOTE}</p>
+			{/if}
+			{#if configEditor.managed[pathKey(path)]}
+				<ManagedNote text={configEditor.managedNote} />
 			{/if}
 			{#if open}
 				{#each def.fields as field (field.name)}

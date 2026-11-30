@@ -1,0 +1,265 @@
+# What the daemon (core/tstd/managed_scan.py) and the updater
+# (shell/src/updater/managed.rs) read from a policy file's lines. Both test
+# suites run every case, so the two readers cannot drift (TD-5419).
+# A case is "=== name", its text, then "--- expect" and one JSON line.
+# In the text, \t \r \ufeff \u0085 \u2028 stand for those characters.
+=== an empty file
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== automatic off
+updates:
+  automatic: false
+--- expect
+{"automatic": false, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== words, quoted or not, any case
+updates:
+  automatic: "Yes"
+  channel_pin: '0.5.x'
+--- expect
+{"automatic": true, "channel_pin": "0.5", "updates_problem": false, "network": {}, "network_problem": false}
+=== a trailing comment
+updates:   # managed
+  automatic: off # for now
+--- expect
+{"automatic": false, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a number is not a word
+updates:
+  automatic: 1
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an octal number is not a word
+updates:
+  automatic: 0o1
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a tag is not a word
+updates:
+  automatic: !!bool true
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an unquoted pin
+updates:
+  channel_pin: 0.5
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an unquoted 09 pin
+updates:
+  channel_pin: 09
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== null leaves keys unset
+updates:
+  automatic: null
+  channel_pin: ~
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== updates null
+updates: null
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== updates false
+updates: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a flow updates block
+updates: {automatic: true}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a merge key
+updates:
+  <<: {automatic: true}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an unknown key under updates
+updates:
+  automatic: true
+  later: soon
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a key twice
+updates:
+  automatic: true
+  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== two indents
+updates:
+  automatic: true
+    channel_pin: "0.5"
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== updates twice across a document marker
+updates:
+  automatic: true
+---
+updates:
+  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== directives and markers around one block
+%YAML 1.2
+---
+updates:
+  automatic: true
+...
+--- expect
+{"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a byte-order mark, CRLF and a tab indent
+\ufeffupdates:\r
+\tautomatic: false\r
+--- expect
+{"automatic": false, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== NEL and a line separator make both parts unreadable
+# note\u0085updates:
+#\u2028  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": true}
+=== other sections are not read
+lock:
+  sandbox.default: require
+allow:
+  model_hosts: [models.example]
+updates:
+  automatic: true
+--- expect
+{"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a pinned proxy, dotted
+lock:
+  network.proxy: "http://proxy.example:8080"
+  sandbox.default: require
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"proxy": "http://proxy.example:8080"}, "network_problem": false}
+=== a pinned CA file and proxy, nested
+lock:
+  network:
+    ca_file: /etc/corp/root.pem  # the org root
+    proxy: ~
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"ca_file": "/etc/corp/root.pem", "proxy": null}, "network_problem": false}
+=== a network lock in flow form
+lock:
+  network: {proxy: "http://proxy.example:8080"}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== an unknown network key
+lock:
+  network.timeout: 5
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a quoted updates key
+"updates":
+  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an indented root
+  updates:
+    automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a flow root
+{updates: {automatic: false}}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a key that only ends in updates
+lock:
+  notify.updates: off
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== updates named in a trailing comment
+updates:
+  automatic: false # updates: later
+--- expect
+{"automatic": false, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== an empty pin is none
+lock:
+  network.proxy: ""
+  network.ca_file: Null
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"ca_file": null, "proxy": null}, "network_problem": false}
+=== a lone carriage return makes both parts unreadable
+lock: {}\rupdates:\r  automatic: false\r
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": true}
+=== a flow root with a comment-like text in quotes
+{allow: {mcp_servers: ["a #"]}, updates: {automatic: false}}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an escaped top-level key
+"upd\x61tes":
+  automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== an explicit top-level key
+? updates
+: {automatic: false}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== a dash in a lock key and a commented marker
+--- # managed by IT
+lock:
+  mcp.servers.my-server.enabled: false
+updates:
+  automatic: true
+--- expect
+{"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== an indented root after a document marker
+---
+  updates:
+    automatic: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": true, "network": {}, "network_problem": false}
+=== markers with comments
+---  # managed
+updates:
+  automatic: true
+... # end
+--- expect
+{"automatic": true, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== an empty network lock
+lock:
+  network: {}
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a network value continued on the next line
+lock:
+  network.ca_file: /Library/Application
+    Support/corp.pem
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a list under a network key
+lock:
+  network.proxy:
+  - http://proxy.example:8080
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a network key nested too deep
+lock:
+  network:
+    ca_file: /etc/corp/root.pem
+      proxy: http://proxy.example:8080
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== an empty network map with a comment, then other locks
+lock:
+  network: {} # none
+  sandbox.default: require
+  shell.read_only:
+    enabled: false
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": false}
+=== a double-quoted escape in a network value
+lock:
+  network.ca_file: "C:\\corp\\ca.pem"
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}
+=== a single-quoted Windows path
+lock:
+  network.ca_file: 'C:\corp\ca.pem'
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {"ca_file": "C:\\corp\\ca.pem"}, "network_problem": false}
+=== a block scalar where lock keys belong
+lock:
+  |
+  network.proxy: http://proxy.example:8080
+--- expect
+{"automatic": null, "channel_pin": null, "updates_problem": false, "network": {}, "network_problem": true}

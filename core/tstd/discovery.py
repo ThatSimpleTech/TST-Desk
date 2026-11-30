@@ -236,6 +236,8 @@ async def resolve_tier_slugs(
     for name in unset:
         original = tiers[name]
         tier_cfg = apply_credential_host(config, original)
+        if not config.managed.host_allowed(tier_cfg.base_url):
+            continue  # TD-5419: the call that needs it is refused, by name
         resolved = seen.get(tier_cfg.base_url)
         if resolved is None:
             resolved = await discover_model(tier_cfg.base_url, tier=name, client=client)

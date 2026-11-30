@@ -20,6 +20,7 @@ import type {
 	DaemonEventUnion,
 	GithubPhase,
 	GooglePhase,
+	ManagedState,
 	MicrosoftPhase,
 	PolicyRuleSummary,
 	PhonePermissionState,
@@ -187,6 +188,8 @@ export const settings = $state({
 
 	configError: null as string | null,
 	configRunningOn: null as "last_good" | "defaults" | null,
+	/** The organisation's policy file (TD-5419). From setup_state; null when there is none. */
+	managed: null as ManagedState | null,
 	/** TD-708 dev: judgment-seam toggles. All default off; from setup_state. */
 	judgmentsVerification: false,
 	judgmentsSemanticBreaker: false,
@@ -311,6 +314,7 @@ export function resetSettings(): void {
 
 	settings.configError = null;
 	settings.configRunningOn = null;
+	settings.managed = null;
 	settings.judgmentsVerification = false;
 	settings.judgmentsSemanticBreaker = false;
 	settings.judgmentsCandidateSelection = false;
@@ -526,6 +530,7 @@ function reduce(event: DaemonEventUnion): void {
 
 		settings.configError = event.config_error ?? null;
 		settings.configRunningOn = event.config_running_on ?? null;
+		settings.managed = event.managed ?? null;
 		settings.judgmentsVerification = event.judgments_verification ?? false;
 		settings.judgmentsSemanticBreaker = event.judgments_semantic_breaker ?? false;
 		settings.judgmentsCandidateSelection = event.judgments_candidate_selection ?? false;

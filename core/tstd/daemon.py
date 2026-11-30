@@ -29,7 +29,15 @@ import websockets.exceptions
 from pydantic import BaseModel, ValidationError
 from pydantic_core import PydanticSerializationError
 
-from . import cu_gate, cu_stopfile, data_backup, fast_switch, keychain_mcp, network_trust
+from . import (
+    cu_gate,
+    cu_stopfile,
+    data_backup,
+    fast_switch,
+    keychain_mcp,
+    managed_guard,
+    network_trust,
+)
 from .abortable import TurnAborted, call_until_abort
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -200,6 +208,7 @@ from .logging import (
 )
 from .loop import ProviderLike, agent_loop, brain_manifest_config
 from .machine_pairing import DialPolicy
+from .managed_messages import message_refusal
 from .mcp.loader import McpSupervisor
 from .mcp_import import McpImportError, parse_import
 from .mcp_import_apply import Choice, apply_import
@@ -1331,6 +1340,12 @@ def _parked_session_ids(data_dir: Path) -> list[str]:
     return [job.parked_session_id for job in list_jobs(data_dir) if job.parked_session_id]
 
 
+# TD-5419: what still works on a chat in a folder outside the policy's
+# workspace roots: reading it, and removing or renaming its record. Nothing
+# that runs in the folder or changes what is in it.
+_OUTSIDE_ROOTS_OK = READ_ONLY_MESSAGES | {"delete_session", "rename_session", "archive_session"}
+
+
 class Daemon:
     """Async daemon process with clean startup and shutdown.
 
@@ -1470,8 +1485,15 @@ class Daemon:
         self.session_stars = load_session_stars(self.data_dir)
         bind = ""
         # TD-5399: a newer version's unknown remote setting keeps it off.
-        if self.remote_attach_enabled and not self.config.closed("remote"):
-            spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
+        # TD-5419: a managed policy can pin remote attach off, or to an address.
+        if (
+            self.remote_attach_enabled
+            and not self.config.closed("remote")
+            and not managed_guard.remote_off(self.config)
+        ):
+            spec = managed_guard.pinned_bind(self.config) or bind_spec_when_enabled(
+                self.remote_attach_last_bind, self.config.remote.bind
+            )
             self.config.remote.bind = spec
             try:
                 if resolve_remote_bind(spec, interfaces) is not None:
@@ -1726,9 +1748,12 @@ class Daemon:
         closes the HTTP client and rebuilds it from the keychain (TD-4840).
         A missing or empty key is not cached, so the next turn re-reads.
         """
+        base_url = resolve_base_url(self.config, tier_cfg)
+        # TD-5419: a host the machine policy does not allow is never called.
+        if (refused := managed_guard.host_refusal(self.config.managed, base_url)) is not None:
+            raise managed_guard.PolicyRefusal(refused)
         if self._provider is not None:
             return self._provider
-        base_url = resolve_base_url(self.config, tier_cfg)
         cred_id = resolve_credential_id(tier_cfg, self.config) or ""
         # The client carries its timeouts, so a tier or backup (TD-5120)
         # with other timeouts on the same host and key gets its own.
@@ -1830,7 +1855,9 @@ class Daemon:
             cu_agent_cursor=self.cu_indicators.agent_cursor,
             cu_show_on_real_display=self.cu_indicators.show_on_real_display,
             pinned_workspaces=list(self.workspace_pins),
-            remote_attach_enabled=self.remote_attach_enabled and not self.config.closed("remote"),
+            remote_attach_enabled=self.remote_attach_enabled
+            and not self.config.closed("remote")
+            and not managed_guard.remote_off(self.config),
             remote_bind=self.ws_server.extra_host,
             remote_port=self.ws_server.port if self.ws_server.extra_host else None,
             remote_devices=[
@@ -1859,6 +1886,7 @@ class Daemon:
             ],
             config_unknown_keys=self.config.unknown_keys,
             config_fail_closed=self.config.fail_closed,
+            managed=managed_guard.managed_state(self.config),
             data_written_by=newer.written_by if (newer := read_only()) else None,
             cu_policy_damaged=self.cu_policy.damaged,
             config_error=self.config_trouble.error if self.config_trouble else None,
@@ -2031,6 +2059,10 @@ class Daemon:
         # A live preset the file no longer has (or none yet, TD-5172) falls
         # back to what the loader chose.
         keep = live if live in loaded.presets else loaded.active_preset
+        # TD-5419: a pinned model wins over the live one at every reload.
+        pinned_here, pinned_preset = loaded.managed.pinned("active_preset")
+        if pinned_here and pinned_preset in loaded.presets:
+            keep = pinned_preset
         self.config = loaded.model_copy(update={"active_preset": keep})
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
@@ -2075,6 +2107,15 @@ class Daemon:
             wanted = targets(self.config, preset, tier)
         except ConfigError as e:
             return build_error("bad_request", str(e))
+        # TD-5419: no card is fetched from a host the machine policy refuses.
+        wanted = [
+            w
+            for w in wanted
+            if managed_guard.host_refusal(
+                self.config.managed, resolve_base_url(self.config, w.config)
+            )
+            is None
+        ]
         results = await refresh_cards(self.config, wanted, get_api_key)
         wrote = False
         for result in results:
@@ -2427,6 +2468,10 @@ class Daemon:
                         tier_cfg = candidate
                         break
             tier_cfg = apply_credential_host(self.config, tier_cfg)
+        # TD-5419: the probe calls no host the machine policy does not allow.
+        refused = managed_guard.host_refusal(self.config.managed, tier_cfg.base_url)
+        if refused is not None:
+            return ProviderError(code="managed_by_policy", message=refused)
         if api_key is not None:
             client = ProviderClient(
                 base_url=tier_cfg.base_url, api_key=api_key, timeout=tier_cfg.timeouts()
@@ -2749,7 +2794,16 @@ class Daemon:
                     walk(item)
 
         walk(self.config.presets)
-        hosts = network_trust.https_hosts(urls)
+        # TD-5419: Doctor asks no host the machine policy refuses.
+        policy = self.config.managed
+        allowed = [u for u in urls if policy.host_allowed(u)]
+        if urls and not allowed:
+            return DiagnosticCheck(
+                name="tls",
+                status="skip",
+                detail="No model host was checked: your organisation's policy allows none of them.",
+            )
+        hosts = network_trust.https_hosts(allowed)
         checked = hosts[:_TLS_HOSTS]
         results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))
         return _tls_row(results, network_trust.problems(), len(hosts) - len(checked))
@@ -2822,6 +2876,7 @@ class Daemon:
                     detail=f"{effect} Update TST Desk to that version to lift it.",
                 )
             )
+        checks.append(managed_guard.doctor_row(self.config))
         checks.append(await asyncio.to_thread(_check_git))
         checks.append(await asyncio.to_thread(_check_sandbox))
         checks.append(await self._check_tls())
@@ -3144,8 +3199,11 @@ class Daemon:
 
     @property
     def skip_all_approvals(self) -> bool:
-        """Skip-all as saved, unless a newer version's policy key closed it (TD-5399)."""
-        return self._skip_all_saved and not self.config.policy_closed
+        """Skip-all as saved, unless a newer version's policy key closed it (TD-5399),
+        or the machine policy pins it (TD-5419)."""
+        found, pinned = self.config.managed.pinned("policy.skip_all")
+        saved = pinned if found and isinstance(pinned, bool) else self._skip_all_saved
+        return saved and not self.config.policy_closed
 
     @skip_all_approvals.setter
     def skip_all_approvals(self, enabled: bool) -> None:
@@ -4095,6 +4153,39 @@ class Daemon:
                 in_reply_to=msg.type,
                 comment_ids=_comment_ids(msg),
             )
+
+        # TD-5419: a setting the machine policy pins, or a host or server it
+        # does not allow, is refused here, before any handler writes it.
+        if (reason := message_refusal(self.config, msg)) is not None:
+            return build_error(
+                "managed_by_policy",
+                reason,
+                session_id=getattr(msg, "session_id", None),
+                in_reply_to=msg.type,
+                comment_ids=_comment_ids(msg),
+            )
+        # A chat in a folder outside the policy's workspace roots stays
+        # readable; nothing that changes it or runs a turn in it (a message,
+        # an edit and resend, a plan approval...) gets past here.
+        if isinstance(sid, str) and msg.type not in _OUTSIDE_ROOTS_OK:
+            held = self.session_registry.get(sid)
+            outside = (
+                await managed_guard.folder_refusal(self.config.managed, held.workspace_path)
+                if held is not None
+                else None
+            )
+            if outside is None and held is not None and getattr(held, "engine", None) == "grok":
+                # A Grok chat started before the policy, or revived: its host
+                # cannot be checked against model_hosts (review round 2).
+                outside = managed_guard.grok_refusal(self.config.managed)
+            if outside is not None:
+                return build_error(
+                    "managed_by_policy",
+                    outside,
+                    session_id=sid,
+                    in_reply_to=msg.type,
+                    comment_ids=_comment_ids(msg),
+                )
 
         # TD-5015: peer policy, machine verbs, bridged ids. Never awaits
         # the network.
@@ -5137,6 +5228,9 @@ class Daemon:
             return refusal if refusal is not None else await self._handle_list_sessions()
 
         if isinstance(msg, MoveSession):
+            outside = await managed_guard.folder_refusal(self.config.managed, msg.workspace_path)
+            if outside is not None:
+                return build_error("managed_by_policy", outside, session_id=msg.session_id)
             if self._session_worktree(msg.session_id) is not None:
                 # The worktree belongs to the folder it came from (TD-5126).
                 return build_error(
@@ -5301,7 +5395,13 @@ class Daemon:
             return (await self._list_endpoint_models(msg)).model_dump_json()
 
         if isinstance(msg, ScanLocalServers):
-            return (await scan_local_servers(self.config.local_servers)).model_dump_json()
+            # TD-5419: only the local servers on hosts the policy allows.
+            servers = [
+                s
+                for s in self.config.local_servers
+                if managed_guard.host_refusal(self.config.managed, s.base_url) is None
+            ]
+            return (await scan_local_servers(servers)).model_dump_json()
 
         if isinstance(msg, AddModel):
             added = await self._handle_add_model(msg)
@@ -6336,6 +6436,12 @@ class Daemon:
         refusal = no_model_refusal(self.config, chosen, chosen_engine)
         if refusal is not None:
             return build_error("engine_mismatch", refusal)
+        # TD-5419: a folder outside the machine policy's workspace roots.
+        outside = await managed_guard.folder_refusal(self.config.managed, workspace_path)
+        if outside is not None:
+            return build_error("managed_by_policy", outside)
+        if chosen_engine == "grok" and (no_grok := managed_guard.grok_refusal(self.config.managed)):
+            return build_error("managed_by_policy", no_grok)
         # Memory templates (TD-2101): plant .tst/memory/ on every session
         # start so an already-opened workspace still gets the files. Never
         # overwrites; config scaffold stays OpenWorkspace-only.
@@ -6789,6 +6895,14 @@ class Daemon:
 
     async def _handle_set_remote_attach(self, msg: SetRemoteAttach) -> str:
         """Persist the Settings toggle and rebind the extra listener only."""
+        # TD-5419: checked here, not only at dispatch: pairing turns remote
+        # attach on through this handler (review round 2).
+        if msg.enabled and managed_guard.remote_off(self.config):
+            return build_error(
+                "managed_by_policy",
+                managed_guard.note(self.config.managed) + " Remote attach stays off.",
+                in_reply_to="set_remote_attach",
+            )
         if msg.enabled and self.config.closed("remote"):
             closed = [e for e in self.config.fail_closed if e.startswith("Remote attach")]
             return build_error(
@@ -6797,7 +6911,9 @@ class Daemon:
                 in_reply_to="set_remote_attach",
             )
         if msg.enabled:
-            spec = bind_spec_when_enabled(self.remote_attach_last_bind, self.config.remote.bind)
+            spec = managed_guard.pinned_bind(self.config) or bind_spec_when_enabled(
+                self.remote_attach_last_bind, self.config.remote.bind
+            )
             self.remote_attach_last_bind = spec
             self.config.remote.bind = spec
             try:
@@ -7043,7 +7159,13 @@ class Daemon:
         turned_on = False
         if self.ws_server.extra_host is None:
             turned_on = not self.remote_attach_enabled
-            await self._handle_set_remote_attach(SetRemoteAttach(enabled=True))
+            refused = json.loads(
+                await self._handle_set_remote_attach(SetRemoteAttach(enabled=True))
+            )
+            # TD-5419: a policy that keeps remote attach off is the reason,
+            # not Tailscale (review round 3).
+            if refused.get("type") == "error" and refused.get("code") == "managed_by_policy":
+                return build_error("managed_by_policy", refused.get("message", ""))
         host = self.ws_server.extra_host
         if host is None or is_loopback_host(host):
             if turned_on:
@@ -7995,6 +8117,14 @@ class Daemon:
         action: Literal["set", "reset"] = "set" if isinstance(msg, SetConfigValue) else "reset"
         value = msg.value if isinstance(msg, SetConfigValue) else None
         path = list(msg.path)
+        # TD-5419: a key the machine policy pins is not written.
+        refused = managed_guard.locked_refusal(
+            self.config, [dotted(path)]
+        ) or managed_guard.default_removal_refusal(self.config, dotted(path))
+        if refused is not None:
+            return ConfigValueRejected(
+                action=action, path=path, code="managed", message=refused
+            ).model_dump_json()
         try:
             written = apply_edit(self.config_path, action, path, value, msg.version)
         except ConfigEditRefused as e:
@@ -8061,6 +8191,8 @@ class Daemon:
                 values=view.values,
                 set_paths=view.set_paths,
                 locked_paths=view.locked_paths,
+                managed_paths=managed_guard.managed_paths(self.config),
+                managed_note=managed_guard.editor_note(self.config),
                 defaults=shipped_defaults() if first else {},
                 version=view.version,
                 file=view.file,
@@ -8383,6 +8515,14 @@ class Daemon:
     async def _handle_start_autonomy(self, msg: StartAutonomy) -> str:
         """Sign the charter, refuse unless the sandbox is live, then launch."""
         root = Path(msg.workspace_path)
+        outside = await managed_guard.folder_refusal(self.config.managed, root)
+        if outside is not None:
+            return build_error("managed_by_policy", outside)
+        # An unattended run starts on the active entry's engine; the Grok
+        # engine cannot be checked against model_hosts (review round 3).
+        engine = self.config.preset_engine(self.config.active_preset)
+        if engine == "grok" and (no_grok := managed_guard.grok_refusal(self.config.managed)):
+            return build_error("managed_by_policy", no_grok)
         if not await asyncio.to_thread(root.is_dir):
             return build_error(
                 "workspace_not_found",

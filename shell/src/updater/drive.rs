@@ -5,7 +5,7 @@ use tauri::AppHandle;
 use super::apply::{assess, current_exe, extract_macos_app};
 use super::fetch;
 use super::plan::{
-    self, choose_asset, compare_versions, downloading_detail, manual_detail, newest,
+    self, choose_asset, compare_versions, downloading_detail, held_detail, manual_detail, newest,
     no_release_detail, parse_sha256sums, ready_detail, unpackaged_detail, up_to_date_detail,
     PackageKind,
 };
@@ -30,21 +30,35 @@ impl Updater {
     }
 
     async fn run_check(&self, app: &AppHandle, interactive: bool) -> Result<(), String> {
+        let managed = self.refresh_policy();
+        if let Some(refusal) = managed.broken_refusal() {
+            return Err(refusal);
+        }
         let http = fetch::client()?;
         let releases = fetch::fetch_releases(&http).await?;
         let current = self.snapshot().current;
-        let Some(release) = newest(&releases) else {
-            self.publish_settled(
-                app,
-                interactive,
-                "up_to_date",
-                None,
-                None,
-                no_release_detail(),
-            );
+        let held = managed
+            .pin()
+            .filter(|_| managed.holds_back(&releases, &current))
+            .map(held_detail);
+        self.lock().held = held.clone();
+        let Some(release) = newest(&releases, managed.pin()) else {
+            // With releases published but none on the pinned line, "none is
+            // published" would be false.
+            let detail = match &held {
+                Some(note) => note.as_str(),
+                None if releases.is_empty() => no_release_detail(),
+                None => up_to_date_detail(),
+            };
+            self.publish_settled(app, interactive, "up_to_date", None, None, detail);
             return Ok(());
         };
         if compare_versions(&current, &release.version) != std::cmp::Ordering::Less {
+            if let Some(note) = &held {
+                // No "latest published": the newest one is the one held back.
+                self.publish_settled(app, interactive, "up_to_date", None, None, note);
+                return Ok(());
+            }
             self.publish_settled(
                 app,
                 interactive,
@@ -65,7 +79,7 @@ impl Updater {
                 "available",
                 Some(release.version.clone()),
                 Some(release.html_url.clone()),
-                &unpackaged_detail(&release.version),
+                &self.with_hold(unpackaged_detail(&release.version)),
             );
             return Ok(());
         };
@@ -78,7 +92,7 @@ impl Updater {
                 "available",
                 Some(release.version.clone()),
                 Some(release.html_url.clone()),
-                &unpackaged_detail(&release.version),
+                &self.with_hold(unpackaged_detail(&release.version)),
             );
             return Ok(());
         }
@@ -95,7 +109,7 @@ impl Updater {
             status.phase = "available".into();
             status.latest = Some(release.version.clone());
             status.release_url = Some(release.html_url.clone());
-            status.detail = manual_detail(&release.version);
+            status.detail = self.with_hold(manual_detail(&release.version));
             status.announce = true;
             status.can_apply = target.can_apply;
             status.can_open_installer = target.can_open_installer;
@@ -173,11 +187,18 @@ impl Updater {
         app: &AppHandle,
         http: &reqwest::Client,
     ) -> Result<(), String> {
+        let managed = self.refresh_policy();
+        if let Some(refusal) = managed.broken_refusal() {
+            return Err(refusal);
+        }
         let pending = self
             .lock()
             .pending
             .clone()
             .ok_or_else(|| "there is no update to download".to_string())?;
+        if let Some(refusal) = managed.install_refusal(&pending.version) {
+            return Err(refusal);
+        }
         let version = pending.version.clone();
         let stage = reset_stage(&crate::daemon::data_dir());
         let payload = stage.join(&pending.asset.name);
@@ -260,12 +281,20 @@ impl Updater {
         Ok(())
     }
 
+    fn with_hold(&self, detail: String) -> String {
+        match &self.lock().held {
+            Some(note) => format!("{detail} {note}"),
+            None => detail,
+        }
+    }
+
     fn publish_ready(&self, app: &AppHandle, staged: &Staged) {
         let mut status = self.base();
         status.phase = "ready".into();
         status.latest = Some(staged.version.clone());
         status.release_url = Some(staged.release_url.clone());
-        status.detail = ready_detail(&staged.version, staged.kind, staged.can_apply);
+        status.detail =
+            self.with_hold(ready_detail(&staged.version, staged.kind, staged.can_apply));
         status.can_apply = staged.can_apply;
         status.can_open_installer = staged.can_open_installer;
         status.announce = true;

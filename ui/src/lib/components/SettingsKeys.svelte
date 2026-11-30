@@ -13,6 +13,8 @@
 	} from "../settings.svelte.js";
 	import { keyTests, testKey } from "../key-tests.svelte.js";
 	import KeyTestResult from "./KeyTestResult.svelte";
+	import ManagedNote from "./ManagedNote.svelte";
+	import { isManaged, managedNote } from "../managed";
 
 	let newName = $state("");
 	let newKey = $state("");
@@ -58,6 +60,13 @@
 		saveCredentialHost(id, name, next);
 	}
 
+	// TD-5419: a pinned key row is read-only; Test still runs, it writes nothing.
+	function managed(id: string): boolean {
+		return isManaged(settings.managed, `credentials.${id}`);
+	}
+	// A new source writes the credentials section, which any pinned key holds.
+	const addManaged = $derived(isManaged(settings.managed, "credentials"));
+
 	function testing(id: string): boolean {
 		return keyTests[id]?.state === "testing";
 	}
@@ -94,6 +103,7 @@
 				class="input"
 				type="text"
 				value={drafts[cred.id] ?? cred.name}
+				disabled={managed(cred.id)}
 				oninput={(e) => (drafts[cred.id] = e.currentTarget.value)}
 				onblur={() => commitName(cred.id)}
 			/>
@@ -105,6 +115,7 @@
 				type="text"
 				value={hostValue(cred.id, cred.base_url)}
 				placeholder="preset URL"
+				disabled={managed(cred.id)}
 				oninput={(e) => (hostDrafts[cred.id] = e.currentTarget.value)}
 				onblur={() => commitHost(cred.id, drafts[cred.id] ?? cred.name)}
 			/>
@@ -118,18 +129,20 @@
 					autocomplete="off"
 					value={keyDrafts[cred.id] ?? ""}
 					placeholder="Paste API key"
+					disabled={managed(cred.id)}
 					oninput={(e) => (keyDrafts[cred.id] = e.currentTarget.value)}
 				/>
 			</label>
 		{/if}
 		<p class="status">{cred.stored ? "Stored in the OS keychain." : "No key stored."}</p>
 		<p class="uses">{usesFor(cred.id)}</p>
+		{#if managed(cred.id)}<ManagedNote text={managedNote(settings.managed)} />{/if}
 		<div class="actions">
 			{#if !cred.stored}
 				<button
 					class="btn"
 					type="button"
-					disabled={(keyDrafts[cred.id] ?? "").trim() === ""}
+					disabled={managed(cred.id) || (keyDrafts[cred.id] ?? "").trim() === ""}
 					onclick={() => saveRowKey(cred.id, drafts[cred.id] ?? cred.name)}>Save key</button
 				>
 			{/if}
@@ -143,6 +156,7 @@
 				label="Remove"
 				question={`Remove the key ${drafts[cred.id] ?? cred.name}? ${usesFor(cred.id)} The stored key cannot be restored.`}
 				ariaLabel={`Remove the key ${cred.name}`}
+				disabled={managed(cred.id)}
 				onconfirm={() => deleteNamedKey(cred.id)}
 			/>
 			<!-- Beside the buttons, not under them: the sticky Add form below
@@ -181,11 +195,12 @@
 		placeholder="http://127.0.0.1:8000/v1"
 	/>
 </label>
+{#if addManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
 <div class="actions">
 	<button
 		class="btn"
 		type="button"
-		disabled={newName.trim() === ""}
+		disabled={addManaged || newName.trim() === ""}
 		onclick={addSource}>Add source</button
 	>
 </div>

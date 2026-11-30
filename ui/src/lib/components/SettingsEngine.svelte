@@ -2,6 +2,10 @@
 	import { grok } from "../grok.svelte.js";
 	import { settings, setEngine } from "../settings.svelte.js";
 	import GrokOnPicker from "./GrokOnPicker.svelte";
+	import ManagedNote from "./ManagedNote.svelte";
+	import { isManaged, managedNote } from "../managed";
+
+	let managed = $derived(isManaged(settings.managed, "engine.kind"));
 
 	const ENGINES = [
 		{
@@ -30,7 +34,7 @@
 			type="button"
 			role="radio"
 			aria-checked={settings.engine === option.kind}
-			disabled={settings.savingEngine}
+			disabled={settings.savingEngine || managed}
 			onclick={() => setEngine(option.kind)}
 		>
 			<span class="choice-label">{option.label}</span>
@@ -38,6 +42,7 @@
 		</button>
 	{/each}
 </div>
+{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 
 {#if settings.engine === "grok"}
 	{#if settings.grokAvailable}
