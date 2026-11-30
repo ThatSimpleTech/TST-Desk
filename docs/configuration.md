@@ -1664,7 +1664,10 @@ with its model calls, a tool call, a session starting or reattaching) is kept
 whole, in memory only, and kept writes are retried, oldest first and each
 whole, before the next write, a spend read and Doctor's check, while TST Desk
 runs; Doctor says how many are waiting, the chat is told its write is kept
-and retried (not that nothing is recorded), and at most 10,000 are kept. When TST
+and retried (not that nothing is recorded), and at most 10,000 are kept. If
+`audit.db` cannot even be read for Doctor's check (another program holds it
+locked), Doctor's `audit` row fails saying the log could not be checked just
+now, with how many wait, and the export refuses until it can be. When TST
 Desk quits it tries them once more, waiting a fraction of a second on a lock so
 quitting stays inside its five-second shutdown limit. Any it still cannot write
 are lost: only their count and the time (no row data) go into

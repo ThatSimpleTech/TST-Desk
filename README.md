@@ -280,8 +280,10 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     retried, oldest first and each whole, before the next write, a spend read and Doctor's
     check, while TST Desk runs. A kept write whose chat has no start row in that file (a new
     file after a set-aside) writes that row first. Doctor's audit row says how many are
-    waiting, and the chat is told its write is kept, not that nothing is recorded. At
-    most 10,000 are kept;
+    waiting, and the chat is told its write is kept, not that nothing is recorded. If
+    `audit.db` cannot even be read for Doctor's check (another program holds it locked),
+    the row fails saying the log could not be checked just now, with how many wait, and the
+    export refuses until it can be checked. At most 10,000 are kept;
   - if a kept write still cannot be written when TST Desk quits, it is lost. Quitting tries
     once more, waiting a fraction of a second on a lock so it stays inside the five-second
     shutdown limit; what is left is counted, and only the count and the time (no row data)

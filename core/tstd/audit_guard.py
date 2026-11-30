@@ -353,7 +353,17 @@ class GuardedStore:
         it from a worker thread.
         """
         self._ensure_structure()
-        report = self._chain.verify()
+        try:
+            report = self._chain.verify()
+        except sqlite3.Error as exc:
+            # Another program holds audit.db locked before this log's chain
+            # could begin, or after a reconnect (review round 12): not damage.
+            # Nothing is checked; Doctor says so, with the writes waiting.
+            if is_memory(self._live) or not cannot_write(exc):
+                raise
+            report = ChainReport(
+                0, None, 0, None, 0, self._chain.key_state(), not_checked=said(exc)
+            )
         if is_memory(self._db_path):
             return report
         folder = self._db_path.parent

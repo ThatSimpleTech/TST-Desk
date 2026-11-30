@@ -21604,6 +21604,15 @@ row), `keychain_secret_tool.py` (Linux reads).
     another process's exclusive lock ran past the 5 s shutdown budget.
     `audit_conn.connect` now takes the wait, and a store closing passes
     `CLOSE_WAIT_MS`.
+  - *A check that meets a lock says so* (round 12). Beginning the chain
+    (or reading it after a reconnect) takes `BEGIN IMMEDIATE`; with another
+    program holding audit.db locked first, `verify_chain` raised, and Doctor
+    said the log "could not be checked" with a fix suggesting damage and no
+    waiting count. A lock there now gives a report with `not_checked` (what
+    SQLite said): Doctor's row fails, as for any rows it cannot vouch for,
+    saying the log could not be checked just now and how many writes wait,
+    and the export refuses until it can check. Fail, not warn: a lock held
+    on purpose must not turn the check into a warning.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

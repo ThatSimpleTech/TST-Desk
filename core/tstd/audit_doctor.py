@@ -167,6 +167,10 @@ def lost_at_quit_text(lost: LostAtQuit) -> str:
     return text
 
 
+NOT_CHECKED_FIX = (
+    "Close the program holding audit.db, or wait for it to finish, then run Doctor "
+    "again. Writes made meanwhile are kept and retried while TST Desk runs"
+)
 LOST_FIX = (
     "Find out what held audit.db locked or kept it from being written (another program, "
     "a full or read-only disk). Those writes are not in the log; restart TST Desk to "
@@ -220,6 +224,18 @@ def _chain_row(report: ChainReport) -> DiagnosticCheck:
     rows = f"{report.rows_checked} rows checked"
     if report.set_aside:
         return _set_aside_row(report, rows)
+    if report.not_checked is not None:
+        # A lock, not damage (review round 12). It fails as any row Doctor
+        # cannot vouch for does, and the export waits for a check.
+        return DiagnosticCheck(
+            name="audit",
+            status="fail",
+            detail=(
+                "The audit log could not be checked just now: audit.db could not be read "
+                f"({report.not_checked}); another program may hold it locked"
+            ),
+            fix=NOT_CHECKED_FIX,
+        )
     if report.first_bad is not None:
         unanchored = report.first_bad.why == UNANCHORED_WHY
         return DiagnosticCheck(

@@ -129,10 +129,18 @@ class ChainReport:
     lost: int = 0
     #: Write ops noted as lost at a quit, until the note is deleted (review round 8).
     lost_at_quit: LostAtQuit | None = None
+    #: What SQLite said when audit.db could not be read for the check just now
+    #: (another program holding it locked; review round 12): nothing was checked.
+    not_checked: str | None = None
 
     @property
     def ok(self) -> bool:
-        return self.first_bad is None and not self.set_aside and not self.unreadable
+        return (
+            self.first_bad is None
+            and not self.set_aside
+            and not self.unreadable
+            and self.not_checked is None
+        )
 
 
 class Chain:
