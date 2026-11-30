@@ -137,12 +137,14 @@ def chain_check(
 
 
 def in_memory_check(
-    unreadable: list[tuple[str, str]], sources: Sequence[str] = ()
+    unreadable: list[tuple[str, str]],
+    sources: Sequence[str] = (),
+    newer_schema: int | None = None,
 ) -> AuditChainCheck:
     """A run that records in memory has no chain on disk to check: unchecked, as Doctor says."""
     check = AuditChainCheck(
         status="unchecked",
-        detail=audit_in_memory_row(unreadable).detail,
+        detail=audit_in_memory_row(unreadable, newer_schema=newer_schema).detail,
         checked_at=_now(),
     )
     return _with_sources(check, sources, None)

@@ -17,7 +17,9 @@ database is started at once and the whole pending write goes into it, so
 recording never stops and its rows stay consistent with each other. The
 whole of it (detect, rename, note, reopen, retry) runs under one
 process-wide lock. A folder a newer version wrote is not checked: the
-daemon keeps that log in memory (UPGRADE-02).
+daemon keeps that log in memory (UPGRADE-02). So does a log whose
+``schema_migrations`` names a version this build does not know (TD-5421):
+a newer TST Desk wrote it, so it is neither judged nor set aside.
 
 If the new database cannot be used either (the old one could not be moved,
 or it differs too), this run records in memory, and Doctor says so.
@@ -54,7 +56,7 @@ from .audit_conn import (
     said,
 )
 from .audit_spend import unreadable_files
-from .audit_structure import StructureMismatch, schema_cookie, structure_problem
+from .audit_structure import StructureMismatch, newer_schema, schema_cookie, structure_problem
 from .audit_tamper import (
     UNMOVED,
     Kind,
@@ -105,6 +107,9 @@ class GuardedStore:
         # migrating, when not sqlite3's 5 s: shorter once closing
         # (tstd.audit_keep, review round 8). Once open, RUNNING_WAIT_MS.
         self._busy_ms: int | None = None
+        #: The schema version of a log a newer TST Desk wrote, found at the
+        #: path; this run then records in memory and never judges it (TD-5421).
+        self.newer_schema: int | None = None
         self._open()
         self._ensure_structure(force=True)
 
@@ -227,20 +232,30 @@ class GuardedStore:
         return not is_memory(self._live) and read_only() is None
 
     def _problem(self) -> str | None:
-        why = structure_problem(self._conn)
-        if why is None:
-            return None
-        from .audit import MIGRATIONS
+        """What makes the open file not this build's log, or None.
 
-        try:
-            claimed = self._conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
-        except sqlite3.Error:
-            return why
-        if claimed and isinstance(claimed[0], int) and claimed[0] > len(MIGRATIONS):
-            # Only data_version.json says a newer version wrote the folder;
-            # a row in the file claiming it is not believed.
-            why += f" (it claims schema version {claimed[0]}, newer than this build's)"
-        return why
+        A file that claims a schema version this build does not know was
+        written by a newer TST Desk: it is not judged (a newer step changes
+        the structure), never set aside, and this run records in memory
+        (:meth:`_to_newer`). A log at a known version whose structure
+        differs is set aside as before (TD-5421).
+        """
+        claimed = newer_schema(self._conn)
+        if claimed is not None:
+            self._to_newer(claimed)
+            return None
+        return structure_problem(self._conn)
+
+    def _to_newer(self, claimed: int) -> None:
+        """Leave a newer TST Desk's log as it is and record in memory from now on."""
+        log.warning(
+            "audit log written by a newer TST Desk; this run records in memory",
+            extra={"extra_fields": {"schema_version": claimed}},
+        )
+        self._drop()
+        self.newer_schema = claimed
+        self._live = MEMORY
+        self._open()
 
     def _ensure_structure(self, force: bool = False) -> None:
         """Check the structure if it may have changed; set the file aside if it is not ours."""

@@ -2995,22 +2995,31 @@ class Daemon:
             return audit_in_memory_row(
                 await asyncio.to_thread(unreadable_files, self.data_dir, True),
                 await asyncio.to_thread(read_lost_at_quit, self.data_dir),
+                self._audit_newer_schema(),
             )
         try:
+            report: ChainReport | int
             if self._audit_writer is not None:
                 report = await self._audit_writer.verify_chain()
             else:
 
-                def _verify() -> ChainReport:
+                def _verify() -> ChainReport | int:
                     store = self._audit_reader()
                     try:
-                        return store.verify_chain()
+                        # A newer TST Desk's log is read, not checked (TD-5421).
+                        return store.newer_schema or store.verify_chain()
                     finally:
                         store.close()
 
                 report = await asyncio.to_thread(_verify)
         except (sqlite3.Error, OSError, RuntimeError) as e:
             return audit_unreadable_row(e)
+        if isinstance(report, int):
+            return audit_in_memory_row(
+                await asyncio.to_thread(unreadable_files, self.data_dir, True),
+                await asyncio.to_thread(read_lost_at_quit, self.data_dir),
+                report,
+            )
         return audit_doctor_row(report)
 
     def _approver(self, connection: Any, via: Via | None = None) -> Approver:
@@ -3026,9 +3035,16 @@ class Daemon:
         return approver_of(self.ws_server.peer_view(connection), device, name, via)
 
     def _audit_in_memory(self) -> bool:
-        return read_only() is not None or (
-            self._audit_recovery is not None and self._audit_recovery.memory_only
+        return (
+            read_only() is not None
+            or (self._audit_recovery is not None and self._audit_recovery.memory_only)
+            or self._audit_newer_schema() is not None
         )
+
+    def _audit_newer_schema(self) -> int | None:
+        """The schema version of a newer TST Desk's audit.db, read-only this run (TD-5421)."""
+        writer = self._audit_writer
+        return writer.newer_schema if writer is not None else None
 
     def _audit_reader(self) -> AuditStore:
         # A run whose audit log is in memory has nothing on disk to read.

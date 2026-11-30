@@ -307,19 +307,40 @@ def audit_unreadable_row(error: Exception) -> DiagnosticCheck:
     )
 
 
+def newer_schema_text(version: int) -> str:
+    """The sentence for an audit.db a newer TST Desk migrated (TD-5421)."""
+    from .audit import MIGRATIONS
+
+    return (
+        f"The audit log was written by a newer TST Desk (audit schema version {version}; "
+        f"this build knows up to {len(MIGRATIONS)}), so it is not checked here: this run "
+        "keeps its audit records in memory and reads the log on disk only for spend and "
+        "the Audit view."
+    )
+
+
+NEWER_SCHEMA_FIX = "Update TST Desk to check the audit log and record into it again."
+
+
 def audit_in_memory_row(
-    unreadable: list[tuple[str, str]] | None = None, lost_at_quit: LostAtQuit | None = None
+    unreadable: list[tuple[str, str]] | None = None,
+    lost_at_quit: LostAtQuit | None = None,
+    newer_schema: int | None = None,
 ) -> DiagnosticCheck:
     """This run's log is in memory: the file on disk was not read, so nothing is vouched for.
 
     It fails when a file whose spend is read cannot be (``unreadable``): every chat pauses;
-    and when writes could not be saved at a quit (``lost_at_quit``).
+    and when writes could not be saved at a quit (``lost_at_quit``). ``newer_schema``: the
+    file is a newer TST Desk's log, which this build reads but does not check.
     """
-    detail = (
-        f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because the "
-        "data folder is read-only, locked, or belongs to a newer TST Desk."
-    )
-    fix = "Make the data folder writable (or update TST Desk), restart, and run Doctor again."
+    if newer_schema is not None:
+        detail, fix = newer_schema_text(newer_schema), NEWER_SCHEMA_FIX
+    else:
+        detail = (
+            f"{NOT_CHECKED_IN_MEMORY}: this run keeps its audit records in memory, because "
+            "the data folder is read-only, locked, or belongs to a newer TST Desk."
+        )
+        fix = "Make the data folder writable (or update TST Desk), restart, and run Doctor again."
     row = DiagnosticCheck(name="audit", status="warn", detail=detail, fix=fix)
     if unreadable:
         row = _failing(row, unreadable_text(unreadable), UNREADABLE_FIX)

@@ -217,9 +217,21 @@ def test_a_folder_a_newer_version_wrote_is_not_set_aside(
     assert not (db.parent / NOTE_FILE).exists()
 
 
-def test_a_claimed_newer_schema_in_our_folder_is_not_believed(db: Path) -> None:
+def test_a_claimed_newer_schema_is_read_not_set_aside(db: Path) -> None:
+    """TD-5421 (the manager's rule): a newer schema is a newer build's log, not a tampered one.
+
+    TD-5420 set it aside; now it is left as it is and this run records in
+    memory. Bumping the version to hide an edit gives the same "not checked"
+    as marking the folder newer, which anyone who can write it can do.
+    """
     raw(db, "INSERT INTO schema_migrations VALUES (99, 0); CREATE TABLE extra (x);")
-    assert_set_aside(db, "claims schema version 99")
+    store = AuditStore(db)
+    try:
+        assert store.newer_schema == 99
+        store.append_session("s9", "/ws", 3000.0)
+    finally:
+        store.close()
+    assert not kept_files(db) and not (db.parent / NOTE_FILE).exists()
 
 
 def test_a_file_that_cannot_be_moved_leaves_the_run_recording_in_memory(

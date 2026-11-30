@@ -5,7 +5,9 @@ a database or is cut short is kept aside as ``audit.db.damaged-<stamp>``
 (its ``-wal`` and ``-shm`` under the same name), noted in
 ``audit.tampered.json`` like every set-aside, and a new log is started.
 A data folder the daemon cannot write keeps this run's records in memory
-only. Either way the
+only, and so does an audit.db a newer TST Desk migrated past this build's
+last schema step (TD-5421): it is read, never judged or set aside. Either
+way the
 daemon starts, and its windows are told (``store_recovered``, store
 ``audit``).
 """
@@ -16,7 +18,8 @@ import sqlite3
 from pathlib import Path
 
 from .audit import AuditStore, audit_db_path
-from .audit_conn import cannot_write, said
+from .audit_conn import cannot_write, is_regular, open_read_only, said
+from .audit_structure import newer_schema
 from .audit_tamper import UNMOVED, note_earlier_kept, record_note, set_aside_kept
 from .logging import get_logger
 from .store_recovery import Recovery
@@ -38,6 +41,19 @@ def open_audit_store(
     path = audit_db_path(data_dir)
     if earlier_version:
         note_earlier_kept(data_dir)
+    newer = _newer_schema_at(path)
+    if newer is not None:
+        # A newer TST Desk's log: read-only for this run, as a newer data
+        # folder's is (UPGRADE-02). Not set aside: "tampered" means a broken
+        # chain, not an older build (TD-5421). Spend and the Audit view read
+        # it from disk; Doctor says it is not checked here.
+        log.warning(
+            "audit log written by a newer TST Desk; this run records in memory",
+            extra={"extra_fields": {"schema_version": newer}},
+        )
+        store = AuditStore(MEMORY)
+        store.newer_schema = newer
+        return store, None
     try:
         store = AuditStore(path)
     except (sqlite3.Error, OSError) as exc:
@@ -69,6 +85,20 @@ def open_audit_store(
         rebuilt=0,
         error=error,
     )
+
+
+def _newer_schema_at(path: Path) -> int | None:
+    """The schema version audit.db claims when this build does not know it; read-only."""
+    if not is_regular(path):
+        return None
+    try:
+        conn = open_read_only(path)
+    except sqlite3.Error:
+        return None  # judged by the normal open, which keeps a damaged file aside
+    try:
+        return newer_schema(conn)
+    finally:
+        conn.close()
 
 
 def _in_memory(error: str) -> tuple[AuditStore, Recovery]:

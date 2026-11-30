@@ -69,6 +69,25 @@ def expected_master() -> frozenset[Entry]:
         conn.close()
 
 
+def newer_schema(conn: sqlite3.Connection) -> int | None:
+    """The schema version the file claims, when it is one this build does not know.
+
+    A newer TST Desk migrated it past this build's last step: its log is
+    opened read-only, not judged against this build's structure (TD-5421).
+    Never raises: a file whose version cannot be read claims nothing.
+    """
+    from .audit import MIGRATIONS
+
+    try:
+        row = conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone()
+    except sqlite3.Error:
+        return None
+    claimed = row[0] if row else None
+    if isinstance(claimed, int) and not isinstance(claimed, bool) and claimed > len(MIGRATIONS):
+        return claimed
+    return None
+
+
 def schema_cookie(conn: sqlite3.Connection) -> int:
     """SQLite's schema version: it changes whenever any connection changes the structure."""
     return int(conn.execute("PRAGMA schema_version").fetchone()[0])
