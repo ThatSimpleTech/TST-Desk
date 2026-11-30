@@ -48,6 +48,10 @@ updates:
 ```
 
 Every section, and every key in `allow` and `updates`, may be left out.
+The file is one YAML document with no explicit tags (`!!bool` and the like).
+`automatic` is `true` or `false` (or `yes`/`no`, `on`/`off`), not a number,
+and `channel_pin` is quoted. Anything else makes the file unreadable, so the
+daemon and the updater, which read YAML a little differently, always agree.
 
 - **`lock:`** pins config keys to a value. The value applies over the
   person's `config.yaml` every time it loads; their file is never changed.
@@ -68,7 +72,7 @@ Every section, and every key in `allow` and `updates`, may be left out.
     (no wildcards, no scheme or path). A model on this computer is allowed
     only if `localhost` or `127.0.0.1` is listed. No chat turn, key test,
     model card or "Find models" request reaches any other host. Other
-    services that send to a model are covered too: embeddings, read aloud,
+    services that send to a model are covered too: embeddings, hold to talk,
     voice input's transcription and the desktop click checker on a host not
     listed are turned off (voice input falls back to the computer's own
     dictation), TypeSafe judgments use the worker model instead, and Doctor

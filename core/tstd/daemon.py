@@ -7032,7 +7032,13 @@ class Daemon:
         turned_on = False
         if self.ws_server.extra_host is None:
             turned_on = not self.remote_attach_enabled
-            await self._handle_set_remote_attach(SetRemoteAttach(enabled=True))
+            refused = json.loads(
+                await self._handle_set_remote_attach(SetRemoteAttach(enabled=True))
+            )
+            # TD-5419: a policy that keeps remote attach off is the reason,
+            # not Tailscale (review round 3).
+            if refused.get("type") == "error" and refused.get("code") == "managed_by_policy":
+                return build_error("managed_by_policy", refused.get("message", ""))
         host = self.ws_server.extra_host
         if host is None or is_loopback_host(host):
             if turned_on:
@@ -8382,6 +8388,11 @@ class Daemon:
         outside = await managed_guard.folder_refusal(self.config.managed, root)
         if outside is not None:
             return build_error("managed_by_policy", outside)
+        # An unattended run starts on the active entry's engine; the Grok
+        # engine cannot be checked against model_hosts (review round 3).
+        engine = self.config.preset_engine(self.config.active_preset)
+        if engine == "grok" and (no_grok := managed_guard.grok_refusal(self.config.managed)):
+            return build_error("managed_by_policy", no_grok)
         if not await asyncio.to_thread(root.is_dir):
             return build_error(
                 "workspace_not_found",

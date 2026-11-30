@@ -350,3 +350,34 @@ async def test_an_import_of_a_server_not_allowed_saves_nothing(tmp_path: Path) -
     with pytest.raises(ConfigError, match="not one your organisation allows"):
         await apply_import(text, [choice], config, path)
     assert "other" not in path.read_text(encoding="utf-8")
+
+
+# ── Review of TD-5419, round 3 ─────────────────────────────────────────
+
+
+async def test_an_unattended_run_on_grok_does_not_start_under_model_hosts(
+    start: Callable[[str], Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tstd.config import ModelConfig
+
+    daemon: Daemon = await start("allow:\n  model_hosts: [models.corp.example]\n")
+    monkeypatch.setattr(ModelConfig, "preset_engine", lambda self, name: "grok")
+    folder = tmp_path / "run"
+    folder.mkdir()
+    async with window(daemon) as ws:
+        refused = await ask(
+            ws,
+            {"type": "start_autonomy", "workspace_path": str(folder)},
+            "error",
+        )
+    assert refused["code"] == "managed_by_policy" and "Grok" in refused["message"]
+
+
+async def test_pairing_under_a_remote_lock_names_the_policy(start: Callable[[str], Any]) -> None:
+    daemon: Daemon = await start(ACTIVE)
+    async with window(daemon) as ws:
+        refused = await ask(ws, {"type": "start_pairing"}, "error")
+    assert refused["code"] in ("managed_by_policy", "pairing_unavailable")
+    if refused["code"] == "pairing_unavailable":
+        # Only when pairing is unavailable for a reason before remote attach.
+        assert "Tailscale" not in refused["message"]

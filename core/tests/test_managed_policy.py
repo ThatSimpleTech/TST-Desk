@@ -254,7 +254,7 @@ def test_a_falsy_updates_section_is_broken_for_updates_as_the_updater_reads_it(
 
 
 def test_automatic_takes_the_updaters_spellings_only() -> None:
-    for spelled, value in (("yes", True), ("'off'", False), ("1", True), ("'T'", True)):
+    for spelled, value in (("yes", True), ("'off'", False), ("'T'", True)):
         assert _policy(f"updates:\n  automatic: {spelled}\n").updates.automatic is value
     assert _policy("updates:\n  automatic: 1.0\n").broken
     assert _policy("updates:\n  channel_pin: '²'\n").broken
@@ -279,3 +279,48 @@ def test_speech_voice_and_grounding_off_a_listed_host_are_turned_off(
     assert config.voice.base_url == ""
     assert config.computer_use.grounding.base_url == ""
     assert len(config.managed_refused) == 3
+
+
+# ── Review of TD-5419, round 3 ─────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "lock:\n  sandbox.default: 2024-13-45\n",  # a date YAML 1.1 cannot build
+        "lock:\n  x: !!bool maybe\n",
+        "lock:\n  x: !!int abc\n",
+        "a:\n" + "  - [" * 3000,
+    ],
+)
+def test_nothing_the_reader_throws_stops_the_load(text: str) -> None:
+    assert _policy(text).broken
+
+
+@pytest.mark.parametrize(
+    ("text", "readable", "automatic"),
+    [
+        ("updates:\n  automatic: 0o1\n", False, False),
+        ("updates:\n  automatic: 0b1\n", False, False),
+        ("updates:\n  automatic: 1\n", False, False),
+        ("updates:\n  automatic: !!bool no\n", False, False),
+        ("updates:\n  channel_pin: 09\n", False, False),
+        ("updates: {automatic: true}\n---\nlock: {}\n", False, False),
+        ("lock:\n  1: x\nupdates: {automatic: false}\n", True, False),
+        ("lock:\n  ? [a]\n  : 1\n", True, None),
+        ("lock:\n  sandbox.default: 2024-13-45\nupdates:\n  automatic: true\n", True, True),
+    ],
+)
+def test_odd_files_read_as_the_updater_reads_them(
+    text: str, readable: bool, automatic: bool | None
+) -> None:
+    """Round 3: the Rust updater's tests pin the same files (managed_tests.rs)."""
+    policy = _policy(text)
+    assert policy.broken and policy.updates_readable is readable
+    assert policy.effective_updates().automatic is automatic
+
+
+def test_a_plain_yes_and_a_quoted_pin_still_read() -> None:
+    policy = _policy("updates:\n  automatic: yes\n  channel_pin: '0.5'\n")
+    assert policy.active and policy.updates.automatic is True
+    assert policy.updates.channel_pin == "0.5"

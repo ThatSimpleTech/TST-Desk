@@ -2523,7 +2523,7 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
     speech = config.speech
     if speech.enabled and speech.base_url and not policy.host_allowed(speech.base_url):
         speech.enabled = False
-        refused.append("Read aloud is off: its host is not one your organisation allows.")
+        refused.append("Hold to talk is off: its host is not one your organisation allows.")
     voice = config.voice
     if voice.base_url.strip() and not policy.host_allowed(voice.base_url):
         voice.base_url = ""

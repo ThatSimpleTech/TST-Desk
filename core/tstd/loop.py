@@ -2438,9 +2438,16 @@ async def agent_loop(
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
             cu_heavy = session_is_cu_heavy(session)
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
-            if tier == "worker" and cu_heavy and tier_cfg.slug is None:
+            if (
+                tier == "worker"
+                and cu_heavy
+                and tier_cfg.slug is None
+                and config.managed.host_allowed(tier_cfg.base_url)
+            ):
                 # First use of the remapped worker: discover or fail the
                 # turn the same way an unresolved active-preset slug does.
+                # A host the policy refuses is never asked (TD-5419); the
+                # client builder refuses the call by name.
                 try:
                     tier_cfg.slug = await discover_model(tier_cfg.base_url, tier="worker")
                 except ModelDiscoveryError as e:

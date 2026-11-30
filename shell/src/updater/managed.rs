@@ -228,8 +228,16 @@ pub fn parse(text: &str) -> UpdatePolicy {
 }
 
 fn parse_updates(text: &str) -> Result<UpdatePolicy, String> {
+    // One document, read as the daemon reads it: from_str refuses a second
+    // document, and no explicit tag or key that is not text is taken
+    // anywhere (review round 3: YAML 1.1 and 1.2 read those differently,
+    // so both readers refuse them).
+    if second_document(text) {
+        return Err("it holds more than one YAML document".into());
+    }
     let root: Value =
         serde_yml::from_str(text).map_err(|e| format!("it is not valid YAML: {e}"))?;
+    common_form(&root)?;
     let root = match root {
         Value::Null => return Ok(UpdatePolicy::None),
         Value::Mapping(map) => map,
@@ -263,6 +271,41 @@ fn parse_updates(text: &str) -> Result<UpdatePolicy, String> {
     })
 }
 
+/// A document marker (`---` or `...` at the start of a line) after content:
+/// this reader would take the first document, the daemon refuses the file.
+fn second_document(text: &str) -> bool {
+    // As the daemon's reader: a `---` after content starts another document
+    // (even an empty one); a `...` only ends one, and content after it is
+    // another document.
+    let (mut content, mut ended) = (false, false);
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if line == "---" || line.starts_with("--- ") {
+            if content {
+                return true;
+            }
+        } else if line == "..." {
+            ended = content;
+        } else if !trimmed.is_empty() && !trimmed.starts_with('#') {
+            if ended {
+                return true;
+            }
+            content = true;
+        }
+    }
+    false
+}
+
+fn common_form(value: &Value) -> Result<(), String> {
+    match value {
+        Value::Tagged(_) => Err("explicit YAML tags are not allowed".into()),
+        // Keys are text in this reader's mapping already.
+        Value::Mapping(map) => map.values().try_for_each(common_form),
+        Value::Sequence(items) => items.iter().try_for_each(common_form),
+        _ => Ok(()),
+    }
+}
+
 fn only_keys(map: &Mapping, known: &[&str], prefix: &str) -> Result<(), String> {
     match map.keys().find(|key| !known.contains(&key.as_str())) {
         Some(key) => Err(format!("unknown key `{prefix}{key}`")),
@@ -274,14 +317,11 @@ fn only_keys(map: &Mapping, known: &[&str], prefix: &str) -> Result<(), String> 
 fn policy_bool(value: &Value) -> Result<bool, String> {
     let on = match value {
         Value::Bool(on) => Some(*on),
-        Value::Number(n) => match n.as_u64() {
-            Some(0) => Some(false),
-            Some(1) => Some(true),
-            _ => None,
-        },
+        // Words, not numbers: 0o1, 0b1 and 1_ read differently in YAML 1.1
+        // and 1.2, so neither reader takes a number (review round 3).
         Value::String(s) => match s.to_ascii_lowercase().as_str() {
-            "0" | "off" | "f" | "false" | "n" | "no" => Some(false),
-            "1" | "on" | "t" | "true" | "y" | "yes" => Some(true),
+            "off" | "f" | "false" | "n" | "no" => Some(false),
+            "on" | "t" | "true" | "y" | "yes" => Some(true),
             _ => None,
         },
         _ => None,

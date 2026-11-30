@@ -91,8 +91,10 @@ class AllowLists(BaseModel):
     workspace_roots: list[str] | None = None
 
 
-_TRUE = frozenset({"1", "on", "t", "true", "y", "yes"})
-_FALSE = frozenset({"0", "off", "f", "false", "n", "no"})
+# Words, not digits: YAML 1.1 (here) and 1.2 (the updater) read numbers
+# differently (0o1, 0b1, 1_), so neither takes one (review round 3).
+_TRUE = frozenset({"on", "t", "true", "y", "yes"})
+_FALSE = frozenset({"off", "f", "false", "n", "no"})
 
 
 class UpdatesPolicy(BaseModel):
@@ -107,8 +109,6 @@ class UpdatesPolicy(BaseModel):
         # float such as 1.0 is refused by both): review round 2.
         if value is None or isinstance(value, bool):
             return value
-        if isinstance(value, int) and value in (0, 1):
-            return bool(value)
         if isinstance(value, str) and value.lower() in _TRUE | _FALSE:
             return value.lower() in _TRUE
         raise ValueError("must be true or false")
@@ -259,15 +259,73 @@ def read_policy(path: Path | None = None) -> ManagedPolicy:
     return parse_policy(text, where)
 
 
+class _PolicyLoader(yaml.SafeLoader):
+    """SafeLoader without timestamps: ``2024-13-45`` is text, as the updater's
+    YAML 1.2 reads it, not an error that stops the load (review round 3)."""
+
+
+_PolicyLoader.yaml_implicit_resolvers = {
+    first: [(tag, rx) for tag, rx in rules if tag != "tag:yaml.org,2002:timestamp"]
+    for first, rules in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+
+
+def _shape_problem(text: str, node: Any) -> tuple[str, int] | None:
+    """A form both readers would not read alike: an explicit tag, a key that
+    is not text, or an unquoted ``channel_pin``. With its line."""
+    for event in yaml.parse(text, Loader=_PolicyLoader):
+        # The event stream records a tag only when the file wrote one.
+        if getattr(event, "tag", None) is not None:
+            return "explicit YAML tags are not allowed", event.start_mark.line + 1
+    stack: list[tuple[Any, tuple[str, ...]]] = [(node, ())]
+    while stack:
+        current, path = stack.pop()
+        if isinstance(current, yaml.MappingNode):
+            for key, value in current.value:
+                text_key = isinstance(key, yaml.ScalarNode) and key.tag == "tag:yaml.org,2002:str"
+                # Under lock and allow a key is the daemon's to judge (the
+                # updater reads those keys as text); elsewhere it is shape.
+                if not text_key and not (path and path[0] in ("lock", "allow")):
+                    return "every key must be text", key.start_mark.line + 1
+                stack.append((value, (*path, str(getattr(key, "value", "")))))
+        elif isinstance(current, yaml.SequenceNode):
+            stack.extend((item, path) for item in current.value)
+        elif (
+            path == ("updates", "channel_pin")
+            and current.style is None
+            and current.value not in ("", "~", "null")
+        ):
+            return 'updates.channel_pin must be quoted, as "0.5"', current.start_mark.line + 1
+    return None
+
+
 def parse_policy(text: str, where: Path) -> ManagedPolicy:
-    """*text* as a policy, or a broken one naming the line that failed."""
+    """*text* as a policy, or a broken one naming the line that failed.
+
+    Never raises: anything the YAML reader throws (a bad tag, deep nesting)
+    is a broken file, which fails closed (review round 3).
+    """
+    node: Any = None
     try:
-        data = yaml.safe_load(text)
+        node = yaml.compose(text, Loader=_PolicyLoader)
+        shape = _shape_problem(text, node) if node is not None else None
+        data = None if shape else yaml.load(text, Loader=_PolicyLoader)
+    except yaml.constructor.ConstructorError as exc:
+        # A key that cannot be one (a list) under lock or allow: broken, but
+        # updates: still reads, as the updater reads it.
+        mark = getattr(exc, "problem_mark", None)
+        line = mark.line + 1 if mark is not None else None
+        reason = str(getattr(exc, "problem", None) or "it could not be read")
+        return _broken(where, reason, line, _updates_from_node(node))
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         line = mark.line + 1 if mark is not None else None
         problem = getattr(exc, "problem", None) or "it is not valid YAML"
         return ManagedPolicy(where, "broken", str(problem), line)
+    except Exception as exc:  # the reader's own errors: the file fails closed
+        return ManagedPolicy(where, "broken", f"it could not be read ({type(exc).__name__})")
+    if shape:
+        return ManagedPolicy(where, "broken", shape[0], shape[1])
     if data is None:
         data = {}
     if not isinstance(data, dict):
@@ -300,6 +358,20 @@ def _broken(
         updates=updates or UpdatesPolicy(),
         updates_readable=updates is not None,
     )
+
+
+def _updates_from_node(node: Any) -> UpdatesPolicy | None:
+    """``updates:`` alone from the composed file, when the rest cannot load."""
+    if not isinstance(node, yaml.MappingNode):
+        return None
+    for key, value in node.value:
+        if isinstance(key, yaml.ScalarNode) and key.value == "updates":
+            try:
+                section = _PolicyLoader("").construct_object(value, deep=True)
+                return UpdatesPolicy.model_validate({} if section is None else section)
+            except Exception:  # the section itself does not read
+                return None
+    return UpdatesPolicy()
 
 
 def readable_updates(data: dict[str, Any]) -> UpdatesPolicy | None:

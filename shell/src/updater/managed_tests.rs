@@ -85,13 +85,11 @@ fn each_shape_rule_breaks_the_file() {
 #[test]
 fn the_daemon_bool_spellings_are_accepted() {
     for (word, on) in [
-        ("0", false),
         ("off", false),
         ("f", false),
         ("false", false),
         ("n", false),
         ("no", false),
-        ("1", true),
         ("on", true),
         ("t", true),
         ("true", true),
@@ -105,7 +103,10 @@ fn the_daemon_bool_spellings_are_accepted() {
             assert_eq!(parse(&bare), set(Some(on), None), "{bare}");
         }
     }
-    for refused in ["2", "-1", "1.0", "\"\"", "\" on\"", "never", "[true]"] {
+    for refused in [
+        "0", "1", "\"1\"", "0o1", "0b1", "1_", "2", "-1", "1.0", "\"\"", "\" on\"", "never",
+        "[true]",
+    ] {
         let reason = broken(&format!("updates: {{automatic: {refused}}}\n"));
         assert!(reason.contains("true or false"), "{refused}: {reason}");
     }
@@ -317,4 +318,37 @@ mod trust {
         assert!(ignored(&dir).contains("not a regular file"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+#[test]
+fn forms_the_daemon_refuses_are_refused_here_too() {
+    // Review round 3: both readers must judge an odd file alike.
+    for text in [
+        "updates:\n  automatic: !!bool no\n",
+        "lock:\n  x: !foo 1\n",
+        "updates: {automatic: true}\n---\nlock: {}\n",
+        "updates: {automatic: true}\n...\nlock: {}\n",
+        "updates: {automatic: true}\n---\n",
+    ] {
+        assert!(matches!(parse(text), UpdatePolicy::Broken(_)), "{text:?}");
+    }
+    // A key under lock is the daemon's to judge: updates: still reads here,
+    // as it does there for a file broken only by a lock.
+    assert_eq!(
+        parse("lock:\n  1: x\nupdates: {automatic: false}\n"),
+        set(Some(false), None)
+    );
+    assert_eq!(
+        parse("---\nupdates: {automatic: true}\n"),
+        set(Some(true), None)
+    );
+    assert_eq!(
+        parse("updates: {automatic: true}\n...\n# end\n"),
+        set(Some(true), None)
+    );
+    // A date-like value under lock is the daemon's business, as text.
+    assert_eq!(
+        parse("lock:\n  sandbox.default: 2024-13-45\nupdates:\n  automatic: true\n"),
+        set(Some(true), None)
+    );
 }
