@@ -1,0 +1,165 @@
+// @vitest-environment jsdom
+//
+// Settings → Audit (TD-5421): opening it asks for the first page; the chain
+// check sits at the top (a broken chain said plainly); the rows show newest
+// first and open to their detail; Load more asks for the next page; a filter
+// reloads from the first page; the export buttons send the filters; a window
+// that is not this computer is told to use the computer.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync, mount, unmount } from "svelte";
+import type { AuditChainCheck, AuditRow, ClientMessageUnion, DaemonEventUnion } from "./protocol";
+
+const mocks = vi.hoisted(() => ({
+	handler: null as ((e: DaemonEventUnion) => void) | null,
+	sent: [] as ClientMessageUnion[],
+}));
+
+vi.mock("./connection-status.svelte.js", () => ({
+	onEvent: (handler: (e: DaemonEventUnion) => void) => {
+		mocks.handler = handler;
+		return () => {
+			mocks.handler = null;
+		};
+	},
+	sendToDaemon: (msg: ClientMessageUnion) => {
+		mocks.sent.push(msg);
+		return true;
+	},
+}));
+
+vi.mock("./open-file", () => ({ openInEditor: vi.fn(async () => true) }));
+
+import SettingsAudit from "./components/SettingsAudit.svelte";
+import { resetAudit, startAudit } from "./audit.svelte.js";
+
+const BROKEN: AuditChainCheck = {
+	status: "broken",
+	detail: "The audit log was changed: tool_calls row 1: was changed after it was written",
+	first_bad: "tool_calls row 1: was changed after it was written",
+	rows_checked: 1,
+	unsigned: 0,
+	unchecked: 0,
+	set_aside: [],
+	checked_at: "2026-11-30T09:00:00+00:00",
+};
+
+function row(id: number): AuditRow {
+	return {
+		source: "audit.db",
+		kind: "tool_call",
+		id,
+		ts: 1_786_000_000 + id,
+		session_id: "s1",
+		tool: "shell",
+		decision_class: "B",
+		decision: "success",
+		approver: "git log",
+		tool_call_id: `c${id}`,
+		summary: `shell call ${id}`,
+		detail: { arguments: '{"cmd": "git log"}', result_hash: null },
+	};
+}
+
+let target: HTMLElement;
+let component: ReturnType<typeof mount> | null = null;
+let stop: () => void = () => {};
+
+function deliver(event: unknown): void {
+	mocks.handler?.(event as DaemonEventUnion);
+	flushSync();
+}
+
+function lastSent(): ClientMessageUnion {
+	const msg = mocks.sent.at(-1);
+	if (!msg) throw new Error("nothing sent");
+	return msg;
+}
+
+function button(label: string): HTMLButtonElement {
+	const found = [...target.querySelectorAll("button")].find((b) => b.textContent?.trim() === label);
+	if (!found) throw new Error(`no button ${label}`);
+	return found;
+}
+
+beforeEach(() => {
+	resetAudit();
+	mocks.sent = [];
+	stop = startAudit();
+	target = document.createElement("div");
+	document.body.appendChild(target);
+	component = mount(SettingsAudit, { target });
+	flushSync();
+});
+
+afterEach(() => {
+	if (component) unmount(component);
+	component = null;
+	stop();
+	target.remove();
+});
+
+describe("Settings → Audit", () => {
+	it("asks for the first page and shows a broken chain at the top", () => {
+		expect(lastSent()).toEqual(expect.objectContaining({ type: "get_audit_rows", cursor: null }));
+		deliver({ type: "audit_rows", seq: 1, rows: [row(2), row(1)], cursor: null, next_cursor: "n1", chain: BROKEN, sources: ["audit.db"] });
+		const chain = target.querySelector("[aria-label='Chain check']");
+		expect(chain?.textContent).toContain("Chain broken");
+		expect(chain?.textContent).toContain("tool_calls row 1");
+		const items = target.querySelectorAll("[aria-label='Audit rows'] li");
+		expect([...items].map((li) => li.textContent)).toEqual([
+			expect.stringContaining("shell call 2"),
+			expect.stringContaining("shell call 1"),
+		]);
+	});
+
+	it("a row opens to its detail, the approver and the file it came from", () => {
+		deliver({ type: "audit_rows", seq: 1, rows: [row(1)], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const line = target.querySelector<HTMLButtonElement>("[aria-label='Audit rows'] li button");
+		line?.click();
+		flushSync();
+		const detail = target.querySelector("dl")?.textContent ?? "";
+		expect(detail).toContain("git log");
+		expect(detail).toContain("audit.db, row 1");
+		expect(detail).not.toContain("result_hash");
+	});
+
+	it("Load more asks for the page after the last one", () => {
+		deliver({ type: "audit_rows", seq: 1, rows: [row(2)], cursor: null, next_cursor: "n1", chain: BROKEN, sources: ["audit.db"] });
+		button("Load more").click();
+		expect(lastSent()).toEqual(expect.objectContaining({ type: "get_audit_rows", cursor: "n1" }));
+		deliver({ type: "audit_rows", seq: 1, rows: [row(1)], cursor: "n1", next_cursor: null, chain: null, sources: ["audit.db"] });
+		expect(target.querySelectorAll("[aria-label='Audit rows'] li")).toHaveLength(2);
+		expect(() => button("Load more")).toThrow();
+	});
+
+	it("a filter reloads from the first page", () => {
+		deliver({ type: "audit_rows", seq: 1, rows: [row(1)], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const select = [...target.querySelectorAll<HTMLSelectElement>("select")].find((s) =>
+			s.closest("label")?.textContent?.startsWith("Class"),
+		);
+		if (!select) throw new Error("no class filter");
+		const before = mocks.sent.length;
+		select.value = "C";
+		// Svelte delegates change: it has to bubble.
+		select.dispatchEvent(new Event("change", { bubbles: true }));
+		expect(mocks.sent).toHaveLength(before + 1);
+		const msg = lastSent();
+		expect(msg.type === "get_audit_rows" && msg.cursor).toBeNull();
+		expect(msg.type === "get_audit_rows" && msg.filters?.decision_class).toBe("C");
+	});
+
+	it("export sends the format and says where the file went", () => {
+		button("CSV").click();
+		expect(lastSent()).toEqual(expect.objectContaining({ type: "export_audit", format: "csv" }));
+		deliver({ type: "audit_exported", seq: 1, format: "csv", path: "/d/exports/audit-1.csv", rows: 2, chain: BROKEN });
+		const text = (target.textContent ?? "").replace(/\s+/g, " ");
+		expect(text).toContain("2 rows written (chain broken) to /d/exports/audit-1.csv");
+	});
+
+	it("a window that is not this computer is sent to the computer", () => {
+		deliver({ type: "error", code: "loopback_only", message: "Only the computer itself can do that.", in_reply_to: "get_audit_rows" });
+		expect(target.textContent).toContain("only on the computer itself");
+		expect(target.querySelector("[aria-label='Audit filters']")).toBeNull();
+	});
+});

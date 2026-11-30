@@ -1,0 +1,289 @@
+<script lang="ts">
+	// Settings → Audit (TD-5421): the audit log's tool calls, decisions,
+	// judgments, hook runs, network egress and model calls, filtered and
+	// paged, with the hash chain check (TD-5420) at the top and an export
+	// of every matching row. The daemon reads and checks; this shows what
+	// it sent. Only this computer's own window may read it.
+	import { onMount } from 'svelte';
+	import {
+		audit,
+		clearAuditFilters,
+		exportAudit,
+		loadAudit,
+		loadMoreAudit,
+		setAuditFilters,
+		startAudit,
+	} from '../audit.svelte.js';
+	import { AUDIT_KINDS, AUDIT_KIND_LABEL, CHAIN_LABEL, dayEnd, dayStart } from '../audit';
+	import type { AuditKind } from '../protocol';
+	import { openInEditor } from '../open-file';
+	import AuditRowItem from './AuditRowItem.svelte';
+	import EmptyState from './EmptyState.svelte';
+
+	let fromDay = $state('');
+	let toDay = $state('');
+
+	onMount(() => {
+		startAudit();
+		loadAudit();
+	});
+
+	function text(name: 'session_id' | 'tool' | 'decision' | 'approver', e: Event): void {
+		setAuditFilters({ [name]: (e.currentTarget as HTMLInputElement).value });
+	}
+
+	function kind(e: Event): void {
+		const value = (e.currentTarget as HTMLSelectElement).value;
+		setAuditFilters({ kinds: value === '' ? [] : [value as AuditKind] });
+	}
+
+	function decisionClass(e: Event): void {
+		const value = (e.currentTarget as HTMLSelectElement).value;
+		setAuditFilters({ decision_class: value === '' ? null : (value as 'A' | 'B' | 'C') });
+	}
+
+	function dates(): void {
+		setAuditFilters({ since: dayStart(fromDay), until: dayEnd(toDay) });
+	}
+
+	function clear(): void {
+		fromDay = '';
+		toDay = '';
+		clearAuditFilters();
+	}
+
+	// The export path is in the daemon's own data folder, never free text.
+	function reveal(path: string): void {
+		void openInEditor(path);
+	}
+</script>
+
+<div class="audit">
+	{#if audit.status === 'computer_only'}
+		<p class="note" role="status">
+			The audit log can be read only on the computer itself. Open Settings → Audit there.
+		</p>
+	{:else}
+		{#if audit.chain !== null}
+			<div class="chain chain--{audit.chain.status}" role="status" aria-label="Chain check">
+				<strong>{CHAIN_LABEL[audit.chain.status]}</strong>
+				<span>{audit.chain.detail}</span>
+			</div>
+		{/if}
+
+		<form class="filters" aria-label="Audit filters" onsubmit={(e) => e.preventDefault()}>
+			<label>Kind
+				<select value={audit.filters.kinds?.[0] ?? ''} onchange={kind}>
+					<option value="">All</option>
+					{#each AUDIT_KINDS as k (k)}<option value={k}>{AUDIT_KIND_LABEL[k]}</option>{/each}
+				</select>
+			</label>
+			<label>Session
+				<input value={audit.filters.session_id ?? ''} onchange={(e) => text('session_id', e)} />
+			</label>
+			<label>Tool
+				<input value={audit.filters.tool ?? ''} onchange={(e) => text('tool', e)} />
+			</label>
+			<label>Class
+				<select value={audit.filters.decision_class ?? ''} onchange={decisionClass}>
+					<option value="">Any</option>
+					<option value="A">A</option>
+					<option value="B">B</option>
+					<option value="C">C</option>
+				</select>
+			</label>
+			<label>Decision
+				<input
+					value={audit.filters.decision ?? ''}
+					placeholder="success, refused, deny…"
+					onchange={(e) => text('decision', e)}
+				/>
+			</label>
+			<label>Allowed by
+				<input value={audit.filters.approver ?? ''} onchange={(e) => text('approver', e)} />
+			</label>
+			<label>From <input type="date" bind:value={fromDay} onchange={dates} /></label>
+			<label>To <input type="date" bind:value={toDay} onchange={dates} /></label>
+			<button class="button" type="button" onclick={clear}>Clear</button>
+		</form>
+
+		{#if audit.error !== null}
+			<p class="error" role="alert">{audit.error}</p>
+		{/if}
+
+		{#if audit.status === 'loading' && audit.rows.length === 0}
+			<EmptyState compact body="Reading the audit log…" />
+		{:else if audit.status === 'ready' && audit.rows.length === 0}
+			<EmptyState compact body="No audit rows match these filters." />
+		{:else}
+			<ul class="rows" aria-label="Audit rows">
+				{#each audit.rows as row (`${row.source}:${row.kind}:${row.id}`)}
+					<AuditRowItem {row} />
+				{/each}
+			</ul>
+			{#if audit.nextCursor !== null}
+				<button
+					class="button"
+					type="button"
+					onclick={loadMoreAudit}
+					disabled={audit.pending !== undefined}>Load more</button
+				>
+			{/if}
+		{/if}
+
+		{#if audit.sources.length > 1}
+			<p class="hint">Read from {audit.sources.join(', ')}.</p>
+		{/if}
+
+		<div class="exports">
+			<span class="hint">Export every row these filters match, with the chain check first</span>
+			<div class="export-buttons">
+				<button class="button" type="button" onclick={() => exportAudit('csv')} disabled={audit.exporting}
+					>CSV</button
+				>
+				<button class="button" type="button" onclick={() => exportAudit('jsonl')} disabled={audit.exporting}
+					>JSONL</button
+				>
+			</div>
+			{#if audit.lastExport !== null}
+				<button
+					class="export-result"
+					type="button"
+					title={audit.lastExport.path}
+					onclick={() => audit.lastExport && reveal(audit.lastExport.path)}
+				>
+					{audit.lastExport.rows}
+					{audit.lastExport.rows === 1 ? 'row' : 'rows'} written ({CHAIN_LABEL[audit.lastExport.chain.status].toLowerCase()})
+					to <span class="path">{audit.lastExport.path}</span>
+				</button>
+			{/if}
+		</div>
+	{/if}
+</div>
+
+<style>
+	.audit {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.chain {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		padding: var(--space-2) var(--space-3);
+		border: var(--border-width) solid var(--color-hairline);
+		border-radius: var(--radius-md);
+		font-size: var(--text-xs);
+	}
+
+	.chain--ok strong {
+		color: var(--color-ok);
+	}
+
+	.chain--unsigned strong,
+	.chain--unchecked strong {
+		color: var(--color-warn);
+	}
+
+	.chain--broken {
+		border-color: var(--color-err);
+	}
+
+	.chain--broken strong {
+		color: var(--color-err);
+	}
+
+	.filters {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		gap: var(--space-2) var(--space-3);
+	}
+
+	.filters label {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+	}
+
+	.filters input,
+	.filters select {
+		font-size: var(--text-xs);
+		color: var(--color-ink);
+		background: var(--color-sunken);
+		border: var(--border-width) solid var(--color-hairline);
+		border-radius: var(--radius-sm);
+		padding: var(--space-1) var(--space-2);
+	}
+
+	.rows {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+	}
+
+	.button {
+		align-self: flex-start;
+		font-size: var(--text-xs);
+		color: var(--color-ink);
+		background: transparent;
+		border: var(--border-width) solid var(--color-hairline);
+		border-radius: var(--radius-md);
+		padding: var(--space-1) var(--space-3);
+		cursor: pointer;
+	}
+
+	.button:hover:not(:disabled) {
+		border-color: var(--color-accent);
+	}
+
+	.button:disabled {
+		cursor: default;
+		opacity: 0.5;
+	}
+
+	.note,
+	.hint {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+	}
+
+	.error {
+		margin: 0;
+		font-size: var(--text-xs);
+		color: var(--color-err);
+	}
+
+	.exports {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-2);
+		padding-top: var(--space-3);
+		border-top: var(--border-width) solid var(--color-hairline);
+	}
+
+	.export-buttons {
+		display: inline-flex;
+		gap: var(--space-2);
+	}
+
+	.export-result {
+		text-align: left;
+		background: transparent;
+		border: 0;
+		padding: 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		cursor: pointer;
+	}
+
+	.path {
+		font-family: var(--font-mono);
+		word-break: break-all;
+	}
+</style>

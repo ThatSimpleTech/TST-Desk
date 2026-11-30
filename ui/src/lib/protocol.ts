@@ -1259,6 +1259,73 @@ export interface ExportUsage extends ClientMessage {
   format: "jsonl" | "csv";
 }
 
+// TD-5421: the Audit view. Every row kind in one flat shape; what only one
+// kind has is in `detail`. TD-5423 adds `worker_id` and `parent_call_id`.
+export type AuditKind =
+  | "tool_call"
+  | "decision"
+  | "judgment"
+  | "hook_run"
+  | "network_egress"
+  | "model_call";
+
+/** What to show; set fields all have to match. `since` is inclusive and
+ *  `until` exclusive, in Unix seconds; `approver` matches part of the text. */
+export interface AuditFilters {
+  kinds?: AuditKind[];
+  session_id?: string | null;
+  tool?: string | null;
+  decision_class?: "A" | "B" | "C" | null;
+  decision?: string | null;
+  approver?: string | null;
+  since?: number | null;
+  until?: number | null;
+}
+
+export interface AuditRow {
+  /** audit.db, a kept (set-aside) file, the kept writes, or this run's in-memory log. */
+  source: string;
+  kind: AuditKind;
+  id: number;
+  ts: number;
+  session_id: string;
+  tool: string | null;
+  decision_class: "A" | "B" | "C" | null;
+  decision: string | null;
+  approver: string | null;
+  tool_call_id: string | null;
+  summary: string;
+  detail: Record<string, string | number | null>;
+}
+
+/** TD-5420's hash chain check, in Doctor's words. */
+export interface AuditChainCheck {
+  status: "ok" | "broken" | "unsigned" | "unchecked";
+  detail: string;
+  first_bad: string | null;
+  rows_checked: number;
+  unsigned: number;
+  unchecked: number;
+  set_aside: string[];
+  checked_at: string;
+}
+
+/** One page of the audit log (TD-5421). Loopback-only: a phone is refused. */
+export interface GetAuditRows extends ClientMessage {
+  type: "get_audit_rows";
+  filters?: AuditFilters;
+  /** The previous page's `next_cursor`; absent for the first page. */
+  cursor?: string | null;
+  page_size?: number;
+}
+
+/** Write the filtered rows, headed by the chain check, to the daemon's exports folder. */
+export interface ExportAudit extends ClientMessage {
+  type: "export_audit";
+  format: "jsonl" | "csv";
+  filters?: AuditFilters;
+}
+
 /** List artifacts persisted with a session (TD-3201). */
 export interface ListArtifacts extends ClientMessage {
   type: "list_artifacts";
@@ -1558,6 +1625,8 @@ export type ClientMessageUnion =
   | PlanDataBackup
   | ContinueWithBackup
   | ExportUsage
+  | GetAuditRows
+  | ExportAudit
   | ListArtifacts
   | OpenArtifact
   | ReadArtifactChunk
@@ -3141,6 +3210,28 @@ export interface UsageExported extends DaemonEvent {
   rows: number;
 }
 
+/** One page, newest first; `chain` on the first page only (TD-5421). */
+export interface AuditRows extends DaemonEvent {
+  type: "audit_rows";
+  seq: number;
+  rows: AuditRow[];
+  next_cursor: string | null;
+  /** The request's cursor, echoed: null for a first page. */
+  cursor: string | null;
+  chain: AuditChainCheck | null;
+  sources: string[];
+}
+
+/** Where the audit export landed, and the chain check in its header (TD-5421). */
+export interface AuditExported extends DaemonEvent {
+  type: "audit_exported";
+  seq: number;
+  format: "jsonl" | "csv";
+  path: string;
+  rows: number;
+  chain: AuditChainCheck;
+}
+
 /** Attach asked for a seq the on-disk window dropped (TD-2901).
  *  Connection-scoped: seq is fixed at 1 and does not belong to the
  *  session log. The client jumps lastSeq to earliest_seq-1 so replay
@@ -3944,6 +4035,8 @@ export type DaemonEventUnion =
   | DataBackupPlan
   | DataBackupDone
   | UsageExported
+  | AuditRows
+  | AuditExported
   | LogTrimmed
   | ConversationHistory
   | ArtifactReady
