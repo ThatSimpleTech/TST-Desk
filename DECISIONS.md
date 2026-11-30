@@ -21666,17 +21666,6 @@ row), `keychain_secret_tool.py` (Linux reads).
     when it cannot be used, the file). The begin's reads are lenient, as
     verify's are, so stored text that is not UTF-8 fails its hash rather
     than raising and losing every write.
-- **No secret service is no keychain** (the 0.5.14 packaged check). On a Linux
-  computer with `secret-tool` but no secret service to start on the session bus
-  ("was not provided by any .service files", `ServiceUnknown`) or no session bus
-  ("Cannot autolaunch D-Bus"), the CLI's error was read as an unknown answer, so
-  an upgraded log was never chained over its old rows and Doctor and the export
-  failed for good. `keychain._classify_cli_failure` now reads those as
-  `KeychainUnavailable`: there is no keychain to ask, so the data folder decides,
-  as when `secret-tool` is not installed. A keyring that is installed but locked
-  (a hung lookup, a dismissed unlock prompt) is still locked. This gives a
-  same-user attacker nothing new: making the keychain unreachable for TST Desk
-  already needs control of its environment, which also reaches `audit.key`.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

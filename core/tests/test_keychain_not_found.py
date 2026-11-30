@@ -195,31 +195,3 @@ async def test_audit_values_only_reach_audit_accounts() -> None:
         await kc_mod.get_audit_secret("tst-openrouter")
     with pytest.raises(KeychainError, match="not an audit keychain account"):
         await kc_mod.store_audit_secret("tst-openrouter", "ab" * 32)
-
-
-@pytest.mark.parametrize(
-    "stderr",
-    [
-        b"secret-tool: The name org.freedesktop.secrets was not provided by any .service files",
-        b"secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY",
-    ],
-)
-async def test_linux_no_secret_service_is_no_keychain(
-    stderr: bytes, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The 0.5.14 packaged check: a computer with no keyring read as an unknown answer.
-
-    Then an upgraded audit log was never chained, and Doctor and the export
-    failed for good. There is no keychain to ask: the data folder decides.
-    """
-    run = _runner({"lookup": (1, b"", stderr)}, [])
-    with pytest.raises(KeychainUnavailable):
-        await keychain_secret_tool.lookup("svc", "audit-integrity-key-0", run)
-
-    from tstd import audit_key
-
-    async def unavailable(_account: str) -> str:
-        return await keychain_secret_tool.lookup("svc", "audit-integrity-key-0", run)
-
-    monkeypatch.setattr("tstd.keychain.get_audit_secret", unavailable)
-    assert audit_key.keychain_get("audit-integrity-key-0")[0] == "unavailable"

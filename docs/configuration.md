@@ -1631,10 +1631,7 @@ locked or cannot be read, that run begins no chain at all (a log with no rows
 still begins): Doctor fails with "Unlock the OS keychain and restart TST Desk",
 and the first run that can read the keychain begins it over every row then
 present, or reports it removed if the record is there. On a computer with no
-keychain at all the file record alone decides: that includes a Linux computer
-with `secret-tool` installed but no secret service to start on the session bus,
-or no session bus at all (a keyring that is installed but locked is still
-locked, not absent). An `audit.key` that is not a
+keychain at all the file record alone decides. An `audit.key` that is not a
 regular file (a FIFO, a folder, a symbolic link) counts as unreadable.
 
 The database's structure must be exactly what this version's migrations make.
