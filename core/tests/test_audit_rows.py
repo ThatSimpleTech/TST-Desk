@@ -55,9 +55,10 @@ def _walk(store: AuditStore, filters: AuditFilters, size: int) -> list[AuditRow]
 def test_every_kind_reads_as_one_row_with_its_own_fields(store: AuditStore) -> None:
     rows = read_all(store, AuditFilters())
     by_kind = {r.kind: r for r in rows}
-    # Steers and questions are not in the view's list; the six kinds are.
+    # Steers and questions are not in the view's list; the seven kinds are.
     assert set(by_kind) == {
         "tool_call",
+        "approval",
         "decision",
         "judgment",
         "hook_run",
@@ -66,7 +67,21 @@ def test_every_kind_reads_as_one_row_with_its_own_fields(store: AuditStore) -> N
     }
     call = by_kind["tool_call"]
     assert (call.tool, call.decision_class, call.decision) == ("shell", "A", "success")
-    assert call.approver == "git log" and call.tool_call_id == "c1"
+    assert call.allowed_by == "git log" and call.tool_call_id == "c1"
+    # The call's approval, from the approvals table of the same file.
+    assert (call.approval_outcome, call.approver_kind, call.approver) == (
+        "approved",
+        "window",
+        None,
+    )
+    assert call.approval_ts == 1009
+    approval = by_kind["approval"]
+    assert (approval.decision, approval.approver_kind, approval.tool_call_id) == (
+        "approved",
+        "window",
+        "c1",
+    )
+    assert approval.summary == "approved from window"
     assert json.loads(str(call.detail["arguments"])) == {"cmd": "git log"}
     assert by_kind["decision"].summary == "read" and by_kind["decision"].decision_class == "B"
     assert by_kind["judgment"].decision == "safe" and by_kind["judgment"].tool == "worker"
@@ -88,8 +103,11 @@ def test_every_kind_reads_as_one_row_with_its_own_fields(store: AuditStore) -> N
         (AuditFilters(decision_class="A"), ["judgment", "tool_call"]),
         (AuditFilters(decision="allow"), ["network_egress"]),
         (AuditFilters(decision="success"), ["tool_call"]),
-        (AuditFilters(approver="GIT"), ["tool_call"]),
-        (AuditFilters(approver="%"), []),
+        (AuditFilters(allowed_by="GIT"), ["tool_call"]),
+        (AuditFilters(allowed_by="%"), []),
+        (AuditFilters(approver="window"), ["approval", "tool_call"]),
+        (AuditFilters(approver="phone"), []),
+        (AuditFilters(decision="approved"), ["approval"]),
         (AuditFilters(since=1003, until=1005), ["judgment", "model_call"]),
         (AuditFilters(kinds=["hook_run", "decision"]), ["hook_run", "decision"]),
         (AuditFilters(session_id="nobody"), []),
@@ -197,7 +215,7 @@ def test_writes_a_lock_kept_in_memory_are_shown(tmp_path: Path) -> None:
         rows = read_all(store, AuditFilters(tool="shell"))
         (row,) = rows
         assert row.source == "kept audit writes"
-        assert row.approver == "ls" and row.tool_call_id == "held"
+        assert row.allowed_by == "ls" and row.tool_call_id == "held"
     finally:
         other.rollback()
         other.close()

@@ -28,6 +28,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, Protocol, TypeVar, cast
 
+from .approval_record import ApprovalDecision
 from .audit import AuditStore, DecisionClass, ModelCallRow, ToolCallStatus
 from .autonomy.worker import JudgmentAudit
 from .cost import CostTracker, billable_cached_tokens
@@ -243,6 +244,7 @@ class AuditWriter:
             lambda: self._store.record_session_attach(sid, workspace, time.time()),
         )
         session.event_log.subscribe(self._make_subscriber(session))
+        session.approval_recorder = lambda decision: self.record_approval(sid, decision)
 
     def record_judgment(self, session_id: str, record: JudgmentAudit) -> None:
         """Enqueue one classifier-judgment row (TD-708). Never blocks."""
@@ -260,6 +262,25 @@ class AuditWriter:
                 cost=rec.cost,
                 cache_hit=rec.cache_hit,
                 decision_class=rec.decision_class.value,
+            ),
+        )
+
+    def record_approval(self, session_id: str, decision: ApprovalDecision) -> None:
+        """Enqueue who decided a pending approval, and how (TD-5421). Never blocks.
+
+        The same chained insert as every write, kept on a lock like every write.
+        """
+        d = decision
+        self._enqueue(
+            session_id,
+            lambda: self._store.append_approval(
+                session_id=session_id,
+                tool_call_id=d.tool_call_id,
+                outcome=d.outcome,
+                approver_kind=d.approver.kind,
+                approver=d.approver.name,
+                reason=d.reason,
+                ts=d.ts,
             ),
         )
 

@@ -445,20 +445,28 @@ class RestoreFiles(ClientMessage):
 
 
 class Approve(ClientMessage):
-    """Approve a pending tool call."""
+    """Approve a pending tool call.
+
+    ``via`` (TD-5421): the window says ``os_notification`` for the OS
+    notification's Approve button, so the audit log can tell it from a click
+    on the card. Believed only from this computer's window; absent means the
+    card. An older daemon ignores it.
+    """
 
     type: Literal["approve"] = "approve"
     session_id: str
     tool_call_id: str
+    via: Literal["card", "os_notification"] | None = None
 
 
 class Deny(ClientMessage):
-    """Deny a pending tool call."""
+    """Deny a pending tool call. ``via`` as for :class:`Approve`."""
 
     type: Literal["deny"] = "deny"
     session_id: str
     tool_call_id: str
     reason: str | None = None
+    via: Literal["card", "os_notification"] | None = None
 
 
 class AlwaysAllow(ClientMessage):

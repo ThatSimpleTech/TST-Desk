@@ -96,6 +96,16 @@ DATA_COLUMNS: dict[str, tuple[str, ...]] = {
         "reason",
         "ts",
     ),
+    # Schema v10 (TD-5421): who decided each pending approval, and how.
+    "approvals": (
+        "session_id",
+        "tool_call_id",
+        "outcome",
+        "approver_kind",
+        "approver",
+        "reason",
+        "ts",
+    ),
 }
 
 #: The ``INTEGER PRIMARY KEY`` column that is the table's rowid. It is not

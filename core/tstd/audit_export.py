@@ -149,9 +149,11 @@ def in_memory_check(
 
 
 def _record(row: AuditRow) -> dict[str, Any]:
-    """One row as the export writes it, its time in ISO-8601 UTC, every text scrubbed."""
+    """One row as the export writes it, its times in ISO-8601 UTC, every text scrubbed."""
     data = row.model_dump()
     data["ts"] = datetime.fromtimestamp(row.ts, tz=UTC).isoformat()
+    if row.approval_ts is not None:
+        data["approval_ts"] = datetime.fromtimestamp(row.approval_ts, tz=UTC).isoformat()
     # The rows were scrubbed when read; the file bypasses the wire's scrub,
     # so every text in it is scrubbed here too (review round 1).
     return cast("dict[str, Any]", redact_structure({col: data[col] for col in ROW_COLUMNS}))

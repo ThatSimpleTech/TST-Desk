@@ -113,19 +113,28 @@
   "approve": {
     "type": "approve",
     "session_id": "sess-1",
-    "tool_call_id": "tc-1"
+    "tool_call_id": "tc-1",
+    "via": null
   },
   "deny": {
     "type": "deny",
     "session_id": "sess-1",
     "tool_call_id": "tc-1",
-    "reason": "not safe"
+    "reason": "not safe",
+    "via": null
   },
   "deny_no_reason": {
     "type": "deny",
     "session_id": "sess-1",
     "tool_call_id": "tc-1",
-    "reason": null
+    "reason": null,
+    "via": null
+  },
+  "approve_from_notification": {
+    "type": "approve",
+    "session_id": "sess-1",
+    "tool_call_id": "tc-1",
+    "via": "os_notification"
   },
   "always_allow": {
     "type": "always_allow",
@@ -759,13 +768,15 @@
     "type": "get_audit_rows",
     "filters": {
       "kinds": [
-        "tool_call"
+        "tool_call",
+        "approval"
       ],
       "session_id": null,
       "tool": null,
       "decision_class": "C",
       "decision": null,
-      "approver": null,
+      "approver": "phone",
+      "allowed_by": "git",
       "since": 1786000000.0,
       "until": null
     },
@@ -782,6 +793,7 @@
       "decision_class": null,
       "decision": null,
       "approver": null,
+      "allowed_by": null,
       "since": null,
       "until": null
     }
@@ -3092,12 +3104,36 @@
         "tool": "shell",
         "decision_class": "A",
         "decision": "success",
-        "approver": "git log",
+        "allowed_by": null,
+        "approval_outcome": "approved",
+        "approver_kind": "phone",
+        "approver": "Pixel 9",
+        "approval_ts": 1786000000.25,
         "tool_call_id": "call-1",
         "summary": "shell (success)",
         "detail": {
           "arguments": "{\"cmd\": \"git log\"}",
           "result_hash": null
+        }
+      },
+      {
+        "source": "audit.db",
+        "kind": "approval",
+        "id": 3,
+        "ts": 1786000000.25,
+        "session_id": "sess-1",
+        "tool": null,
+        "decision_class": null,
+        "decision": "approved",
+        "allowed_by": null,
+        "approval_outcome": "approved",
+        "approver_kind": "phone",
+        "approver": "Pixel 9",
+        "approval_ts": 1786000000.25,
+        "tool_call_id": "call-1",
+        "summary": "approved from phone Pixel 9",
+        "detail": {
+          "reason": null
         }
       }
     ],

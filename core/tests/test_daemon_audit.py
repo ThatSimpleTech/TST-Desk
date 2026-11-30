@@ -55,7 +55,7 @@ async def test_the_window_pages_the_log_with_the_chain_check_first(daemon: Daemo
         second = await ask(ws, frame, "audit_rows")
     assert second["chain"] is None and second["cursor"] == first["next_cursor"]
     rows = first["rows"] + second["rows"]
-    assert second["next_cursor"] is None and len(rows) == 7
+    assert second["next_cursor"] is None and len(rows) == 8
     assert [r["ts"] for r in rows] == sorted((r["ts"] for r in rows), reverse=True)
     assert SECRET not in json.dumps(rows)
 

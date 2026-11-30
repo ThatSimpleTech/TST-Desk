@@ -38,6 +38,7 @@ function emptyFilters(): AuditFilters {
 		decision_class: null,
 		decision: null,
 		approver: null,
+		allowed_by: null,
 		since: null,
 		until: null,
 	};
@@ -126,6 +127,7 @@ export function wireFilters(filters: AuditFilters): AuditFilters {
 		decision_class: filters.decision_class ?? null,
 		decision: text(filters.decision),
 		approver: text(filters.approver),
+		allowed_by: text(filters.allowed_by),
 		since: filters.since ?? null,
 		until: filters.until ?? null,
 	};

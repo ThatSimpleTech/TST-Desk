@@ -40,6 +40,7 @@ from . import (
     network_trust,
 )
 from .abortable import TurnAborted, call_until_abort
+from .approval_record import TST_DESK, Approver, Via, approver_of
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
 from .attachments import (
@@ -3012,6 +3013,18 @@ class Daemon:
             return audit_unreadable_row(e)
         return audit_doctor_row(report)
 
+    def _approver(self, connection: Any, via: Via | None = None) -> Approver:
+        """Who a connection is, as the audit log records an approver (TD-5421).
+
+        Its peer kind and, for a paired device, the device's display name
+        from the registry: never its key, its token or its address.
+        """
+        if connection is None:
+            return TST_DESK
+        device = self.ws_server.device_of(connection)
+        name = self.ws_server.devices.name_of(device) if device is not None else None
+        return approver_of(self.ws_server.peer_view(connection), device, name, via)
+
     def _audit_in_memory(self) -> bool:
         return read_only() is not None or (
             self._audit_recovery is not None and self._audit_recovery.memory_only
@@ -4672,7 +4685,8 @@ class Daemon:
                     "session_not_found",
                     f"Session {msg.session_id!r} not found",
                 )
-            await found.stop_turn()
+            # Stop answers its open approval cards: recorded as this connection's.
+            await found.stop_turn(by=self._approver(_connection))
             return None
 
         if isinstance(msg, (RunVerify, DenyVerify)):
@@ -4864,7 +4878,9 @@ class Daemon:
             # of which client (or none) is attached (TD-802).
             approved = isinstance(msg, Approve)
             detail = msg.reason if isinstance(msg, Deny) else None
-            if not found.resolve_approval(msg.tool_call_id, approved, detail):
+            # TD-5421: who decided, from the connection it came on.
+            by = self._approver(_connection, msg.via)
+            if not found.resolve_approval(msg.tool_call_id, approved, detail, by=by):
                 return build_error(
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
@@ -4908,6 +4924,7 @@ class Daemon:
                     "no_pending_approval",
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
                 )
+            by = self._approver(_connection)
             # External-import approvals (TD-505) have no tool; they are
             # class-C reads and can never be always-allowed (TD-803 c4).
             if pending.tool is None:
@@ -4919,7 +4936,7 @@ class Daemon:
             # older window or a hand-made frame. The person did say yes to
             # this call, so it runs once; no rule is saved for the workspace.
             if pending.from_worker:
-                found.resolve_approval(msg.tool_call_id, True)
+                found.resolve_approval(msg.tool_call_id, True, by=by)
                 return build_error(
                     "not_always_allowable",
                     "Approved once. A worker's request can't be always-allowed: the rule "
@@ -4987,7 +5004,7 @@ class Daemon:
                 named = f"`{stricter.tool}: {stricter.args}` → {stricter.effect}"
                 allowed = stricter.effect == "ask"
                 found.resolve_approval(
-                    msg.tool_call_id, allowed, None if allowed else f"policy rule {named}"
+                    msg.tool_call_id, allowed, None if allowed else f"policy rule {named}", by=by
                 )
                 return build_error(
                     "policy_rule_stricter",
@@ -4998,7 +5015,7 @@ class Daemon:
                     session_id=found.id,
                 )
             if saved is None:
-                found.resolve_approval(msg.tool_call_id, True)
+                found.resolve_approval(msg.tool_call_id, True, by=by)
                 return gate_error
             saved = add_rule(saved, rule)
             try:
@@ -5011,7 +5028,7 @@ class Daemon:
             # hand included, in the object the dispatcher already holds.
             adopt_policy(found.policy, saved)
             # Resolve the parked call as approved so the loop proceeds.
-            found.resolve_approval(msg.tool_call_id, True)
+            found.resolve_approval(msg.tool_call_id, True, by=by, outcome="always_allowed")
             if not after.applies:
                 await self._reapply_workspace_configs(home, found.workspace_path)
             return None
@@ -5078,9 +5095,10 @@ class Daemon:
             self.skip_all_approvals = msg.enabled
             save_skip_all(self.data_dir, msg.enabled)
             if msg.enabled:
+                by = self._approver(_connection)
                 for session in await self.session_registry.list_sessions():
                     if not session.ignores_skip_all:
-                        session.resolve_skippable_approvals()
+                        session.resolve_skippable_approvals(by)
                 # TD-5283: from a phone this is a phone permission in use.
                 await self._note_phone_change(
                     APPROVAL_SWITCHES,

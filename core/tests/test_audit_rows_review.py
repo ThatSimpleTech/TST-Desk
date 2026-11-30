@@ -281,7 +281,16 @@ def test_the_cli_says_the_chain_check_scrubbed(
         return None
 
     args = argparse.Namespace(output=tmp_path / "o.jsonl", format="jsonl")
-    for attr in ("since", "until", "session", "tool", "decision_class", "decision", "approver"):
+    for attr in (
+        "since",
+        "until",
+        "session",
+        "tool",
+        "decision_class",
+        "decision",
+        "approver",
+        "allowed_by",
+    ):
         setattr(args, attr, None)
     old = cli_audit._recv_event, cli_audit._send
     cli_audit._recv_event, cli_audit._send = recv, send  # type: ignore[assignment]

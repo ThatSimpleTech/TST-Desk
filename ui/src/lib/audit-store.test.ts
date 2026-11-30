@@ -44,7 +44,7 @@ import {
 	startAudit,
 	wireFilters,
 } from "./audit.svelte.js";
-import { dayEnd, dayOf, dayStart, lastDayOf } from "./audit";
+import { approvalText, approverText, dayEnd, dayOf, dayStart, lastDayOf } from "./audit";
 
 const CHAIN: AuditChainCheck = {
 	status: "ok",
@@ -69,7 +69,11 @@ function row(id: number, extra: Partial<AuditRow> = {}): AuditRow {
 		tool: "shell",
 		decision_class: "A",
 		decision: "success",
+		allowed_by: null,
+		approval_outcome: null,
+		approver_kind: null,
 		approver: null,
+		approval_ts: null,
 		tool_call_id: `c${id}`,
 		summary: "shell (success)",
 		detail: {},
@@ -247,6 +251,26 @@ describe("audit store, review round 1", () => {
 		loadMoreAudit();
 		page([row(2), row(1)], "c", null);
 		expect(audit.rows.map((r) => r.id)).toEqual([3, 2, 1]);
+	});
+});
+
+describe("audit approvals (TD-5421)", () => {
+	it("says the outcome, the device kind and its name", () => {
+		expect(approvalText(row(1, { approval_outcome: "approved", approver_kind: "phone", approver: "Pixel" }))).toBe(
+			"Approved · Phone Pixel",
+		);
+		expect(approvalText(row(1, { approval_outcome: "timed_out", approver_kind: "tst_desk" }))).toBe(
+			"Timed out · TST Desk",
+		);
+		expect(approverText(row(1, { approver_kind: "os_notification" }))).toBe("OS notification");
+		expect(approvalText(row(1))).toBe("");
+	});
+
+	it("sends the approver and the allow list entry as two filters", () => {
+		setAuditFilters({ approver: " phone ", allowed_by: "git" });
+		const msg = mocks.sent.at(-1);
+		expect(msg?.type === "get_audit_rows" && msg.filters?.approver).toBe("phone");
+		expect(msg?.type === "get_audit_rows" && msg.filters?.allowed_by).toBe("git");
 	});
 });
 

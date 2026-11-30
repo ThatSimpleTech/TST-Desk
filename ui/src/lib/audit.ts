@@ -1,10 +1,11 @@
 // Audit view helpers (TD-5421): labels and local-day conversions. Pure, so
 // the store and the components share them and tests need no DOM.
 
-import type { AuditChainCheck, AuditKind } from "./protocol";
+import type { AuditChainCheck, AuditKind, AuditRow } from "./protocol";
 
 export const AUDIT_KIND_LABEL: Record<AuditKind, string> = {
 	tool_call: "Tool call",
+	approval: "Approval",
 	decision: "Decision",
 	judgment: "Judgment",
 	hook_run: "Hook run",
@@ -20,6 +21,43 @@ export const CHAIN_LABEL: Record<AuditChainCheck["status"], string> = {
 	unsigned: "Rows unsigned",
 	unchecked: "Not checked",
 };
+
+/** Each approver kind the daemon records (TD-5421), as the view names it. */
+export const APPROVER_KIND_LABEL: Record<string, string> = {
+	window: "Window",
+	os_notification: "OS notification",
+	cli: "CLI",
+	phone: "Phone",
+	paired_computer: "Paired computer",
+	remote_token: "Remote token",
+	tst_desk: "TST Desk",
+};
+
+/** Each recorded approval outcome, as the view names it. */
+export const APPROVAL_OUTCOME_LABEL: Record<string, string> = {
+	approved: "Approved",
+	denied: "Denied",
+	always_allowed: "Always allowed",
+	skip_all: "Approvals skipped",
+	stopped: "Stopped",
+	timed_out: "Timed out",
+};
+
+/** Who decided: the device kind, then its name when the record has one. An
+ *  unknown kind is shown as sent, never guessed. */
+export function approverText(row: Pick<AuditRow, "approver_kind" | "approver">): string {
+	if (row.approver_kind === null) return "";
+	const kind = APPROVER_KIND_LABEL[row.approver_kind] ?? row.approver_kind;
+	return row.approver ? `${kind} ${row.approver}` : kind;
+}
+
+/** A row's approval in one line ("Approved · Phone Pixel"); "" when it has none. */
+export function approvalText(row: Pick<AuditRow, "approval_outcome" | "approver_kind" | "approver">): string {
+	if (row.approval_outcome === null) return "";
+	const outcome = APPROVAL_OUTCOME_LABEL[row.approval_outcome] ?? row.approval_outcome;
+	const who = approverText(row);
+	return who ? `${outcome} · ${who}` : outcome;
+}
 
 /** Local midnight of a `YYYY-MM-DD` date input, in Unix seconds; null when empty or bad. */
 export function dayStart(value: string): number | null {

@@ -63,7 +63,11 @@ function row(id: number): AuditRow {
 		tool: "shell",
 		decision_class: "B",
 		decision: "success",
-		approver: "git log",
+		allowed_by: "git log",
+		approval_outcome: "approved",
+		approver_kind: "phone",
+		approver: "Pixel 9",
+		approval_ts: 1_786_000_000,
 		tool_call_id: `c${id}`,
 		summary: `shell call ${id}`,
 		detail: { arguments: '{"cmd": "git log"}', result_hash: null },
@@ -83,6 +87,16 @@ function lastSent(): ClientMessageUnion {
 	const msg = mocks.sent.at(-1);
 	if (!msg) throw new Error("nothing sent");
 	return msg;
+}
+
+/** The open row's detail as label → value. */
+function detailPairs(): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const dt of target.querySelectorAll("dl dt")) {
+		const dd = dt.nextElementSibling;
+		out[(dt.textContent ?? "").trim()] = (dd?.textContent ?? "").trim();
+	}
+	return out;
 }
 
 function button(label: string): HTMLButtonElement {
@@ -131,6 +145,69 @@ describe("Settings → Audit", () => {
 		expect(detail).toContain("git log");
 		expect(detail).toContain("audit.db, row 1");
 		expect(detail).not.toContain("result_hash");
+	});
+
+	it("a tool call shows its approval on its line and in its detail (TD-5421)", () => {
+		deliver({ type: "audit_rows", seq: 1, rows: [row(1)], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const line = target.querySelector<HTMLButtonElement>("[aria-label='Audit rows'] li button");
+		expect(line?.textContent).toContain("Approved · Phone Pixel 9");
+		line?.click();
+		flushSync();
+		const detail = detailPairs();
+		expect(detail["Approval"]).toBe("Approved");
+		expect(detail["Approver"]).toBe("Phone Pixel 9");
+		expect(detail["Decided"]).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+		// The allow list entry keeps its own, accurately named field.
+		expect(detail["Allowed by"]).toBe("git log");
+	});
+
+	it("an approval row names its kind and an unknown kind is shown as sent", () => {
+		const approval = {
+			...row(5),
+			kind: "approval",
+			tool: null,
+			decision_class: null,
+			decision: "denied",
+			allowed_by: null,
+			approval_outcome: "denied",
+			approver_kind: "smart_watch",
+			approver: null,
+			summary: "denied from smart watch",
+			detail: { reason: "not now" },
+		};
+		deliver({ type: "audit_rows", seq: 1, rows: [approval], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const line = target.querySelector<HTMLButtonElement>("[aria-label='Audit rows'] li button");
+		expect(line?.textContent).toContain("Approval");
+		expect(line?.textContent).not.toContain("Denied ·");
+		line?.click();
+		flushSync();
+		const detail = detailPairs();
+		expect(detail["Approver"]).toBe("smart_watch");
+		expect(detail["reason"]).toBe("not now");
+	});
+
+	it("the approver and allowed-by filters each send their own field", () => {
+		deliver({ type: "audit_rows", seq: 1, rows: [], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const input = (label: string): HTMLInputElement => {
+			const found = [...target.querySelectorAll<HTMLInputElement>("label input")].find((i) =>
+				i.closest("label")?.textContent?.trim().startsWith(label),
+			);
+			if (!found) throw new Error(`no ${label} filter`);
+			return found;
+		};
+		const approver = input("Approver");
+		approver.value = "phone";
+		approver.dispatchEvent(new Event("change", { bubbles: true }));
+		const first = lastSent();
+		expect(first.type === "get_audit_rows" && first.filters?.approver).toBe("phone");
+		expect(first.type === "get_audit_rows" && first.filters?.allowed_by).toBeNull();
+		deliver({ type: "audit_rows", seq: 1, rows: [], cursor: null, next_cursor: null, chain: BROKEN, sources: ["audit.db"] });
+		const allowed = input("Allowed by");
+		allowed.value = "git";
+		allowed.dispatchEvent(new Event("change", { bubbles: true }));
+		const second = lastSent();
+		expect(second.type === "get_audit_rows" && second.filters?.allowed_by).toBe("git");
+		expect(second.type === "get_audit_rows" && second.filters?.approver).toBe("phone");
 	});
 
 	it("Load more asks for the page after the last one", () => {

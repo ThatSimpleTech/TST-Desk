@@ -26,12 +26,12 @@ from __future__ import annotations
 import json
 import math
 import sqlite3
-from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audit_conn import said
+from .audit_kinds import JOINED, KINDS, NUMERIC, SHARED, Kind, field_sql, where
 from .audit_rows_check import LAST_TS, check_values, present_tables
 from .audit_schema import DATA_COLUMNS
 from .audit_spend import KEPT_SOURCE, Failure, sources
@@ -39,7 +39,6 @@ from .audit_wire import (
     AUDIT_KINDS,
     MAX_PAGE_SIZE,
     AuditFilters,
-    AuditKind,
     AuditRow,
     DetailValue,
 )
@@ -67,81 +66,6 @@ class AuditUnreadable(sqlite3.DatabaseError):
         )
 
 
-@dataclass(frozen=True)
-class _Kind:
-    """How one table reads as audit rows."""
-
-    kind: AuditKind
-    table: str
-    #: The shared fields this table has, as a column of it; absent ones are NULL.
-    fields: Mapping[str, str]
-    summary: Callable[[Mapping[str, Any]], str]
-    #: Other tables this kind's rows read from, by its rowid.
-    joined: tuple[str, ...] = ()
-
-    @property
-    def detail(self) -> tuple[str, ...]:
-        """The table's other columns, shown in ``detail``; a new column shows up there."""
-        shared = {"session_id", "ts", *self.fields.values()}
-        return tuple(c for c in DATA_COLUMNS[self.table] if c not in shared)
-
-
-def _text(value: Any) -> str:
-    return "" if value is None else str(value)
-
-
-_KINDS: dict[AuditKind, _Kind] = {
-    k.kind: k
-    for k in (
-        _Kind(
-            "tool_call",
-            "tool_calls",
-            {
-                "tool": "name",
-                "decision_class": "decision_class",
-                "decision": "status",
-                "tool_call_id": "tool_call_id",
-            },
-            lambda r: f"{_text(r['tool'])} ({_text(r['decision'])})",
-            ("allowed_calls",),
-        ),
-        _Kind(
-            "decision",
-            "decisions",
-            {"decision_class": "decision_class"},
-            lambda r: _text(r["what"]),
-        ),
-        _Kind(
-            "judgment",
-            "judgments",
-            {"tool": "connector", "decision_class": "decision_class", "decision": "label"},
-            lambda r: f"{_text(r['tool'])}: {_text(r['decision']) or 'no label'}",
-        ),
-        _Kind(
-            "hook_run",
-            "hook_runs",
-            {"decision": "result", "tool_call_id": "tool_call_id"},
-            lambda r: f"{_text(r['event'])} hook {_text(r['hook_id'])}: {_text(r['decision'])}",
-        ),
-        _Kind(
-            "network_egress",
-            "network_egress",
-            {"decision": "verdict", "tool_call_id": "tool_call_id"},
-            lambda r: f"{_text(r['host'])}:{_text(r['port'])} {_text(r['decision'])}",
-        ),
-        _Kind(
-            "model_call",
-            "model_calls",
-            {},
-            lambda r: f"{_text(r['model'])} ({_text(r['tier'])})",
-        ),
-    )
-}
-_SHARED = ("tool", "decision_class", "decision", "approver", "tool_call_id")
-#: The joined tables, and their columns the filters match as text.
-_JOINED: dict[str, tuple[str, ...]] = {"allowed_calls": ("allowed_by",)}
-
-
 def encode_cursor(key: Key) -> str:
     """The opaque cursor a client sends back for the next page."""
     return json.dumps(list(key), separators=(",", ":"))
@@ -163,60 +87,6 @@ def decode_cursor(cursor: str) -> Key:
     ):
         raise ValueError("the page cursor is not one this daemon made")
     return float(ts), source, kind, rowid
-
-
-def _approver_sql(tables: set[str]) -> str:
-    # allowed_calls came in schema v4: an older kept file has none.
-    if "allowed_calls" not in tables:
-        return "NULL"
-    return "(SELECT allowed_by FROM allowed_calls WHERE tool_call = t.rowid)"
-
-
-def _field_sql(spec: _Kind, name: str, tables: set[str]) -> str:
-    if name == "approver":
-        return _approver_sql(tables) if spec.kind == "tool_call" else "NULL"
-    column = spec.fields.get(name)
-    return f"t.{column}" if column is not None else "NULL"
-
-
-def _like(text: str) -> str:
-    escaped = text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-    return f"%{escaped}%"
-
-
-def _where(
-    spec: _Kind, filters: AuditFilters, tables: set[str]
-) -> tuple[list[str], list[Any]] | None:
-    """The filter's clauses on this table; None when this kind cannot match."""
-    clauses: list[str] = []
-    params: list[Any] = []
-    exact = {
-        "session_id": filters.session_id,
-        "tool": filters.tool,
-        "decision_class": filters.decision_class,
-        "decision": filters.decision,
-    }
-    for name, value in exact.items():
-        if value is None:
-            continue
-        sql = "t.session_id" if name == "session_id" else _field_sql(spec, name, tables)
-        if sql == "NULL":
-            return None
-        clauses.append(f"{sql} = ?")
-        params.append(value)
-    if filters.approver:
-        sql = _field_sql(spec, "approver", tables)
-        if sql == "NULL":
-            return None
-        clauses.append(f"{sql} LIKE ? ESCAPE '\\'")
-        params.append(_like(filters.approver))
-    if filters.since is not None:
-        clauses.append("t.ts >= ?")
-        params.append(filters.since)
-    if filters.until is not None:
-        clauses.append("t.ts < ?")
-        params.append(filters.until)
-    return clauses, params
 
 
 def _order_name(source: str) -> str:
@@ -260,11 +130,11 @@ def _shown(value: Any, limit: int | None) -> DetailValue:
     return text
 
 
-def _row(spec: _Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> AuditRow:
+def _row(spec: Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> AuditRow:
     """One fetched row as an AuditRow. ValueError for a value no reader can use."""
     rowid, ts, session_id = raw[0], raw[1], raw[2]
-    shared = dict(zip(_SHARED, raw[3 : 3 + len(_SHARED)], strict=True))
-    detail_raw = dict(zip(spec.detail, raw[3 + len(_SHARED) :], strict=True))
+    shared = dict(zip(SHARED, raw[3 : 3 + len(SHARED)], strict=True))
+    detail_raw = dict(zip(spec.detail, raw[3 + len(SHARED) :], strict=True))
     if not isinstance(rowid, int) or isinstance(ts, bool) or not isinstance(ts, int | float):
         raise ValueError(f"a {spec.table} row has no usable id or time")
     if not 0 <= float(ts) <= LAST_TS:
@@ -274,6 +144,13 @@ def _row(spec: _Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> A
     fields: dict[str, DetailValue] = {}
     for name, value in shared.items():
         shown = _shown(value, limit)
+        if name in NUMERIC:
+            if shown is not None and (isinstance(shown, str) or not 0 <= shown <= LAST_TS):
+                raise ValueError(
+                    f"{spec.table} row {rowid} has an approval time that is not a time"
+                )
+            fields[name] = shown
+            continue
         # A label or a tool stored as a number in a file someone edited reads as text.
         fields[name] = str(shown) if shown is not None and name != "decision_class" else shown
     detail = {k: _shown(v, limit) for k, v in detail_raw.items()}
@@ -292,7 +169,7 @@ def _row(spec: _Kind, source: str, raw: tuple[Any, ...], limit: int | None) -> A
     )
 
 
-def _checked_tables(conn: sqlite3.Connection, source: str, specs: list[_Kind]) -> set[str]:
+def _checked_tables(conn: sqlite3.Connection, source: str, specs: list[Kind]) -> set[str]:
     """The tables this read touches that the file has, each checked before any filter runs.
 
     The kept writes are tables this process made from its own ops: not checked.
@@ -304,7 +181,7 @@ def _checked_tables(conn: sqlite3.Connection, source: str, specs: list[_Kind]) -
     for spec in specs:
         if spec.table in tables:
             check_values(conn, spec.table, spec.fields.values())
-    for joined, texts in _JOINED.items():
+    for joined, texts in JOINED.items():
         if joined in tables:
             check_values(conn, joined, texts)
     return tables
@@ -319,13 +196,13 @@ def _read_source(
     text_limit: int | None,
 ) -> list[AuditRow]:
     """One file's matching rows, newest first, at most ``limit`` of each kind."""
-    specs = [_KINDS[kind] for kind in filters.kinds or AUDIT_KINDS]
+    specs = [KINDS[kind] for kind in filters.kinds or AUDIT_KINDS]
     tables = _checked_tables(conn, source, specs)
     out: list[AuditRow] = []
     for spec in specs:
         if spec.table not in tables:
             continue  # a kept file older than the table: checked in _checked_tables
-        found = _where(spec, filters, tables)
+        found = where(spec, filters, tables)
         if found is None:
             continue
         clauses, params = found
@@ -333,7 +210,7 @@ def _read_source(
         if after is not None:
             clauses.append(after[0])
             params.extend(after[1])
-        shared = ", ".join(_field_sql(spec, name, tables) for name in _SHARED)
+        shared = ", ".join(field_sql(spec, name, tables) for name in SHARED)
         detail = "".join(f", t.{col}" for col in spec.detail)
         sql = (
             f"SELECT t.rowid, t.ts, t.session_id, {shared}{detail} FROM {spec.table} AS t"

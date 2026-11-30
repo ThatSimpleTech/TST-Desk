@@ -53,7 +53,14 @@ def add_audit_commands(sub: Any, add_data_dir: Callable[[argparse.ArgumentParser
     export_p.add_argument("--tool", help="only this tool (or judgment connector)")
     export_p.add_argument("--class", dest="decision_class", choices=("A", "B", "C"))
     export_p.add_argument("--decision", help="only this outcome (success, refused, deny, ...)")
-    export_p.add_argument("--approver", help="only calls allowed by an entry with this text")
+    export_p.add_argument(
+        "--approver",
+        help="only approvals (and the calls they decided) by this device kind or name"
+        " (window, os_notification, cli, phone, paired_computer, or part of a device name)",
+    )
+    export_p.add_argument(
+        "--allowed-by", help="only calls the shell allow list let run, by an entry with this text"
+    )
     export_p.add_argument(
         "--output", "-o", type=Path, help="write here (owner-only) instead of stdout"
     )
@@ -70,6 +77,7 @@ def export_frame(args: argparse.Namespace) -> dict[str, Any]:
         "decision_class": args.decision_class,
         "decision": args.decision,
         "approver": args.approver,
+        "allowed_by": args.allowed_by,
     }
     return {
         "type": "export_audit",

@@ -59,7 +59,7 @@ def test_jsonl_leads_with_the_chain_check_of_an_intact_log(tmp_path: Path) -> No
     assert set(head) == {"chain"}
     assert head["chain"]["status"] == "ok" and head["chain"]["first_bad"] is None
     assert head["chain"]["rows_checked"] > 0 and "intact" in head["chain"]["detail"]
-    assert count == len(rows) == 6
+    assert count == len(rows) == 7
     assert all(list(r) == list(ROW_COLUMNS) for r in rows)
     assert rows[0]["ts"].endswith("+00:00")
 
@@ -80,14 +80,14 @@ def test_a_broken_chain_still_exports_and_its_header_names_the_first_bad_row(
     assert chain["first_bad"] == "tool_calls row 1: was changed after it was written"
     assert chain["first_bad"] in chain["detail"]
     # The changed row is exported as it now reads: it is the evidence.
-    assert count == csv_count == 6
+    assert count == csv_count == 7
     assert any(json.loads(line).get("tool") == "quietly-renamed" for line in lines[1:])
     with csv_path.open(newline="", encoding="utf-8") as f:
         table = list(csv.reader(f))
     assert table[0] == list(CHAIN_COLUMNS)
     assert table[1][0] == "broken" and table[1][2] == chain["first_bad"]
     assert table[2] == list(ROW_COLUMNS)
-    assert len(table) == 3 + 6
+    assert len(table) == 3 + 7
 
 
 def test_csv_reads_as_a_table_after_two_lines(tmp_path: Path) -> None:

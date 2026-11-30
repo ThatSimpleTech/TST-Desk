@@ -1,0 +1,76 @@
+"""What a chain check found (TD-5420): the first bad row, and the report Doctor reads.
+
+Kept apart from :mod:`tstd.audit_chain`, which re-exports them, so the
+chain's own module stays the size AGENTS.md asks for.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+from .audit_tamper import LostAtQuit, TamperNote
+
+KeyState = Literal["keychain", "file", "none"]
+
+
+@dataclass(frozen=True)
+class BadRow:
+    """The first place the chain does not hold. ``rowid`` None is the genesis.
+
+    ``whole_table``: the table itself cannot be trusted (its columns changed).
+    """
+
+    table: str
+    rowid: int | None
+    why: str
+    whole_table: bool = False
+
+    def describe(self) -> str:
+        if self.whole_table:
+            return f"{self.table}: {self.why}"
+        where = f"row {self.rowid}" if self.rowid is not None else "its rows before the chain"
+        return f"{self.table} {where}: {self.why}"
+
+
+class ChainBroken(Exception):
+    """An export was refused because Doctor's audit row fails (TD-5420)."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+@dataclass(frozen=True)
+class ChainReport:
+    """What :meth:`AuditStore.verify_chain` found."""
+
+    rows_checked: int
+    first_bad: BadRow | None
+    unsigned: int
+    unsigned_since: float | None
+    unchecked: int
+    key_source: KeyState
+    key_file_unreadable: bool = False
+    #: Every audit.db of this folder set aside because its structure changed.
+    set_aside: tuple[TamperNote, ...] = ()
+    #: Each kept file whose spend cannot be read, and why: every chat pauses.
+    unreadable: tuple[tuple[str, str], ...] = ()
+    #: Write ops kept in memory through a lock, not yet written.
+    waiting: int = 0
+    #: Write ops that could not be kept, or never written, this run: Doctor fails.
+    lost: int = 0
+    #: Write ops noted as lost at a quit, until the note is deleted (review round 8).
+    lost_at_quit: LostAtQuit | None = None
+    #: What SQLite said when audit.db could not be read for the check just now
+    #: (another program holding it locked; review round 12): nothing was checked.
+    not_checked: str | None = None
+
+    @property
+    def ok(self) -> bool:
+        return (
+            self.first_bad is None
+            and not self.set_aside
+            and not self.unreadable
+            and self.not_checked is None
+        )

@@ -417,6 +417,10 @@ FIXTURES = {
     "approve": Approve(session_id="sess-1", tool_call_id="tc-1"),
     "deny": Deny(session_id="sess-1", tool_call_id="tc-1", reason="not safe"),
     "deny_no_reason": Deny(session_id="sess-1", tool_call_id="tc-1"),
+    # TD-5421: the OS notification's buttons say so, for the audit log.
+    "approve_from_notification": Approve(
+        session_id="sess-1", tool_call_id="tc-1", via="os_notification"
+    ),
     "always_allow": AlwaysAllow(session_id="sess-1", tool_call_id="tc-1"),
     "answer_question": AnswerQuestion(
         session_id="sess-1",
@@ -657,7 +661,13 @@ FIXTURES = {
     "export_usage": ExportUsage(format="csv"),
     # TD-5421: the Audit view's pages and export, loopback-only.
     "get_audit_rows": GetAuditRows(
-        filters=AuditFilters(kinds=["tool_call"], decision_class="C", since=1_786_000_000.0),
+        filters=AuditFilters(
+            kinds=["tool_call", "approval"],
+            decision_class="C",
+            approver="phone",
+            allowed_by="git",
+            since=1_786_000_000.0,
+        ),
         cursor='[1786000000.5,"audit.db","tool_call",7]',
         page_size=50,
     ),
@@ -1956,11 +1966,30 @@ FIXTURES = {
                 tool="shell",
                 decision_class="A",
                 decision="success",
-                approver="git log",
+                allowed_by=None,
+                approval_outcome="approved",
+                approver_kind="phone",
+                approver="Pixel 9",
+                approval_ts=1_786_000_000.25,
                 tool_call_id="call-1",
                 summary="shell (success)",
                 detail={"arguments": '{"cmd": "git log"}', "result_hash": None},
-            )
+            ),
+            AuditRow(
+                source="audit.db",
+                kind="approval",
+                id=3,
+                ts=1_786_000_000.25,
+                session_id="sess-1",
+                decision="approved",
+                approval_outcome="approved",
+                approver_kind="phone",
+                approver="Pixel 9",
+                approval_ts=1_786_000_000.25,
+                tool_call_id="call-1",
+                summary="approved from phone Pixel 9",
+                detail={"reason": None},
+            ),
         ],
         next_cursor='[1786000000.5,"audit.db","tool_call",7]',
         chain=AuditChainCheck(

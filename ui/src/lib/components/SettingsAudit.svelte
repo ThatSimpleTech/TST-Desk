@@ -1,6 +1,7 @@
 <script lang="ts">
-	// Settings → Audit (TD-5421): the audit log's tool calls, decisions,
-	// judgments, hook runs, network egress and model calls, filtered and
+	// Settings → Audit (TD-5421): the audit log's tool calls (each with its
+	// approval: who, from which device), approvals, decisions, judgments,
+	// hook runs, network egress and model calls, filtered and
 	// paged, with the hash chain check (TD-5420) at the top and an export
 	// of every matching row. The daemon reads and checks; this shows what
 	// it sent. Only this computer's own window may read it.
@@ -39,7 +40,10 @@
 		loadAudit();
 	});
 
-	function text(name: 'session_id' | 'tool' | 'decision' | 'approver', e: Event): void {
+	function text(
+		name: 'session_id' | 'tool' | 'decision' | 'approver' | 'allowed_by',
+		e: Event,
+	): void {
 		setAuditFilters({ [name]: (e.currentTarget as HTMLInputElement).value });
 	}
 
@@ -112,8 +116,15 @@
 					onchange={(e) => text('decision', e)}
 				/>
 			</label>
+			<label>Approver
+				<input
+					value={audit.filters.approver ?? ''}
+					placeholder="phone, window, a device name…"
+					onchange={(e) => text('approver', e)}
+				/>
+			</label>
 			<label>Allowed by
-				<input value={audit.filters.approver ?? ''} onchange={(e) => text('approver', e)} />
+				<input value={audit.filters.allowed_by ?? ''} onchange={(e) => text('allowed_by', e)} />
 			</label>
 			<label>From <input type="date" value={fromDay} onchange={from} /></label>
 			<label>To <input type="date" value={toDay} onchange={to} /></label>

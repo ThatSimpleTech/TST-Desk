@@ -601,7 +601,7 @@ class TestClientMessages:
 
     def test_get_audit_rows_carries_filters_a_cursor_and_a_capped_page(self) -> None:
         msg = GetAuditRows(
-            filters=AuditFilters(tool="shell", approver="git", until=5.0), cursor="[1]"
+            filters=AuditFilters(tool="shell", allowed_by="git", until=5.0), cursor="[1]"
         )
         back = _roundtrip(msg)
         assert isinstance(back, GetAuditRows)

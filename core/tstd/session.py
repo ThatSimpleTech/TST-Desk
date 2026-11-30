@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import bisect
 import contextlib
+import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from copy import deepcopy
@@ -18,6 +19,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Protocol, cast
 
 from .abortable import TurnAborted, call_until_abort
+from .approval_record import (
+    TST_DESK,
+    ApprovalDecision,
+    ApprovalResult,
+    Approver,
+    decision_for,
+)
 from .autonomy.charter import Charter
 from .autonomy.classifier import DecisionClass
 from .autonomy.judgment import JudgmentBackend
@@ -168,6 +176,8 @@ class PendingApproval:
     #: a rule for the whole workspace, so it is never offered from, nor
     #: saved for, a child's call.
     from_worker: bool = False
+    #: How it was decided and by whom, set by whoever resolves it (TD-5421).
+    decided: tuple[ApprovalResult, Approver] | None = None
 
 
 def _same_messages(a: list[ChatMessage], b: list[ChatMessage]) -> bool:
@@ -477,6 +487,9 @@ class Session:
         # resumable (prime directive §2.5).  Each record carries the call
         # metadata (TD-803) so "always allow" can generate its rule.
         self._pending_approvals: dict[str, PendingApproval] = {}
+        # TD-5421: where each decided approval is recorded (the audit writer
+        # sets it when it attaches); None records nothing.
+        self.approval_recorder: Callable[[ApprovalDecision], None] | None = None
         # TD-5121: ask_user questions parked the same way, by tool call id.
         # Skip-all never answers one; only answer_question, Stop or cancel.
         self.pending_questions: dict[str, PendingQuestion] = {}
@@ -825,7 +838,7 @@ class Session:
     async def _log_worker_result(self, result: WorkerResult) -> None:
         await self.event_log.add(result.model_copy(update={"session_id": self.id}))
 
-    async def stop_turn(self) -> None:
+    async def stop_turn(self, by: Approver = TST_DESK) -> None:
         """Abort the in-flight turn. The session and its transcript stay.
 
         ``cancel`` ends the session. This does not. An idle session ignores
@@ -844,6 +857,7 @@ class Session:
         self._stop_turn_event.set()
         for pending in self._pending_approvals.values():
             if not pending.future.done():
+                pending.decided = ("stopped", by)
                 pending.future.set_result((False, "stopped"))
         resolve_all(self, "stopped")
         resolve_plans(self, "stopped")
@@ -1083,6 +1097,7 @@ class Session:
         """
         timeout = self.policy.approval_timeout_seconds
         timed_out = False
+        record = self._pending_approvals.get(tool_call_id)
         try:
             if timeout is None:
                 approved, detail = await fut
@@ -1098,6 +1113,11 @@ class Session:
             self._pending_approvals.pop(tool_call_id, None)
             await self.leave_awaiting("approval resolved")
 
+        if self.approval_recorder is not None:
+            decided = record.decided if record is not None else None
+            self.approval_recorder(
+                decision_for(tool_call_id, decided, approved, detail, timed_out, time.time())
+            )
         if approved:
             return ApprovalOutcome(True, "")
         if timed_out:
@@ -1240,21 +1260,30 @@ class Session:
         return pending
 
     def resolve_approval(
-        self, tool_call_id: str, approved: bool, detail: str | None = None
+        self,
+        tool_call_id: str,
+        approved: bool,
+        detail: str | None = None,
+        *,
+        by: Approver = TST_DESK,
+        outcome: ApprovalResult | None = None,
     ) -> bool:
         """Resolve a parked approval (approve/deny from any attached client).
 
-        Returns ``False`` when no such approval is pending (unknown id,
-        already resolved, or timed out) so the daemon can answer with a
-        typed error.
+        ``by`` is who decided, from the connection the decision came on, and
+        ``outcome`` how when it is not plain approve or deny (TD-5421): the
+        audit log records both. Returns ``False`` when no such approval is
+        pending (unknown id, already resolved, or timed out) so the daemon
+        can answer with a typed error.
         """
         pending = self._pending_approvals.get(tool_call_id)
         if pending is None or pending.future.done():
             return False
+        pending.decided = (outcome or ("approved" if approved else "denied"), by)
         pending.future.set_result((approved, detail))
         return True
 
-    def resolve_skippable_approvals(self) -> int:
+    def resolve_skippable_approvals(self, by: Approver = TST_DESK) -> int:
         """Approve every parked call (TD-804 / TD-806).
 
         Skip-all is skip-everything: Class C is released too. A
@@ -1263,7 +1292,7 @@ class Session:
         """
         released = 0
         for tool_call_id, _pending in list(self._pending_approvals.items()):
-            if self.resolve_approval(tool_call_id, True):
+            if self.resolve_approval(tool_call_id, True, by=by, outcome="skip_all"):
                 released += 1
         return released
 

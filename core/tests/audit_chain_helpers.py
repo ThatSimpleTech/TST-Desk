@@ -39,6 +39,7 @@ def fill(store: AuditStore) -> None:
         "s1", "user:pre:1", "user", "pre", "echo", "c1", "ok", 0, "", "", 3, ts=1007
     )
     store.append_network_egress("s1", "c1", "example.com", 443, "1.2.3.4", "allow", "", 1008)
+    store.append_approval("s1", "c1", "approved", "window", None, None, ts=1009)
 
 
 def kept_files(db: Path) -> list[Path]:

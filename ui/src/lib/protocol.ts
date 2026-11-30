@@ -194,10 +194,15 @@ export interface RestoreFiles extends ClientMessage {
   include_hand_edited?: string[];
 }
 
+/** Where a window's Approve or Deny came from (TD-5421): the card, or the OS
+ *  notification's button. Recorded in the audit log; absent means the card. */
+export type ApprovalVia = "card" | "os_notification";
+
 export interface Approve extends ClientMessage {
   type: "approve";
   session_id: string;
   tool_call_id: string;
+  via?: ApprovalVia | null;
 }
 
 export interface Deny extends ClientMessage {
@@ -205,6 +210,7 @@ export interface Deny extends ClientMessage {
   session_id: string;
   tool_call_id: string;
   reason?: string | null;
+  via?: ApprovalVia | null;
 }
 
 export interface AlwaysAllow extends ClientMessage {
@@ -1263,6 +1269,7 @@ export interface ExportUsage extends ClientMessage {
 // kind has is in `detail`. TD-5423 adds `worker_id` and `parent_call_id`.
 export type AuditKind =
   | "tool_call"
+  | "approval"
   | "decision"
   | "judgment"
   | "hook_run"
@@ -1270,7 +1277,8 @@ export type AuditKind =
   | "model_call";
 
 /** What to show; set fields all have to match. `since` is inclusive and
- *  `until` exclusive, in Unix seconds; `approver` matches part of the text. */
+ *  `until` exclusive, in Unix seconds. `approver` matches part of the
+ *  approver's device kind or name; `allowed_by` part of the allow list entry. */
 export interface AuditFilters {
   kinds?: AuditKind[];
   session_id?: string | null;
@@ -1278,6 +1286,7 @@ export interface AuditFilters {
   decision_class?: "A" | "B" | "C" | null;
   decision?: string | null;
   approver?: string | null;
+  allowed_by?: string | null;
   since?: number | null;
   until?: number | null;
 }
@@ -1292,7 +1301,15 @@ export interface AuditRow {
   tool: string | null;
   decision_class: "A" | "B" | "C" | null;
   decision: string | null;
+  /** The shell allow list entries that let a tool call run without asking. */
+  allowed_by: string | null;
+  /** A tool call's approval, or an approval row's own (TD-5421). */
+  approval_outcome: string | null;
+  /** window, os_notification, cli, phone, paired_computer, remote_token, tst_desk. */
+  approver_kind: string | null;
+  /** The device's display name or id, where the kind does not say it all. */
   approver: string | null;
+  approval_ts: number | null;
   tool_call_id: string | null;
   summary: string;
   detail: Record<string, string | number | null>;

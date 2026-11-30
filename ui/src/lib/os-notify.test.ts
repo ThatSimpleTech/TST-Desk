@@ -97,13 +97,14 @@ describe("noticeFor", () => {
 		expect(n?.actions).toBeUndefined();
 	});
 
-	it("maps Approve/Deny onto the same verbs the card sends", () => {
+	it("maps Approve/Deny onto the same verbs the card sends, saying they came from the notification", () => {
 		expect(noticeActionMessage("approve", "s1", "tc-1")).toEqual({
 			type: "approve",
 			session_id: "s1",
 			tool_call_id: "tc-1",
+			via: "os_notification",
 		});
-		expect(noticeActionMessage("deny", "s1", "tc-1").type).toBe("deny");
+		expect(noticeActionMessage("deny", "s1", "tc-1")).toMatchObject({ type: "deny", via: "os_notification" });
 	});
 
 	it("describes a finished turn", () => {

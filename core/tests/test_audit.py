@@ -41,7 +41,8 @@ def test_schema_has_the_audit_tables(store: AuditStore) -> None:
     """The set grew by judgments (TD-708), allowed_calls (TD-5103), steers (TD-5112)
     and questions (TD-5121), hook_runs (TD-5134) and network_egress (TD-5305).
     TD-5420 adds chain_genesis: where each table's hash chain begins. It is
-    insert-only like the rest; its rows are signed, not chained."""
+    insert-only like the rest; its rows are signed, not chained. TD-5421 adds
+    approvals: who decided each pending approval."""
     rows = store._conn.execute(
         "SELECT type, name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"
         " AND name != 'schema_migrations'"
@@ -61,6 +62,7 @@ def test_schema_has_the_audit_tables(store: AuditStore) -> None:
         "hook_runs",
         "network_egress",
         "chain_genesis",
+        "approvals",
     }
     assert views == {"costs"}
 
@@ -123,6 +125,7 @@ def test_store_exposes_no_update_methods(store: AuditStore) -> None:
     10) only says whether a failed write was kept for retry."""
     public = [m for m in dir(store) if not m.startswith("_")]
     assert public == [
+        "append_approval",
         "append_decision",
         "append_hook_run",
         "append_judgment",

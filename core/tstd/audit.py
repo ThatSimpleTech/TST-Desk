@@ -33,6 +33,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from .approval_record import ApprovalResult, ApproverKind
 from .audit_chain import SCHEMA_V9
 from .audit_keep import KeepingStore
 from .audit_ops import Insert, RowsOp, SessionOp, valid_text, valid_values
@@ -46,7 +47,7 @@ ToolCallStatus = Literal["success", "error", "refused"]
 # Schema objects: sessions, turns, tool_calls, decisions, model_calls,
 # judgments (TD-708), allowed_calls (TD-5103), steers (TD-5112), questions
 # (TD-5121), hook_runs (TD-5134), network_egress (TD-5305), chain_genesis
-# (TD-5420, where each table's hash chain begins) — and
+# (TD-5420, where each table's hash chain begins), approvals (TD-5421) — and
 # `costs`, which is a
 # VIEW over model_calls, not a table. Rollup rows would duplicate truth in
 # a store that can never correct them; a view aggregates on read instead
@@ -273,6 +274,33 @@ CREATE TABLE network_egress (
 CREATE INDEX idx_network_egress_session ON network_egress(session_id, ts);
 """
 
+# v10 records who decided each pending approval, and how (TD-5421): the
+# outcome, the approver's device kind (tstd.approval_record), the device's
+# display name or id where the kind does not say it all, a deny reason
+# (scrubbed), and when. Never a token, key, pairing secret or address.
+# Chained from the start: the chain columns are in the table, and its
+# genesis is made the first time the chain is used (Chain._late_genesis).
+_SCHEMA_V10 = """
+CREATE TABLE approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id),
+    tool_call_id TEXT NOT NULL,
+    outcome TEXT NOT NULL CHECK(outcome IN
+        ('approved', 'denied', 'always_allowed', 'skip_all', 'stopped', 'timed_out')),
+    approver_kind TEXT NOT NULL CHECK(approver_kind IN
+        ('window', 'os_notification', 'cli', 'phone', 'paired_computer', 'remote_token',
+         'tst_desk')),
+    approver TEXT,
+    reason TEXT,
+    ts REAL NOT NULL,
+    prev_hash TEXT,
+    row_hash TEXT,
+    mac TEXT,
+    key_id TEXT
+);
+CREATE INDEX idx_approvals_call ON approvals(session_id, tool_call_id);
+"""
+
 # Ordered migration steps; index + 1 is the schema version that step
 # produces. Every release that changes the schema appends one entry.
 MIGRATIONS: tuple[str, ...] = (
@@ -288,6 +316,7 @@ MIGRATIONS: tuple[str, ...] = (
     # chain_genesis (TD-5420). Rows already there keep NULLs; the genesis
     # digest covers them.
     SCHEMA_V9,
+    _SCHEMA_V10,
 )
 
 
@@ -697,6 +726,32 @@ class AuditStore(KeepingStore):
             address=address,
             verdict=verdict,
             reason=redact_secrets(reason),
+            ts=ts or time.time(),
+        )
+
+    def append_approval(
+        self,
+        session_id: str,
+        tool_call_id: str,
+        outcome: ApprovalResult,
+        approver_kind: ApproverKind,
+        approver: str | None,
+        reason: str | None,
+        ts: float | None = None,
+    ) -> int:
+        """Record who decided a pending approval, and how (TD-5421).
+
+        ``approver`` is a device's display name or id, never a token or key;
+        it and ``reason`` are scrubbed like every other stored string.
+        """
+        return self._insert(
+            "approvals",
+            session_id=session_id,
+            tool_call_id=tool_call_id,
+            outcome=outcome,
+            approver_kind=approver_kind,
+            approver=redact_secrets(approver) if approver is not None else None,
+            reason=redact_secrets(reason) if reason is not None else None,
             ts=ts or time.time(),
         )
 

@@ -13,10 +13,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-AuditKind = Literal["tool_call", "decision", "judgment", "hook_run", "network_egress", "model_call"]
+AuditKind = Literal[
+    "tool_call", "approval", "decision", "judgment", "hook_run", "network_egress", "model_call"
+]
 #: Every kind, in the order the filter lists them.
 AUDIT_KINDS: tuple[AuditKind, ...] = (
     "tool_call",
+    "approval",
     "decision",
     "judgment",
     "hook_run",
@@ -35,7 +38,9 @@ class AuditFilters(BaseModel):
     """What to show. Every field is optional; set fields all have to match.
 
     A field a kind does not have (a model call has no tool) leaves that
-    kind out when it is set. ``approver`` matches part of the text;
+    kind out when it is set. ``approver`` matches part of the approver's
+    device kind or name (a tool call by its approval, or an approval row);
+    ``allowed_by`` part of the allow list entry that let a tool call run;
     ``since`` is inclusive and ``until`` exclusive, both in Unix seconds.
     """
 
@@ -45,6 +50,7 @@ class AuditFilters(BaseModel):
     decision_class: Literal["A", "B", "C"] | None = None
     decision: str | None = Field(default=None, max_length=64)
     approver: str | None = Field(default=None, max_length=200)
+    allowed_by: str | None = Field(default=None, max_length=200)
     since: float | None = None
     until: float | None = None
 
@@ -62,11 +68,21 @@ class AuditRow(BaseModel):
     session_id: str
     tool: str | None = None
     decision_class: Literal["A", "B", "C"] | None = None
-    #: What happened: a tool call's status, a judgment's label, a hook's
-    #: result, an egress verdict.
+    #: What happened: a tool call's status, an approval's outcome, a
+    #: judgment's label, a hook's result, an egress verdict.
     decision: str | None = None
     #: What let a tool call run without asking (the shell allow list entries).
+    allowed_by: str | None = None
+    #: A tool call's approval (the newest in its file), or an approval row's
+    #: own: approved, denied, always_allowed, skip_all, stopped, timed_out.
+    approval_outcome: str | None = None
+    #: The approver's device kind: window, os_notification, cli, phone,
+    #: paired_computer, remote_token, tst_desk.
+    approver_kind: str | None = None
+    #: The device's display name or id, where the kind does not say it all.
     approver: str | None = None
+    #: When the approval was decided, Unix seconds.
+    approval_ts: float | None = None
     tool_call_id: str | None = None
     summary: str
     detail: dict[str, DetailValue] = Field(default_factory=dict)
@@ -80,7 +96,11 @@ ROW_COLUMNS: tuple[str, ...] = (
     "tool",
     "decision_class",
     "decision",
+    "allowed_by",
+    "approval_outcome",
+    "approver_kind",
     "approver",
+    "approval_ts",
     "tool_call_id",
     "summary",
     "source",

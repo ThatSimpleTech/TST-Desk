@@ -34,9 +34,7 @@ import threading
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
 
 from .audit_hash import (
     HEX64,
@@ -55,17 +53,46 @@ from .audit_marker import (
     file_anchor_exists,
     record_chain_begun,
 )
+from .audit_report import BadRow, ChainBroken, ChainReport, KeyState
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
-from .audit_tamper import LostAtQuit, TamperNote
 from .logging import get_logger
 
 log = get_logger("tstd.audit_chain")
 
+# The report types live in audit_report; callers import them from here.
+__all__ = [
+    "CHAINED_TABLES",
+    "LATE_TABLES",
+    "SCHEMA_V9",
+    "V9_TABLES",
+    "BadRow",
+    "Chain",
+    "ChainBroken",
+    "ChainReport",
+    "KeyState",
+]
+
 CHAINED_TABLES: tuple[str, ...] = tuple(DATA_COLUMNS)
-# A table a later migration adds must insert its own genesis row in that
-# migration: a missing genesis beside others is reported as removed.
+#: The tables v9 chained, in the order it altered them: fixed, so the step
+#: makes the same SQL however many tables later steps add.
+V9_TABLES: tuple[str, ...] = (
+    "sessions",
+    "turns",
+    "tool_calls",
+    "decisions",
+    "model_calls",
+    "judgments",
+    "allowed_calls",
+    "steers",
+    "questions",
+    "hook_runs",
+    "network_egress",
+)
+#: Tables a step after v9 made, with the chain columns from the start: always
+#: empty when made, so their genesis covers no row (see :meth:`Chain._late_genesis`).
+LATE_TABLES: tuple[str, ...] = tuple(t for t in CHAINED_TABLES if t not in V9_TABLES)
 SCHEMA_V9 = "\n".join(
-    [f"ALTER TABLE {t} ADD COLUMN {c} TEXT;" for t in CHAINED_TABLES for c in CHAIN_COLUMNS]
+    [f"ALTER TABLE {t} ADD COLUMN {c} TEXT;" for t in V9_TABLES for c in CHAIN_COLUMNS]
     + [
         "CREATE TABLE chain_genesis (",
         "    table_name TEXT PRIMARY KEY,",
@@ -77,70 +104,6 @@ SCHEMA_V9 = "\n".join(
         ");",
     ]
 )
-
-KeyState = Literal["keychain", "file", "none"]
-
-
-@dataclass(frozen=True)
-class BadRow:
-    """The first place the chain does not hold. ``rowid`` None is the genesis.
-
-    ``whole_table``: the table itself cannot be trusted (its columns changed).
-    """
-
-    table: str
-    rowid: int | None
-    why: str
-    whole_table: bool = False
-
-    def describe(self) -> str:
-        if self.whole_table:
-            return f"{self.table}: {self.why}"
-        where = f"row {self.rowid}" if self.rowid is not None else "its rows before the chain"
-        return f"{self.table} {where}: {self.why}"
-
-
-class ChainBroken(Exception):
-    """An export was refused because Doctor's audit row fails (TD-5420)."""
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
-        self.detail = detail
-
-
-@dataclass(frozen=True)
-class ChainReport:
-    """What :meth:`AuditStore.verify_chain` found."""
-
-    rows_checked: int
-    first_bad: BadRow | None
-    unsigned: int
-    unsigned_since: float | None
-    unchecked: int
-    key_source: KeyState
-    key_file_unreadable: bool = False
-    #: Every audit.db of this folder set aside because its structure changed.
-    set_aside: tuple[TamperNote, ...] = ()
-    #: Each kept file whose spend cannot be read, and why: every chat pauses.
-    unreadable: tuple[tuple[str, str], ...] = ()
-    #: Write ops kept in memory through a lock, not yet written.
-    waiting: int = 0
-    #: Write ops that could not be kept, or never written, this run: Doctor fails.
-    lost: int = 0
-    #: Write ops noted as lost at a quit, until the note is deleted (review round 8).
-    lost_at_quit: LostAtQuit | None = None
-    #: What SQLite said when audit.db could not be read for the check just now
-    #: (another program holding it locked; review round 12): nothing was checked.
-    not_checked: str | None = None
-
-    @property
-    def ok(self) -> bool:
-        return (
-            self.first_bad is None
-            and not self.set_aside
-            and not self.unreadable
-            and self.not_checked is None
-        )
 
 
 class Chain:
@@ -227,6 +190,8 @@ class Chain:
                 fresh = genesis is not None and not genesis and not chained
                 if fresh and self.shape("chain_genesis").ok:
                     genesis = self._make_genesis(key)
+                elif genesis:
+                    genesis.update(self._late_genesis(key, genesis))
             self._conn.commit()
         except BaseException:
             self._begun_to_record = False
@@ -315,6 +280,32 @@ class Chain:
         made: dict[str, str] = {}
         for table in intact:
             if state != "never" and table in filled:
+                continue
+            through, digest, _ = self.pre_chain_digest(table, None)
+            mac = sign(key, genesis_message(table, through, digest)) if key else None
+            self._conn.execute(
+                "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
+                " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
+                (table, through, digest, mac, key.key_id if key else None, now),
+            )
+            made[table] = digest
+            self._through[table] = through
+        return made
+
+    def _late_genesis(self, key: IntegrityKey | None, genesis: dict[str, str]) -> dict[str, str]:
+        """A signed genesis for each table a later step added (v10: ``approvals``), while empty.
+
+        A log chained before the step has none for it. The step makes it empty,
+        so its genesis covers no row; one with rows and none is left reported
+        removed. No new gap: emptying it is removing its newest rows, which the
+        chain does not claim to detect, genesis or not.
+        """
+        if not self.shape("chain_genesis").ok:
+            return {}
+        made: dict[str, str] = {}
+        now = time.time()
+        for table in LATE_TABLES:
+            if table in genesis or not self.shape(table).ok or self._has_rows(table):
                 continue
             through, digest, _ = self.pre_chain_digest(table, None)
             mac = sign(key, genesis_message(table, through, digest)) if key else None
