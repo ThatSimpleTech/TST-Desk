@@ -163,6 +163,9 @@ class Chain:
         # Per table, the newest rowid its genesis covers: a new row after
         # rows that genesis covers links to the genesis, not to them.
         self._through: dict[str, int] = {}
+        # Set when a genesis was made for a log never chained: the "chain
+        # begun" record is written once that genesis is committed (round 17).
+        self._begun_to_record = False
 
     # ── Key ────────────────────────────────────────────────────────────
 
@@ -216,23 +219,40 @@ class Chain:
             return
         self._conn.execute("BEGIN IMMEDIATE")
         try:
-            genesis = self._read_genesis()
-            chained = self._any_chained_row()
-            fresh = genesis is not None and not genesis and not chained
-            if fresh and self.shape("chain_genesis").ok:
-                genesis = self._make_genesis(key)
+            # Stored text that is not UTF-8 is read, not raised (round 17): it
+            # then fails its hash, and recording goes on.
+            with lenient_text(self._conn):
+                genesis = self._read_genesis()
+                chained = self._any_chained_row()
+                fresh = genesis is not None and not genesis and not chained
+                if fresh and self.shape("chain_genesis").ok:
+                    genesis = self._make_genesis(key)
             self._conn.commit()
         except BaseException:
+            self._begun_to_record = False
             self._conn.rollback()
             raise
         self._genesis = genesis or {}
         folder = self._data_dir
-        # A log begun while the keychain was locked has only the file record:
-        # copy it to the keychain as soon as the keychain can be used.
-        if folder is not None and self._keychain_usable:
-            signs = bool(genesis) or chained or file_anchor_exists(folder)
-            if signs:
+        if folder is None:
+            return
+        if self._begun_to_record:
+            # Only once the genesis is committed (round 17): recorded before,
+            # a full disk or a kill in between left the record without the
+            # genesis, and every later start called the log's chain removed.
+            self._begun_to_record = False
+            record_chain_begun(folder, self._keychain_usable)
+            return
+        # A genesis or a chained row says the chain began here: a record lost
+        # to a crash just after the genesis commit is written again, and one
+        # made while the keychain was locked is copied to it once it can be used.
+        if bool(genesis) or chained:
+            if self._keychain_usable:
                 ensure_keychain_anchor(folder)
+            elif not file_anchor_exists(folder):
+                record_chain_begun(folder, False)
+        elif self._keychain_usable and file_anchor_exists(folder):
+            ensure_keychain_anchor(folder)
 
     def _read_genesis(self) -> dict[str, str] | None:
         """Each table's genesis digest (REMOVED if malformed); None if the table is gone."""
@@ -276,8 +296,8 @@ class Chain:
         if filled and folder is not None:
             state = chain_begun_state(folder, self._key_answer)
         if state == "never":
-            if folder is not None:
-                record_chain_begun(folder, self._keychain_usable)
+            # Recorded by _begin once this genesis is committed (round 17).
+            self._begun_to_record = folder is not None
         else:
             if state == "unknown":
                 self.unanchored.update(intact)

@@ -1705,8 +1705,9 @@ than the newest in the current `audit.db` fails Doctor's audit row. Deleting
 the newest rows (or the whole file), editing or removing a kept (set-aside)
 file, or deleting `audit.tampered.json`, is not detected. Any of these can
 lower the spend a budget counts, and none of them by itself pauses chats,
-except an edit of a kept file that leaves a value no reader can use, which
-makes that file unreadable, as above.
+except an edit that leaves a kept file unreadable (a table or column its
+spend is read from removed or renamed, or a value no reader can use): every
+chat then pauses, as above.
 
 Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it

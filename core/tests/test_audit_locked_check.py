@@ -281,3 +281,9 @@ def test_a_fractional_or_negative_count_from_a_provider_pauses_nothing(db: Path)
     kept = db.with_name("audit.db.tampered-20250102T000000Z")
     shutil.move(db, kept)
     assert unreadable_files(db.parent) == []  # set aside, it is still readable
+
+
+def test_the_smallest_integer_is_a_readable_count(db: Path) -> None:
+    """Round 17: abs() of it overflowed, calling the file unreadable."""
+    _kept_with(db, "UPDATE model_calls SET prompt_tokens = -9223372036854775808")
+    assert unreadable_files(db.parent) == []

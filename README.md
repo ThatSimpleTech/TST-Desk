@@ -318,9 +318,10 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     newest in the current `audit.db` fails Doctor's audit row. Deleting the newest rows (or the
     whole file), editing or removing a kept (set-aside) file, or deleting
     `audit.tampered.json`, is not detected. Any of these can lower the spend a budget counts,
-    and none of them by itself pauses chats, except an edit of a kept file that leaves a value
-    no reader can use (text that is not text or not UTF-8, a number that is not a finite
-    number, a time that is not a time): that file is then unreadable, as above;
+    and none of them by itself pauses chats, except an edit that leaves a kept file unreadable
+    (a table or column its spend is read from removed or renamed, or a value no reader can
+    use: text that is not text or not UTF-8, a number that is not a finite number, a time that
+    is not a time): every chat then pauses, as above;
   - someone who has both the database and the integrity key can rewrite history: it is
     evidence, not prevention;
   - the key lives in the OS keychain, one per data folder (`audit-integrity-key-<folder id>`),

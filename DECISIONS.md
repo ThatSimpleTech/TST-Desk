@@ -21651,6 +21651,18 @@ row), `keychain_secret_tool.py` (Linux reads).
     every later write of that chat raise, so all were lost. It is read
     leniently now: it is there, Doctor names it as changed, and the chat's
     writes go on, as Doctor's fix text says.
+  - *"Chain begun" is recorded after the genesis commits* (round 17). It was
+    written (keychain or file) inside `_make_genesis`, before the genesis
+    rows were committed: a full disk or a kill in between on the first
+    start after upgrading rolled the genesis back but kept the record, and
+    every later start called an untouched log's chain removed, its older
+    rows never chained and the export refused for good. `_begin` now writes
+    the record once the genesis is committed; a crash between the two is
+    healed at the next start, since a genesis or a chained row already
+    says the chain began (the record is written then, to the keychain or,
+    when it cannot be used, the file). The begin's reads are lenient, as
+    verify's are, so stored text that is not UTF-8 fails its hash rather
+    than raising and losing every write.
 - **Genesis without UPDATE, and never twice over rows.** The first time the
   chain is used, one `chain_genesis` row per table is inserted, in its own
   transaction committed before any chained insert, holding a digest over

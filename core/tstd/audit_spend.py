@@ -39,7 +39,8 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 #: A number a reader can sum and convert: not text, not a BLOB, not infinite.
-_NUMBER = "typeof({col}) NOT IN ('integer', 'real') OR abs({col}) > 1e300"
+#: BETWEEN, not abs(): abs() of the smallest integer overflows (round 17).
+_NUMBER = "typeof({col}) NOT IN ('integer', 'real') OR NOT ({col} BETWEEN -1e300 AND 1e300)"
 Source = tuple[str, sqlite3.Connection]
 #: The source name of the rows a run whose log is in memory recorded itself.
 IN_MEMORY_SOURCE = "this run (in memory)"
