@@ -364,3 +364,15 @@ def test_two_exports_in_the_same_second_never_share_a_file(tmp_path: Path) -> No
     write_export("jsonl", chain, [], path)
     with pytest.raises(FileExistsError):
         write_export("jsonl", chain, [], path)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX device")
+def test_cli_export_to_a_device_leaves_its_mode_alone(tmp_path: Path) -> None:
+    """Round 5: -o /dev/null failed on fchmod, and as root would make it 0600."""
+    from tstd.cli_audit import _copy
+
+    source = tmp_path / "audit-1.jsonl"
+    source.write_text('{"chain": {}}\n')
+    before = stat.S_IMODE(os.stat("/dev/null").st_mode)
+    _copy(source, Path("/dev/null"))  # raised "Operation not permitted" before
+    assert stat.S_IMODE(os.stat("/dev/null").st_mode) == before

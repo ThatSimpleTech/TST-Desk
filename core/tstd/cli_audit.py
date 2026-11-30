@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import os
 import shutil
+import stat
 import sys
 from collections.abc import Callable
 from datetime import datetime
@@ -104,6 +105,10 @@ def _copy(source: Path, output: Path | None) -> None:
 
 
 def _owner_only(fd: int, path: Path) -> None:
+    # Only a regular file is narrowed: -o /dev/null or a pipe is not the
+    # export's file, and its mode is not ours to change (review round 5).
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        return
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
