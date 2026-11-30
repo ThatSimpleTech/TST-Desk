@@ -1844,8 +1844,9 @@ offset is given; `--until` is exclusive), and `--session`, `--tool`,
 `--class`, `--decision`, `--approver` (device kind or name) and `--allowed-by`
 (allow list entry) match as in the view. The CLI talks to
 the daemon on this computer, like `tst run`; the daemon writes the file and the
-CLI copies it to `-o` (owner-only, a file already there made 0600 before it is
-written) or stdout, and says on stderr how
+CLI copies it to `-o` (a regular file is owner-only, one already there made
+0600 before it is written; a device or pipe such as `/dev/null` keeps its own
+mode) or stdout, and says on stderr how
 many rows and what the chain check found. The view and the export are this
 computer's: a phone or another computer asking for either is refused
 (`loopback_only`).

@@ -21963,8 +21963,10 @@ to know it.
 `allowed_by`, with its own filter; `approver` is the device name, and the
 approver filter matches the kind or the name. New row fields:
 `approval_outcome`, `approver_kind`, `approver`, `approval_ts`; a new kind,
-`approval`, lists each decision; a denied call has its tool call row too
-(its result is the refusal), with the approval linked (review round 5).
+`approval`, lists each decision; an ordinary denied call has its tool call
+row too (its result is the refusal), with the approval linked (review rounds
+5 and 6; the cases the Join paragraph lists, such as a worker's call before
+TD-5423, name none).
 
 **The genesis of a table added after v9.** "A table a later migration adds must
 insert its own genesis row in that migration" could not hold: a migration

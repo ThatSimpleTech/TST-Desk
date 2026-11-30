@@ -63,7 +63,10 @@ def add_audit_commands(sub: Any, add_data_dir: Callable[[argparse.ArgumentParser
         "--allowed-by", help="only calls the shell allow list let run, by an entry with this text"
     )
     export_p.add_argument(
-        "--output", "-o", type=Path, help="write here (owner-only) instead of stdout"
+        "--output",
+        "-o",
+        type=Path,
+        help="write here instead of stdout (a regular file is made owner-only)",
     )
     add_data_dir(export_p)
 
