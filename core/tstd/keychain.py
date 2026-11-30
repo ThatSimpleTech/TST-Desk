@@ -64,6 +64,24 @@ _LOCKED_MARKERS = (
     "locked collection",
 )
 
+# stderr substrings that mean there is no keychain to ask on this computer:
+# no secret service is installed to start on the session bus, or there is no
+# session bus at all. Not a locked keychain, which is there and could answer.
+# A computer without one keeps its audit key and records in the data folder
+# (TD-5420, the 0.5.14 packaged check: it was read as an unknown answer, so an
+# upgraded log was never chained and Doctor and the export failed for good).
+_ABSENT_MARKERS = (
+    "was not provided by any .service files",
+    "org.freedesktop.dbus.error.serviceunknown",
+    "cannot autolaunch d-bus",
+)
+
+_ABSENT_GUIDANCE = (
+    "No keychain on this computer: no secret service is running on the session bus. "
+    "Install and start one (for example GNOME Keyring or KeePassXC's secret service) to keep "
+    "keys there."
+)
+
 _LOCKED_GUIDANCE = (
     "The login keychain is locked — most often a macOS password change left "
     "the keychain on the old password. Open Keychain Access, unlock the login "
@@ -130,10 +148,13 @@ async def _spawn_cli(*args: str, stdin: bool = False) -> asyncio.subprocess.Proc
 def _classify_cli_failure(stderr_text: str, fallback: str) -> KeychainError:
     """Map keychain-CLI stderr to the right error type.
 
-    Locked/drifted keychains get KeychainLockedError with unlock guidance;
-    anything else keeps the raw stderr in a plain KeychainError.
+    No secret service (or no session bus) is KeychainUnavailable: there is no
+    keychain here. Locked/drifted keychains get KeychainLockedError with unlock
+    guidance; anything else keeps the raw stderr in a plain KeychainError.
     """
     low = stderr_text.lower()
+    if any(marker in low for marker in _ABSENT_MARKERS):
+        return KeychainUnavailable(_ABSENT_GUIDANCE)
     if any(marker in low for marker in _LOCKED_MARKERS):
         return KeychainLockedError(_LOCKED_GUIDANCE)
     return KeychainError(f"{fallback}: {stderr_text}")

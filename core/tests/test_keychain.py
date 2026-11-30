@@ -448,3 +448,20 @@ class _HungProc:
 
     async def wait(self) -> int:
         return 0
+
+
+@pytest.mark.parametrize(
+    "stderr",
+    [
+        "secret-tool: The name org.freedesktop.secrets was not provided by any .service files",
+        "Error: GDBus.Error:org.freedesktop.DBus.Error.ServiceUnknown: no such name",
+        "secret-tool: Cannot autolaunch D-Bus without X11 $DISPLAY",
+    ],
+)
+def test_no_secret_service_classifies_as_no_keychain(stderr: str) -> None:
+    """A computer with no secret service has no keychain; it is not a locked one."""
+    from tstd.keychain import KeychainUnavailable
+
+    err = _classify_cli_failure(stderr, "Failed to read keychain")
+    assert isinstance(err, KeychainUnavailable)
+    assert "No keychain on this computer" in str(err)
