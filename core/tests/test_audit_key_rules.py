@@ -23,10 +23,17 @@ from pathlib import Path
 import pytest
 
 from tests.audit_chain_helpers import add_column, kept_files, raw
-from tests.audit_key_helpers import Keyring, chained, forge, jsonl, refused, turns, v8_log
+from tests.audit_key_helpers import (
+    Keyring,
+    chained,
+    forge,
+    jsonl,
+    marked_not_verified,
+    turns,
+    v8_log,
+)
 from tstd import audit_key, audit_key_store, keychain
 from tstd.audit import AuditStore
-from tstd.audit_chain import ChainBroken
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_integrity import NOT_VERIFIED, VERIFIED
 from tstd.audit_key_file import KEYED_FILE, file_mint
@@ -59,7 +66,7 @@ def test_f1_a_data_folder_key_rewriting_keychain_rows_is_named(
         assert (report.first_bad.table, report.first_bad.rowid) == ("turns", 3)
         assert report.first_bad.why == FOLDER_KEY_WHY
         assert "was changed" in audit_doctor_row(report).detail
-        refused(store, tmp_path, "turns row 3")
+        marked_not_verified(store, tmp_path, "turns row 3")
     finally:
         store.close()
 
@@ -89,12 +96,12 @@ def test_f3_an_old_outage_does_not_explain_later_nulled_signatures(
     store = AuditStore(db)
     try:
         forge(db, store, "turns", 6, None)
-        with pytest.raises(ChainBroken):
-            export_jsonl(store, tmp_path / "refused.jsonl")  # f216b50f: "not verified since"
+        export_jsonl(store, tmp_path / "marked.jsonl")  # never refuses (0.5.14)
+        assert _all_marked(tmp_path / "marked.jsonl")
         report = store.verify_chain()
         assert report.first_bad is None and report.unsigned_outside == 2
         assert "outside any recorded key store outage" in audit_doctor_row(report).detail
-        refused(store, tmp_path, "outside any recorded key store outage")
+        marked_not_verified(store, tmp_path, "outside any recorded key store outage")
     finally:
         store.close()
 
@@ -135,7 +142,7 @@ def test_rule_c_a_forged_window_vouches_for_nothing_once_the_keychain_reads(
     store = AuditStore(db)
     try:
         forge(db, store, "turns", 3, None)
-        refused(store, tmp_path, "outside any recorded key store outage")
+        marked_not_verified(store, tmp_path, "outside any recorded key store outage")
     finally:
         store.close()
 
@@ -322,7 +329,22 @@ def test_deleting_the_keychain_keyed_record_gains_only_a_loud_break(
         report = store.verify_chain()
         assert report.first_bad is not None and report.first_bad.why == FOLDER_KEY_WHY
         assert audit_doctor_row(report).status == "fail"
-        refused(store, tmp_path, "data-folder key")
+        marked_not_verified(store, tmp_path, "data-folder key")
     finally:
         store.close()
     assert (tmp_path / KEYED_FILE).exists(), "the next keychain run records it again"
+
+
+def _all_marked(path: object) -> bool:
+    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
+    import csv
+    import json
+
+    from tstd.audit_integrity import NOT_VERIFIED
+
+    text = Path(str(path)).read_text()
+    try:
+        rows = [json.loads(x) for x in text.splitlines()]
+    except ValueError:
+        rows = list(csv.DictReader(text.splitlines()))
+    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)

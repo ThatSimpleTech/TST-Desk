@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
-from .audit_chain import ChainBroken
+from .audit_chain import ChainBroken as ChainBroken  # re-exported: callers and tests
 from .audit_conn import is_memory
 from .audit_rows_check import absent_late
 from .audit_spend import read_each, usage_totals
@@ -260,7 +260,7 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str,
     import dataclasses
 
     from .audit_doctor import audit_doctor_row, audit_in_memory_row
-    from .audit_integrity import of_in_memory, of_report
+    from .audit_integrity import BROKEN, CHANGED, of_in_memory, of_report
     from .audit_spend import unreadable_files
     from .audit_tamper import read_notes
 
@@ -275,8 +275,14 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str,
         verdict = of_report(report)
         checked = None if is_memory(store._live) else "audit.db"
         detail = audit_doctor_row(report).detail
+    # The usage export never refuses (the manager, for 0.5.14): spend data a
+    # 0.5.13 user could always export. Rows that do not verify are marked;
+    # Doctor names the cause. The audit export is the record and keeps its
+    # own rule. Rows a kept file cannot give up still stop it: they cannot
+    # be read at all.
+    del detail
     if verdict.refuse:
-        raise ChainBroken(detail)
+        return (CHANGED if verdict.text == BROKEN else verdict.text), checked
     return verdict.text, checked
 
 

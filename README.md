@@ -291,7 +291,7 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     waiting, and the chat is told its write is kept, not that nothing is recorded. If
     `audit.db` cannot even be read for Doctor's check (another program holds it locked),
     the row fails saying the log could not be checked just now, with how many wait, and the
-    export refuses until it can be checked. At most 10,000 are kept;
+    usage export marks its rows not verified. At most 10,000 are kept;
   - if a kept write still cannot be written when TST Desk quits, it is lost. Quitting tries
     once more, waiting a fraction of a second on a lock so it stays inside the five-second
     shutdown limit; what is left is counted, and only the count and the time (no row data)
@@ -347,7 +347,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   - when the key store cannot be used
     ([`docs/configuration.md`](docs/configuration.md#the-audit-logs-integrity-key-no-setting)):
     "not verified" exports cover only rows written inside a recorded outage window, and an
-    unsigned row outside every window is a break, so the export refuses; a locked or timed-out
+    unsigned row outside every window is a break (the usage export still writes every row,
+    marked "changed since signed", and Doctor names the cause); a locked or timed-out
     keychain never makes `audit.key`. Nor does a run that cannot find the keychain helper on
     a folder that records the keychain keyed it (`audit.keychain-keyed`). With a keychain
     helper installed, a row signed with `audit.key` never verifies, so a log that key signed

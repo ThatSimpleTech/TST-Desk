@@ -19,7 +19,6 @@ from tests.audit_key_helpers import NO_SERVICE, Keyring, chained, jsonl, v8_log
 from tests.machine_helpers import Fleet, ask, window
 from tstd import audit_key, keychain, keychain_secret_tool
 from tstd.audit import AuditStore, audit_db_path
-from tstd.audit_chain import ChainBroken
 from tstd.audit_doctor import NO_SERVICE_FIX, UNANCHORED_FIX, audit_doctor_row
 from tstd.audit_files import publish_private
 from tstd.audit_integrity import VERIFIED
@@ -193,8 +192,8 @@ def test_an_edited_row_still_refuses_the_usage_export(
         assert export_jsonl(store, tmp_path / "before.jsonl") == 1
         assert jsonl(tmp_path / "before.jsonl")[0]["integrity"].startswith(NOT_VERIFIED)
         raw(db, "UPDATE turns SET tokens = 999 WHERE id = 3")
-        with pytest.raises(ChainBroken, match="was changed"):
-            export_csv(store, tmp_path / "refused.csv")
+        export_csv(store, tmp_path / "marked.csv")  # never refuses (0.5.14)
+        assert _all_marked(tmp_path / "marked.csv")
     finally:
         store.close()
     assert not (tmp_path / "refused.csv").exists()
@@ -213,8 +212,8 @@ def test_a_nulled_signature_with_no_outage_recorded_is_a_break(
         rehash(store, db, "turns", 3)
         report = store.verify_chain()
         assert report.first_bad is None and report.unsigned == 2
-        with pytest.raises(ChainBroken, match="carry no signature"):
-            export_jsonl(store, tmp_path / "refused.jsonl")
+        export_jsonl(store, tmp_path / "marked.jsonl")  # never refuses (0.5.14)
+        assert _all_marked(tmp_path / "marked.jsonl")
     finally:
         store.close()
 
@@ -271,3 +270,49 @@ def test_a_keychain_that_lost_only_its_key_never_trusts_a_planted_one(
         assert report.first_bad is not None
     finally:
         store.close()
+
+
+def _all_marked(path: object) -> bool:
+    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
+    import csv
+    import json
+
+    from tstd.audit_integrity import NOT_VERIFIED
+
+    text = Path(str(path)).read_text()
+    try:
+        rows = [json.loads(x) for x in text.splitlines()]
+    except ValueError:
+        rows = list(csv.DictReader(text.splitlines()))
+    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)
+
+
+def test_a_keychain_helper_installed_after_the_folder_key_signed_still_exports_usage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manager (0.5.14): the usage export never refuses; the rows are marked, Doctor says why.
+
+    No keychain helper at first: audit.key signs the log (rule D allows it).
+    Then a keychain helper answers: those rows no longer verify (as on main),
+    yet the usage export a 0.5.13 user always had still writes every row.
+    """
+    db = audit_db_path(tmp_path)
+    store = AuditStore(db)  # the conftest's keychain is unavailable: no helper
+    try:
+        store.record_session_attach("s1", "/ws", 1.0)
+        store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 0.5)
+        assert store.verify_chain().key_source == "file"
+    finally:
+        store.close()
+    FakeKeychain(monkeypatch)  # a keychain helper is installed, and answers
+    store = AuditStore(db)
+    try:
+        store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 0.25)
+        row = audit_doctor_row(store.verify_chain())
+        export_jsonl(store, tmp_path / "usage.jsonl")
+    finally:
+        store.close()
+    records = jsonl(tmp_path / "usage.jsonl")
+    assert len(records) == 2
+    assert all(str(r["integrity"]).startswith("integrity: not verified") for r in records)
+    assert row.status == "fail"

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.audit_key_helpers import chained, forge, refused, turns
+from tests.audit_key_helpers import chained, forge, marked_not_verified, turns
 from tstd import audit_key_store
 from tstd.audit import AuditStore
 from tstd.audit_chain import CHAINED_TABLES
@@ -68,7 +68,7 @@ def test_a_malformed_line_never_makes_a_break_pass(
         report = store.verify_chain()
         assert report.unsigned_outside == 2 and report.outage_lines_ignored == 1
         assert "1 line of audit.key-store-outages" in audit_doctor_row(report).detail
-        refused(store, tmp_path, OUTSIDE)
+        marked_not_verified(store, tmp_path, OUTSIDE)
     finally:
         store.close()
 

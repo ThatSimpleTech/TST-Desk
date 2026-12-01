@@ -18,7 +18,6 @@ import pytest
 from tests.audit_chain_helpers import FakeKeychain
 from tstd import keychain, keychain_secret_tool
 from tstd.audit import MIGRATIONS, AuditStore
-from tstd.audit_chain import ChainBroken
 from tstd.audit_hash import row_hash, sign
 from tstd.audit_key import IntegrityKey
 from tstd.audit_queries import export_jsonl
@@ -131,7 +130,16 @@ def turns(store: AuditStore, *indexes: int) -> None:
         store.append_turn("s1", i, "brain", 1, 0.5, 0.1, ts=time.time())
 
 
-def refused(store: AuditStore, tmp_path: Path, match: str) -> None:
-    with pytest.raises(ChainBroken, match=match):
-        export_jsonl(store, tmp_path / "refused.jsonl")
-    assert not (tmp_path / "refused.jsonl").exists()
+def marked_not_verified(store: AuditStore, tmp_path: Path, match: str) -> None:
+    """The usage export never refuses (0.5.14): every row is marked, Doctor names why."""
+    import json
+    import re
+
+    from tstd.audit_doctor import audit_doctor_row
+    from tstd.audit_integrity import NOT_VERIFIED
+
+    out = tmp_path / "marked.jsonl"
+    export_jsonl(store, out)
+    records = [json.loads(line) for line in out.read_text().splitlines()]
+    assert all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in records), records
+    assert re.search(match, audit_doctor_row(store.verify_chain()).detail)

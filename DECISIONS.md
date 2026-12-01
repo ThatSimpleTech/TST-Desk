@@ -22959,3 +22959,17 @@ usage export refuses. Until then Doctor's fixes (start the keyring, make the
 keychain available) lead there. The switch handled this case; it went with the
 switch.
 
+## 2026-12-01 — TD-5420: the usage export never refuses for integrity (the manager's decision)
+
+The manager, for 0.5.14: "The usage export never refuses. It's spend data, not
+the audit record. Whenever rows don't verify (a broken chain, rows read as
+changed, or a key store that's unavailable), it still exports every row, with
+the per-record integrity column saying which ... and Doctor names the cause."
+So `audit_queries._gate` returns the integrity value instead of raising: a real
+break reads "integrity: not verified, changed since signed", a check that could
+not read the log says so. A 0.5.13 user whose log `audit.key` signed before a
+keychain helper was installed keeps the usage export they always had. Rows that
+cannot be read at all (an unreadable kept file, a log held by another program
+while the rows are read) still stop it: there is nothing to write. The audit
+export's own rule is unchanged here pending the manager's answer.
+

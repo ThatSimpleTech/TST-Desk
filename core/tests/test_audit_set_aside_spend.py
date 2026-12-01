@@ -22,10 +22,9 @@ import pytest
 
 from tests.audit_chain_helpers import kept_files, raw
 from tstd.audit import AuditStore, audit_db_path
-from tstd.audit_chain import ChainBroken
 from tstd.audit_open import open_audit_store
 from tstd.audit_queries import export_csv, session_spend, usage_rollup
-from tstd.audit_spend import COSTS
+from tstd.audit_spend import COSTS, SpendUnreadable
 from tstd.audit_tamper import NOTE_FILE
 from tstd.daemon import Daemon
 
@@ -189,8 +188,8 @@ def test_the_export_adds_up_to_the_usage_report_and_names_each_rows_file(
         store.append_session("s1", "/ws", 1.0)
         store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 2.0, ts=time.time())
         (kept,) = kept_files(db)
-        with pytest.raises(ChainBroken):  # a set-aside not yet dealt with: nothing handed out
-            export_csv(store, tmp_path / "refused.csv")
+        export_csv(store, tmp_path / "marked.csv")  # never refuses (0.5.14): marked
+        assert _all_marked(tmp_path / "marked.csv")
         (tmp_path / NOTE_FILE).unlink()  # dealt with, as Doctor's fix says
         out = tmp_path / "calls.csv"
         assert export_csv(store, out) == 2
@@ -202,7 +201,22 @@ def test_the_export_adds_up_to_the_usage_report_and_names_each_rows_file(
         (row,) = usage_rollup(store, "session")
         assert sum(float(r["cost"]) for r in rows) == row.cost == 32.0
         kept.write_bytes(b"not a database at all")
-        with pytest.raises(ChainBroken, match=re.escape(kept.name)):
+        with pytest.raises(SpendUnreadable, match=re.escape(kept.name)):
             export_csv(store, tmp_path / "unreadable.csv")
     finally:
         store.close()
+
+
+def _all_marked(path: object) -> bool:
+    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
+    import csv
+    import json
+
+    from tstd.audit_integrity import NOT_VERIFIED
+
+    text = Path(str(path)).read_text()
+    try:
+        rows = [json.loads(x) for x in text.splitlines()]
+    except ValueError:
+        rows = list(csv.DictReader(text.splitlines()))
+    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)

@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from tests.audit_chain_helpers import add_column, kept_files, raw
-from tests.audit_key_helpers import chained, forge, refused, turns
+from tests.audit_key_helpers import chained, forge, marked_not_verified, turns
 from tstd import audit_key
 from tstd.audit import AuditStore
 from tstd.audit_chain import CHAINED_TABLES
@@ -61,7 +61,7 @@ def test_r3_a_row_dated_inside_a_closed_window_but_written_after_it_is_a_break(
         report = store.verify_chain()
         assert report.unsigned_outside == 1, "be6aa071: inside the window by its ts"
         assert OUTSIDE in audit_doctor_row(report).detail
-        refused(store, tmp_path, OUTSIDE)
+        marked_not_verified(store, tmp_path, OUTSIDE)
     finally:
         store.close()
 
@@ -97,7 +97,7 @@ def test_r4_a_window_forged_with_a_data_folder_key_vouches_for_nothing(
         forge(db, store, "turns", 3, None)
         report = store.verify_chain()
         assert report.unsigned_outside == 2 and not report.outage_lines_ignored
-        refused(store, tmp_path, OUTSIDE)
+        marked_not_verified(store, tmp_path, OUTSIDE)
     finally:
         store.close()
 

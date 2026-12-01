@@ -1645,7 +1645,8 @@ installed, and the OS keychain could not be used, so they cannot be vouched
 for") and both exports work, marked not verified. A log that `audit.key` signed
 before a keychain helper was installed is in that position: once the keychain
 answers, TST Desk makes its key there and the earlier rows read as changed, so
-Doctor fails and the usage export refuses. Moving such a log over is not part
+Doctor fails; the usage export still writes those rows, marked "changed since
+signed". Moving such a log over is not part
 of this version (TD-5429 in the backlog).
 
 On Linux, `secret-tool` fails at once when no secret service is running on the
@@ -1707,7 +1708,7 @@ runs; Doctor says how many are waiting, the chat is told its write is kept
 and retried (not that nothing is recorded), and at most 10,000 are kept. If
 `audit.db` cannot even be read for Doctor's check (another program holds it
 locked), Doctor's `audit` row fails saying the log could not be checked just
-now, with how many wait, and the export refuses until it can be. When TST
+now, with how many wait, and the usage export marks its rows not verified. When TST
 Desk quits it tries them once more, waiting a fraction of a second on a lock so
 quitting stays inside its five-second shutdown limit. Any it still cannot write
 are lost: only their count and the time (no row data) go into
@@ -1755,13 +1756,18 @@ unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
 only be checked there).
 
-The usage export refuses only when the chain is actually broken: a row that
-fails its link, hash or signature, a genesis that does not hold, a chain marker
-removed, a table whose columns changed, a log set aside as changed
-(`tampered`) or one SQLite could not open (`damaged`, which cannot be told from
-one damaged on purpose), or a kept file whose spend cannot be read (the export
-would understate it). It also waits while `audit.db` cannot be read for the
-check at all (another program holds it), since nothing was checked. Writes lost
+The usage export never refuses for integrity (the manager's decision for
+0.5.14: it is spend data a 0.5.13 user could always export, not the audit
+record). Every row is written with a per-record `integrity` value (the last CSV
+column), and Doctor names the cause. When the chain is actually broken (a row
+that fails its link, hash or signature, a genesis that does not hold, a chain
+marker removed, a table whose columns changed, a log set aside as changed
+(`tampered`) or one SQLite could not open (`damaged`)), the value is
+"integrity: not verified, changed since signed". When `audit.db` cannot be read
+for the check at all (another program holds it), it says so. Only rows that
+cannot be read at all stop it: a kept file whose spend cannot be read (the
+export would understate it), or `audit.db` held by another program while the
+rows themselves are read. Writes lost
 at a quit, a full disk or past the 10,000 do not stop it: they are not in the
 file to check. When the key store could not be used to verify the rows, the
 export works and says so: a chain that could not begin over an upgraded log's
@@ -1771,7 +1777,8 @@ rows written inside a recorded outage window. Rows whose key is not here while
 the key store answered are a break.
 
 "Not verified" covers only rows written inside a recorded outage window; an
-unsigned row outside every window is a break, and the export refuses. Outage
+unsigned row outside every window is a break, which the usage export marks
+"changed since signed". Outage
 windows are lines in `audit.key-store-outages` (0600) in the
 data folder, only ever appended to, times in full precision. A window covers
 rows by their place in the log, never by their time, since a row's time is as

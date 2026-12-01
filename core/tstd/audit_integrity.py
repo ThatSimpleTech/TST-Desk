@@ -47,6 +47,9 @@ VERIFIED = "integrity: verified"
 VERIFIED_FOLDER_KEY = "integrity: verified, with the key in the data folder"
 NOT_VERIFIED = "integrity: not verified"
 BROKEN = "integrity: broken"
+#: The usage export's word for a real break: it never refuses (the manager:
+#: "it's spend data, not the audit record"), and Doctor names the cause.
+CHANGED = "integrity: not verified, changed since signed"
 _KEY_STORE = "key store unavailable"
 _NEWER = "a log written by a newer TST Desk is read but cannot be checked here"
 _IN_MEMORY = "this run keeps its audit records in memory, so the log on disk was not checked"

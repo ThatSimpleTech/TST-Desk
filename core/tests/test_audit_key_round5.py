@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.audit_key_helpers import Keyring, chained, jsonl, refused, turns, v8_log
+from tests.audit_key_helpers import Keyring, chained, jsonl, marked_not_verified, turns, v8_log
 from tstd import audit_key, keychain
 from tstd.audit import AuditStore
 from tstd.audit_chain import CHAINED_TABLES
@@ -108,7 +108,7 @@ def test_a_planted_audit_key_re_signing_the_log_is_a_break_in_a_keychain_outage(
         report = store.verify_chain()
         assert report.first_bad is not None and report.first_bad.why == FOLDER_KEY_WHY
         assert audit_doctor_row(report).status == "fail"
-        refused(store, tmp_path, "data-folder key")
+        marked_not_verified(store, tmp_path, "data-folder key")
     finally:
         store.close()
 
@@ -154,7 +154,7 @@ def test_a_helper_installed_later_and_not_answering_refuses_no_export(
     try:
         report = store.verify_chain()
         assert report.first_bad is not None and report.first_bad.why == FOLDER_KEY_WHY
-        refused(store, tmp_path, "data-folder key")
+        marked_not_verified(store, tmp_path, "data-folder key")
     finally:
         store.close()
 
@@ -242,7 +242,7 @@ def test_an_unsigned_outage_genesis_edited_after_its_window_is_a_break(
         report = store.verify_chain()
         assert report.unsigned_outside > 0 or report.first_bad is not None
         assert audit_doctor_row(report).status == "fail"
-        refused(store, tmp_path, ".")
+        marked_not_verified(store, tmp_path, ".")
     finally:
         store.close()
 

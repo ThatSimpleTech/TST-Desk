@@ -14,7 +14,7 @@ import pytest
 
 from tests.audit_chain_helpers import assert_set_aside, fill, raw, rehash
 from tstd.audit import AuditStore
-from tstd.audit_chain import ChainBroken, ChainReport
+from tstd.audit_chain import ChainReport
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_hash import canonical, row_hash, sign
 from tstd.audit_key import IntegrityKey
@@ -116,9 +116,8 @@ def test_export_refuses_rows_whose_signatures_were_nulled(
     raw(db, "UPDATE model_calls SET mac = NULL, key_id = NULL")
     assert audit_doctor_row(store.verify_chain()).status == "fail"
     out = tmp_path / "out" / "usage.txt"
-    with pytest.raises(ChainBroken, match="no signature"):
-        export(store, out)  # type: ignore[operator]
-    assert not out.exists()
+    export(store, out)  # type: ignore[operator]
+    assert _all_marked(out)  # the usage export never refuses (0.5.14)
 
 
 def test_rows_whose_key_is_not_here_fail_doctor_and_export(
@@ -134,8 +133,8 @@ def test_rows_whose_key_is_not_here_fail_doctor_and_export(
     assert row.status == "fail"
     assert "could not be checked" in row.detail
     assert row.fix is not None and "Unlock the OS keychain and run Doctor again" in row.fix
-    with pytest.raises(ChainBroken, match="could not be checked"):
-        export_jsonl(store, tmp_path / "usage.jsonl")
+    export_jsonl(store, tmp_path / "usage.jsonl")
+    assert _all_marked(tmp_path / "usage.jsonl")
 
 
 def test_an_intact_log_still_exports(store: AuditStore, tmp_path: Path) -> None:
@@ -188,3 +187,18 @@ def test_an_unrepresentable_time_on_an_unsigned_row_does_not_break_doctor(since:
     report = ChainReport(5, None, 1, since, 0, "file", unsigned_outside=1)
     row = audit_doctor_row(report)
     assert row.status == "fail" and "carry no signature" in row.detail
+
+
+def _all_marked(path: object) -> bool:
+    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
+    import csv
+    import json
+
+    from tstd.audit_integrity import NOT_VERIFIED
+
+    text = Path(str(path)).read_text()
+    try:
+        rows = [json.loads(x) for x in text.splitlines()]
+    except ValueError:
+        rows = list(csv.DictReader(text.splitlines()))
+    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)
