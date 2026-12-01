@@ -134,12 +134,12 @@ def all_marked(path: object, word: str | None = None) -> bool:
     """Every record of a usage export is marked, never refused (0.5.14).
 
     Records of the checked ``audit.db`` carry exactly ``word`` (by default
-    the chain check's failure word); any other file's start "not verified".
+    the chain check's failure word); any other file's start with it.
     """
     import csv
     import json
 
-    from tstd.audit_integrity import CHECK_FAILED, NOT_VERIFIED
+    from tstd.audit_integrity import CHECK_FAILED
 
     want = CHECK_FAILED if word is None else word
     text = Path(str(path)).read_text()
@@ -150,7 +150,7 @@ def all_marked(path: object, word: str | None = None) -> bool:
     return bool(rows) and all(
         r["integrity"] == want
         if r["source"] == "audit.db"
-        else str(r["integrity"]).startswith(NOT_VERIFIED)
+        else str(r["integrity"]).startswith(want)
         for r in rows
     )
 

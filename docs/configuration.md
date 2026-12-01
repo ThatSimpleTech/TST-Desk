@@ -1763,9 +1763,9 @@ column), and Doctor names the cause. When the chain is actually broken (a row
 that fails its link, hash or signature, a genesis that does not hold, a chain
 marker removed, a table whose columns changed, a log set aside as changed
 (`tampered`) or one SQLite could not open (`damaged`)), the value is
-"integrity: not verified, the chain check failed" on the records read from
-`audit.db`; a kept file's records say only that they are not chain-checked,
-since the check did not cover them. When `audit.db` cannot be read for the
+"integrity: not verified, the chain check failed" on every record (the break
+may be in a kept or set-aside file; Doctor names where), and a kept file's
+records add that they are not chain-checked. When `audit.db` cannot be read for the
 check at all (another program holds it), it says so. The audit export never
 refuses either: it writes every row and names the break in its header, because
 the rows are the evidence. Only rows that

@@ -355,10 +355,14 @@ def test_the_audit_export_never_refuses_it_exports_every_row_and_names_the_break
     assert len(rows) == reply["rows"] == 2  # both model calls, the signed and the later one
 
 
-def test_a_kept_file_is_not_called_failed_when_only_audit_db_fails(
+def test_a_failed_check_marks_a_kept_files_records_without_calling_them_changed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review round 2: the checked log's failure said nothing of a kept file it never checked."""
+    """Review rounds 2 and 3: every record is marked, and none is called changed.
+
+    The break may lie in a kept or set-aside file (Doctor names where), so a
+    kept file's records carry the failure too, plus that they were not checked.
+    """
     import shutil
 
     from tstd.audit_integrity import CHECK_FAILED, NOT_VERIFIED
@@ -385,6 +389,7 @@ def test_a_kept_file_is_not_called_failed_when_only_audit_db_fails(
     records = jsonl(tmp_path / "usage.jsonl")
     by_source = {str(r["source"]): str(r["integrity"]) for r in records}
     assert by_source["audit.db"] == CHECK_FAILED
+    assert by_source[kept.name].startswith(CHECK_FAILED)
     assert by_source[kept.name].startswith(NOT_VERIFIED)
-    assert "chain check failed" not in by_source[kept.name]
-    assert kept.name in by_source[kept.name]
+    assert f"the rows read from {kept.name} are not chain-checked" in by_source[kept.name]
+    assert "changed" not in by_source[kept.name]

@@ -121,6 +121,33 @@ async def test_a_memory_only_runs_export_holds_the_files_and_this_runs_rows(
         await _disarm(daemon)
 
 
+async def test_a_memory_only_run_marks_every_record_when_a_set_aside_log_was_changed(
+    tmp_path: Path,
+) -> None:
+    """TD-5420 review round 3: in memory, a real break still marks the usage records."""
+    from tstd.audit_integrity import CHECK_FAILED
+    from tstd.audit_tamper import record_note
+
+    data = tmp_path / "data"
+    on_disk = AuditStore(audit_db_path(data))
+    on_disk.record_session_attach("s1", "/ws", 1.0)
+    call(on_disk, 1.0)
+    on_disk.close()
+    record_note(data, "audit.db.tampered-20250101T000000Z", "a trigger was added")
+    daemon = Daemon(data_dir=data)
+    daemon._audit_recovery = _memory_only()
+    memory = AuditStore(MEMORY)
+    memory.record_session_attach("s1", "/ws", 1.0)
+    call(memory, 2.0)
+    _arm(daemon, memory)
+    try:
+        rows = _exported(await daemon._usage_export("jsonl"))
+    finally:
+        await _disarm(daemon)
+    assert len(rows) == 2
+    assert all(str(r["integrity"]).startswith(CHECK_FAILED) for r in rows), rows
+
+
 # ── Item 3: 5 s while opening and migrating, 1 s once running ────────
 
 

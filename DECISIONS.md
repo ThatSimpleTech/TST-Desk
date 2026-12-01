@@ -22969,8 +22969,10 @@ So `audit_queries._gate` returns the integrity value instead of raising: a real
 break reads "integrity: not verified, the chain check failed" on `audit.db`'s
 records (not "changed since signed": the cause is not always an edit, e.g. a
 removed marker or a damaged set-aside file, and Doctor names it), a check that
-could not read the log says so. A kept file's records, which the check did not
-cover, say only that they are not chain-checked (review round 2). A 0.5.13 user whose log `audit.key` signed before a
+could not read the log says so. Every record carries that word, a kept file's
+adding that it is not chain-checked: the break may be in a kept or set-aside
+file, or the run may record in memory, so no record is spared it (review
+rounds 2 and 3); the word never claims the rows changed. A 0.5.13 user whose log `audit.key` signed before a
 keychain helper was installed keeps the usage export they always had. Rows that
 cannot be read at all (an unreadable kept file, a log held by another program
 while the rows are read) still stop it: there is nothing to write. The audit

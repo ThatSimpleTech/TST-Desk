@@ -289,7 +289,7 @@ def export_rows(
     the data folder of a store held in memory; ``in_memory`` says this run
     records in memory (a newer version's or an unwritable folder).
     """
-    from .audit_integrity import CHECK_FAILED, VERIFIED, downgraded
+    from .audit_integrity import downgraded
 
     integrity, checked = _gate(store, folder, in_memory)
     found = [
@@ -304,10 +304,11 @@ def export_rows(
         record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
         record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
         record["source"] = name
-        # A kept file is not checked: its records never read "verified", and
-        # the checked log's failure says nothing of them (review round 2).
-        own = VERIFIED if integrity == CHECK_FAILED else integrity
-        record["integrity"] = integrity if name == checked else downgraded(own, [name])
+        # A kept file is not checked: its records never read "verified". A
+        # failed check marks every record, since the break may be in a kept
+        # or set-aside file, or the run is in memory (review round 3); the
+        # word says the check failed, never that these rows changed.
+        record["integrity"] = integrity if name == checked else downgraded(integrity, [name])
         out.append(record)
     return out
 
