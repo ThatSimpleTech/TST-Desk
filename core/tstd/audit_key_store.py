@@ -154,6 +154,22 @@ def same_file(recorded: Mapping[str, str], now: LogNow) -> bool:
     return not recorded or any(now.marks.get(t) == h for t, h in recorded.items())
 
 
+def folder_window_here(data_dir: Path, key_id: str, now: LogNow) -> bool:
+    """Whether the folder key signed a window recorded on this audit.db (review round 8).
+
+    A data_folder log that only Doctor or an export ever touched holds no
+    signed row, but its window says the folder key was its key: the switch
+    must still run. Held to this file by its genesis marks, so the new log
+    after a switch never matches the old windows.
+    """
+    return any(
+        line.key_id == key_id
+        and line.marks
+        and any(now.marks.get(t) == h for t, h in line.marks.items())
+        for line in _lines(data_dir)
+    )
+
+
 def _read(data_dir: Path) -> tuple[list[Line], int]:
     """Every well-formed line, and how many others were passed over.
 

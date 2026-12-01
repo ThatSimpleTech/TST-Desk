@@ -34,6 +34,8 @@ class SwitchingStore(GuardedStore):
     def __init__(self, db_path: Path, key_store: KeyStore = "keychain") -> None:
         # Whether this store looked for a log the folder key signed (once a run).
         self._switch_looked = False
+        #: How many times this store set a folder-key log aside (review round 8).
+        self._switch_count = 0
         super().__init__(db_path, key_store)
 
     def _ensure_key_store(self) -> None:
@@ -62,7 +64,11 @@ class SwitchingStore(GuardedStore):
             # The keychain answered, so it decides: a folder record that it
             # keyed this folder is not true (review round 5, defect 4).
             forget_keychain_keyed(folder)
-            result = folder_key_check(self._conn, folder)
+            try:
+                result = folder_key_check(self._conn, folder)
+            except sqlite3.Error:
+                self._switch_looked = False  # a lock: look again later (review round 8)
+                return
             self._know_sessions()
             identity = self._identity
             self._drop()
@@ -74,6 +80,7 @@ class SwitchingStore(GuardedStore):
                 self._open_path()
                 return
             record_note(folder, kept.name, switch_why(result))
+            self._switch_count += 1
             # Moved for good: a later run never sets the new log aside as the
             # folder key's, even if the keychain will not keep its new key.
             note_keychain_keyed(folder)

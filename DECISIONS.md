@@ -22842,3 +22842,24 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   (the run mints nothing and is an outage) and the switch looks again later.
 - **A deeply nested `audit.tampered.json`** (a plant) raised RecursionError;
   it now reads as an unreadable note.
+
+## 2026-12-01 — TD-5420: review round 8 of the audit key store rules (Class B, within rules A-D)
+
+- **A window the folder key signed on this file also makes it the folder key's
+  log.** Round 7 asked for a signed row; a `data_folder` log that only Doctor or
+  an export touched holds none, only a window signed with `audit.key`, and then
+  never switched and refused for good. Held to the file by its genesis marks, so
+  the new log after a switch never matches the old windows.
+- **At the switch, a lock waits and damage is a break.** Any SQLite error read
+  as "the check could not run" (a warning, the export allowed); that wording is
+  kept for an unreadable `audit.key` only. A lock postpones the switch to a run
+  that can read; other errors record "broken at a page audit.db could not read".
+- **The structure check runs before the switch** in the Audit view and export
+  (a trigger added since the store opened is tampering, not a folder-key log),
+  and if the switch runs during the chain check (a lock cleared), the rows are
+  read again.
+- **The note says "the log at audit.db"**, not "the log the data-folder key
+  signed": after a keyring reset the file may be one the keychain's lost key
+  signed.
+- **Note text that is not UTF-8** (a planted lone surrogate, also on main) is
+  made writable on reading, so writing the note back never raises.

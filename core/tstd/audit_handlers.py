@@ -71,9 +71,18 @@ def _switch_first(store: AuditStore) -> None:
     The rows are read before the chain check runs; read first, the old log's
     rows went out under a checked audit.db, an edited one as verified.
     """
+    # The structure first, as before any read: a trigger added since the store
+    # opened is tampering, not a folder-key log (review round 8).
+    structure = getattr(store, "_ensure_structure", None)
+    if callable(structure):
+        structure()
     ensure = getattr(store, "_ensure_key_store", None)
     if callable(ensure):
         ensure()
+
+
+def _switches(store: AuditStore) -> int:
+    return int(getattr(store, "_switch_count", 0))
 
 
 def _failed(kind: str, text: str) -> str:
@@ -86,9 +95,14 @@ async def get_audit_rows(msg: GetAuditRows, read: StoreRead, folder: Path, in_me
 
     def _page(store: AuditStore) -> tuple[Page, AuditChainCheck | None]:
         _switch_first(store)
+        before = _switches(store)
         page = read_page(store, filters, msg.cursor, msg.page_size, folder)
         first = msg.cursor is None
-        return page, (_check(store, folder, in_memory, page.sources)[0] if first else None)
+        chain = _check(store, folder, in_memory, page.sources)[0] if first else None
+        if _switches(store) != before:
+            page = read_page(store, filters, msg.cursor, msg.page_size, folder)
+            chain = _check(store, folder, in_memory, page.sources)[0] if first else None
+        return page, chain
 
     try:
         found = await read(_page)
@@ -116,8 +130,15 @@ async def export_audit(msg: ExportAudit, read: StoreRead, folder: Path, in_memor
 
     def _rows(store: AuditStore) -> tuple[tuple[AuditChainCheck, str], list[AuditRow]]:
         _switch_first(store)
+        before = _switches(store)
         found = read_found(store, filters, folder)
-        return _check(store, folder, in_memory, found.sources), found.rows
+        checked = _check(store, folder, in_memory, found.sources)
+        if _switches(store) != before:
+            # The switch ran during the check (a lock cleared): read again, so
+            # no old-log row goes out as checked audit.db (review round 8).
+            found = read_found(store, filters, folder)
+            checked = _check(store, folder, in_memory, found.sources)
+        return checked, found.rows
 
     path = export_path(folder / "exports", msg.format)
     try:

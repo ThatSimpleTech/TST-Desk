@@ -60,8 +60,8 @@ KEPT_PREFIXES = (
 #: How the reason for the log the data-folder key signed begins; the check's
 #: result follows after "; ".
 FOLDER_KEY_WHY = (
-    "the audit key moved from the data folder to the OS keychain, so the log the "
-    "data-folder key signed was set aside and a new log begun"
+    "the audit key moved from the data folder to the OS keychain, so the log at "
+    "audit.db was set aside and a new log begun"
 )
 #: In a folder-key note, what the check found when it found a break.
 FOLDER_KEY_BROKEN = ": broken at "
@@ -313,8 +313,14 @@ def _parse(raw: object) -> tuple[TamperNote, ...] | None:
             return None
         if not isinstance(count, int) or isinstance(count, bool) or count < 1:
             return None
-        notes.append(TamperNote(kept_as, why, at, count))
+        # Text that is not UTF-8 (a planted lone surrogate) is made writable,
+        # or writing the note back raised and Doctor's row failed (review round 8).
+        notes.append(TamperNote(_clean(kept_as), _clean(why), _clean(at), count))
     return tuple(notes)
+
+
+def _clean(text: str) -> str:
+    return text.encode("utf-8", "replace").decode("utf-8")
 
 
 def read_notes(data_dir: Path) -> tuple[TamperNote, ...]:

@@ -61,8 +61,8 @@ FOLDER_KEY_FIX = (
 )
 #: The lead when the only set-aside is a folder-key log whose check found a break.
 _FOLDER_KEY_BROKEN_LEAD = (
-    "The audit log the data-folder key signed was set aside when the audit key moved to "
-    "the OS keychain, and the check made then found it broken"
+    "The audit log at audit.db was set aside when the audit key moved to the OS keychain, "
+    "and the check made then found it broken"
 )
 
 

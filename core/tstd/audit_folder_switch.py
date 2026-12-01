@@ -94,7 +94,14 @@ def folder_log_here(conn: sqlite3.Connection, data_dir: Path) -> bool | None:
     path = data_dir / KEY_FILE
     if not (path.exists() or path.is_symlink()):
         return False
-    return _signed_in(conn)
+    signed = _signed_in(conn)
+    if signed is not False:
+        return signed
+    from .audit_key_store import folder_window_here
+    from .audit_log_now import log_now
+
+    _, key = read_key_file(path)
+    return key is not None and folder_window_here(data_dir, key.key_id, log_now(conn, DATA_COLUMNS))
 
 
 def switch_due(conn: sqlite3.Connection, data_dir: Path) -> bool:
@@ -186,7 +193,14 @@ def folder_key_check(conn: sqlite3.Connection, data_dir: Path) -> str:
     try:
         return _verify(conn, data_dir, key, at)
     except sqlite3.Error as exc:
-        return f"{_COULD_NOT}: the chain check could not run at {at} ({said(exc)})"
+        if _locked(exc):
+            raise  # a lock: the switch waits for a run that can read it (review round 8)
+        # Damage is not "could not run", which means only an unreadable
+        # audit.key: what cannot be read cannot be vouched for (review round 8).
+        return (
+            f"verified with the folder key at {at}{FOLDER_KEY_BROKEN}a page audit.db "
+            f"could not read ({said(exc)})"
+        )
 
 
 def switch_why(result: str) -> str:
