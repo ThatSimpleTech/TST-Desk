@@ -22344,3 +22344,68 @@ field plus plumbing through dispatch; and the audit pairs a result, a card
 and a decision with its call by id, so the second call's row and result
 would still be ambiguous there. Two calls alike in one reply is a provider
 fault; showing both runs on their own, in both views, says what is known.
+
+---
+
+### TD-5427: a web view that cannot draw
+
+**The whole app is replaced, not the web view.** WebKitGTK reads
+`WEBKIT_DISABLE_COMPOSITING_MODE` once, in the UI process, and holds the
+answer for the life of that process, so a new web view would not see it. The
+host stops tstd and the embeddings sidecar as Quit does, releases the
+single-instance name and `exec`s its own binary with the same arguments. The
+process id stays, so a launcher, the AppImage runtime and tstd's
+`--parent-pid` still name the app, and there is no second instance to race.
+The wait for tstd has no limit of its own: a tstd still starting is stopped
+once it answers, so the next one finds the data folder free; the supervisor
+already bounds that start. The cost is that the old web view's helper
+processes stay as zombies until the relaunched app exits.
+
+**At most one relaunch per start.** The relaunched process carries
+`TST_DESK_COMPOSITING_RELAUNCH=<reason>`, read and removed before any thread
+starts. A process with that mark, or with the compositing variable set to
+anything at all, goes to the dialog instead. The updater drops the variable
+from the process that applies an update when the host set it, so the new
+version does not take it for the person's choice.
+
+**The ready signal is two animation frames after the root layout mounts**
+(`ui_painted`, main window only). The first callback runs before its frame is
+drawn; the second shows one was. It is evidence that the web process runs
+frames, not a reading of the pixels on screen.
+
+**N is 20 s** (`TST_DESK_PAINT_TIMEOUT_SECS` overrides it, for tests). A dead
+web process is acted on at once through WebKitGTK's
+`web-process-terminated`; Tauri reports that on Apple platforms only, so the
+host connects the signal itself. The timer is for a view that stays alive and
+silent. Healthy starts signalled in about 1 s on the test machine; the wait is
+long because a false positive restarts the app, and a second one ends it. A
+hidden or minimised window draws no frames, so it is not judged until shown.
+
+**After the first paint nothing is relaunched.** The requirement is a start
+that never draws. A later crash of the web process is logged.
+
+**The web process's last words come through a stderr relay.** WebKitGTK
+starts that process itself and it inherits the host's stderr. Before GTK
+starts, the host forks (twice, so no zombie) a small copier that passes
+stderr on unchanged and gives the host a second copy, from which the last
+abort or graphics-failure line is kept. A process rather than a thread: if the
+host aborts, its message still reaches the terminal, and no writer gets a
+broken pipe after the host exits.
+
+**The failing exit code is set by the host.** Tauri's `exit(code)` ends with
+status 0 on Linux whatever the code, so a quit after the dialog runs the same
+cleanup and calls `process::exit(1)`.
+
+**Doctor learns of it from the daemon's environment.** The host sets
+`TST_DESK_DISPLAY_NOTICE=<reason>` on the tstd it spawns; the daemon takes it
+out of its own environment and adds a `display` row (warn). No file, so no
+stale row after a normal start. A daemon the host attached to rather than
+spawned has no row.
+
+**The remedy does not cure every EGL failure.** Tested: with an EGL vendor
+file naming a missing library, the web process aborts with or without
+compositing, so that start ends in the dialog. A Mesa override that breaks GL
+context creation (`MESA_GLES_VERSION_OVERRIDE=1.0` with the Mesa vendor file)
+leaves the view silent with compositing and drawing without it; the smoke
+script uses one of each. No other variable is set: only the one asked for.
+
