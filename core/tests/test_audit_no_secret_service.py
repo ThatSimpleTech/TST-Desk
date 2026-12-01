@@ -7,8 +7,10 @@ real classification, from a runner that never starts a process.
 
 from __future__ import annotations
 
+import asyncio
 import csv
-from collections.abc import AsyncIterator
+import json
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,11 +23,14 @@ from tstd import audit_key, keychain, keychain_secret_tool
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_doctor import NO_SERVICE_FIX, UNANCHORED_FIX, audit_doctor_row
 from tstd.audit_files import publish_private
+from tstd.audit_handlers import export_audit
 from tstd.audit_integrity import VERIFIED
 from tstd.audit_key_store import OUTAGES_FILE
 from tstd.audit_queries import export_csv, export_jsonl
 from tstd.audit_verify import UNANCHORED_WHY
+from tstd.audit_wire import AuditFilters
 from tstd.daemon import Daemon
+from tstd.protocol import ExportAudit
 
 STDERRS = [
     NO_SERVICE,
@@ -316,3 +321,50 @@ def test_a_keychain_helper_installed_after_the_folder_key_signed_still_exports_u
     assert len(records) == 2
     assert all(str(r["integrity"]).startswith("integrity: not verified") for r in records)
     assert row.status == "fail"
+
+
+@pytest.mark.parametrize("fmt", ["jsonl", "csv"])
+def test_the_audit_export_never_refuses_it_exports_every_row_and_names_the_break(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt: str
+) -> None:
+    """The manager (0.5.14): the audit export stays as TD-5421 made it; the rows are the evidence.
+
+    Same late-helper case: the log no longer verifies, yet every row is
+    written and the header (JSONL) or chain columns (CSV) name the break.
+    """
+    db = audit_db_path(tmp_path)
+    store = AuditStore(db)
+    try:
+        store.record_session_attach("s1", "/ws", 1.0)
+        store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 0.5)
+    finally:
+        store.close()
+    FakeKeychain(monkeypatch)
+    store = AuditStore(db)
+    store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 0.25)
+
+    async def read(fn: Callable[[AuditStore], Any]) -> Any:
+        return fn(store)
+
+    try:
+        reply = json.loads(
+            asyncio.run(
+                export_audit(ExportAudit(format=fmt, filters=AuditFilters()), read, tmp_path, False)
+            )
+        )
+    finally:
+        store.close()
+    assert reply["type"] == "audit_exported", reply
+    assert reply["chain"]["status"] != "ok", reply["chain"]
+    path = Path(reply["path"])
+    if fmt == "jsonl":
+        head, *rows = jsonl(path)
+        assert head["chain"]["status"] == reply["chain"]["status"]
+        assert not str(head["integrity"]).startswith(VERIFIED)
+    else:
+        with path.open(newline="") as f:
+            lines = list(csv.reader(f))
+        rows = lines[3:]  # chain columns, chain values, row columns
+        assert lines[1][0] == reply["chain"]["status"]
+        assert not lines[1][-1].startswith(VERIFIED)
+    assert len(rows) == reply["rows"] == 2  # both model calls, the signed and the later one
