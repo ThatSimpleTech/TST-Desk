@@ -78,17 +78,11 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def _set_aside_broken(notes: Sequence[TamperNote]) -> bool:
-    """A set-aside log makes the check broken, but not an honest switch's folder-key log."""
-    return any(not n.folder_key or n.breaks for n in notes)
-
-
 def _status(report: ChainReport) -> ChainStatus:
     """The documented order: a changed or set-aside log is broken before anything else."""
     bad = report.first_bad
     unanchored = bad is not None and bad.why == UNANCHORED_WHY
-    broken = _set_aside_broken(report.set_aside)
-    if (bad is not None and not unanchored) or broken or report.unreadable:
+    if (bad is not None and not unanchored) or report.set_aside or report.unreadable:
         return "broken"
     if report.not_checked is not None or unanchored or report.unchecked:
         # Not checked just now, or the keychain could not be read to tell:
@@ -99,30 +93,15 @@ def _status(report: ChainReport) -> ChainStatus:
     return "ok"
 
 
-def _unchecked_text(names: list[str], notes: Sequence[TamperNote]) -> str:
-    """Why rows read from ``names`` are not vouched for; a folder-key log's recorded result."""
-    results = {n.kept_as: n.result for n in notes if n.folder_key}
-    plain = [n for n in names if n not in results]
-    parts: list[str] = []
-    if plain:
-        parts.append(
-            f"The rows read from {', '.join(plain)} are not chain-checked: only the log TST "
-            "Desk records in now is, so they cannot be vouched for."
-        )
-    parts += [
-        f"The rows read from {n} were checked when the audit key moved to the OS keychain, "
-        f"not here: {results[n]}."
-        for n in names
-        if n in results
-    ]
-    return " ".join(parts)
+def _unchecked_text(names: list[str]) -> str:
+    return (
+        f"The rows read from {', '.join(names)} are not chain-checked: only the log TST "
+        "Desk records in now is, so they cannot be vouched for."
+    )
 
 
 def _with_sources(
-    check: AuditChainCheck,
-    sources: Sequence[str],
-    checked: str | None,
-    notes: Sequence[TamperNote] = (),
+    check: AuditChainCheck, sources: Sequence[str], checked: str | None
 ) -> AuditChainCheck:
     """``check``, naming the files it covers; never ``ok`` with rows from one it does not.
 
@@ -137,7 +116,7 @@ def _with_sources(
     return check.model_copy(
         update={
             "status": status,
-            "detail": f"{check.detail.rstrip('.')}. {_unchecked_text(not_done, notes)}",
+            "detail": f"{check.detail.rstrip('.')}. {_unchecked_text(not_done)}",
             "checked_sources": done,
             "unchecked_sources": not_done,
         }
@@ -164,7 +143,7 @@ def chain_check(
         set_aside=[n.kept_as for n in rows.set_aside if n.kept_as],
         checked_at=_now(),
     )
-    return _with_sources(check, sources, checked, rows.set_aside)
+    return _with_sources(check, sources, checked)
 
 
 def in_memory_check(
@@ -178,21 +157,19 @@ def in_memory_check(
     a file cannot be read: a run in memory does not hide them (TD-5421,
     review round 2).
     """
-    status: ChainStatus = "broken" if _set_aside_broken(set_aside) or unreadable else "unchecked"
+    status: ChainStatus = "broken" if set_aside or unreadable else "unchecked"
     check = AuditChainCheck(
         status=status,
         detail=audit_in_memory_row(unreadable, None, set_aside).detail,
         set_aside=[n.kept_as for n in set_aside if n.kept_as],
         checked_at=_now(),
     )
-    return _with_sources(check, sources, None, set_aside)
+    return _with_sources(check, sources, None)
 
 
-def integrity_line(
-    check: AuditChainCheck, verdict: Integrity, notes: Sequence[TamperNote] = ()
-) -> str:
+def integrity_line(check: AuditChainCheck, verdict: Integrity) -> str:
     """``verdict``'s line, never "verified" with rows from a file no check covers."""
-    return downgraded(verdict.text, check.unchecked_sources, notes)
+    return downgraded(verdict.text, check.unchecked_sources)
 
 
 def _record(row: AuditRow) -> dict[str, Any]:

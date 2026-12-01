@@ -335,34 +335,24 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
   - the key lives in the OS keychain, one per data folder (`audit-integrity-key-<folder id>`),
     and is made only when the keychain says it holds none, so a failed read never replaces it.
     While the keychain holds it, only rows signed with it vouch: a row signed with a key in the
-    data folder fails, since anyone who can write that folder could have put one there. When
-    the keychain first makes its key for a folder whose log the folder key signed (back from
-    `audit.key_store: data_folder`, say), that log is checked once with the folder key and set
-    aside as `audit.db.folder-key-<stamp>`, the result in its note (Doctor and both exports
-    show it), and a new log begins;
+    data folder fails, since anyone who can write that folder could have put one there;
   - only on a computer with no keychain helper is the key `audit.key` in the data folder
     (0600), and Doctor says "integrity key not in the OS keychain": then anyone who can read
     that folder has the key, and a full backup of the data folder holds it too, so whoever has
     the backup could forge the log. An `audit.key` that cannot be read is never replaced; that
     run records unsigned rows. A locked keychain, or a Linux computer with no secret service
-    running, is an outage, not "no keychain": nothing is minted in its place, and Doctor says
-    "No secret service is running. Start your keyring once and restart TST Desk, or set
-    audit.key_store: data_folder." Setting `audit.key_store: data_folder` is the deliberate
-    choice to keep the key in `audit.key` alone, with the same exposure (a managed policy can
-    lock it either way);
-  - the four key store rules
-    ([`docs/configuration.md`](docs/configuration.md#audit)): (A) `audit.key_store:
-    data_folder` is ignored when the OS keychain already holds this folder's key or its
-    chain-begun record, or, while the keychain cannot answer, the folder records that the
-    keychain keyed it, and Doctor says so;
-    it applies only to folders the keychain has never keyed. (B) Switching from `data_folder` to `keychain`, the log the folder key signed is
-    checked once with that key, set aside as `audit.db.folder-key-<stamp>` with the result in
-    its note, and a new log begins with a new keychain key. (C) "Not verified" exports cover only rows written inside a
-    recorded outage window; an unsigned row outside every window is a break, and the export
-    refuses. (D) A locked or timed-out keychain never makes `audit.key`: rows are written
-    unsigned during the outage, and `audit.key` is made only on a computer with no keychain
-    helper, or with `data_folder`; with a keychain helper installed, a row signed with
-    `audit.key` never verifies;
+    running, is an outage, not "no keychain": nothing is minted in its place, and with no
+    secret service Doctor says "No secret service is running. Start your keyring once and
+    restart TST Desk.";
+  - when the key store cannot be used
+    ([`docs/configuration.md`](docs/configuration.md#the-audit-logs-integrity-key-no-setting)):
+    "not verified" exports cover only rows written inside a recorded outage window, and an
+    unsigned row outside every window is a break, so the export refuses; a locked or timed-out
+    keychain never makes `audit.key`. Nor does a run that cannot find the keychain helper on
+    a folder that records the keychain keyed it (`audit.keychain-keyed`). With a keychain
+    helper installed, a row signed with `audit.key` never verifies, so a log that key signed
+    before a helper was installed reads as changed once the keychain is used (moving it over
+    is TD-5429, not in this version);
   - a record that the log was chained (in the keychain, or `audit.chain-begun` in the data
     folder) stops anyone from making the chain start over on edited rows. It is copied to the
     keychain the first time TST Desk runs with a usable keychain. The file, like `audit.key`,

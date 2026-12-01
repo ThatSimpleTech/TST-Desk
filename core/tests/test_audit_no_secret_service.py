@@ -1,4 +1,4 @@
-"""No secret service, ``audit.key_store``, and the export gate (TD-5420, the 0.5.14 packaged check).
+"""No secret service and the export gate (TD-5420, the 0.5.14 packaged check).
 
 The keychain is never the real one: ``secret-tool``'s stderr is played
 through the real Linux lookup (``keychain_secret_tool.lookup``) and the
@@ -8,10 +8,7 @@ real classification, from a runner that never starts a process.
 from __future__ import annotations
 
 import csv
-import os
-import stat
-import sys
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -21,19 +18,15 @@ from tests.audit_chain_helpers import FakeKeychain, raw, rehash
 from tests.audit_key_helpers import NO_SERVICE, Keyring, chained, jsonl, v8_log
 from tests.machine_helpers import Fleet, ask, window
 from tstd import audit_key, keychain, keychain_secret_tool
-from tstd import config as config_module
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_chain import ChainBroken
 from tstd.audit_doctor import NO_SERVICE_FIX, UNANCHORED_FIX, audit_doctor_row
 from tstd.audit_files import publish_private
-from tstd.audit_integrity import VERIFIED, VERIFIED_FOLDER_KEY
+from tstd.audit_integrity import VERIFIED
 from tstd.audit_key_store import OUTAGES_FILE
 from tstd.audit_queries import export_csv, export_jsonl
-from tstd.audit_tamper import read_notes
 from tstd.audit_verify import UNANCHORED_WHY
-from tstd.config import config_from_data, default_config_yaml
 from tstd.daemon import Daemon
-from tstd.managed_policy import parse_policy
 
 STDERRS = [
     NO_SERVICE,
@@ -127,7 +120,7 @@ def test_a_locked_keychain_keeps_its_own_fix(
         store.close()
 
 
-# ── The manager's two scenarios, through the daemon ──────────────────────
+# ── The manager's scenario, through the daemon ───────────────────────────
 
 
 @pytest.fixture
@@ -139,10 +132,10 @@ async def fleet(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Fleet]:
         await running.close()
 
 
-async def _doctor_and_exports(daemon: Daemon) -> tuple[dict[str, Any], Path, Path]:
+async def _doctor_and_exports(daemon: Daemon, fmt: str) -> tuple[dict[str, Any], Path, Path]:
     async with window(daemon) as ws:
         report = await ask(ws, {"type": "run_diagnostics"}, "diagnostics_report")
-        usage = await ask(ws, {"type": "export_usage", "format": "jsonl"}, "usage_exported")
+        usage = await ask(ws, {"type": "export_usage", "format": fmt}, "usage_exported")
         audit = await ask(ws, {"type": "export_audit", "format": "jsonl"}, "audit_exported")
     assert usage["type"] == "usage_exported", usage
     assert audit["type"] == "audit_exported", audit
@@ -150,19 +143,18 @@ async def _doctor_and_exports(daemon: Daemon) -> tuple[dict[str, Any], Path, Pat
     return row, Path(usage["path"]), Path(audit["path"])
 
 
-async def test_no_secret_service_then_data_folder(
+async def test_an_upgraded_log_with_no_secret_service_exports_and_heals(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fleet: Fleet
 ) -> None:
-    """The manager's scenarios: an upgraded 0.5.13 log with no secret service, then data_folder."""
+    """A 0.5.13 log upgraded with no secret service; then the keyring is started."""
     data = tmp_path / "data"
     v8_log(audit_db_path(data))
     ring = Keyring(monkeypatch)
     daemon = await fleet.start(data)
-    row, usage, audit = await _doctor_and_exports(daemon)
+    row, usage, audit = await _doctor_and_exports(daemon, "jsonl")
     assert row["status"] == "fail"
     assert row["fix"] == (
-        "No secret service is running. Start your keyring once and restart TST Desk, "
-        "or set audit.key_store: data_folder."
+        "No secret service is running. Start your keyring once and restart TST Desk."
     )
     (call,) = jsonl(usage)
     assert call["cost"] == 0.5 and call["source"] == "audit.db"
@@ -170,71 +162,21 @@ async def test_no_secret_service_then_data_folder(
     head = jsonl(audit)[0]
     assert head["integrity"] == call["integrity"]
     assert head["chain"]["status"] == "unchecked"
+    _, usage, _ = await _doctor_and_exports(daemon, "csv")
+    with usage.open(newline="") as f:
+        header, record = list(csv.reader(f))
+    assert header[-1] == "integrity" and record[-1].startswith(NOT_VERIFIED)
     assert not (data / audit_key.KEY_FILE).exists()
+    assert not ring.items
     await fleet.stop(daemon)
 
-    config = data / "config.yaml"
-    text = config.read_text(encoding="utf-8")
-    assert "key_store: keychain" in text
-    config.write_text(text.replace("key_store: keychain", "key_store: data_folder"), "utf-8")
-    config_module.cached_config.cache_clear()
-    ring.asked = 0
-    daemon = await fleet.start(data)
-    assert daemon._audit_key_store == "data_folder"
-    row, usage, audit = await _doctor_and_exports(daemon)
-    assert row["status"] == "warn", row
-    assert "integrity key not in the OS keychain" in row["detail"]
-    assert "audit.key_store: data_folder chose" in row["detail"]
-    assert [c["integrity"] for c in jsonl(usage)] == [VERIFIED_FOLDER_KEY]
-    assert jsonl(audit)[0]["integrity"] == VERIFIED_FOLDER_KEY
-    assert jsonl(audit)[0]["chain"]["status"] == "ok"
-    assert ring.asked and not ring.items, "rule A reads the keychain, never writes it"
-    key = data / audit_key.KEY_FILE
-    assert key.exists()
-    last = (data / OUTAGES_FILE).read_text().splitlines()[-1]
-    assert last.startswith("window "), "the folder key closed the outage"
-    if sys.platform != "win32":
-        assert stat.S_IMODE(os.stat(key).st_mode) == 0o600
-
-
-def _set_key_store(data: Path, old: str, new: str) -> None:
-    config = data / "config.yaml"
-    text = config.read_text(encoding="utf-8")
-    config.write_text(text.replace(f"key_store: {old}", f"key_store: {new}"), "utf-8")
-    config_module.cached_config.cache_clear()
-
-
-async def test_then_the_keyring_starts_and_the_folder_key_log_is_set_aside(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fleet: Fleet
-) -> None:
-    """The manager's switch, continuing the scenarios: Doctor and both exports show the check."""
-    data = tmp_path / "data"
-    v8_log(audit_db_path(data))
-    ring = Keyring(monkeypatch)
-    daemon = await fleet.start(data)  # no secret service: an outage
-    await _doctor_and_exports(daemon)
-    await fleet.stop(daemon)
-    _set_key_store(data, "keychain", "data_folder")
-    daemon = await fleet.start(data)  # the folder key signs
-    await _doctor_and_exports(daemon)
-    await fleet.stop(daemon)
-    _set_key_store(data, "data_folder", "keychain")
     ring.gone = False
     daemon = await fleet.start(data)
-    row, usage, audit = await _doctor_and_exports(daemon)
-    (note,) = read_notes(data)
-    assert note.kept_as.startswith("audit.db.folder-key-") and note.result.endswith(": intact")
-    assert row["status"] == "warn", row
-    assert note.result in row["detail"] and "Nothing was changed" in row["fix"]
-    (call,) = jsonl(usage)
-    assert call["source"] == note.kept_as
-    assert call["integrity"] == (
-        f"integrity: not verified, the rows read from {note.kept_as}: {note.result}"
-    )
-    head = jsonl(audit)[0]
-    assert head["chain"]["status"] == "unchecked"
-    assert note.result in head["chain"]["detail"] and note.result in head["integrity"]
-    assert note.kept_as in head["chain"]["unchecked_sources"]
+    row, usage, audit = await _doctor_and_exports(daemon, "jsonl")
+    assert row["status"] == "ok", row
+    assert [c["integrity"] for c in jsonl(usage)] == [VERIFIED]
+    assert jsonl(audit)[0]["integrity"] == VERIFIED
+    assert not (data / audit_key.KEY_FILE).exists()
 
 
 # ── The gate: only a real break refuses ──────────────────────────────────
@@ -309,37 +251,7 @@ def test_an_intact_keychain_log_says_verified(
     assert jsonl(tmp_path / "usage.jsonl")[0]["integrity"] == VERIFIED
 
 
-# ── Switching back to the keychain ───────────────────────────────────────
-
-
-def test_switching_back_to_the_keychain_sets_the_folder_key_log_aside(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = tmp_path / "audit.db"
-    v8_log(db)
-    ring = Keyring(monkeypatch)
-    ring.gone = False
-    store = AuditStore(db, "data_folder")
-    try:
-        store.append_turn("s1", 2, "brain", 1, 0.5, 0.1, ts=1500.0)
-        report = store.verify_chain()
-        assert report.ok and report.key_source == "file" and report.key_store == "data_folder"
-    finally:
-        store.close()
-    assert not ring.items, "rule A only reads the keychain"
-    store = AuditStore(db)
-    try:
-        store.append_turn("s1", 3, "brain", 1, 0.5, 0.1, ts=1600.0)
-        report = store.verify_chain()
-        assert report.first_bad is None and report.key_source == "keychain", report.first_bad
-        assert audit_doctor_row(report).status == "warn"
-    finally:
-        store.close()
-    assert audit_key.read_key_file(tmp_path / audit_key.KEY_FILE)[1] is not None, "left as is"
-    (note,) = read_notes(tmp_path)
-    assert note.kept_as.startswith("audit.db.folder-key-")
-    assert note.result.startswith("verified with the folder key at ")
-    assert note.result.endswith(": intact")
+# ── A planted key ────────────────────────────────────────────────────────
 
 
 def test_a_keychain_that_lost_only_its_key_never_trusts_a_planted_one(
@@ -359,40 +271,3 @@ def test_a_keychain_that_lost_only_its_key_never_trusts_a_planted_one(
         assert report.first_bad is not None
     finally:
         store.close()
-
-
-# ── A managed policy locks it ────────────────────────────────────────────
-
-POLICY = Path("/etc/tst-desk/policy.yaml")
-
-
-def _locked(monkeypatch: pytest.MonkeyPatch) -> None:
-    lock = "lock:\n  audit.key_store: data_folder\n"
-    monkeypatch.setattr(config_module, "read_policy", lambda: parse_policy(lock, POLICY))
-
-
-def test_a_policy_lock_pins_audit_key_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    _locked(monkeypatch)
-    import yaml
-
-    data = yaml.safe_load(default_config_yaml())
-    assert data["audit"]["key_store"] == "keychain"
-    config = config_from_data(data, Path("config.yaml"))
-    assert config.audit.key_store == "data_folder"
-    assert config.managed_overrides == ["audit.key_store"]
-
-
-async def test_a_locked_key_store_is_used_and_shown_managed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fleet: Fleet
-) -> None:
-    _locked(monkeypatch)
-    start: Callable[..., Any] = fleet.start
-    daemon: Daemon = await start(tmp_path / "data")
-    assert daemon._audit_key_store == "data_folder"
-    async with window(daemon) as ws:
-        view = await ask(ws, {"type": "get_config_editor"}, "config_editor")
-        edit = {"type": "set_config_value", "path": ["audit", "key_store"], "value": "keychain"}
-        refused = await ask(ws, edit, "config_value_rejected")
-    assert ["audit", "key_store"] in view["managed_paths"]
-    assert view["values"]["audit"]["key_store"] == "data_folder"
-    assert refused["code"] == "managed" and str(POLICY) in refused["message"]

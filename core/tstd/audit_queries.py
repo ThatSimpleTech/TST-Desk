@@ -31,7 +31,6 @@ from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
 
 if TYPE_CHECKING:
-    from .audit_tamper import TamperNote
     from .cost import PriorSpend
 
 Scope = Literal["turn", "session", "day", "tier"]
@@ -244,9 +243,7 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]
     return out
 
 
-def _gate(
-    store: AuditStore, folder: Path | None, in_memory: bool
-) -> tuple[str, str | None, tuple[TamperNote, ...]]:
+def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str, str | None]:
     """The integrity line; :class:`ChainBroken`, with Doctor's words, when the chain is broken.
 
     By the manager's decision (TD-5420), only a real break refuses: a bad
@@ -258,8 +255,7 @@ def _gate(
     whose log is in memory has no chain on disk to check.
 
     Also the source the check covered: ``audit.db``, or None when it covered
-    none (a run in memory, or a failed set-aside that left the log in memory),
-    and the set-aside notes (a folder-key log's records carry its result).
+    none (a run in memory, or a failed set-aside that left the log in memory).
     """
     import dataclasses
 
@@ -276,13 +272,12 @@ def _gate(
         detail = audit_in_memory_row(unreadable, None, notes).detail
     else:
         report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
-        notes = report.set_aside
         verdict = of_report(report)
         checked = None if is_memory(store._live) else "audit.db"
         detail = audit_doctor_row(report).detail
     if verdict.refuse:
         raise ChainBroken(detail)
-    return verdict.text, checked, notes
+    return verdict.text, checked
 
 
 def export_rows(
@@ -302,7 +297,7 @@ def export_rows(
     """
     from .audit_integrity import downgraded
 
-    integrity, checked, notes = _gate(store, folder, in_memory)
+    integrity, checked = _gate(store, folder, in_memory)
     found = [
         (ts, name, rowid, row)
         for name, rows in read_each(store, _calls, folder)
@@ -316,7 +311,7 @@ def export_rows(
         record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
         record["source"] = name
         # A kept file is not checked: its records never read "verified".
-        record["integrity"] = integrity if name == checked else downgraded(integrity, [name], notes)
+        record["integrity"] = integrity if name == checked else downgraded(integrity, [name])
         out.append(record)
     return out
 

@@ -29,7 +29,6 @@ from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, ChainBroken
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
 from tstd.audit_key_file import parse_key
 from tstd.audit_queries import export_csv, export_jsonl
-from tstd.audit_tamper import read_notes
 
 posix_only = pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
 
@@ -266,40 +265,26 @@ def test_no_key_store_at_all_still_records_unsigned_rows(db: Path) -> None:
         store.close()
 
 
-def test_file_signed_rows_are_set_aside_once_the_keychain_holds_the_key(
+def test_file_signed_rows_fail_once_the_keychain_holds_the_key(
     store: AuditStore, db: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A keychain helper newly installed: the folder key's log is checked and set aside (TD-5420).
+    """Rows signed while the keychain could not be used no longer vouch once it can.
 
-    The keychain, asked for the first time, holds nothing of this folder, so
-    the file key's log is checked with it once, kept as
-    ``audit.db.folder-key-<stamp>`` with the result in its note, and a new
-    log begins with the keychain's own key (review round 4, the manager's
-    set-aside). A row of the new log re-signed with the file key fails, as a
-    key someone put in the data folder would (review round 1, item 1).
+    They cannot be told apart from rows someone re-signed with a key they
+    put in the data folder (review round 1, item 1).
     """
     store.close()
     keychain = FakeKeychain(monkeypatch)
     again = AuditStore(db)
     try:
         again.append_turn("s1", 4, "brain", 1, 0.5, 0.1, ts=2000.0)
-        ids = {
-            r[0] for r in again._conn.execute("SELECT key_id FROM turns WHERE key_id IS NOT NULL")
-        }
-        assert len(ids) == 1
+        ids = [r[0] for r in again._conn.execute("SELECT key_id FROM turns ORDER BY id")]
+        assert len(set(ids)) == 2
         assert keychain.key_for("audit-integrity-key-") is not None
-        assert keychain.key_for("audit-folder-key-") is None
-        (note,) = read_notes(db.parent)
-        assert note.folder_key and note.result.endswith(": intact"), note
         report = again.verify_chain()
-        assert report.first_bad is None and report.key_source == "keychain", report.first_bad
-        assert audit_doctor_row(report).status == "warn"
-        again.append_turn("s1", 5, "brain", 1, 0.5, 0.1, ts=2100.0)
-        last = again._conn.execute("SELECT MAX(id) FROM turns").fetchone()[0]
-        folder_key = audit_key.read_key_file(db.parent / audit_key.KEY_FILE)[1]
-        rehash(again, db, "turns", last, folder_key)
-        report = again.verify_chain()
-        assert report.first_bad is not None and report.first_bad.rowid == last
+        assert report.key_source == "keychain"
+        assert report.first_bad is not None
+        assert report.first_bad.table == "sessions"
         assert "data-folder key" in report.first_bad.why
         assert audit_doctor_row(report).status == "fail"
     finally:

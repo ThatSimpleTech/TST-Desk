@@ -53,7 +53,6 @@ from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
 from .audit_handlers import export_audit, get_audit_rows
-from .audit_key import KeyStore
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -1480,9 +1479,6 @@ class Daemon:
         self.folder_trust.set_project_lookup(self._project_of_workspace)
         bind_folder_trust(self.folder_trust)
         self._audit_recovery: Recovery | None = None
-        # Where the audit integrity key is kept (TD-5420), as at start: the
-        # writer and every reader of this run use the same store.
-        self._audit_key_store: KeyStore = self.config.audit.key_store
         # When set, a watchdog task shuts the daemon down if this host dies.
         self._parent_pid = parent_pid
         self._parent_poll_interval = 1.0
@@ -2987,7 +2983,7 @@ class Daemon:
         if read_only() is not None:
             return AuditStore(MEMORY)
         store, self._audit_recovery = open_audit_store(
-            self.data_dir, earlier_version=self._earlier_format, key_store=self._audit_key_store
+            self.data_dir, earlier_version=self._earlier_format
         )
         return store
 
@@ -3041,7 +3037,7 @@ class Daemon:
         # A run whose audit log is in memory has nothing on disk to read.
         if self._audit_in_memory():
             return AuditStore(MEMORY)
-        return AuditStore(audit_db_path(self.data_dir), self._audit_key_store)
+        return AuditStore(audit_db_path(self.data_dir))
 
     async def _prior_spend(self, session_id: str) -> PriorSpend:
         """What *session_id* spent before now (JOURNEY1-14). Raises if unreadable.

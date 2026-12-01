@@ -38,7 +38,6 @@ lock:
   shell.read_only.enabled: false
   remote.bind: ""                # remote attach stays off
   policy.skip_all: false         # "Skip all approvals" stays off
-  audit.key_store: keychain      # the audit key stays in the OS keychain
 allow:
   model_hosts: [api.openai.com, models.example.org]
   mcp_servers: [github, "npx -y @modelcontextprotocol/server-filesystem"]
@@ -83,12 +82,7 @@ unreadable.
   (`presets.<name>.brain_every_message`). Pinning `active_preset` needs that
   model to be on the computer; it cannot then be removed, and "Add a model"
   is refused (it makes the new one the default). A copy made with Duplicate
-  is allowed, since it does not become the default. `audit.key_store` locks
-  where the audit log's integrity key is kept: `keychain` keeps a person from
-  moving it into the data folder, and `data_folder` sets it for computers
-  with no secret service (`docs/configuration.md`, `audit`). It is read when
-  TST Desk starts, so a changed lock applies at the next start.
-  `policy.skip_all` is the one key
+  is allowed, since it does not become the default. `policy.skip_all` is the one key
   that is not in `config.yaml`: it pins the "Skip all approvals" switch. A
   lock that names a key this version does not know, pins a value the key
   does not take, or does not fit this computer's `config.yaml` (a key of a
@@ -123,28 +117,17 @@ unreadable.
 
 ## The audit key store
 
-Locking `audit.key_store` decides where the audit log's integrity key is
-kept; these four rules decide what each choice can and cannot do
-(`docs/configuration.md`, `audit`; B as the manager replaced it in TD-5420's
-review round 4):
+No policy key sets where the audit log's integrity key is kept: it is the OS
+keychain, or `audit.key` in the data folder on a computer with no keychain
+helper (`docs/configuration.md`, "The audit log's integrity key"). When the key
+store cannot be used:
 
-- **A.** `audit.key_store: data_folder` is ignored when the OS keychain already
-  holds this folder's key or its chain-begun record, or the folder records that
-  the keychain keyed it, and Doctor says so; it applies only to folders the
-  keychain has never keyed.
-- **B.** Switching from `data_folder` to `keychain`, the log the folder key
-  signed is checked once with that key, set aside as
-  `audit.db.folder-key-<stamp>` with the result in its note, and a new log
-  begins with a new keychain key.
-- **C.** "Not verified" exports cover only rows written inside a recorded
-  outage window; an unsigned row outside every window is a break, and the
-  export refuses.
-- **D.** A locked or timed-out keychain never makes `audit.key`: rows are
-  written unsigned during the outage, and `audit.key` is made only on a
-  computer with no keychain helper, or with `data_folder`.
-
-So a `data_folder` lock on a computer whose keychain already keyed a data
-folder leaves that folder's key in the keychain.
+- "Not verified" exports cover only rows written inside a recorded outage
+  window; an unsigned row outside every window is a break, and the export
+  refuses.
+- A locked or timed-out keychain, or one with no secret service, never makes
+  `audit.key`: rows are written unsigned during the outage, and `audit.key` is
+  made only on a computer with no keychain helper.
 
 ## When it cannot be read
 

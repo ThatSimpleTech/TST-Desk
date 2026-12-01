@@ -1,21 +1,19 @@
 """The integrity key as ``audit.key`` in the data folder (TD-5420).
 
-Made only when this computer has no keychain helper, or with
-``audit.key_store: data_folder``: created 0600, complete before it appears,
-and never replaced once it exists (:mod:`tstd.audit_key`).
+Made only when this computer has no keychain helper: created 0600,
+complete before it appears, and never replaced once it exists
+(:mod:`tstd.audit_key`).
 
 Also the record that the OS keychain keyed this folder,
-``audit.keychain-keyed`` (review round 4, defect 4): written when the
-keychain first holds the folder's key or its chain-begun record, or the log
-the folder key signed is set aside for it (:mod:`tstd.audit_folder_switch`),
-and again by any run that reads the key there and finds the record gone.
-It counts only when the keychain cannot answer (review round 5, defect 4:
-when the keychain answers, it decides); then, present, the key in the data
-folder never signs (rule A). A regular file at its path counts, even one
-that cannot be read; anything else there (a FIFO, a link, a folder) is not
-the record, is ignored and Doctor names it (round 5, defect 3). A run whose
-keychain answers that it never keyed this folder removes the record
-(:func:`forget_keychain_keyed`).
+``audit.keychain-keyed``: written when the keychain first holds the folder's
+key or its chain-begun record, and again by any run that reads the key there
+and finds the record gone. Rule D needs it: the helper is found on ``PATH``,
+so a run that only cannot find it looks like a computer with none. With the
+record present the key in the data folder is neither made, used nor trusted,
+so no key is minted by accident on a folder the keychain keyed. A regular
+file at its path counts, even one that cannot be read; anything else there
+(a FIFO, a link, a folder) is not the record, is ignored and Doctor names it
+(review round 5, defect 3).
 """
 
 from __future__ import annotations
@@ -36,7 +34,7 @@ from .logging import get_logger
 log = get_logger("tstd.audit_key")
 
 KEY_FILE = "audit.key"
-#: The record that the OS keychain keyed this folder (rule A).
+#: The record that the OS keychain keyed this folder (rule D).
 KEYED_FILE = "audit.keychain-keyed"
 KeySource = Literal["keychain", "file"]
 FileState = Literal["absent", "ok", "unreadable"]
@@ -136,29 +134,6 @@ def keyed_record_ignored(data_dir: Path) -> bool:
     return side_kind(data_dir / KEYED_FILE) == "not_regular"
 
 
-def forget_keychain_keyed(data_dir: Path) -> None:
-    """Remove the record: the keychain answered that it never keyed this folder. Never raises.
-
-    Left in place it would, on a later run whose keychain cannot answer,
-    keep the key in the data folder from signing and make the rows it signed
-    read as changed (review round 5, defect 4).
-    """
-    path = data_dir / KEYED_FILE
-    if side_kind(path) == "absent":
-        return
-    try:
-        path.unlink()
-    except FileNotFoundError:
-        return
-    except OSError as exc:
-        log.warning(
-            "could not remove the data folder's record that the OS keychain keyed it",
-            extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},
-        )
-        return
-    log.warning("the OS keychain never keyed this data folder: its record saying so was removed")
-
-
 def note_keychain_keyed(data_dir: Path) -> None:
     """Record that the OS keychain keyed this folder, unless it is recorded. Never raises."""
     if keychain_keyed(data_dir):
@@ -168,7 +143,7 @@ def note_keychain_keyed(data_dir: Path) -> None:
     except FileExistsError:
         return  # another opener recorded it first
     except OSError as exc:
-        # Rule A then rests on the keychain and the log's signatures, as before.
+        # Rule D then rests on the keychain helper being found, as without it.
         log.warning(
             "could not record in the data folder that the OS keychain keyed it",
             extra={"extra_fields": {"error": exc.strerror or type(exc).__name__}},

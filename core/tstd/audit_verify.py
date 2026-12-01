@@ -63,22 +63,18 @@ class Verifier:
         self._keys = {k.key_id: k for k in trusted}
         distrusted = ring.file is not None and not folder
         self._folder_key_id = ring.file.key_id if distrusted and ring.file else None
-        # The log it signed waits to be set aside and the keychain cannot say
-        # whether it keyed this folder: its rows are not verified, not a break.
-        self._folder_waiting = ring.folder_waiting and not self._from_keychain
+        # No key store this run, and no record that the keychain keyed the
+        # folder: rows it signed are not verified, not a break.
+        self._file_unconfirmed = ring.file_unconfirmed and not self._from_keychain
         self._windows = windows
         self._used: dict[Window, None] = {}
         self.rows = 0
         self.unsigned = 0
         self.unsigned_outside = 0
-        #: The first unsigned row outside every window: (table, rowid; None: its genesis).
-        self.first_outside: tuple[str, int | None] | None = None
         self.unsigned_since: float | None = None
         self.unchecked = 0
-        #: Of ``unchecked``, rows the waiting folder-key log's key signed.
-        self.folder_unchecked = 0
-        #: The first row signed with a key not here: (table, rowid; None: its genesis).
-        self.first_unchecked: tuple[str, int | None] | None = None
+        #: Of ``unchecked``, rows signed with the unconfirmed ``audit.key``.
+        self.file_key_unchecked = 0
 
     def outages_used(self) -> tuple[tuple[float, float | None], ...]:
         """The windows unsigned rows fell in, oldest first; an open one after a closed one.
@@ -144,22 +140,20 @@ class Verifier:
             self.unsigned += 1
             if not self._in_window(table, rowid, when):
                 self.unsigned_outside += 1
-                self.first_outside = self.first_outside or (table, rowid)
             return None
         if not _is_hex(mac, HEX64) or not _is_hex(key_id, HEX16):
             return BadRow(table, rowid, "has a malformed signature")
         key = self._keys.get(key_id)
         if key is None:
-            if key_id == self._folder_key_id and self._folder_waiting:
+            if key_id == self._folder_key_id and self._file_unconfirmed:
                 self.unchecked += 1
-                self.folder_unchecked += 1
+                self.file_key_unchecked += 1
                 return None
             if key_id == self._folder_key_id:
                 return BadRow(table, rowid, FOLDER_KEY_WHY)
             if self._from_keychain:
                 return BadRow(table, rowid, "is signed with an integrity key this computer lacks")
             self.unchecked += 1
-            self.first_unchecked = self.first_unchecked or (table, rowid)
             return None
         if not mac_matches(key, message, mac):
             return BadRow(table, rowid, "has a signature that does not match its contents")
@@ -230,7 +224,7 @@ def check(
     the newest rowids then (what bounds a later outage window, rule C).
     """
     folder = chain.data_dir
-    ring = known_keys(folder, info.key, info.store, info.folder_waiting)
+    ring = known_keys(folder, info.key)
     with lock:
         chain.conn.execute("BEGIN")
         try:
@@ -249,13 +243,12 @@ def check(
         *found,
         key_source=info.key.source if info.key is not None else "none",
         key_file_unreadable=info.file_unreadable or ring.file_unreadable,
-        key_store=info.store,
         no_secret_service=info.answer == "no_service",
         unavailable_since=outage_since,
         unsigned_outside=verifier.unsigned_outside,
         outages=verifier.outages_used(),
-        key_store_note=info.note,
+        keyed_without_helper=info.keyed_without_helper,
         outage_lines_ignored=ignored_lines(folder),
-        folder_key_unchecked=verifier.folder_unchecked,
+        file_key_unchecked=verifier.file_key_unchecked,
         side_files_ignored=ignored_side_files(folder),
     )

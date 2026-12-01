@@ -19,11 +19,6 @@ repeated "could not be moved" entries become one, with a count.
 Review round 8: the note also says how many audit writes could not be
 saved when TST Desk quit, and when (``lost_at_quit``: counts and a time,
 no row data), so the next start's Doctor fails naming them.
-
-``audit.db.folder-key-<UTC stamp>`` is the log the data-folder key signed,
-set aside when the key moved to the OS keychain (:mod:`tstd.audit_folder_switch`).
-It is not tampering: its note records the folder-key chain check made then,
-and only a "broken at" result is a break (:attr:`TamperNote.breaks`).
 """
 
 from __future__ import annotations
@@ -49,22 +44,9 @@ NOTE_FILE = "audit.tampered.json"
 _SIDES = ("-wal", "-shm")
 #: ``unusable``: not a writable regular file at all (a directory, a FIFO); it
 #: holds no spend, so it is not among the kept databases (review round 7).
-Kind = Literal["tampered", "damaged", "newer", "unusable", "folder-key"]
+Kind = Literal["tampered", "damaged", "newer", "unusable"]
 #: Every kept audit database's name begins with one of these.
-KEPT_PREFIXES = (
-    "audit.db.tampered-",
-    "audit.db.damaged-",
-    "audit.db.newer-",
-    "audit.db.folder-key-",
-)
-#: How the reason for the log the data-folder key signed begins; the check's
-#: result follows after "; ".
-FOLDER_KEY_WHY = (
-    "the audit key moved from the data folder to the OS keychain, so the log at "
-    "audit.db was set aside and a new log begun"
-)
-#: In a folder-key note, what the check found when it found a break.
-FOLDER_KEY_BROKEN = ": broken at "
+KEPT_PREFIXES = ("audit.db.tampered-", "audit.db.damaged-", "audit.db.newer-")
 #: How the reason for a log a newer TST Desk wrote begins (TD-5421, review round 2).
 NEWER_WHY = "written by a newer TST Desk"
 #: How a note for a file that could not be moved begins.
@@ -112,27 +94,6 @@ class TamperNote:
         """It was set aside because a newer TST Desk wrote it, not because it was changed."""
         return self.why.startswith(NEWER_WHY) or self.why.startswith(f"{UNMOVED}: {NEWER_WHY}")
 
-    @property
-    def folder_key(self) -> bool:
-        """It is the log the data-folder key signed, set aside when the key moved."""
-        return bool(self.kept_as) and self.why.startswith(f"{FOLDER_KEY_WHY}; ")
-
-    @property
-    def result(self) -> str:
-        """A folder-key note's check result ("verified with the folder key at ..."); else ""."""
-        return self.why.removeprefix(f"{FOLDER_KEY_WHY}; ") if self.folder_key else ""
-
-    @property
-    def breaks(self) -> bool:
-        """A real break: Doctor fails and the usage export refuses.
-
-        A newer TST Desk's log is not (it fails Doctor in its own words), nor
-        an honest switch's folder-key log, unless its check found a break.
-        """
-        if self.newer:
-            return False
-        return FOLDER_KEY_BROKEN in self.result if self.folder_key else True
-
 
 def file_identity(path: Path) -> tuple[int, int] | None:
     """Which file is at ``path`` now (device, inode), or None if none is."""
@@ -174,15 +135,7 @@ def kept_files(data_dir: Path) -> list[Path]:
         for p in data_dir.glob(f"{prefix}*")
         if not p.name.endswith(_SIDES)
     ]
-    return sorted(found, key=lambda p: (_stamp_of(p.name), p.name))
-
-
-def _stamp_of(name: str) -> str:
-    """The stamp in a kept file's name: what follows its prefix ("folder-key" has a dash)."""
-    for prefix in KEPT_PREFIXES:
-        if name.startswith(prefix):
-            return name[len(prefix) :]
-    return name
+    return sorted(found, key=lambda p: (p.name.split("-", 1)[1], p.name))
 
 
 def _free_base(path: Path, kind: Kind) -> Path:
@@ -221,8 +174,10 @@ def set_aside_kept(path: Path, kind: Kind) -> Path | None:
         with contextlib.suppress(OSError):
             # A kept directory keeps its own contents reachable (review round 7).
             os.chmod(kept, 0o700 if kept.is_dir() else 0o600)
-    what = "signed with the folder key" if kind == "folder-key" else "not the one TST Desk made"
-    log.warning(f"audit log {what}; kept aside", extra={"extra_fields": {"path": str(base)}})
+    log.warning(
+        "audit log not the one TST Desk made; kept aside",
+        extra={"extra_fields": {"path": str(base), "kind": kind}},
+    )
     return base
 
 

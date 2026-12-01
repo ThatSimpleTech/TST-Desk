@@ -52,10 +52,8 @@ The file is read only as a regular file of at most :data:`MAX_OUTAGES_BYTES`,
 never waited on and never through a link, and appended to the same way
 (:mod:`tstd.audit_files`, review round 5, defect 3).
 
-Once the keychain holds the key, a window the folder key signed is never
-trusted (review round 3, finding 4); the log the folder key signed was set
-aside when the key moved (:mod:`tstd.audit_folder_switch`), and a window
-recorded on it covers nothing in the new audit.db.
+Once the keychain holds the key, a window signed with ``audit.key`` is never
+trusted (review round 3, finding 4).
 
 Review round 4: a line that does not parse (a rowid of 5000 digits, a field
 that is not one TST Desk writes) is ignored, never raised: recording and
@@ -152,22 +150,6 @@ def same_file(recorded: Mapping[str, str], now: LogNow) -> bool:
     to its own file table by table (:func:`windows`), never by this.
     """
     return not recorded or any(now.marks.get(t) == h for t, h in recorded.items())
-
-
-def folder_window_here(data_dir: Path, key_id: str, now: LogNow) -> bool:
-    """Whether the folder key signed a window recorded on this audit.db (review round 8).
-
-    A data_folder log that only Doctor or an export ever touched holds no
-    signed row, but its window says the folder key was its key: the switch
-    must still run. Held to this file by its genesis marks, so the new log
-    after a switch never matches the old windows.
-    """
-    return any(
-        line.key_id == key_id
-        and line.marks
-        and any(now.marks.get(t) == h for t, h in line.marks.items())
-        for line in _lines(data_dir)
-    )
 
 
 def _read(data_dir: Path) -> tuple[list[Line], int]:

@@ -18,10 +18,7 @@ UNANCHORED_FIX = (
 
 #: The keychain could not answer because no secret service is running (Linux;
 #: the 0.5.14 packaged check). Said instead of the unlock fixes.
-NO_SERVICE_FIX = (
-    "No secret service is running. Start your keyring once and restart TST Desk, "
-    "or set audit.key_store: data_folder."
-)
+NO_SERVICE_FIX = "No secret service is running. Start your keyring once and restart TST Desk."
 
 BROKEN_FIX = (
     "Keep this audit.db as it is: it is the evidence. Compare it with a backup to see "
@@ -52,40 +49,11 @@ def _outages(report: ChainReport) -> str:
     return f" ({', '.join(spans)})" if spans else ""
 
 
-def _store_note(report: ChainReport) -> str | None:
-    """Rule A: what Doctor says when audit.key_store: data_folder was not simply applied."""
-    if report.key_store_note == "keyed":
-        return (
-            "audit.key_store: data_folder is ignored: the OS keychain already holds this "
-            "data folder's audit key, so the key stays there. Set audit.key_store: keychain "
-            "to stop this warning"
-        )
-    if report.key_store_note == "keyed_here":
-        return (
-            "this data folder records that the OS keychain keyed it (audit.keychain-keyed), "
-            "so the key in the data folder is not used, whatever audit.key_store says; while "
-            "the keychain cannot be used, new rows are recorded unsigned"
-        )
-    if report.key_store_note == "signed_elsewhere":
-        return (
-            "audit.key_store: data_folder is ignored: the OS keychain could not be asked "
-            "whether it keyed this data folder, and this log carries signatures by a key that "
-            "is not audit.key, so its key stays in the keychain"
-        )
-    if report.key_store_note == "unconfirmed":
-        return (
-            "the OS keychain could not be asked whether it already holds this data folder's "
-            "key, so audit.key_store: data_folder is used; the first run that can ask it "
-            "checks again"
-        )
-    return None
-
-
 def key_failures(report: ChainReport) -> tuple[list[str], list[str]]:
     """What makes the row fail, and the fixes for it."""
     details: list[str] = []
     fixes: list[str] = []
-    elsewhere = report.unchecked - report.folder_key_unchecked
+    elsewhere = report.unchecked - report.file_key_unchecked
     if elsewhere:
         details.append(
             f"{elsewhere} audit rows could not be checked: their integrity key is not "
@@ -95,17 +63,17 @@ def key_failures(report: ChainReport) -> tuple[list[str], list[str]]:
             "Unlock the OS keychain and run Doctor again. Rows signed on another computer or "
             "in another data folder can only be checked there"
         )
-    if report.folder_key_unchecked:
+    if report.file_key_unchecked:
         # Round 5, defect 1: never trusted while a keychain helper is installed.
         details.append(
-            f"{report.folder_key_unchecked} audit rows are signed with the key in the data "
-            "folder (audit.key), and the OS keychain could not be asked whether it keyed this "
-            "folder, so they cannot be vouched for"
+            f"{report.file_key_unchecked} audit rows are signed with the key in the data "
+            "folder (audit.key), which does not vouch for rows while a keychain helper is "
+            "installed, and the OS keychain could not be used, so they cannot be vouched for"
         )
         fixes.append(
-            "Unlock the OS keychain and restart TST Desk: if it never keyed this folder, the "
-            "log is then checked with audit.key and set aside; if it did, those rows read as "
-            "changed"
+            "Keep audit.db and audit.key as they are. Once the OS keychain can be used, "
+            "those rows read as changed, since the key in the data folder no longer vouches "
+            "for them"
         )
     inside = report.unsigned - report.unsigned_outside
     if inside:
@@ -152,19 +120,16 @@ def _side_file_text(name: str) -> str:
 
 
 def key_warnings(report: ChainReport) -> list[str]:
-    note = _store_note(report)
-    warnings: list[str] = [note] if note is not None else []
+    warnings: list[str] = []
+    if report.keyed_without_helper:
+        warnings.append(
+            "no keychain helper was found, and this data folder records that the OS keychain "
+            "keyed it (audit.keychain-keyed), so no key in the data folder is made or used"
+        )
     if report.outage_lines_ignored:
         warnings.append(_ignored_text(report.outage_lines_ignored))
     warnings += [_side_file_text(name) for name in report.side_files_ignored]
-    if report.key_source == "file" and report.key_store == "data_folder":
-        warnings.append(
-            f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, as "
-            "audit.key_store: data_folder chose, so anyone who can write that folder can "
-            "rewrite the log unseen. Set audit.key_store: keychain and restart TST Desk to "
-            "keep new rows' key in the OS keychain"
-        )
-    elif report.key_source == "file":
+    if report.key_source == "file":
         warnings.append(
             f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, so anyone who "
             "can read that folder can rewrite the log unseen. Make the OS keychain "

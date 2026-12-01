@@ -22347,6 +22347,10 @@ fault; showing both runs on their own, in both views, says what is known.
 
 ## 2026-11-30 — TD-5420: no secret service, `audit.key_store`, and the export gate (Class B, the manager's decision)
 
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
 The 0.5.14 packaged check: on Linux with no keyring running, `secret-tool`
 fails at once ("was not provided by any .service files"). A log upgraded from
 0.5.13 never got its chain over its old rows (the keychain cannot say whether
@@ -22443,6 +22447,10 @@ usage export working for these users."
   same text in each.
 
 ## 2026-11-30 — TD-5420: the four audit key store rules (Class B, by the manager's approval)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
 
 An independent security review of the `audit.key_store` change found seven
 issues: the leftover `audit.key` could re-sign keychain rows after a switch
@@ -22541,6 +22549,10 @@ carry them. This entry supersedes, in the entry above, the copy of
 
 ## 2026-11-30 — TD-5420: review round 3 of the audit key store rules (Class B, within rules A-D)
 
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
 A third independent review of be6aa071 reproduced five defects, on the
 in-process fake keychain. Rules A-D stand as approved; these are
 implementation defects within them. Each has a test in
@@ -22595,6 +22607,10 @@ are not read. A window or start in the old format
 covers nothing.
 
 ## 2026-11-30 — TD-5420: review round 4: rule B replaced by the set-aside (Class B, the manager's decision)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
 
 A fourth independent review of 8adcb6f9 found seven defects. Five came from
 rule B's in-place data_folder→keychain switch (heads not tied to one audit.db;
@@ -22710,6 +22726,10 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
 
 ## 2026-11-30 — TD-5420: review round 5 of the audit key store rules (Class B, within rules A-D)
 
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
 A fifth independent review of 12eff3dd found five defects; the approved rules
 A, C, D and the replaced B stand. Tests: `core/tests/test_audit_key_round5.py`
 (each fails on 12eff3dd).
@@ -22808,6 +22828,10 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
 
 ## 2026-12-01 — TD-5420: review round 6 of the audit key store rules (Class B, within rules A-D)
 
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
 - **A genesis's creation time is disclosed, not signed.** It names the file
   in an outage window and is not under the genesis MAC (two empty tables'
   genesis rows are otherwise identical across set-asides). A folder writer who
@@ -22828,6 +22852,10 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
 
 ## 2026-12-01 — TD-5420: review round 7 of the audit key store rules (Class B, within rules A-D)
 
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
 - **The switch runs before the Audit view or export reads a row.** Both read
   rows before the chain check, which is what ran the switch: an export that was
   the first audit act after a `data_folder`→`keychain` restart sent the old
@@ -22844,6 +22872,10 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   it now reads as an unreadable note.
 
 ## 2026-12-01 — TD-5420: review round 8 of the audit key store rules (Class B, within rules A-D)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
 
 - **A window the folder key signed on this file also makes it the folder key's
   log.** Round 7 asked for a signed row; a `data_folder` log that only Doctor or
@@ -22863,3 +22895,67 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   signed.
 - **Note text that is not UTF-8** (a planted lone surrogate, also on main) is
   made writable on reading, so writing the note back never raises.
+
+## 2026-12-01 — TD-5420: the manager's split: the narrow fix in 0.5.14, `data_folder` in TD-5429 (Class B, the manager's decision)
+
+The manager: "(a) 0.5.14 ships only the narrow fix for the regression #290
+created: Doctor says plainly that no secret service is running and how to start
+one; no key is ever minted by accident (rule D); exports never refuse just
+because the key store is missing; and records written while it was missing carry
+integrity = 'not verified, key store unavailable' (rule C's outage window, and
+the column goes last). Keep the two robustness fixes and every test for those
+paths. Take out audit.key_store: data_folder, the switch logic, and the
+folder-key set-aside. Put it on its own branch. (b) The data_folder opt-in and
+switching becomes its own PR, TD-5429, for 0.5.15 or later."
+
+The branch as it stood is `td/5429-folder-key`. The entries above marked as
+TD-5429's design stay as its record; this one says what ships.
+
+**In 0.5.14.**
+
+- Doctor's no-secret-service fix: "No secret service is running. Start your
+  keyring once and restart TST Desk." The manager's earlier sentence ended ", or
+  set audit.key_store: data_folder."; only that clause is dropped, since the
+  setting is not in this version.
+- Rule D: a locked, timed-out, failing or no-service keychain never makes or
+  uses `audit.key`; it is made only with no keychain helper installed.
+- Rule C: outage windows bound to row ranges per file, with their file marks.
+- The export gate (refused only on a real break), the `integrity` line in both
+  exports, the usage export's per-record `integrity` column last, and finding 7
+  (a row from a file the check did not cover is never "verified").
+- Robustness: outage lines that do not parse are ignored and named; windows with
+  one start never crash a check; side files are read only as regular files with a
+  size cap; a nested or non-UTF-8 `audit.tampered.json` never raises.
+
+**Out, to TD-5429.** The `audit.key_store` setting and its policy lock; rule A;
+the switch and `audit.db.folder-key-<stamp>` set-aside with its note, Doctor and
+export wording; the re-read after a switch in the Audit view and export; the
+removal of an untrue `audit.keychain-keyed`.
+
+**Kept: `audit.keychain-keyed`.** Rule A used it, and so does rule D. The
+keychain helper is looked up on `PATH`, so a run that only cannot find it reads
+as "no keychain helper", where rule D would make `audit.key` on a folder the
+keychain already keyed: a key minted by accident, whose rows read as changed for
+good once the helper is found again. With the record, that run signs nothing.
+
+**Kept: "cannot tell" for `audit.key` beside a helper.** A row signed with
+`audit.key` is never verified once a helper is installed (round 5, defect 1).
+When the run cannot sign and the folder has no `audit.keychain-keyed`, such rows
+are not verified instead of a break, so no export refuses only because the key
+store is unavailable. This was the "log waiting for its switch" state; without a
+switch it is the log a computer signed before a helper was installed, or a key
+someone planted and a record they deleted. When the keychain answers, they are a
+break.
+
+**Not kept: the structure check before the Audit view and export read.** It
+guarded only the switch that ran ahead of the read. On main every read already
+checks the structure first (`audit_spend.sources`), which
+`test_audit_key_round7.py` pins.
+
+**Left as main has it, for TD-5429.** A keychain helper installed after
+`audit.key` signed a log: once the keychain answers, its key is made and the
+earlier rows read "signed with the data-folder key", so Doctor fails and the
+usage export refuses. Until then Doctor's fixes (start the keyring, make the
+keychain available) lead there. The switch handled this case; it went with the
+switch.
+

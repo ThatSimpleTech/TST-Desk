@@ -52,49 +52,6 @@ UNREADABLE_FIX = (
 )
 
 
-#: For the log the data-folder key signed, set aside when the key moved (TD-5420,
-#: review round 4): an honest switch, so Doctor warns and does not fail.
-FOLDER_KEY_FIX = (
-    "Nothing was changed: this is the record of moving the audit key to the OS keychain. "
-    "Keep the set-aside file, which holds the rows the data-folder key signed. Once you "
-    f"no longer need Doctor to mention it, delete {NOTE_FILE} in the data folder."
-)
-#: The lead when the only set-aside is a folder-key log whose check found a break.
-_FOLDER_KEY_BROKEN_LEAD = (
-    "The audit log at audit.db was set aside when the audit key moved to the OS keychain, "
-    "and the check made then found it broken"
-)
-
-
-def folder_key_text(notes: tuple[TamperNote, ...]) -> str:
-    """The sentence naming each folder-key log and its check's result; "" when there is none."""
-    named = "; ".join(f"{n.kept_as} ({n.result})" for n in notes if n.folder_key)
-    if not named:
-        return ""
-    return (
-        "Set aside when the audit key moved from the data folder to the OS keychain: "
-        f"{named}. Its rows are read for spend and both exports, but are not chain-checked here."
-    )
-
-
-def _blocking(notes: tuple[TamperNote, ...]) -> tuple[TamperNote, ...]:
-    """The notes that make the row fail: all but an honest switch's folder-key logs."""
-    return tuple(n for n in notes if not n.folder_key or n.breaks)
-
-
-def _with_folder_key(row: DiagnosticCheck, notes: tuple[TamperNote, ...]) -> DiagnosticCheck:
-    """``row``, at least warning, naming the folder-key logs and what their check found."""
-    text = folder_key_text(notes)
-    if not text:
-        return row
-    return DiagnosticCheck(
-        name="audit",
-        status="warn" if row.status == "ok" else row.status,
-        detail=f"{row.detail.rstrip('.')}. {text}",
-        fix=f"{row.fix} {FOLDER_KEY_FIX}" if row.fix else FOLDER_KEY_FIX,
-    )
-
-
 def _named(note: TamperNote) -> str:
     text = f"{note.kept_as} ({note.why})" if note.kept_as else note.why
     return f"{text} ({note.count} times, the last at {note.at})" if note.count > 1 else text
@@ -107,8 +64,6 @@ def _set_aside_lead(notes: tuple[TamperNote, ...]) -> tuple[str, str]:
     know is set aside too, and fails Doctor like any set-aside (its rows
     cannot be vouched for here), in words that do not accuse anyone.
     """
-    if not notes:
-        return _FOLDER_KEY_BROKEN_LEAD, SET_ASIDE_FIX
     newer = sum(1 for n in notes if n.newer)
     if not newer:
         return (
@@ -133,7 +88,7 @@ def _set_aside_lead(notes: tuple[TamperNote, ...]) -> tuple[str, str]:
 def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
     """An audit.db was set aside (changed, unreadable or newer): fails until the note goes."""
     kept = [_named(n) for n in report.set_aside]
-    lead, base = _set_aside_lead(tuple(n for n in report.set_aside if not n.folder_key))
+    lead, base = _set_aside_lead(report.set_aside)
     fix = base
     if report.first_bad is not None:
         now = f"the new log: {report.first_bad.describe()}"
@@ -264,10 +219,7 @@ def audit_doctor_row(report: ChainReport) -> DiagnosticCheck:
 
 def _chain_row(report: ChainReport) -> DiagnosticCheck:
     # A failing row still says where the key is (review round 14).
-    row = _with_warnings(_bare_chain_row(report), report)
-    if _blocking(report.set_aside):
-        return row
-    return _with_folder_key(row, report.set_aside)
+    return _with_warnings(_bare_chain_row(report), report)
 
 
 def _with_warnings(row: DiagnosticCheck, report: ChainReport) -> DiagnosticCheck:
@@ -285,7 +237,7 @@ def _unanchored_fix(report: ChainReport) -> str:
 
 def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
     rows = f"{report.rows_checked} rows checked"
-    if _blocking(report.set_aside):
+    if report.set_aside:
         return _set_aside_row(report, rows)
     if report.not_checked is not None:
         # A lock, not damage (review round 12). It fails as any row Doctor
@@ -358,12 +310,10 @@ def audit_in_memory_row(
     )
     fix = "Make the data folder writable (or update TST Desk), restart, and run Doctor again."
     row = DiagnosticCheck(name="audit", status="warn", detail=detail, fix=fix)
-    if _blocking(set_aside):
-        lead, set_aside_fix = _set_aside_lead(tuple(n for n in set_aside if not n.folder_key))
+    if set_aside:
+        lead, set_aside_fix = _set_aside_lead(set_aside)
         kept = "; ".join(_named(n) for n in set_aside)
         row = _failing(row, f"{lead}: {kept}.", set_aside_fix)
-    else:
-        row = _with_folder_key(row, set_aside)
     if unreadable:
         row = _failing(row, unreadable_text(unreadable), UNREADABLE_FIX)
     if lost_at_quit is not None:

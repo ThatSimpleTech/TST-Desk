@@ -53,7 +53,6 @@ SECTION_TITLES: dict[str, str] = {
     "judgments": "Judgments",
     "remote": "Remote attach",
     "network": "Network",
-    "audit": "Audit log",
     "notify": "Notifications",
     "connectors": "Connectors",
     "speech": "Speech",
@@ -144,7 +143,6 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.mcp": "MCP servers you list, and when their tool schemas wait behind tool_search.",
     "ModelConfig.network": "How this computer reaches the network: a CA file to trust as "
     "well as the OS store, and a proxy.",
-    "ModelConfig.audit": "Where the audit log's integrity key is kept.",
     "ModelConfig.hooks": "Commands that run at points in a session, and after the agent "
     "writes a file.",
     "ModelConfig.lsp": "Language servers: errors after a write, and definition, reference "

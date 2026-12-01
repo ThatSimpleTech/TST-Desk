@@ -1,7 +1,8 @@
-"""The fifth review of the key store rules (TD-5420): five defects in 12eff3dd.
+"""The fifth review of the key store rules (TD-5420): defects 1 to 3 of 12eff3dd.
 
-Each test fails on 12eff3dd; its docstring says how. The keychain is always
-a fake (:mod:`tests.audit_key_helpers`); the real OS keychain is never touched.
+The defect tests fail on 12eff3dd; each docstring says how. The keychain is
+always a fake (:mod:`tests.audit_key_helpers`); the real OS keychain is never
+touched.
 """
 
 from __future__ import annotations
@@ -14,42 +15,21 @@ from pathlib import Path
 
 import pytest
 
-from tests.audit_key_helpers import (
-    Keyring,
-    chained,
-    folder_key_files,
-    jsonl,
-    refused,
-    turns,
-    v8_log,
-)
+from tests.audit_key_helpers import Keyring, chained, jsonl, refused, turns, v8_log
 from tstd import audit_key, keychain
 from tstd.audit import AuditStore
 from tstd.audit_chain import CHAINED_TABLES
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_hash import genesis_message, row_hash, rows_digest, sign
-from tstd.audit_integrity import NOT_VERIFIED
+from tstd.audit_integrity import NOT_VERIFIED, VERIFIED_FOLDER_KEY
 from tstd.audit_key import IntegrityKey
 from tstd.audit_key_file import KEYED_FILE
 from tstd.audit_key_store import OUTAGES_FILE, windows
 from tstd.audit_log_now import LogNow
 from tstd.audit_queries import export_jsonl
 from tstd.audit_schema import DATA_COLUMNS
-from tstd.audit_tamper import FOLDER_KEY_BROKEN, NOTE_FILE, read_notes
+from tstd.audit_tamper import NOTE_FILE, read_notes
 from tstd.audit_verify import FOLDER_KEY_WHY
-
-
-def _folder_log(db: Path, monkeypatch: pytest.MonkeyPatch) -> Keyring:
-    """A v8 log with turns 2 and 3 signed under data_folder, the keychain working."""
-    v8_log(db)
-    ring = Keyring(monkeypatch)
-    ring.gone = False
-    store = AuditStore(db, "data_folder")
-    try:
-        turns(store, 2, 3)
-    finally:
-        store.close()
-    return ring
 
 
 def _plant_key(folder: Path) -> IntegrityKey:
@@ -133,36 +113,50 @@ def test_a_planted_audit_key_re_signing_the_log_is_a_break_in_a_keychain_outage(
         store.close()
 
 
-def test_the_folder_key_log_waiting_for_its_switch_reads_not_verified_while_locked(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("outage", ["locked", "no_service"])
+def test_a_helper_installed_later_and_not_answering_refuses_no_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outage: str
 ) -> None:
-    """The legitimate case: data_folder, then keychain while it is locked.
+    """audit.key signed where no helper was; then a helper whose keychain cannot answer.
 
-    12eff3dd trusted audit.key there and said "verified"; now its rows are
-    not verified until the keychain answers, and then the switch decides.
+    Its rows cannot be told from a planted key's, so they are not verified,
+    never verified, and no export is refused only because the key store is
+    unavailable. Once the keychain answers, they read as changed.
     """
     db = tmp_path / "audit.db"
-    ring = _folder_log(db, monkeypatch)
-    ring.locked = True
+    v8_log(db)
+    ring = Keyring(monkeypatch)
+    ring.gone = False
+    ring.broken["audit-"] = keychain.KeychainUnavailable("no keychain helper")
+    store = AuditStore(db)
+    try:
+        turns(store, 2)
+        assert store.verify_chain().key_source == "file"
+        assert export_jsonl(store, tmp_path / "file.jsonl") == 1
+    finally:
+        store.close()
+    assert jsonl(tmp_path / "file.jsonl")[0]["integrity"] == VERIFIED_FOLDER_KEY
+    ring.broken.clear()
+    ring.locked = outage == "locked"
+    ring.gone = outage == "no_service"
     store = AuditStore(db)
     try:
         report = store.verify_chain()
-        assert report.first_bad is None and audit_doctor_row(report).status == "fail"
-        assert "audit.key" in audit_doctor_row(report).detail
-        assert report.folder_key_unchecked > 0
+        row = audit_doctor_row(report)
+        assert report.first_bad is None and report.file_key_unchecked > 0
+        assert row.status == "fail" and "audit.key" in row.detail
         assert export_jsonl(store, tmp_path / "u.jsonl") == 1
     finally:
         store.close()
     assert jsonl(tmp_path / "u.jsonl")[0]["integrity"].startswith(NOT_VERIFIED)
-    ring.locked = False
+    ring.locked = ring.gone = False
     store = AuditStore(db)
     try:
-        turns(store, 4)
-        assert store.verify_chain().first_bad is None
+        report = store.verify_chain()
+        assert report.first_bad is not None and report.first_bad.why == FOLDER_KEY_WHY
+        refused(store, tmp_path, "data-folder key")
     finally:
         store.close()
-    (note,) = [n for n in read_notes(tmp_path) if n.folder_key]
-    assert ": intact" in note.result
 
 
 # ── Defect 2: every window is bound to the audit.db it was recorded on ──────────────
@@ -327,68 +321,3 @@ def test_a_fifo_at_the_keychain_keyed_record_is_ignored_and_named(
         assert report.side_files_ignored == (KEYED_FILE,)
     finally:
         store.close()
-
-
-# ── Defect 4: when the keychain answers, it decides ─────────────────────────────────
-
-
-def test_a_planted_keyed_record_is_ignored_when_the_keychain_never_keyed_the_folder(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """12eff3dd minted a keychain key, set nothing aside, broke the log and refused export."""
-    db = tmp_path / "audit.db"
-    ring = _folder_log(db, monkeypatch)
-    (tmp_path / KEYED_FILE).write_text("keychain 1\n")
-    store = AuditStore(db, "data_folder")
-    try:
-        turns(store, 4)
-        report = store.verify_chain()
-        assert report.first_bad is None and report.key_source == "file", report.first_bad
-        assert report.key_store == "data_folder" and report.key_store_note is None
-        assert export_jsonl(store, tmp_path / "u.jsonl") == 1
-    finally:
-        store.close()
-    assert ring.key_for("audit-integrity-key-") is None, "no keychain key was made"
-    assert not (tmp_path / KEYED_FILE).exists(), "the untrue record is removed"
-
-
-def test_a_planted_keyed_record_does_not_stop_the_switch_in_keychain_mode(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """12eff3dd skipped the set-aside, minted a key, and the folder key's rows broke the log."""
-    db = tmp_path / "audit.db"
-    _folder_log(db, monkeypatch)
-    (tmp_path / KEYED_FILE).write_text("keychain 1\n")
-    store = AuditStore(db)
-    try:
-        turns(store, 4)
-        report = store.verify_chain()
-        assert report.first_bad is None and report.key_source == "keychain", report.first_bad
-    finally:
-        store.close()
-    assert len(folder_key_files(db)) == 1
-    (note,) = [n for n in read_notes(tmp_path) if n.folder_key]
-    assert ": intact" in note.result
-
-
-# ── Defect 5: a row signed with another key breaks a folder-key log ─────────────────
-
-
-def test_a_swapped_audit_key_at_the_switch_records_broken_not_intact(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """12eff3dd recorded "intact (… signed with another key, so not checked)"."""
-    db = tmp_path / "audit.db"
-    _folder_log(db, monkeypatch)
-    _plant_key(tmp_path)
-    store = AuditStore(db)
-    try:
-        turns(store, 4)
-        report = store.verify_chain()
-        assert audit_doctor_row(report).status == "fail"
-        refused(store, tmp_path, ".")
-    finally:
-        store.close()
-    (note,) = [n for n in read_notes(tmp_path) if n.folder_key]
-    assert FOLDER_KEY_BROKEN in note.result and "intact" not in note.result
-    assert note.result.endswith("(signed with another key)") and note.breaks

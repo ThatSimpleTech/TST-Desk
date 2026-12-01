@@ -39,11 +39,6 @@ Round 7: a path that is not a writable regular file (a directory, a FIFO,
 a 0400 file) is set aside before SQLite opens it, as ``unusable`` (not a
 file: it holds no spend) or as ``tampered``/``damaged``, and a new file is
 started; if it cannot be moved, this run records in memory, with a note.
-
-TD-5420, review round 4: before the first write or check, a log the
-data-folder key signed is checked with that key and set aside as
-``folder-key`` when the key moves to the OS keychain
-(:mod:`tstd.audit_folder_store`), under the same lock.
 """
 
 from __future__ import annotations
@@ -65,7 +60,6 @@ from .audit_conn import (
     opens_as_sqlite,
     said,
 )
-from .audit_key import KeyStore
 from .audit_spend import unreadable_files
 from .audit_structure import StructureMismatch, newer_schema, schema_cookie, structure_problem
 from .audit_tamper import (
@@ -105,10 +99,8 @@ class GuardedStore:
     _conn: sqlite3.Connection
     _chain: Chain
 
-    def __init__(self, db_path: Path, key_store: KeyStore = "keychain") -> None:
+    def __init__(self, db_path: Path) -> None:
         self._db_path = db_path
-        # Where the integrity key is kept (``audit.key_store``), read once at start.
-        self._key_store: KeyStore = key_store
         # Where rows go: the path, or memory once a new file could not be used.
         self._live = db_path
         self._cookie: int | None = None
@@ -180,8 +172,7 @@ class GuardedStore:
 
     def _adopt(self, conn: sqlite3.Connection, identity: tuple[int, int] | None) -> None:
         self._conn = conn
-        folder = None if is_memory(self._live) else self._db_path.parent
-        self._chain = Chain(conn, folder, self._key_store)
+        self._chain = Chain(conn, None if is_memory(self._live) else self._db_path.parent)
         self._identity = identity
         self._cookie = None
 
@@ -284,9 +275,6 @@ class GuardedStore:
             return
         self._recover(found)
 
-    def _ensure_key_store(self) -> None:
-        """Set aside the log the folder key signed, when due (:mod:`tstd.audit_folder_store`)."""
-
     def _verdict(self, failure: _Failure) -> tuple[Kind, str]:
         """What ``failure`` says about the file; re-raises it when it says nothing about it.
 
@@ -377,7 +365,6 @@ class GuardedStore:
         """
         try:
             self._ensure_structure()
-            self._ensure_key_store()
             report = self._chain.verify()
         except sqlite3.Error as exc:
             # Another program holds audit.db locked before this log's chain

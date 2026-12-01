@@ -46,7 +46,7 @@ from .audit_hash import (
     sign,
 )
 from .audit_insert import ChainTx
-from .audit_key import IntegrityKey, KeyStore
+from .audit_key import IntegrityKey
 from .audit_key_store import Closing, Window, finish_close, open_window
 from .audit_log_now import log_now
 from .audit_marker import (
@@ -111,12 +111,9 @@ SCHEMA_V9 = "\n".join(
 class Chain:
     """Chained inserts and verification for one connection. Thread-safe."""
 
-    def __init__(
-        self, conn: sqlite3.Connection, data_dir: Path | None, key_store: KeyStore = "keychain"
-    ) -> None:
+    def __init__(self, conn: sqlite3.Connection, data_dir: Path | None) -> None:
         self._conn = conn
         self._data_dir = data_dir
-        self._key_store: KeyStore = key_store
         self._lock = threading.Lock()
         self._info: KeyInfo | None = None
         self._opened = time.time()
@@ -142,9 +139,7 @@ class Chain:
         # row is written: an outage window opens before the first unsigned row.
         if self._info is None:
             with self._lock:
-                info = acquire(
-                    self._conn, CHAINED_TABLES, self._data_dir, self._key_store, self._opened
-                )
+                info = acquire(self._conn, CHAINED_TABLES, self._data_dir, self._opened)
             self._info = info
             self._outage_since = info.outage_since
             self._closing = info.closing
@@ -226,16 +221,16 @@ class Chain:
             # a full disk or a kill in between left the record without the
             # genesis, and every later start called the log's chain removed.
             self._begun_to_record = False
-            record_chain_begun(folder, self._key_info().anchor_in_keychain)
+            record_chain_begun(folder, self._key_info().keychain_usable)
             return
         # A genesis or a chained row says the chain began here: a record lost
         # to a crash just after the genesis commit is written again, and one
         # made while the keychain was locked is copied to it once it can be used.
         if bool(genesis) or chained:
-            stored = self._key_info().anchor_in_keychain and ensure_keychain_anchor(folder)
+            stored = self._key_info().keychain_usable and ensure_keychain_anchor(folder)
             if not stored and not file_anchor_exists(folder):
                 record_chain_begun(folder, False)  # the keychain cannot, or refused (round 18)
-        elif self._key_info().anchor_in_keychain and file_anchor_exists(folder):
+        elif self._key_info().keychain_usable and file_anchor_exists(folder):
             ensure_keychain_anchor(folder)
 
     def _read_genesis(self) -> dict[str, str] | None:

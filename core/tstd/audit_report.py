@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-from .audit_key import KeyStore, StoreNote
 from .audit_tamper import LostAtQuit, TamperNote
 
 KeyState = Literal["keychain", "file", "none"]
@@ -66,8 +65,6 @@ class ChainReport:
     #: What SQLite said when audit.db could not be read for the check just now
     #: (another program holding it locked; review round 12): nothing was checked.
     not_checked: str | None = None
-    #: ``audit.key_store``: the keychain, or the data folder by choice.
-    key_store: KeyStore = "keychain"
     #: The keychain could not answer because no secret service is running (Linux).
     no_secret_service: bool = False
     #: The start of the key store outage this run is in, if it is in one.
@@ -76,13 +73,14 @@ class ChainReport:
     unsigned_outside: int = 0
     #: The trusted outage windows unsigned rows fell in; ``None`` end: still open.
     outages: tuple[tuple[float, float | None], ...] = ()
-    #: Why ``audit.key_store: data_folder`` was not simply applied (rule A).
-    key_store_note: StoreNote | None = None
+    #: No keychain helper was found on a folder the keychain keyed, so
+    #: ``audit.key`` is not used (rule D).
+    keyed_without_helper: bool = False
     #: Lines of ``audit.key-store-outages`` that do not parse, so are ignored (round 4).
     outage_lines_ignored: int = 0
-    #: Of ``unchecked``: rows ``audit.key`` signed in a log waiting to be set
-    #: aside, while the keychain could not say whether it keyed this folder.
-    folder_key_unchecked: int = 0
+    #: Of ``unchecked``: rows signed with ``audit.key`` while this run cannot
+    #: sign and the folder does not record that the keychain keyed it.
+    file_key_unchecked: int = 0
     #: Audit side files in the data folder that are not regular files (or too
     #: large to read), so are neither read nor written (review round 5, defect 3).
     side_files_ignored: tuple[str, ...] = ()

@@ -10,20 +10,17 @@ store unavailable since <time>``.
   that does not hold, a chain marker removed (``REMOVED``), a table whose
   columns changed, or a set-aside log that was changed (``tampered``) or
   could not be opened (``damaged``; kept as before: a damaged file cannot be
-  told from a deliberately damaged one), or the log the data-folder key
-  signed, set aside when the key moved to the keychain, when the check run
-  then found it broken (review round 4). A kept file whose spend cannot be read is
-  refused as before, since a short export would understate spend.
+  told from a deliberately damaged one). A kept file whose spend cannot be
+  read is refused as before, since a short export would understate spend.
 - Not checked just now (another program held audit.db): refused as before.
   Nothing was read, so a break could hide; the next try checks it.
 - Not verified, handed out: the chain could not begin over the old rows
   because the keychain could not say whether it was chained (``UNANCHORED``);
   a log a newer TST Desk wrote, set aside; a run that records in memory.
 - Rows whose key is not here (``unchecked``) are not verified when this run
-  is in a key store outage, or ``audit.key_store`` in effect is
-  ``data_folder`` (the keychain's key is then not asked for); otherwise the
-  key store answered and holds no such key: a break. With the keychain
-  unreadable, a made-up key id cannot be told from the keychain's own.
+  is in a key store outage; otherwise the key store answered and holds no
+  such key: a break. With the keychain unreadable, a made-up key id cannot be
+  told from the keychain's own.
 - Unsigned rows are not verified only inside a trusted outage window
   (rule C, :mod:`tstd.audit_key_store`): one a key the run trusts signed,
   or, during an outage, any the data folder holds. An unsigned row outside
@@ -32,8 +29,7 @@ store unavailable since <time>``.
 
 A row read from a file the check did not cover (a kept file, writes kept in
 memory) is never "verified": :func:`downgraded` says so, record by record in
-the usage export and once in the audit export's header. For a folder-key
-log it gives the result its note recorded instead of "not chain-checked".
+the usage export and once in the audit export's header.
 """
 
 from __future__ import annotations
@@ -88,20 +84,11 @@ def window_text(start: float, end: float | None) -> str:
     return f"{_KEY_STORE} from {first} to {last}"
 
 
-def sources_text(names: Sequence[str], notes: Sequence[TamperNote] = ()) -> str:
-    """Why rows read from ``names`` are not vouched for: a folder-key log's recorded result."""
-    results = {n.kept_as: n.result for n in notes if n.folder_key}
-    plain = [n for n in names if n not in results]
-    parts = [f"the rows read from {', '.join(plain)} are not chain-checked"] if plain else []
-    parts += [f"the rows read from {n}: {results[n]}" for n in names if n in results]
-    return "; ".join(parts)
-
-
-def downgraded(text: str, names: Sequence[str], notes: Sequence[TamperNote] = ()) -> str:
+def downgraded(text: str, names: Sequence[str]) -> str:
     """``text``, never "verified" for rows read from ``names``, files no check covered."""
     if not names:
         return text
-    why = sources_text(names, notes)
+    why = f"the rows read from {', '.join(names)} are not chain-checked"
     if text in (VERIFIED, VERIFIED_FOLDER_KEY):
         return f"{NOT_VERIFIED}, {why}"
     if text.startswith(NOT_VERIFIED):
@@ -110,15 +97,12 @@ def downgraded(text: str, names: Sequence[str], notes: Sequence[TamperNote] = ()
 
 
 def _tampered(notes: Sequence[TamperNote]) -> bool:
-    return any(n.breaks for n in notes)
+    """A real break: a log set aside as changed or damaged, not a newer TST Desk's."""
+    return any(not n.newer for n in notes)
 
 
 def _not_verified(reasons: list[str]) -> Integrity:
     return Integrity(f"{NOT_VERIFIED}, {'; '.join(reasons)}")
-
-
-def _unchecked_explained(report: ChainReport) -> bool:
-    return report.unavailable_since is not None or report.key_store == "data_folder"
 
 
 def of_report(report: ChainReport) -> Integrity:
@@ -131,7 +115,7 @@ def of_report(report: ChainReport) -> Integrity:
         return Integrity(f"{NOT_VERIFIED}, {_NOT_CHECKED}", refuse=True)
     if report.unsigned_outside:
         return Integrity(BROKEN, refuse=True)
-    if report.unchecked and not _unchecked_explained(report):
+    if report.unchecked and report.unavailable_since is None:
         return Integrity(BROKEN, refuse=True)
     reasons: list[str] = []
     if unanchored or report.unchecked:
