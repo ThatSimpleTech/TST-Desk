@@ -22,6 +22,7 @@ mod stop_hotkey;
 mod tray;
 mod updater;
 mod webview_menu;
+mod webview_watch;
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
@@ -139,6 +140,9 @@ fn raise_window(app: &tauri::AppHandle, window: &WebviewWindow) {
 /// window closed under Keep running (TD-5020) there is nothing to
 /// raise, so this opens a desk window instead of doing nothing.
 pub(crate) fn show_any_window(app: &tauri::AppHandle) {
+    if webview_watch::window_withheld() {
+        return;
+    }
     let windows = app.webview_windows();
     match show_target(windows.keys().map(String::as_str), is_quitting()) {
         ShowTarget::Existing(label) => {
@@ -179,6 +183,9 @@ fn approval_notice(
 }
 
 fn open_desk_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if webview_watch::window_withheld() {
+        return Ok(());
+    }
     let n = WINDOW_SEQ.fetch_add(1, Ordering::SeqCst);
     let label = format!("desk-{n}");
     WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
@@ -226,6 +233,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     if !begin_quit() {
+        // A relaunch may be waiting for tstd to stop: Quit then means quit,
+        // not relaunch (TD-5427 review round 1).
+        webview_watch::cancel_relaunch();
         return;
     }
     log::info!("quit requested; stopping tstd");
@@ -242,8 +252,30 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
             tokio::join!(handle.wait_for_done(), embeddings.wait_for_done());
         })
         .await;
-        app.exit(0);
+        end_process(app, webview_watch::exit_code());
     });
+}
+
+/// The last step of a quit. Tauri's `exit` ends the process with 0 whatever
+/// code it is given (the event loop just exits), so a failing code is applied
+/// here, after the same cleanup its `Exit` event would run.
+pub(crate) fn end_process(app: tauri::AppHandle, code: i32) {
+    if code == 0 {
+        app.exit(0);
+        return;
+    }
+    let handle = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        daemon::on_host_exit(
+            &handle.state::<DaemonHandle>(),
+            &handle.state::<EmbeddingsHandle>(),
+        );
+        handle.cleanup_before_exit();
+        std::process::exit(code);
+    });
+    if queued.is_err() {
+        std::process::exit(code);
+    }
 }
 
 /// First hide only: stamp the user-data flag and say close is not quit.
@@ -345,6 +377,8 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<Menu<tauri::Wry>> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // TD-5427: before any thread and any web view exists.
+    webview_watch::before_start();
     tauri::Builder::default()
         // TD-5024: first, so a second launch hands over and exits before
         // any other plugin, window or daemon supervisor starts in it.
@@ -352,6 +386,8 @@ pub fn run() {
         // RENDERSEC-01: no webview navigates away from the app.
         .plugin(nav_guard::plugin())
         .plugin(webview_menu::plugin())
+        // TD-5427: a web view that cannot draw is never left blank.
+        .plugin(webview_watch::plugin())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_denylist(&[quick_entry::WINDOW_LABEL])
@@ -399,6 +435,7 @@ pub fn run() {
             stop_hotkey::setup(app.handle(), &daemon::data_dir());
             quick_entry::setup(app)?;
             updater::start(app.handle());
+            webview_watch::start(app.handle());
             // WEBKIT-03: only with TST_DESK_SMOKE_REPORT set (package.yml).
             smoke::start(app.handle());
             Ok(())
@@ -426,6 +463,7 @@ pub fn run() {
             tray::set_tray_running_count,
             session_window::open_session_window,
             smoke::smoke_report,
+            webview_watch::ui_painted,
             updater::check_for_updates,
             updater::update_status,
             updater::download_update,

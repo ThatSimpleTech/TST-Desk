@@ -15980,6 +15980,19 @@ A11Y-03's Fix ("make an accidental cancel recoverable") and INTERACT-01 (b), con
 
 **Size:** 1 · **Status:** In review
 
+### TD-5427 — A web view that cannot draw is relaunched without compositing, never left blank
+
+From a live Linux install: the WebKitGTK web process aborted at start ("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting..."), the window showed only the File and Edit menu, nothing said why, and the host still logged "connected to tstd". The manager's requirements:
+
+- [x] The host detects that the web process died or never painted (no ready signal from the UI within N seconds) and relaunches once with compositing disabled. Log that, and say so in Doctor.
+- [x] If it still fails, show a native error dialog with the log line and the env var that fixes it, never a blank window.
+- [x] The packaged-launch gate in package.yml checks that the UI actually painted (the ready signal), not just that tstd connected.
+- [x] A test that forces an EGL failure.
+
+N is 20 s. A web process that dies after the window has painted is logged only: the story is the start. Linux only, since the remedy is WebKitGTK's. See `docs/linux.md` §9.
+
+**Size:** 5 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.

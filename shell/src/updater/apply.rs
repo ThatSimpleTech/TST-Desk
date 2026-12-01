@@ -309,6 +309,8 @@ pub fn spawn_helper(
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);
+            // TD-5427: the new version decides about compositing itself.
+            crate::webview_watch::drop_own_variable(&mut cmd);
             #[cfg(unix)]
             {
                 use std::os::unix::process::CommandExt;

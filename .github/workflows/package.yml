@@ -71,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb xauth
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb xauth xdotool
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -249,12 +249,17 @@ jobs:
           assert parse_qs(url.query) == {"bind_session": ["smoke"]}, url
           print("both windows rendered the app shell")
           PY
+          # TD-5427: the host heard the ready signal, so the window painted.
+          LOG="$HOME/.local/share/tst-desk/logs/host.log"
+          grep "main window painted" "$LOG" || {
+            echo "::error::the packaged app's window never sent the ready signal"; tail -20 "$LOG"; exit 1; }
 
       # The 0.5.4 start-up failure: a long-used install (183 chats) never
       # connected, because every chat was revived before the daemon wrote
       # port.json and the host gave up after 30 s. Gate every release on a
       # data folder like that one: 300 chats, long event logs, a project
-      # tree each. The packaged app must connect within 10 s of launch.
+      # tree each. The packaged app must connect within 10 s of launch, and
+      # its window must paint (TD-5427: a blank window also connects).
       - name: Gate a long-used install's start (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -274,11 +279,13 @@ jobs:
           APP=$!
           # Watch for up to 60 s so a miss reports how long it really took.
           ELAPSED=""
+          PAINTED=""
           for i in $(seq 1 600); do
-            if grep -q "connected to tstd" "$LOG" 2>/dev/null; then
+            if [ -z "$ELAPSED" ] && grep -q "connected to tstd" "$LOG" 2>/dev/null; then
               ELAPSED=$(python3 -c "import sys,time; print(round(time.time() - float(sys.argv[1]), 2))" "$START")
-              break
             fi
+            if grep -q "main window painted" "$LOG" 2>/dev/null; then PAINTED=yes; fi
+            if [ -n "$ELAPSED" ] && [ -n "$PAINTED" ]; then break; fi
             sleep 0.1
           done
           kill "$APP" 2>/dev/null || true
@@ -289,7 +296,20 @@ jobs:
           tail -20 "$DATA/logs/tstd.stderr.log" 2>/dev/null || true
           tail -20 "$OUT" || true
           [ -n "$ELAPSED" ] || { echo "::error::the packaged app never connected to tstd on a 300-chat data folder"; exit 1; }
+          [ -n "$PAINTED" ] || { echo "::error::the packaged app's window never sent the ready signal (60 s)"; exit 1; }
+          if grep -q "relaunching once" "$LOG"; then
+            echo "::warning::the window painted only after a relaunch without compositing"
+          fi
           python3 -c "import sys; sys.exit(0 if float(sys.argv[1]) <= 10 else 1)" "$ELAPSED" || { echo "::error::the packaged app took ${ELAPSED} s to connect to tstd on a 300-chat data folder (limit 10 s)"; exit 1; }
+
+      # TD-5427: with EGL made to fail, the packaged app either relaunches
+      # and paints or says why in a dialog and exits 1. Never a blank window.
+      - name: Force an EGL failure on the packaged Linux app
+        if: runner.os == 'Linux'
+        run: |
+          set -e
+          AI=$(ls "$PWD"/shell/target/release/bundle/appimage/*.AppImage)
+          shell/scripts/egl-fallback-smoke.sh "$AI"
 
       - name: Smoke the bundled sidecar (Windows)
         if: runner.os == 'Windows'
