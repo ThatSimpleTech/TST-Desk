@@ -76,6 +76,10 @@ export interface ChatMessage {
   /** Daemon-issued id for this user turn. Stamps a local echo so replay
    *  of `user_turn` does not duplicate the row. */
   turnId?: string;
+  /** On an assistant row: its turn ended on a reply that announced a next
+   *  step (TD-5428, `turn_complete.stopped_after_continue`). The row says so
+   *  and, while it is the last one, offers Continue. */
+  stoppedShort?: boolean;
   /** Where the latest model response began on this assistant row, so an
    *  `assistant_retract` can take it back off (TD-5159, chat-retract.ts). */
   responseMark?: ResponseMark;

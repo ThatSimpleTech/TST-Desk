@@ -201,6 +201,17 @@ function sealInFlightAssistant(state: ChatState): void {
   }
 }
 
+/** TD-5428: mark the reply a turn stopped short on. A user row met first
+ *  means the turn wrote no reply, and an earlier turn's is left alone. */
+function markStoppedShort(state: ChatState): void {
+  for (let i = state.messages.length - 1; i >= 0; i--) {
+    const row = state.messages[i];
+    if (row.role === "notice") continue;
+    if (row.role === "assistant") row.stoppedShort = true;
+    return;
+  }
+}
+
 /** A refusal of a user_message (TD-5112). Every one names `in_reply_to`; an
  *  attachment code says so too, for a computer on an older daemon. */
 function refusesSend(event: Extract<DaemonEventUnion, { type: "error" }>): boolean {
@@ -448,6 +459,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     case "turn_complete": {
       if (event.session_id !== state.sessionId) return;
       sealInFlightAssistant(state);
+      if (event.stopped_after_continue === true) markStoppedShort(state);
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;

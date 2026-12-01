@@ -18,11 +18,14 @@
 		messages,
 		turnLive = false,
 		onretry,
+		oncontinue,
 	}: {
 		messages: ChatMessage[];
 		/** A turn is in flight — message actions use it to stand retry down (TD-1606). */
 		turnLive?: boolean;
 		onretry?: () => void;
+		/** Sends Continue (TD-5428); absent while nothing can be sent. */
+		oncontinue?: () => void;
 	} = $props();
 
 	let scrollEl: HTMLDivElement | null = $state(null);
@@ -177,7 +180,14 @@
 					use:measure
 					style="transform: translateY({row.start}px);"
 				>
-					<MessageBubble message={messages[row.index]} first={row.index === 0} {turnLive} {onretry} />
+					<MessageBubble
+						message={messages[row.index]}
+						first={row.index === 0}
+						last={row.index === messages.length - 1}
+						{turnLive}
+						{onretry}
+						{oncontinue}
+					/>
 				</div>
 			{/each}
 		</div>

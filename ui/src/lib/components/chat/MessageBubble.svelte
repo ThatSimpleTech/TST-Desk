@@ -27,19 +27,25 @@
 	import ToolFold from "./ToolFold.svelte";
 	import CheckFold from "./CheckFold.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
+	import StoppedShort from "./StoppedShort.svelte";
 
 	let {
 		message,
 		first = false,
+		last = false,
 		turnLive = false,
 		onretry,
+		oncontinue,
 	}: {
 		message: ChatMessage;
 		/** First row of the conversation: suppresses the turn hairline. */
 		first?: boolean;
+		/** Last row of the conversation: Continue is offered here only (TD-5428). */
+		last?: boolean;
 		/** A turn is in flight: retry stands down (TD-1606). */
 		turnLive?: boolean;
 		onretry?: () => void;
+		oncontinue?: () => void;
 	} = $props();
 
 	let editing = $state(false);
@@ -179,6 +185,9 @@
 						class="cursor"
 						aria-hidden="true">▍</span
 					>{/if}
+			{/if}
+			{#if message.stoppedShort}
+				<StoppedShort offer={last && !turnLive} {oncontinue} />
 			{/if}
 			{#if message.complete}
 				<div class="actions">
