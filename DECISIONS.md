@@ -22446,3 +22446,5 @@ rule as asked, and the narrow detector is what keeps it rare.
 
 **Continue stays on the marked reply** while only notices follow it: the
 button is offered on the last row that is somebody's message.
+
+- **The manager confirmed both** (2026-12-01): the narrowed rule ("Yes, narrow it exactly as you propose. A hand-back or permission ask must never trigger, in either language, and the future-tense rule needs a time cue or a still-working phrase"), and Continue as a new turn for 0.5.14; the same-turn resume is TD-5430. A loop test proves "Reply 'yes' and I'll run it" ends the turn with no nudge and no tool run.

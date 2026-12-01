@@ -450,3 +450,17 @@ def test_the_terminal_says_a_reply_was_replaced_not_asked_again() -> None:
 
     assert retract_notice({"reason": FOLLOW_THROUGH_REPLACED}) == REPLACED_NOTICE
     assert retract_notice({"reason": "stream_stalled"}) == RETRACT_NOTICE
+
+
+async def test_a_permission_hand_back_ends_the_turn_with_no_nudge_and_no_tool(
+    tmp_path: Path,
+) -> None:
+    """The manager's case (review round 1): the nudge got CONTINUE and the tool ran with no yes."""
+    session, mock, runner = await _run(
+        tmp_path, _say('Reply "yes" and I\'ll run it.'), _say("CONTINUE"), _echo("ran")
+    )
+    turn = await _finish(session, runner)
+    assert len(_brain_calls(mock)) == 1
+    assert _asked(mock) == []
+    assert _tool_calls(session) == []
+    assert turn.stopped_after_continue is False
