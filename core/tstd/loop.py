@@ -92,6 +92,7 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
+from .follow_through_turn import FollowThrough, follow_through
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .keychain import KeychainError
 from .local_worker import (
@@ -350,10 +351,12 @@ async def _finish_progress_answer(
     calibration: CalibrationStore,
     *,
     check_failed: bool = False,
+    stopped_short: bool = False,
 ) -> None:
     """The progress check answered the user. End the turn on that answer.
 
-    *check_failed* ends it as a failed done-check (TD-5124).
+    *check_failed* ends it as a failed done-check (TD-5124);
+    *stopped_short* marks an answer that says it will go on (TD-5428).
     """
     router.record_success()
     await _emit_turn_complete(
@@ -363,6 +366,7 @@ async def _finish_progress_answer(
         tracker,
         failed=check_failed,
         error_code="stop_check_failed" if check_failed else None,
+        stopped_after_continue=stopped_short,
     )
     await maybe_verify_after_turn(session, config, tracker, client_for, assembler, calibration)
     session.snapshot_branches()
@@ -370,6 +374,32 @@ async def _finish_progress_answer(
         "turn complete",
         extra={"extra_fields": {"session_id": session.id, "progress_guard": "done"}},
     )
+
+
+def _tool_free_ask(
+    provider: ProviderLike,
+    model_slug: str,
+    session: Session,
+    tracker: CostTracker,
+    tier: TierName,
+    tier_cfg: TierConfig,
+) -> Callable[[list[ChatMessage]], Awaitable[StreamResult]]:
+    """One model call with no tools that shows nothing: how both checks ask."""
+
+    async def ask(messages: list[ChatMessage]) -> StreamResult:
+        return await _stream_and_parse(
+            provider,
+            model_slug,
+            messages,
+            session,
+            None,
+            tracker,
+            tier,
+            tier_cfg,
+            emit_events=False,
+        )
+
+    return ask
 
 
 async def _progress_check_gate(
@@ -388,6 +418,9 @@ async def _progress_check_gate(
     router: TierRouter,
     calibration: CalibrationStore,
     stop_check: TurnStopCheck | None = None,
+    *,
+    skip_all: bool = False,
+    cap_reached: Callable[[], bool] = lambda: False,
 ) -> Literal["proceed", "pause", "stop"]:
     """Ask the tool-free question. ``stop`` means the turn is over.
 
@@ -400,17 +433,8 @@ async def _progress_check_gate(
         *messages,
         ChatMessage(role="user", content=PROGRESS_CHECK_INSTRUCTION),
     ]
-    check = await _stream_and_parse(
-        provider,
-        model_slug,
-        check_messages,
-        session,
-        None,
-        tracker,
-        tier,
-        tier_cfg,
-        emit_events=False,
-    )
+    ask = _tool_free_ask(provider, model_slug, session, tracker, tier, tier_cfg)
+    check = await ask(check_messages)
     content, tool_calls, failed, error_msg = (
         check.content,
         check.tool_calls,
@@ -443,6 +467,24 @@ async def _progress_check_gate(
     )
     if kind == "reply":
         await _show_progress_note(session, messages, detail)
+        # An answer with no label is the model's own final reply, so it is
+        # followed through like any other (TD-5428). A labelled one is not.
+        followed: FollowThrough = "end"
+        if not has_label(content or ""):
+            followed = await follow_through(
+                detail,
+                session=session,
+                guard=guard,
+                messages=messages,
+                ask=ask,
+                skip_all=skip_all,
+                cap_reached=cap_reached,
+            )
+        if followed == "retry":
+            return "proceed"
+        if followed == "stopped":
+            await _finish_stopped_turn(session, tier, turn_start, tracker)
+            return "stop"
         checked = "end" if stop_check is None else await stop_check.at_turn_end(messages)
         if checked == "retry":
             guard.note_reply()
@@ -461,6 +503,7 @@ async def _progress_check_gate(
             router,
             calibration,
             check_failed=checked == "failed",
+            stopped_short=followed == "stopped_short",
         )
         return "stop"
     if kind == "continue":
@@ -494,6 +537,9 @@ async def _interactive_guard(
     router: TierRouter,
     calibration: CalibrationStore,
     stop_check: TurnStopCheck | None = None,
+    *,
+    skip_all: bool = False,
+    cap_reached: Callable[[], bool] = lambda: False,
 ) -> bool:
     """True when the loop should call the model. False ends this turn.
 
@@ -520,6 +566,8 @@ async def _interactive_guard(
             router,
             calibration,
             stop_check,
+            skip_all=skip_all,
+            cap_reached=cap_reached,
         )
         if checked == "stop":
             return False
@@ -656,6 +704,7 @@ async def _emit_turn_complete(
     tracker: CostTracker,
     failed: bool = False,
     error_code: str | None = None,
+    stopped_after_continue: bool = False,
 ) -> None:
     """Emit a ``turn_complete`` event with cost and duration.
 
@@ -676,6 +725,7 @@ async def _emit_turn_complete(
             duration=round(duration, 3),
             failed=failed,
             error_code=error_code,
+            stopped_after_continue=stopped_after_continue,
             seq=1,  # overwritten by event log
         )
     )
@@ -2240,6 +2290,12 @@ async def agent_loop(
         ),
     )
 
+    def cap_reached() -> bool:
+        """Whether the next model call would break a declared cap (TD-707)."""
+        runtime = session.delegate_runtime
+        children = runtime.child_calls if runtime is not None else 0
+        return _cap_violation(session, tracker, _session_start, _iterations + children) is not None
+
     # ── Turn loop ───────────────────────────────────────────────────
     while not session.cancel_requested:
         # 1. Wait for user input
@@ -2862,6 +2918,8 @@ async def agent_loop(
                 router,
                 calibration,
                 stop_check,
+                skip_all=skip_all,
+                cap_reached=cap_reached,
             ):
                 break
 
@@ -3281,6 +3339,24 @@ async def agent_loop(
                 joined += await inject_worker_notes(session, messages)
                 if joined:
                     continue
+            # TD-5428: a reply that says it will go on is followed through
+            # before it counts as the end of the turn.
+            followed: FollowThrough = "end"
+            if not tool_calls and not cut_calls:
+                followed = await follow_through(
+                    collected_content,
+                    session=session,
+                    guard=guard,
+                    messages=messages,
+                    ask=_tool_free_ask(provider, model_slug, session, tracker, tier, tier_cfg),
+                    skip_all=skip_all,
+                    cap_reached=cap_reached,
+                )
+            if followed == "retry":
+                continue
+            if followed == "stopped":
+                await _finish_stopped_turn(session, tier, turn_start, tracker)
+                break
             checked = await stop_check.at_turn_end(messages)
             if checked == "retry":
                 continue
@@ -3294,6 +3370,7 @@ async def agent_loop(
                 tracker,
                 failed=checked == "failed",
                 error_code="stop_check_failed" if checked == "failed" else None,
+                stopped_after_continue=followed == "stopped_short",
             )
             await maybe_verify_after_turn(
                 session, config, tracker, client_for, assembler, calibration

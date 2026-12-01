@@ -22344,3 +22344,64 @@ field plus plumbing through dispatch; and the audit pairs a result, a card
 and a decision with its call by id, so the second call's row and result
 would still be ambiguous there. Two calls alike in one reply is a provider
 fault; showing both runs on their own, in both views, says what is known.
+
+---
+
+## 2026-12-01 — TD-5428: following through on a reply that says it will continue (Class B)
+
+**One protocol, one parser.** The nudge asks with the progress check's
+label lines (`FOLLOW_THROUGH_INSTRUCTION` and `PROGRESS_CHECK_INSTRUCTION`
+share them) and `interpret_check` reads the answer. The step itself is in
+`follow_through_turn.py`; detection is `follow_through.py`, text in and
+phrase or `None` out.
+
+**The nudge is a user-role message from TST Desk,** as the progress check
+is, not a second system message: strict local chat templates accept one
+system message, first (TD-5142), and a request must end on a user turn
+(TD-5177). It is kept in the conversation only with an answer to it, marked
+`check`, so it is not one of the window's user turns and roles still
+alternate.
+
+**The shared counter.** A `CONTINUE` (or a tool call) from the nudge is one
+of the guard's `MAX_AUTO_CONTINUES`; with all three spent there is no
+nudge. "Once a turn" is its own flag, which a file write or Resume does not
+clear (both give the guard its windows back). `DONE` and `BLOCKED` end the
+turn, so they spend nothing that matters.
+
+**What counts as still stopping.** No tool call and no label (the text is
+shown, as the progress check shows it), an empty or step-less answer, a
+`CONTINUE` repeating the guard's last step, a failed call, or a `DONE` or
+`BLOCKED` whose text still announces a step. A second announcement later in
+the turn is marked without a call.
+
+**Marked without a nudge** when the three windows are spent, the nudge was
+already used, or the iteration, clock or spend cap is reached: the reply
+still says it will continue, and a nudge past a cap would be a call the cap
+forbids. Skip-all, autonomy and delegate children are not looked at at all,
+so they get no nudge, log or marker.
+
+**A tool call in the nudge's answer is not run.** The request offered no
+tools; the turn goes on and the next request offers them.
+
+**Before the done-check.** The follow-through runs when the model ends the
+turn, then the done-check and stop hooks (TD-5124) judge the reply the turn
+really ends on, once. A progress check's answer with no label is a final
+reply too and is followed through; a labelled one is taken as it is.
+
+**Continue is TD-5417's:** an ordinary "Continue" message. The marked turn
+has ended (the story ends it), so the work resumes in the same chat as a new
+turn on the wire, with fresh per-turn counters. Reopening a sealed turn
+would need a new client message and daemon state that nothing else uses.
+
+**The mark rides on `turn_complete`** (`stopped_after_continue`, additive),
+logged and replayed with the turn; the window puts it on the turn's last
+reply. A reply rebuilt from saved history after the log was trimmed has no
+mark.
+
+**Detection reads only the end of the reply:** the phrase list in the last
+two sentences of the last paragraph, else a first-person future last
+sentence. A question, anything waiting on the person, offers, sign-offs,
+standing promises ("from now on"), negations, quoted text and code never
+match. A miss ends the turn as before; a false match costs one call, so the
+exclusions lean to missing. Known limit: a first-person future that is the
+content itself (the last line of a poem) matches.

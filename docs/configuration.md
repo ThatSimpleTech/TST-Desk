@@ -3409,6 +3409,22 @@ Resume, on the banner, starts the counters over and continues the same turn. A r
 window only. A file write resets the 52-call budget too. Unattended autonomy runs keep the
 charter breakers and do not take this check.
 
+**A reply that says it will continue is followed through (TD-5428).** This is not a setting
+either. When an interactive turn's reply makes no tool call but announces a next step ("Next I'll
+extract the open actions", "Ahora voy a revisar las pruebas"), the model is asked one question
+with the tools removed: carry on with that step, or answer `DONE` or `BLOCKED`. `CONTINUE`, or a
+tool call, carries the same turn on with tools. `DONE` or `BLOCKED` shows its text and ends the
+turn. Any other answer ends the turn, and the reply is marked "Stopped after saying it would
+continue" with a Continue button, which sends an ordinary "Continue" message.
+
+It asks at most once a turn, and its `CONTINUE` is one of the progress guard's three: when those
+are used up, or a cap is already reached, it does not ask, and the reply is marked at once. A
+reply is read from its end only, in English and Spanish: a short list of phrases in the last two
+sentences, or a last sentence in the first person and future tense. Offers, sign-offs, questions
+and anything that waits for you ("I'll be here if you need anything", "avísame si…") do not
+count. Each match is logged with the phrase that matched. Skip-all sessions, autonomy runs and
+delegated, workflow and checker workers are not checked, and neither is the Grok engine.
+
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with
 the parent's, and the cap, spend and wall clock are checked before each of its calls the same

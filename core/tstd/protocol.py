@@ -3355,6 +3355,11 @@ class TurnComplete(DaemonEvent):
     thinking, after one retry with a larger cap where there was room
     (TD-5233), and ``empty_completion`` when it ended without writing
     anything and did not stop at the cap.
+
+    ``stopped_after_continue`` (TD-5428, additive) marks a turn whose reply
+    announced a next step and ended there: the follow-through check could
+    not get the model to take it. The window shows "Stopped after saying it
+    would continue" on that reply, with Continue.
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -3365,6 +3370,7 @@ class TurnComplete(DaemonEvent):
     duration: float = Field(ge=0)
     failed: bool = False
     error_code: str | None = None
+    stopped_after_continue: bool = False
 
 
 class ContextCompacted(DaemonEvent):

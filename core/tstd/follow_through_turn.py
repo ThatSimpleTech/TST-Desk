@@ -1,0 +1,129 @@
+"""Follow through on a reply that says it will go on (TD-5428).
+
+An interactive turn ends on a reply with no tool call. When that reply
+announces a next step (``follow_through.py``), the model is asked one
+tool-free question with the progress guard's labels:
+
+- ``CONTINUE``, or a tool call: the same turn goes on with tools;
+- ``DONE`` or ``BLOCKED``: that text is the reply;
+- anything else: the turn ends, marked as stopped short.
+
+It asks at most once a turn and spends the progress guard's
+``MAX_AUTO_CONTINUES``. A turn that cannot be asked (already asked, all
+three spent, or a cap reached) ends marked, with no further model call.
+Skip-all, autonomy runs and delegate children are never checked.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING, Literal
+
+from .follow_through import announced_next_step
+from .logging import get_logger
+from .progress_guard import (
+    CONTINUE_INSTRUCTION,
+    FOLLOW_THROUGH_INSTRUCTION,
+    ProgressGuard,
+    has_label,
+    interpret_check,
+)
+from .protocol import AssistantDelta
+from .provider import ChatMessage
+
+if TYPE_CHECKING:
+    from .reply_retry import StreamResult
+    from .session import Session
+
+log = get_logger("tstd.follow_through")
+
+#: ``end``: finish the turn as usual. ``stopped_short``: finish it with the
+#: marker. ``retry``: call the model again. ``stopped``: Stop or cancel.
+FollowThrough = Literal["end", "stopped_short", "retry", "stopped"]
+
+
+async def follow_through(
+    reply: str,
+    *,
+    session: Session,
+    guard: ProgressGuard,
+    messages: list[ChatMessage],
+    ask: Callable[[list[ChatMessage]], Awaitable[StreamResult]],
+    skip_all: bool,
+    cap_reached: Callable[[], bool],
+) -> FollowThrough:
+    """Check the tool-free *reply* the turn is about to end on.
+
+    *ask* makes one model call with no tools and shows nothing. The nudge
+    joins the conversation only when its answer does.
+    """
+    if skip_all or session.autonomy or session.delegate_depth >= 1:
+        return "end"
+    phrase = announced_next_step(reply)
+    if phrase is None:
+        return "end"
+    nudge = guard.can_follow_through() and not cap_reached()
+    log.info(
+        "reply announces a next step",
+        extra={"extra_fields": {"session_id": session.id, "phrase": phrase, "nudge": nudge}},
+    )
+    if not nudge:
+        return "stopped_short"
+    guard.follow_through_used = True
+    asked = ChatMessage(role="user", content=FOLLOW_THROUGH_INSTRUCTION, steer=True, check=True)
+    answer = await ask([*messages, asked])
+    if session.cancel_requested or session.stop_turn_requested:
+        return "stopped"
+    content = answer.content.strip()
+    labelled = has_label(content)
+    kind, detail = interpret_check(content, guard.last_continue)
+    log.info(
+        "follow-through check answered",
+        extra={
+            "extra_fields": {
+                "session_id": session.id,
+                "kind": "failed" if answer.failed else kind,
+                "labelled": labelled,
+                "tool_call": bool(answer.tool_calls),
+            }
+        },
+    )
+    if answer.failed:
+        return "stopped_short"
+    if answer.tool_calls and not labelled:
+        # It went to work. The call was made with no tools offered, so it
+        # is not run: the next request offers them and it is made again.
+        guard.note_auto_continue(content or guard.last_continue)
+        await _carry_on(session, messages)
+        return "retry"
+    if kind == "pause":
+        return "stopped_short"
+    messages.append(asked)
+    if kind == "continue":
+        guard.note_auto_continue(detail)
+        await _show(session, messages, f"Next: {detail}")
+        await _carry_on(session, messages)
+        return "retry"
+    await _show(session, messages, detail)
+    if not labelled or announced_next_step(detail) is not None:
+        return "stopped_short"
+    return "end"
+
+
+async def _show(session: Session, messages: list[ChatMessage], text: str) -> None:
+    """*text* on the transcript and in the chat, a paragraph of its own.
+
+    The window adds it to the reply that is still open, so the blank lines
+    keep it apart from what that reply already says.
+    """
+    messages.append(ChatMessage(role="assistant", content=text))
+    await session.conversation_changed()
+    await session.event_log.add(
+        AssistantDelta(session_id=session.id, delta=f"\n\n{text}\n\n", seq=1)
+    )
+
+
+async def _carry_on(session: Session, messages: list[ChatMessage]) -> None:
+    # The request must end on a user turn (TD-5177).
+    messages.append(ChatMessage(role="user", content=CONTINUE_INSTRUCTION, steer=True, check=True))
+    await session.conversation_changed()

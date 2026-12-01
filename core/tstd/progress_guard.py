@@ -21,6 +21,11 @@ Three stops, all of them a pause the user can resume:
 
 Resume clears the window, the identical-call streak, and the 52-call
 budget, then the same turn continues.
+
+The follow-through check (TD-5428, follow_through_turn.py) asks with the
+same labels and spends the same ``MAX_AUTO_CONTINUES``: a ``CONTINUE`` it
+gets is one of the three, and with all three spent it does not ask. It
+asks at most once a turn.
 """
 
 from __future__ import annotations
@@ -46,13 +51,26 @@ IDENTICAL_ROUNDS = 3
 # Sent after the "Next: ..." note so the request ends on a user turn (TD-5177).
 CONTINUE_INSTRUCTION = "Carry on with that next step."
 
-PROGRESS_CHECK_INSTRUCTION = (
-    "Progress check. Tools are off for this reply. "
+# The answer both checks ask for, and :func:`interpret_check` reads.
+_CHECK_LABELS = (
     "Start your reply with one of these labels and make no tool call:\n"
     "DONE: <the full reply the user is waiting for>\n"
     "CONTINUE: <the single next edit or command, on one line>\n"
-    "BLOCKED: <what you need from the user>\n"
+    "BLOCKED: <what you need from the user>"
+)
+
+PROGRESS_CHECK_INSTRUCTION = (
+    "Progress check. Tools are off for this reply. "
+    f"{_CHECK_LABELS}\n"
     "CONTINUE must name a different next step than the previous check."
+)
+
+# TD-5428: sent when a reply with no tool call says the work goes on.
+FOLLOW_THROUGH_INSTRUCTION = (
+    "Follow-through check. Tools are off for this reply. "
+    "Your reply announced a next step but made no tool call. "
+    "Carry on with the step you announced (answer CONTINUE), or answer DONE or BLOCKED. "
+    f"{_CHECK_LABELS}"
 )
 
 # One label line, as models really write it: "DONE: x", "**Done:** x",
@@ -63,8 +81,10 @@ _LABEL_LINE = re.compile(
     r"(?:(?:\s*:|\s+[-\u2013\u2014]|[\u2013\u2014](?=\s))[*_`]*\s*(.*)|\s*)$",
     re.IGNORECASE,
 )
-# The check's own header repeated back, alone or with its first sentence.
-_ECHO_LINE = re.compile(r"^progress check(?:[\s:.!\u2013\u2014-]*$|\.\s*tools are off)")
+# A check's own header repeated back, alone or with its first sentence.
+_ECHO_LINE = re.compile(
+    r"^(?:progress|follow-through) check(?:[\s:.!\u2013\u2014-]*$|\.\s*tools are off)"
+)
 
 ToolNote = tuple[str, str, bool]
 
@@ -148,6 +168,12 @@ class ProgressGuard:
     last_fingerprint: tuple[tuple[str, str], ...] | None = None
     identical_streak: int = 0
     pause_reason: str = ""
+    #: The follow-through check ran (TD-5428). Once a turn: nothing resets it.
+    follow_through_used: bool = False
+
+    def can_follow_through(self) -> bool:
+        """Whether this turn may still be asked to follow through."""
+        return not self.follow_through_used and self.auto_continues < MAX_AUTO_CONTINUES
 
     def note_reply(self) -> None:
         """User-visible text resets the tool window, not the model-call budget.

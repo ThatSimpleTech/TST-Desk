@@ -2310,6 +2310,9 @@ export interface TurnComplete extends DaemonEvent {
   // notifications can key tailored copy off the typed cause.
   failed: boolean;
   error_code: string | null;
+  /** TD-5428: the reply announced a next step and the turn ended there; the
+   *  window marks it and offers Continue. Older daemons omit it. */
+  stopped_after_continue?: boolean;
 }
 
 export interface SteeringReloaded extends DaemonEvent {
