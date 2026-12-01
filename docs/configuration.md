@@ -3425,8 +3425,9 @@ it, still announces a next step; any other answer ends the turn unmarked. Contin
 ordinary "Continue" message. It stays on that reply while no turn runs and only notices (a
 hand-over line, a trimmed-history line) come after it.
 
-It asks at most once a turn, and its `CONTINUE` is one of the progress guard's three: when those
-are used up, or a cap is already reached, it does not ask, and the reply is marked at once. Each
+There is no per-turn limit: every stop that announces a step is nudged, and the nudge does not
+spend the progress guard's three auto-continues. A `CONTINUE` that repeats the last step pauses the
+turn, marked, and a cap already reached (the model-call budget, spend, time) stops it as usual. Each
 match is logged with the phrase that matched. Autonomy runs and delegated, workflow and checker
 workers are not checked, and neither is the Grok engine. Skip-all turns are checked: the nudge
 asks the model to keep its word, it is not a cap.

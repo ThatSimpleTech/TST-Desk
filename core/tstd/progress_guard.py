@@ -174,12 +174,19 @@ class ProgressGuard:
     last_fingerprint: tuple[tuple[str, str], ...] | None = None
     identical_streak: int = 0
     pause_reason: str = ""
-    #: The follow-through check ran (TD-5428). Once a turn: nothing resets it.
-    follow_through_used: bool = False
 
     def can_follow_through(self) -> bool:
         """Whether this turn may still be asked to follow through."""
-        return not self.follow_through_used and self.auto_continues < MAX_AUTO_CONTINUES
+        # No per-turn limit: a model that says there is more to do is sent back
+        # every time. A repeated next step or the model-call budget still pauses.
+        return True
+
+    def note_follow_through(self, action: str) -> None:
+        """A follow-through nudge carried on: remember its step for the repeat check.
+
+        It does not spend the progress check's three auto-continues.
+        """
+        self.last_continue = _norm(action)
 
     def note_reply(self) -> None:
         """User-visible text resets the tool window, not the model-call budget.

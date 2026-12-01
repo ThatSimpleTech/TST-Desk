@@ -22362,17 +22362,19 @@ system message, first (TD-5142), and a request must end on a user turn
 `check`, so it is not one of the window's user turns and roles still
 alternate.
 
-**The shared counter.** A `CONTINUE` (or a tool call) from the nudge is one
-of the guard's `MAX_AUTO_CONTINUES`; with all three spent there is no
-nudge. "Once a turn" is its own flag, which a file write or Resume does not
-clear (both give the guard its windows back). `DONE` and `BLOCKED` end the
-turn, so they spend nothing that matters.
+**No per-turn limit (the owner, 2026-12-01).** "Why can't it just
+automatically continue? If there is work still to do then it should not stop
+and just do it." So every stop that announces a step is nudged, and the nudge
+does not spend the guard's `MAX_AUTO_CONTINUES` (`note_follow_through` only
+records the step). What still stops it: a `CONTINUE` that repeats the last
+step (pauses, marked), and the model-call, spend, time and iteration caps.
+This replaces the earlier "once a turn, shared with the guard's three".
 
 **What counts as still stopping.** An empty or step-less answer, a
 `CONTINUE` repeating the guard's last step, a failed call (the reply stays,
 marked), or an answer whose text, shown in place of the reply or under it,
-still announces a step. A second announcement later in the turn is marked
-without a call.
+still announces a step. A second announcement later in the turn is nudged
+again.
 
 **Marked without a nudge** when the three windows are spent, the nudge was
 already used, or the iteration, clock or spend cap is reached: the reply

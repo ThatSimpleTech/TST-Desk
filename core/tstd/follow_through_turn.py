@@ -14,9 +14,11 @@ The turn ends marked as stopped short when the reply stays, or when the
 text shown in its place or under it still announces a next step. The reply
 is never shown twice: a ``BLOCKED`` answer that repeats it replaces it.
 
-It asks at most once a turn and spends the progress guard's
-``MAX_AUTO_CONTINUES``. A turn that cannot be asked (already asked, all
-three spent, or a cap reached) ends marked, with no further model call.
+There is no per-turn limit (the owner: "If there is work still to do then
+it should not stop and just do it"): every stop that announces a step is
+nudged, and the nudge does not spend the progress guard's
+``MAX_AUTO_CONTINUES``. A repeated next step pauses, and a cap already
+reached ends the turn marked, with no further model call.
 Autonomy runs and delegate children are never checked; skip-all turns are.
 """
 
@@ -80,7 +82,6 @@ async def follow_through(
     )
     if not nudge:
         return "stopped_short"
-    guard.follow_through_used = True
     asked = ChatMessage(role="user", content=FOLLOW_THROUGH_INSTRUCTION, steer=True, check=True)
     answer = await ask([*messages, asked])
     if session.cancel_requested or session.stop_turn_requested:
@@ -108,14 +109,14 @@ async def follow_through(
     if answer.tool_calls and label is None:
         # It went to work. The call was made with no tools offered, so it
         # is not run: the next request offers them and it is made again.
-        guard.note_auto_continue(content or guard.last_continue)
+        guard.note_follow_through(content or guard.last_continue)
         await _carry_on(session, messages)
         return "retry"
     if kind == "pause":
         return "stopped_short"
     if kind == "continue":
         messages.append(asked)
-        guard.note_auto_continue(detail)
+        guard.note_follow_through(detail)
         await _show(session, messages, f"Next: {detail}")
         await _carry_on(session, messages)
         return "retry"

@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.test_cap_enforcement import make_echo_session, wait_for_state
+from tests.test_cap_enforcement import make_echo_session
 from tests.test_delegate import _parent_dispatcher, _workspace
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_progress_guard import _brain_calls, _deltas, _pause_reason
@@ -23,10 +23,9 @@ from tstd.progress_guard import (
     CONTINUE_INSTRUCTION,
     FOLLOW_THROUGH_INSTRUCTION,
     MAX_AUTO_CONTINUES,
-    PROGRESS_CHECK_INSTRUCTION,
     TOOL_WINDOW,
     ProgressGuard,
-    tool_note,
+    interpret_check,
 )
 from tstd.protocol import (
     FOLLOW_THROUGH_REPLACED,
@@ -245,20 +244,6 @@ async def test_a_model_that_still_stops_keeps_the_reply_and_marks_it(
     assert _pause_reason(session) == ""
 
 
-async def test_it_asks_once_a_turn_and_marks_the_second_stop(tmp_path: Path) -> None:
-    session, mock, runner = await _run(
-        tmp_path,
-        _say(ANNOUNCES),
-        _say("CONTINUE: echo the actions"),
-        _echo("actions"),
-        _say(AGAIN),
-    )
-    turn = await _finish(session, runner)
-    assert len(_brain_calls(mock)) == 4
-    assert _asked(mock) == [1]
-    assert turn.stopped_after_continue is True
-
-
 async def test_the_next_turn_may_be_asked_again(tmp_path: Path) -> None:
     session, mock, runner = await _run(
         tmp_path,
@@ -377,38 +362,6 @@ def _windows(count: int) -> list[Script]:
     return scripts
 
 
-async def test_with_the_three_windows_spent_there_is_no_nudge(tmp_path: Path) -> None:
-    session, mock, runner = await _run(tmp_path, *_windows(MAX_AUTO_CONTINUES), _say(ANNOUNCES))
-    turn = await _finish(session, runner)
-    assert len(_asked(mock, PROGRESS_CHECK_INSTRUCTION)) == MAX_AUTO_CONTINUES
-    assert _asked(mock) == []
-    assert turn.stopped_after_continue is True
-
-
-async def test_a_followed_through_continue_spends_one_of_the_three(tmp_path: Path) -> None:
-    session, mock, runner = await _run(
-        tmp_path,
-        *_windows(MAX_AUTO_CONTINUES - 1),
-        _say(ANNOUNCES),
-        _say("CONTINUE: read the rest"),
-        *[_echo(f"rest-{i}") for i in range(TOOL_WINDOW)],
-    )
-    await wait_for_state(session, "paused", 8.0)
-    assert "three checks" in _pause_reason(session)
-    assert len(_asked(mock)) == 1
-    assert len(_asked(mock, PROGRESS_CHECK_INSTRUCTION)) == MAX_AUTO_CONTINUES - 1
-    await runner.cancel()
-
-
-def test_nothing_gives_a_turn_a_second_nudge() -> None:
-    guard = ProgressGuard()
-    assert guard.can_follow_through()
-    guard.follow_through_used = True
-    guard.on_resume()
-    guard.note_tools([tool_note("fs_write", {"path": "a"}, status="success")])
-    assert not guard.can_follow_through()
-
-
 # ── The progress check's own unlabelled answer ───────────────────────────
 
 
@@ -523,3 +476,44 @@ def test_the_stopped_short_marker_survives_a_restart(tmp_path: Path) -> None:
     assert [e.stopped_after_continue for e in loaded.events if isinstance(e, TurnComplete)] == [
         True
     ]
+
+
+# ── No per-turn limit (owner, 2026-12-01: "if there is work still to do it should not stop") ──
+
+
+async def test_a_second_stop_is_nudged_again(tmp_path: Path) -> None:
+    session, mock, runner = await _run(
+        tmp_path,
+        _say(ANNOUNCES),
+        _say("CONTINUE: echo the actions"),
+        _echo("actions"),
+        _say(AGAIN),
+        _say("DONE: All open actions are listed."),
+    )
+    turn = await _finish(session, runner)
+    assert len(_asked(mock)) == 2
+    assert turn.stopped_after_continue is False
+
+
+async def test_spent_progress_windows_do_not_stop_the_nudge(tmp_path: Path) -> None:
+    session, mock, runner = await _run(
+        tmp_path, *_windows(MAX_AUTO_CONTINUES), _say(ANNOUNCES), _say("DONE: finished.")
+    )
+    turn = await _finish(session, runner)
+    assert len(_asked(mock)) == 1
+    assert turn.stopped_after_continue is False
+
+
+def test_a_nudge_does_not_spend_the_progress_checks() -> None:
+    guard = ProgressGuard()
+    guard.note_follow_through("read the rest")
+    guard.note_follow_through("write the summary")
+    assert guard.auto_continues == 0
+    assert guard.can_follow_through()
+
+
+def test_the_same_next_step_twice_still_pauses() -> None:
+    guard = ProgressGuard()
+    guard.note_follow_through("read the rest")
+    kind, _ = interpret_check("CONTINUE: read the rest", guard.last_continue)
+    assert kind == "pause"
