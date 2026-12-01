@@ -1921,8 +1921,9 @@ folder can make a break read "not verified" until a run reads the keychain
 again; rows a keychain run wrote after it last recorded reading the keychain
 (its start or its last chain check) can be stripped of their signatures and
 covered by a forged open window before the next start; and a whole `audit.db`
-made up between runs (every table's genesis rewritten, unsigned) with
-a forged open window reads as another file, so the last keychain read does not
+made up between runs (every table's genesis rewritten, unsigned, or only
+each genesis's unsigned creation time changed) with a forged open window reads
+as another file, so the last keychain read does not
 bound it, and the next keychain run calls it not verified (never verified):
 like deleting the file, which the chain never claimed to detect. Deleting the
 outage file turns the rows it covered into breaks. A line that is not one TST

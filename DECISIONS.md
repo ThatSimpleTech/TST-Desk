@@ -22805,3 +22805,23 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   putting something that is not a regular file at its path.
 - The folder-key check, its note, and a crash between the rename and the note:
   as worded in the round 4 entry above.
+
+## 2026-12-01 — TD-5420: review round 6 of the audit key store rules (Class B, within rules A-D)
+
+- **A genesis's creation time is disclosed, not signed.** It names the file
+  in an outage window and is not under the genesis MAC (two empty tables'
+  genesis rows are otherwise identical across set-asides). A folder writer who
+  changes only it, then strips and rehashes the signed rows after it and adds a
+  forged open window, gets "not verified" exports instead of a refusal, with
+  the genesis rows still signed; Doctor still fails. Signing the time would not
+  close the disclosed made-up-file case, which already allows the same, so the
+  gap's wording is widened instead (docs/configuration.md says so).
+- **The switch check makes a late table's genesis first.** A table a later
+  step adds (v10: `approvals`) gets its genesis on a log's next run; a switch
+  on that run called the honest folder-key log broken at the start of that
+  table's chain. The check now makes it inside its own rolled-back
+  transaction, so it writes nothing.
+- **A start row that is not UTF-8 is carried with U+FFFD.** Copied as read
+  into the new log, a planted one made every later write of that chat fail;
+  left out, its rows would have no start row. The set-aside file keeps the
+  original.

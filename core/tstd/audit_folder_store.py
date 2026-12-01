@@ -91,5 +91,25 @@ class SwitchingStore(GuardedStore):
             return
         for sid, path, started in rows:
             usable = isinstance(started, int | float) and not isinstance(started, bool)
-            if isinstance(sid, str) and isinstance(path, str) and usable:
-                self._known_sessions.setdefault(sid, (path, float(started)))
+            if isinstance(sid, str) and isinstance(path, str) and usable and _utf8(sid):
+                self._known_sessions.setdefault(sid, (_writable(path), float(started)))
+
+
+def _writable(path: str) -> str:
+    """A path read leniently, made writable: bytes that are not UTF-8 become U+FFFD.
+
+    Copied as read, a planted one made every later write of that chat fail
+    (review round 6); left out, the chat's rows would have no start row. The
+    set-aside file keeps the original as evidence.
+    """
+    return path.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
+
+
+def _utf8(*texts: str) -> bool:
+    """Whether text read leniently is UTF-8 (no lone surrogates)."""
+    try:
+        for text in texts:
+            text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True

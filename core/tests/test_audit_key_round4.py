@@ -463,3 +463,38 @@ def _junk_window(path: Path, key: IntegrityKey) -> None:
     mac = sign(key, f"audit outage {0.0!r} {end!r} {signed}")
     with path.open("a") as f:
         f.write(f"window {0.0!r} {end!r} {signed} {key.key_id} {mac}\n")
+
+
+# ── Review round 6 ───────────────────────────────────────────────────────
+
+
+def test_a_switch_on_the_run_that_adds_a_tables_genesis_is_not_broken(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 6: a folder-key log without a late table's genesis switched as broken."""
+    db = tmp_path / "audit.db"
+    _folder_log(db, monkeypatch)
+    raw(db, "DELETE FROM chain_genesis WHERE table_name = 'approvals'")
+    store = AuditStore(db)  # the keychain run: the switch
+    try:
+        turns(store, 4)
+    finally:
+        store.close()
+    note = _note(db)
+    assert note.result.startswith(INTACT) and note.result.endswith(": intact"), note.result
+
+
+def test_a_start_row_that_is_not_utf8_is_not_carried_into_the_new_log(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Round 6: a planted non-UTF-8 path made every later write of that chat fail."""
+    db = tmp_path / "audit.db"
+    _folder_log(db, monkeypatch)
+    raw(db, "UPDATE sessions SET workspace_path = CAST(x'ff' AS TEXT)")
+    store = AuditStore(db)  # the keychain run: the switch
+    try:
+        turns(store, 4, 5)
+        report = store.verify_chain()
+    finally:
+        store.close()
+    assert report.lost == 0

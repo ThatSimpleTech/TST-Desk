@@ -117,9 +117,15 @@ def _verify(conn: sqlite3.Connection, data_dir: Path, key: IntegrityKey, at: str
     conn.execute("BEGIN")
     try:
         with lenient_text(conn):
+            # A table a later step added gets its genesis on a log's next run
+            # (Chain._late_genesis); a switch on that run must not call the
+            # honest log broken for lacking it (review round 6). Made inside
+            # this transaction, which is rolled back: the check writes nothing.
+            chain = Chain(conn, None, "data_folder")
+            chain._late_genesis(key, chain._read_genesis() or {})
             trusted = windows(data_dir, ring, False, log_now(conn, tables))
             trusted += (closing.window,) if closing is not None else ()
-            verifier = Verifier(Chain(conn, None, "data_folder"), ring, trusted)
+            verifier = Verifier(chain, ring, trusted)
             _, bad, unsigned, _, _ = verifier.run()
     finally:
         conn.rollback()
