@@ -6,8 +6,8 @@ there is no rollup table to disagree with. Classifier spend (TD-703) is
 kept on its own column, never folded into main-loop cost.
 
 Exports carry the individual ``model_calls`` records — the source of
-truth — in JSONL or CSV form for spreadsheets and billing audits, and never
-from a log whose hash chain is broken (TD-5420). Like the usage report, they
+truth — in JSONL or CSV form for spreadsheets and billing audits. A log
+whose hash chain fails still exports, each record marked (TD-5420). Like the usage report, they
 cover every audit database of the folder, the kept files included, and
 each row names the file it came from (``source``, review round 5) and what
 the chain check could say of it (``integrity``, :mod:`tstd.audit_integrity`).
@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
-from .audit_chain import ChainBroken as ChainBroken  # re-exported: callers and tests
 from .audit_conn import is_memory
 from .audit_rows_check import absent_late
 from .audit_spend import read_each, usage_totals
@@ -213,8 +212,7 @@ _EXPORT_COLUMNS = (
 #: every record, last, not a line before them, so a script that read
 #: 0.5.13's export by column position reads this one. A record from a file
 #: the check did not cover is never "verified" (TD-5420, review finding 7).
-#: An empty export has no record, so no integrity value; a broken chain
-#: still refuses it.
+#: An empty export has no record, so no integrity value.
 _COLUMNS = (*_EXPORT_COLUMNS, "source", "integrity")
 
 
@@ -244,13 +242,14 @@ def _calls(conn: sqlite3.Connection) -> list[tuple[float, int, tuple[Any, ...]]]
 
 
 def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str, str | None]:
-    """The integrity line; :class:`ChainBroken`, with Doctor's words, when the chain is broken.
+    """The integrity line for the checked log's records; it never refuses.
 
-    By the manager's decision (TD-5420), only a real break refuses: a bad
-    link or signature, a removed marker, a log set aside as changed or
-    damaged, a kept file that cannot be read, or unsigned rows no key-store
-    outage explains. A chain the key store could not verify exports, marked
-    not verified (:mod:`tstd.audit_integrity`). Writes that were lost (a lock
+    The usage export never refuses for integrity (the manager, 0.5.14): a
+    real break (a bad link or signature, a removed marker, a log set aside
+    as changed or damaged, a kept file that cannot be read, or unsigned rows
+    no key-store outage explains) marks each record :data:`CHECK_FAILED`,
+    and Doctor names the cause. A chain the key store could not verify is
+    marked not verified (:mod:`tstd.audit_integrity`). Writes that were lost (a lock
     at quit, a full disk) say nothing about the rows that are there. A run
     whose log is in memory has no chain on disk to check.
 
@@ -259,8 +258,7 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str,
     """
     import dataclasses
 
-    from .audit_doctor import audit_doctor_row, audit_in_memory_row
-    from .audit_integrity import BROKEN, CHANGED, of_in_memory, of_report
+    from .audit_integrity import BROKEN, CHECK_FAILED, of_in_memory, of_report
     from .audit_spend import unreadable_files
     from .audit_tamper import read_notes
 
@@ -269,21 +267,11 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> tuple[str,
         unreadable = unreadable_files(folder, True) if folder is not None else []
         notes = read_notes(folder) if folder is not None else ()
         verdict = of_in_memory(unreadable, notes)
-        detail = audit_in_memory_row(unreadable, None, notes).detail
     else:
         report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
         verdict = of_report(report)
         checked = None if is_memory(store._live) else "audit.db"
-        detail = audit_doctor_row(report).detail
-    # The usage export never refuses (the manager, for 0.5.14): spend data a
-    # 0.5.13 user could always export. Rows that do not verify are marked;
-    # Doctor names the cause. The audit export is the record and keeps its
-    # own rule. Rows a kept file cannot give up still stop it: they cannot
-    # be read at all.
-    del detail
-    if verdict.refuse:
-        return (CHANGED if verdict.text == BROKEN else verdict.text), checked
-    return verdict.text, checked
+    return (CHECK_FAILED if verdict.text == BROKEN else verdict.text), checked
 
 
 def export_rows(
@@ -291,9 +279,9 @@ def export_rows(
 ) -> list[dict[str, object]]:
     """Individual model-call records with ISO-8601 UTC timestamps, from every file.
 
-    The log is checked first (TD-5420, :func:`_gate`), and nothing is
-    returned from one whose chain is broken; each record carries the
-    check's ``integrity`` line. The rows are then read from the store
+    The log is checked first (TD-5420, :func:`_gate`); each record carries
+    the check's ``integrity`` line, and a broken chain marks its records
+    rather than refusing. The rows are then read from the store
     (its kept writes included), every kept file of the folder and, when
     the store is in memory, ``folder``'s audit.db read-only, as the usage
     report reads them (review rounds 5 and 10), so the export adds up to
@@ -301,7 +289,7 @@ def export_rows(
     the data folder of a store held in memory; ``in_memory`` says this run
     records in memory (a newer version's or an unwritable folder).
     """
-    from .audit_integrity import downgraded
+    from .audit_integrity import CHECK_FAILED, VERIFIED, downgraded
 
     integrity, checked = _gate(store, folder, in_memory)
     found = [
@@ -316,8 +304,10 @@ def export_rows(
         record = dict(zip(_EXPORT_COLUMNS, row[:-1], strict=True))
         record["ts"] = datetime.fromtimestamp(ts, tz=UTC).isoformat()
         record["source"] = name
-        # A kept file is not checked: its records never read "verified".
-        record["integrity"] = integrity if name == checked else downgraded(integrity, [name])
+        # A kept file is not checked: its records never read "verified", and
+        # the checked log's failure says nothing of them (review round 2).
+        own = VERIFIED if integrity == CHECK_FAILED else integrity
+        record["integrity"] = integrity if name == checked else downgraded(own, [name])
         out.append(record)
     return out
 

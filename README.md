@@ -348,7 +348,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     ([`docs/configuration.md`](docs/configuration.md#the-audit-logs-integrity-key-no-setting)):
     "not verified" exports cover only rows written inside a recorded outage window, and an
     unsigned row outside every window is a break (the usage export still writes every row,
-    marked "changed since signed", and Doctor names the cause); a locked or timed-out
+    marked "the chain check failed", and Doctor names the cause; the audit export writes every
+    row and names the break in its header); a locked or timed-out
     keychain never makes `audit.key`. Nor does a run that cannot find the keychain helper on
     a folder that records the keychain keyed it (`audit.keychain-keyed`). With a keychain
     helper installed, a row signed with `audit.key` never verifies, so a log that key signed

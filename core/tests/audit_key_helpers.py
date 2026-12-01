@@ -130,16 +130,40 @@ def turns(store: AuditStore, *indexes: int) -> None:
         store.append_turn("s1", i, "brain", 1, 0.5, 0.1, ts=time.time())
 
 
-def marked_not_verified(store: AuditStore, tmp_path: Path, match: str) -> None:
-    """The usage export never refuses (0.5.14): every row is marked, Doctor names why."""
+def all_marked(path: object, word: str | None = None) -> bool:
+    """Every record of a usage export is marked, never refused (0.5.14).
+
+    Records of the checked ``audit.db`` carry exactly ``word`` (by default
+    the chain check's failure word); any other file's start "not verified".
+    """
+    import csv
     import json
+
+    from tstd.audit_integrity import CHECK_FAILED, NOT_VERIFIED
+
+    want = CHECK_FAILED if word is None else word
+    text = Path(str(path)).read_text()
+    try:
+        rows = [json.loads(x) for x in text.splitlines()]
+    except ValueError:
+        rows = list(csv.DictReader(text.splitlines()))
+    return bool(rows) and all(
+        r["integrity"] == want
+        if r["source"] == "audit.db"
+        else str(r["integrity"]).startswith(NOT_VERIFIED)
+        for r in rows
+    )
+
+
+def marked_not_verified(
+    store: AuditStore, tmp_path: Path, match: str, word: str | None = None
+) -> None:
+    """The usage export never refuses (0.5.14): every row is marked, Doctor names why."""
     import re
 
     from tstd.audit_doctor import audit_doctor_row
-    from tstd.audit_integrity import NOT_VERIFIED
 
     out = tmp_path / "marked.jsonl"
     export_jsonl(store, out)
-    records = [json.loads(line) for line in out.read_text().splitlines()]
-    assert all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in records), records
+    assert all_marked(out, word), out.read_text()
     assert re.search(match, audit_doctor_row(store.verify_chain()).detail)

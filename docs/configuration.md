@@ -1763,8 +1763,12 @@ column), and Doctor names the cause. When the chain is actually broken (a row
 that fails its link, hash or signature, a genesis that does not hold, a chain
 marker removed, a table whose columns changed, a log set aside as changed
 (`tampered`) or one SQLite could not open (`damaged`)), the value is
-"integrity: not verified, changed since signed". When `audit.db` cannot be read
-for the check at all (another program holds it), it says so. Only rows that
+"integrity: not verified, the chain check failed" on the records read from
+`audit.db`; a kept file's records say only that they are not chain-checked,
+since the check did not cover them. When `audit.db` cannot be read for the
+check at all (another program holds it), it says so. The audit export never
+refuses either: it writes every row and names the break in its header, because
+the rows are the evidence. Only rows that
 cannot be read at all stop it: a kept file whose spend cannot be read (the
 export would understate it), or `audit.db` held by another program while the
 rows themselves are read. Writes lost
@@ -1778,7 +1782,7 @@ the key store answered are a break.
 
 "Not verified" covers only rows written inside a recorded outage window; an
 unsigned row outside every window is a break, which the usage export marks
-"changed since signed". Outage
+"the chain check failed". Outage
 windows are lines in `audit.key-store-outages` (0600) in the
 data folder, only ever appended to, times in full precision. A window covers
 rows by their place in the log, never by their time, since a row's time is as

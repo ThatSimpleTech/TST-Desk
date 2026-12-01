@@ -20,7 +20,6 @@ from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import connect as real_connect
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
 from tstd.audit_queries import (
-    ChainBroken,
     export_jsonl,
     export_rows,
     session_spend,
@@ -127,8 +126,8 @@ def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path
     conn.close()
     store = AuditStore(db)
     try:
-        # Doctor's row names the file now (round 15), so the gate refuses first.
-        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
+        # The kept file cannot be read: a read error, never an integrity refusal.
+        with pytest.raises(SpendUnreadable, match=kept.name):
             export_rows(store)
     finally:
         store.close()
@@ -191,7 +190,7 @@ def test_a_kept_blob_is_an_unreadable_file_not_a_crash(db: Path, tmp_path: Path)
     kept = _kept_with(db, "UPDATE model_calls SET model = x'00ff'")
     store = AuditStore(db)
     try:
-        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
+        with pytest.raises(SpendUnreadable, match=kept.name):
             export_jsonl(store, tmp_path / "out.jsonl")
     finally:
         store.close()

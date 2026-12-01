@@ -55,7 +55,7 @@ from .audit_marker import (
     file_anchor_exists,
     record_chain_begun,
 )
-from .audit_report import BadRow, ChainBroken, ChainReport, KeyState
+from .audit_report import BadRow, ChainReport, KeyState
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
 from .logging import get_logger
 
@@ -69,7 +69,6 @@ __all__ = [
     "V9_TABLES",
     "BadRow",
     "Chain",
-    "ChainBroken",
     "ChainReport",
     "KeyState",
 ]

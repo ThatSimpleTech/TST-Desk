@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from tests.audit_chain_helpers import kept_files, raw
+from tests.audit_key_helpers import all_marked
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_open import open_audit_store
 from tstd.audit_queries import export_csv, session_spend, usage_rollup
@@ -189,7 +190,7 @@ def test_the_export_adds_up_to_the_usage_report_and_names_each_rows_file(
         store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 2.0, ts=time.time())
         (kept,) = kept_files(db)
         export_csv(store, tmp_path / "marked.csv")  # never refuses (0.5.14): marked
-        assert _all_marked(tmp_path / "marked.csv")
+        assert all_marked(tmp_path / "marked.csv")
         (tmp_path / NOTE_FILE).unlink()  # dealt with, as Doctor's fix says
         out = tmp_path / "calls.csv"
         assert export_csv(store, out) == 2
@@ -205,18 +206,3 @@ def test_the_export_adds_up_to_the_usage_report_and_names_each_rows_file(
             export_csv(store, tmp_path / "unreadable.csv")
     finally:
         store.close()
-
-
-def _all_marked(path: object) -> bool:
-    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
-    import csv
-    import json
-
-    from tstd.audit_integrity import NOT_VERIFIED
-
-    text = Path(str(path)).read_text()
-    try:
-        rows = [json.loads(x) for x in text.splitlines()]
-    except ValueError:
-        rows = list(csv.DictReader(text.splitlines()))
-    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)

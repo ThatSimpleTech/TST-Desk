@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from tests.audit_chain_helpers import FakeKeychain, raw, rehash
-from tests.audit_key_helpers import NO_SERVICE, Keyring, chained, jsonl, v8_log
+from tests.audit_key_helpers import NO_SERVICE, Keyring, all_marked, chained, jsonl, v8_log
 from tests.machine_helpers import Fleet, ask, window
 from tstd import audit_key, keychain, keychain_secret_tool
 from tstd.audit import AuditStore, audit_db_path
@@ -198,7 +198,7 @@ def test_an_edited_row_still_refuses_the_usage_export(
         assert jsonl(tmp_path / "before.jsonl")[0]["integrity"].startswith(NOT_VERIFIED)
         raw(db, "UPDATE turns SET tokens = 999 WHERE id = 3")
         export_csv(store, tmp_path / "marked.csv")  # never refuses (0.5.14)
-        assert _all_marked(tmp_path / "marked.csv")
+        assert all_marked(tmp_path / "marked.csv")
     finally:
         store.close()
     assert not (tmp_path / "refused.csv").exists()
@@ -218,7 +218,7 @@ def test_a_nulled_signature_with_no_outage_recorded_is_a_break(
         report = store.verify_chain()
         assert report.first_bad is None and report.unsigned == 2
         export_jsonl(store, tmp_path / "marked.jsonl")  # never refuses (0.5.14)
-        assert _all_marked(tmp_path / "marked.jsonl")
+        assert all_marked(tmp_path / "marked.jsonl")
     finally:
         store.close()
 
@@ -275,21 +275,6 @@ def test_a_keychain_that_lost_only_its_key_never_trusts_a_planted_one(
         assert report.first_bad is not None
     finally:
         store.close()
-
-
-def _all_marked(path: object) -> bool:
-    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
-    import csv
-    import json
-
-    from tstd.audit_integrity import NOT_VERIFIED
-
-    text = Path(str(path)).read_text()
-    try:
-        rows = [json.loads(x) for x in text.splitlines()]
-    except ValueError:
-        rows = list(csv.DictReader(text.splitlines()))
-    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)
 
 
 def test_a_keychain_helper_installed_after_the_folder_key_signed_still_exports_usage(
@@ -368,3 +353,38 @@ def test_the_audit_export_never_refuses_it_exports_every_row_and_names_the_break
         assert lines[1][0] == reply["chain"]["status"]
         assert not lines[1][-1].startswith(VERIFIED)
     assert len(rows) == reply["rows"] == 2  # both model calls, the signed and the later one
+
+
+def test_a_kept_file_is_not_called_failed_when_only_audit_db_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 2: the checked log's failure said nothing of a kept file it never checked."""
+    import shutil
+
+    from tstd.audit_integrity import CHECK_FAILED, NOT_VERIFIED
+
+    db = audit_db_path(tmp_path)
+    first = AuditStore(db)
+    first.record_session_attach("s0", "/ws", 1.0)
+    first.append_model_call("s0", None, "brain", "m", 1, 0, 1, 0.1)
+    first.close()
+    kept = db.with_name("audit.db.newer-1")
+    shutil.move(db, kept)
+    store = AuditStore(db)  # no keychain helper: audit.key signs
+    try:
+        store.record_session_attach("s1", "/ws", 1.0)
+        store.append_model_call("s1", None, "brain", "m", 1, 0, 1, 0.5)
+    finally:
+        store.close()
+    FakeKeychain(monkeypatch)  # a helper answers now: audit.db fails its check
+    store = AuditStore(db)
+    try:
+        export_jsonl(store, tmp_path / "usage.jsonl")
+    finally:
+        store.close()
+    records = jsonl(tmp_path / "usage.jsonl")
+    by_source = {str(r["source"]): str(r["integrity"]) for r in records}
+    assert by_source["audit.db"] == CHECK_FAILED
+    assert by_source[kept.name].startswith(NOT_VERIFIED)
+    assert "chain check failed" not in by_source[kept.name]
+    assert kept.name in by_source[kept.name]

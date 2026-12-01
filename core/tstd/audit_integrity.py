@@ -1,20 +1,22 @@
-"""What an export says about its rows' integrity, and when it refuses (TD-5420).
+"""What an export says about its rows' integrity (TD-5420).
 
-By the manager's decision (the 0.5.14 packaged check): a chain that has not
-begun because the key store is unavailable is not tampering. An export is
-refused only when the chain is actually broken; when verification was not
-possible, both exports work and say so: ``integrity: not verified, key
-store unavailable since <time>``.
+By the manager's decisions (0.5.14): neither export refuses for integrity.
+The audit export names any break in its header; the usage export marks each
+record. A chain that has not begun because the key store is unavailable is
+not tampering: ``integrity: not verified, key store unavailable since
+<time>``. A real break reads ``integrity: broken`` (Doctor, the audit
+export) and :data:`CHECK_FAILED` on each usage record.
 
-- Broken, refused: a row that fails its link, hash or signature, a genesis
+- Broken: a row that fails its link, hash or signature, a genesis
   that does not hold, a chain marker removed (``REMOVED``), a table whose
   columns changed, or a set-aside log that was changed (``tampered``) or
-  could not be opened (``damaged``; kept as before: a damaged file cannot be
-  told from a deliberately damaged one). A kept file whose spend cannot be
-  read is refused as before, since a short export would understate spend.
-- Not checked just now (another program held audit.db): refused as before.
+  could not be opened (``damaged``; a damaged file cannot be told from a
+  deliberately damaged one). A kept file whose rows cannot be read at all
+  still stops the usage export (a short export would understate spend):
+  that is a read error, not an integrity verdict.
+- Not checked just now (another program held audit.db): not verified.
   Nothing was read, so a break could hide; the next try checks it.
-- Not verified, handed out: the chain could not begin over the old rows
+- Not verified: the chain could not begin over the old rows
   because the keychain could not say whether it was chained (``UNANCHORED``);
   a log a newer TST Desk wrote, set aside; a run that records in memory.
 - Rows whose key is not here (``unchecked``) are not verified when this run
@@ -47,9 +49,10 @@ VERIFIED = "integrity: verified"
 VERIFIED_FOLDER_KEY = "integrity: verified, with the key in the data folder"
 NOT_VERIFIED = "integrity: not verified"
 BROKEN = "integrity: broken"
-#: The usage export's word for a real break: it never refuses (the manager:
-#: "it's spend data, not the audit record"), and Doctor names the cause.
-CHANGED = "integrity: not verified, changed since signed"
+#: The usage export's word for a real break, on each record of the checked
+#: log: it never refuses (the manager, 0.5.14), and Doctor names the cause,
+#: which is not always an edit (a removed marker, a damaged set-aside file).
+CHECK_FAILED = "integrity: not verified, the chain check failed"
 _KEY_STORE = "key store unavailable"
 _NEWER = "a log written by a newer TST Desk is read but cannot be checked here"
 _IN_MEMORY = "this run keeps its audit records in memory, so the log on disk was not checked"
@@ -58,10 +61,9 @@ _NOT_CHECKED = "audit.db could not be read for the check just now"
 
 @dataclass(frozen=True)
 class Integrity:
-    """The header line, and whether the usage export refuses."""
+    """The header line."""
 
     text: str
-    refuse: bool = False
 
 
 def _iso(stamp: float) -> str | None:
@@ -113,13 +115,13 @@ def of_report(report: ChainReport) -> Integrity:
     bad = report.first_bad
     unanchored = bad is not None and bad.why == UNANCHORED_WHY
     if (bad is not None and not unanchored) or _tampered(report.set_aside) or report.unreadable:
-        return Integrity(BROKEN, refuse=True)
+        return Integrity(BROKEN)
     if report.not_checked is not None:
-        return Integrity(f"{NOT_VERIFIED}, {_NOT_CHECKED}", refuse=True)
+        return Integrity(f"{NOT_VERIFIED}, {_NOT_CHECKED}")
     if report.unsigned_outside:
-        return Integrity(BROKEN, refuse=True)
+        return Integrity(BROKEN)
     if report.unchecked and report.unavailable_since is None:
-        return Integrity(BROKEN, refuse=True)
+        return Integrity(BROKEN)
     reasons: list[str] = []
     if unanchored or report.unchecked:
         reasons.append(since_text(report.unavailable_since))
@@ -135,7 +137,7 @@ def of_report(report: ChainReport) -> Integrity:
 
 
 def of_in_memory(unreadable: Sequence[object], notes: Sequence[TamperNote]) -> Integrity:
-    """A run in memory has no chain on disk to check: refused as Doctor's row fails."""
+    """A run in memory has no chain on disk to check: broken where Doctor's row fails."""
     if unreadable or _tampered(notes):
-        return Integrity(BROKEN, refuse=True)
+        return Integrity(BROKEN)
     return _not_verified([_IN_MEMORY, *([_NEWER] if any(n.newer for n in notes) else [])])

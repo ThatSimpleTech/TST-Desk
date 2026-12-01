@@ -22966,10 +22966,15 @@ the audit record. Whenever rows don't verify (a broken chain, rows read as
 changed, or a key store that's unavailable), it still exports every row, with
 the per-record integrity column saying which ... and Doctor names the cause."
 So `audit_queries._gate` returns the integrity value instead of raising: a real
-break reads "integrity: not verified, changed since signed", a check that could
-not read the log says so. A 0.5.13 user whose log `audit.key` signed before a
+break reads "integrity: not verified, the chain check failed" on `audit.db`'s
+records (not "changed since signed": the cause is not always an edit, e.g. a
+removed marker or a damaged set-aside file, and Doctor names it), a check that
+could not read the log says so. A kept file's records, which the check did not
+cover, say only that they are not chain-checked (review round 2). A 0.5.13 user whose log `audit.key` signed before a
 keychain helper was installed keeps the usage export they always had. Rows that
 cannot be read at all (an unreadable kept file, a log held by another program
 while the rows are read) still stop it: there is nothing to write. The audit
-export's own rule is unchanged here pending the manager's answer.
+export stays as TD-5421 made it (the manager: "it exports every row, with the
+break named in the header, because the rows are the evidence"), so neither
+export refuses; `ChainBroken` and its handlers are gone.
 

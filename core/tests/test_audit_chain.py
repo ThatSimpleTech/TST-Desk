@@ -23,6 +23,7 @@ from tests.audit_chain_helpers import FakeKeychain, rehash
 from tests.audit_chain_helpers import count_rows as _rows
 from tests.audit_chain_helpers import fill as _fill
 from tests.audit_chain_helpers import raw as _raw
+from tests.audit_key_helpers import all_marked
 from tstd import audit_key
 from tstd.audit import MIGRATIONS, AuditStore
 from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES
@@ -352,19 +353,4 @@ def test_export_refuses_a_broken_chain(
     _raw(db, "UPDATE model_calls SET cost = 0")
     out = tmp_path / "out" / "usage.txt"
     export(store, out)  # type: ignore[operator]
-    assert _all_marked(out)  # the usage export never refuses (0.5.14)
-
-
-def _all_marked(path: object) -> bool:
-    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
-    import csv
-    import json
-
-    from tstd.audit_integrity import NOT_VERIFIED
-
-    text = Path(str(path)).read_text()
-    try:
-        rows = [json.loads(x) for x in text.splitlines()]
-    except ValueError:
-        rows = list(csv.DictReader(text.splitlines()))
-    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)
+    assert all_marked(out)  # the usage export never refuses (0.5.14)

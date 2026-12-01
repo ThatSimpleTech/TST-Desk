@@ -25,6 +25,7 @@ import pytest
 from tests.audit_chain_helpers import add_column, kept_files, raw
 from tests.audit_key_helpers import (
     Keyring,
+    all_marked,
     chained,
     forge,
     jsonl,
@@ -97,7 +98,7 @@ def test_f3_an_old_outage_does_not_explain_later_nulled_signatures(
     try:
         forge(db, store, "turns", 6, None)
         export_jsonl(store, tmp_path / "marked.jsonl")  # never refuses (0.5.14)
-        assert _all_marked(tmp_path / "marked.jsonl")
+        assert all_marked(tmp_path / "marked.jsonl")
         report = store.verify_chain()
         assert report.first_bad is None and report.unsigned_outside == 2
         assert "outside any recorded key store outage" in audit_doctor_row(report).detail
@@ -333,18 +334,3 @@ def test_deleting_the_keychain_keyed_record_gains_only_a_loud_break(
     finally:
         store.close()
     assert (tmp_path / KEYED_FILE).exists(), "the next keychain run records it again"
-
-
-def _all_marked(path: object) -> bool:
-    """Every record of a usage export is marked not verified (0.5.14: it never refuses)."""
-    import csv
-    import json
-
-    from tstd.audit_integrity import NOT_VERIFIED
-
-    text = Path(str(path)).read_text()
-    try:
-        rows = [json.loads(x) for x in text.splitlines()]
-    except ValueError:
-        rows = list(csv.DictReader(text.splitlines()))
-    return bool(rows) and all(str(r["integrity"]).startswith(NOT_VERIFIED) for r in rows)

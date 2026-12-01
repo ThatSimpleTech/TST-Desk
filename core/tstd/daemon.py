@@ -50,7 +50,7 @@ from .attachments import (
     render_user_content,
 )
 from .audit import AuditStore, audit_db_path
-from .audit_chain import ChainBroken, ChainReport
+from .audit_chain import ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
 from .audit_handlers import export_audit, get_audit_rows
 from .audit_open import MEMORY, open_audit_store
@@ -3147,9 +3147,6 @@ class Daemon:
         except OSError as e:
             # A half-written export must not be reported as a success.
             return build_error("export_failed", f"Could not write the usage export: {e}")
-        except ChainBroken as e:
-            # TD-5420: rows from a log that fails its check are not handed out.
-            return build_error("export_failed", f"The usage export was not written: {e}")
         except sqlite3.Error as e:
             # A kept audit.db that cannot be read: a short export would
             # understate the spend, as a short report would (review round 5).

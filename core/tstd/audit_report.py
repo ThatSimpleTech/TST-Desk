@@ -33,14 +33,6 @@ class BadRow:
         return f"{self.table} {where}: {self.why}"
 
 
-class ChainBroken(Exception):
-    """An export was refused because Doctor's audit row fails (TD-5420)."""
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
-        self.detail = detail
-
-
 @dataclass(frozen=True)
 class ChainReport:
     """What :meth:`AuditStore.verify_chain` found."""

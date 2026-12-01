@@ -1,7 +1,8 @@
 """The audit export: the filtered rows, headed by the chain check (TD-5421).
 
-Unlike the usage export, a log whose chain fails still exports: the rows
-are the evidence, and the header says the check failed and where. Both
+A log whose chain fails still exports: the rows are the evidence, and the
+header says the check failed and where (the usage export, too, never
+refuses; it marks each record instead). Both
 formats lead with the check:
 
 - JSONL: the first line is ``{"chain": {...}, "integrity": "..."}``; every
