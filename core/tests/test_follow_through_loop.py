@@ -221,8 +221,15 @@ async def test_a_reply_that_announces_nothing_gets_no_nudge(tmp_path: Path, repl
     assert turn.stopped_after_continue is False
 
 
-@pytest.mark.parametrize("kind", ["skip_all", "autonomy", "delegate"])
-async def test_skip_all_autonomy_and_children_are_never_checked(tmp_path: Path, kind: str) -> None:
+async def test_skip_all_is_still_checked(tmp_path: Path) -> None:
+    """The manager's correction: approvals off is the owner's own setting."""
+    session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), skip_all=True)
+    await _finish(session, runner)
+    assert len(_brain_calls(mock)) >= 2
+
+
+@pytest.mark.parametrize("kind", ["autonomy", "delegate"])
+async def test_autonomy_and_children_are_never_checked(tmp_path: Path, kind: str) -> None:
     session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), **{kind: True})
     turn = await _finish(session, runner)
     assert len(_brain_calls(mock)) == 1

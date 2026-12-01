@@ -15985,7 +15985,7 @@ A11Y-03's Fix ("make an accidental cancel recoverable") and INTERACT-01 (b), con
 From live use: a model ended its turn on a reply with no tool call that said it was still working and what it would do next, and the chat showed the turn as finished. The manager's ask.
 
 - [x] A follow-through check on interactive turns, sharing the progress guard's CONTINUE/DONE/BLOCKED protocol: when the final tool-free reply announces next steps in the future tense ("next I'll", "I'm still working", "now I will", "let me now"), and on no other reply, the model gets one short tool-free nudge to carry on with the step it announced, or answer DONE or BLOCKED.
-- [x] At most once a turn. It never runs for skip-all, autonomy or delegates, and its count is shared with the progress guard's windows.
+- [x] At most once a turn. It runs with skip-all too (the manager's correction: the owner runs with approvals off, and the nudge is not a cap); never for autonomy or delegates, and its count is shared with the progress guard's windows.
 - [x] If the model still stops, the turn ends and the window marks that reply "Stopped after saying it would continue", with a Continue button (the stopped turn's Continue, TD-5417).
 - [x] Detection is a short phrase list plus "the last sentence is future tense with no tool call", in English and Spanish. Each detection is logged with the matched phrase, and the tests use whole reply texts, including ones that must not trigger ("I'll be here if you need anything").
 

@@ -477,7 +477,6 @@ async def _progress_check_gate(
                 guard=guard,
                 messages=messages,
                 ask=ask,
-                skip_all=skip_all,
                 cap_reached=cap_reached,
             )
         if followed == "retry":
@@ -3349,7 +3348,6 @@ async def agent_loop(
                     guard=guard,
                     messages=messages,
                     ask=_tool_free_ask(provider, model_slug, session, tracker, tier, tier_cfg),
-                    skip_all=skip_all,
                     cap_reached=cap_reached,
                 )
             if followed == "retry":

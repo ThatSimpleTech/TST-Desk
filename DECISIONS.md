@@ -22377,8 +22377,12 @@ the turn is marked without a call.
 **Marked without a nudge** when the three windows are spent, the nudge was
 already used, or the iteration, clock or spend cap is reached: the reply
 still says it will continue, and a nudge past a cap would be a call the cap
-forbids. Skip-all, autonomy and delegate children are not looked at at all,
-so they get no nudge, log or marker.
+forbids. Autonomy and delegate children are not looked at at all, so they
+get no nudge, log or marker: they have their own breakers. Skip-all is
+checked like any interactive turn (the manager's correction to the first
+spec: the owner runs with approvals off, and the nudge asks the model to
+keep its word, which is not a cap, so the progress guard's skip-all
+precedent does not apply).
 
 **A tool call in the nudge's answer is not run.** The request offered no
 tools; the turn goes on and the next request offers them.

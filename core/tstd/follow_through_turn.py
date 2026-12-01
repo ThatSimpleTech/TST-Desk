@@ -49,7 +49,6 @@ async def follow_through(
     guard: ProgressGuard,
     messages: list[ChatMessage],
     ask: Callable[[list[ChatMessage]], Awaitable[StreamResult]],
-    skip_all: bool,
     cap_reached: Callable[[], bool],
 ) -> FollowThrough:
     """Check the tool-free *reply* the turn is about to end on.
@@ -57,7 +56,10 @@ async def follow_through(
     *ask* makes one model call with no tools and shows nothing. The nudge
     joins the conversation only when its answer does.
     """
-    if skip_all or session.autonomy or session.delegate_depth >= 1:
+    # Skip-all is checked too (the manager's correction): the nudge asks the
+    # model to keep its word, it is not a cap, and the person who asked for it
+    # runs with approvals off. Autonomy and children have their own breakers.
+    if session.autonomy or session.delegate_depth >= 1:
         return "end"
     phrase = announced_next_step(reply)
     if phrase is None:
