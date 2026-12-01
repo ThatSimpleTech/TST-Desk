@@ -5,13 +5,19 @@ announces a next step (``follow_through.py``), the model is asked one
 tool-free question with the progress guard's labels:
 
 - ``CONTINUE``, or a tool call: the same turn goes on with tools;
-- ``DONE`` or ``BLOCKED``: that text is the reply;
-- anything else: the turn ends, marked as stopped short.
+- ``DONE``, or an answer with no label: that text replaces the reply;
+- ``BLOCKED``: what the model needs is added under the reply;
+- an empty or step-less answer, a repeated step or a failed call: the
+  reply stays.
+
+The turn ends marked as stopped short when the reply stays, or when the
+text shown in its place or under it still announces a next step. The reply
+is never shown twice: a ``BLOCKED`` answer that repeats it replaces it.
 
 It asks at most once a turn and spends the progress guard's
 ``MAX_AUTO_CONTINUES``. A turn that cannot be asked (already asked, all
 three spent, or a cap reached) ends marked, with no further model call.
-Skip-all, autonomy runs and delegate children are never checked.
+Autonomy runs and delegate children are never checked; skip-all turns are.
 """
 
 from __future__ import annotations
@@ -25,10 +31,10 @@ from .progress_guard import (
     CONTINUE_INSTRUCTION,
     FOLLOW_THROUGH_INSTRUCTION,
     ProgressGuard,
-    has_label,
     interpret_check,
+    label_of,
 )
-from .protocol import AssistantDelta
+from .protocol import FOLLOW_THROUGH_REPLACED, AssistantDelta, AssistantRetract
 from .provider import ChatMessage
 
 if TYPE_CHECKING:
@@ -45,6 +51,7 @@ FollowThrough = Literal["end", "stopped_short", "retry", "stopped"]
 async def follow_through(
     reply: str,
     *,
+    response_id: str | None,
     session: Session,
     guard: ProgressGuard,
     messages: list[ChatMessage],
@@ -53,8 +60,9 @@ async def follow_through(
 ) -> FollowThrough:
     """Check the tool-free *reply* the turn is about to end on.
 
-    *ask* makes one model call with no tools and shows nothing. The nudge
-    joins the conversation only when its answer does.
+    *response_id* is the one the reply's text was shown under. *ask* makes
+    one model call with no tools and shows nothing. The nudge joins the
+    conversation only with an answer added after the reply.
     """
     # Skip-all is checked too (the manager's correction): the nudge asks the
     # model to keep its word, it is not a cap, and the person who asked for it
@@ -77,7 +85,7 @@ async def follow_through(
     if session.cancel_requested or session.stop_turn_requested:
         return "stopped"
     content = answer.content.strip()
-    labelled = has_label(content)
+    label = label_of(content)
     kind, detail = interpret_check(content, guard.last_continue)
     log.info(
         "follow-through check answered",
@@ -85,14 +93,14 @@ async def follow_through(
             "extra_fields": {
                 "session_id": session.id,
                 "kind": "failed" if answer.failed else kind,
-                "labelled": labelled,
+                "label": label,
                 "tool_call": bool(answer.tool_calls),
             }
         },
     )
     if answer.failed:
         return "stopped_short"
-    if answer.tool_calls and not labelled:
+    if answer.tool_calls and label is None:
         # It went to work. The call was made with no tools offered, so it
         # is not run: the next request offers them and it is made again.
         guard.note_auto_continue(content or guard.last_continue)
@@ -100,16 +108,45 @@ async def follow_through(
         return "retry"
     if kind == "pause":
         return "stopped_short"
-    messages.append(asked)
     if kind == "continue":
+        messages.append(asked)
         guard.note_auto_continue(detail)
         await _show(session, messages, f"Next: {detail}")
         await _carry_on(session, messages)
         return "retry"
-    await _show(session, messages, detail)
-    if not labelled or announced_next_step(detail) is not None:
-        return "stopped_short"
-    return "end"
+    if label == "BLOCKED" and not _repeats(detail, reply):
+        messages.append(asked)
+        await _show(session, messages, detail)
+    else:
+        await _replace(session, messages, detail, response_id)
+    return "end" if announced_next_step(detail) is None else "stopped_short"
+
+
+def _repeats(text: str, reply: str) -> bool:
+    """Whether *text* says the whole of *reply* again."""
+    return " ".join(reply.split()).casefold() in " ".join(text.split()).casefold()
+
+
+async def _replace(
+    session: Session, messages: list[ChatMessage], text: str, response_id: str | None
+) -> None:
+    """*text* in place of the reply, in the conversation and in the chat.
+
+    The window takes the reply's text off its bubble by its response id and
+    puts *text* there, so there is one reply on one bubble.
+    """
+    messages[-1] = ChatMessage(role="assistant", content=text)
+    await session.conversation_changed()
+    if response_id is not None:
+        await session.event_log.add(
+            AssistantRetract(
+                session_id=session.id,
+                response_id=response_id,
+                reason=FOLLOW_THROUGH_REPLACED,
+                seq=1,
+            )
+        )
+    await session.event_log.add(AssistantDelta(session_id=session.id, delta=text, seq=1))
 
 
 async def _show(session: Session, messages: list[ChatMessage], text: str) -> None:

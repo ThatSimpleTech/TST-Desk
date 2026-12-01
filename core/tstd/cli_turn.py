@@ -40,7 +40,6 @@ from typing import Any, Literal
 
 from .cli import (
     PLAN_WAITING,
-    RETRACT_NOTICE,
     _print_error,
     _recv_event,
     _send,
@@ -48,6 +47,7 @@ from .cli import (
     config_trust_notice,
     fallback_notice,
     folder_trust_notice,
+    retract_notice,
     stop_check_notice,
 )
 from .cli_approvals import prompt_approval
@@ -339,16 +339,16 @@ class _TurnReader:
             print(line, file=sys.stderr)
 
     def _withdraw(self, event: dict[str, Any]) -> None:
-        """The provider stalled partway through a response; the daemon asks again.
+        """The daemon withdrew a response: it asks again, or replaces it.
 
         The response leaves the reply. Text mode already wrote it, and a
-        pipe cannot take it back, so stderr says the retry follows.
+        pipe cannot take it back, so stderr says what follows.
         """
         rid = event.get("response_id")
         self.reply = [(r, text) for r, text in self.reply if r is None or r != rid]
         if self.output == "text":
             self.end_line()
-            print(RETRACT_NOTICE, file=sys.stderr)
+            print(retract_notice(event), file=sys.stderr)
 
     async def _approval(self, ws: Any, event: dict[str, Any]) -> TurnOutcome | None:
         self.end_line()

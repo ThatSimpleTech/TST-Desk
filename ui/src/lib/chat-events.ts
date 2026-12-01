@@ -8,7 +8,7 @@ import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
-import { markResponse, withdrawResponse } from "./chat-retract";
+import { FOLLOW_THROUGH_REPLACED, markResponse, withdrawResponse } from "./chat-retract";
 import type { ChatMessage, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
 import { toChips, type AttachmentChip } from "./attachments";
@@ -446,6 +446,13 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // it spent the output limit thinking (TD-5233): its text and thinking
       // come off the row, and the daemon is asking again. Until the retry's
       // first token the Working line says so, in the reason's words.
+      if (event.reason === FOLLOW_THROUGH_REPLACED) {
+        // TD-5428: the follow-through check's answer takes this reply's
+        // place, and arrives next. Nothing is asked again, and the thinking
+        // stays with the reply it led to.
+        withdrawResponse(state.messages, event.response_id, true);
+        return;
+      }
       withdrawResponse(state.messages, event.response_id);
       state.turnState = "running";
       wait.begin(event.reason);

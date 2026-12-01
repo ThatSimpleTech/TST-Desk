@@ -2702,6 +2702,11 @@ class AssistantReasoning(DaemonEvent):
     response_id: str | None = None
 
 
+#: The ``assistant_retract`` reason for a reply the follow-through check's
+#: answer takes the place of (TD-5428).
+FOLLOW_THROUGH_REPLACED = "follow_through_replaced"
+
+
 class AssistantRetract(DaemonEvent):
     """Withdraw one model response's shown text and thinking (TD-5159).
 
@@ -2718,6 +2723,10 @@ class AssistantRetract(DaemonEvent):
     turn, stay. The partial text never entered the model's conversation.
     A client that does not know this event drops it and keeps showing the
     withdrawn text above the retry.
+
+    With ``reason`` ``follow_through_replaced`` (TD-5428) nothing is asked
+    again: the reply's new text follows at once, in the next
+    ``assistant_delta``, and the window keeps the thinking that led to it.
     """
 
     type: Literal["assistant_retract"] = "assistant_retract"

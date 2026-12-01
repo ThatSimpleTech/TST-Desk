@@ -40,7 +40,8 @@
 		message: ChatMessage;
 		/** First row of the conversation: suppresses the turn hairline. */
 		first?: boolean;
-		/** Last row of the conversation: Continue is offered here only (TD-5428). */
+		/** Last row of the conversation that is somebody's message, notices aside:
+		 * Continue is offered here only (TD-5428). */
 		last?: boolean;
 		/** A turn is in flight: retry stands down (TD-1606). */
 		turnLive?: boolean;

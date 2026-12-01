@@ -28,8 +28,15 @@ from tstd.progress_guard import (
     ProgressGuard,
     tool_note,
 )
-from tstd.protocol import ToolCall, TurnComplete
+from tstd.protocol import (
+    FOLLOW_THROUGH_REPLACED,
+    AssistantDelta,
+    AssistantRetract,
+    ToolCall,
+    TurnComplete,
+)
 from tstd.provider import ChatCompletionRequest
+from tstd.reply_retry import shown_deltas
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
 
@@ -80,6 +87,15 @@ def _asked(mock: MockProvider, instruction: str = FOLLOW_THROUGH_INSTRUCTION) ->
 
 def _turns(session: Session) -> list[TurnComplete]:
     return [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+
+
+def _shown(session: Session) -> str:
+    """What the chat shows: the deltas no retract took back."""
+    return "".join(shown_deltas(session.event_log.all_events))
+
+
+def _retracts(session: Session) -> list[AssistantRetract]:
+    return [e for e in session.event_log.all_events if isinstance(e, AssistantRetract)]
 
 
 def _tool_calls(session: Session) -> list[ToolCall]:
@@ -138,39 +154,86 @@ async def test_a_tool_call_with_no_label_carries_on_and_runs_once(tmp_path: Path
     assert roles == ["user", "assistant", "user", "assistant", "tool", "assistant"]
 
 
-@pytest.mark.parametrize(
-    ("answer", "shown"),
-    [
-        ("DONE: Three actions are open.", "Three actions are open."),
-        ("BLOCKED: which folder holds the notes?", "which folder holds the notes?"),
-    ],
-)
-async def test_done_and_blocked_end_with_their_text(
-    tmp_path: Path, answer: str, shown: str
-) -> None:
-    session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), _say(answer))
+async def test_done_replaces_the_reply_on_one_bubble(tmp_path: Path) -> None:
+    session, mock, runner = await _run(
+        tmp_path, _say(ANNOUNCES), _say("DONE: Three actions are open.")
+    )
     turn = await _finish(session, runner)
     assert len(_brain_calls(mock)) == 2
     assert turn.stopped_after_continue is False
     assert turn.failed is False
-    assert _deltas(session) == f"{ANNOUNCES}\n\n{shown}\n\n"
-    assert session.conversation[-1].content == shown
+    # The reply is taken back and the answer is the reply: no second copy.
+    assert _shown(session) == "Three actions are open."
+    (retract,) = _retracts(session)
+    assert retract.reason == FOLLOW_THROUGH_REPLACED
+    first = next(e for e in session.event_log.all_events if isinstance(e, AssistantDelta))
+    assert retract.response_id == first.response_id is not None
+    # The saved conversation holds the answer in the reply's place and no nudge.
+    assistant = [m.content for m in session.conversation if m.role == "assistant"]
+    assert assistant == ["Three actions are open."]
+    assert all(m.content != FOLLOW_THROUGH_INSTRUCTION for m in session.conversation)
+    assert session.conversation[-1].role == "assistant"
     assert _pause_reason(session) == ""
+
+
+async def test_blocked_adds_what_it_needs_under_the_reply(tmp_path: Path) -> None:
+    session, _mock, runner = await _run(
+        tmp_path, _say(ANNOUNCES), _say("BLOCKED: which folder holds the notes?")
+    )
+    turn = await _finish(session, runner)
+    assert turn.stopped_after_continue is False
+    assert _retracts(session) == []
+    assert _shown(session) == f"{ANNOUNCES}\n\nwhich folder holds the notes?\n\n"
+    assert session.conversation[-1].content == "which folder holds the notes?"
+
+
+async def test_blocked_that_says_the_reply_again_replaces_it(tmp_path: Path) -> None:
+    session, _mock, runner = await _run(
+        tmp_path, _say(ANNOUNCES), _say(f"BLOCKED: {ANNOUNCES} Which folder?")
+    )
+    await _finish(session, runner)
+    assert _shown(session).count("extract the unfinished actions") == 1
+    assert [m.content for m in session.conversation if m.role == "assistant"] == [
+        f"{ANNOUNCES} Which folder?"
+    ]
+
+
+async def test_an_answer_with_no_label_replaces_the_reply_and_ends_unmarked(
+    tmp_path: Path,
+) -> None:
+    session, mock, runner = await _run(
+        tmp_path, _say(ANNOUNCES), _say("The notes are in the shared folder.")
+    )
+    turn = await _finish(session, runner)
+    assert len(_brain_calls(mock)) == 2
+    assert turn.stopped_after_continue is False
+    assert _shown(session) == "The notes are in the shared folder."
+    assert [m.content for m in session.conversation if m.role == "assistant"] == [
+        "The notes are in the shared folder."
+    ]
+
+
+@pytest.mark.parametrize("answer", [AGAIN, f"DONE: {AGAIN}"], ids=["no-label", "done"])
+async def test_an_answer_that_still_announces_a_step_is_shown_and_marked(
+    tmp_path: Path, answer: str
+) -> None:
+    session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), _say(answer))
+    turn = await _finish(session, runner)
+    assert len(_brain_calls(mock)) == 2
+    assert turn.stopped_after_continue is True
+    assert _shown(session) == AGAIN
 
 
 @pytest.mark.parametrize(
     "answer",
     [
-        _say(AGAIN),
-        _say("The notes are in the shared folder."),
-        _say(f"DONE: {AGAIN}"),
         _say(""),
         _say("CONTINUE:"),
         Script(kind="error", status_code=400, error_code="bad_request"),
     ],
-    ids=["future-tense", "no-label", "done-but-future", "empty", "no-step", "error"],
+    ids=["empty", "no-step", "error"],
 )
-async def test_a_model_that_still_stops_ends_the_turn_marked(
+async def test_a_model_that_still_stops_keeps_the_reply_and_marks_it(
     tmp_path: Path, answer: Script
 ) -> None:
     session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), answer)
@@ -178,7 +241,8 @@ async def test_a_model_that_still_stops_ends_the_turn_marked(
     assert len(_brain_calls(mock)) == 2
     assert turn.stopped_after_continue is True
     assert turn.failed is False
-    assert _deltas(session).startswith(ANNOUNCES)
+    assert _shown(session) == ANNOUNCES
+    assert _retracts(session) == []
     assert _pause_reason(session) == ""
 
 
@@ -357,7 +421,13 @@ async def test_an_unlabelled_progress_answer_is_followed_through(tmp_path: Path)
     turn = await _finish(session, runner)
     assert _asked(mock) == [TOOL_WINDOW + 1]
     assert turn.stopped_after_continue is False
-    assert "Three actions are open." in _deltas(session)
+    # The progress check's own answer is replaced too, not shown twice.
+    assert _shown(session).endswith("Three actions are open.")
+    assert ANNOUNCES not in _shown(session)
+    assert len(_retracts(session)) == 1
+    assert [m.content for m in session.conversation if m.role == "assistant"][-1] == (
+        "Three actions are open."
+    )
 
 
 async def test_an_unlabelled_progress_answer_that_still_stops_is_marked(tmp_path: Path) -> None:
@@ -373,3 +443,10 @@ async def test_a_labelled_progress_answer_is_taken_as_it_is(tmp_path: Path) -> N
     turn = await _finish(session, runner)
     assert _asked(mock) == []
     assert turn.stopped_after_continue is False
+
+
+def test_the_terminal_says_a_reply_was_replaced_not_asked_again() -> None:
+    from tstd.cli import REPLACED_NOTICE, RETRACT_NOTICE, retract_notice
+
+    assert retract_notice({"reason": FOLLOW_THROUGH_REPLACED}) == REPLACED_NOTICE
+    assert retract_notice({"reason": "stream_stalled"}) == RETRACT_NOTICE

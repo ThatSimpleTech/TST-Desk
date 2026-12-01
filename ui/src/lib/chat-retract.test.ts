@@ -233,3 +233,32 @@ describe("a reply that spent the output limit thinking", () => {
     expect(state.awaitingFirstToken).toBe(false);
   });
 });
+
+describe("a reply the follow-through check replaces (TD-5428)", () => {
+  const REPLACED = "follow_through_replaced";
+
+  it("has its text taken off and the answer in its place, with the thinking kept", () => {
+    const { state, apply, reply } = bound();
+    apply(
+      thinking("Weighing the owners", "r1"),
+      delta("Next I'll group them by owner.", "r1"),
+      retract("r1", REPLACED),
+    );
+    // Nothing is asked again: no Working line, no retry.
+    expect(state.awaitingFirstToken).toBe(false);
+    expect(state.retryingReply).toBe(false);
+    expect(reply().text).toBe("");
+
+    apply(delta("Three owners hold the open actions."), turnComplete());
+    expect(reply().text).toBe("Three owners hold the open actions.");
+    expect(reply().parts).toEqual([{ kind: "text", text: "Three owners hold the open actions." }]);
+    expect(reply().reasoning).toBe("Weighing the owners");
+    expect(state.messages.filter((m) => m.role === "assistant")).toHaveLength(1);
+  });
+
+  it("is a quiet row on the timeline, not a provider fault", () => {
+    const entry = eventToEntry(retract("r1", REPLACED));
+    expect(entry?.title).toBe("Reply replaced");
+    expect(entry?.preview).toContain("follow-through");
+  });
+});

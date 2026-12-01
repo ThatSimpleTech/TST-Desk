@@ -3413,17 +3413,56 @@ charter breakers and do not take this check.
 either. When an interactive turn's reply makes no tool call but announces a next step ("Next I'll
 extract the open actions", "Ahora voy a revisar las pruebas"), the model is asked one question
 with the tools removed: carry on with that step, or answer `DONE` or `BLOCKED`. `CONTINUE`, or a
-tool call, carries the same turn on with tools. `DONE` or `BLOCKED` shows its text and ends the
-turn. Any other answer ends the turn, and the reply is marked "Stopped after saying it would
-continue" with a Continue button, which sends an ordinary "Continue" message.
+tool call, carries the same turn on with tools. `DONE`, or an answer with no label, replaces the
+reply: the window takes the reply off its bubble and puts the answer there, so there is one reply
+and never a second copy of it. `BLOCKED` adds what the model needs under the reply (and replaces
+the reply if it says it all again). An answer that is empty, names no step, repeats the last one
+or fails leaves the reply as it was. The turn ends marked "Stopped after saying it would continue",
+with a Continue button, when the reply stays or when the text that replaced it, or came under
+it, still announces a next step; any other answer ends the turn unmarked. Continue sends an
+ordinary "Continue" message. It stays on that reply while no turn runs and only notices (a
+hand-over line, a trimmed-history line) come after it.
 
 It asks at most once a turn, and its `CONTINUE` is one of the progress guard's three: when those
-are used up, or a cap is already reached, it does not ask, and the reply is marked at once. A
-reply is read from its end only, in English and Spanish: a short list of phrases in the last two
-sentences, or a last sentence in the first person and future tense. Offers, sign-offs, questions
-and anything that waits for you ("I'll be here if you need anything", "avísame si…") do not
-count. Each match is logged with the phrase that matched. Skip-all sessions, autonomy runs and
-delegated, workflow and checker workers are not checked, and neither is the Grok engine.
+are used up, or a cap is already reached, it does not ask, and the reply is marked at once. Each
+match is logged with the phrase that matched. Autonomy runs and delegated, workflow and checker
+workers are not checked, and neither is the Grok engine. Skip-all turns are checked: the nudge
+asks the model to keep its word, it is not a cap.
+
+What counts, exactly. Only the model's own prose is read, from the end of the reply, in English
+and Spanish. A reply is an announcement when either of these holds:
+
+- one of these phrases is in the last two sentences of the last paragraph: "I'm still working",
+  "still working on" (opening a sentence), "next I'll", "next I will", "next I'm going to", "now
+  I'll", "now I will", "now I'm going to" (each with or without the comma), "I'll now", "I will
+  now", "I'm now going to", "let me now", "let me next", "I'll keep working", "I'll keep going",
+  "I'll continue with the rest" or "with the remaining", "moving on to"; "a continuación voy a",
+  "ahora voy a", "ahora mismo voy a", "luego voy a", "después voy a", "ahora procedo a", "ahora
+  déjame", "sigo trabajando", "sigo en ello", "todavía estoy trabajando", "continuaré con el resto"
+  or "con los demás" (also "seguiré con", "continúo con"), and "lo siguiente es" followed by a verb
+  in the infinitive;
+- or the last sentence is first person and future ("I'll", "I will", "I'm going to", "I'm about
+  to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré) and
+  carries a time cue ("now", "next", "then", "after that"; "ahora", "luego", "a continuación",
+  "después"), or says the work is under way ("Running the tests now.", "Ejecutando las pruebas
+  ahora."). "I'll check the logs." with no cue, "Understood, I'll use tabs." and "Sure, I'll skip
+  it." do not count.
+
+None of these count, whatever else the reply says: a question, a request, a permission ask or a
+condition on you in the last four sentences ("Reply yes and I'll run it", "after your go-ahead",
+"with your permission", "once you confirm", "if you approve", "pick an option and I'll…", "tell
+me", "let me know", "please", "pásame el archivo y…", "dime", "avísame", "cuando me confirmes",
+"si me das permiso"; "when you're offline" is not a condition); a bare acknowledgement ("Understood.
+I'll…", "Perfecto, así lo haré"); an offer of availability ("I'll be here", "I'll answer any
+questions", "aquí estaré"); a standing habit or another day ("from now on", "next time", "next
+week", "de ahora en adelante"); talk the reply delivers itself ("let me explain", "let me add one
+caveat:", "I'll need your API key", "ahora voy a explicarte"); a first-person future that is a
+condition ("if needed", "unless", "si quieres"); text in quotes, in inline code or in a code
+block; and a drafted message (a "Subject:" line, a greeting line such as "Hi Sam,", the text
+under "Here's a draft:", or a reply that closes with "Best," and a name). A trailing "and let you
+know the results" or "y te aviso del resultado" does not cancel a step that has a time cue. A
+missed announcement ends the turn as it always did, and a false match costs one model call, so the
+rules lean to missing.
 
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with

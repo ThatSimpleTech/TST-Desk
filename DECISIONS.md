@@ -22368,11 +22368,11 @@ nudge. "Once a turn" is its own flag, which a file write or Resume does not
 clear (both give the guard its windows back). `DONE` and `BLOCKED` end the
 turn, so they spend nothing that matters.
 
-**What counts as still stopping.** No tool call and no label (the text is
-shown, as the progress check shows it), an empty or step-less answer, a
-`CONTINUE` repeating the guard's last step, a failed call, or a `DONE` or
-`BLOCKED` whose text still announces a step. A second announcement later in
-the turn is marked without a call.
+**What counts as still stopping.** An empty or step-less answer, a
+`CONTINUE` repeating the guard's last step, a failed call (the reply stays,
+marked), or an answer whose text, shown in place of the reply or under it,
+still announces a step. A second announcement later in the turn is marked
+without a call.
 
 **Marked without a nudge** when the three windows are spent, the nudge was
 already used, or the iteration, clock or spend cap is reached: the reply
@@ -22402,10 +22402,47 @@ logged and replayed with the turn; the window puts it on the turn's last
 reply. A reply rebuilt from saved history after the log was trimmed has no
 mark.
 
-**Detection reads only the end of the reply:** the phrase list in the last
-two sentences of the last paragraph, else a first-person future last
-sentence. A question, anything waiting on the person, offers, sign-offs,
-standing promises ("from now on"), negations, quoted text and code never
-match. A miss ends the turn as before; a false match costs one call, so the
-exclusions lean to missing. Known limit: a first-person future that is the
-content itself (the last line of a poem) matches.
+**Detection reads only the end of the reply, and is narrower than the
+first spec (review round 1 of 3bbf63f0).** The manager's rule was "the last
+sentence is future tense with no tool call". That fired on ordinary replies
+("Understood. I'll use tabs.", "I'll answer any follow-up questions.",
+drafted emails) and on hand-backs ("Reply \"yes\" and I'll run it." was
+nudged, answered CONTINUE, and the tool ran with no yes). The manager asked
+for "on no other reply", so precision wins and the rule is cut to two
+triggers: a still-working or next-step phrase in the last two sentences of
+the last paragraph, or a last sentence that is first-person future *and*
+carries a time cue (now, next, then, after that; ahora, luego, a
+continuación, después) or says the work is under way ("Running the tests
+now."). A future with no cue ("I'll check the logs.") no longer matches.
+The manager has been asked to confirm this narrowing.
+
+Never matched: a question; a request, permission ask or condition on the
+person in the last four sentences (reply, send, pick, tell me, let me know,
+once you, if you, after your, with your permission, go-ahead, say so,
+approve; Spanish pásame, dime, avísame, cuando me, si me…), with "when
+you're offline" kept as a description; bare acknowledgements; offers and
+sign-offs; standing habits and other days; talk the reply delivers itself;
+text in quotes, inline code or code blocks; and drafted messages. "...and
+let you know the results" / "y te aviso" does not cancel a step that has a
+cue. A miss ends the turn as before and a false match costs a call, so the
+exclusions lean to missing. The table in `tests/test_follow_through.py` is
+the source of truth; replies the old rule matched and this one leaves are
+listed there on purpose. Known limit: a first-person future with a cue that
+is the content itself (the last line of a poem) matches.
+
+**One bubble.** A `DONE` answer, or one with no label, replaces the reply:
+the loop sends `assistant_retract` for the reply's response id with reason
+`follow_through_replaced`, then the answer as the next `assistant_delta`,
+and puts it in the saved conversation in the reply's place (the nudge is not
+kept). The window drops the reply's text but keeps its thinking and shows no
+Working line (the reason is a free string; no schema field is added). A
+`BLOCKED` answer is a question, not the reply, so it is added under it, unless
+it says the reply again, when it replaces it. The progress check's own
+unlabelled answer is stamped with a response id so it can be replaced too.
+The turn is marked only when the text now shown still announces a step. An
+unlabelled answer replaces the reply even when the detection was a false
+match ("Nothing else to do." in place of "I'll use tabs."): that is the
+rule as asked, and the narrow detector is what keeps it rare.
+
+**Continue stays on the marked reply** while only notices follow it: the
+button is offered on the last row that is somebody's message.

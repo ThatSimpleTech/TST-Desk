@@ -28,6 +28,14 @@
 		oncontinue?: () => void;
 	} = $props();
 
+	// The row Continue may sit on: the last one that is somebody's message.
+	// A notice after it (a hand-over, a trimmed-history line) is no one's
+	// reply and does not take the button away (TD-5428).
+	const lastSaid = $derived.by(() => {
+		for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role !== "notice") return i;
+		return -1;
+	});
+
 	let scrollEl: HTMLDivElement | null = $state(null);
 	let auto: AutoScroll | null = $state(null);
 	// The row a jump landed on, ringed for a moment so the eye finds it.
@@ -183,7 +191,7 @@
 					<MessageBubble
 						message={messages[row.index]}
 						first={row.index === 0}
-						last={row.index === messages.length - 1}
+						last={row.index === lastSaid}
 						{turnLive}
 						{onretry}
 						{oncontinue}

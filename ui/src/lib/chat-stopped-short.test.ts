@@ -177,6 +177,25 @@ describe("a reply that stopped after saying it would continue", () => {
     expect(continueButtons()).toHaveLength(0);
   });
 
+  it("keeps Continue when a notice comes after the marked reply", () => {
+    emit({ type: "assistant_model", response_id: "r-a", tier: "brain", model: "big" });
+    turn("t1", "Next I'll group them by owner.", true);
+    // A hand-over to another tier is a notice row, no one's message.
+    emit({ type: "assistant_model", response_id: "r-b", tier: "worker", model: "small" });
+    expect(document.querySelectorAll('[role="note"]')).toHaveLength(1);
+    expect(markers()).toHaveLength(1);
+    const [button] = continueButtons();
+    expect(button.textContent?.trim()).toBe("Continue");
+    expect(button.disabled).toBe(false);
+  });
+
+  it("loses Continue once anyone says something after the marked reply", () => {
+    turn("t1", "Next I'll group them by owner.", true);
+    emit({ type: "user_turn", turn_id: "t2", content: "wait" });
+    expect(markers()).toHaveLength(1);
+    expect(continueButtons()).toHaveLength(0);
+  });
+
   it("marks no earlier reply when the turn wrote none", () => {
     turn("t1", "Three actions are open.");
     emit({ type: "user_turn", turn_id: "t2", content: "more" });

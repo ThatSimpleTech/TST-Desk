@@ -165,7 +165,13 @@ from .provider import (
     ToolDefinition as ProviderToolDefinition,
 )
 from .reply_guard import ReplyGuard, user_blocks
-from .reply_retry import GUARDED_CODE, StreamResult, stream_reply, thinking_ate_cap
+from .reply_retry import (
+    GUARDED_CODE,
+    StreamResult,
+    new_response_id,
+    stream_reply,
+    thinking_ate_cap,
+)
 from .router import TierName, TierRouter
 from .session import QueuedUserMessage, Session, SessionEventLog
 from .session_goal import (
@@ -332,11 +338,19 @@ async def _clear_stale_results(
     )
 
 
-async def _show_progress_note(session: Session, messages: list[ChatMessage], text: str) -> None:
-    """Put the check's text on the transcript and in the chat."""
+async def _show_progress_note(
+    session: Session, messages: list[ChatMessage], text: str, response_id: str | None = None
+) -> None:
+    """Put the check's text on the transcript and in the chat.
+
+    *response_id* names the text, for one the follow-through check may
+    replace (TD-5428).
+    """
     messages.append(ChatMessage(role="assistant", content=text))
     await session.conversation_changed()
-    await session.event_log.add(AssistantDelta(session_id=session.id, delta=text, seq=1))
+    await session.event_log.add(
+        AssistantDelta(session_id=session.id, delta=text, response_id=response_id, seq=1)
+    )
 
 
 async def _finish_progress_answer(
@@ -419,7 +433,6 @@ async def _progress_check_gate(
     calibration: CalibrationStore,
     stop_check: TurnStopCheck | None = None,
     *,
-    skip_all: bool = False,
     cap_reached: Callable[[], bool] = lambda: False,
 ) -> Literal["proceed", "pause", "stop"]:
     """Ask the tool-free question. ``stop`` means the turn is over.
@@ -466,13 +479,15 @@ async def _progress_check_gate(
         },
     )
     if kind == "reply":
-        await _show_progress_note(session, messages, detail)
         # An answer with no label is the model's own final reply, so it is
         # followed through like any other (TD-5428). A labelled one is not.
+        own_reply = None if has_label(content or "") else new_response_id()
+        await _show_progress_note(session, messages, detail, own_reply)
         followed: FollowThrough = "end"
-        if not has_label(content or ""):
+        if own_reply is not None:
             followed = await follow_through(
                 detail,
+                response_id=own_reply,
                 session=session,
                 guard=guard,
                 messages=messages,
@@ -537,7 +552,6 @@ async def _interactive_guard(
     calibration: CalibrationStore,
     stop_check: TurnStopCheck | None = None,
     *,
-    skip_all: bool = False,
     cap_reached: Callable[[], bool] = lambda: False,
 ) -> bool:
     """True when the loop should call the model. False ends this turn.
@@ -565,7 +579,6 @@ async def _interactive_guard(
             router,
             calibration,
             stop_check,
-            skip_all=skip_all,
             cap_reached=cap_reached,
         )
         if checked == "stop":
@@ -2917,7 +2930,6 @@ async def agent_loop(
                 router,
                 calibration,
                 stop_check,
-                skip_all=skip_all,
                 cap_reached=cap_reached,
             ):
                 break
@@ -3344,6 +3356,7 @@ async def agent_loop(
             if not tool_calls and not cut_calls:
                 followed = await follow_through(
                     collected_content,
+                    response_id=reply.response_id,
                     session=session,
                     guard=guard,
                     messages=messages,

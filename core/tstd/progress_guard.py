@@ -138,9 +138,15 @@ def interpret_check(text: str, previous_continue: str) -> tuple[CheckKind, str]:
     return "reply", reply
 
 
+def label_of(text: str) -> str | None:
+    """The label a check answer used (``DONE``, ``CONTINUE``, ``BLOCKED``), if any."""
+    found = _find_label(text.strip().splitlines())
+    return None if found is None else found[1]
+
+
 def has_label(text: str) -> bool:
     """True when the check answer used one of the three labels."""
-    return _find_label(text.strip().splitlines()) is not None
+    return label_of(text) is not None
 
 
 def _find_label(lines: Sequence[str]) -> tuple[int, str, str] | None:
