@@ -175,20 +175,23 @@ _TALK = (
     r"(?:summari[sz]e|explain|clarify|recap|walk you through|break (?:it|this|that) down"
     r"|describe|answer|mention|say|admit|note that|be (?:honest|clear|brief|direct|frank"
     r"|here|around|ready|waiting|available|happy|glad|quiet|done)"
-    r"|add (?:(?:one|a) (?:caveat|clarification"
+    r"|note (?:the|that)|add (?:(?:one|a) (?:caveat|clarification"
     r"|point|thing|word|quick note)|that)|give you|show you|tell you|let you|point out|need"
     r"|stop|pause|wait|hold|leave|remember|keep (?:that|this|it) in mind|wrap (?:this |it )?up"
     r"|rest|go now|sign (?:off|out)|log off|end (?:this|the) (?:session|chat|conversation)"
     r"|have to (?:decline|stop)|take my leave|(?:treat|take) (?:that|this|it) (?:as|into)"
     r"|resumir|explicar(?:te)?|aclarar|comentar|mencionar|se[nñ]alar|decir(?:te)?|responder"
-    r"|contestar|mostrarte|contarte|darte|esperar|parar|dejarlo|recordar|ser|estar)"
+    r"|contestar|mostrarte|contarte|darte"
+    r"|a[ñn]adir (?:una|un) (?:advertencia|aclaraci[oó]n|nota)"
+    r"|esperar|parar|dejarlo|recordar|ser|estar)"
 )
 _NOT_A_STEP = re.compile(
     # A condition that opens the sentence, or an offer's tail. "I'll check if
     # it builds" is a step.
     r"^(?:if|si)\b|[,;(]\s*if (?:that|so|needed|necessary|anything|there|it)\b"
     r"|\bif (?:needed|necessary|that (?:helps|works|would help)|anything (?:else|changes))\b"
-    r"|\bunless\b|\bwhenever\b"
+    r"|\bunless\b|\bwhenever\b|\bwhen (?:they|it|that|there) (?:exist|exists|arrive|arrives)\b"
+    r"|\bpor ahora\b"
     # Offers and sign-offs.
     r"|\bin case you\b|\bhappy to\b|\bglad to\b|\bfeel free\b|\bbe here\b|\baround if\b"
     r"|\b(?:any|your) (?:follow[- ]?up )?questions\b|\bthat(?:'s| is) (?:all|everything|it)\b"
@@ -226,17 +229,6 @@ _FUTURE = (
 # The simple future, first person singular: -aré, -eré, -iré and the irregulars.
 _SPANISH_FUTURE = re.compile(r"\b(\w{2,}(?:ar|er|ir)é|har[eé]|pondr[eé]|compondr[eé])(?!\w)")
 _NOT_VERBS = frozenset({"seré", "estaré", "querré", "esperaré", "avisaré", "quedaré", "necesitaré"})
-_TIME_CUE = re.compile(
-    r"(?<!for )(?<!by )(?<!until )(?<!up to )(?<!than )\bnow\b"
-    # "the next release" is no cue, nor is the "then" of "all right then".
-    r"|(?<!the )(?<!my )(?<!your )(?<!our )(?<!this )(?<!a )\bnext\b"
-    r"|(?<!since )(?<!back )(?<!until )(?<!okay )(?<!ok )(?<!alright )(?<!right )"
-    r"\bthen\b(?!\s*(?:[.!\u2026]|$))"
-    r"|\bafter that\b"
-    r"|(?<!por )(?<!hasta )(?<!de )(?<!desde )\bahora\b"
-    r"|(?<!hasta )(?<!desde )\bluego\b"
-    r"|\ba continuaci[oó]n\b|\bdespu[eé]s\b"
-)
 
 _OPENER = r"^(?:(?:ok(?:ay)?|alright|great|good|right|sure|and|so|y|vale|bien)[,.]?\s+)?"
 # Only verbs that are work: "Passing now." and "Nothing now." are not.
@@ -273,6 +265,18 @@ _UNDER_WAY = (
     re.compile(_OPENER + rf"ahora(?: mismo)?,?\s+(?:estoy\s+)?({_HACIENDO})\b"),
 )
 
+_ACK_WORDS = (
+    r"(?:understood|got it|sure(?: thing)?|ok(?:ay)?|noted|will do|of course|absolutely"
+    r"|fine by me|makes sense|all right|alright|thanks?(?: you)?(?: for [^.!,]{1,30})?"
+    r"|perfecto|entendido|claro|vale|de acuerdo|desde luego|por supuesto|enterado|ok)"
+)
+_ACK = re.compile(rf"^{_ACK_WORDS}\b[^.!?]{{0,3}}[,\u2014\u2013-]?\s*\w", re.I)
+_ACK_SENTENCE = re.compile(rf"^{_ACK_WORDS}[\s.!,\u2014\u2013-]*$", re.I)
+#: What keeps "Sure, ..." a step: the work is said to start now or next.
+_ACK_STEP_CUE = re.compile(
+    r"\b(?:now|next|then|after that)\b|(?<!desde )\b(?:ahora|luego|despu[eé]s|a continuaci[oó]n)\b"
+)
+
 #: Closing paragraph sentences read for a phrase, and for a question.
 _PHRASE_WINDOW = 2
 #: Closing sentences of the reply read for a hand-back, across paragraphs.
@@ -301,9 +305,19 @@ def announced_next_step(text: str) -> str | None:
         if found:
             return found
     last = _as_step(window[-1])
-    if last is None:
+    if last is None or _acknowledged_habit([_REPORT_BACK.sub("", x) for x in window]):
         return None
     return _timed_future(last) or _under_way(last)
+
+
+def _acknowledged_habit(sentences: list[str]) -> bool:
+    """An acknowledgement, then a bare future: "Understood. I'll use tabs." is a habit.
+
+    Only a time cue keeps it a step ("Sure, I'll run the tests now.").
+    """
+    last = sentences[-1]
+    opens = _ACK.match(last) or (len(sentences) > 1 and _ACK_SENTENCE.match(sentences[-2]))
+    return bool(opens) and not _ACK_STEP_CUE.search(last)
 
 
 def _hands_back(sentence: str) -> bool:
@@ -324,8 +338,6 @@ def _phrase(sentence: str) -> str | None:
 
 
 def _timed_future(sentence: str) -> str | None:
-    if not _TIME_CUE.search(sentence):
-        return None
     for pattern in _FUTURE:
         match = pattern.search(sentence)
         if match:

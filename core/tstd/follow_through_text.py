@@ -81,7 +81,8 @@ def prose_paragraphs(text: str) -> list[list[str]]:
         if block.startswith(("    ", "\t")) and not _LIST_ITEM.match(block):
             continue
         kept = [line.strip() for line in block.split("\n")]
-        kept = [line for line in kept if line and not line.startswith((">", "|"))]
+        # A heading labels a section; it is not a sentence of the reply.
+        kept = [line for line in kept if line and not line.startswith((">", "|", "#"))]
         if not kept:
             continue
         # A list standing apart from the line that introduces it.
@@ -153,5 +154,5 @@ def _without_list(lines: list[str]) -> list[str]:
 
 
 def _sentences(lines: Sequence[str]) -> list[str]:
-    joined = "\n".join(line.lstrip("# ") for line in lines)
+    joined = "\n".join(lines)
     return [part.strip() for part in _SENTENCE_END.split(joined) if re.search(r"\w", part)]

@@ -118,6 +118,16 @@ MUST_TRIGGER = [
     ("Ahora estoy revisando los registros.", "revisando"),
     ("Analizando el segundo archivo ahora mismo.", "analizando"),
     ("Quedan tres. Sigo en ello.", "sigo en ello"),
+    # ── A future with no time cue is a stop too (product owner's table) ──
+    ("The test hangs. I'll fix the call that is waiting on the lock.", "i'll"),
+    ("The body is written. I'll add the footer at the end.", "i'll"),
+    ("Encontr\u00e9 el error. Voy a corregirlo en el paginador.", "voy a"),
+    ("El registro es largo. D\u00e9jame revisar las \u00faltimas entradas.", "d\u00e9jame"),
+    ("I'll check the logs and see why the worker restarted.", "i'll"),
+    ("I have what I need. I'm going to draft the summary.", "i'm going to"),
+    ("Understood. I'll fix the paginator now.", "i'll"),
+    ("Moving on to the parser.", "moving on to"),
+    ("Moving on to the parser.\n\n## Next steps", "moving on to"),
 ]
 
 #: Replies that end the turn as they are.
@@ -248,6 +258,8 @@ MUST_NOT_TRIGGER = [
     "Summary:\n- parser fixed\n- docs updated\n- nothing left to do",
     "The release is tagged. Next up for the team: the changelog.",
     "Moved the settings. The app reads them from the new path now.",
+    "The file is parsed and tested.\n\n## Next steps",
+    "Done.\n\n### Moving on to the parser",
     # ── Drafted messages ────────────────────────────────────────────────
     "Here's a draft email:\n\nSubject: Status\n\nHi Sam,\n\nNext I'll send you the figures.",
     "Hi Sam,\n\nThe build is green. Next I'll ship it.\n\nBest,\nAlex",
@@ -319,22 +331,6 @@ MUST_NOT_TRIGGER = [
     "El mensaje dice «ahora voy a reiniciar el nodo».",
 ]
 
-#: A first-person future with no time cue was a match until the review of
-#: 3bbf63f0 narrowed the rule (DECISIONS.md, TD-5428). Missed on purpose.
-NARROWED_OUT = [
-    "I'll check the logs and see why the worker restarted.",
-    "The directory has 40 files. Let me look at the largest ones first.",
-    "I have what I need. I'm going to draft the summary.",
-    "Understood. First, I will inventory the open pull requests.",
-    "After reading these three modules I'll propose a split.",
-    "The schema is clear, so I'm about to run the migration.",
-    "The test hangs. I'll fix the call that is waiting on the lock.",
-    "The body is written. I'll add the footer at the end.",
-    "El registro muestra la causa. Voy a revisar lo que indica el log.",
-    "Encontré el error. Voy a corregirlo en el paginador.",
-    "El registro es largo. Déjame revisar las últimas entradas.",
-]
-
 
 @pytest.mark.parametrize(("reply", "phrase"), MUST_TRIGGER)
 def test_an_announced_next_step_is_found(reply: str, phrase: str) -> None:
@@ -343,11 +339,6 @@ def test_an_announced_next_step_is_found(reply: str, phrase: str) -> None:
 
 @pytest.mark.parametrize("reply", MUST_NOT_TRIGGER)
 def test_offers_sign_offs_and_finished_replies_are_left_alone(reply: str) -> None:
-    assert announced_next_step(reply) is None
-
-
-@pytest.mark.parametrize("reply", NARROWED_OUT)
-def test_a_future_with_no_time_cue_is_left_alone(reply: str) -> None:
     assert announced_next_step(reply) is None
 
 
@@ -362,5 +353,22 @@ def test_the_match_is_never_more_than_the_marker() -> None:
 
 
 def test_no_reply_is_listed_twice() -> None:
-    replies = [reply for reply, _ in MUST_TRIGGER] + MUST_NOT_TRIGGER + NARROWED_OUT
+    replies = [reply for reply, _ in MUST_TRIGGER] + MUST_NOT_TRIGGER
     assert len(replies) == len(set(replies))
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "The migration is ready. Reply 'yes' and I'll run it.",
+        "Say yes and I'll apply the patch.",
+        "Confirm and I'll push the branch.",
+        "With your approval I'll delete the old logs.",
+        "Do you want me to proceed? I'll run it next.",
+        "Responde 'sí' y lo ejecuto ahora.",
+        "Con tu aprobación voy a borrar los registros.",
+    ],
+)
+def test_a_permission_ask_never_triggers(reply: str) -> None:
+    """TD-5428 review: a hand-back waits for the person, it is never nudged."""
+    assert announced_next_step(reply) is None

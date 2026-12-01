@@ -22399,8 +22399,10 @@ would need a new client message and daemon state that nothing else uses.
 
 **The mark rides on `turn_complete`** (`stopped_after_continue`, additive),
 logged and replayed with the turn; the window puts it on the turn's last
-reply. A reply rebuilt from saved history after the log was trimmed has no
-mark.
+reply. It is part of the persisted `turn_complete` event (events.jsonl), so it
+survives a daemon restart with no schema change (test in
+`test_follow_through_loop.py`); a reply rebuilt from saved history after the
+log was trimmed has no mark.
 
 **Detection reads only the end of the reply, and is narrower than the
 first spec (review round 1 of 3bbf63f0).** The manager's rule was "the last
@@ -22410,11 +22412,17 @@ drafted emails) and on hand-backs ("Reply \"yes\" and I'll run it." was
 nudged, answered CONTINUE, and the tool ran with no yes). The manager asked
 for "on no other reply", so precision wins and the rule is cut to two
 triggers: a still-working or next-step phrase in the last two sentences of
-the last paragraph, or a last sentence that is first-person future *and*
-carries a time cue (now, next, then, after that; ahora, luego, a
-continuación, después) or says the work is under way ("Running the tests
-now."). A future with no cue ("I'll check the logs.") no longer matches.
-The manager has been asked to confirm this narrowing.
+the last paragraph, or a last sentence that is first-person future or says
+the work is under way ("Running the tests now."). **The time cue was
+dropped again (product owner):** requiring one un-triggered genuine stops
+("The test hangs. I'll fix the call that is waiting on the lock.", "Encontré
+el error. Voy a corregirlo en el paginador."), and a false nudge costs one
+tool-free call that answers DONE while a missed stop costs the owner's turn.
+The narrowing comes from the exclusions instead, including one for an
+acknowledgement opener ("Understood", "Got it", "Sure", "Perfecto", ...)
+followed by a bare future, which counts only with a cue ("Sure, I'll run the
+tests now.") so "Understood. I'll use tabs." does not. A heading line is not
+a sentence of the reply. 
 
 Never matched: a question; a request, permission ask or condition on the
 person in the last four sentences (reply, send, pick, tell me, let me know,
@@ -22423,14 +22431,17 @@ approve; Spanish pásame, dime, avísame, cuando me, si me…), with "when
 you're offline" kept as a description; bare acknowledgements; offers and
 sign-offs; standing habits and other days; talk the reply delivers itself;
 text in quotes, inline code or code blocks; and drafted messages. "...and
-let you know the results" / "y te aviso" does not cancel a step that has a
-cue. A miss ends the turn as before and a false match costs a call, so the
+let you know the results" / "y te aviso" does not cancel a step. A miss ends the turn as before and a false match costs a call, so the
 exclusions lean to missing. The table in `tests/test_follow_through.py` is
-the source of truth; replies the old rule matched and this one leaves are
-listed there on purpose. Known limit: a first-person future with a cue that
-is the content itself (the last line of a poem) matches.
+the source of truth;  Known limit: a first-person future that is the
+content itself (the last line of a poem) matches.
 
-**One bubble.** A `DONE` answer, or one with no label, replaces the reply:
+**One bubble.** A `DONE` answer replaces the reply (so does one with no label,
+unless the reply is 400+ characters and the answer is under half its length:
+then it is a stray remark and the reply stays, marked; a `DONE` or other
+answer that only repeats the reply leaves it alone). A check cut off at the
+token limit (`finish_reason: length`) never replaces or joins the reply: it
+stays and the marker shows.
 the loop sends `assistant_retract` for the reply's response id with reason
 `follow_through_replaced`, then the answer as the next `assistant_delta`,
 and puts it in the saved conversation in the reply's place (the nudge is not

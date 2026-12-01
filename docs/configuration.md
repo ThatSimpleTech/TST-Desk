@@ -3413,11 +3413,14 @@ charter breakers and do not take this check.
 either. When an interactive turn's reply makes no tool call but announces a next step ("Next I'll
 extract the open actions", "Ahora voy a revisar las pruebas"), the model is asked one question
 with the tools removed: carry on with that step, or answer `DONE` or `BLOCKED`. `CONTINUE`, or a
-tool call, carries the same turn on with tools. `DONE`, or an answer with no label, replaces the
-reply: the window takes the reply off its bubble and puts the answer there, so there is one reply
+tool call, carries the same turn on with tools. `DONE` replaces the
+reply (an answer with no label does too, unless the reply is long and the answer is under half its
+length: then it is a stray remark and the reply stays; a `DONE` that only says the reply again
+leaves it as it was): the window takes the reply off its bubble and puts the answer there, so there is one reply
 and never a second copy of it. `BLOCKED` adds what the model needs under the reply (and replaces
-the reply if it says it all again). An answer that is empty, names no step, repeats the last one
-or fails leaves the reply as it was. The turn ends marked "Stopped after saying it would continue",
+the reply if it says it all again). An answer that is empty, names no step, repeats the last one,
+fails, or was cut off at the token limit (`finish_reason` `length`) leaves the reply as it was and
+shows the marker. The turn ends marked "Stopped after saying it would continue",
 with a Continue button, when the reply stays or when the text that replaced it, or came under
 it, still announces a next step; any other answer ends the turn unmarked. Continue sends an
 ordinary "Continue" message. It stays on that reply while no turn runs and only notices (a
@@ -3442,11 +3445,14 @@ and Spanish. A reply is an announcement when either of these holds:
   or "con los demás" (also "seguiré con", "continúo con"), and "lo siguiente es" followed by a verb
   in the infinitive;
 - or the last sentence is first person and future ("I'll", "I will", "I'm going to", "I'm about
-  to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré) and
-  carries a time cue ("now", "next", "then", "after that"; "ahora", "luego", "a continuación",
-  "después"), or says the work is under way ("Running the tests now.", "Ejecutando las pruebas
-  ahora."). "I'll check the logs." with no cue, "Understood, I'll use tabs." and "Sure, I'll skip
-  it." do not count.
+  to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré), with
+  or without a time cue ("The test hangs. I'll fix the call that is waiting on the lock.",
+  "Encontré el error. Voy a corregirlo en el paginador."), or says the work is under way
+  ("Running the tests now.", "Ejecutando las pruebas ahora."). After an acknowledgement opener
+  ("Understood", "Got it", "Sure", "Noted", "Perfecto", "Entendido", "Claro") the future counts
+  only with a cue ("Sure, I'll run the tests now."); "Understood, I'll use tabs." does not. A
+  heading line is not a sentence: "Moving on to the parser." followed by "## Next steps" still
+  counts, and a heading alone does not.
 
 None of these count, whatever else the reply says: a question, a request, a permission ask or a
 condition on you in the last four sentences ("Reply yes and I'll run it", "after your go-ahead",
@@ -3460,7 +3466,7 @@ caveat:", "I'll need your API key", "ahora voy a explicarte"); a first-person fu
 condition ("if needed", "unless", "si quieres"); text in quotes, in inline code or in a code
 block; and a drafted message (a "Subject:" line, a greeting line such as "Hi Sam,", the text
 under "Here's a draft:", or a reply that closes with "Best," and a name). A trailing "and let you
-know the results" or "y te aviso del resultado" does not cancel a step that has a time cue. A
+know the results" or "y te aviso del resultado" does not cancel a step. A
 missed announcement ends the turn as it always did, and a false match costs one model call, so the
 rules lean to missing.
 

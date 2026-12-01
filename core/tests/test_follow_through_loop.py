@@ -464,3 +464,63 @@ async def test_a_permission_hand_back_ends_the_turn_with_no_nudge_and_no_tool(
     assert _asked(mock) == []
     assert _tool_calls(session) == []
     assert turn.stopped_after_continue is False
+
+
+LONG_ANNOUNCES = (
+    "The report covers every folder. " * 20
+    + "That is the full account. Next I'll extract the actions."
+)
+
+
+async def test_a_check_cut_off_at_the_token_limit_never_replaces_the_reply(
+    tmp_path: Path,
+) -> None:
+    session, mock, runner = await _run(
+        tmp_path, _say(ANNOUNCES), _say("DONE: Everything is", finish_reason="length")
+    )
+    turn = await _finish(session, runner)
+    assert len(_brain_calls(mock)) == 2
+    assert turn.stopped_after_continue is True
+    assert _shown(session) == ANNOUNCES
+    assert _retracts(session) == []
+    assert [m.content for m in session.conversation if m.role == "assistant"] == [ANNOUNCES]
+
+
+async def test_a_short_unlabelled_answer_never_replaces_a_long_reply(tmp_path: Path) -> None:
+    session, _mock, runner = await _run(tmp_path, _say(LONG_ANNOUNCES), _say("Okay."))
+    turn = await _finish(session, runner)
+    assert turn.stopped_after_continue is True
+    assert _shown(session) == LONG_ANNOUNCES
+    assert _retracts(session) == []
+
+
+async def test_a_done_that_only_repeats_the_reply_is_not_shown_twice(tmp_path: Path) -> None:
+    session, _mock, runner = await _run(tmp_path, _say(ANNOUNCES), _say(f"DONE: {ANNOUNCES}"))
+    turn = await _finish(session, runner)
+    assert turn.stopped_after_continue is False
+    assert _shown(session) == ANNOUNCES
+    assert _retracts(session) == []
+
+
+def test_the_stopped_short_marker_survives_a_restart(tmp_path: Path) -> None:
+    """The flag rides on the persisted ``turn_complete`` event: no schema change."""
+    from tstd.session_persist import SessionPersist
+
+    persist = SessionPersist(tmp_path)
+    persist.append_event(
+        "chat-1",
+        TurnComplete(
+            session_id="chat-1",
+            seq=1,
+            tokens=1,
+            cost=0.0,
+            tier="brain",
+            duration=0.1,
+            stopped_after_continue=True,
+        ),
+    )
+    loaded = SessionPersist(tmp_path).load("chat-1")
+    assert loaded is not None
+    assert [e.stopped_after_continue for e in loaded.events if isinstance(e, TurnComplete)] == [
+        True
+    ]

@@ -5,10 +5,11 @@ announces a next step (``follow_through.py``), the model is asked one
 tool-free question with the progress guard's labels:
 
 - ``CONTINUE``, or a tool call: the same turn goes on with tools;
-- ``DONE``, or an answer with no label: that text replaces the reply;
+- ``DONE``: that text replaces the reply, unless it only says the reply again;
 - ``BLOCKED``: what the model needs is added under the reply;
-- an empty or step-less answer, a repeated step or a failed call: the
-  reply stays.
+- an empty or step-less answer, a repeated step, a failed call, an answer cut
+  off at the token limit, or an answer with no label that is less than half the
+  length of a long reply: the reply stays.
 
 The turn ends marked as stopped short when the reply stays, or when the
 text shown in its place or under it still announces a next step. The reply
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Literal
 
 from .follow_through import announced_next_step
 from .logging import get_logger
+from .output_cap import LENGTH_FINISH
 from .progress_guard import (
     CONTINUE_INSTRUCTION,
     FOLLOW_THROUGH_INSTRUCTION,
@@ -42,6 +44,10 @@ if TYPE_CHECKING:
     from .session import Session
 
 log = get_logger("tstd.follow_through")
+
+#: A reply this long (characters) is finished work an unlabelled short answer
+#: must not replace.
+LONG_REPLY = 400
 
 #: ``end``: finish the turn as usual. ``stopped_short``: finish it with the
 #: marker. ``retry``: call the model again. ``stopped``: Stop or cancel.
@@ -100,6 +106,10 @@ async def follow_through(
     )
     if answer.failed:
         return "stopped_short"
+    if answer.finish_reason == LENGTH_FINISH:
+        # Cut off at the token limit: whatever it says is unfinished, so it
+        # never stands in for the reply.
+        return "stopped_short"
     if answer.tool_calls and label is None:
         # It went to work. The call was made with no tools offered, so it
         # is not run: the next request offers them and it is made again.
@@ -114,6 +124,12 @@ async def follow_through(
         await _show(session, messages, f"Next: {detail}")
         await _carry_on(session, messages)
         return "retry"
+    if label is None and len(reply) >= LONG_REPLY and len(detail) * 2 < len(reply):
+        # No label and a fraction of a finished reply: a stray remark, which
+        # must not stand in for the reply or sit under it.
+        return "stopped_short"
+    if label != "BLOCKED" and _repeats(detail, reply):
+        return "end"
     if label == "BLOCKED" and not _repeats(detail, reply):
         messages.append(asked)
         await _show(session, messages, detail)
