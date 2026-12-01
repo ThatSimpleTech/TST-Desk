@@ -22409,3 +22409,21 @@ context creation (`MESA_GLES_VERSION_OVERRIDE=1.0` with the Mesa vendor file)
 leaves the view silent with compositing and drawing without it; the smoke
 script uses one of each. No other variable is set: only the one asked for.
 
+## 2026-12-01 — TD-5427: review round 1 (Class A)
+
+- **The dialog's OK ends the process** (`end_process`): it called
+  `request_quit`, which does nothing once the relaunch has begun a quit, so
+  a failed relaunch left a hidden process running.
+- **The dialog text is escaped for GTK** (`%` doubled, NULs stripped on
+  Linux): rfd hands the message to GTK as a printf format, so a `%` in an
+  environment variable or a path crashed the dialog.
+- **Quit wins over a waiting relaunch.** A relaunch waits, unbounded, for a
+  starting tstd to stop (a tstd mid-upgrade is never killed); a tray Quit
+  during that wait used to do nothing and the app relaunched anyway. Now Quit
+  cancels the relaunch and the process ends. The window stays empty during
+  that wait; that is disclosed, not hidden.
+- **Disclosed, not fixed:** GTK3 on Wayland cannot report "minimised", so a
+  window minimised before its first paint may be judged blank and relaunched
+  once; and after a failed relaunch with no EGL override set, the dialog names
+  the variable already tried but no other fix.
+

@@ -94,6 +94,27 @@ pub(crate) fn window_withheld() -> bool {
 }
 
 /// The exit code a quit should end with.
+/// Set when Quit is asked for while a relaunch waits for tstd to stop.
+static RELAUNCH_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// Quit wins over a relaunch still waiting (TD-5427 review round 1): before,
+/// tray Quit did nothing, as a quit was already under way for the relaunch.
+pub(crate) fn cancel_relaunch() {
+    RELAUNCH_CANCELLED.store(true, Ordering::SeqCst);
+}
+
+/// Text GTK's message dialog shows as written: it reads the message as a
+/// printf format, so a `%` from an environment variable or a path crashed
+/// it, and a NUL cut it short (TD-5427 review round 1).
+fn dialog_safe(text: &str) -> String {
+    let clean = text.replace('\0', "");
+    if cfg!(target_os = "linux") {
+        clean.replace('%', "%%")
+    } else {
+        clean
+    }
+}
+
 pub(crate) fn exit_code() -> i32 {
     i32::from(GAVE_UP.load(Ordering::SeqCst))
 }
@@ -281,6 +302,11 @@ fn relaunch(app: &AppHandle, reason: String) {
         daemon.request_shutdown();
         embeddings.request_shutdown();
         tokio::join!(daemon.wait_for_done(), embeddings.wait_for_done());
+        if RELAUNCH_CANCELLED.load(Ordering::SeqCst) {
+            log::info!("quit was asked for while the relaunch waited; quitting instead");
+            crate::end_process(app, exit_code());
+            return;
+        }
         let handle = app.clone();
         if let Err(e) = app.run_on_main_thread(move || replace_process(&handle, reason)) {
             log::error!("could not relaunch: {e}");
@@ -340,19 +366,40 @@ fn give_up(app: &AppHandle, reason: String) {
             &log_file,
         );
         // Also on stderr, for a launch from a terminal or a script.
-        eprintln!("TST Desk: {text}");
+        eprintln!("TST Desk: {}", text.replace('\0', ""));
         let handle = app.clone();
+        // OK ends the process: request_quit did nothing once the relaunch had
+        // begun the quit, leaving a hidden process (TD-5427 review round 1).
         app.dialog()
-            .message(text)
+            .message(dialog_safe(&text))
             .title("TST Desk cannot draw its window")
             .kind(MessageDialogKind::Error)
-            .show(move |_| crate::request_quit(&handle));
+            .show(move |_| crate::end_process(handle, exit_code()));
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dialog_text_with_percent_and_nul_is_shown_as_written() {
+        let raw = "__EGL_VENDOR_LIBRARY_FILENAMES=/x/%s%n.json\0tail";
+        let safe = dialog_safe(raw);
+        assert!(!safe.contains('\0'));
+        if cfg!(target_os = "linux") {
+            assert!(safe.contains("%%s%%n"));
+        }
+    }
+
+    #[test]
+    fn quit_during_a_relaunch_cancels_it() {
+        RELAUNCH_CANCELLED.store(false, Ordering::SeqCst);
+        cancel_relaunch();
+        assert!(RELAUNCH_CANCELLED.load(Ordering::SeqCst));
+        RELAUNCH_CANCELLED.store(false, Ordering::SeqCst);
+    }
+
 
     #[test]
     fn the_wait_defaults_and_can_be_overridden() {

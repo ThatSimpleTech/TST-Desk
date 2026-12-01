@@ -233,6 +233,9 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
 
 pub(crate) fn request_quit(app: &tauri::AppHandle) {
     if !begin_quit() {
+        // A relaunch may be waiting for tstd to stop: Quit then means quit,
+        // not relaunch (TD-5427 review round 1).
+        webview_watch::cancel_relaunch();
         return;
     }
     log::info!("quit requested; stopping tstd");
@@ -256,7 +259,7 @@ pub(crate) fn request_quit(app: &tauri::AppHandle) {
 /// The last step of a quit. Tauri's `exit` ends the process with 0 whatever
 /// code it is given (the event loop just exits), so a failing code is applied
 /// here, after the same cleanup its `Exit` event would run.
-fn end_process(app: tauri::AppHandle, code: i32) {
+pub(crate) fn end_process(app: tauri::AppHandle, code: i32) {
     if code == 0 {
         app.exit(0);
         return;
