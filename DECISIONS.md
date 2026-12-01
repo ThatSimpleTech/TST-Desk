@@ -22825,3 +22825,20 @@ Remaining disclosed gaps, worded as in `docs/configuration.md`:
   into the new log, a planted one made every later write of that chat fail;
   left out, its rows would have no start row. The set-aside file keeps the
   original.
+
+## 2026-12-01 — TD-5420: review round 7 of the audit key store rules (Class B, within rules A-D)
+
+- **The switch runs before the Audit view or export reads a row.** Both read
+  rows before the chain check, which is what ran the switch: an export that was
+  the first audit act after a `data_folder`→`keychain` restart sent the old
+  log's rows out as checked `audit.db`, an edited one as verified.
+- **A log the folder key signed holds a signed row.** A new log holding only
+  unsigned rows (the keychain refused its new key) was set aside again on
+  every start, noted as the folder key's and "intact". Signed by any key, so a
+  swapped `audit.key` still switches and its check names the rows.
+- **A lock is "cannot tell", never "not begun".** Read as "not begun", the
+  first check minted a keychain key with the folder log still in place, and
+  Doctor then failed the honest log for good. Now `switch_due` answers due
+  (the run mints nothing and is an outage) and the switch looks again later.
+- **A deeply nested `audit.tampered.json`** (a plant) raised RecursionError;
+  it now reads as an unreadable note.

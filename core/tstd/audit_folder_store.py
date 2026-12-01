@@ -53,8 +53,11 @@ class SwitchingStore(GuardedStore):
             if not self._current():
                 self._open_path()
             folder = self._db_path.parent
+            here = folder_log_here(self._conn, folder)
+            if here is None:
+                return  # a lock: look again on the next write or check (review round 7)
             self._switch_looked = True
-            if not folder_log_here(self._conn, folder) or not keychain_never_keyed(folder):
+            if not here or not keychain_never_keyed(folder):
                 return
             # The keychain answered, so it decides: a folder record that it
             # keyed this folder is not true (review round 5, defect 4).

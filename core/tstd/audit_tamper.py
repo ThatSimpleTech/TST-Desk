@@ -267,7 +267,8 @@ def _read_raw(data_dir: Path) -> object:
         return ""
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
+        # RecursionError: a planted, deeply nested note (review round 7).
         return ""
 
 

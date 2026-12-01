@@ -65,6 +65,17 @@ def _unreadable(kind: str, e: Exception) -> str:
     return build_error("audit_unreadable", text, in_reply_to=kind)
 
 
+def _switch_first(store: AuditStore) -> None:
+    """Set the folder key's log aside first, if it is due (review round 7).
+
+    The rows are read before the chain check runs; read first, the old log's
+    rows went out under a checked audit.db, an edited one as verified.
+    """
+    ensure = getattr(store, "_ensure_key_store", None)
+    if callable(ensure):
+        ensure()
+
+
 def _failed(kind: str, text: str) -> str:
     return build_error("export_failed", redact_secrets(text), in_reply_to=kind)
 
@@ -74,6 +85,7 @@ async def get_audit_rows(msg: GetAuditRows, read: StoreRead, folder: Path, in_me
     filters = msg.filters
 
     def _page(store: AuditStore) -> tuple[Page, AuditChainCheck | None]:
+        _switch_first(store)
         page = read_page(store, filters, msg.cursor, msg.page_size, folder)
         first = msg.cursor is None
         return page, (_check(store, folder, in_memory, page.sources)[0] if first else None)
@@ -103,6 +115,7 @@ async def export_audit(msg: ExportAudit, read: StoreRead, folder: Path, in_memor
     filters: AuditFilters = msg.filters
 
     def _rows(store: AuditStore) -> tuple[tuple[AuditChainCheck, str], list[AuditRow]]:
+        _switch_first(store)
         found = read_found(store, filters, folder)
         return _check(store, folder, in_memory, found.sources), found.rows
 

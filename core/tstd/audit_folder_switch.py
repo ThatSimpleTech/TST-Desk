@@ -51,34 +51,62 @@ _COULD_NOT = "not verified with the folder key"
 ANOTHER_KEY = "signed with another key"
 
 
-def _chain_begun_in(conn: sqlite3.Connection) -> bool:
-    """Whether audit.db holds a genesis or a chained row. Never raises."""
+def _locked(exc: sqlite3.Error) -> bool:
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
+def _signed_in(conn: sqlite3.Connection) -> bool | None:
+    """Whether audit.db holds a signed genesis or row; None if it cannot tell.
+
+    Signed by any key: a swapped ``audit.key`` must still switch, so its check
+    finds the rows another key signed (review round 5). A new log holding only
+    unsigned rows is not one the folder key signed (review round 7: a keychain
+    that refuses its new key set the new log aside on every start). A lock is
+    "cannot tell", never "not begun" (review round 7: read as "not begun", a
+    key was minted with the folder log still in place).
+    """
     try:
-        if conn.execute("SELECT 1 FROM chain_genesis LIMIT 1").fetchone() is not None:
+        if conn.execute("SELECT 1 FROM chain_genesis WHERE key_id IS NOT NULL LIMIT 1").fetchone():
             return True
-    except sqlite3.Error:
-        pass
+    except sqlite3.Error as exc:
+        if _locked(exc):
+            return None
     for table in DATA_COLUMNS:
         try:
-            if "row_hash" not in read_shape(conn, table).insertable:
+            if "key_id" not in read_shape(conn, table).insertable:
                 continue
-            hit = conn.execute(f"SELECT 1 FROM {table} WHERE row_hash IS NOT NULL LIMIT 1")
+            hit = conn.execute(f"SELECT 1 FROM {table} WHERE key_id IS NOT NULL LIMIT 1")
             if hit.fetchone() is not None:
                 return True
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            if _locked(exc):
+                return None
             continue
     return False
 
 
-def folder_log_here(conn: sqlite3.Connection, data_dir: Path) -> bool:
-    """``audit.key`` is in the folder and audit.db's chain began. Reads no keychain."""
-    key = data_dir / KEY_FILE
-    return (key.exists() or key.is_symlink()) and _chain_begun_in(conn)
+def folder_log_here(conn: sqlite3.Connection, data_dir: Path) -> bool | None:
+    """``audit.key`` is in the folder and audit.db holds signed rows; None if it cannot tell.
+
+    Reads no keychain.
+    """
+    path = data_dir / KEY_FILE
+    if not (path.exists() or path.is_symlink()):
+        return False
+    return _signed_in(conn)
 
 
 def switch_due(conn: sqlite3.Connection, data_dir: Path) -> bool:
-    """What the folder says: a log the folder key signed is at audit.db. Reads no keychain."""
-    return not keychain_keyed(data_dir) and folder_log_here(conn, data_dir)
+    """What the folder says: a log the folder key signed is at audit.db. Reads no keychain.
+
+    "Cannot tell" (a lock) counts as due: the run then mints no key and is an
+    outage, the safe side (review round 7).
+    """
+    if keychain_keyed(data_dir):
+        return False
+    here = folder_log_here(conn, data_dir)
+    return True if here is None else here
 
 
 def keychain_never_keyed(data_dir: Path) -> bool:
