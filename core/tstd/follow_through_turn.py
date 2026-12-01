@@ -8,8 +8,7 @@ tool-free question with the progress guard's labels:
 - ``DONE``: that text replaces the reply, unless it only says the reply again;
 - ``BLOCKED``: what the model needs is added under the reply;
 - an empty or step-less answer, a repeated step, a failed call, an answer cut
-  off at the token limit, or an answer with no label that is less than half the
-  length of a long reply: the reply stays.
+  off at the token limit, or a text answer with no label: the reply stays.
 
 The turn ends marked as stopped short when the reply stays, or when the
 text shown in its place or under it still announces a next step. The reply
@@ -44,10 +43,6 @@ if TYPE_CHECKING:
     from .session import Session
 
 log = get_logger("tstd.follow_through")
-
-#: A reply this long (characters) is finished work an unlabelled short answer
-#: must not replace.
-LONG_REPLY = 400
 
 #: ``end``: finish the turn as usual. ``stopped_short``: finish it with the
 #: marker. ``retry``: call the model again. ``stopped``: Stop or cancel.
@@ -124,9 +119,10 @@ async def follow_through(
         await _show(session, messages, f"Next: {detail}")
         await _carry_on(session, messages)
         return "retry"
-    if label is None and len(reply) >= LONG_REPLY and len(detail) * 2 < len(reply):
-        # No label and a fraction of a finished reply: a stray remark, which
-        # must not stand in for the reply or sit under it.
+    if label is None:
+        # No label: the check was not answered, so nothing it said stands in
+        # for the reply or sits under it (review round 2). The reply stays,
+        # marked, and Continue is one click away.
         return "stopped_short"
     if label != "BLOCKED" and _repeats(detail, reply):
         return "end"

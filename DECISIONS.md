@@ -22420,8 +22420,11 @@ el error. Voy a corregirlo en el paginador."), and a false nudge costs one
 tool-free call that answers DONE while a missed stop costs the owner's turn.
 The narrowing comes from the exclusions instead, including one for an
 acknowledgement opener ("Understood", "Got it", "Sure", "Perfecto", ...)
-followed by a bare future, which counts only with a cue ("Sure, I'll run the
-tests now.") so "Understood. I'll use tabs." does not. A heading line is not
+followed by a habit or preference verb (use, keep, skip, avoid, stick to,
+remember, do that; usaré, así lo haré, tendré en cuenta, ...), as the product
+owner asked ("an acknowledgement opener and a habit verb rather than a blanket
+time-cue gate"): "Understood. I'll use tabs." does not count, "Understood.
+I'll fix the paginator." does. A heading line is not
 a sentence of the reply. 
 
 Never matched: a question; a request, permission ask or condition on the
@@ -22436,10 +22439,12 @@ exclusions lean to missing. The table in `tests/test_follow_through.py` is
 the source of truth;  Known limit: a first-person future that is the
 content itself (the last line of a poem) matches.
 
-**One bubble.** A `DONE` answer replaces the reply (so does one with no label,
-unless the reply is 400+ characters and the answer is under half its length:
-then it is a stray remark and the reply stays, marked; a `DONE` or other
-answer that only repeats the reply leaves it alone). A check cut off at the
+**One bubble.** A `DONE` answer replaces the reply (one that only repeats the
+reply leaves it alone). A text answer with no label never replaces the reply
+or sits under it: the check was not answered, so the reply stays, marked, and
+Continue is one click away (review round 2 found "I'll use tabs." replaced by
+"Nothing else to do."; a length threshold was tried and dropped as an
+invented number). A check cut off at the
 token limit (`finish_reason: length`) never replaces or joins the reply: it
 stays and the marker shows.
 the loop sends `assistant_retract` for the reply's response id with reason
@@ -22448,12 +22453,7 @@ and puts it in the saved conversation in the reply's place (the nudge is not
 kept). The window drops the reply's text but keeps its thinking and shows no
 Working line (the reason is a free string; no schema field is added). A
 `BLOCKED` answer is a question, not the reply, so it is added under it, unless
-it says the reply again, when it replaces it. The progress check's own
-unlabelled answer is stamped with a response id so it can be replaced too.
-The turn is marked only when the text now shown still announces a step. An
-unlabelled answer replaces the reply even when the detection was a false
-match ("Nothing else to do." in place of "I'll use tabs."): that is the
-rule as asked, and the narrow detector is what keeps it rare.
+it says the reply again, when it replaces it. The turn is marked only when the text now shown still announces a step.
 
 **Continue stays on the marked reply** while only notices follow it: the
 button is offered on the last row that is somebody's message.

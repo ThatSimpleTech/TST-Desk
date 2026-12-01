@@ -272,9 +272,23 @@ _ACK_WORDS = (
 )
 _ACK = re.compile(rf"^{_ACK_WORDS}\b[^.!?]{{0,3}}[,\u2014\u2013-]?\s*\w", re.I)
 _ACK_SENTENCE = re.compile(rf"^{_ACK_WORDS}[\s.!,\u2014\u2013-]*$", re.I)
-#: What keeps "Sure, ..." a step: the work is said to start now or next.
-_ACK_STEP_CUE = re.compile(
-    r"\b(?:now|next|then|after that)\b|(?<!desde )\b(?:ahora|luego|despu[eé]s|a continuaci[oó]n)\b"
+#: A habit or preference the acknowledgement takes on, not work to do now:
+#: "Understood. I'll use tabs." (the product owner: an acknowledgement opener
+#: and a habit verb, not a time cue). Any other verb after an acknowledgement
+#: is still a step ("Understood. I'll fix the paginator.").
+_HABIT = re.compile(
+    r"\b(?:i'll|i will|i'm going to|i am going to|we'll)\s+(?:always\s+|just\s+|also\s+)?"
+    r"(?:use|keep|stick (?:to|with)|skip|avoid|call (?:it|them|this|that)|go with|treat"
+    r"|remember|bear (?:that|it|this) in mind|keep (?:that|it|this) in mind|take (?:that|it|this)"
+    r" into account|do (?:that|so|it|this)|leave|proceed (?:that|this) way|continue in"
+    r"|follow|prefer|write in|reply in|answer in|stay|not)\b"
+    r"|\b(?:as[ií] lo har[eé]|lo har[eé] as[ií]|lo tendr[eé] en cuenta|tendr[eé] en cuenta"
+    r"|usar[eé]|mantendr[eé]|recordar[eé]|evitar[eé]|seguir[eé] (?:as[ií]|en|con)"
+    r"|me quedo con|lo dejar[eé]|lo har[eé])\b"
+    # A style the person asked for: "Vale, haré el resumen más corto."
+    r"|\b(?:shorter|briefer|simpler|more concise|m[aá]s (?:cort[oa]s?|breves?|simples?"
+    r"|concis[oa]s?|clar[oa]s?))\b",
+    re.I,
 )
 
 #: Closing paragraph sentences read for a phrase, and for a question.
@@ -311,13 +325,14 @@ def announced_next_step(text: str) -> str | None:
 
 
 def _acknowledged_habit(sentences: list[str]) -> bool:
-    """An acknowledgement, then a bare future: "Understood. I'll use tabs." is a habit.
+    """An acknowledgement, then a habit verb: "Understood. I'll use tabs." is no step.
 
-    Only a time cue keeps it a step ("Sure, I'll run the tests now.").
+    An acknowledgement before real work is still a step ("Sure, I'll run the
+    tests now.", "Understood. I'll fix the paginator.").
     """
     last = sentences[-1]
     opens = _ACK.match(last) or (len(sentences) > 1 and _ACK_SENTENCE.match(sentences[-2]))
-    return bool(opens) and not _ACK_STEP_CUE.search(last)
+    return bool(opens) and _HABIT.search(last) is not None
 
 
 def _hands_back(sentence: str) -> bool:

@@ -3414,9 +3414,8 @@ either. When an interactive turn's reply makes no tool call but announces a next
 extract the open actions", "Ahora voy a revisar las pruebas"), the model is asked one question
 with the tools removed: carry on with that step, or answer `DONE` or `BLOCKED`. `CONTINUE`, or a
 tool call, carries the same turn on with tools. `DONE` replaces the
-reply (an answer with no label does too, unless the reply is long and the answer is under half its
-length: then it is a stray remark and the reply stays; a `DONE` that only says the reply again
-leaves it as it was): the window takes the reply off its bubble and puts the answer there, so there is one reply
+reply (a `DONE` that only says the reply again leaves it as it was; a text answer with no label
+never replaces it or sits under it: the reply stays, marked): the window takes the reply off its bubble and puts the answer there, so there is one reply
 and never a second copy of it. `BLOCKED` adds what the model needs under the reply (and replaces
 the reply if it says it all again). An answer that is empty, names no step, repeats the last one,
 fails, or was cut off at the token limit (`finish_reason` `length`) leaves the reply as it was and
@@ -3449,8 +3448,9 @@ and Spanish. A reply is an announcement when either of these holds:
   or without a time cue ("The test hangs. I'll fix the call that is waiting on the lock.",
   "Encontré el error. Voy a corregirlo en el paginador."), or says the work is under way
   ("Running the tests now.", "Ejecutando las pruebas ahora."). After an acknowledgement opener
-  ("Understood", "Got it", "Sure", "Noted", "Perfecto", "Entendido", "Claro") the future counts
-  only with a cue ("Sure, I'll run the tests now."); "Understood, I'll use tabs." does not. A
+  ("Understood", "Got it", "Sure", "Noted", "Perfecto", "Entendido", "Claro") a habit or
+  preference does not count ("Understood, I'll use tabs.", "Noted. I will avoid force pushes.",
+  "Perfecto, así lo haré."); real work still does ("Understood. I'll fix the paginator."). A
   heading line is not a sentence: "Moving on to the parser." followed by "## Next steps" still
   counts, and a heading alone does not.
 

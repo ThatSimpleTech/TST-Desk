@@ -126,6 +126,9 @@ MUST_TRIGGER = [
     ("I'll check the logs and see why the worker restarted.", "i'll"),
     ("I have what I need. I'm going to draft the summary.", "i'm going to"),
     ("Understood. I'll fix the paginator now.", "i'll"),
+    ("Understood. I'll fix the paginator.", "i'll"),
+    ("Got it. I'll update the README with the new flag.", "i'll"),
+    ("Entendido. Voy a corregir el paginador.", "voy a"),
     ("Moving on to the parser.", "moving on to"),
     ("Moving on to the parser.\n\n## Next steps", "moving on to"),
 ]

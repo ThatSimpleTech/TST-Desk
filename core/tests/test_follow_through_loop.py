@@ -198,26 +198,25 @@ async def test_blocked_that_says_the_reply_again_replaces_it(tmp_path: Path) -> 
     ]
 
 
-async def test_an_answer_with_no_label_replaces_the_reply_and_ends_unmarked(
-    tmp_path: Path,
-) -> None:
-    session, mock, runner = await _run(
-        tmp_path, _say(ANNOUNCES), _say("The notes are in the shared folder.")
-    )
-    turn = await _finish(session, runner)
-    assert len(_brain_calls(mock)) == 2
-    assert turn.stopped_after_continue is False
-    assert _shown(session) == "The notes are in the shared folder."
-    assert [m.content for m in session.conversation if m.role == "assistant"] == [
-        "The notes are in the shared folder."
-    ]
-
-
-@pytest.mark.parametrize("answer", [AGAIN, f"DONE: {AGAIN}"], ids=["no-label", "done"])
-async def test_an_answer_that_still_announces_a_step_is_shown_and_marked(
+@pytest.mark.parametrize(
+    "answer", ["The notes are in the shared folder.", "Nothing else to do.", AGAIN]
+)
+async def test_an_answer_with_no_label_keeps_the_reply_and_marks_it(
     tmp_path: Path, answer: str
 ) -> None:
+    """Review round 2: an unlabelled answer never stands in for the reply or sits under it."""
     session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), _say(answer))
+    turn = await _finish(session, runner)
+    assert len(_brain_calls(mock)) == 2
+    assert turn.stopped_after_continue is True
+    assert _shown(session) == ANNOUNCES
+    assert [m.content for m in session.conversation if m.role == "assistant"] == [ANNOUNCES]
+
+
+async def test_a_done_answer_that_still_announces_a_step_is_shown_and_marked(
+    tmp_path: Path,
+) -> None:
+    session, mock, runner = await _run(tmp_path, _say(ANNOUNCES), _say(f"DONE: {AGAIN}"))
     turn = await _finish(session, runner)
     assert len(_brain_calls(mock)) == 2
     assert turn.stopped_after_continue is True
