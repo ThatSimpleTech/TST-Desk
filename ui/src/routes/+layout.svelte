@@ -8,6 +8,7 @@
 	import { connect, disconnect } from '#lib/connection-status.svelte.js';
 	import { startMachines } from '#lib/machines.svelte.js';
 	import { beginSafeStart } from '#lib/safe-start.svelte.js';
+	import { signalPainted } from '#lib/paint-signal.js';
 
 	let { children } = $props();
 
@@ -23,6 +24,8 @@
 		// CHAT-01: a safe start, if one was asked for, before the first list.
 		if (!isQuickEntry) beginSafeStart();
 		connect();
+		// TD-5427: without this the host treats the window as blank.
+		signalPainted();
 		return () => {
 			offMachines();
 			offBackground();

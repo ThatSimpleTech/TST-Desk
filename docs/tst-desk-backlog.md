@@ -15995,10 +15995,23 @@ From live use: a model ended its turn on a reply with no tool call that said it 
 
 TD-5428's Continue (the manager accepted it for 0.5.14: "A new turn in the same chat is fine for 0.5.14. The model keeps the whole conversation, which is what matters") starts a new turn in the same chat, with fresh counters and a fresh nudge. This story makes it reopen the ended turn instead: a protocol message and daemon state to resume a turn that ended on "Stopped after saying it would continue".
 
-- [ ] Continue on a marked reply resumes that turn (its counters, its nudge allowance, its "Worked for" time), not a new one.
+- [ ] Continue on a marked reply resumes that turn (its counters and its "Worked for" time), not a new one.
 - [ ] A test resumes a marked turn and checks it is the same turn.
 
 **Size:** 3 · **Status:** Ready
+
+### TD-5427 — A web view that cannot draw is relaunched without compositing, never left blank
+
+From a live Linux install: the WebKitGTK web process aborted at start ("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting..."), the window showed only the File and Edit menu, nothing said why, and the host still logged "connected to tstd". The manager's requirements:
+
+- [x] The host detects that the web process died or never painted (no ready signal from the UI within N seconds) and relaunches once with compositing disabled. Log that, and say so in Doctor.
+- [x] If it still fails, show a native error dialog with the log line and the env var that fixes it, never a blank window.
+- [x] The packaged-launch gate in package.yml checks that the UI actually painted (the ready signal), not just that tstd connected.
+- [x] A test that forces an EGL failure.
+
+N is 20 s. A web process that dies after the window has painted is logged only: the story is the start. Linux only, since the remedy is WebKitGTK's. See `docs/linux.md` §9.
+
+**Size:** 5 · **Status:** In review
 
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 

@@ -34,6 +34,7 @@ from . import (
     cu_gate,
     cu_stopfile,
     data_backup,
+    display_notice,
     fast_switch,
     keychain_mcp,
     managed_guard,
@@ -1388,6 +1389,8 @@ class Daemon:
         # so a step stuck on an await reads as a stall to the host.
         self.start_heartbeat = start_heartbeat
         self.data_dir = data_dir or user_data_dir()
+        # TD-5427: why the desktop host relaunched its window, if it did.
+        self._display_notice = display_notice.take()
         # UPGRADE-02: first, before any store opens. A folder a newer version
         # wrote is read-only for this process: nothing in it changes.
         found = stamped_format(self.data_dir)
@@ -2833,8 +2836,9 @@ class Daemon:
     async def _diagnostics_report(self) -> DiagnosticsReport:
         """Run the doctor checks (TD-1104) and return the report.
 
-        Rows in display order: daemon → key → provider → git → grok_cli →
-        workspace → steering → skills → optional ``mcp:<id>`` (only when
+        Rows in display order: daemon → ``display`` (only after a relaunch,
+        TD-5427) → key → provider → git → grok_cli → workspace → steering →
+        skills → optional ``mcp:<id>`` (only when
         ``mcp.servers`` is non-empty).  Blocking filesystem calls ride
         worker threads; the live provider probe is the only slow row (one
         token, worst case the provider timeout).
@@ -2850,6 +2854,8 @@ class Daemon:
                 detail=f"responding (v{self._version()}, up {self.state.uptime:.1f}s)",
             )
         ]
+        if self._display_notice:
+            checks.append(display_notice.doctor_row(self._display_notice))
 
         # API key presence first — presence is free, validity needs the probe.
         needed: list[str] = []

@@ -207,3 +207,37 @@ reply), and AppImage `--appimage-extract` of the same sidecar. It does
 not tick the four-platform packaging boxes. macOS and Windows guests use
 `core/scripts/smoke_macos_bundle.sh` and `core/scripts/smoke_windows_bundle.ps1`
 (TD-4906). GitHub Actions `package.yml` is a separate gate.
+
+---
+
+## 9. A window that cannot draw
+
+A WebKitGTK web process that cannot create an EGL display aborts at start
+("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting...").
+An EGL vendor override (`__EGL_VENDOR_LIBRARY_FILENAMES`) on a remote-desktop
+X display is one way to get there. The window would show its menu and nothing
+else, so the app does not leave it that way (TD-5427):
+
+1. The window tells the host when it has drawn its first frame. `host.log`
+   says `main window painted (UI ready signal)`.
+2. If the web process dies first, or no signal comes within 20 s while the
+   window is shown, the app replaces itself once with
+   `WEBKIT_DISABLE_COMPOSITING_MODE=1`, keeping its process id. `host.log`
+   gives the reason, and Doctor shows a `display` row for that run.
+3. If that start cannot draw either, an error dialog quotes the log line and
+   the web process's last graphics error, and the app exits with status 1.
+   With the variable already set in your environment there is no relaunch:
+   the dialog comes at once.
+
+Compositing off does not cure every EGL failure. With no usable EGL library
+at all, only removing the override or repairing the drivers helps, and the
+dialog names `__EGL_VENDOR_LIBRARY_FILENAMES` when it is set.
+
+Each start decides again; nothing is saved. To skip the failed first attempt
+on a computer that always needs it, set the variable yourself.
+`TST_DESK_PAINT_TIMEOUT_SECS` changes the 20 s wait; it is meant for tests.
+
+A web process that dies after the window has drawn is logged and nothing more.
+
+`shell/scripts/egl-fallback-smoke.sh <AppImage or tst-desk>` forces both
+outcomes under Xvfb, and `package.yml` runs it on the Linux AppImages.

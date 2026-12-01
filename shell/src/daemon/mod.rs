@@ -685,6 +685,8 @@ pub fn spawn_daemon_with(
             crate::cu_agent::sock_path(data_dir),
         );
     }
+    // TD-5427: Doctor says when the window was relaunched.
+    crate::webview_watch::tell_daemon(&mut cmd);
     daemon_pid::apply_process_group(&mut cmd);
     cmd.spawn().map_err(|e| format!("spawn failed: {e}"))
 }

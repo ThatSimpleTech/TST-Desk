@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { defineConfig } from 'vitest/config';
 
@@ -17,6 +18,8 @@ export default defineConfig({
 	// build: the default node resolution picks the server build, whose
 	// mount() throws. Vitest-only file — the app build reads vite.config.
 	resolve: {
-		conditions: ['browser']
+		conditions: ['browser'],
+		// SvelteKit's virtual module, which a mounted route imports (TD-5427).
+		alias: { '$app/state': fileURLToPath(new URL('./src/test-stubs/app-state.ts', import.meta.url)) }
 	}
 });

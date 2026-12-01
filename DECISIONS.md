@@ -22461,3 +22461,84 @@ it says the reply again, when it replaces it. The turn is marked only when the t
 button is offered on the last row that is somebody's message.
 
 - **The manager confirmed both** (2026-12-01): the narrowed rule ("Yes, narrow it exactly as you propose. A hand-back or permission ask must never trigger, in either language, and the future-tense rule needs a time cue or a still-working phrase"), and Continue as a new turn for 0.5.14; the same-turn resume is TD-5430. A loop test proves "Reply 'yes' and I'll run it" ends the turn with no nudge and no tool run.
+
+### TD-5427: a web view that cannot draw
+
+**The whole app is replaced, not the web view.** WebKitGTK reads
+`WEBKIT_DISABLE_COMPOSITING_MODE` once, in the UI process, and holds the
+answer for the life of that process, so a new web view would not see it. The
+host stops tstd and the embeddings sidecar as Quit does, releases the
+single-instance name and `exec`s its own binary with the same arguments. The
+process id stays, so a launcher, the AppImage runtime and tstd's
+`--parent-pid` still name the app, and there is no second instance to race.
+The wait for tstd has no limit of its own: a tstd still starting is stopped
+once it answers, so the next one finds the data folder free; the supervisor
+already bounds that start. The cost is that the old web view's helper
+processes stay as zombies until the relaunched app exits.
+
+**At most one relaunch per start.** The relaunched process carries
+`TST_DESK_COMPOSITING_RELAUNCH=<reason>`, read and removed before any thread
+starts. A process with that mark, or with the compositing variable set to
+anything at all, goes to the dialog instead. The updater drops the variable
+from the process that applies an update when the host set it, so the new
+version does not take it for the person's choice.
+
+**The ready signal is two animation frames after the root layout mounts**
+(`ui_painted`, main window only). The first callback runs before its frame is
+drawn; the second shows one was. It is evidence that the web process runs
+frames, not a reading of the pixels on screen.
+
+**N is 20 s** (`TST_DESK_PAINT_TIMEOUT_SECS` overrides it, for tests). A dead
+web process is acted on at once through WebKitGTK's
+`web-process-terminated`; Tauri reports that on Apple platforms only, so the
+host connects the signal itself. The timer is for a view that stays alive and
+silent. Healthy starts signalled in about 1 s on the test machine; the wait is
+long because a false positive restarts the app, and a second one ends it. A
+hidden or minimised window draws no frames, so it is not judged until shown.
+
+**After the first paint nothing is relaunched.** The requirement is a start
+that never draws. A later crash of the web process is logged.
+
+**The web process's last words come through a stderr relay.** WebKitGTK
+starts that process itself and it inherits the host's stderr. Before GTK
+starts, the host forks (twice, so no zombie) a small copier that passes
+stderr on unchanged and gives the host a second copy, from which the last
+abort or graphics-failure line is kept. A process rather than a thread: if the
+host aborts, its message still reaches the terminal, and no writer gets a
+broken pipe after the host exits.
+
+**The failing exit code is set by the host.** Tauri's `exit(code)` ends with
+status 0 on Linux whatever the code, so a quit after the dialog runs the same
+cleanup and calls `process::exit(1)`.
+
+**Doctor learns of it from the daemon's environment.** The host sets
+`TST_DESK_DISPLAY_NOTICE=<reason>` on the tstd it spawns; the daemon takes it
+out of its own environment and adds a `display` row (warn). No file, so no
+stale row after a normal start. A daemon the host attached to rather than
+spawned has no row.
+
+**The remedy does not cure every EGL failure.** Tested: with an EGL vendor
+file naming a missing library, the web process aborts with or without
+compositing, so that start ends in the dialog. A Mesa override that breaks GL
+context creation (`MESA_GLES_VERSION_OVERRIDE=1.0` with the Mesa vendor file)
+leaves the view silent with compositing and drawing without it; the smoke
+script uses one of each. No other variable is set: only the one asked for.
+
+## 2026-12-01 — TD-5427: review round 1 (Class A)
+
+- **The dialog's OK ends the process** (`end_process`): it called
+  `request_quit`, which does nothing once the relaunch has begun a quit, so
+  a failed relaunch left a hidden process running.
+- **The dialog text is escaped for GTK** (`%` doubled, NULs stripped on
+  Linux): rfd hands the message to GTK as a printf format, so a `%` in an
+  environment variable or a path crashed the dialog.
+- **Quit wins over a waiting relaunch.** A relaunch waits, unbounded, for a
+  starting tstd to stop (a tstd mid-upgrade is never killed); a tray Quit
+  during that wait used to do nothing and the app relaunched anyway. Now Quit
+  cancels the relaunch and the process ends. The window stays empty during
+  that wait; that is disclosed, not hidden.
+- **Disclosed, not fixed:** GTK3 on Wayland cannot report "minimised", so a
+  window minimised before its first paint may be judged blank and relaunched
+  once; and after a failed relaunch with no EGL override set, the dialog names
+  the variable already tried but no other fix.
+
