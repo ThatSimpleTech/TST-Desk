@@ -273,4 +273,15 @@ describe("the pane", () => {
     expect(headings).toEqual(["This computer", "Tower Not reachable", "Laptop"]);
     expect(target.textContent).toContain("Laptop has an older TST Desk without Code");
   });
+
+  it("names another computer even when its feed is the only one so far", () => {
+    emit(feed({ machine: "mch_a", machine_name: "Tower", cards: [card("t", { title: "Theirs" })] }));
+    const headings = [...target.querySelectorAll(".group-name")].map((n) => n.textContent?.trim());
+    expect(headings).toEqual(["Tower"]);
+  });
+
+  it("shows no heading when only this computer has a feed", () => {
+    emit(feed({ cards: [card("a", { title: "Mine" })] }));
+    expect(target.querySelectorAll(".group-name")).toHaveLength(0);
+  });
 });

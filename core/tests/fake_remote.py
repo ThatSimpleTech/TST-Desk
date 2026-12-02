@@ -46,6 +46,8 @@ class FakeRemote:
         # predates it. Neither set: no answer, as before.
         self.feed: dict[str, Any] | None = None
         self.feed_unsupported = False
+        # Refuse get_code_feed with this code instead (a build that knows it).
+        self.feed_error: str | None = None
         self.rows: list[dict[str, Any]] = [row("s1", title="one")]
         self.log: dict[str, list[dict[str, Any]]] = {}
         self.received: list[tuple[int, dict[str, Any]]] = []
@@ -134,6 +136,15 @@ class FakeRemote:
                 "in_reply_to": "get_code_feed",
             }
             await ws.send(json.dumps(refusal))
+        elif kind == "get_code_feed" and self.feed_error is not None:
+            error = {
+                "type": "error",
+                "seq": 1,
+                "code": self.feed_error,
+                "message": "Could not read the feed.",
+                "in_reply_to": "get_code_feed",
+            }
+            await ws.send(json.dumps(error))
         elif kind == "get_code_feed" and self.feed is not None:
             await ws.send(json.dumps({"type": "code_feed", "seq": 1, **self.feed}))
         elif kind in ("approve", "deny", "always_allow") and self.approve_error:

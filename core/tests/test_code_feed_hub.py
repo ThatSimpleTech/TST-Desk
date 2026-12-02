@@ -151,6 +151,17 @@ async def test_an_older_computer_reads_as_unsupported_and_approvals_still_route(
     assert error["session_id"] == f"s1:{MCH}"
 
 
+async def test_another_refusal_keeps_the_last_feed_and_is_not_read_as_older(
+    bridge: Bridge, remote: FakeRemote
+) -> None:
+    remote.feed_error = "internal"
+    viewer = _Viewer()
+    bridge.viewer_connected(viewer)
+    await eventually(lambda: len(remote.got("get_code_feed")) >= 1)
+    await eventually(lambda: len(remote.got("list_sessions")) >= 2)
+    assert viewer.feeds() == []
+
+
 async def test_one_request_in_flight_when_the_computer_never_answers(
     bridge: Bridge, remote: FakeRemote
 ) -> None:

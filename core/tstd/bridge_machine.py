@@ -233,9 +233,13 @@ class MachineState:
         if kind != "error":
             return
         if frame.get("in_reply_to") == _GET_CODE_FEED_TYPE:
-            # Its TST Desk predates the Code feed: say so, not an empty feed.
             self._feed_asked = False
-            self._host.set_feed(self, self._stamp(CodeFeed(unsupported=True)))
+            if frame.get("code") == "unknown_message":
+                # Its TST Desk predates the Code feed: say so, not an empty feed.
+                self._host.set_feed(self, self._stamp(CodeFeed(unsupported=True)))
+            else:
+                # Any other refusal: keep the last feed; the next tick asks again.
+                log.warning("code feed request refused: %s", frame.get("code"))
             return
         head = self.routes.popleft() if self.routes else None
         if head is None or head.viewer is None:

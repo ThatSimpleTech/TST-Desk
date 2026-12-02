@@ -35,7 +35,9 @@
 
 	let groups = $derived(feedGroups(codeFeed.feeds, machines.list, machines.loaded));
 	let empty = $derived(emptyCopy(groups, codeFeed.outdated));
-	let showHeadings = $derived(groups.length > 1);
+	// Name the computer whenever a feed is another's, even when it is the only
+	// one so far, so its cards never read as this computer's.
+	let showHeadings = $derived(groups.some((g) => g.name !== null));
 
 	// Per-card "Show all" and per-line expansion, keyed so a push keeps them.
 	let showAll = $state<Record<string, boolean>>({});
