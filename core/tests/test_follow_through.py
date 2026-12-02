@@ -162,6 +162,13 @@ MUST_TRIGGER = [
     ("Next: inspect the payload parser.", "next:"),
     ("Next: run the postgres query tests.", "next:"),
     ("Siguiente paso: comprobar los registros del nodo.", "next:"),
+    # Review round 4: one action, read-only code, chained read-only commands.
+    ("Next: inspect the logs and compare the timestamps.", "next:"),
+    ("Next: `ls -la a && ls -la b` to read the layout.", "next:"),
+    ("Next: check the parser and the lexer.", "next:"),
+    ("Next: run the tests and check the coverage.", "next:"),
+    ("Next: `grep -rn TODO src | head` to list the open items.", "next:"),
+    ("Next: inspect `foo.py` and `bar.py`.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -495,6 +502,34 @@ MUST_NOT_TRIGGER = [
     "Siguiente paso: revisar el borrador. Luego publícala.",
     "Next: `curl -X POST https://api.example.com/deploy` to check it.",
     "Next: check out the release branch.",
+    # Review round 4: a second action, writing or chained code, context above.
+    "Next: inspect the VM and terminate it",
+    "Next: check the old instances and destroy them",
+    "Next: query the users table and purge stale rows",
+    "Next: audit the IAM roles and revoke the unused ones",
+    "Next: check the stuck worker and kill it",
+    "The next step is to verify the order and charge the card",
+    "Next: test the charge endpoint against the live Stripe API",
+    "Next: test the SMS alert by texting the on-call number",
+    "Next: `cat install.sh | sh`",
+    "Next: `grep -rl foo . | xargs rm`",
+    "Next: `ls && terraform apply`",
+    "Next: `git status && git commit -am wip`",
+    "Next: `cat /dev/null > app.db`",
+    "Next: `git status`, then `terraform apply`.",
+    "Note: `ls` works. Next: `terraform apply`.",
+    "Next: verify with `terraform apply`",
+    "Next: verify via `aws s3 rm s3://bucket --recursive`",
+    "Next: test it by running `stripe charges create --amount 5000`",
+    "Next: `git log && git push`",
+    "Next: `ls; rm -rf x`",
+    "Next: `gh pr view 1 --json state; gh pr merge 1`",
+    "PR #12 is open and ready to merge.\n\nNext: check the CI run.",
+    "Next: deploy the fix to production.\n\nNext: check the logs.",
+    "Next: `terraform apply` to update DNS.\nThe remaining step is to check the logs.",
+    "Next: check the cron job and fix it",
+    "Next: check this:\n\n```\ncat x | sh\n```",
+    "Next: 'cleanup.sh' to check it",
 ]
 
 

@@ -3449,8 +3449,8 @@ and Spanish. A reply is an announcement when any of these holds:
   and models copy the form. The line opens with "Next", "Next step", "Next up" or "Next action"
   ("Siguiente", "Siguiente paso", "Próximo paso") and a colon, a dash with a space before it, or
   an em or en dash, or reads "The next step
-  is", "The remaining step is" or "The remaining work is" ("the" and "only" optional; "El
-  siguiente paso es"). The step must be one of:
+  is", "The next work is", "The remaining step is" or "The remaining work is" ("the" and "only"
+  optional; "El siguiente paso es", "El próximo paso es"). The step must be one action, and one of:
   - a look-up verb: analyse, analyze, audit, check, compare, diff, enumerate, examine, fetch,
     find, grep, inspect, investigate, list, locate, look, map, measure, parse, probe, profile,
     query, read, reproduce, scan, search, test, trace, verify (after "is", as "to <verb>" or its
@@ -3461,22 +3461,34 @@ and Spanish. A reply is an announcement when any of these holds:
     "a" or "one", up to two words, then test or tests, suite, spec or specs, lint, linter or
     linters, type check or typecheck (or -s), check or checks, benchmark or benchmarks, or build
     ("run the full suite", "rerun the failing test");
-  - inline code that is a read-only command: web_fetch, web_search, fs_read, fs_list, grep, rg,
-    cat, ls, head, tail, wc, stat, du, df, git log/status/diff/show/blame, or gh pr/run/issue
-    view/list/checks/diff ("Next: `web_fetch …` to enumerate the models.").
+  - inline code that is a read-only command ("Next: `web_fetch …` to enumerate the models.").
+
+  One action: after "and", "then", "after that", a comma or a semicolon (Spanish "y", "e",
+  "luego", "después"), the next word is another look-up verb, "run" with checks as above, a
+  number, inline code, or one of the, a, an, its, their, both, all, each, every, any, this, that,
+  these, those, our, my, el, la, los, las, un, una, sus, su, determine, identify, understand,
+  see, figure, learn. "Next: inspect the VM and terminate it" does not count. Every inline code
+  span in the "Next" line's paragraph is a name with no spaces ("`config.yaml`") or read-only
+  commands: with no <, >, $( or backtick, and every command it chains or pipes (|, ||, &, &&, ;)
+  opening with web_fetch, web_search, fs_read, fs_list, grep, rg, cat, ls, head, tail, wc,
+  stat, du, df, sort, uniq, jq, git log/status/diff/show/blame, or gh pr/run/issue
+  view/list/checks/diff. A fenced block after the "Next" line, or quoted text right after its
+  lead, does not count.
 
   A step that changes something ("Next: fix the parser", "Next: enable vision on the local
   tiers") does not count, so a misread costs a look, never a merge, a payment or a deletion.
-  Even then it does not count when the raw text from the start of the "Next" line's own
-  paragraph to the end of the reply (inline code, quotes and fenced blocks after it included)
-  holds anything a person owns: a word starting merg, deploy, releas, publi, approv, decid,
+  Even then it does not count when the raw text from the start of the paragraph above the
+  "Next" line's own paragraph to the end of the reply (inline code, quotes and fenced blocks
+  included) holds anything a person owns: a word starting merg, deploy, releas, publi, approv, decid,
   decision, choos, choice, purchas, submit, delet, remov, restart, reboot, shutdown, migrat,
   uninstall, review, rollback, roll back, rollout, production, credential, password, passcode,
   registrar, installer, invoice, account, login, log in, sign in, sign-in, signoff, sign-off,
-  2fa, mfa, api key, secret, kubectl, checkout, check out, refund or upload; the words ship,
-  push, pick, pay, buy, sign, send, sent, email, e-mail, mail, post, drop, reset, force, prod,
-  click, tap, cart or wire (alone or with -s, -es, -ed, -ped, -ing, -ping, -ment or -ments, so
-  "payload" and "postgres" do not block); "rm -"; you, your, yours, yourself, yourselves; in
+  2fa, mfa, api key, secret, kubectl, checkout, check out, refund, upload, terminat, destroy,
+  purg, prun, wipe, truncat, revok, kill, flush, overwrit, payout, transfer, charg or
+  countersign; the words ship, push, pick, pay, buy, sign, send, sent, email, e-mail, mail,
+  post, drop, reset, force, prod, click, tap, cart, wire, sms, text or paid (alone or with -s,
+  -es, -d, -ed, -ped, -ing, -ping, -ting, -ment or -ments, so "payload" and "postgres" do not
+  block); "rm -"; you, your, yours, yourself, yourselves; in
   Spanish a word starting fusión, fusion, desplieg, despleg, publi, lanza, lanzo, lanzó, aprob,
   aprueb, decid, decisi, elig, eleg, escog, firm, borr, elimin, reinici, migra, producci,
   contraseñ or cuenta, or pag followed by a, o or u (accented or not, or ü; "pagué"), compr

@@ -168,6 +168,7 @@ def _gerunds(verbs: tuple[str, ...]) -> set[str]:
 _LOOK_VERB = "|".join(
     sorted(map(re.escape, _LOOK_WORK + _SPANISH_LOOK_WORK), key=len, reverse=True)
 )
+_LOOK_ONLY = re.compile(rf"(?:{'|'.join(map(re.escape, _LOOK_WORK + _SPANISH_LOOK_WORK))})$")
 _LOOK_GERUND = "|".join(sorted(map(re.escape, _gerunds(_LOOK_WORK)), key=len, reverse=True))
 #: "run the tests", "rerun the failing test", "run the full suite", "run the build".
 _RUN_CHECKS = (
@@ -188,8 +189,53 @@ _NEXT_IS = re.compile(
 )
 #: A step that opens with inline code counts only for a read-only command.
 _READ_ONLY_CODE = re.compile(
-    r"^(?:web_fetch|web_search|fs_read|fs_list|grep|rg|cat|ls|head|tail|wc|stat|du|df"
-    r"|git (?:log|status|diff|show|blame)|gh (?:pr|run|issue) (?:view|list|checks|diff))\b"
+    r"^(?:web_fetch|web_search|fs_read|fs_list|grep|rg|cat|ls|head|tail|wc|stat|du|df|sort"
+    r"|uniq|jq|git (?:log|status|diff|show|blame)|gh (?:pr|run|issue) (?:view|list|checks|diff))\b"
+)
+#: Redirection or command substitution: never read-only.
+_SHELL_WRITES = re.compile(r"[<>]|\$\(|`")
+#: One action only: after "and", "then", a comma or a semicolon the next word
+#: is another look-up verb, an article or a stand-in, never a new verb
+#: ("Next: inspect the VM and terminate it").
+_JOIN = re.compile(
+    r"(?:[,;]|\band\b|\bthen\b|\bafter that\b|\by\b|\be\b|\bluego\b|\bdespu[eé]s\b)"
+    r"\s+(?:then\s+|luego\s+)?(\w+)"
+)
+_AFTER_JOIN = frozenset(
+    {
+        "the",
+        "a",
+        "an",
+        "its",
+        "their",
+        "both",
+        "all",
+        "each",
+        "every",
+        "any",
+        "this",
+        "that",
+        "these",
+        "those",
+        "our",
+        "my",
+        "x",
+        "el",
+        "la",
+        "los",
+        "las",
+        "un",
+        "una",
+        "sus",
+        "su",
+        # Thinking, not doing: "... to recover what remains and determine the step".
+        "determine",
+        "identify",
+        "understand",
+        "see",
+        "figure",
+        "learn",
+    }
 )
 #: What a person owns, matched on the raw text from the start of the "Next"
 #: line's own paragraph to the end of the reply (inline code, quotes and
@@ -201,9 +247,11 @@ _PERSON_OWNS = re.compile(
     r"|submit|delet|remov|restart|reboot|shutdown|migrat|uninstall|review|rollback"
     r"|roll back|rollout|production|credential|password|passcode|registrar|installer"
     r"|invoice|account|login|log in|sign in|sign-in|signoff|sign-off|2fa|mfa|api key|secret"
-    r"|kubectl|checkout|check out|refund|upload)"
+    r"|kubectl|checkout|check out|refund|upload|terminat|destroy|purg|prun|wipe|truncat"
+    r"|revok|kill|flush|overwrit|payout|transfer|charg|countersign)"
     r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|mail|post|drop|reset|force"
-    r"|prod|click|tap|cart|wire)(?:s|es|ed|ped|ing|ping|ment|ments)?\b"
+    r"|prod|click|tap|cart|wire|sms|text|paid)"
+    r"(?:s|es|d|ed|ped|ing|ping|ting|ment|ments)?\b"
     r"|\brm\s+-"
     # The person: "your password", "test it yourself".
     r"|\b(?:you|your|yours|yourself|yourselves)\b"
@@ -242,27 +290,62 @@ def _lead_line(raw: str) -> tuple[int, list[str]] | None:
     return None if found is None else (found, lines)
 
 
+def _read_only_code(span: str) -> bool:
+    """A name ("config.yaml", "~/logs"), or commands that are all read-only and write nothing."""
+    if _SHELL_WRITES.search(span):
+        return False
+    if not re.search(r"\s|[|;&]", span.strip()):
+        return True
+    parts = [part.strip() for part in re.split(r"\|\|?|&&?|;", span)]
+    return all(_READ_ONLY_CODE.match(part) for part in parts if part)
+
+
+def _one_action(sentence: str) -> bool:
+    for joined in _JOIN.finditer(sentence):
+        word = joined.group(1)
+        if word in _AFTER_JOIN or word.isdigit() or _LOOK_ONLY.match(word):
+            continue
+        # "... and run the camera tests": running checks is a look too.
+        if re.match(_RUN_CHECKS, sentence[joined.start(1) :]):
+            continue
+        return False
+    return True
+
+
 def _next_line(sentence: str, raw: str) -> str | None:
     """ "next:" when *sentence* is a closing "Next: <read-only step>" line, else ``None``."""
     if not (_NEXT_LINE.match(sentence) or _NEXT_IS.match(sentence)):
+        return None
+    if not _one_action(sentence):
         return None
     located = _lead_line(raw)
     if located is None:
         return None
     index, lines = located
-    lead = lines[index]
-    if _LIST_LINE.match(lead):
+    if _LIST_LINE.match(lines[index]):
         return None
     start = index
     while start > 0 and lines[start - 1].strip():
         start -= 1
-    if _PERSON_OWNS.search("\n".join(lines[start:])):
+    end = index
+    while end + 1 < len(lines) and lines[end + 1].strip():
+        end += 1
+    # The paragraph above is read too: "ready to merge." then "Next: check CI".
+    above = start - 1
+    while above > 0 and not lines[above].strip():
+        above -= 1
+    while above > 0 and lines[above - 1].strip():
+        above -= 1
+    if _PERSON_OWNS.search("\n".join(lines[max(above, 0) :])):
         return None
-    if re.search(r"(?::|[-\u2014\u2013])\s*[*_]{0,2}`", lead):
-        code = _CODE_SPAN.search(lead)
-        if code is None or not _READ_ONLY_CODE.match(code.group(1).strip()):
-            return None
-    elif _NEXT_LINE.match(sentence) and re.search(r"[:\u2014\u2013-]\s*x\b", sentence):
+    # A fenced block after the "Next" line is a command to run: never a look.
+    if any(_FENCE_LINE.match(line) for line in lines[index + 1 :]):
+        return None
+    paragraph = "\n".join(lines[start : end + 1])
+    if any(not _read_only_code(span) for span in _CODE_SPAN.findall(paragraph)):
+        return None
+    # Quoted text right after the lead is someone's words, not a step.
+    if re.search(r"(?::|\s-)\s*[*_]{0,2}[\"'\u201c\u2018]", lines[index]):
         return None
     return "next:"
 
