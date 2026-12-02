@@ -286,6 +286,10 @@ class WebSocketServer:
         """The paired device this connection authenticated as, if any."""
         return self._device_of.get(websocket)
 
+    def connections_of(self, device_id: str) -> list[ServerConnection]:
+        """Every live connection of one paired device, on either listener."""
+        return [conn for conn, dev in self._device_of.items() if dev == device_id]
+
     def device_kind_of(self, websocket: ServerConnection) -> DeviceKind | None:
         """The kind of the device record this connection authenticated with, if any.
 
@@ -306,7 +310,20 @@ class WebSocketServer:
         return len(conns)
 
     def peer_is_remote(self, websocket: ServerConnection) -> bool:
-        """True when this connection must present the remote-token."""
+        """True when this connection is not this computer's own window or CLI.
+
+        After the handshake this is what the handshake decided: a paired
+        device's key on the loopback listener is that device (TD-5441), so
+        it is remote here too, for as long as the connection lasts. Before
+        it, the socket decides.
+        """
+        peer = self._peers.get(websocket)
+        if peer is not None:
+            return peer.remote
+        return self._socket_is_remote(websocket)
+
+    def _socket_is_remote(self, websocket: ServerConnection) -> bool:
+        """The extra (Tailscale) listener or a non-loopback peer: must present a remote key."""
         if self._is_remote_connection is not None:
             return self._is_remote_connection(websocket)
         return connection_is_remote(
@@ -641,7 +658,9 @@ class WebSocketServer:
             )
             self._handshaken.add(websocket)
             kind = self._devices.kind_of(device_id) if device_id is not None else None
-            self._peers[websocket] = classify(self.peer_is_remote(websocket), kind, hello.features)
+            # A device key is that device on either listener (TD-5441).
+            remote = device_id is not None or self._socket_is_remote(websocket)
+            self._peers[websocket] = classify(remote, kind, hello.features)
             if device_id is not None:
                 self._device_of[websocket] = device_id
                 if kind is not None:
@@ -703,23 +722,28 @@ class WebSocketServer:
     def _authenticate(self, websocket: ServerConnection, token: str) -> str | None:
         """Check a hello's token. Returns the device id when it is a device key.
 
-        Loopback: the port-file token only. Remote: a paired device's key
-        (TD-5014) or the legacy ``remote-token`` (TD-3602).
+        Loopback: a paired device's key (TD-5441) or the port-file token.
+        Remote: a paired device's key (TD-5014) or the legacy
+        ``remote-token`` (TD-3602). The legacy token is never taken on
+        loopback, nor the port-file token remotely.
+
+        A device key is looked up first and, on loopback, wins: it is that
+        device, never taken for the window. Any process here can read the
+        port file, so a device key on loopback reaches no further than the
+        window token does; it reaches less, under that device's rules.
 
         An unreadable devices file is read again first. Still unreadable,
-        anything but the legacy token is ``devices_unavailable``, not
-        ``auth_failed``: the phone's key may be fine, so it keeps it.
+        a token that is neither is ``devices_unavailable``, not
+        ``auth_failed``: the device's key may be fine, so it keeps it.
         """
-        if not self.peer_is_remote(websocket):
-            validate_token(token, self._token)
-            return None
         if not self._devices.available:
             self._devices.load()
         device_id = self._devices.verify(token)
         if device_id is not None:
             return device_id
+        expected = self._remote_token if self._socket_is_remote(websocket) else self._token
         try:
-            validate_token(token, self._remote_token)
+            validate_token(token, expected)
         except HandshakeError:
             if self._devices.available:
                 raise
@@ -734,7 +758,7 @@ class WebSocketServer:
         then is the device ``replaces`` names retired, so a phone that
         never got its new key still has a working old one.
         """
-        if not self.peer_is_remote(websocket):
+        if not self._socket_is_remote(websocket):
             raise HandshakeError(
                 "bad_request",
                 "This computer is already connected; pairing is for other devices.",

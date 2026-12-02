@@ -273,12 +273,25 @@ async def test_the_legacy_remote_token_still_works(server: _Server) -> None:
         assert server.ws.connected_device_ids() == set()
 
 
-async def test_a_device_key_is_not_a_loopback_token(server: _Server) -> None:
+async def test_a_device_key_on_loopback_is_that_device_not_the_window(server: _Server) -> None:
+    """TD-5441: a device key works on loopback too, as that device.
+
+    Before, it was ``auth_failed`` there. It is never taken for the
+    window's token: the connection is remote to the policy, a phone, and
+    listed as that device's.
+    """
     code, _ = server.pairing.start()
     reply, _ = await pair(server.port, code)
-    refused = await hello_reply(server.port, reply["token"], path="/")
-    assert refused["code"] == "auth_failed"
-    assert (await hello_reply(server.port, "ab" * 32))["code"] == "auth_failed"
+    async with attached(server.port, reply["token"], path="/"):
+        assert server.ws.connected_device_ids() == {reply["device_id"]}
+        (conn,) = server.ws.connections_of(reply["device_id"])
+        assert server.ws.device_of(conn) == reply["device_id"]
+        assert server.ws.peer_is_remote(conn)
+        view = server.ws.peer_view(conn)
+        assert view.remote and view.phone and not view.loopback and not view.machine
+    # The legacy remote token is still no loopback token, and nor is a made-up key.
+    for token in (server.ws.remote_token, "ab" * 32):
+        assert (await hello_reply(server.port, token, path="/"))["code"] == "auth_failed"
 
 
 async def _pair_two(server: _Server) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -437,6 +450,28 @@ async def test_an_unreadable_devices_file_means_retry_not_refused(tmp_path: Path
         assert (await hello_reply(srv.port, key))["type"] == "hello_ack"
         assert srv.devices.available and summary.id in srv.devices
         assert (await hello_reply(srv.port, "ab" * 32))["code"] == "auth_failed"
+    finally:
+        await srv.ws.stop()
+
+
+async def test_an_unreadable_devices_file_on_loopback(tmp_path: Path) -> None:
+    """TD-5441: the window's token works; a device key there is told to retry."""
+    setup = RemoteDeviceRegistry(tmp_path)
+    setup.load()
+    summary, key = setup.add("Relay")
+    saved = _make_unreadable(tmp_path)
+    srv = _Server(tmp_path)
+    await srv.ws.start()
+    try:
+        assert (await hello_reply(srv.port, srv.ws.token, path="/"))["type"] == "hello_ack"
+        reply = await hello_reply(srv.port, key, path="/")
+        assert reply["code"] == "devices_unavailable"
+        assert _left_alone(tmp_path)
+        _make_readable(tmp_path, saved)
+        async with attached(srv.port, key, path="/"):
+            assert srv.ws.connected_device_ids() == {summary.id}
+        assert (await hello_reply(srv.port, srv.ws.token, path="/"))["type"] == "hello_ack"
+        assert (await hello_reply(srv.port, "ab" * 32, path="/"))["code"] == "auth_failed"
     finally:
         await srv.ws.stop()
 
