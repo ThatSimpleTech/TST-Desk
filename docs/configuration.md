@@ -2508,7 +2508,9 @@ does. A reply that still has no answer fails the turn as `output_cap_thinking`, 
 names the entry whose `max_output_tokens` applied (for example `presets.mine.worker`, or
 `presets.mine.brain.fallbacks[0]` for a backup) and says to raise it in Settings → Configuration. New chats use the new
 limit; an open chat keeps the settings it started with. An empty reply that did not end at the
-cap fails as `empty_completion`, and resending is the fix. Either line suggests a new chat only
+cap is asked once more first; a second empty reply right after it fails as `empty_completion`,
+and resending is the fix. The retry is re-armed after each call that goes through, so a long turn
+is not failed by an empty reply long after an earlier one (TD-5438). Either line suggests a new chat only
 when the conversation has reached the point where it would be compacted. There is one such
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. The progress check, a delegated worker, the after-write review and memory distillation do
@@ -2597,8 +2599,9 @@ cache. The turn's results always keep at least 30% of the budget, though. When e
 else in the prompt (the system prompt, the tools, the history compaction keeps, and the turn's
 results at 1,000 characters each) already fills more than 40% of it, the target rises, up to
 the budget itself, rather than cutting every result down to 1,000 characters. A provider that still reports a context overflow is retried once at half the budget,
-elided the same way. If it overflows again, the turn fails with a short message that names the
-configured window. The raw provider error stays in the log. Each trim shows on the timeline as a
+elided the same way, and the half budget stays for the rest of the turn. If it overflows again
+right away, the turn fails with a short message that names the configured window; an overflow
+later in the turn, after a call that went through, is retried the same way (TD-5438). The raw provider error stays in the log. Each trim shows on the timeline as a
 quiet **Trim** row that leads with its numbers, **N results · Xk tokens freed**, not as a
 compaction: no message is dropped, and only the middles of this turn's results are shortened. A
 pane 360px or wider adds "Trimmed tool output" and the before and after token counts (TD-5150).
@@ -3396,8 +3399,9 @@ has its own cap; two commands running at once can each use it. A value above hal
 the default, so a repo's config that sets one waits for your trust (§4.8). Skip-all does not
 lift it: the cap is applied by the shell tool, not by an approval.
 
-**Interactive turns have no limit on how long they run; the progress guard asks, and pauses
-only a turn that is going round (TD-5438).** This is not a cap and it is not in this file.
+**With approvals off (skip-all), interactive turns have no limit on how long they run; the
+progress guard asks, and pauses only a turn that is going round (TD-5438).** This is not a cap
+and it is not in this file. With approvals on, the three caps above still pause a turn.
 Skip-all still skips the three caps above. It does not skip the progress guard. After 12 tool
 calls with no reply and no file write, or 52 model calls since the last successful `fs_write`
 or `fs_edit`, the model is asked one question with the tools removed. `CONTINUE` with a new
@@ -3405,7 +3409,8 @@ next step opens a fresh 12-call and 52-call stretch, as many times as the model 
 Any other answer is the model's reply: `DONE`, `BLOCKED` (a question for you), or text with no
 label at all shows in full in the chat and ends the turn, the same as a reply made without tools
 (TD-5198). The turn pauses only when it is going round: the same tool call three times in a
-row, or an empty answer, a tool call, or a repeated next step in answer to that question.
+row, or an empty answer, a tool call, a repeated next step, or a failed call in answer to that
+question.
 Resume, on the banner, starts the counters over and continues the same turn. A reply resets the
 12-call stretch only; a file write resets both. Unattended autonomy runs keep the charter
 breakers and do not take this check.
@@ -3426,9 +3431,10 @@ it, still announces a next step; any other answer ends the turn unmarked. Contin
 ordinary "Continue" message. It stays on that reply while no turn runs and only notices (a
 hand-over line, a trimmed-history line) come after it.
 
-There is no per-turn limit: every stop that announces a step is nudged, and the nudge does not
-spend the progress guard's three auto-continues. A `CONTINUE` that repeats the last step pauses the
-turn, marked, and a cap already reached (the model-call budget, spend, time) stops it as usual. Each
+There is no per-turn limit: every stop that announces a step is nudged, and neither the nudges
+nor the progress guard's checks are counted (TD-5438). A `CONTINUE` that repeats the last step ends
+the turn, marked. With approvals on, a cap already reached (spend, time, calls) ends it marked as
+usual; with approvals off the caps do not apply here either, as before every model call. Each
 match is logged with the phrase that matched. Autonomy runs and delegated, workflow and checker
 workers are not checked, and neither is the Grok engine. Skip-all turns are checked: the nudge
 asks the model to keep its word, it is not a cap.

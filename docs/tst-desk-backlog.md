@@ -16019,7 +16019,10 @@ From live use (the owner: "There should not be a limit on how long it can run"):
 - [x] A `CONTINUE` answer to the progress check opens a fresh stretch as many times as the model names a new next step; the three-check limit is gone.
 - [x] 52 model calls with no file write ask the same question instead of pausing; `CONTINUE` resets both stretches.
 - [x] The turn still pauses when it is going round: the same tool call three times in a row, or an empty answer, a tool call, or a repeated next step in answer to the check. Skip-all still skips the spend, wall-clock and iteration caps, as before.
-- [x] Tests: forty checks in a row each answered with a new step keep the turn going; the identical-call pause still holds after many continues.
+- [x] A check answered through the follow-through path, or sent back by the done-check, opens fresh windows too (review: the 52-call count was not reset there, so the model was asked again after every call).
+- [x] With approvals off, the follow-through nudge no longer stops past the spend, time or call caps (review: `cap_reached` ignored skip-all, a TD-5428 slip).
+- [x] The empty-reply retry and the context-overflow retry are one per hiccup, re-armed after each call that goes through, not one per turn; two in a row still fail the turn, and the overflow's half budget stays for the turn.
+- [x] Tests: forty checks in a row each answered with a new step keep the turn going; the identical-call pause still holds after many continues; full-loop tests (tests/test_no_run_limit.py) for six tool windows and three 52-call windows with no pause, the follow-through path, both caps with approvals off, and both retries, five of which fail without the fix.
 
 **Size:** 1 · **Status:** In review
 

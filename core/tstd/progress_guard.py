@@ -180,6 +180,11 @@ class ProgressGuard:
         # every time. Only a repeated next step pauses.
         return True
 
+    def note_check_continued(self) -> None:
+        """A check's answer sent the model back to work: fresh windows (TD-5438)."""
+        self.tools_since_progress = 0
+        self.model_calls_since_progress = 0
+
     def note_follow_through(self, action: str) -> None:
         """A follow-through nudge carried on: remember its step for the repeat check.
 

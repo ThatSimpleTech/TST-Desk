@@ -495,13 +495,14 @@ async def _progress_check_gate(
                 cap_reached=cap_reached,
             )
         if followed == "retry":
+            guard.note_check_continued()
             return "proceed"
         if followed == "stopped":
             await _finish_stopped_turn(session, tier, turn_start, tracker)
             return "stop"
         checked = "end" if stop_check is None else await stop_check.at_turn_end(messages)
         if checked == "retry":
-            guard.note_reply()
+            guard.note_check_continued()
             return "proceed"
         if checked == "stopped":
             await _finish_stopped_turn(session, tier, turn_start, tracker)
@@ -2303,10 +2304,22 @@ async def agent_loop(
     )
 
     def cap_reached() -> bool:
-        """Whether the next model call would break a declared cap (TD-707)."""
+        """Whether the next model call would break a declared cap (TD-707).
+
+        Skip-all lifts the caps here as it does before every call (TD-806):
+        without it, an approvals-off turn past the caps lost its nudge.
+        """
         runtime = session.delegate_runtime
         children = runtime.child_calls if runtime is not None else 0
-        return _cap_violation(session, tracker, _session_start, _iterations + children) is not None
+        skip_all = bool(
+            tool_dispatcher is not None
+            and tool_dispatcher.skip_all_fn is not None
+            and tool_dispatcher.skip_all_fn()
+        )
+        violation = _cap_violation(
+            session, tracker, _session_start, _iterations + children, skip_all=skip_all
+        )
+        return violation is not None
 
     # ── Turn loop ───────────────────────────────────────────────────
     while not session.cancel_requested:
@@ -2447,8 +2460,10 @@ async def agent_loop(
                 session.delegate_runtime.iterations = 0
                 session.delegate_runtime.child_calls = 0
 
-        # LIVE2-13: one empty completion a turn is asked again before the
-        # turn fails; on the real install it ended long unattended turns.
+        # LIVE2-13: an empty completion is asked again before the turn fails;
+        # on the real install it ended long unattended turns. TD-5438: the
+        # retry is re-armed after each good call, so it is one per hiccup,
+        # not one per turn: a long turn is not failed by its second hiccup.
         empty_retries_left = 1
         # TD-5118: imports a deny-and-continue run refused.  No person
         # answered, so they stay out for this turn only; the next turn,
@@ -2507,9 +2522,11 @@ async def agent_loop(
         # 2. Tool-call round-trip loop
         #    Each iteration: call provider → execute tool calls → loop
         #    until the model returns a text response.
-        #    One overflow retry per user turn. Resetting this inside the
-        #    loop would clear it on the continue that performs the retry.
+        #    One overflow retry per overflow: it is re-armed after the next
+        #    good call (TD-5438), while the tighter budget it switched to
+        #    (overflow_retried) stays for the rest of the turn.
         overflow_retried = False
+        overflow_retry_armed = True
         # Tiers this turn moved to a backup endpoint (TD-5120). Fresh per
         # user turn, so the next one starts on each tier's own model.
         backups = TurnBackups()
@@ -3077,7 +3094,8 @@ async def agent_loop(
                             }
                         },
                     )
-                    if not overflow_retried:
+                    if overflow_retry_armed:
+                        overflow_retry_armed = False
                         overflow_retried = True
                         continue
 
@@ -3205,6 +3223,8 @@ async def agent_loop(
 
             # 2e. Record success
             router.record_success()
+            empty_retries_left = 1
+            overflow_retry_armed = True
 
             # A reply stopped at max_output_tokens (TD-5008): cut text is
             # kept; a cut tool call is never run or replayed as sent.

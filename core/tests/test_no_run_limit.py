@@ -1,0 +1,205 @@
+"""TD-5438: no limit on how long an interactive turn runs.
+
+The owner: "There should not be a limit on how long it can run." These
+run the whole loop with the mock provider: long turns that keep making
+progress are never paused, a check answered through the follow-through
+path opens fresh windows, the follow-through nudge survives the caps when
+approvals are off, and the empty-reply and overflow retries are one per
+hiccup, not one per turn.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+
+from tests.test_cap_enforcement import make_echo_session
+from tests.test_dispatch import make_config, start_loop, wait_for_turn
+from tests.test_progress_guard import _brain_calls, _pause_reason
+from tstd.boundary_config import BoundaryConfig, CapsSection
+from tstd.mock import MockProvider, Script
+from tstd.progress_guard import (
+    FOLLOW_THROUGH_INSTRUCTION,
+    MODEL_CALL_WINDOW,
+    PROGRESS_CHECK_INSTRUCTION,
+    TOOL_WINDOW,
+)
+from tstd.router import TierRouter
+from tstd.session import Session
+
+ANNOUNCES = "I've read the notes. Next I'll extract the unfinished actions."
+
+
+def _say(text: str) -> Script:
+    return Script(kind="stream", content=text)
+
+
+def _echo(message: str, narration: str = "") -> Script:
+    return Script(
+        kind="tool_call",
+        tool_name="echo",
+        tool_arguments=json.dumps({"message": message}),
+        narration=narration,
+    )
+
+
+def _empty() -> Script:
+    return Script(kind="stream", reasoning="Hmm, well")
+
+
+def _overflow() -> Script:
+    return Script(
+        kind="error",
+        error_code="context_overflow",
+        status_code=400,
+        content="This model's maximum context length is 8192 tokens.",
+    )
+
+
+async def _run(
+    tmp_path: Path,
+    scripts: Sequence[Script],
+    *,
+    skip_all: bool = True,
+    caps: CapsSection | None = None,
+) -> tuple[Session, MockProvider, object]:
+    boundary = BoundaryConfig() if caps is None else BoundaryConfig(caps=caps)
+    session, dispatcher = make_echo_session(tmp_path, boundary)
+    if skip_all:
+        dispatcher.skip_all_fn = lambda: True
+    mock = MockProvider(sequences={"test-brain": list(scripts)}, default=_say("unscripted"))
+    runner = await start_loop(
+        session,
+        TierRouter(lead_turns=5000),
+        mock,
+        make_config(),
+        dispatcher.registry,
+        dispatcher,
+    )
+    await session.add_user_message("go")
+    return session, mock, runner
+
+
+def _ending_on(mock: MockProvider, text: str) -> list[int]:
+    return [i for i, call in enumerate(_brain_calls(mock)) if call.messages[-1].content == text]
+
+
+async def test_six_tool_windows_in_a_row_never_pause(tmp_path: Path) -> None:
+    scripts: list[Script] = []
+    for window in range(6):
+        scripts += [_echo(f"r{window}-{i}") for i in range(TOOL_WINDOW)]
+        scripts.append(_say(f"CONTINUE: step {window}"))
+    scripts.append(_say("Finished."))
+    session, mock, runner = await _run(tmp_path, scripts)
+    turn = await wait_for_turn(session, 1, 60.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    # Before TD-5438 the fourth window paused: "three checks did not finish the turn".
+    assert len(_ending_on(mock, PROGRESS_CHECK_INSTRUCTION)) == 6
+    assert _pause_reason(session) == ""
+    assert turn.failed is False
+
+
+async def test_three_model_call_windows_ask_and_never_pause(tmp_path: Path) -> None:
+    scripts: list[Script] = []
+    for window in range(3):
+        scripts += [
+            _echo(f"r{window}-{i}", narration=f"Reading {window}-{i}.")
+            for i in range(MODEL_CALL_WINDOW)
+        ]
+        scripts.append(_say(f"CONTINUE: part {window}"))
+    scripts.append(_say("Finished."))
+    session, mock, runner = await _run(tmp_path, scripts)
+    turn = await wait_for_turn(session, 1, 120.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    # Before TD-5438 call 52 paused: "52 model calls without a file write".
+    assert len(_ending_on(mock, PROGRESS_CHECK_INSTRUCTION)) == 3
+    assert _pause_reason(session) == ""
+    assert turn.failed is False
+
+
+async def test_a_check_answered_through_follow_through_opens_fresh_windows(
+    tmp_path: Path,
+) -> None:
+    # Review of TD-5438: the 52-call count was not reset on this path, so
+    # the model was asked again after every call and a repeat paused it.
+    scripts = [_echo(f"r-{i}", narration=f"Reading {i}.") for i in range(MODEL_CALL_WINDOW)]
+    scripts += [
+        _say(ANNOUNCES),  # the progress check's answer: no label, announces a step
+        _say("CONTINUE: extract the actions"),  # the follow-through nudge's answer
+        _echo("work-1", narration="Extracting."),
+        _echo("work-2", narration="Grouping."),
+        _echo("work-3", narration="Sorting."),
+        _say("Finished."),
+    ]
+    session, mock, runner = await _run(tmp_path, scripts)
+    turn = await wait_for_turn(session, 1, 60.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert len(_ending_on(mock, PROGRESS_CHECK_INSTRUCTION)) == 1
+    assert len(_ending_on(mock, FOLLOW_THROUGH_INSTRUCTION)) == 1
+    assert _pause_reason(session) == ""
+    assert (turn.failed, turn.stopped_after_continue) == (False, False)
+
+
+async def test_past_the_call_cap_with_approvals_off_the_nudge_still_comes(
+    tmp_path: Path,
+) -> None:
+    # Review of TD-5438: cap_reached ignored skip-all, so past the caps every
+    # "Next I'll ..." ended the turn as stopped short with approvals off.
+    session, mock, runner = await _run(
+        tmp_path,
+        [_say(ANNOUNCES), _say("DONE: the actions are extracted.")],
+        caps=CapsSection(max_iterations=1),
+    )
+    turn = await wait_for_turn(session, 1, 20.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert len(_ending_on(mock, FOLLOW_THROUGH_INSTRUCTION)) == 1
+    assert turn.stopped_after_continue is False
+
+
+async def test_past_the_spend_cap_with_approvals_off_the_nudge_still_comes(
+    tmp_path: Path,
+) -> None:
+    session, mock, runner = await _run(
+        tmp_path,
+        [_say(ANNOUNCES), _say("DONE: the actions are extracted.")],
+        caps=CapsSection(spend_usd=0),
+    )
+    turn = await wait_for_turn(session, 1, 20.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert len(_ending_on(mock, FOLLOW_THROUGH_INSTRUCTION)) == 1
+    assert turn.stopped_after_continue is False
+
+
+async def test_two_empty_replies_apart_do_not_fail_a_long_turn(tmp_path: Path) -> None:
+    # Before TD-5438 the retry was one per turn: a second hiccup anywhere in
+    # a long turn failed it.
+    scripts = [_echo("a"), _empty(), _echo("b"), _empty(), _echo("c"), _say("Finished.")]
+    session, mock, runner = await _run(tmp_path, scripts)
+    turn = await wait_for_turn(session, 1, 30.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert (turn.failed, turn.error_code) == (False, None)
+    assert len(_brain_calls(mock)) == 6
+
+
+async def test_two_empty_replies_in_a_row_still_fail(tmp_path: Path) -> None:
+    session, _mock, runner = await _run(tmp_path, [_echo("a"), _empty(), _empty()])
+    turn = await wait_for_turn(session, 1, 30.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert (turn.failed, turn.error_code) == (True, "empty_completion")
+
+
+async def test_two_overflows_apart_are_each_retried(tmp_path: Path) -> None:
+    scripts = [_echo("a"), _overflow(), _echo("b"), _overflow(), _say("Finished.")]
+    session, mock, runner = await _run(tmp_path, scripts)
+    turn = await wait_for_turn(session, 1, 30.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert (turn.failed, turn.error_code) == (False, None)
+    assert len(_brain_calls(mock)) == 5
+
+
+async def test_two_overflows_in_a_row_still_fail(tmp_path: Path) -> None:
+    session, _mock, runner = await _run(tmp_path, [_echo("a"), _overflow(), _overflow()])
+    turn = await wait_for_turn(session, 1, 30.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert (turn.failed, turn.error_code) == (True, "context_overflow")
