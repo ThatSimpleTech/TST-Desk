@@ -15993,6 +15993,23 @@ N is 20 s. A web process that dies after the window has painted is logged only: 
 
 **Size:** 5 · **Status:** In review
 
+### TD-5435 — A model that takes images is offered them without a `vision` line
+
+From a live install: attaching an image failed with "the active model does not accept images. Set vision: true on that tier in config.yaml", on a tier whose OpenAI-compatible host lists the model with `"vision": true` on its public `/v1/models`. The tier had no `vision` line. The owner's ask: "Please put that on by default for any model that supports it."
+
+- [x] A tier's `vision: true` or `vision: false` always wins; a config that sets it behaves as before.
+- [x] With no `vision` line, the tier follows what its host's model list says: OpenRouter's `architecture.input_modalities`, a `"vision": true` row on an OpenAI-compatible `/v1/models`, or LiteLLM's `model_info.supports_vision` (on the row or from `/model/info`). Only lists the daemon already fetches are read (the model refresh, Add a model's list, Find models on this computer, loopback discovery); a send never waits on the network.
+- [x] The last answer per server URL and model is kept in `model-vision.json` in the data folder; a failed or silent listing leaves it as it was.
+- [x] With no answer from the host, the model's name decides, from a shipped `vision_models` list in `config.yaml` of families whose every model reads images. Any other model stays off.
+- [x] The Grok engine's chats keep taking images whatever the tier says.
+- [x] The refusal says the model does not report image support and how to turn images on, or that the tier sets `vision: false`.
+- [x] The composer's attach check (`tier_state.vision`) follows the same answer, and an open chat is told when a refresh changes it. Settings → Configuration shows an unset `vision` as "Not set", not "Off".
+- [x] A before/after repro: a tier with no `vision` line on a scripted host whose `/v1/models` says `"vision": true` refuses the image on the base commit and takes it after.
+
+See `docs/configuration.md` §2 `vision_models`.
+
+**Size:** 3 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.

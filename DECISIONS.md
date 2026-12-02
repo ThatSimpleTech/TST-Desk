@@ -22427,3 +22427,45 @@ script uses one of each. No other variable is set: only the one asked for.
   once; and after a failed relaunch with no EGL override set, the dialog names
   the variable already tried but no other fix.
 
+## 2026-12-02 — TD-5435: a tier with no `vision` line follows its model (Class B, the owner's decision)
+
+**Decision:** `vision` on a tier becomes `true`, `false` or unset. Set, it
+wins exactly as before. Unset, the tier takes images when its host's model
+list says the model does, otherwise when the model's name matches the new
+top-level `vision_models` list, otherwise not. This replaces TD-4705's
+"capability is config, never inferred", at the owner's request ("Please put
+that on by default for any model that supports it").
+
+- **Only lists already fetched are read.** The model-card refresh (Settings
+  and the background pass), Add a model's list, Find models on this
+  computer, and loopback slug discovery each parse the rows they already
+  get: OpenRouter's `architecture.input_modalities` (and its older
+  `modality` string), a `vision` flag on an OpenAI-compatible row, and
+  LiteLLM's `model_info.supports_vision` on the row or from `/model/info`,
+  which is asked only where it already was (no window on `/models`). No new
+  request exists, and none is made on a send.
+- **The answer is a cache, not config.** It is kept per URL and model in
+  `model-vision.json` in the data folder, like token ratios (TD-5013), so it
+  holds over a restart and before the first background pass. Writing it
+  into `config.yaml` would turn the next answer into an explicit setting.
+  A row that says nothing keeps the last answer; one that says otherwise
+  replaces it. An open chat gets a fresh `tier_state` when its answer moves.
+- **The name list is config, not code (§2.7).** Model names rot and are
+  config by directive; TD-4705 rejected slug guessing in Python for that
+  reason. The fallback list ships in `config.yaml` and is filled into older
+  copies at load, so it is documented, editable, and `[]` turns it off. It
+  names only families whose every model reads images; a speech, audio or
+  text-only sibling (o3-mini, Claude 3.5 Haiku, Gemma 3 1B, Gemini TTS) is
+  left out by the patterns.
+- **Host before name.** A host that says a listed name does not take
+  images is believed: the server is the one that will refuse the request.
+- **The refusal says why.** "does not report image support" with how to
+  force it on, or "sets vision: false" when config is the reason. The
+  composer's copy covers both, since `tier_state` carries only the answer.
+- **The Grok engine is unchanged:** its chats take images whatever the
+  tier says, as before.
+
+**Alternatives rejected:** a hard-coded family table in Python (§2.7);
+asking the host on the send (a send would wait on the network); writing
+the detected value into config (it would stop following the model).
+

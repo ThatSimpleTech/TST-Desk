@@ -130,6 +130,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `model_concurrency` | mapping | no limits | How many calls one model server answers at once, across the whole daemon (TD-5269). Omitted in an older user copy means no limit, as before. A new install's `config.yaml` sets `loopback_default: 2` (TD-5282). |
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
+| `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
 | `notify` | mapping | see below | Outbound notification channels. Omitted in an older user copy is filled from the shipped file at load. Slack and ntfy are off until their `enabled` flag is true and a destination URL is stored in the OS keychain. |
@@ -1071,6 +1072,48 @@ only this refresh.
 model_refresh:
   auto: true
   every_hours: 12
+```
+
+### `vision_models`
+
+A tier with no `vision` line takes images when its model does (TD-5435). The
+answer comes from, in order:
+
+1. **The model's server.** Its model list says whether the model reads images,
+   in one of three forms: OpenRouter's `architecture.input_modalities`
+   containing `image` (or its older `architecture.modality`, such as
+   `text+image->text`), a `"vision": true` or `false` on an OpenAI-compatible
+   `/v1/models` row, or LiteLLM's `model_info.supports_vision`, on the row or
+   from the gateway's `/model/info`. The list is read only when TST Desk
+   already asks for it: the model refresh (Settings' **Refresh from servers**,
+   and the background pass in `model_refresh` above), the Add a model list and
+   **Find models on this computer**, and a loopback tier's model discovery
+   (§3.4). No request is made to answer this question, and a message never
+   waits on one. The last answer for each server URL and model is kept in
+   `model-vision.json` in the data folder, so it holds after a restart; a
+   later list that says otherwise replaces it. A model the list does not
+   mention, or mentions with no word on images, keeps the answer it had.
+2. **Its name**, when no list has said: the name with any `provider/` prefix
+   removed, in any capitals, matched against these patterns (`*` and `?` are
+   wildcards, as in `deferred_tools`). The shipped list (see `config.yaml`)
+   names only families whose every model reads images: OpenAI's GPT-4o,
+   GPT-4.1, GPT-5, o1, o3 and o4-mini (not o1-mini or o3-mini); Anthropic's
+   Claude 3, 3.5 Sonnet, 3.7 Sonnet and every Claude from 4 on (not 3.5
+   Haiku); Google's Gemini 1.5, 2.0 Flash, 2.5 and 3 (not the speech models)
+   and Gemma 3 from 4B up; xAI's Grok 4; Meta's Llama 4; and the open vision
+   models: any name with `-vision` (Llama 3.2 Vision, Phi-3.5 Vision, Granite
+   Vision, Grok 2 Vision), Qwen-VL, Pixtral, LLaVA, MiniCPM-V and Moondream.
+3. **Otherwise off**, as every tier was before this key existed.
+
+`vision: true` or `vision: false` on a tier always wins over both, so a
+config that sets it behaves as it did. The chat's attach button and the
+daemon's check follow the same answer, and so does `fs_read` (TD-5130).
+
+<!-- verify: model -->
+```yaml
+vision_models:
+  - my-vl-model
+  - acme-*-vision
 ```
 
 ### `shell`
@@ -2446,7 +2489,7 @@ for a session with the `set_tier` message.
 | `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh does not fill it in; set it by hand from the provider's price list. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking is asked once more with a larger cap; see "A reply that spends the whole cap thinking" below (TD-5233). |
-| `vision` | bool | `false` | When `true`, PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). Capability is config — never inferred from the slug in code. |
+| `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
 | `reasoning_effort` | bool | `false` | When `true`, the picker's effort level (`low`, `medium`, `high`, `xhigh`, `max`) goes out as `reasoning_effort` on this tier's turn requests, and on the requests of delegate and workflow children that run on it (TD-5195). Ultracode is never sent: it is a switch, not a level. Turn it on only for a gateway or provider that supports the field. |
 | `extra_body` | map | none | Extra JSON fields added to every chat request the tier makes: the turn, the progress check, a delegated worker, the after-write review (validator tier), memory distillation (worker tier), and (on the worker tier) the tool-call classifier, DoD polls and judgment calls that run on the worker. They fill in only fields the request did not set itself. For provider-specific settings such as a llama.cpp server's `chat_template_kwargs` — see §3.6. It cannot set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens` or `max_completion_tokens`, and its values must be plain JSON; a load error names the problem. Sent as written: never put a key or token here. |
 | `verdict_extra_body` | map | none | Merged over `extra_body` on the worker tier's one-word verdict calls only: the tool-call classifier, DoD polls and judgment calls that run on the worker. Nested maps merge and this map wins a clash. The turn, a delegated worker and memory distillation never send it. Same rules as `extra_body`; it does nothing on the brain and validator tiers. Use it to turn a reasoning model's thinking off for an 8-token answer — see §3.6. |
@@ -3031,8 +3074,10 @@ fallbacks:
 its prices fails to load rather than being priced at the free local model it replaces, so the
 cost meter and the spend cap stay right. Its `context_window` and `max_output_tokens` size
 compaction while it answers, its timeouts and `extra_body` apply to its requests, and `vision`
-says whether it takes images: give it `vision: true` if the tier takes images and you want an
-image turn to survive the switch. Two more rules, both load errors:
+says whether it takes images. Left out, that follows the backup's own model, as for a tier
+(§2 `vision_models`); give it `vision: true` if its model takes images but neither its server
+nor its name says so, and you want an image turn to survive the switch. Two more rules, both
+load errors:
 
 - A backup must name its model (`slug`), even on loopback. A backup is only asked when a server
   is failing, so it is never asked which model it serves (§3.4).
@@ -3451,7 +3496,7 @@ included. A child's approval cards park on the session like a single delegate's.
 
 **Text files, documents, and images when the active tier has vision.** A file that is not valid
 UTF-8, or that contains a NUL byte, is refused as binary, unless it is a PDF, DOCX or XLSX. A
-compiled binary and a UTF-16 text file land here. PNG, JPEG, GIF, and WebP are accepted when the active tier sets `vision: true`.
+compiled binary and a UTF-16 text file land here. PNG, JPEG, GIF, and WebP are accepted when the active tier takes images: it sets `vision: true`, or sets no `vision` and its model takes images (§2 `vision_models`, TD-5435). Otherwise the image is refused, and the message says whether the tier's `vision: false` or the model's lack of reported image support is why.
 The bytes are kept as they are. A file over `max_file_bytes` is refused whole.
 
 **PDF, DOCX and XLSX are sent as their text (TD-5131).** The daemon extracts it on this machine,
@@ -3615,7 +3660,7 @@ read-only shell list (§2 `shell`, TD-5103) off the file: `cat .env`, `grep -r K
 **`fs_read` opens images, PDFs and notebooks (TD-5130).** The file's type comes from its bytes,
 not its name. The tier that reads the result decides what comes back:
 
-| File | Tier with `vision: true` | Tier without |
+| File | Tier that takes images (`vision`, §2) | Tier without |
 |---|---|---|
 | PNG, JPEG, GIF, WebP (up to 4 MB) | The image, as an image the model sees, after one line naming it | A refusal that says the model does not take images |
 | PDF | Page text under `── page N ──` markers. `page_images: true` adds images of the pages read (at most 5, and at most `computer_use.max_prompt_images`) | Page text; asking for page images says why there are none |
