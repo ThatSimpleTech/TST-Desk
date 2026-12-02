@@ -140,8 +140,7 @@ MUST_TRIGGER = [
     ),
     (
         "I found `vision: true` on the fast tiers and `vision: false` on the local tiers. "
-        "Next: enable `vision: true` on the local brain, worker, and validator tiers, then "
-        "restart the app.",
+        "Next: enable `vision: true` on the local brain, worker, and validator tiers.",
         "next:",
     ),
     (
@@ -157,9 +156,16 @@ MUST_TRIGGER = [
     (
         "The relay is configured. The remaining work is ensuring the camera feeds actually "
         "reach those vision tools reliably.",
-        "remaining work is",
+        "next:",
     ),
-    ("Two files are done. The remaining step is to update the index.", "remaining work is"),
+    ("Two files are done. The remaining step is to update the index.", "next:"),
+    ("Next up: run the full suite.", "next:"),
+    ("Next action: inspect the worker logs.", "next:"),
+    ("NEXT STEP \u2014 rerun the migration test on a copy.", "next:"),
+    ("Next step - fix the parser's date handling.", "next:"),
+    ("The parser is fixed. The next step is to run the full suite.", "next:"),
+    ("The only remaining step is to update the index.", "next:"),
+    ("_Next:_ check the cache keys.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -376,6 +382,40 @@ MUST_NOT_TRIGGER = [
     "Next: pick an option and I'll implement it.",
     "Próximo paso: pásame la foto de la etiqueta.",
     "Siguiente paso: dime qué cámara prefieres.",
+    # A step a person owns (TD-5437 review): shipping, deciding, anything
+    # that cannot be undone, or a step that names the person.
+    "Done \u2014 PR #123 is open and CI is green.\n\nNext: merge it once CI passes.",
+    "All tests pass.\n\nNext: deploy to production.",
+    "The fix is pushed to the branch.\n\nNext: review and merge the PR.",
+    "Next: decide between option A and option B.",
+    "Next: you can merge the PR.",
+    "Next: the user needs to restart the app.",
+    "Done.\n\nNext: the owner to review.",
+    "Next: your review.",
+    "**Next:** release notes (yours)",
+    "Next: I'd suggest adding a cache.",
+    "**Next:** two options:\n- Ship as is\n- Add caching first",
+    "The remaining step is to approve and merge the PR.",
+    "Next: `gh pr merge 123` to merge it.",
+    "Next: restart the app to load it.",
+    "Next: push the branch and open the PR.",
+    "Vision is on for the fast tiers. Next: enable it on the local tiers, then restart the app.",
+    # A status list, not a step.
+    "## Status\n\n- Done: parser fix\n- Next: release notes",
+    "Here's where things stand.\n\n- Done: parser fix\n- Next: run the release checks",
+    # Nothing left, or not work at all.
+    "Next: no further action needed.",
+    "Next: not needed.",
+    "Next: all set.",
+    "Next: TBD",
+    "Siguiente paso: no hay nada más.",
+    "The remaining work is nothing major.",
+    "The remaining work is being tracked in the backlog.",
+    "The remaining work is being handled by the other session.",
+    "The remaining work is something only you can do.",
+    "The remaining work is during the maintenance window on Friday.",
+    "The remaining work is waiting on the vendor's API key.",
+    "The remaining work is to be done by the design team.",
 ]
 
 

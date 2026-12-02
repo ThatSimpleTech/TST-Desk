@@ -87,27 +87,148 @@ _PHRASE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "lo siguiente es",
         re.compile(r"(?<!\w)lo siguiente es \w+(?:ar|er|ir)(?:l[oa]s?)?(?!\w)"),
     ),
-    # A closing "Next: <step>" line (TD-5437). The progress check writes its
-    # own notes this way ("Next: run the tests"), and models copy the form to
-    # end a reply that still has a step to take. A step that is the person's
-    # ("Next: send me the photo") is a hand-back and never gets here.
-    (
-        "next:",
-        re.compile(
-            r"^(?:next|next step|siguiente|siguiente paso|pr[oó]ximo paso)\s*:\s*"
-            r"(?!(?:nothing|none|n/a|no more|done|nada|ninguno)\b)\w"
-        ),
-    ),
-    # "The remaining work is ensuring the feeds reach the tools." names work
-    # left to do; "The remaining work is yours" hands it over.
-    (
-        "remaining work is",
-        re.compile(
-            r"^(?:the )?remaining (?:work|step) is "
-            r"(?!yours\b|for you\b|on you\b|up to you\b)(?:to \w+|\w+ing)\b"
-        ),
-    ),
 )
+
+# ── A closing "Next: <step>" (TD-5437) ─────────────────────────────────
+# The progress check writes its notes as "Next: <step>", and models copy the
+# form to end a reply that still has a step to take. The same line also ends
+# finished replies that leave the step to the person ("Next: merge it once CI
+# passes"), so it counts only when the step opens with work the model does
+# itself, never with a verb a person owns, and never as a status-list item.
+
+#: Verbs of the model's own work, as the step's first word.
+_OWN_WORK = (
+    "add",
+    "audit",
+    "build",
+    "call",
+    "capture",
+    "check",
+    "compare",
+    "compile",
+    "configure",
+    "copy",
+    "create",
+    "debug",
+    "diff",
+    "download",
+    "edit",
+    "enable",
+    "disable",
+    "ensure",
+    "enumerate",
+    "extract",
+    "fetch",
+    "find",
+    "fix",
+    "grep",
+    "implement",
+    "inspect",
+    "investigate",
+    "list",
+    "load",
+    "locate",
+    "look",
+    "map",
+    "measure",
+    "open",
+    "parse",
+    "patch",
+    "probe",
+    "profile",
+    "query",
+    "read",
+    "rebuild",
+    "refactor",
+    "rename",
+    "reproduce",
+    "rerun",
+    "retry",
+    "rewrite",
+    "run",
+    "scan",
+    "search",
+    "test",
+    "trace",
+    "try",
+    "update",
+    "verify",
+    "wire",
+    "write",
+)
+_SPANISH_OWN_WORK = (
+    "revisar",
+    "comprobar",
+    "corregir",
+    "ejecutar",
+    "buscar",
+    "leer",
+    "abrir",
+    "probar",
+    "verificar",
+    "arreglar",
+    "añadir",
+    "actualizar",
+    "localizar",
+    "inspeccionar",
+    "reproducir",
+    "escribir",
+    "editar",
+    "crear",
+    "implementar",
+    "extraer",
+    "listar",
+    "medir",
+    "configurar",
+    "activar",
+    "desactivar",
+)
+
+
+def _gerunds(verbs: tuple[str, ...]) -> set[str]:
+    forms: set[str] = set()
+    for verb in verbs:
+        forms.add(verb + "ing")
+        if verb.endswith("e") and not verb.endswith("ee"):
+            forms.add(verb[:-1] + "ing")
+        if re.fullmatch(r"[^aeiou]*[aeiou][bdgmnprt]", verb):
+            forms.add(verb + verb[-1] + "ing")
+    return forms
+
+
+_OWN_VERB = "|".join(sorted(map(re.escape, _OWN_WORK + _SPANISH_OWN_WORK), key=len, reverse=True))
+_OWN_GERUND = "|".join(sorted(map(re.escape, _gerunds(_OWN_WORK)), key=len, reverse=True))
+#: "Next:", "Next step:", "Next up:", "Next step -", and the Spanish forms.
+_NEXT_LEAD = (
+    r"^_?(?:next(?: step| up| action)?|siguiente(?: paso)?|pr[oó]ximo paso)_?"
+    r"\s*(?::_?|\s[-\u2014\u2013])\s*"
+)
+_NEXT_LINE = re.compile(_NEXT_LEAD + rf"(?:(?:{_OWN_VERB})\b|x to (?:{_OWN_VERB})\b)")
+#: "The next step is to run the suite." / "The remaining work is ensuring ...".
+_NEXT_IS = re.compile(
+    r"^(?:the )?(?:only )?(?:next|remaining) (?:step|work) is "
+    rf"(?:to (?:{_OWN_VERB})\b|(?:{_OWN_GERUND})\b)"
+)
+#: Verbs a person owns: shipping, deciding, paying, and what cannot be undone.
+_PERSON_OWNS = re.compile(
+    r"\b(?:merge|deploy|release|publish|ship|push|approve|decide|choose|pick|pay|buy"
+    r"|purchase|order|sign|submit|send|email|post|delete|remove|drop|reset|restart"
+    r"|reboot|migrate|roll ?back|uninstall|review)\w*\b"
+)
+_LIST_LINE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
+
+
+def _next_line(sentence: str, raw: str) -> str | None:
+    """ "next:" when *sentence* is a closing "Next: <own work>" line, else ``None``."""
+    if not (_NEXT_LINE.match(sentence) or _NEXT_IS.match(sentence)):
+        return None
+    if _PERSON_OWNS.search(sentence):
+        return None
+    lines = [line for line in raw.strip().splitlines() if line.strip()]
+    if lines and _LIST_LINE.match(lines[-1]):
+        return None
+    return "next:"
+
 
 # ── Hand-backs: the turn is the person's now ────────────────────────────
 
@@ -335,7 +456,7 @@ def announced_next_step(text: str) -> str | None:
         return None
     for sentence in reversed(window):
         step = _as_step(sentence)
-        found = None if step is None else _phrase(step)
+        found = None if step is None else _phrase(step) or _next_line(step, text)
         if found:
             return found
     last = _as_step(window[-1])

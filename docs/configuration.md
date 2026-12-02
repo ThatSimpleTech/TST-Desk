@@ -3433,7 +3433,7 @@ workers are not checked, and neither is the Grok engine. Skip-all turns are chec
 asks the model to keep its word, it is not a cap.
 
 What counts, exactly. Only the model's own prose is read, from the end of the reply, in English
-and Spanish. A reply is an announcement when either of these holds:
+and Spanish. A reply is an announcement when any of these holds:
 
 - one of these phrases is in the last two sentences of the last paragraph: "I'm still working",
   "still working on" (opening a sentence), "next I'll", "next I will", "next I'm going to", "now
@@ -3444,12 +3444,28 @@ and Spanish. A reply is an announcement when either of these holds:
   déjame", "sigo trabajando", "sigo en ello", "todavía estoy trabajando", "continuaré con el resto"
   or "con los demás" (also "seguiré con", "continúo con"), and "lo siguiente es" followed by a verb
   in the infinitive;
-- or one of the last two sentences of the last paragraph opens with "Next:" or "Next step:"
-  ("Siguiente:", "Siguiente paso:", "Próximo paso:") followed by a step, the form the progress
-  check's own notes use ("Next: rerun the migration on a copy."), or with "The remaining work is"
-  or "The remaining step is" followed by "to" and a verb or an -ing verb ("The remaining work is
-  ensuring the feeds reach the tools."). "Next: nothing" or "none", and "The remaining work is
-  yours" or "up to you", do not count;
+- or one of the last two sentences of the last paragraph is a "Next" line whose step opens with
+  work the model does itself (TD-5437). The line opens with "Next", "Next step", "Next up" or
+  "Next action" ("Siguiente", "Siguiente paso", "Próximo paso"), followed by a colon or a spaced
+  dash, or reads "The next step is", "The remaining step is" or "The remaining work is" (with an
+  optional "only"). The step's first word is one of: add, audit, build, call, capture, check,
+  compare, compile, configure, copy, create, debug, diff, download, edit, enable, disable,
+  ensure, enumerate, extract, fetch, find, fix, grep, implement, inspect, investigate, list,
+  load, locate, look, map, measure, open, parse, patch, probe, profile, query, read, rebuild,
+  refactor, rename, reproduce, rerun, retry, rewrite, run, scan, search, test, trace, try,
+  update, verify, wire, write (after "is", as "to <verb>" or the verb's -ing form); in Spanish:
+  revisar, comprobar, corregir, ejecutar, buscar, leer, abrir, probar, verificar, arreglar,
+  añadir, actualizar, localizar, inspeccionar, reproducir, escribir, editar, crear,
+  implementar, extraer, listar, medir, configurar, activar, desactivar. Inline code then "to"
+  and one of those verbs also counts ("Next: `web_fetch …` to enumerate the models."). The progress
+  check writes its own notes in this form, and models copy it. It never counts when the line
+  names anything a person owns anywhere in it: merge, deploy, release, publish, ship, push,
+  approve, decide, choose, pick, pay, buy, purchase, order, sign, submit, send, email, post,
+  delete, remove, drop, reset, restart, reboot, migrate, roll back, uninstall or review (in any
+  form, so "the deploy" counts as well), nor when the reply's last line is a list item
+  ("- Next: release notes"). "Next: merge it once CI passes", "Next: decide between A and B",
+  "Next: the user needs to restart the app", "Next: all set" and "The remaining work is being
+  tracked" do not count;
 - or the last sentence is first person and future ("I'll", "I will", "I'm going to", "I'm about
   to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré), with
   or without a time cue ("The test hangs. I'll fix the call that is waiting on the lock.",
