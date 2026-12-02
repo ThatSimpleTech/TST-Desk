@@ -115,10 +115,8 @@ _LOOK_WORK = (
     "grep",
     "inspect",
     "investigate",
-    "list",
     "locate",
     "look",
-    "map",
     "measure",
     "parse",
     "probe",
@@ -189,8 +187,8 @@ _NEXT_IS = re.compile(
 )
 #: A step that opens with inline code counts only for a read-only command.
 _READ_ONLY_CODE = re.compile(
-    r"^(?:web_fetch|web_search|fs_read|fs_list|grep|rg|cat|ls|head|tail|wc|stat|du|df|sort"
-    r"|uniq|jq|git (?:log|status|diff|show|blame)|gh (?:pr|run|issue) (?:view|list|checks|diff))\b"
+    r"^(?:web_fetch|web_search|fs_read|fs_list|grep|rg(?!.*--pre)|cat|ls|head|tail|wc|stat|du|df"
+    r"|jq|git (?:log|status|diff|show|blame)|gh (?:pr|run|issue) (?:view|list|checks|diff))\b"
 )
 #: Redirection or command substitution: never read-only.
 _SHELL_WRITES = re.compile(r"[<>]|\$\(|`")
@@ -198,8 +196,10 @@ _SHELL_WRITES = re.compile(r"[<>]|\$\(|`")
 #: is another look-up verb, an article or a stand-in, never a new verb
 #: ("Next: inspect the VM and terminate it").
 _JOIN = re.compile(
-    r"(?:[,;]|\band\b|\bthen\b|\bafter that\b|\by\b|\be\b|\bluego\b|\bdespu[eé]s\b)"
-    r"\s+(?:then\s+|luego\s+)?(\w+)"
+    r"(?:[,;:&+]|&&|\s-\s|\u2014|\u2013|\u2192|->|\band\b|\bthen\b|\bafter that\b"
+    r"|\bplus\b|\bas well as\b|\bor\b|\bto\b|\bby\b|\bwith\b|\bvia\b|\busing\b|\bbefore\b"
+    r"|\bso\b|\by\b|\be\b|\bo\b|\bluego\b|\bdespu[eé]s\b|\bpara\b|\bcon\b)"
+    r"\s*(?:then\s+|luego\s+)?(\w+)"
 )
 _AFTER_JOIN = frozenset(
     {
@@ -235,6 +235,28 @@ _AFTER_JOIN = frozenset(
         "see",
         "figure",
         "learn",
+        "list",
+        "map",
+        "separate",
+        "distinguish",
+        "rule",
+        "narrow",
+        "pin",
+        "what",
+        "which",
+        "why",
+        "how",
+        "whether",
+        "if",
+        "qué",
+        "si",
+        "running",
+        "from",
+        "in",
+        "on",
+        "at",
+        "of",
+        "for",
     }
 )
 #: What a person owns, matched on the raw text from the start of the "Next"
@@ -262,11 +284,20 @@ _PERSON_OWNS = re.compile(
     r"|\b(?:tu|tus|usted|ustedes|vos)\b",
     re.IGNORECASE,
 )
+#: Reaching a person or a seller: "check with the vendor", "verify it with Ana".
+_CONTACT = re.compile(
+    r"\b(?i:with|con) (?i:the |el |la |our |your |tu )?(?:[A-Z]\w+|(?i:vendor|supplier|client"
+    r"|customer|team|support|lawyer|abogad[oa]|bank|banco|landlord|seller|buyer|owner))\b"
+    r"|(?i:\b(?:on|en) (?:ebay|amazon|craigslist|etsy|facebook marketplace)\b"
+    r"|\bpag(?:e|es|ed|ing)\b|\bon-call\b|\b(?:test |real )?orders?\b(?! to\b)"
+    r"|\blive (?:store|site|server|system|database|db|environment|api)\b"
+    r"|\b(?:fresh |new )?\w*\d\w* instance\b)"
+)
 _LIST_LINE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
 _FENCE_LINE = re.compile(r"^\s*(?:```|~~~)")
 #: A raw line that opens with a "Next" lead, after markdown emphasis and a list marker.
 _RAW_LEAD = re.compile(
-    r"(?:^\s*(?:(?:[-*+\u2022]|\d+[.)])\s+)?|[.!?]\s+)[*_]{0,2}"
+    r"(?:^\s*(?:(?:[-*+\u2022]|\d+[.)])\s+)?|[.!?)\u2026]\s+)[*_]{0,2}"
     r"(?:next|the next|the only|the remaining|remaining|only remaining|siguiente"
     r"|el siguiente|pr[oó]ximo|el pr[oó]ximo)\b",
     re.IGNORECASE,
@@ -294,13 +325,16 @@ def _read_only_code(span: str) -> bool:
     """A name ("config.yaml", "~/logs"), or commands that are all read-only and write nothing."""
     if _SHELL_WRITES.search(span):
         return False
-    if not re.search(r"\s|[|;&]", span.strip()):
-        return True
+    name = span.strip()
+    if not re.search(r"\s|[|;&]", name) and re.search(r"[./~]", name):
+        # "config.yaml", "~/logs": a name, unless it is run ("./cleanup").
+        return not name.startswith(("./", "../", "/usr/", "/bin/", "/sbin/"))
     parts = [part.strip() for part in re.split(r"\|\|?|&&?|;", span)]
     return all(_READ_ONLY_CODE.match(part) for part in parts if part)
 
 
 def _one_action(sentence: str) -> bool:
+    sentence = re.sub(r"(?<!\w)[*_]+|[*_]+(?!\w)", " ", sentence)
     for joined in _JOIN.finditer(sentence):
         word = joined.group(1)
         if word in _AFTER_JOIN or word.isdigit() or _LOOK_ONLY.match(word):
@@ -327,25 +361,24 @@ def _next_line(sentence: str, raw: str) -> str | None:
     start = index
     while start > 0 and lines[start - 1].strip():
         start -= 1
-    end = index
-    while end + 1 < len(lines) and lines[end + 1].strip():
-        end += 1
     # The paragraph above is read too: "ready to merge." then "Next: check CI".
     above = start - 1
     while above > 0 and not lines[above].strip():
         above -= 1
     while above > 0 and lines[above - 1].strip():
         above -= 1
-    if _PERSON_OWNS.search("\n".join(lines[max(above, 0) :])):
+    tail = "\n".join(lines[max(above, 0) :])
+    if _PERSON_OWNS.search(re.sub(r"[_.]", " ", tail)) or _CONTACT.search(tail):
         return None
     # A fenced block after the "Next" line is a command to run: never a look.
-    if any(_FENCE_LINE.match(line) for line in lines[index + 1 :]):
+    after = lines[index + 1 :]
+    if any(_FENCE_LINE.match(line) or line.startswith(("    ", "\t")) for line in after):
         return None
-    paragraph = "\n".join(lines[start : end + 1])
-    if any(not _read_only_code(span) for span in _CODE_SPAN.findall(paragraph)):
+    if any(not _read_only_code(span) for span in _CODE_SPAN.findall("\n".join(lines[start:]))):
         return None
     # Quoted text right after the lead is someone's words, not a step.
-    if re.search(r"(?::|\s-)\s*[*_]{0,2}[\"'\u201c\u2018]", lines[index]):
+    quotes = "\"'\u201c\u2018\u00ab"
+    if re.search(rf"(?::|\s-|\u2014|\u2013)\s*[*_]{{0,2}}[{quotes}]", lines[index]):
         return None
     return "next:"
 
@@ -576,7 +609,11 @@ def announced_next_step(text: str) -> str | None:
         return None
     for sentence in reversed(window):
         step = _as_step(sentence)
-        found = None if step is None else _phrase(step) or _next_line(step, text)
+        found = None
+        if step is not None:
+            # A "Next" step counts only as the reply's last sentence (TD-5437).
+            last_sentence = sentence is window[-1]
+            found = _phrase(step) or (_next_line(step, text) if last_sentence else None)
         if found:
             return found
     last = _as_step(window[-1])

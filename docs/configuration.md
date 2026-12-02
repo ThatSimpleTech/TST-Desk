@@ -3444,61 +3444,70 @@ and Spanish. A reply is an announcement when any of these holds:
   déjame", "sigo trabajando", "sigo en ello", "todavía estoy trabajando", "continuaré con el resto"
   or "con los demás" (also "seguiré con", "continúo con"), and "lo siguiente es" followed by a verb
   in the infinitive;
-- or one of the last two sentences of the last paragraph is a "Next" line whose step is
-  read-only or diagnostic (TD-5437). The progress check writes its own notes as "Next: <step>",
-  and models copy the form. The line opens with "Next", "Next step", "Next up" or "Next action"
-  ("Siguiente", "Siguiente paso", "Próximo paso") and a colon, a dash with a space before it, or
-  an em or en dash, or reads "The next step
-  is", "The next work is", "The remaining step is" or "The remaining work is" ("the" and "only"
-  optional; "El siguiente paso es", "El próximo paso es"). The step must be one action, and one of:
+- or the reply's last sentence is a "Next" line whose step is one read-only or diagnostic
+  action (TD-5437). The progress check writes its own notes as "Next: <step>", and models copy
+  the form; such a line does not say who takes the step, so it counts only when the step is a
+  look, which is harmless whoever takes it. The line opens with "Next", "Next step", "Next up"
+  or "Next action" ("Siguiente", "Siguiente paso", "Próximo paso") and a colon, a dash with a
+  space before it, or an em or en dash, or reads "The next step is", "The next work is", "The
+  remaining step is" or "The remaining work is" ("the" and "only" optional; "El siguiente paso
+  es", "El próximo paso es"). The step is one of:
   - a look-up verb: analyse, analyze, audit, check, compare, diff, enumerate, examine, fetch,
-    find, grep, inspect, investigate, list, locate, look, map, measure, parse, probe, profile,
-    query, read, reproduce, scan, search, test, trace, verify (after "is", as "to <verb>" or its
-    -ing form); in Spanish: analizar, buscar, comparar, comprobar, consultar, examinar,
+    find, grep, inspect, investigate, locate, look, measure, parse, probe, profile, query,
+    read, reproduce, scan, search, test, trace, verify (after "is", as "to <verb>" or its -ing
+    form); in Spanish: analizar, buscar, comparar, comprobar, consultar, examinar,
     inspeccionar, investigar, leer, listar, localizar, medir, rastrear, reproducir, revisar,
     verificar;
   - running checks: "run" or "rerun" ("re-run", "running"), an optional "the", "all", "every",
     "a" or "one", up to two words, then test or tests, suite, spec or specs, lint, linter or
     linters, type check or typecheck (or -s), check or checks, benchmark or benchmarks, or build
     ("run the full suite", "rerun the failing test");
-  - inline code that is a read-only command ("Next: `web_fetch …` to enumerate the models.").
+  - inline code right after the lead ("Next: `web_fetch …` to enumerate the models.").
 
-  One action: after "and", "then", "after that", a comma or a semicolon (Spanish "y", "e",
-  "luego", "después"), the next word is another look-up verb, "run" with checks as above, a
-  number, inline code, or one of the, a, an, its, their, both, all, each, every, any, this, that,
-  these, those, our, my, el, la, los, las, un, una, sus, su, determine, identify, understand,
-  see, figure, learn. "Next: inspect the VM and terminate it" does not count. Every inline code
-  span in the "Next" line's paragraph is a name with no spaces ("`config.yaml`") or read-only
-  commands: with no <, >, $( or backtick, and every command it chains or pipes (|, ||, &, &&, ;)
-  opening with web_fetch, web_search, fs_read, fs_list, grep, rg, cat, ls, head, tail, wc,
-  stat, du, df, sort, uniq, jq, git log/status/diff/show/blame, or gh pr/run/issue
-  view/list/checks/diff. A fenced block after the "Next" line, or quoted text right after its
-  lead, does not count.
+  One action: wherever these come in the sentence — a comma, semicolon, colon, "&", "&&", "+",
+  a dash with spaces round it, an em or en dash, an arrow ("->" or the arrow sign), "and",
+  "then", "after that", "plus", "as well as", "or", "to", "by", "with", "via", "using",
+  "before", "so" (Spanish "y", "e", "o", "luego", "después", "para", "con") — the next word is a
+  look-up verb above, "run" with checks as above, a number, inline code, or one of a, all, an,
+  any, at, both, determine, distinguish, each, every, figure, for, from, how, identify, if, in,
+  its, learn, list, map, my, narrow, of, on, our, pin, rule, running, see, separate, that, the,
+  their, these, this, those, understand, what, whether, which, why, el, la, las, los, qué, si,
+  su, sus, un, una. "Next: inspect the VM and terminate it" and "Next: inspect the cert to renew
+  it" do not count. Every inline code span from the "Next" line's paragraph to the end of the
+  reply is a name (no spaces, with a dot, slash or "~", not starting with "./", "../", "/usr/",
+  "/bin/" or "/sbin/") or read-only commands: no <, >, $( or backtick, and every command it
+  chains or pipes (|, ||, &, &&, ;) opens with web_fetch, web_search, fs_read, fs_list, grep, rg
+  (not with --pre), cat, ls, head, tail, wc, stat, du, df, jq, git log/status/diff/show/blame,
+  or gh pr/run/issue view/list/checks/diff. A bare word such as `make` is a command. A fenced or
+  indented block after the "Next" line, or quoted text right after its lead (after a colon,
+  " -", an em or en dash; straight, curly or « quotes), does not count.
 
-  A step that changes something ("Next: fix the parser", "Next: enable vision on the local
-  tiers") does not count, so a misread costs a look, never a merge, a payment or a deletion.
-  Even then it does not count when the raw text from the start of the paragraph above the
-  "Next" line's own paragraph to the end of the reply (inline code, quotes and fenced blocks
-  included) holds anything a person owns: a word starting merg, deploy, releas, publi, approv, decid,
-  decision, choos, choice, purchas, submit, delet, remov, restart, reboot, shutdown, migrat,
-  uninstall, review, rollback, roll back, rollout, production, credential, password, passcode,
-  registrar, installer, invoice, account, login, log in, sign in, sign-in, signoff, sign-off,
-  2fa, mfa, api key, secret, kubectl, checkout, check out, refund, upload, terminat, destroy,
-  purg, prun, wipe, truncat, revok, kill, flush, overwrit, payout, transfer, charg or
-  countersign; the words ship, push, pick, pay, buy, sign, send, sent, email, e-mail, mail,
-  post, drop, reset, force, prod, click, tap, cart, wire, sms, text or paid (alone or with -s,
-  -es, -d, -ed, -ped, -ing, -ping, -ting, -ment or -ments, so "payload" and "postgres" do not
-  block); "rm -"; you, your, yours, yourself, yourselves; in
-  Spanish a word starting fusión, fusion, desplieg, despleg, publi, lanza, lanzo, lanzó, aprob,
-  aprueb, decid, decisi, elig, eleg, escog, firm, borr, elimin, reinici, migra, producci,
-  contraseñ or cuenta, or pag followed by a, o or u (accented or not, or ü; "pagué"), compr
-  followed by a, o or e (accented or not, never "comprob"), envi or enví followed by a, o or e
-  (accented or not), or mand followed by a, o or e (accented or not); or tu, tus, usted,
-  ustedes, vos. Nor does it count when the "Next" line is a list item ("- Next: release
-  notes"). The "Next" line is the last prose line with such a lead; fenced blocks, quotes,
-  headings, tables and indented code are not read for it. "Next: merge it once CI passes",
-  "Next: run \`gh pr merge 123\`.", "Next: \`terraform apply\` to update the DNS records",
-  "Next: update your password" and "Next: all set" do not count. The nudge it sends also tells
+  Nor does it count when the raw text from the start of the paragraph above the "Next" line's
+  own paragraph to the end of the reply (inline code, quotes and fenced blocks included, with
+  "_" and "." read as spaces so `prod_deploy.sh` is read) holds anything a person owns: a word
+  starting merg, deploy, releas, publi, approv, decid, decision, choos, choice, purchas, submit,
+  delet, remov, restart, reboot, shutdown, migrat, uninstall, review, rollback, roll back,
+  rollout, production, credential, password, passcode, registrar, installer, invoice, account,
+  login, log in, sign in, sign-in, signoff, sign-off, 2fa, mfa, api key, secret, kubectl,
+  checkout, check out, refund, upload, terminat, destroy, purg, prun, wipe, truncat, revok,
+  kill, flush, overwrit, payout, transfer, charg or countersign; the words ship, push, pick,
+  pay, buy, sign, send, sent, email, e-mail, mail, post, drop, reset, force, prod, click, tap,
+  cart, wire, sms, text or paid (alone or with -s, -es, -d, -ed, -ped, -ing, -ping, -ting,
+  -ment or -ments, so "payload" and "postgres" do not block); "rm -"; you, your, yours,
+  yourself, yourselves; in Spanish a word starting fusión, fusion, desplieg, despleg, publi,
+  lanza, lanzo, lanzó, aprob, aprueb, decid, decisi, elig, eleg, escog, firm, borr, elimin,
+  reinici, migra, producci, contraseñ or cuenta, or pag followed by a, o or u (accented or not,
+  or ü; "pagué"), compr followed by a, o or e (accented or not, never "comprob"), envi or enví
+  followed by a, o or e (accented or not), or mand followed by a, o or e (accented or not); or
+  tu, tus, usted, ustedes, vos. Nor when it reaches someone: "with" or "con" (optionally "the",
+  "el", "la", "our", "your", "tu") and a capitalised name or vendor, supplier, client, customer,
+  team, support, lawyer, abogado, abogada, bank, banco, landlord, seller, buyer or owner; "on"
+  or "en" eBay, Amazon, Craigslist, Etsy or Facebook Marketplace; page, pages, paged, paging;
+  on-call; order or orders (not "order to"); a live store, site, server, system, database, db,
+  environment or api; or an instance named with a digit ("a fresh p4d instance"). Nor when the
+  "Next" line is a list item ("- Next: release notes"). The "Next" line is the last prose line
+  with such a lead at the start or after ".", "!", "?", ")" or an ellipsis; fenced blocks,
+  quotes, headings, tables and indented code are not read for it. The nudge it sends also tells
   the model to answer `BLOCKED` when the step is the person's to take or needs their go-ahead;
 - or the last sentence is first person and future ("I'll", "I will", "I'm going to", "I'm about
   to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré), with

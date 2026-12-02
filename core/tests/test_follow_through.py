@@ -169,6 +169,8 @@ MUST_TRIGGER = [
     ("Next: run the tests and check the coverage.", "next:"),
     ("Next: `grep -rn TODO src | head` to list the open items.", "next:"),
     ("Next: inspect `foo.py` and `bar.py`.", "next:"),
+    # Review round 5: flags and paths are not a second action.
+    ("The relay is up.\n\nNext: reproduce the stream to separate a relay/source failure.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -530,6 +532,49 @@ MUST_NOT_TRIGGER = [
     "Next: check the cron job and fix it",
     "Next: check this:\n\n```\ncat x | sh\n```",
     "Next: 'cleanup.sh' to check it",
+    # Review round 5: one action to the end of the reply, any separator or purpose
+    # clause; bare commands; snake_case names; contacting someone.
+    "Next: check disk usage. If it's over 90%, clear the old logs.",
+    "Next: check the VM. Then stop it.",
+    "Next: check the logs. After that, stop the old worker.",
+    "Next: inspect the cert to renew it.",
+    "Next: query the users table to clear stale sessions.",
+    "Next: find the stale branches to clean them up.",
+    "Siguiente paso: revisar la VM para apagarla.",
+    "Next: check the VM — stop it if idle.",
+    "Next: check the cache: clear it if stale.",
+    "Next: inspect the VM & stop it.",
+    "Next: verify the config and/or update it.",
+    "Next: `make` to check the build.",
+    "Next: `./cleanup` to check disk.",
+    "Next: `rm` the stale lock to check.",
+    "Next: `poweroff`",
+    "Next: verify with `./apply.sh`.",
+    "Next: test it by running `./cleanup.sh`.",
+    "Next: `./scripts/prod_deploy.sh` to check it.",
+    "Next: `./apply_migrations.sh` to check the schema.",
+    "Next: test `send_email.py` with the client list.",
+    "Next: check with the vendor about the lead time.",
+    "Next: verify the numbers with Ana.",
+    "Siguiente paso: consultar con el abogado.",
+    "Next: map the custom domain to the Vercel project.",
+    "Next: list the camera on eBay for $300.",
+    "Next: test the alert by paging the on-call engineer.",
+    "Next: reproduce the bug by placing a test order on the live store.",
+    "Next: run the benchmarks on a fresh p4d instance.",
+    "Next: check this:\n\n    cat x | sh",
+    "Next: run these checks:\n\n- `git status`\n- `sudo apt-get upgrade -y`",
+    "Next: `sort -o f f` to check the order.",
+    "Next: `rg --pre ./x.sh foo` to find it.",
+    (
+        "Next: look at the earlier notes.\n\nThe config looks wrong… "
+        "Next: `sed -i s/a/b/ app.yaml` to check it."
+    ),
+    'Next — "./cleanup.sh" to check the disk.',
+    (
+        "Next: Inspect `~/.local/share/app-runs` and the current records to recover what "
+        "remains of the tooling and determine the safest step."
+    ),
 ]
 
 
