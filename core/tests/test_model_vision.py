@@ -8,6 +8,7 @@ leaves the machine and no key is read.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -291,13 +292,16 @@ class TestStore:
         assert store.known(LOCAL, "m") is False
         assert store.generation == first + 1
 
-    def test_answers_outlive_a_restart(self, tmp_path: Path) -> None:
+    async def test_answers_outlive_a_restart(self, tmp_path: Path) -> None:
         path = tmp_path / VISION_FILE
         store = VisionStore()
         store.enable_persistence(path)
         store.learn(
             LOCAL, [EndpointModel(id="M", vision=True), EndpointModel(id="t", vision=False)]
         )
+        # Learning is memory only; the write is the awaited save, off the loop.
+        assert not path.exists()
+        await store.save()
         saved = json.loads(path.read_text(encoding="utf-8"))
         assert saved["version"] == 1
         again = VisionStore()
@@ -305,11 +309,12 @@ class TestStore:
         assert again.known(LOCAL, "m") is True
         assert again.known(LOCAL, "t") is False
 
-    def test_a_store_without_a_path_writes_nothing(self, tmp_path: Path) -> None:
+    async def test_a_store_without_a_path_writes_nothing(self, tmp_path: Path) -> None:
         store = VisionStore()
         store.learn(LOCAL, [EndpointModel(id="m", vision=True)])
+        await store.save()
         assert store.path is None
-        assert list(tmp_path.iterdir()) == []
+        assert await asyncio.to_thread(lambda: list(tmp_path.iterdir())) == []
 
     @pytest.mark.parametrize(
         "text",
@@ -331,6 +336,18 @@ class TestStore:
             store.enable_persistence(path)
         assert store.known(LOCAL, "m") is None
         assert any("model image support file" in r.getMessage() for r in caplog.records)
+
+    async def test_saves_in_a_row_leave_the_newest_answers(self, tmp_path: Path) -> None:
+        path = tmp_path / VISION_FILE
+        store = VisionStore()
+        store.enable_persistence(path)
+        store.learn(LOCAL, [EndpointModel(id="m", vision=True)])
+        first = asyncio.create_task(store.save())
+        store.learn(LOCAL, [EndpointModel(id="m", vision=False)])
+        await asyncio.gather(first, store.save())
+        again = VisionStore()
+        again.enable_persistence(path)
+        assert again.known(LOCAL, "m") is False
 
     def test_malformed_entries_are_left_out(self, tmp_path: Path) -> None:
         path = tmp_path / VISION_FILE

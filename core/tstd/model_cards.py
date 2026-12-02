@@ -224,6 +224,7 @@ async def refresh_cards(
             listings[key] = await _fetch(config, host, credential, read_key, client)
             process_vision_store().learn(host, listings[key].models)
         results.append(match(target, host, listings[key]))
+    await process_vision_store().save()
     return results
 
 

@@ -2197,6 +2197,7 @@ class Daemon:
         generation = store.generation
         for base_url, models in listings:
             store.learn(base_url, models)
+        await store.save()
         if store.generation != generation:
             await self._announce_vision()
 

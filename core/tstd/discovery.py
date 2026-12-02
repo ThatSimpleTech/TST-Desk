@@ -185,6 +185,7 @@ async def discover_model(
         ) from e
     ids = _model_ids(payload)
     process_vision_store().learn(endpoint, parse_model_list(payload) or [])
+    await process_vision_store().save()
 
     if ids is None:
         raise ModelDiscoveryError(

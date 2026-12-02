@@ -26,13 +26,17 @@ builds, never touches disk. The file is::
     {"version": 1, "models": [{"base_url": "...", "model": "...", "vision": true}]}
 
 It is a cache: a missing file is the first run, and an unreadable one is
-logged once and relearned at the next listing. Saves are a whole-file
-rewrite through a temp file and ``os.replace``; a failing save is logged
-once per store and never reaches the caller.
+logged once and relearned at the next listing. ``learn`` changes memory
+only; each place that learns then awaits ``save``, which rewrites the whole
+file off the event loop through a temp file and ``os.replace``. Saves run
+one at a time, each writing what memory holds when it starts, so an older
+answer never lands after a newer one. A failing save is logged once per
+store and never reaches the caller.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -86,7 +90,9 @@ class VisionStore:
     def __init__(self) -> None:
         self._known: dict[VisionKey, bool] = {}
         self._path: Path | None = None
+        self._dirty = False
         self._save_failed = False
+        self._save_lock = asyncio.Lock()
         # Moves on every change, so a caller can tell whether a listing
         # changed any answer without diffing the store.
         self.generation = 0
@@ -104,6 +110,7 @@ class VisionStore:
         """Keep what each row of *base_url*'s model list says; return how many answers changed.
 
         A row that says nothing about images leaves an earlier answer alone.
+        Memory only: :meth:`save` writes the file.
         """
         changed = 0
         for row in rows:
@@ -115,11 +122,11 @@ class VisionStore:
                 changed += 1
         if changed:
             self.generation += 1
+            self._dirty = True
             log.info(
                 "model image support learned",
                 extra={"extra_fields": {"base_url": base_url, "changed": changed}},
             )
-            self._save()
         return changed
 
     def clear(self) -> None:
@@ -147,17 +154,25 @@ class VisionStore:
         for key, value in loaded.items():
             self._known.setdefault(key, value)
 
-    def _save(self) -> None:
-        path = self._path
-        if path is None:
-            return
-        try:
+    async def save(self) -> None:
+        """Write the answers to the file, off the event loop, if any changed since the last save."""
+        async with self._save_lock:
+            path = self._path
+            if path is None or not self._dirty:
+                return
+            self._dirty = False
+            # The snapshot is taken here, on the loop, so no learn can change
+            # the mapping while the thread writes it.
             entries = [
                 {"base_url": base_url, "model": model, "vision": value}
                 for (base_url, model), value in sorted(self._known.items())
             ]
             text = json.dumps({"version": FILE_VERSION, "models": entries}, indent=2) + "\n"
-            _atomic_write(path, text)
+            await self._write(path, text)
+
+    async def _write(self, path: Path, text: str) -> None:
+        try:
+            await asyncio.to_thread(_atomic_write, path, text)
         except Exception as e:
             # A cache that cannot be written must not fail a refresh or a
             # turn. One line per store, not one per listing.
