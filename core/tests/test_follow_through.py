@@ -201,6 +201,9 @@ MUST_TRIGGER = [
     ("Next: check the logs on a node.", "next:"),
     ("Next: read the file: `config.yaml`.", "next:"),
     ("Next: check the logs with `grep`.", "next:"),
+    # Confirmation review: comparing with an earlier run is a look.
+    ("Next: compare with the previous run.", "next:"),
+    ("Next: compare it with the baseline.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -648,6 +651,11 @@ MUST_NOT_TRIGGER = [
     "Next: run pytest --snapshot-update.",
     "Next: `ls` then `scripts/setup.sh`.",
     "Next: test the PagerDuty alert.",
+    # Confirmation review: a group named with a data word is still people.
+    "Next: check with the data team.",
+    "Next: check with the page owner.",
+    "Next: check with the python maintainers.",
+    "Next: verify the schema with the test team.",
 ]
 
 

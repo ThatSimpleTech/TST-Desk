@@ -3522,9 +3522,18 @@ and Spanish. A reply is an announcement when any of these holds:
   value, values, file, files, path, url, page, browser, devtools, inspector, sql, http, https,
   curl, grep, jq, python, json, yaml, metrics, dashboard, schema, data, dataset, input, inputs,
   payload, x, strace, gdb, tcpdump, wireshark, consulta, petición, registro, registros,
-  archivo, archivos, datos, prueba, pruebas, herramienta), a flag starting "-", a number or
-  inline code ("check with my lawyer", "verify the dates with the hotel" and "verificar con el
-  fontanero" do not count; "verify with a SQL query" does); "on" or "en" eBay, Amazon,
+  archivo, archivos, datos, prueba, pruebas, herramienta, previous, last, earlier, baseline,
+  run, runs, version, versions, build, builds, output, outputs, result, results, commit, branch,
+  main, snapshot, reference, expected, original, anterior, versión, resultado, resultados), a
+  flag starting "-", a number or inline code, and none of which names people (team, teams,
+  owner, owners, maintainer, maintainers, officer, officers, group, folks, people, staff,
+  department, committee, crew, squad, lead, leads, manager, managers, admin, admins, author,
+  authors, reviewer, reviewers, user, users, vendor, supplier, client, customer, customers,
+  support, lawyer, attorney, accountant, doctor, dentist, nurse, airline, agent, broker,
+  contractor, landlord, bank, seller, buyer, boss, hr, equipo, responsable, dueño, cliente,
+  proveedor), which counts whatever else comes with it ("check with my lawyer", "check with the
+  data team", "verify the dates with the hotel" and "verificar con el fontanero" do not count;
+  "verify with a SQL query" and "compare with the previous run" do); "on" or "en" eBay, Amazon,
   Craigslist, Etsy or Facebook Marketplace; paged or paging; on-call or "on call"; "alert page"
   or "alert pages"; "page" or "pages" with sre, rotation, engineer, duty, team, secondary or
   primary within the next 40 characters of the sentence; "page" and (optionally the, a, an, our)
