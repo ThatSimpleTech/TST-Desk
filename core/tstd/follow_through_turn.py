@@ -25,7 +25,8 @@ Autonomy runs and delegate children are never checked; skip-all turns are.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+import json
+from collections.abc import Awaitable, Callable, Mapping
 from typing import TYPE_CHECKING, Literal
 
 from .follow_through import announced_next_step
@@ -37,9 +38,23 @@ from .progress_guard import (
     ProgressGuard,
     interpret_check,
     label_of,
+    tool_note,
 )
 from .protocol import FOLLOW_THROUGH_REPLACED, AssistantDelta, AssistantRetract
 from .provider import ChatMessage
+
+
+def _tried_note(call: Mapping[str, object]) -> tuple[str, str, bool]:
+    """A call the nudge's answer made but that was not run, noted like a run one."""
+    name = str(call.get("name", ""))
+    raw = str(call.get("arguments", "") or "")
+    try:
+        parsed = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return (name, raw, False)
+    arguments = parsed if isinstance(parsed, dict) else {"value": parsed}
+    return tool_note(name, arguments, status="not_run")
+
 
 if TYPE_CHECKING:
     from .reply_retry import StreamResult
@@ -115,7 +130,9 @@ async def follow_through(
         # a model going round (TD-5438 review).
         calls = answer.tool_calls
         tried = calls.values() if isinstance(calls, dict) else calls
-        guard.note_tools([(str(call.get("name", "")), "", False) for call in tried])
+        # With its arguments, as a run call is noted, so a call repeated
+        # between nudges still adds up to "the same call three times".
+        guard.note_tools([_tried_note(call) for call in tried])
         await _carry_on(session, messages)
         return "retry"
     if kind == "pause":

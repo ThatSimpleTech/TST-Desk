@@ -276,3 +276,54 @@ def test_the_done_check_sending_back_opens_fresh_windows() -> None:
         guard.note_model_call()
     guard.note_sent_back()
     assert guard.before_model_call() == "proceed"
+
+
+class _Reactive(MockProvider):
+    """Runs echo(x), announces a step, answers the nudge with echo(x), and
+    answers progress checks in prose: a model going round between nudges."""
+
+    def __init__(self) -> None:
+        super().__init__(default=_say("unscripted"))
+        self._next = _say("unscripted")
+
+    def _pick(self, request: object) -> Script:
+        last = request.messages[-1]  # type: ignore[attr-defined]
+        content = getattr(last, "content", "")
+        if len(_brain_calls(self)) > 300:
+            return _say("Finished.")
+        if content == FOLLOW_THROUGH_INSTRUCTION:
+            return _echo("x")
+        if content == PROGRESS_CHECK_INSTRUCTION:
+            return _say(ANNOUNCES)
+        if getattr(last, "role", "") == "tool":
+            return _say(ANNOUNCES)
+        return _echo("x", narration="Reading x.")
+
+    def _script_for(self, model: str) -> Script:  # type: ignore[override]
+        return self._next
+
+    async def chat_completion(self, request):  # type: ignore[no-untyped-def,override]
+        self._next = self._pick(request)
+        return await super().chat_completion(request)
+
+    async def chat_completion_stream(self, request):  # type: ignore[no-untyped-def,override]
+        self._next = self._pick(request)
+        async for chunk in super().chat_completion_stream(request):
+            yield chunk
+
+
+async def test_the_same_real_call_between_nudges_still_pauses(tmp_path: Path) -> None:
+    # Confirmation review: the untried call was noted with no arguments, so
+    # it never matched the run echo(x) and the streak never grew: 302 model
+    # calls, 100 identical runs, no pause.
+    session, dispatcher = make_echo_session(tmp_path, BoundaryConfig())
+    dispatcher.skip_all_fn = lambda: True
+    mock = _Reactive()
+    runner = await start_loop(
+        session, TierRouter(lead_turns=5000), mock, make_config(), dispatcher.registry, dispatcher
+    )
+    await session.add_user_message("go")
+    await wait_for_state(session, "paused", 90.0)
+    await runner.cancel()
+    assert "repeated" in _pause_reason(session)
+    assert len(_brain_calls(mock)) <= 10
