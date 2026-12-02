@@ -3325,7 +3325,13 @@ async def agent_loop(
                     if not session.autonomy and session.delegate_depth < 1:
                         if (collected_content or "").strip():
                             guard.note_reply()
-                        guard.note_tools(notes)
+                        # A call cut at the output cap is still a call: a model
+                        # repeating it is going round (TD-5438 review).
+                        cut_notes = [
+                            (str(call["name"]), str(call["arguments"]), False)
+                            for call in cut_calls.values()
+                        ]
+                        guard.note_tools([*notes, *cut_notes])
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)
                         session.snapshot_branches()
@@ -3384,12 +3390,15 @@ async def agent_loop(
                     cap_reached=cap_reached,
                 )
             if followed == "retry":
+                # The model was sent back to work: fresh windows (TD-5438).
+                guard.note_check_continued()
                 continue
             if followed == "stopped":
                 await _finish_stopped_turn(session, tier, turn_start, tracker)
                 break
             checked = await stop_check.at_turn_end(messages)
             if checked == "retry":
+                guard.note_check_continued()
                 continue
             if checked == "stopped":
                 await _finish_stopped_turn(session, tier, turn_start, tracker)

@@ -3409,7 +3409,7 @@ next step opens a fresh 12-call and 52-call stretch, as many times as the model 
 Any other answer is the model's reply: `DONE`, `BLOCKED` (a question for you), or text with no
 label at all shows in full in the chat and ends the turn, the same as a reply made without tools
 (TD-5198). The turn pauses only when it is going round: the same tool call three times in a
-row, or an empty answer, a tool call, a repeated next step, or a failed call in answer to that
+row (a call cut at the output cap counts), or an empty answer, a tool call, a repeated next step, or a failed call in answer to that
 question.
 Resume, on the banner, starts the counters over and continues the same turn. A reply resets the
 12-call stretch only; a file write resets both. Unattended autonomy runs keep the charter

@@ -14,7 +14,7 @@ import json
 from collections.abc import Sequence
 from pathlib import Path
 
-from tests.test_cap_enforcement import make_echo_session
+from tests.test_cap_enforcement import make_echo_session, wait_for_state
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_progress_guard import _brain_calls, _pause_reason
 from tstd.boundary_config import BoundaryConfig, CapsSection
@@ -203,3 +203,40 @@ async def test_two_overflows_in_a_row_still_fail(tmp_path: Path) -> None:
     turn = await wait_for_turn(session, 1, 30.0)
     await runner.cancel()  # type: ignore[attr-defined]
     assert (turn.failed, turn.error_code) == (True, "context_overflow")
+
+
+async def test_a_follow_through_in_the_main_loop_opens_fresh_windows(tmp_path: Path) -> None:
+    # Review round 2: 51 narrated calls, then a reply that announces a step.
+    # Its nudge's CONTINUE used to leave the 52-call count at 52, so the
+    # progress check ran at once and a repeat of the step paused the turn.
+    scripts = [_echo(f"r-{i}", narration=f"Reading {i}.") for i in range(MODEL_CALL_WINDOW - 1)]
+    scripts += [
+        _say(ANNOUNCES),
+        _say("CONTINUE: extract the actions"),
+        _echo("work-1", narration="Extracting."),
+        _echo("work-2", narration="Grouping."),
+        _say("Finished."),
+    ]
+    session, mock, runner = await _run(tmp_path, scripts)
+    turn = await wait_for_turn(session, 1, 60.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert len(_ending_on(mock, FOLLOW_THROUGH_INSTRUCTION)) == 1
+    assert _ending_on(mock, PROGRESS_CHECK_INSTRUCTION) == []
+    assert _pause_reason(session) == ""
+    assert (turn.failed, turn.stopped_after_continue) == (False, False)
+
+
+async def test_the_same_call_cut_at_the_cap_again_and_again_pauses(tmp_path: Path) -> None:
+    # Review round 2: a call cut at the output cap never reached the guard, so
+    # a model repeating it was never seen going round once 52 calls asked.
+    cut = Script(
+        kind="tool_call",
+        tool_name="echo",
+        tool_arguments='{"message": "a very long',
+        finish_reason="length",
+    )
+    session, mock, runner = await _run(tmp_path, [cut] * 10)
+    await wait_for_state(session, "paused", 30.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert "repeated" in _pause_reason(session)
+    assert len(_brain_calls(mock)) <= 4
