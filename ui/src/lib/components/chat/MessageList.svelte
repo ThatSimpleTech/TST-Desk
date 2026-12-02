@@ -18,12 +18,23 @@
 		messages,
 		turnLive = false,
 		onretry,
+		oncontinue,
 	}: {
 		messages: ChatMessage[];
 		/** A turn is in flight — message actions use it to stand retry down (TD-1606). */
 		turnLive?: boolean;
 		onretry?: () => void;
+		/** Sends Continue (TD-5428); absent while nothing can be sent. */
+		oncontinue?: () => void;
 	} = $props();
+
+	// The row Continue may sit on: the last one that is somebody's message.
+	// A notice after it (a hand-over, a trimmed-history line) is no one's
+	// reply and does not take the button away (TD-5428).
+	const lastSaid = $derived.by(() => {
+		for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role !== "notice") return i;
+		return -1;
+	});
 
 	let scrollEl: HTMLDivElement | null = $state(null);
 	let auto: AutoScroll | null = $state(null);
@@ -177,7 +188,14 @@
 					use:measure
 					style="transform: translateY({row.start}px);"
 				>
-					<MessageBubble message={messages[row.index]} first={row.index === 0} {turnLive} {onretry} />
+					<MessageBubble
+						message={messages[row.index]}
+						first={row.index === 0}
+						last={row.index === lastSaid}
+						{turnLive}
+						{onretry}
+						{oncontinue}
+					/>
 				</div>
 			{/each}
 		</div>

@@ -15980,6 +15980,26 @@ A11Y-03's Fix ("make an accidental cancel recoverable") and INTERACT-01 (b), con
 
 **Size:** 1 · **Status:** In review
 
+### TD-5428 — A reply that says it will continue is followed through, not shown as finished
+
+From live use: a model ended its turn on a reply with no tool call that said it was still working and what it would do next, and the chat showed the turn as finished. The manager's ask.
+
+- [x] A follow-through check on interactive turns, sharing the progress guard's CONTINUE/DONE/BLOCKED protocol: when the final tool-free reply announces next steps ("next I'll", "I'm still working", "now I will", "let me now"; or a first-person future in the last sentence (an acknowledgement followed by a habit, such as "Understood, I'll use tabs.", does not count; "Understood. I'll fix the paginator." does); or "Running the tests now."), and on no other reply, the model gets one short tool-free nudge to carry on with the step it announced, or answer DONE or BLOCKED. A hand-back or permission ask ("Reply yes and I'll run it", "with your permission", "once you confirm"), a bare acknowledgement ("Understood. I'll use tabs."), an offer, a standing habit, text in quotes or code, and a drafted message never trigger it (docs/configuration.md lists the exact rules).
+- [x] No per-turn limit (the owner: "If there is work still to do then it should not stop and just do it"): every announcing stop is nudged, and the nudge does not spend the progress guard's windows; a repeated next step pauses, and the model-call budget and other caps still apply. It runs with skip-all too (the manager's correction: the owner runs with approvals off, and the nudge is not a cap); never for autonomy or delegates.
+- [x] A DONE answer replaces the reply on its bubble; an answer with no label, or a check cut off at the token limit, never does (never a second copy of it); BLOCKED adds under it. If the model still stops, the turn ends and the window marks that reply "Stopped after saying it would continue", with a Continue button (the stopped turn's Continue, TD-5417) that stays while only notices follow the reply.
+- [x] Detection is a short phrase list plus "the last sentence is first-person future, or work under way", in English and Spanish (narrowed from "the last sentence is future tense" by hand-back, permission, acknowledgement, quote and draft exclusions; DECISIONS.md). Each detection is logged with the matched phrase, and one table of whole reply texts is the source of truth: those that must trigger, those that must not ("I'll be here if you need anything", hand-backs, acknowledgements, drafts, quotes) and those left out on purpose.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5430 — Continue after a reply that stopped short resumes the same turn
+
+TD-5428's Continue (the manager accepted it for 0.5.14: "A new turn in the same chat is fine for 0.5.14. The model keeps the whole conversation, which is what matters") starts a new turn in the same chat, with fresh counters and a fresh nudge. This story makes it reopen the ended turn instead: a protocol message and daemon state to resume a turn that ended on "Stopped after saying it would continue".
+
+- [ ] Continue on a marked reply resumes that turn (its counters and its "Worked for" time), not a new one.
+- [ ] A test resumes a marked turn and checks it is the same turn.
+
+**Size:** 3 · **Status:** Ready
+
 ### TD-5427 — A web view that cannot draw is relaunched without compositing, never left blank
 
 From a live Linux install: the WebKitGTK web process aborted at start ("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting..."), the window showed only the File and Edit menu, nothing said why, and the host still logged "connected to tstd". The manager's requirements:

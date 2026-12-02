@@ -131,3 +131,14 @@ def test_a_runs_start_is_on_both_sides() -> None:
     for field in ("session_id", "worker_id", "parent_call_id"):
         assert protocol.WorkerRunStarted.model_fields[field].is_required()
         assert re.search(rf"^\s+{field}: string;", body.group(1), re.M), field
+
+
+def test_turn_complete_has_the_same_fields_on_both_sides() -> None:
+    """TD-5428: a field one side lacks is a marker the window never shows."""
+    if not _PROTOCOL_TS.is_file():
+        pytest.skip("the UI tree is not checked out beside core")
+    source = _PROTOCOL_TS.read_text(encoding="utf-8")
+    block = source.split("interface TurnComplete extends DaemonEvent {", 1)[1].split("\n}", 1)[0]
+    declared = set(re.findall(r"^  (\w+)\??:", block, re.MULTILINE))
+    sent = set(protocol.TurnComplete.model_fields) - set(protocol.DaemonEvent.model_fields)
+    assert declared == sent | {"type"}

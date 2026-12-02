@@ -1042,6 +1042,7 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(isBoolean(m.failed)).toBe(true);
     expect(m.failed).toBe(false);
     expect(m.error_code).toBeNull();
+    expect(m.stopped_after_continue).toBe(true);
     expect(isNumber(m.seq)).toBe(true);
   });
 

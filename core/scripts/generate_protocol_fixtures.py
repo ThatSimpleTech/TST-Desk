@@ -1075,6 +1075,7 @@ FIXTURES = {
         cost=0.03,
         tier="worker",
         duration=2.5,
+        stopped_after_continue=True,
         seq=12,
     ),
     "turn_complete_failed": TurnComplete(
