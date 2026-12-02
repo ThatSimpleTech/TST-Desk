@@ -355,6 +355,10 @@
 		font-size: var(--text-sm);
 	}
 
+	.chip-kind {
+		justify-self: start;
+	}
+
 	.event-time {
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);

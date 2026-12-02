@@ -49,6 +49,7 @@ SECTION_TITLES: dict[str, str] = {
     "provider_retry": "Provider retries",
     "scheduler": "Scheduler",
     "worktree": "Worktrees",
+    "code_feed": "Code feed",
     "computer_use": "Computer use",
     "judgments": "Judgments",
     "remote": "Remote attach",
@@ -125,6 +126,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.scheduler": "How long one scheduled turn may run, and the base wait for tst run.",
     "ModelConfig.worktree": "A git worktree per session, so the agent's changes stay off your "
     "checkout until you merge them.",
+    "ModelConfig.code_feed": "Where the Code section reads the project cards and milestones "
+    "your own tools write.",
     "ModelConfig.computer_use": "The desktop computer-use sidecar, the browser driver and "
     "click grounding.",
     "ModelConfig.judgments": "Small typed judgments on the worker model (dev build). All off "
