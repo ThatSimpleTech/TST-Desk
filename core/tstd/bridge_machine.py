@@ -228,7 +228,10 @@ class MachineState:
             return
         if kind == "code_feed":
             self._feed_asked = False
-            self._take_feed(frame)
+            # Validating and scrubbing a large feed runs off the loop (review 2).
+            payload = await asyncio.to_thread(self._take_feed, frame)
+            if payload is not None:
+                self._host.set_feed(self, payload)
             return
         if kind != "error":
             return
@@ -255,7 +258,8 @@ class MachineState:
             out["session_id"] = head.session_id
         await self._host.deliver(head.viewer, scrub_wire_json(json.dumps(out)))
 
-    def _take_feed(self, frame: dict[str, Any]) -> None:
+    def _take_feed(self, frame: dict[str, Any]) -> str | None:
+        """The frame as this hub's viewers get it, or None. Blocking."""
         try:
             feed = CodeFeed.model_validate(frame)
         except ValidationError:
@@ -263,8 +267,9 @@ class MachineState:
                 "a paired computer sent a code feed this build cannot read",
                 extra={"extra_fields": {"machine": self.mch}},
             )
-            return
-        self._host.set_feed(self, self._stamp(feed))
+            return None
+        # Even an older build's absolute path stays on that computer (review 4).
+        return self._stamp(feed.model_copy(update={"folder": ""}))
 
     def _stamp(self, feed: CodeFeed) -> str:
         """The feed as this hub's viewers see it: under the computer's name."""

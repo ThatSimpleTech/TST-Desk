@@ -70,6 +70,16 @@ window shows it under "Other".
 The window gets the newest 200 lines. The file itself is never trimmed by TST Desk; rotate it
 from your own tool if it grows.
 
+### Limits
+
+TST Desk reads only regular files inside the folder (a symlink that leads outside it, or a
+pipe named like a card, is listed as a problem and skipped). Text is cut at 200 characters
+for a title, owner or source, 4,000 for where / now / next / needs you, and 2,000 for a
+milestone; a card file over 64 KiB or an events line over 16 KiB is left out; at most 100
+cards are read; a frame stays under 4 MiB, dropping the oldest milestones first. Every cut
+or skip is listed under "Couldn't read" with the reason. A phone or another computer sees
+the feed without the folder's path.
+
 ## Writing safely
 
 - Replace a card in one step: write `cards/.<id>.json.tmp`, then rename it onto `cards/<id>.json`.

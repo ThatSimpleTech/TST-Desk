@@ -263,6 +263,24 @@ describe("the pane", () => {
     expect(target.textContent).toContain("cards/old.json");
   });
 
+  it("lists several problems for one file, and a count with no file", () => {
+    emit(
+      feed({
+        problems: [
+          { file: "events.jsonl", reason: "2 lines: ts: bad" },
+          { file: "events.jsonl", reason: "1 line over 16 KiB left out" },
+          { file: "", reason: "and 3 more problems" },
+        ],
+      }),
+    );
+    const items = [...target.querySelectorAll(".problems li")].map((n) => n.textContent?.replace(/\s+/g, " ").trim());
+    expect(items).toEqual([
+      "events.jsonl: 2 lines: ts: bad",
+      "events.jsonl: 1 line over 16 KiB left out",
+      "and 3 more problems",
+    ]);
+  });
+
   it("groups another computer's feed under its name, and says when it is too old", () => {
     machines.list = [machine("mch_a", "Tower", "unreachable"), machine("mch_b", "Laptop")];
     machines.loaded = true;

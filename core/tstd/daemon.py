@@ -80,7 +80,7 @@ from .boundary_config import (
 from .browser import BrowserDriver, BrowserError, browser_driver_from_config, normalize_hit
 from .card_write import save_tier_values
 from .chat_history import restorable_history
-from .code_feed import FeedWatcher, resolve_folder
+from .code_feed import FeedWatcher, for_peer, resolve_folder
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
@@ -740,6 +740,13 @@ _INDEXED_KINDS = frozenset(
 )
 
 log = get_logger("tstd.daemon")
+
+
+def _code_feed_wire(feed: CodeFeed) -> str:
+    """One code_feed frame, scrubbed (TD-5440). Blocking: run in a thread."""
+    return scrub_wire_json(feed.model_dump_json())
+
+
 _R = TypeVar("_R")
 
 #: Seconds after start before the first background card refresh (TD-5197):
@@ -4046,22 +4053,33 @@ class Daemon:
             await self._push_job_list()
 
     async def _push_code_feed(self, feed: CodeFeed) -> None:
-        """Send a changed Code feed to every viewer (TD-5440). Never raises."""
+        """Send a changed Code feed to every viewer (TD-5440). Never raises.
+
+        A window on this computer gets the folder's path; a phone gets the
+        feed without it (review 4). Serializing and scrubbing run off the
+        loop: a large feed must not stall other clients (review 2).
+        """
         try:
-            await self.ws_server.broadcast(
-                scrub_wire_json(feed.model_dump_json()), audience="viewers"
-            )
+            local = await asyncio.to_thread(_code_feed_wire, feed)
+            remote = await asyncio.to_thread(_code_feed_wire, for_peer(feed))
+            await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
         except Exception:
             log.exception("failed to push the code feed")
 
     async def _handle_get_code_feed(self, connection: Any) -> str:
-        """This computer's feed; a viewer also gets each paired computer's copy."""
-        if connection is not None and self.ws_server.peer_view(connection).viewer:
+        """This computer's feed; a viewer also gets each paired computer's copy.
+
+        A phone or another computer gets it without the folder's path.
+        """
+        peer = self.ws_server.peer_view(connection) if connection is not None else None
+        if peer is not None and peer.viewer:
             for payload in self.hub.bridge.cached_feeds():
                 with contextlib.suppress(websockets.exceptions.ConnectionClosed):
                     await connection.send(payload)
         feed = await self._code_feed.snapshot()
-        return scrub_wire_json(feed.model_dump_json())
+        if peer is not None and (peer.remote or peer.machine):
+            feed = for_peer(feed)
+        return await asyncio.to_thread(_code_feed_wire, feed)
 
     async def _push_job_list(self) -> None:
         """Broadcast the job list to every viewer (TD-5015). Never raises."""

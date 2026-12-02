@@ -159,8 +159,11 @@
 					<div class="problems" role="status">
 						<span class="label">Couldn't read</span>
 						<ul>
-							{#each feed.problems ?? [] as problem (problem.file)}
-								<li><code>{problem.file}</code>: {problem.reason}</li>
+							<!-- One file can have several problems (bad, long and cut lines). -->
+							{#each feed.problems ?? [] as problem, index (index)}
+								<li>
+									{#if problem.file}<code>{problem.file}</code>{': '}{/if}{problem.reason}
+								</li>
 							{/each}
 						</ul>
 					</div>

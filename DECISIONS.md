@@ -22463,8 +22463,49 @@ session rows. The hub keeps the last copy per computer, stamps `machine` and
 `machine_name`, and sends it to its viewers when it changed and to a viewer that asks.
 The reply is matched by type, and a refusal by `in_reply_to: get_code_feed` (every 0.5.x
 daemon names the refused type), so a feed request never takes a place in the route queue
-that pairs `session_list` and approval answers. A computer that refuses it reads as
-`unsupported` ("has an older TST Desk"), not as an empty feed.
+that pairs `session_list` and approval answers. A computer that answers `unknown_message`
+reads as `unsupported` ("has an older TST Desk"), not as an empty feed; any other refusal
+keeps the last copy and the next tick asks again.
 
 **UI.** A fifth rail row, Code, after Scheduled. Cards that need you come first; times show
 in the device's own zone ("7:40 AM CST · 4 minutes ago"). The section is read-only.
+
+**Size caps (from the PR's review).** Without them, 150 milestones of 100 KB took 2 s to
+read and made a 15 MB frame, scrubbing it stalled the event loop 2.6 s, and a feed over a
+hub link's 32 MiB frame limit would close and reopen that link in a loop. The caps, and why
+each number:
+
+| What | Cap | Why |
+|---|---|---|
+| Title, owner, a milestone's source | 200 characters | a line of text; longer is a writer bug |
+| Where it stands, running now, next, needs you | 4,000 characters | a few paragraphs, more than a card shows unexpanded |
+| A milestone's text | 2,000 characters | a long paragraph; the pane clamps it to 3 lines anyway |
+| A card file | 64 KiB | the capped fields are about 17 KB of plain text; the rest is room for other scripts and a writer's own keys |
+| An events line | 16 KiB | a 2,000-character text plus its fields, with room for escapes |
+| Cards read | 100 | a board, not a database |
+| Problems listed | 20, then "and N more" | a broken writer shouldn't swamp the cards |
+| The frame | 4 MiB | an eighth of the 32 MiB a hub link accepts, and small enough for a phone |
+
+Text over a cap is cut with "…", and the cut is listed under "Couldn't read", so it is
+never silent. A file or line over its cap is left out and counted the same way. If a frame
+would still pass 4 MiB, the oldest milestones go first, then the last cards, each counted.
+The tail of `events.jsonl` is read backwards in blocks joined once (linear), and stops after
+200 lines or 200 × 16 KiB, so one huge line can't stall it. Serializing and scrubbing a feed
+run in a worker thread (`asyncio.to_thread`) on this computer and on a hub.
+
+**What is read, and what leaves the computer (from the review).** Only regular files inside
+the folder: a card or events file is opened non-blocking and checked on the descriptor, so
+a FIFO named like a card can't hang the read, and a symlink that resolves outside the folder
+is refused. A phone or a paired computer gets the feed without the folder's absolute path
+(`folder: ""`), and a read error says why ("Permission denied") without the path. A window
+on this computer still sees the path, so its empty state can say where to write.
+
+**The push and `get_code_feed` keep separate marks (from the review).** The watcher's
+change check and a `get_code_feed` both re-read the folder, but the push compares against
+what it last pushed, so a request between a change and the next tick can't hide that change
+from other windows and phones.
+
+**Not in v1: pushing only what changed.** Each change sends the whole feed: at a 2 s write
+cadence and a 138 KB feed that is about 250 MB an hour per phone (the review's estimate). A
+delta needs a version per card, a "since" on `get_code_feed`, and a resync rule across the
+hub, so it is its own ticket (TD-5441).

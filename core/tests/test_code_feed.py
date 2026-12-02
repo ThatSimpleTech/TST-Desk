@@ -9,13 +9,21 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from tstd import code_feed
 from tstd.code_feed import (
     CODE_FEED_EVENTS,
+    EVENT_LINE_BYTES,
+    EVENT_TEXT_CHARS,
+    LONG_FIELD_CHARS,
+    MAX_CARDS,
+    MAX_PROBLEMS,
     FeedWatcher,
     fingerprint,
     read_feed,
@@ -152,12 +160,82 @@ def test_only_the_newest_events_are_sent_and_the_file_is_untouched(tmp_path: Pat
 
 def test_tail_reads_across_blocks_and_leaves_a_half_written_line(tmp_path: Path) -> None:
     path = tmp_path / "events.jsonl"
-    long_text = "x" * 70_000  # longer than one read block
-    path.write_text(f"first\n{long_text}\nlast\npartial-no-newline", encoding="utf-8")
-    assert tail_lines(path, 2) == [long_text, "last"]
-    assert tail_lines(path, 10) == ["first", long_text, "last"]
+    lines = [f"{n}" + "x" * 15_000 for n in range(6)]  # 90 KB: more than one read block
+    path.write_text("\n".join(["first", *lines, "last"]) + "\npartial-no-newline", encoding="utf-8")
+    assert tail_lines(path, 2) == [lines[-1], "last"]
+    assert tail_lines(path, 10) == ["first", *lines, "last"]
     path.write_text("only-partial", encoding="utf-8")
     assert tail_lines(path, 5) == []
+
+
+def test_one_huge_line_is_read_in_bounded_time_and_left_out(tmp_path: Path) -> None:
+    # Review 2: one 32 MB line took 10.9 s (the tail was quadratic).
+    path = tmp_path / "events.jsonl"
+    with path.open("w", encoding="utf-8") as handle:
+        handle.write(
+            json.dumps({"ts": "2026-12-02T13:00:00Z", "card": "a", "text": "y" * 32_000_000})
+        )
+        handle.write("\n")
+    append_event(tmp_path, text="after the huge one")
+    started = time.monotonic()
+    feed = read_feed(tmp_path)
+    assert time.monotonic() - started < 2.0
+    assert [e.text for e in feed.events] == ["after the huge one"]
+    # The read stops at its byte budget, so the huge line is never even whole.
+    assert len(path.read_bytes()) > CODE_FEED_EVENTS * EVENT_LINE_BYTES
+
+
+def test_a_long_event_line_is_left_out_and_counted(tmp_path: Path) -> None:
+    append_event(tmp_path, text="z" * (EVENT_LINE_BYTES + 10))
+    append_event(tmp_path, text="kept")
+    feed = read_feed(tmp_path)
+    assert [e.text for e in feed.events] == ["kept"]
+    assert [p.reason for p in feed.problems] == ["1 line over 16 KiB left out"]
+
+
+def test_long_fields_and_event_text_are_cut_and_said_so(tmp_path: Path) -> None:
+    write_card(tmp_path, _card(where="w" * (LONG_FIELD_CHARS + 50), title="t" * 500))
+    append_event(tmp_path, text="e" * (EVENT_TEXT_CHARS + 50))
+    feed = read_feed(tmp_path)
+    (card,) = feed.cards
+    assert len(card.where) == LONG_FIELD_CHARS and card.where.endswith("…")
+    assert len(card.title) == 200
+    assert len(feed.events[0].text) == EVENT_TEXT_CHARS
+    reasons = {(p.file, p.reason) for p in feed.problems}
+    assert ("cards/api-speed.json", "cut to fit: title, where") in reasons
+    assert ("events.jsonl", "1 line cut to 2,000 characters") in reasons
+
+
+def test_a_card_file_over_its_cap_is_not_read(tmp_path: Path) -> None:
+    write_card(tmp_path, _card(where="w" * (64 * 1024)))
+    feed = read_feed(tmp_path)
+    assert feed.cards == []
+    (problem,) = feed.problems
+    assert problem.reason == "larger than 64 KiB"
+
+
+def test_cards_past_the_cap_and_problems_past_theirs_are_counted(tmp_path: Path) -> None:
+    for n in range(MAX_CARDS + 5):
+        write_card(tmp_path, _card(id=f"c{n:03d}", title=f"Card {n}"))
+    assert len(read_feed(tmp_path).cards) == MAX_CARDS
+    assert read_feed(tmp_path).problems[-1].reason == "5 cards past the first 100 left out"
+    bad = tmp_path / "bad"
+    for n in range(MAX_PROBLEMS + 3):
+        write_card(bad, _card(id=f"b{n:03d}"), name=f"x{n:03d}")  # id != file name
+    problems = read_feed(bad).problems
+    assert len(problems) == MAX_PROBLEMS + 1
+    assert problems[-1].reason == "and 3 more problems"
+
+
+def test_the_frame_is_kept_under_its_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(code_feed, "FRAME_BYTES", 40_000)
+    write_card(tmp_path, _card())
+    for n in range(100):
+        append_event(tmp_path, text=f"{n:03d} " + "m" * 1_000)
+    feed = read_feed(tmp_path)
+    assert len(feed.model_dump_json()) <= 40_000
+    assert feed.cards and feed.events and feed.events[0].text.startswith("099")
+    assert feed.problems[-1].reason.endswith("oldest milestones left out to keep it under 0 MiB")
 
 
 def test_the_folder_setting(tmp_path: Path) -> None:
@@ -207,6 +285,30 @@ async def test_the_watcher_pushes_each_change_once(tmp_path: Path) -> None:
     finally:
         stop.set()
         await asyncio.wait_for(task, 1)
+
+
+async def test_a_get_between_a_change_and_the_tick_still_pushes(tmp_path: Path) -> None:
+    # Review 1: snapshot() (get_code_feed) used to share run()'s mark, so a
+    # request between a change and the next tick hid that change from the push.
+    pushed: list[CodeFeed] = []
+
+    async def record(feed: CodeFeed) -> None:
+        pushed.append(feed)
+
+    watcher = FeedWatcher(lambda: tmp_path, record, interval=0.3)
+    stop = asyncio.Event()
+    task = asyncio.create_task(watcher.run(stop))
+    try:
+        await asyncio.sleep(0.05)  # primed
+        write_card(tmp_path, _card(where="changed"))
+        asked = await watcher.snapshot()  # a window opening Code, a phone reconnecting
+        assert asked.cards[0].where == "changed"
+        assert pushed == []
+        await _until(lambda: len(pushed) == 1)
+        assert pushed[0].cards[0].where == "changed"
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 2)
 
 
 async def test_the_watcher_follows_a_moved_folder(tmp_path: Path) -> None:
@@ -295,8 +397,17 @@ async def test_a_change_is_pushed_to_viewers_only(tmp_path: Path) -> None:
     daemon = Daemon(data_dir=tmp_path / "data")
     calls: list[tuple[str, str]] = []
 
-    async def broadcast(payload: str, *, audience: str = "all", loopback_only: bool = False) -> int:
+    remotes: list[str | None] = []
+
+    async def broadcast(
+        payload: str,
+        *,
+        audience: str = "all",
+        loopback_only: bool = False,
+        remote_payload: str | None = None,
+    ) -> int:
         calls.append((payload, audience))
+        remotes.append(remote_payload)
         return 1
 
     daemon.ws_server.broadcast = broadcast  # type: ignore[method-assign]
@@ -312,6 +423,10 @@ async def test_a_change_is_pushed_to_viewers_only(tmp_path: Path) -> None:
         assert audience == "viewers"
         event = parse_daemon_event(payload)
         assert isinstance(event, CodeFeed) and event.cards[0].now == "pushed"
+        assert event.folder == str(folder)  # a window here sees where to write
+        remote = parse_daemon_event(remotes[-1] or "")
+        assert isinstance(remote, CodeFeed) and remote.folder == ""  # a phone doesn't
+        assert remote.cards[0].now == "pushed"
     finally:
         stop.set()
         await asyncio.wait_for(task, 1)
@@ -322,3 +437,101 @@ async def _ask(daemon: Daemon, connection: Any) -> str:
     raw = await daemon._handle_message(json.dumps({"type": "get_code_feed"}), connection)
     assert raw is not None
     return raw
+
+
+async def test_a_phone_or_another_computer_gets_no_folder_path(tmp_path: Path) -> None:
+    # Review 4: no absolute path to phones or paired computers.
+    daemon = Daemon(data_dir=tmp_path / "data")
+    phone, computer, window = _Conn(), _Conn(), _Conn()
+    peers = daemon.ws_server._peers
+    peers[phone] = PeerView(remote=True, machine=False, viewer=True, phone=True)  # type: ignore[index]
+    peers[computer] = PeerView(remote=True, machine=True, viewer=False)  # type: ignore[index]
+    peers[window] = PeerView(remote=False, machine=False, viewer=True)  # type: ignore[index]
+    try:
+        for conn in (phone, computer):
+            feed = parse_daemon_event(await _ask(daemon, conn))
+            assert isinstance(feed, CodeFeed) and feed.folder == ""
+            assert str(tmp_path) not in await _ask(daemon, conn)
+        own = parse_daemon_event(await _ask(daemon, window))
+        assert isinstance(own, CodeFeed) and own.folder.endswith("code-feed")
+    finally:
+        await daemon._shutdown()
+
+
+def test_an_os_error_reason_carries_no_path(tmp_path: Path) -> None:
+    write_card(tmp_path, _card())
+    card = tmp_path / "cards" / "api-speed.json"
+    card.chmod(0o000)
+    try:
+        if os.access(card, os.R_OK):
+            pytest.skip("running as a user who can read anything")
+        (problem,) = read_feed(tmp_path).problems
+        assert problem.reason == "Permission denied"
+        assert str(tmp_path) not in problem.reason
+    finally:
+        card.chmod(0o644)
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no FIFOs on Windows")
+def test_a_fifo_named_like_a_card_is_refused_without_hanging(tmp_path: Path) -> None:
+    # Review 3: a FIFO named cards/x.json hung read_feed.
+    write_card(tmp_path, _card())
+    os.mkfifo(tmp_path / "cards" / "pipe.json")
+    started = time.monotonic()
+    feed = read_feed(tmp_path)
+    assert time.monotonic() - started < 1.0
+    assert [c.id for c in feed.cards] == ["api-speed"]
+    assert [(p.file, p.reason) for p in feed.problems] == [
+        ("cards/pipe.json", "not a regular file")
+    ]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_symlink_out_of_the_folder_is_refused_and_one_inside_is_read(tmp_path: Path) -> None:
+    feed_dir, outside = tmp_path / "feed", tmp_path / "outside"
+    write_card(outside, _card(id="secret", title="Outside"))
+    write_card(feed_dir, _card(id="real", title="Real"))
+    (feed_dir / "cards" / "secret.json").symlink_to(outside / "cards" / "secret.json")
+    (feed_dir / "cards" / "alias.json").symlink_to(feed_dir / "cards" / "real.json")
+    (outside / "events.jsonl").write_text("", encoding="utf-8")
+    (feed_dir / "events.jsonl").symlink_to(outside / "events.jsonl")
+    feed = read_feed(feed_dir)
+    assert [c.title for c in feed.cards] == ["Real"]  # alias: id "real" != file name "alias"
+    reasons = {p.file: p.reason for p in feed.problems}
+    assert reasons["cards/secret.json"] == "points outside the feed folder"
+    assert reasons["events.jsonl"] == "points outside the feed folder"
+    assert "does not match the file name" in reasons["cards/alias.json"]
+
+
+async def test_the_push_serializes_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review 2: scrub_wire_json on a 15 MB feed stalled the loop 2.6 s.
+    from tstd import daemon as daemon_module
+
+    def slow_scrub(text: str) -> str:
+        time.sleep(0.3)
+        return text
+
+    monkeypatch.setattr(daemon_module, "scrub_wire_json", slow_scrub)
+    daemon = Daemon(data_dir=tmp_path / "data")
+
+    async def broadcast(payload: str, **_: Any) -> int:
+        return 1
+
+    daemon.ws_server.broadcast = broadcast  # type: ignore[method-assign]
+    ticks = 0
+
+    async def ticker() -> None:
+        nonlocal ticks
+        while True:
+            await asyncio.sleep(0.01)
+            ticks += 1
+
+    running = asyncio.create_task(ticker())
+    try:
+        await daemon._push_code_feed(CodeFeed(available=True))
+        assert ticks >= 20  # the loop kept running through 0.6 s of scrubbing
+    finally:
+        running.cancel()
+        await daemon._shutdown()

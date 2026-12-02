@@ -111,6 +111,8 @@ async def test_a_viewer_gets_the_other_computers_feed_under_its_name(
     assert feed["machine"] == MCH and feed["machine_name"] == "tower"
     assert feed["cards"][0]["needs_you"] == "Pick a day."
     assert feed["seq"] == 1 and feed["unsupported"] is False
+    # Even a computer that sends its absolute folder path keeps it to itself.
+    assert feed["folder"] == ""
     # A viewer that connects later asks the daemon, which hands it the cache.
     (cached,) = bridge.cached_feeds()
     assert json.loads(cached)["machine"] == MCH
