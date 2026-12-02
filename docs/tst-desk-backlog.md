@@ -16088,3 +16088,14 @@ A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
 - [x] The token test checks on-accent on accent and on accent-hover in both themes, `ok`, `warn` and `err` on each surface, and muted ink on the user bubble.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5441 — The Code feed pushes only what changed
+
+Follow-up from TD-5440's review. Each change to the feed folder pushes the whole feed to every window and phone: at a 2 s write cadence and a 138 KB feed, about 250 MB an hour per phone.
+
+- [ ] Each card and the milestone list carry a version; `code_feed` can carry only the cards and milestones that changed since a version the client names.
+- [ ] `get_code_feed` takes an optional "since"; a client that missed a push (reconnect, a version gap) asks for the whole feed again.
+- [ ] A hub keeps per-computer versions and asks a paired computer only for what changed.
+- [ ] A test measures bytes per hour at a 2 s write cadence before and after.
+
+**Size:** 3 · **Status:** Open

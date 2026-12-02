@@ -102,19 +102,21 @@ describe("rail sections", () => {
 		expect(railSections(0)).toHaveLength(2);
 	});
 
-	it("puts Home, Projects, Artifacts and Scheduled in the function group, in rail order", () => {
+	it("puts Home, Projects, Artifacts, Scheduled and Code in the function group, in rail order", () => {
 		const [functions] = railSections(3);
 		expect(functions.entries.map((e) => e.id)).toEqual([
 			"home",
 			"projects",
 			"artifacts",
 			"scheduled",
+			"code",
 		]);
 		expect(functions.entries.map((e) => e.label)).toEqual([
 			"Home",
 			"Projects",
 			"Artifacts",
 			"Scheduled",
+			"Code",
 		]);
 	});
 
@@ -164,7 +166,7 @@ describe("surfaces that can't be clicked", () => {
 	it("does not put Memory on the rail (TD-2601)", () => {
 		const ids = railFunctions("home").map((e) => e.id);
 		expect(ids).not.toContain("memory");
-		expect(ids).toEqual(["home", "projects", "artifacts", "scheduled"]);
+		expect(ids).toEqual(["home", "projects", "artifacts", "scheduled", "code"]);
 		expect(railFunctions("home").every((e) => e.state !== "planned")).toBe(true);
 	});
 
@@ -224,6 +226,15 @@ describe("surfaces that can't be clicked", () => {
 		expect(entryHint(entries.find((e) => e.id === "scheduled")!)).toBe(
 			"Scheduled — you are here",
 		);
+	});
+
+	it("marks Code current when that surface is showing (TD-5440)", () => {
+		const entries = railFunctions("code");
+		expect(entries.find((e) => e.id === "code")?.state).toBe("current");
+		expect(entries.find((e) => e.id === "home")?.state).toBe("ready");
+		expect(entries.find((e) => e.id === "scheduled")?.state).toBe("ready");
+		expect(entryHint(entries.find((e) => e.id === "code")!)).toBe("Code — you are here");
+		expect(entry("code")?.state).toBe("ready");
 	});
 
 	it("names an icon the shared map actually has", () => {

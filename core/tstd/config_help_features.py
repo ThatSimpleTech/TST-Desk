@@ -131,6 +131,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "WorktreeConfig.folder": "Where worktrees go: an absolute path, or one starting with ~. "
     "Empty is worktrees/ in the data folder.",
     "WorktreeConfig.setup_timeout_s": ("How long a workspace's worktree.setup may run.", S),
+    "CodeFeedConfig.folder": "The Code feed folder (cards/ and events.jsonl): an absolute path, "
+    "or one starting with ~. Empty is code-feed/ in the data folder. TST Desk only reads it.",
     "ComputerUseConfig.command": "Command for the computer-use sidecar. Empty is mock-only: "
     "no real pointer.",
     "ComputerUseConfig.browser": "Browser driver: mock never launches a browser.",

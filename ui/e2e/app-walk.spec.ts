@@ -391,6 +391,10 @@ test("visits every rail surface", async () => {
 	}
 	await snap("scheduled-list", page.getByRole("region", { name: "Scheduled" }));
 	await snap("scheduled-form", page.getByRole("region", { name: "New scheduled job" }));
+	// TD-5440: the Code surface; its region is read-only.
+	await surfaces.getByRole("button", { name: "Code", exact: true }).click();
+	await expect(surfaces.getByRole("button", { name: "Code — you are here" })).toBeVisible();
+	await snap("code", page.getByRole("region", { name: "Code" }).last());
 	await surfaces.getByRole("button", { name: "Home", exact: true }).click();
 	await expect(surfaces.getByRole("button", { name: "Home — you are here" })).toBeVisible();
 });

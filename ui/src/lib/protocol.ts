@@ -1408,6 +1408,12 @@ export interface ListJobs extends ClientMessage {
   type: "list_jobs";
 }
 
+/** Ask for the Code feed (TD-5440). Answered with `code_feed`; a viewer
+ *  also gets one `code_feed` per paired computer the hub has a copy of. */
+export interface GetCodeFeed extends ClientMessage {
+  type: "get_code_feed";
+}
+
 /** Create or replace a scheduled job from draft fields (TD-3805, TD-3810).
  *
  *  An existing `id` updates that job and keeps its run receipt. On that
@@ -1679,6 +1685,7 @@ export type ClientMessageUnion =
   | ListMachines
   | ReconnectMachine
   | ListJobs
+  | GetCodeFeed
   | SaveJob
   | DeleteJob
   | ParseJob
@@ -3995,6 +4002,54 @@ export interface MicrosoftStatus extends DaemonEvent {
 }
 
 /** Google connector snapshot (TD-4854). Connection-scoped. No token, no secret, no auth code. */
+export type CodeFeedState = "running" | "waiting" | "blocked" | "paused" | "done";
+export type CodeFeedEventKind = "milestone" | "report" | "needs_you" | "window" | "note";
+
+/** One project card from `cards/<id>.json` (TD-5440). `updated` is UTC ending in Z. */
+export interface CodeFeedCard {
+  id: string;
+  title: string;
+  order?: number;
+  state?: CodeFeedState | null;
+  owner?: string;
+  where?: string;
+  now?: string;
+  next?: string;
+  needs_you?: string;
+  updated?: string | null;
+}
+
+/** One line of `events.jsonl` (TD-5440). */
+export interface CodeFeedEntry {
+  ts: string;
+  card: string;
+  kind?: CodeFeedEventKind;
+  text: string;
+  source?: string;
+}
+
+/** A feed file, or lines of one, that could not be read (TD-5440). */
+export interface CodeFeedProblem {
+  file: string;
+  reason: string;
+}
+
+/** The Code feed (TD-5440). Seq fixed at 1. `events` are newest first.
+ *  `machine` is null for this computer, else the paired computer the hub
+ *  copied it from; `unsupported` says that computer has no Code feed. */
+export interface CodeFeed extends DaemonEvent {
+  type: "code_feed";
+  folder?: string;
+  available?: boolean;
+  cards?: CodeFeedCard[];
+  events?: CodeFeedEntry[];
+  problems?: CodeFeedProblem[];
+  read_at?: string | null;
+  machine?: string | null;
+  machine_name?: string | null;
+  unsupported?: boolean;
+}
+
 export interface GoogleStatus extends DaemonEvent {
   type: "google_status";
   enabled?: boolean;
@@ -4108,6 +4163,7 @@ export type DaemonEventUnion =
   | DesignHit
   | CuPermissions
   | JobList
+  | CodeFeed
   | JobRuns
   | JobDraftReply
   | JobTemplates
