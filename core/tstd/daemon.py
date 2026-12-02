@@ -258,6 +258,12 @@ from .model_setup import (
     list_endpoint_models,
     preset_name_for,
 )
+from .model_vision import (
+    ImageSupport,
+    enable_vision_persistence,
+    image_support,
+    process_vision_store,
+)
 from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
 from .notify.ntfy import schedule as schedule_ntfy_notify
@@ -368,6 +374,7 @@ from .protocol import (
     DrainResult,
     DuplicatePreset,
     EmailNotifyState,
+    EndpointModel,
     EndpointModels,
     EndSession,
     ExportAudit,
@@ -1239,16 +1246,16 @@ def _session_model_config(session: Session, fallback: ModelConfig) -> ModelConfi
     return session.config if session.config is not None else fallback
 
 
-def _active_tier_vision(session: Session, config: ModelConfig) -> bool:
-    """Whether the active tier accepts image attachments (TD-4705)."""
+def _active_tier_vision(session: Session, config: ModelConfig) -> ImageSupport:
+    """Whether the active tier accepts image attachments, and why (TD-4705, TD-5435)."""
     if session.router is None:
-        return False
+        return ImageSupport(False, "none")
     tier_cfg = effective_tier(
         config,
         session.router.active_tier,
         cu_heavy=session_is_cu_heavy(session),
     )
-    return tier_cfg.vision
+    return image_support(config, tier_cfg)
 
 
 def _job_entry(job: Job, *, running: bool = False) -> JobEntry:
@@ -2141,7 +2148,10 @@ class Daemon:
             )
             is None
         ]
+        generation = process_vision_store().generation
         results = await refresh_cards(self.config, wanted, get_api_key)
+        if process_vision_store().generation != generation:
+            await self._announce_vision()
         wrote = False
         for result in results:
             changes = changed_values(result.target.config, result.values)
@@ -2180,6 +2190,33 @@ class Daemon:
             except ConfigError as e:
                 return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         return None
+
+    async def _learn_vision(self, listings: list[tuple[str, list[EndpointModel]]]) -> None:
+        """Keep what model lists the user asked for say about image input (TD-5435)."""
+        store = process_vision_store()
+        generation = store.generation
+        for base_url, models in listings:
+            store.learn(base_url, models)
+        if store.generation != generation:
+            await self._announce_vision()
+
+    async def _announce_vision(self) -> None:
+        """Tell each open native chat whose image support just changed (TD-5435).
+
+        A host's answer can arrive between turns (a background refresh, Add
+        a model's list); without this the composer would keep the old
+        answer until the chat next reported its tier.
+        """
+        for sess in self.session_registry.all_sessions():
+            if sess.engine == "grok" or sess.router is None:
+                continue
+            event = tier_state_event(sess, _session_model_config(sess, self.config))
+            last = next(
+                (e for e in reversed(sess.event_log.all_events) if isinstance(e, TierState)),
+                None,
+            )
+            if last is not None and last.vision != event.vision:
+                await sess.event_log.add(event)
 
     async def _card_refresh_loop(self) -> None:
         """Refresh every preset's model cards in the background (TD-5197).
@@ -3257,6 +3294,9 @@ class Daemon:
             # Off the loop, like the audit open below, so a slow disk never
             # blocks it; the start count moves when each step ends (TD-5396).
             await asyncio.to_thread(enable_calibration_persistence, self.data_dir)
+            # TD-5435: so are hosts' answers on which models take images, so
+            # a send right after a restart needs no listing to be offered them.
+            await asyncio.to_thread(enable_vision_persistence, self.data_dir)
             self._start_step("read token ratios")
 
             # Audit writer before revive so restored loops can record calls.
@@ -4435,9 +4475,10 @@ class Daemon:
             # message — the copy says so — rather than delivering a turn the
             # user believes carried files it did not.
             try:
-                allow_images = found.engine == "grok" or _active_tier_vision(
-                    found, _session_model_config(found, self.config)
-                )
+                # TD-5435: memory only, never a request; a tier with no
+                # vision line follows what its model was last found to take.
+                support = _active_tier_vision(found, _session_model_config(found, self.config))
+                allow_images = found.engine == "grok" or support.on
                 if msg.attachments:
                     # A PDF, DOCX or XLSX is turned into text here (TD-5131):
                     # PDFium and unzip block, so off the event loop.
@@ -4446,6 +4487,7 @@ class Daemon:
                         msg.attachments,
                         found.boundary_config.attachments,
                         allow_images=allow_images,
+                        vision_set_off=support.source == "config",
                     )
                 else:
                     decoded = []
@@ -5514,7 +5556,9 @@ class Daemon:
 
         # ── Add a model (TD-5172) ────────────────────────────────────
         if isinstance(msg, ListEndpointModels):
-            return (await self._list_endpoint_models(msg)).model_dump_json()
+            listed = await self._list_endpoint_models(msg)
+            await self._learn_vision([(listed.base_url, listed.models)])
+            return listed.model_dump_json()
 
         if isinstance(msg, ScanLocalServers):
             # TD-5419: only the local servers on hosts the policy allows.
@@ -5523,7 +5567,9 @@ class Daemon:
                 for s in self.config.local_servers
                 if managed_guard.host_refusal(self.config.managed, s.base_url) is None
             ]
-            return (await scan_local_servers(servers)).model_dump_json()
+            scanned = await scan_local_servers(servers)
+            await self._learn_vision([(srv.base_url, srv.models) for srv in scanned.servers])
+            return scanned.model_dump_json()
 
         if isinstance(msg, AddModel):
             added = await self._handle_add_model(msg)

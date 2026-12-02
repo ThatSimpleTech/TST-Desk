@@ -40,6 +40,7 @@ from ..context import PromptAssembler
 from ..context.tokens import make_token_counter
 from ..effort import with_effort
 from ..logging import get_logger
+from ..model_vision import takes_images
 from ..output_cap import (
     LENGTH_FINISH,
     cut_call_reply,
@@ -613,7 +614,7 @@ async def _child_loop(
     # The child's results go back to its tier: an image fs_read opens is
     # sent only if that tier takes images (TD-5130).
     max_images = runtime.config.computer_use.max_prompt_images
-    child.tool_vision = worker_cfg.vision
+    child.tool_vision = takes_images(runtime.config, worker_cfg)
     child.tool_max_images = max_images
     counter = make_token_counter(worker_cfg.slug)
     record = TranscriptRecorder(transcript, transcript_budget)

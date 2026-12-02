@@ -1,20 +1,25 @@
 <script lang="ts">
-	// A boolean key (TD-5203): a switch that saves on click.
+	// A boolean key (TD-5203): a switch that saves on click. A key that may
+	// be left unset (a tier's vision, TD-5435) says "Not set" until it is
+	// turned on or off: unset is its own setting, not Off.
 	import type { JsonValue } from '../../protocol';
 
 	let {
 		id,
 		value,
 		disabled,
+		nullable = false,
 		onsave,
 	}: {
 		id: string;
 		value: JsonValue | undefined;
 		disabled: boolean;
+		nullable?: boolean;
 		onsave: (value: JsonValue) => void;
 	} = $props();
 
 	const on = $derived(value === true);
+	const unset = $derived(nullable && (value === null || value === undefined));
 </script>
 
 <button
@@ -26,5 +31,5 @@
 	aria-labelledby={`${id}-label`}
 	aria-checked={on}
 	{disabled}
-	onclick={() => onsave(!on)}>{on ? 'On' : 'Off'}</button
+	onclick={() => onsave(!on)}>{on ? 'On' : unset ? 'Not set' : 'Off'}</button
 >

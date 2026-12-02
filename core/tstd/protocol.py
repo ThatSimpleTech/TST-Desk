@@ -3198,7 +3198,8 @@ class TierState(DaemonEvent):
     # Plan mode (TD-4603): when true, every completion is brain until
     # cleared. Default false so older fixtures and emitters stay valid.
     plan: bool = False
-    # Active tier accepts image attachments (TD-4705). Default false.
+    # Active tier accepts image attachments (TD-4705): its ``vision`` line,
+    # or, with none, what its model was found to take (TD-5435). Default false.
     vision: bool = False
     # Tiers this turn moved to a backup endpoint (TD-5120): tier name →
     # 1-based position in its ``fallbacks`` list. ``model_slugs`` and
@@ -4811,6 +4812,9 @@ class EndpointModel(BaseModel):
     to the model's ceiling (TD-5189): vLLM's ``max_model_len``, llama.cpp's
     ``meta.n_ctx``, or a LiteLLM gateway's ``model_info.max_input_tokens``.
     When set, ``context_window`` equals it.
+
+    ``vision`` is whether the server says the model reads images (TD-5435),
+    ``None`` when it does not say. Additive.
     """
 
     id: str
@@ -4820,6 +4824,7 @@ class EndpointModel(BaseModel):
     output_price: float | None = None
     cache_read_price: float | None = None
     max_output_tokens: int | None = None
+    vision: bool | None = None
 
 
 class EndpointModels(DaemonEvent):

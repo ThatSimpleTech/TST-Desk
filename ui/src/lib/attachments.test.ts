@@ -85,6 +85,10 @@ describe("acceptAttachment", () => {
     expect(outcome.refusal.code).toBe("attachment_no_vision");
     expect(outcome.refusal.message).toContain("shot.png");
     expect(outcome.refusal.message).toContain("vision: true");
+    // TD-5435: images follow the model when vision is unset, so the copy says
+    // why either way: no reported support, or the tier's own vision: false.
+    expect(outcome.refusal.message).toContain("does not report image support");
+    expect(outcome.refusal.message).toContain("vision: false");
   });
 
   it("accepts JPEG, GIF, and WebP headers as images when vision is enabled", () => {

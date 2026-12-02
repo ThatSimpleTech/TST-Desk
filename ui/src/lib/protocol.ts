@@ -2186,7 +2186,8 @@ export interface TierState extends DaemonEvent {
   hosts?: Record<string, string>;
   /** Plan mode (brain lock). Omitted by older daemons — treat as off. */
   plan?: boolean;
-  /** Active tier accepts images (TD-4705). Omitted by older daemons — treat as off. */
+  /** Active tier accepts images (TD-4705): its `vision` line, or with none what
+   *  its model was found to take (TD-5435). Omitted by older daemons — treat as off. */
   vision?: boolean;
   /** Tiers this turn moved to a backup endpoint (TD-5120): tier → 1-based
    *  position in its `fallbacks`. `model_slugs` and `hosts` already name the
@@ -3060,6 +3061,8 @@ export interface EndpointModel {
   // TD-5185: pricing.input_cache_read and top_provider.max_completion_tokens.
   cache_read_price?: number | null;
   max_output_tokens?: number | null;
+  // TD-5435: whether the server says the model reads images; null when it does not say.
+  vision?: boolean | null;
 }
 
 // TD-5172: reply to list_endpoint_models. `error` is plain text for the

@@ -187,12 +187,23 @@ def _decode_text(name: str, raw: bytes) -> str:
         raise binary from e
 
 
-def _no_vision_refusal(name: str) -> AttachmentError:
+def _no_vision_refusal(name: str, *, set_off: bool) -> AttachmentError:
+    """Why an image is refused: the tier's own ``vision: false``, or no sign the model reads one.
+
+    With no ``vision`` line a tier takes images when its host's model list
+    or its name says the model does (TD-5435), so the refusal says the model
+    does not report it, and how to turn images on if it does read them.
+    """
+    if set_off:
+        why = "the active model's tier sets vision: false in config.yaml"
+        fix = "Set it to true if the model reads images"
+    else:
+        why = "the active model does not report image support"
+        fix = "If it does read images, set vision: true on that tier in config.yaml"
     return AttachmentError(
         "attachment_no_vision",
-        f"{name} is an image, but the active model does not accept images. "
-        "Set vision: true on that tier in config.yaml, or switch to a "
-        "vision-capable preset. Nothing was sent.",
+        f"{name} is an image, but {why}. {fix}, or switch to a vision-capable "
+        "preset. Nothing was sent.",
     )
 
 
@@ -201,8 +212,14 @@ def decode_attachments(
     limits: AttachmentLimits,
     *,
     allow_images: bool = False,
+    vision_set_off: bool = False,
 ) -> list[DecodedAttachment]:
-    """Decode and vet every attachment on a message, or refuse the message."""
+    """Decode and vet every attachment on a message, or refuse the message.
+
+    *vision_set_off* says images are off because the tier's config says
+    so, rather than because its model does not report them; it only
+    changes the refusal's words.
+    """
     if not items:
         return []
 
@@ -255,7 +272,7 @@ def decode_attachments(
         mime = detect_image_mime(raw)
         if mime is not None:
             if not allow_images:
-                raise _no_vision_refusal(name)
+                raise _no_vision_refusal(name, set_off=vision_set_off)
             decoded.append(
                 DecodedAttachment(
                     name=name,

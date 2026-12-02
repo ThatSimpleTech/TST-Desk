@@ -23,8 +23,11 @@ Three rules keep that from becoming a surprise:
   next to chat models, so "take the first" would happily bind the agent to
   something that cannot answer a chat completion at all.
 
-Nothing here writes anywhere: no key is read or sent, and a resolved slug
-lives in the loaded config for the life of the process only.
+Nothing here writes config: no key is read or sent, and a resolved slug
+lives in the loaded config for the life of the process only. What the same
+list says about image input is kept in ``model_vision``'s store, a cache in
+the data folder (TD-5435), so a discovered model that takes images is
+offered them with no ``vision`` line.
 """
 
 from __future__ import annotations
@@ -43,6 +46,8 @@ from .config import (
     is_loopback_url,
 )
 from .logging import get_logger
+from .model_setup import parse_model_list
+from .model_vision import process_vision_store
 from .net import direct_transport
 
 log = get_logger("tstd.discovery")
@@ -171,13 +176,15 @@ async def discover_model(
         )
 
     try:
-        ids = _model_ids(response.json())
+        payload = response.json()
     except ValueError as e:
         raise ModelDiscoveryError(
             f"{endpoint}/models did not return JSON: {e}",
             endpoint=endpoint,
             fix=_WRONG_PATH_FIX,
         ) from e
+    ids = _model_ids(payload)
+    process_vision_store().learn(endpoint, parse_model_list(payload) or [])
 
     if ids is None:
         raise ModelDiscoveryError(

@@ -164,6 +164,27 @@ describe("config controls while saves are out", () => {
 		});
 	});
 
+	it("a switch that may be left unset says Not set, and its first click turns it on (TD-5435)", () => {
+		configEditor.values = { ...configEditor.values, presets: { x: { brain: {} } } };
+		show(node({ kind: "bool", nullable: true, has_default: true, default: null }), ["presets", "x", "brain", "vision"], "vision");
+		const button = target.querySelector('button[role="switch"]') as HTMLButtonElement;
+		expect(button.textContent?.trim()).toBe("Not set");
+		expect(button.getAttribute("aria-checked")).toBe("false");
+		button.click();
+		flushSync();
+		expect(edits()).toEqual([
+			{ type: "set_config_value", path: ["presets", "x", "brain", "vision"], value: true, version: "v1" },
+		]);
+		ack(["presets", "x", "brain", "vision"], { ...configEditor.values, presets: { x: { brain: { vision: false } } } });
+		expect(button.textContent?.trim()).toBe("Off");
+	});
+
+	it("a switch that always has a value says Off when off", () => {
+		configEditor.values = { ...configEditor.values, workflow: { max_parallel: 6, flag: false } };
+		show(node({ kind: "bool", has_default: true, default: false }), ["workflow", "flag"], "flag");
+		expect((target.querySelector('button[role="switch"]') as HTMLButtonElement).textContent?.trim()).toBe("Off");
+	});
+
 	it("Escape drops a draft and stays in Settings; with nothing to drop it goes on", () => {
 		show(node({ kind: "int", minimum: 1, maximum: 16 }), ["workflow", "max_parallel"], "max_parallel");
 		const seen: string[] = [];

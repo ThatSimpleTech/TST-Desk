@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 
 from tests.catalog_helpers import catalog_config_yaml
+from tstd import model_vision
 from tstd.config import ModelConfig, cached_config
 from tstd.context import calibration as calibration_module
 from tstd.context.calibration import CalibrationKey, CalibrationStore
@@ -181,6 +182,24 @@ def _no_token_calibration_from_canned_usage(monkeypatch: pytest.MonkeyPatch) -> 
     assert path is None or not any(
         path.resolve().is_relative_to(real) for real in _REAL_USER_DATA_DIRS
     ), f"a test pointed token calibration at the real data folder: {path}"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_vision_store(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Each test starts with no host's word on image input (TD-5435).
+
+    The store is daemon-wide and tests share mock endpoints, so an answer one
+    test's listing taught would decide another's tier. A daemon started
+    in-process turns persistence on for this per-test store, in the test's
+    own data dir; the teardown fails a test that pointed it at the
+    developer's real data folder, as for token calibration.
+    """
+    monkeypatch.setattr(model_vision, "_PROCESS_STORE", model_vision.VisionStore())
+    yield
+    path = model_vision.process_vision_store().path
+    assert path is None or not any(
+        path.resolve().is_relative_to(real) for real in _REAL_USER_DATA_DIRS
+    ), f"a test pointed the model vision store at the real data folder: {path}"
 
 
 @pytest.fixture(autouse=True)

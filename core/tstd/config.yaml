@@ -273,6 +273,89 @@ model_refresh:
   auto: true
   every_hours: 24
 
+# Models that take images, for a tier with no `vision:` line (TD-5435). Such
+# a tier takes images when its host's model list says the model does (read
+# by the refresh above, by Add a model's list, or from a local server's
+# /v1/models), and otherwise when its model name matches one of these. The
+# name is compared without its provider/ prefix, ignoring case; * and ? are
+# wildcards. Only families whose every model reads images are listed. A
+# tier's own `vision: true` or `vision: false` always wins; set
+# `vision_models: []` to stop matching names.
+vision_models:
+  # OpenAI: GPT-4o, GPT-4.1, GPT-5, o1, o3, o4-mini (not o1-mini or o3-mini)
+  - gpt-4o
+  - gpt-4o-mini
+  - gpt-4o-20??-??-??
+  - gpt-4o-mini-20??-??-??
+  - chatgpt-4o-latest
+  - gpt-4.1*
+  - gpt-5
+  - gpt-5-mini
+  - gpt-5-nano
+  - gpt-5-20??-??-??
+  - gpt-5-mini-20??-??-??
+  - gpt-5-nano-20??-??-??
+  - gpt-5-chat*
+  - gpt-5-codex*
+  - gpt-5-pro*
+  - gpt-5.?*
+  - o1
+  - o1-20??-??-??
+  - o3
+  - o3-20??-??-??
+  - o3-pro*
+  - o4-mini
+  - o4-mini-20??-??-??
+  # Anthropic: Claude 3, 3.5 Sonnet, 3.7 Sonnet, and every Claude 4 and later
+  - claude-3-opus*
+  - claude-3-sonnet*
+  - claude-3-haiku*
+  - claude-3-5-sonnet*
+  - claude-3.5-sonnet*
+  - claude-3-7-sonnet*
+  - claude-3.7-sonnet*
+  - claude-opus-*
+  - claude-sonnet-*
+  - claude-haiku-*
+  # Google: Gemini 1.5, 2.0 Flash, 2.5 and 3 (not the speech models), and
+  # Gemma 3 from 4B up
+  - gemini-1.5-pro*
+  - gemini-1.5-flash*
+  - gemini-2.0-flash*
+  - gemini-2.5-pro
+  - gemini-2.5-flash
+  - gemini-2.5-flash-lite
+  - gemini-2.5-pro-preview-??-??
+  - gemini-2.5-flash-preview-??-??
+  - gemini-2.5-flash-lite-preview-??-??
+  - gemini-2.5-flash-image*
+  - gemini-3-pro*
+  - gemini-3-flash*
+  - gemma-3-4b*
+  - gemma-3-12b*
+  - gemma-3-27b*
+  - gemma3
+  - gemma3:latest
+  - gemma3:4b*
+  - gemma3:12b*
+  - gemma3:27b*
+  # xAI: Grok 4
+  - grok-4*
+  # Meta: Llama 4
+  - llama-4-*
+  - llama4
+  - llama4:*
+  # Open vision models: any name with -vision (Llama 3.2 Vision, Phi-3.5
+  # Vision, Granite Vision, Grok 2 Vision), Qwen-VL, Pixtral, LLaVA,
+  # MiniCPM-V, Moondream
+  - "*-vision*"
+  - qwen*vl*
+  - pixtral*
+  - llava*
+  - bakllava*
+  - minicpm-v*
+  - moondream*
+
 # Shell commands that run without asking (TD-5103). Only these built-in
 # read-only entries can be listed: delete lines to shrink the list, or set
 # enabled: false to have every shell command ask. A command qualifies only

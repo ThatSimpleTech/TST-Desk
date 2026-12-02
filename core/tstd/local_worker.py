@@ -14,6 +14,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 from .config import FastConfig, ModelConfig, TierConfig, apply_credential_host
+from .model_vision import takes_images
 from .protocol import TierState, ToolCall
 from .router import TIER_NAMES, TierName
 from .session import Session
@@ -160,7 +161,7 @@ def tier_state_event(session: Session, config: ModelConfig) -> TierState:
         pending_preset=session.pending_preset,
         hosts=hosts,
         plan=session.router.plan_mode,
-        vision=tier_cfg.vision,
+        vision=takes_images(config, tier_cfg),
         fallbacks=fallbacks,
         effort=session.router.effort,
         fast=session.router.fast,

@@ -27,6 +27,10 @@ What it will not do, each a way a guess would land in config:
   otherwise the hand-set number is the truth;
 - price a backup from its primary's card or the other way round. Each entry
   is refreshed from its own slug at its own host (TD-5120).
+
+Each list fetched here also tells ``model_vision`` which models take images
+(TD-5435). That answer is not written to config: a tier with no ``vision``
+line follows it, and one that has the line keeps it.
 """
 
 from __future__ import annotations
@@ -49,6 +53,7 @@ from .config import (
 from .key_hosts import key_refusal
 from .keychain import KeychainError
 from .model_setup import default_max_output, list_endpoint_models
+from .model_vision import process_vision_store
 from .protocol import EndpointModel, EndpointModels
 
 CardStatus = Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"]
@@ -203,7 +208,8 @@ async def refresh_cards(
     """Fetch each host's list once and match every target against it.
 
     The key sent is the one the tier itself sends, and only to the host the
-    tier itself calls, checked against the saved-key rule (TD-5182).
+    tier itself calls, checked against the saved-key rule (TD-5182). What
+    each list says about image input goes to the vision store (TD-5435).
     """
     listings: dict[tuple[str, str | None], EndpointModels] = {}
     results: list[CardResult] = []
@@ -216,6 +222,7 @@ async def refresh_cards(
         key = (host, credential)
         if key not in listings:
             listings[key] = await _fetch(config, host, credential, read_key, client)
+            process_vision_store().learn(host, listings[key].models)
         results.append(match(target, host, listings[key]))
     return results
 
