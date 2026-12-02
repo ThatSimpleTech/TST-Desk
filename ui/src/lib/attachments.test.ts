@@ -92,12 +92,24 @@ describe("acceptAttachment", () => {
   });
 
   it("refuses an image on a tier set to vision: false with copy naming that setting", () => {
-    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, true);
+    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "config");
     expect(outcome.ok).toBe(false);
     if (outcome.ok) return;
     expect(outcome.refusal.code).toBe("attachment_no_vision");
     expect(outcome.refusal.message).toContain("sets vision: false");
     expect(outcome.refusal.message).not.toContain("does not report");
+  });
+
+  it("stages an image for a model not checked yet: the daemon decides, and asks its server", () => {
+    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "unchecked");
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("refuses an image when the server said nothing, naming the missing report", () => {
+    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "none");
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.refusal.message).toContain("does not report image support");
   });
 
   it("accepts JPEG, GIF, and WebP headers as images when vision is enabled", () => {

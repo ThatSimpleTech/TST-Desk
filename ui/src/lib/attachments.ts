@@ -14,7 +14,13 @@
 // Pure and DOM-free apart from TextDecoder (available in node and the
 // browser), so it unit-tests under vitest's node environment.
 
-import type { Attachment, AttachmentExtracted, AttachmentLimits, ExtractAttachment } from "./protocol";
+import type {
+  Attachment,
+  AttachmentExtracted,
+  AttachmentLimits,
+  ExtractAttachment,
+  VisionSource,
+} from "./protocol";
 
 /** Mirrors core/tstd/attachments.py. Used only until the first
  *  `boundary_update` names the workspace's real numbers. */
@@ -236,8 +242,8 @@ export function detectImageMime(bytes: Uint8Array): string | null {
 
 /** Why an image is refused, in the daemon's words (TD-5435): the tier's own
  *  `vision: false`, or a model that does not report image support. */
-function noVisionMessage(name: string, setOff: boolean): string {
-  return setOff
+function noVisionMessage(name: string, source: VisionSource): string {
+  return source === "config"
     ? `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true if the model reads images, or switch to a vision-capable preset.`
     : `${name} is an image, but the active model does not report image support. If it does read images, set vision: true on that tier in config.yaml, or switch to a vision-capable preset.`;
 }
@@ -253,15 +259,17 @@ function noVisionMessage(name: string, setOff: boolean): string {
  *  `vision` line, or with none what its model was found to take, TD-5435),
  *  PNG/JPEG/GIF/WebP pass; other binary still refuses. When false, images
  *  refuse with `attachment_no_vision` rather than the generic binary copy,
- *  worded by `imagesSetOff` (`tier_state.vision_source` is "config") as the
- *  daemon words its own. */
+ *  worded by `imagesSource` (`tier_state.vision_source`) as the daemon words
+ *  its own. An "unchecked" model's image is staged anyway: the daemon decides
+ *  on send, and asks the model's server if it must refuse, so a retry a
+ *  moment later can go through. */
 export function acceptAttachment(
   rawName: string,
   bytes: Uint8Array,
   limits: AttachmentLimits,
   staged: readonly NewAttachment[] = [],
   allowImages = false,
-  imagesSetOff = false,
+  imagesSource: VisionSource = "none",
 ): AttachmentOutcome {
   const name = safeName(rawName) || "file";
 
@@ -345,13 +353,13 @@ export function acceptAttachment(
 
   const mime = detectImageMime(bytes);
   if (mime !== null) {
-    if (!allowImages) {
+    if (!allowImages && imagesSource !== "unchecked") {
       return {
         ok: false,
         refusal: {
           name,
           code: "attachment_no_vision",
-          message: noVisionMessage(name, imagesSetOff),
+          message: noVisionMessage(name, imagesSource),
         },
       };
     }

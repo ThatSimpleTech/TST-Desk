@@ -16006,6 +16006,14 @@ From a live install: attaching an image failed with "the active model does not a
 - [x] The composer's attach check (`tier_state.vision`) follows the same answer, and an open chat is told when a refresh changes it. Settings → Configuration shows an unset `vision` as "Not set", not "Off".
 - [x] A before/after repro: a tier with no `vision` line on a scripted host whose `/v1/models` says `"vision": true` refuses the image on the base commit and takes it after.
 
+Review round 1:
+
+- [x] A tool's image (`fs_read`, a screenshot) goes to the model in a user message right after that step's tool results, in call order; the tool message carries text only, as OpenAI's Chat Completions API requires for every provider.
+- [x] An image refused before any list from the tier's server has named the model says it "hasn't been checked yet", points to Refresh from servers, and asks that server in the background, so a retry a moment later goes through.
+- [x] A loopback tier with no `slug` is judged by the one model its server last listed, so its answer holds over a restart.
+- [x] A delegated worker judges image support at the host its calls go to (credential host applied), as the parent does.
+- [x] A server that stops publishing the field keeps the last answer until Refresh from servers or an explicit `vision`; Settings → Models shows each role's answer and where it came from.
+
 See `docs/configuration.md` §2 `vision_models`.
 
 **Size:** 3 · **Status:** In review

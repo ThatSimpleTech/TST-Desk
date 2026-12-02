@@ -13,7 +13,8 @@ import base64
 import json
 import logging
 import threading
-from collections.abc import Iterator
+import time
+from collections.abc import Callable, Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, ClassVar
@@ -24,12 +25,23 @@ import yaml
 
 from tests.test_add_model import _start, _stop
 from tests.test_context_fit import _tier as _gateway_tier
+from tests.test_delegate import _parent_dispatcher
+from tests.test_delegate import _workspace as _delegate_workspace
 from tests.test_loop import mock_factory, wait_for_turn
 from tests.test_model_cards import Hosts, _config, _refresh, _tier
 from tests.test_read_tools import make_dispatcher
 from tstd import model_vision
 from tstd.attachments import AttachmentError, AttachmentLimits, decode_attachments
-from tstd.config import ModelConfig, Preset, config_from_data, default_config_yaml
+from tstd.config import (
+    CredentialConfig,
+    ModelConfig,
+    Preset,
+    TierConfig,
+    config_from_data,
+    default_config_yaml,
+)
+from tstd.context import PromptAssembler
+from tstd.cost import CostTracker
 from tstd.daemon import Daemon
 from tstd.discovery import discover_model
 from tstd.loop import agent_loop
@@ -45,9 +57,19 @@ from tstd.model_vision import (
     takes_images,
 )
 from tstd.protocol import EndpointModel, TierState
+from tstd.provider import (
+    TOOL_IMAGE_MOVED,
+    TOOL_IMAGES_INTRO,
+    ChatMessage,
+    FunctionCall,
+    ToolCall,
+    tool_images_after_results,
+)
 from tstd.router import TierRouter
 from tstd.session import QueuedUserMessage, Session, SessionRunner
+from tstd.tools.delegate import DelegateRuntime, run_worker_child
 
+JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00"
 PNG = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x01\x00\x00\x00\x01\x00\x08\x06"
 OPENROUTER = "https://openrouter.ai/api/v1"
 GATEWAY = "http://127.0.0.1:4000"
@@ -259,11 +281,25 @@ class TestResolve:
         assert not takes_images(_cfg([]), _tier("openai/gpt-4o"), VisionStore())
 
     def test_an_unknown_model_stays_off(self) -> None:
-        assert image_support(_cfg(), _tier("acme-1"), VisionStore()) == ImageSupport(False, "none")
+        store = VisionStore()
+        # No list from its server has named it: off, and not checked yet.
+        assert image_support(_cfg(), _tier("acme-1"), store) == ImageSupport(False, "unchecked")
+        # Its server listed it and said nothing about images: off, checked.
+        store.learn(OPENROUTER, [EndpointModel(id="acme-1")])
+        assert image_support(_cfg(), _tier("acme-1"), store) == ImageSupport(False, "none")
 
-    def test_a_loopback_tier_not_yet_discovered_is_off(self) -> None:
+    def test_a_loopback_tier_not_yet_discovered_is_off_until_its_server_lists(self) -> None:
         tier = _tier(None, LOCAL, None)
-        assert image_support(_cfg(["*"]), tier, VisionStore()) == ImageSupport(False, "none")
+        store = VisionStore()
+        assert image_support(_cfg(), tier, store) == ImageSupport(False, "unchecked")
+        # One model served there: it stands in for the slug discovery fills in.
+        store.learn(LOCAL, [EndpointModel(id="local-vl", vision=True)])
+        assert image_support(_cfg(), tier, store) == ImageSupport(True, "host")
+        store.learn(LOCAL, [EndpointModel(id="gemma3:27b")])
+        assert image_support(_cfg(), tier, store) == ImageSupport(True, "name")
+        # Several models: discovery would refuse to pick, and so does this.
+        store.learn(LOCAL, [EndpointModel(id="a", vision=True), EndpointModel(id="b")])
+        assert image_support(_cfg(), tier, store) == ImageSupport(False, "unchecked")
 
     def test_the_answer_is_per_host(self) -> None:
         store = _store("https://other.example/v1", "acme-1", True)
@@ -404,22 +440,30 @@ class TestLearning:
 
 
 class TestRefusal:
-    def _refuse(self, *, set_off: bool) -> str:
+    def _refuse(self, source: str) -> str:
         item = type("A", (), {"name": "shot.png", "content_b64": base64.b64encode(PNG).decode()})
         with pytest.raises(AttachmentError) as excinfo:
-            decode_attachments([item()], AttachmentLimits(), vision_set_off=set_off)
+            decode_attachments([item()], AttachmentLimits(), vision_source=source)
         assert excinfo.value.code == "attachment_no_vision"
         return excinfo.value.message
 
-    def test_a_model_that_does_not_report_it_says_so_and_how_to_force_it(self) -> None:
-        message = self._refuse(set_off=False)
+    @pytest.mark.parametrize("source", ["none", "host"])
+    def test_a_model_that_does_not_report_it_says_so_and_how_to_force_it(self, source: str) -> None:
+        message = self._refuse(source)
         assert "does not report image support" in message
         assert "set vision: true" in message
         assert "Nothing was sent." in message
 
     def test_a_tier_set_off_says_its_config_is_why(self) -> None:
-        message = self._refuse(set_off=True)
+        message = self._refuse("config")
         assert "sets vision: false" in message
+        assert "does not report" not in message
+
+    def test_a_model_not_checked_yet_says_so_and_where_to_refresh(self) -> None:
+        message = self._refuse("unchecked")
+        assert "hasn't been checked yet" in message
+        assert "Refresh from servers in Settings → Models" in message
+        assert "set vision: true" in message
         assert "does not report" not in message
 
 
@@ -461,9 +505,10 @@ def server() -> Iterator[tuple[str, type[_Server]]]:
         httpd.server_close()
 
 
-def _config_text(base_url: str, slug: str, vision: str = "") -> str:
+def _config_text(base_url: str, slug: str | None, vision: str = "") -> str:
+    named = f"      slug: {slug}\n" if slug is not None else ""
     tier = (
-        f"      slug: {slug}\n      base_url: {base_url}\n{vision}"
+        f"{named}      base_url: {base_url}\n{vision}"
         "      input_price: 0.0\n      output_price: 0.0\n      cache_read_price: 0.0\n"
         "      context_window: 32768\n      max_output_tokens: 4096\n"
     )
@@ -471,6 +516,15 @@ def _config_text(base_url: str, slug: str, vision: str = "") -> str:
         f"    {r}:\n{tier}" for r in ("brain", "worker", "validator")
     )
     return default_config_yaml().replace("\npresets: {}\n", "\n" + block, 1) + "active_preset: m\n"
+
+
+async def _until(done: Callable[[], bool]) -> None:
+    """Wait up to 5 s for a background check to land; fail rather than hang."""
+    for _ in range(250):
+        if done():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError("the background check did not land")
 
 
 class _Chat:
@@ -563,7 +617,7 @@ class TestDaemon:
         finally:
             await chat.daemon._shutdown()
 
-    async def test_an_unknown_model_is_refused_with_no_request(
+    async def test_an_unchecked_model_is_refused_then_asked_and_a_retry_goes_through(
         self, tmp_path: Path, server: tuple[str, type[_Server]]
     ) -> None:
         base_url, handler = server
@@ -571,13 +625,106 @@ class TestDaemon:
         data, workspace = _setup(tmp_path, _config_text(base_url, "acme-omni-1"))
         chat = await _Chat.open(data, workspace)
         try:
-            assert chat.vision_reported() == [False]
+            assert chat.last_tier_state().vision_source == "unchecked"
             reply = await chat.send_image()
             assert reply is not None and reply["code"] == "attachment_no_vision"
-            assert "does not report image support" in reply["message"]
-            # The send never asked the host: it is a list only a refresh reads.
-            assert handler.hits == []
+            assert "hasn't been checked yet" in reply["message"]
             assert chat.sent == []
+            # The refusal did not wait on the server; the check runs behind it.
+            await _until(lambda: process_vision_store().known(base_url, "acme-omni-1") is True)
+            # The same list a refresh reads (a server with no windows is asked
+            # for /model/info too, TD-5189), and nothing else.
+            assert handler.hits[0] == "/v1/models"
+            assert set(handler.hits) <= {"/v1/models", "/v1/model/info"}
+            await _until(lambda: chat.vision_reported() == [False, True])
+            assert await chat.send_image() is None
+            assert len(chat.sent) == 1
+        finally:
+            await chat.daemon._shutdown()
+
+    async def test_a_model_its_server_says_nothing_about_is_not_asked_again(
+        self, tmp_path: Path, server: tuple[str, type[_Server]]
+    ) -> None:
+        base_url, handler = server
+        handler.body = {"data": [{"id": "acme-text"}]}
+        data, workspace = _setup(tmp_path, _config_text(base_url, "acme-text"))
+        chat = await _Chat.open(data, workspace)
+        try:
+            await chat.ask({"type": "refresh_model_cards", "preset": "m"})
+            assert chat.last_tier_state().vision_source == "none"
+            hits = len(handler.hits)
+            reply = await chat.send_image()
+            assert reply is not None and "does not report image support" in reply["message"]
+            await asyncio.sleep(0.2)
+            assert len(handler.hits) == hits
+        finally:
+            await chat.daemon._shutdown()
+
+    async def test_a_refresh_forgets_an_answer_the_server_stopped_giving(
+        self, tmp_path: Path, server: tuple[str, type[_Server]]
+    ) -> None:
+        base_url, handler = server
+        handler.body = {"data": [{"id": "acme-omni-1", "vision": True}]}
+        data, workspace = _setup(tmp_path, _config_text(base_url, "acme-omni-1"))
+        chat = await _Chat.open(data, workspace)
+        try:
+            await chat.daemon._refresh_model_cards("m", None, auto=True)
+            assert chat.last_tier_state().vision is True
+            handler.body = {"data": [{"id": "acme-omni-1"}]}
+            # The background pass keeps the last answer...
+            await chat.daemon._refresh_model_cards("m", None, auto=True)
+            assert chat.last_tier_state().vision is True
+            # ...the person's own Refresh replaces it with "not said".
+            await chat.ask({"type": "refresh_model_cards", "preset": "m"})
+            assert chat.last_tier_state().vision is False
+            assert chat.last_tier_state().vision_source == "none"
+        finally:
+            await chat.daemon._shutdown()
+
+    async def test_settings_says_what_an_unset_vision_comes_to(
+        self, tmp_path: Path, server: tuple[str, type[_Server]]
+    ) -> None:
+        base_url, handler = server
+        handler.body = {"data": [{"id": "acme-omni-1", "vision": True}]}
+        data, workspace = _setup(tmp_path, _config_text(base_url, "acme-omni-1"))
+        chat = await _Chat.open(data, workspace)
+        try:
+            state = await chat.ask({"type": "get_setup_state"})
+            assert state is not None
+            assert state["tier_cards"]["brain"]["vision_source"] == "unchecked"
+            state = await chat.ask({"type": "refresh_model_cards", "preset": "m"})
+            assert state is not None
+            card = state["tier_cards"]["brain"]
+            assert (card["vision"], card["vision_source"]) == (True, "host")
+        finally:
+            await chat.daemon._shutdown()
+
+    async def test_a_loopback_tier_with_no_slug_keeps_its_answer_over_a_restart(
+        self,
+        tmp_path: Path,
+        server: tuple[str, type[_Server]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        base_url, handler = server
+        handler.body = {"data": [{"id": "local-vl", "vision": True}]}
+        data, workspace = _setup(tmp_path, _config_text(base_url, None))
+        chat = await _Chat.open(data, workspace)
+        try:
+            reply = await chat.send_image()
+            assert reply is not None and "hasn't been checked yet" in reply["message"]
+            await _until(lambda: process_vision_store().served_model(base_url) == "local-vl")
+            await _until(lambda: chat.vision_reported()[-1:] == [True])
+            assert await chat.send_image() is None
+        finally:
+            await chat.daemon._shutdown()
+        # A new process: the slug is unset again until a turn discovers it.
+        monkeypatch.setattr(model_vision, "_PROCESS_STORE", VisionStore())
+        hits = len(handler.hits)
+        chat = await _Chat.open(data, workspace)
+        try:
+            assert chat.last_tier_state().vision is True
+            assert await chat.send_image() is None
+            assert len(handler.hits) == hits
         finally:
             await chat.daemon._shutdown()
 
@@ -746,3 +893,168 @@ class TestLoop:
         assert [part["type"] for part in tool[0].content] == ["text", "image_url"]
         reported = [e.vision for e in session.event_log.all_events if isinstance(e, TierState)]
         assert reported and all(reported)
+
+    async def test_tool_messages_carry_text_and_the_images_follow_in_call_order(
+        self, tmp_path: Path
+    ) -> None:
+        """OpenAI takes only text in a tool message; the images go in a user message after."""
+        (tmp_path / "a.png").write_bytes(PNG)
+        (tmp_path / "b.jpg").write_bytes(JPEG)
+        mock = MockProvider(
+            sequences={
+                "gateway-model": [
+                    Script(
+                        kind="tool_call",
+                        tool_batch=(
+                            ("fs_read", json.dumps({"path": "a.png"})),
+                            ("fs_read", json.dumps({"path": "b.jpg"})),
+                        ),
+                    ),
+                    Script(kind="stream", content="Two pictures."),
+                ]
+            }
+        )
+        tier = _gateway_tier().model_copy(update={"vision": True})
+        config = ModelConfig(
+            presets={"t": Preset(brain=tier, worker=tier, validator=tier)}, active_preset="t"
+        )
+        # Both images in one request (the default keeps only the newest).
+        config.computer_use.max_prompt_images = 2
+        session = Session(str(tmp_path))
+        dispatcher = make_dispatcher(tmp_path)
+        runner = SessionRunner(
+            session,
+            loop_factory=lambda s: agent_loop(
+                s,
+                TierRouter(),
+                mock_factory(mock),
+                config,
+                tool_registry=dispatcher.registry,
+                tool_dispatcher=dispatcher,
+            ),
+        )
+        await runner.start()
+        try:
+            await session.add_user_message("Look at both.")
+            turn = await wait_for_turn(session, 1, 15.0)
+            assert turn.failed is False
+        finally:
+            await runner.cancel()
+        sent = mock.calls[1].to_dict()["messages"]
+        tools = [i for i, m in enumerate(sent) if m["role"] == "tool"]
+        assert len(tools) == 2
+        for i in tools:
+            assert isinstance(sent[i]["content"], str)
+            assert TOOL_IMAGE_MOVED in sent[i]["content"]
+        after = sent[tools[-1] + 1]
+        assert after["role"] == "user"
+        kinds = [part["type"] for part in after["content"]]
+        assert kinds == ["text", "text", "image_url", "text", "image_url"]
+        urls = [
+            part["image_url"]["url"] for part in after["content"] if part["type"] == "image_url"
+        ]
+        assert urls == [
+            "data:image/png;base64," + base64.b64encode(PNG).decode(),
+            "data:image/jpeg;base64," + base64.b64encode(JPEG).decode(),
+        ]
+        assert after["content"][1]["text"] == "From fs_read (call call_mock_1):"
+        assert after["content"][3]["text"] == "From fs_read (call call_mock_2):"
+        # Nothing else in the body carries an image in a tool message.
+        assert not any(
+            isinstance(m.get("content"), list)
+            and any(part.get("type") == "image_url" for part in m["content"])
+            for m in sent
+            if m["role"] == "tool"
+        )
+
+
+def test_a_request_with_no_tool_images_is_unchanged() -> None:
+    messages = [
+        ChatMessage(role="system", content="s"),
+        ChatMessage(role="user", content=[{"type": "text", "text": "hi"}, _image_url()]),
+        ChatMessage(role="tool", content="plain", tool_call_id="c1"),
+    ]
+    assert tool_images_after_results(messages) == messages
+
+
+def test_the_images_follow_their_own_run_of_results() -> None:
+    """Each assistant step's images come right after that step's results."""
+    call = ToolCall(id="c1", function=FunctionCall(name="desktop_screenshot", arguments="{}"))
+    messages = [
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(
+            role="tool", content=[{"type": "text", "text": "shot"}, _image_url()], tool_call_id="c1"
+        ),
+        ChatMessage(role="assistant", content="I see it."),
+    ]
+    out = tool_images_after_results(messages)
+    assert [m.role for m in out] == ["assistant", "tool", "user", "assistant"]
+    assert out[1].content == f"shot\n{TOOL_IMAGE_MOVED}"
+    assert isinstance(out[2].content, list)
+    assert out[2].content[0]["text"] == TOOL_IMAGES_INTRO
+    assert out[2].content[1]["text"] == "From desktop_screenshot (call c1):"
+    # The stored conversation is not touched.
+    assert isinstance(messages[1].content, list)
+
+
+def _image_url() -> dict[str, Any]:
+    return {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
+
+
+# ── A delegated worker ────────────────────────────────────────────────────
+
+
+async def test_a_worker_child_judges_images_at_its_credentials_host(tmp_path: Path) -> None:
+    """The parent applies the credential host; the child must judge the same endpoint."""
+    workspace = _delegate_workspace(tmp_path)
+    (workspace / "shot.png").write_bytes(PNG)
+    parent = Session(str(workspace))
+    dispatcher = _parent_dispatcher(workspace)
+    mock = MockProvider(
+        sequences={
+            "acme-omni-1": [
+                Script(
+                    kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "shot.png"}'
+                ),
+                Script(kind="text", content="A picture."),
+            ]
+        }
+    )
+
+    def tier(slug: str) -> TierConfig:
+        return TierConfig(
+            slug=slug,
+            base_url="http://mock.local/v1",
+            credential="acme",
+            input_price=0.0,
+            output_price=0.0,
+            cache_read_price=0.0,
+            context_window=100_000,
+            max_output_tokens=1_000,
+        )
+
+    config = ModelConfig(
+        presets={"t": Preset(brain=tier("b"), worker=tier("acme-omni-1"), validator=tier("v"))},
+        active_preset="t",
+        credentials={"acme": CredentialConfig(name="Acme", base_url="https://acme.example/v1")},
+    )
+    # The list was read from the credential's host, where the calls go.
+    process_vision_store().learn(
+        "https://acme.example/v1", [EndpointModel(id="acme-omni-1", vision=True)]
+    )
+    parent.cost_tracker = CostTracker(config)
+
+    async def factory() -> MockProvider:
+        return mock
+
+    parent.delegate_runtime = DelegateRuntime(
+        provider_factory=factory,
+        config=config,
+        dispatcher=dispatcher,
+        assembler=PromptAssembler(parent.workspace_path),
+        session_start=time.time(),
+    )
+    await run_worker_child(parent=parent, task="Look at shot.png")
+    tool = [m for m in mock.calls[1].messages if m.role == "tool"]
+    assert isinstance(tool[0].content, list), tool[0].content
+    assert [part["type"] for part in tool[0].content] == ["text", "image_url"]

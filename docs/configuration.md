@@ -1084,15 +1084,26 @@ answer comes from, in order:
    containing `image` (or its older `architecture.modality`, such as
    `text+image->text`), a `"vision": true` or `false` on an OpenAI-compatible
    `/v1/models` row, or LiteLLM's `model_info.supports_vision`, on the row or
-   from the gateway's `/model/info`. The list is read only when TST Desk
-   already asks for it: the model refresh (Settings' **Refresh from servers**,
-   and the background pass in `model_refresh` above), the Add a model list and
+   from the gateway's `/model/info`. The list is read when TST Desk asks for
+   it anyway: the model refresh (Settings' **Refresh from servers**, and the
+   background pass in `model_refresh` above), the Add a model list and
    **Find models on this computer**, and a loopback tier's model discovery
-   (§3.4). No request is made to answer this question, and a message never
-   waits on one. The last answer for each server URL and model is kept in
+   (§3.4). One more case asks: an image refused because no list from the
+   tier's server has named the model yet. The refusal says the model "hasn't
+   been checked yet", and the server is asked for its list in the background,
+   so sending again a moment later follows the answer. A message never waits
+   on a request.
+
+   The last answer for each server URL and model is kept in
    `model-vision.json` in the data folder, so it holds after a restart; a
-   later list that says otherwise replaces it. A model the list does not
-   mention, or mentions with no word on images, keeps the answer it had.
+   later list that says otherwise replaces it. A server that stops
+   publishing the field (a row with no word on images) keeps the last answer
+   until you press **Refresh from servers**, which takes the row as it is
+   now, or set `vision` on the tier yourself. The background pass and the
+   other lists keep it. A list that names exactly one model also records it
+   as the model served at that URL, so a loopback tier with no `slug` (§3.4)
+   is judged by that model from the first message after a restart, before
+   its first turn has discovered the model again.
 2. **Its name**, when no list has said: the name with any `provider/` prefix
    removed, in any capitals, matched against these patterns (`*` and `?` are
    wildcards, as in `deferred_tools`). The shipped list (see `config.yaml`)
@@ -1108,6 +1119,9 @@ answer comes from, in order:
 `vision: true` or `vision: false` on a tier always wins over both, so a
 config that sets it behaves as it did. The chat's attach button and the
 daemon's check follow the same answer, and so does `fs_read` (TD-5130).
+Settings → Models shows each role's answer under its model card, and where
+it came from: "Images: on. Its server lists the model as taking images;
+vision is not set.", or "off until checked" while no list has named it.
 
 <!-- verify: model -->
 ```yaml
@@ -3496,7 +3510,7 @@ included. A child's approval cards park on the session like a single delegate's.
 
 **Text files, documents, and images when the active tier has vision.** A file that is not valid
 UTF-8, or that contains a NUL byte, is refused as binary, unless it is a PDF, DOCX or XLSX. A
-compiled binary and a UTF-16 text file land here. PNG, JPEG, GIF, and WebP are accepted when the active tier takes images: it sets `vision: true`, or sets no `vision` and its model takes images (§2 `vision_models`, TD-5435). Otherwise the image is refused, and the message says whether the tier's `vision: false` or the model's lack of reported image support is why.
+compiled binary and a UTF-16 text file land here. PNG, JPEG, GIF, and WebP are accepted when the active tier takes images: it sets `vision: true`, or sets no `vision` and its model takes images (§2 `vision_models`, TD-5435). Otherwise the image is refused, and the message says why: the tier's `vision: false`, a model that does not report image support, or one that hasn't been checked yet (its server is then asked, so sending again a moment later can go through).
 The bytes are kept as they are. A file over `max_file_bytes` is refused whole.
 
 **PDF, DOCX and XLSX are sent as their text (TD-5131).** The daemon extracts it on this machine,
@@ -3665,6 +3679,11 @@ not its name. The tier that reads the result decides what comes back:
 | PNG, JPEG, GIF, WebP (up to 4 MB) | The image, as an image the model sees, after one line naming it | A refusal that says the model does not take images |
 | PDF | Page text under `── page N ──` markers. `page_images: true` adds images of the pages read (at most 5, and at most `computer_use.max_prompt_images`) | Page text; asking for page images says why there are none |
 | `.ipynb` (nbformat 4) | Each cell's source, then its stream, result and error outputs as text (colour codes stripped). Image and HTML-only outputs are named, not shown | Same |
+
+An image a tool returns (`fs_read`, a screenshot) is sent to the model in a user message right
+after that step's tool results, in the order the calls were made, each under a line naming its
+call; the tool result itself carries only text and says the image follows. OpenAI's Chat
+Completions API takes only text in a tool message, so an image there fails the request (TD-5435).
 
 A PDF read takes `pages`: one page (`"3"`) or a range (`"1-5"`). Empty reads the first 10 pages;
 a range is cut to 20 pages and the result names the next range to ask for. The text also stops

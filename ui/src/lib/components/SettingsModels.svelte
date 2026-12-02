@@ -15,7 +15,7 @@
 		editTarget,
 		roleView,
 	} from "../settings.svelte.js";
-	import { cardLine, cardNote } from "../model-card";
+	import { cardLine, cardNote, imagesLine } from "../model-card";
 	import { modelLabel } from "../effort";
 	import { MODELS_DOC_URL, openDoc } from "../docs-links";
 	import { openAddModel } from "../onboarding.svelte.js";
@@ -264,6 +264,9 @@
 			{#if cardNote(roles.cards[tier])}
 				<p class="hint role">{cardNote(roles.cards[tier])}</p>
 			{/if}
+			{#if imagesLine(roles.cards[tier])}
+				<p class="hint role">{imagesLine(roles.cards[tier])}</p>
+			{/if}
 		{/if}
 	{/each}
 	<div class="actions">
@@ -279,7 +282,8 @@
 	<p class="hint">
 		Asks each role's server for its model card and saves the prices, context size and output
 		limit it lists. A server on this computer only sets the context size when it says what it
-		serves. New chats use them; open chats keep theirs.
+		serves. New chats use them; open chats keep theirs. It also reads whether each model takes
+		images, which a role with no vision setting follows; that is not saved to config.yaml.
 	</p>
 	{#if TIERS.some((t) => isDiscovered(t))}
 		<p class="hint">

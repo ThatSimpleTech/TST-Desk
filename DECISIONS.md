@@ -22471,3 +22471,35 @@ that on by default for any model that supports it").
 asking the host on the send (a send would wait on the network); writing
 the detected value into config (it would stop following the model).
 
+## 2026-12-02 — TD-5435: review round 1 (Class B)
+
+- **Tool images go in a user message on the wire.** OpenAI's Chat
+  Completions reference says of a tool message's content parts: "For tool
+  messages, only type `text` is supported." With images on by default, an
+  OpenAI-hosted tier's `fs_read` of a picture would have failed, and kept
+  failing while that message stayed in history. `ChatCompletionRequest`
+  now moves each tool result's image parts into one user message after
+  that step's results, in call order, each under a line naming its call,
+  and leaves a line in the result saying the image follows. Only the
+  request body changes: the stored conversation, the image cap, compaction
+  and the history are as they were, and the body is built the same way
+  each time, so a prompt cache holds. Rejected: a flagged user message in
+  the stored conversation, which every turn-counting path would have had
+  to learn to skip.
+- **"Not checked yet" is its own answer, and it asks.** The source is
+  `unchecked` until a list from the tier's server names the model, and
+  `none` once one has with no word on images. An image refused while
+  `unchecked` says so, points to Refresh from servers, and starts one
+  background request for that server's model list (the same request,
+  key rule and machine policy as a refresh; nothing written to config).
+  The composer stages such an image instead of refusing it, so the daemon
+  can decide and ask. One request per host and model at a time.
+- **A slugless loopback tier is judged by its served model.** A list that
+  names exactly one model records it as served at that URL (kept in
+  `model-vision.json`), the same rule discovery uses to pick a model.
+- **A silent row keeps the answer, except on the person's Refresh.** The
+  background pass, discovery and the walkthrough lists keep an answer a
+  row no longer gives; Settings' Refresh replaces it with "not said".
+- **Settings shows the answer.** `tier_cards` gains `vision` and
+  `vision_source` (additive), shown under each role's card.
+

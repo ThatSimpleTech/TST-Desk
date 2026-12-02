@@ -187,23 +187,32 @@ def _decode_text(name: str, raw: bytes) -> str:
         raise binary from e
 
 
-def _no_vision_refusal(name: str, *, set_off: bool) -> AttachmentError:
-    """Why an image is refused: the tier's own ``vision: false``, or no sign the model reads one.
+def _no_vision_refusal(name: str, *, source: str) -> AttachmentError:
+    """Why an image is refused, by what decided the tier takes none (TD-5435).
 
-    With no ``vision`` line a tier takes images when its host's model list
-    or its name says the model does (TD-5435), so the refusal says the model
-    does not report it, and how to turn images on if it does read them.
+    *source* is ``model_vision.image_support``'s: ``config`` (the tier's own
+    ``vision: false``), ``unchecked`` (no list from its server has named the
+    model yet; the daemon asks it now), or what its server said (``host``,
+    ``none``).
     """
-    if set_off:
+    if source == "config":
         why = "the active model's tier sets vision: false in config.yaml"
-        fix = "Set it to true if the model reads images"
+        fix = "Set it to true if the model reads images, or switch to a vision-capable preset"
+    elif source == "unchecked":
+        why = (
+            "whether the active model takes images hasn't been checked yet. Its server is "
+            "being asked now: send it again in a moment, or press Refresh from servers in "
+            "Settings → Models"
+        )
+        fix = "To turn images on yourself, set vision: true on that tier in config.yaml"
     else:
         why = "the active model does not report image support"
-        fix = "If it does read images, set vision: true on that tier in config.yaml"
+        fix = (
+            "If it does read images, set vision: true on that tier in config.yaml, or "
+            "switch to a vision-capable preset"
+        )
     return AttachmentError(
-        "attachment_no_vision",
-        f"{name} is an image, but {why}. {fix}, or switch to a vision-capable "
-        "preset. Nothing was sent.",
+        "attachment_no_vision", f"{name} is an image, but {why}. {fix}. Nothing was sent."
     )
 
 
@@ -212,13 +221,12 @@ def decode_attachments(
     limits: AttachmentLimits,
     *,
     allow_images: bool = False,
-    vision_set_off: bool = False,
+    vision_source: str = "none",
 ) -> list[DecodedAttachment]:
     """Decode and vet every attachment on a message, or refuse the message.
 
-    *vision_set_off* says images are off because the tier's config says
-    so, rather than because its model does not report them; it only
-    changes the refusal's words.
+    *vision_source* is what decided the active tier takes no images
+    (TD-5435); it only changes the refusal's words.
     """
     if not items:
         return []
@@ -272,7 +280,7 @@ def decode_attachments(
         mime = detect_image_mime(raw)
         if mime is not None:
             if not allow_images:
-                raise _no_vision_refusal(name, set_off=vision_set_off)
+                raise _no_vision_refusal(name, source=vision_source)
             decoded.append(
                 DecodedAttachment(
                     name=name,

@@ -2192,7 +2192,7 @@ export interface TierState extends DaemonEvent {
   /** TD-5435: what decided `vision`: the tier's own line ("config"), its server's
    *  model list ("host"), its name in `vision_models` ("name"), or nothing ("none").
    *  Omitted by older daemons. */
-  vision_source?: "config" | "host" | "name" | "none";
+  vision_source?: VisionSource;
   /** Tiers this turn moved to a backup endpoint (TD-5120): tier → 1-based
    *  position in its `fallbacks`. `model_slugs` and `hosts` already name the
    *  backup. Omitted by older daemons — treat as none. */
@@ -3033,6 +3033,10 @@ export type CardStatus =
   | "no_slug"
   | "write_failed";
 
+/** TD-5435: what decided whether a tier takes images. "none": its server's list
+ *  named the model and said nothing; "unchecked": no list from its server has. */
+export type VisionSource = "config" | "host" | "name" | "none" | "unchecked";
+
 export interface TierCard {
   input_price: number;
   output_price: number;
@@ -3044,6 +3048,9 @@ export interface TierCard {
   /** SETMODEL-02: the other entries this role shares through a YAML anchor
    *  ("preset.role", or "preset" for a whole model). Additive. */
   shared_with?: string[];
+  /** TD-5435: whether this role takes images now, and what decided it. Additive. */
+  vision?: boolean;
+  vision_source?: VisionSource;
 }
 
 export interface CredentialSummary {

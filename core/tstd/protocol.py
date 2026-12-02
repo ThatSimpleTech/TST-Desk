@@ -3170,8 +3170,12 @@ class CostUpdate(DaemonEvent):
     cost_by_tier: dict[str, float] = Field(default_factory=dict)
 
 
-VisionSource = Literal["config", "host", "name", "none"]
-"""What decided whether a tier takes images (TD-5435): ``model_vision.image_support``."""
+VisionSource = Literal["config", "host", "name", "none", "unchecked"]
+"""What decided whether a tier takes images (TD-5435): ``model_vision.image_support``.
+
+``none``: its server's list named the model and said nothing about images.
+``unchecked``: no list from its server has named the model yet.
+"""
 
 
 class TierState(DaemonEvent):
@@ -3206,8 +3210,9 @@ class TierState(DaemonEvent):
     # or, with none, what its model was found to take (TD-5435). Default false.
     vision: bool = False
     # TD-5435: what decided ``vision``: the tier's own line, its host's model
-    # list, its name in ``vision_models``, or nothing (off). The composer
-    # words its refusal by it. Additive.
+    # list, its name in ``vision_models``, or nothing (off: said nothing, or
+    # not asked yet). The composer words its refusal by it, and leaves an
+    # unchecked one to the daemon, which asks. Additive.
     vision_source: VisionSource = "none"
     # Tiers this turn moved to a backup endpoint (TD-5120): tier name →
     # 1-based position in its ``fallbacks`` list. ``model_slugs`` and
@@ -4204,6 +4209,10 @@ class TierCard(BaseModel):
     # SETMODEL-02: the other entries this role shares through a YAML anchor
     # ("preset.role", or "preset" for a whole model). Additive.
     shared_with: list[str] = Field(default_factory=list)
+    # TD-5435: whether this role takes images now, and what decided it, so
+    # Settings can say what an unset ``vision`` comes to. Additive.
+    vision: bool = False
+    vision_source: VisionSource = "none"
 
 
 class CredentialSummary(BaseModel):

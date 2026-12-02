@@ -25,7 +25,7 @@ import type {
   FolderTrustLocalFile,
   DaemonEventUnion,
   EffortLevel,
-  TierState,
+  VisionSource,
 } from "./protocol";
 import { windowBindSessionId } from "./window-bind";
 import { trustMessage } from "./workspace-trust";
@@ -105,7 +105,7 @@ export const session = $state({
   /** Active tier accepts image attachments (TD-4705). False until tier_state. */
   vision: false,
   /** What decided `vision` (TD-5435): the composer's refusal names config only when it was. */
-  visionSource: "none" as NonNullable<TierState["vision_source"]>,
+  visionSource: "none" as VisionSource,
   /** A turn is owed (TD-1721). The daemon refuses a preset switch then. */
   turnActive: false,
   /** Last context_usage (TD-5109). Null until the loop has measured one. */

@@ -30,7 +30,9 @@ What it will not do, each a way a guess would land in config:
 
 Each list fetched here also tells ``model_vision`` which models take images
 (TD-5435). That answer is not written to config: a tier with no ``vision``
-line follows it, and one that has the line keeps it.
+line follows it, and one that has the line keeps it. ``check_vision`` asks
+one tier's host for the same list for that alone, when an image was refused
+before the host had ever been asked.
 """
 
 from __future__ import annotations
@@ -204,12 +206,15 @@ async def refresh_cards(
     read_key: KeyReader,
     *,
     client: httpx.AsyncClient | None = None,
+    forget_silent: bool = False,
 ) -> list[CardResult]:
     """Fetch each host's list once and match every target against it.
 
     The key sent is the one the tier itself sends, and only to the host the
     tier itself calls, checked against the saved-key rule (TD-5182). What
-    each list says about image input goes to the vision store (TD-5435).
+    each list says about image input goes to the vision store (TD-5435);
+    *forget_silent* (the person's own Refresh) lets a row that no longer
+    says replace an earlier answer.
     """
     listings: dict[tuple[str, str | None], EndpointModels] = {}
     results: list[CardResult] = []
@@ -222,10 +227,32 @@ async def refresh_cards(
         key = (host, credential)
         if key not in listings:
             listings[key] = await _fetch(config, host, credential, read_key, client)
-            process_vision_store().learn(host, listings[key].models)
+            process_vision_store().learn(host, listings[key].models, forget_silent=forget_silent)
         results.append(match(target, host, listings[key]))
     await process_vision_store().save()
     return results
+
+
+async def check_vision(
+    config: ModelConfig,
+    tier: TierConfig,
+    read_key: KeyReader,
+    *,
+    client: httpx.AsyncClient | None = None,
+) -> str | None:
+    """Ask *tier*'s host for its model list, for image support only (TD-5435).
+
+    The same request, key and saved-key rule as a refresh; nothing is
+    written to config. Returns the fetch's error, or ``None``. A tier with
+    no slug is asked too: its loopback server's list says which model it
+    serves.
+    """
+    host = resolve_base_url(config, tier).rstrip("/")
+    listing = await _fetch(config, host, resolve_credential_id(tier, config), read_key, client)
+    store = process_vision_store()
+    store.learn(host, listing.models)
+    await store.save()
+    return listing.error
 
 
 async def _fetch(

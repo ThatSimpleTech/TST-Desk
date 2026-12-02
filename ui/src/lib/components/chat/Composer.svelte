@@ -39,7 +39,7 @@
 	import { commands, loadCommands } from "../../commands.svelte.js";
 	import { acceptPickDrafts } from "../../design";
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
-	import type { AttachmentLimits } from "../../protocol";
+	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
 	import { localWorkspacePath, session } from "../../session-status.svelte.js";
 	import { onConnectionState, onDaemonEvent, sendToDaemon } from "../../connection-status.svelte.js";
@@ -65,7 +65,7 @@
 		value = $bindable(""),
 		limits,
 		allowImages = false,
-		imagesSetOff = false,
+		imagesSource = 'none',
 		onsubmit,
 		oncancel,
 		returned = $bindable(null),
@@ -80,8 +80,8 @@
 		limits: AttachmentLimits;
 		/** Active tier accepts images (TD-4705), from `tier_state`. */
 		allowImages?: boolean;
-		/** The tier's own `vision: false` is why images are off (TD-5435). */
-		imagesSetOff?: boolean;
+		/** What decided `allowImages` (TD-5435), from `tier_state.vision_source`. */
+		imagesSource?: VisionSource;
 		onsubmit: (text: string, attachments: readonly AttachmentDraft[]) => void;
 		oncancel?: () => void;
 		/** COMPOSER-04: a refused send's files and reason, given back by the
@@ -181,7 +181,7 @@
 		if (disabled) return;
 		refusal = null;
 		for (const file of files) {
-			const outcome = acceptAttachment(file.name, file.bytes, limits, attachments, allowImages, imagesSetOff);
+			const outcome = acceptAttachment(file.name, file.bytes, limits, attachments, allowImages, imagesSource);
 			if (!outcome.ok) {
 				refusal = outcome.refusal;
 				return;

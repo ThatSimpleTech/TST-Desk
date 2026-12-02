@@ -35,7 +35,13 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from ..autonomy import DecisionClass
-from ..config import DEFAULT_CHILD_MAX_ITERATIONS, ModelConfig, TierConfig, TierName
+from ..config import (
+    DEFAULT_CHILD_MAX_ITERATIONS,
+    ModelConfig,
+    TierConfig,
+    TierName,
+    apply_credential_host,
+)
 from ..context import PromptAssembler
 from ..context.tokens import make_token_counter
 from ..effort import with_effort
@@ -614,7 +620,11 @@ async def _child_loop(
     # The child's results go back to its tier: an image fs_read opens is
     # sent only if that tier takes images (TD-5130).
     max_images = runtime.config.computer_use.max_prompt_images
-    child.tool_vision = takes_images(runtime.config, worker_cfg)
+    # TD-5435: judged at the host the child's calls go to, credential host
+    # applied, as the parent judges its own tiers.
+    child.tool_vision = takes_images(
+        runtime.config, apply_credential_host(runtime.config, worker_cfg)
+    )
     child.tool_max_images = max_images
     counter = make_token_counter(worker_cfg.slug)
     record = TranscriptRecorder(transcript, transcript_budget)

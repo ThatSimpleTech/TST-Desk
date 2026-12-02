@@ -249,7 +249,7 @@ from .memory_trigger import (
     completed_turn_count,
     distill_if_due,
 )
-from .model_cards import CardResult, changed_values, refresh_cards, targets
+from .model_cards import CardResult, changed_values, check_vision, refresh_cards, targets
 from .model_setup import (
     TEST_MAX_TOKENS,
     TEST_PROMPT,
@@ -262,7 +262,9 @@ from .model_vision import (
     ImageSupport,
     enable_vision_persistence,
     image_support,
+    judged_slug,
     process_vision_store,
+    vision_key,
 )
 from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
@@ -1246,15 +1248,18 @@ def _session_model_config(session: Session, fallback: ModelConfig) -> ModelConfi
     return session.config if session.config is not None else fallback
 
 
+def _active_tier(session: Session, config: ModelConfig) -> TierConfig | None:
+    """The tier the session's next call goes to, credential host applied."""
+    if session.router is None:
+        return None
+    return effective_tier(config, session.router.active_tier, cu_heavy=session_is_cu_heavy(session))
+
+
 def _active_tier_vision(session: Session, config: ModelConfig) -> ImageSupport:
     """Whether the active tier accepts image attachments, and why (TD-4705, TD-5435)."""
-    if session.router is None:
+    tier_cfg = _active_tier(session, config)
+    if tier_cfg is None:
         return ImageSupport(False, "none")
-    tier_cfg = effective_tier(
-        config,
-        session.router.active_tier,
-        cu_heavy=session_is_cu_heavy(session),
-    )
     return image_support(config, tier_cfg)
 
 
@@ -1456,6 +1461,9 @@ class Daemon:
         self._card_results: dict[tuple[str, str], CardResult] = {}
         # A background refresh and a Settings one never write at once (TD-5197).
         self._card_lock = asyncio.Lock()
+        # TD-5435: hosts being asked about image support after a refused
+        # image, so a second refusal does not ask again while one is out.
+        self._vision_checks: set[tuple[str, str]] = set()
         self._provider = provider
         self._clients: dict[tuple[str, str, tuple[float | None, ...]], ProviderLike] = {}
         self._pending_memory: dict[str, DistillEmit] = {}
@@ -2148,10 +2156,11 @@ class Daemon:
             )
             is None
         ]
-        generation = process_vision_store().generation
-        results = await refresh_cards(self.config, wanted, get_api_key)
-        if process_vision_store().generation != generation:
-            await self._announce_vision()
+        # TD-5435: the person's own Refresh also lets a host that stopped
+        # saying replace an earlier image-support answer; the background one
+        # keeps it.
+        results = await refresh_cards(self.config, wanted, get_api_key, forget_silent=not auto)
+        await self._announce_vision()
         wrote = False
         for result in results:
             changes = changed_values(result.target.config, result.values)
@@ -2194,12 +2203,46 @@ class Daemon:
     async def _learn_vision(self, listings: list[tuple[str, list[EndpointModel]]]) -> None:
         """Keep what model lists the user asked for say about image input (TD-5435)."""
         store = process_vision_store()
-        generation = store.generation
         for base_url, models in listings:
             store.learn(base_url, models)
         await store.save()
-        if store.generation != generation:
-            await self._announce_vision()
+        await self._announce_vision()
+
+    def _check_vision_soon(self, session: Session) -> None:
+        """Ask the active tier's host about image support, without waiting (TD-5435).
+
+        For an image refused while no list from that host has named the
+        model: the person attached it, so the host the chat calls is asked
+        for its model list in the background, and a send a moment later
+        follows the answer. One check per host and model at a time; a host
+        the machine policy refuses is not asked.
+        """
+        config = _session_model_config(session, self.config)
+        tier_cfg = _active_tier(session, config)
+        if tier_cfg is None:
+            return
+        if managed_guard.host_refusal(self.config.managed, tier_cfg.base_url) is not None:
+            return
+        key = vision_key(tier_cfg.base_url, judged_slug(tier_cfg) or "")
+        if key in self._vision_checks:
+            return
+        self._vision_checks.add(key)
+
+        async def ask() -> None:
+            try:
+                error = await check_vision(config, tier_cfg, get_api_key)
+                if error is not None:
+                    log.info(
+                        "image support check failed",
+                        extra={"extra_fields": {"base_url": key[0], "error": error[:200]}},
+                    )
+                await self._announce_vision()
+            except Exception:
+                log.exception("image support check failed", extra={"extra_fields": {}})
+            finally:
+                self._vision_checks.discard(key)
+
+        self._tasks.append(asyncio.get_running_loop().create_task(ask(), name="vision-check"))
 
     async def _announce_vision(self) -> None:
         """Tell each open native chat whose image support just changed (TD-5435).
@@ -2307,6 +2350,8 @@ class Daemon:
             text = ""
         for name, tier in tiers.items():
             last = self._card_results.get((owner, name))
+            # TD-5435: what an unset vision comes to now, and why.
+            support = image_support(self.config, apply_credential_host(self.config, tier))
             cards[name] = TierCard(
                 input_price=tier.input_price,
                 output_price=tier.output_price,
@@ -2316,6 +2361,8 @@ class Daemon:
                 card=last.status if last is not None else None,
                 detail=last.detail if last is not None else None,
                 shared_with=shared_with(text, owner, name) if text else [],
+                vision=support.on,
+                vision_source=support.source,
             )
         return cards
 
@@ -4478,10 +4525,10 @@ class Daemon:
             # so a UI-only gate is no gate at all. A refusal drops the whole
             # message — the copy says so — rather than delivering a turn the
             # user believes carried files it did not.
+            # TD-5435: memory only, never a request; a tier with no vision
+            # line follows what its model was last found to take.
+            support = _active_tier_vision(found, _session_model_config(found, self.config))
             try:
-                # TD-5435: memory only, never a request; a tier with no
-                # vision line follows what its model was last found to take.
-                support = _active_tier_vision(found, _session_model_config(found, self.config))
                 allow_images = found.engine == "grok" or support.on
                 if msg.attachments:
                     # A PDF, DOCX or XLSX is turned into text here (TD-5131):
@@ -4491,7 +4538,7 @@ class Daemon:
                         msg.attachments,
                         found.boundary_config.attachments,
                         allow_images=allow_images,
-                        vision_set_off=support.source == "config",
+                        vision_source=support.source,
                     )
                 else:
                     decoded = []
@@ -4506,6 +4553,9 @@ class Daemon:
                         }
                     },
                 )
+                if e.code == "attachment_no_vision" and support.source == "unchecked":
+                    # TD-5435: never asked yet; ask now, so a retry can go through.
+                    self._check_vision_soon(found)
                 return build_error(
                     e.code, e.message, session_id=msg.session_id, in_reply_to=msg.type
                 )
