@@ -16012,6 +16012,17 @@ From live use (the owner: "Why am I having to type continue so often? If there i
 
 **Size:** 1 · **Status:** In review
 
+### TD-5438 — No limit on how long an interactive turn runs
+
+From live use (the owner: "There should not be a limit on how long it can run"): the progress guard paused a long research or debugging turn after its third check ("three checks did not finish the turn") and after 52 model calls with no file write, and the owner had to type "continue".
+
+- [x] A `CONTINUE` answer to the progress check opens a fresh stretch as many times as the model names a new next step; the three-check limit is gone.
+- [x] 52 model calls with no file write ask the same question instead of pausing; `CONTINUE` resets both stretches.
+- [x] The turn still pauses when it is going round: the same tool call three times in a row, or an empty answer, a tool call, or a repeated next step in answer to the check. Skip-all still skips the spend, wall-clock and iteration caps, as before.
+- [x] Tests: forty checks in a row each answered with a new step keep the turn going; the identical-call pause still holds after many continues.
+
+**Size:** 1 · **Status:** In review
+
 ### TD-5427 — A web view that cannot draw is relaunched without compositing, never left blank
 
 From a live Linux install: the WebKitGTK web process aborted at start ("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting..."), the window showed only the File and Edit menu, nothing said why, and the host still logged "connected to tstd". The manager's requirements:

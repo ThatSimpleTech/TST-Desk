@@ -1,31 +1,30 @@
-"""Pause an interactive turn that stops making progress.
+"""Check that an interactive turn is still making progress; pause only a stuck one.
 
 Skip-all (TD-806) skips the spend, wall-clock, and iteration caps.
 Autonomy runs already have circuit breakers (TD-4203) and this guard
 does not run for them. A delegate child does not run it either: the
-child is not a session the user can resume. An interactive turn is
-different: it can call tools forever, say nothing, and write nothing.
+child is not a session the user can resume.
 
-Three stops, all of them a pause the user can resume:
+There is no limit on how long a turn runs (TD-5438, the owner: "There
+should not be a limit on how long it can run"). The guard asks; it does
+not count down:
 
-- 12 tool calls since the last user-visible reply or file write
-  ask one tool-free question. ``CONTINUE`` with a new next step opens
-  another window, at most three times. Any other answer is the reply
-  to the user: ``DONE``, ``BLOCKED``, or text with no label at all
-  ends the turn like a normal tool-free reply (TD-5198). An empty
-  answer, a tool call, or a repeated next step pauses.
+- 12 tool calls since the last user-visible reply or file write, or 52
+  model calls since the last successful ``fs_write`` or ``fs_edit``
+  (a model that keeps narrating), ask one tool-free question.
+  ``CONTINUE`` with a new next step opens a fresh window for both, as
+  many times as the model names one. Any other answer is the reply to
+  the user: ``DONE``, ``BLOCKED``, or text with no label at all ends
+  the turn like a normal tool-free reply (TD-5198). An empty answer, a
+  tool call, or a repeated next step pauses: the model is going round.
 - The same tool batch three times in a row pauses immediately.
-- 52 model calls since the last successful ``fs_write`` or ``fs_edit``
-  pause even when the model keeps narrating. A reply resets the tool
-  window only. A write resets both counters.
 
-Resume clears the window, the identical-call streak, and the 52-call
-budget, then the same turn continues.
+A reply resets the tool window only. A write resets both counters.
+Resume clears the windows and the identical-call streak, then the same
+turn continues.
 
 The follow-through check (TD-5428, follow_through_turn.py) asks with the
-same labels and spends the same ``MAX_AUTO_CONTINUES``: a ``CONTINUE`` it
-gets is one of the three, and with all three spent it does not ask. It
-asks at most once a turn.
+same labels; its nudges are not counted either.
 """
 
 from __future__ import annotations
@@ -44,8 +43,7 @@ CheckKind = Literal["continue", "reply", "pause"]
 PROGRESS_WRITE_TOOLS = frozenset({"fs_write", "fs_edit"})
 
 TOOL_WINDOW = 12
-MAX_AUTO_CONTINUES = 3
-MODEL_CALL_BUDGET = 52
+MODEL_CALL_WINDOW = 52
 IDENTICAL_ROUNDS = 3
 
 # Sent after the "Next: ..." note so the request ends on a user turn (TD-5177).
@@ -179,26 +177,27 @@ class ProgressGuard:
     def can_follow_through(self) -> bool:
         """Whether this turn may still be asked to follow through."""
         # No per-turn limit: a model that says there is more to do is sent back
-        # every time. A repeated next step or the model-call budget still pauses.
+        # every time. Only a repeated next step pauses.
         return True
 
     def note_follow_through(self, action: str) -> None:
         """A follow-through nudge carried on: remember its step for the repeat check.
 
-        It does not spend the progress check's three auto-continues.
+        Nudges are not counted: there is no limit on them.
         """
         self.last_continue = _norm(action)
 
     def note_reply(self) -> None:
-        """User-visible text resets the tool window, not the model-call budget.
+        """User-visible text resets the tool window, not the model-call window.
 
-        A short preamble on every tool call would otherwise keep the
-        window at zero forever. The 52-call budget still ends that orbit.
+        A short preamble on every tool call would otherwise keep the tool
+        window at zero forever; the 52-call window still asks that model
+        whether it is getting anywhere.
         """
         self.tools_since_progress = 0
 
     def note_tools(self, calls: Sequence[ToolNote]) -> None:
-        """Record one dispatched batch. A successful write resets the budget."""
+        """Record one dispatched batch. A successful write resets both windows."""
         if not calls:
             return
         if any(wrote for _name, _args, wrote in calls):
@@ -222,10 +221,11 @@ class ProgressGuard:
         self.model_calls_since_progress += 1
 
     def note_auto_continue(self, action: str) -> None:
-        """A check named a new next step. Open one more tool window."""
+        """A check named a new next step. Open fresh windows, with no limit on how many."""
         self.auto_continues += 1
         self.last_continue = _norm(action)
         self.tools_since_progress = 0
+        self.model_calls_since_progress = 0
         self.identical_streak = 0
         self.last_fingerprint = None
 
@@ -246,15 +246,10 @@ class ProgressGuard:
                 f"progress guard: the same tool call repeated {self.identical_streak} times"
             )
             return "pause"
-        if self.model_calls_since_progress >= MODEL_CALL_BUDGET:
-            self.pause_reason = (
-                f"progress guard: {MODEL_CALL_BUDGET} model calls without a file write"
-            )
-            return "pause"
-        if self.tools_since_progress >= TOOL_WINDOW:
-            if self.auto_continues >= MAX_AUTO_CONTINUES:
-                self.pause_reason = "progress guard: three checks did not finish the turn"
-                return "pause"
+        if (
+            self.tools_since_progress >= TOOL_WINDOW
+            or self.model_calls_since_progress >= MODEL_CALL_WINDOW
+        ):
             return "check"
         return "proceed"
 

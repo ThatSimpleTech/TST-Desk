@@ -3396,18 +3396,19 @@ has its own cap; two commands running at once can each use it. A value above hal
 the default, so a repo's config that sets one waits for your trust (§4.8). Skip-all does not
 lift it: the cap is applied by the shell tool, not by an approval.
 
-**Interactive turns also pause when they stop making progress.** This is not a cap and it is
-not in this file. Skip-all still skips the three caps above. It does not skip the progress
-guard. An interactive turn pauses when the same tool call comes back three times, when 52
-model calls have passed since the last successful `fs_write` or `fs_edit`, or when 12 tool
-calls have passed with no reply and no file write. That twelfth stretch asks the model one
-question with the tools removed. `CONTINUE` with a new next step allows another 12 calls, up to
-three times. Any other answer is the model's reply: `DONE`, `BLOCKED` (a question for you), or
-text with no label at all shows in full in the chat and ends the turn, the same as a reply made
-without tools (TD-5198). Only an empty answer, a tool call, or a repeated next step pauses there.
-Resume, on the banner, starts the counters over and continues the same turn. A reply resets the 12-call
-window only. A file write resets the 52-call budget too. Unattended autonomy runs keep the
-charter breakers and do not take this check.
+**Interactive turns have no limit on how long they run; the progress guard asks, and pauses
+only a turn that is going round (TD-5438).** This is not a cap and it is not in this file.
+Skip-all still skips the three caps above. It does not skip the progress guard. After 12 tool
+calls with no reply and no file write, or 52 model calls since the last successful `fs_write`
+or `fs_edit`, the model is asked one question with the tools removed. `CONTINUE` with a new
+next step opens a fresh 12-call and 52-call stretch, as many times as the model names one.
+Any other answer is the model's reply: `DONE`, `BLOCKED` (a question for you), or text with no
+label at all shows in full in the chat and ends the turn, the same as a reply made without tools
+(TD-5198). The turn pauses only when it is going round: the same tool call three times in a
+row, or an empty answer, a tool call, or a repeated next step in answer to that question.
+Resume, on the banner, starts the counters over and continues the same turn. A reply resets the
+12-call stretch only; a file write resets both. Unattended autonomy runs keep the charter
+breakers and do not take this check.
 
 **A reply that says it will continue is followed through (TD-5428).** This is not a setting
 either. When an interactive turn's reply makes no tool call but announces a next step ("Next I'll

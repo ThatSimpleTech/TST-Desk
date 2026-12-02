@@ -16,9 +16,9 @@ is never shown twice: a ``BLOCKED`` answer that repeats it replaces it.
 
 There is no per-turn limit (the owner: "If there is work still to do then
 it should not stop and just do it"): every stop that announces a step is
-nudged, and the nudge does not spend the progress guard's
-``MAX_AUTO_CONTINUES``. A repeated next step pauses, and a cap already
-reached ends the turn marked, with no further model call.
+nudged, and neither the nudges nor the progress guard's checks are
+counted (TD-5438). A repeated next step pauses, and a cap already reached
+ends the turn marked, with no further model call.
 Autonomy runs and delegate children are never checked; skip-all turns are.
 """
 

@@ -22,7 +22,6 @@ from tstd.mock import MockProvider, Script
 from tstd.progress_guard import (
     CONTINUE_INSTRUCTION,
     FOLLOW_THROUGH_INSTRUCTION,
-    MAX_AUTO_CONTINUES,
     TOOL_WINDOW,
     ProgressGuard,
     interpret_check,
@@ -495,9 +494,9 @@ async def test_a_second_stop_is_nudged_again(tmp_path: Path) -> None:
     assert turn.stopped_after_continue is False
 
 
-async def test_spent_progress_windows_do_not_stop_the_nudge(tmp_path: Path) -> None:
+async def test_many_progress_windows_do_not_stop_the_nudge(tmp_path: Path) -> None:
     session, mock, runner = await _run(
-        tmp_path, *_windows(MAX_AUTO_CONTINUES), _say(ANNOUNCES), _say("DONE: finished.")
+        tmp_path, *_windows(5), _say(ANNOUNCES), _say("DONE: finished.")
     )
     turn = await _finish(session, runner)
     assert len(_asked(mock)) == 1
