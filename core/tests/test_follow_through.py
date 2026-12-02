@@ -139,11 +139,6 @@ MUST_TRIGGER = [
         "next:",
     ),
     (
-        "I found `vision: true` on the fast tiers and `vision: false` on the local tiers. "
-        "Next: enable `vision: true` on the local brain, worker, and validator tiers.",
-        "next:",
-    ),
-    (
         "The stream stalls in the browser only.\n\nNext: Reproduce the office stream through "
         "the hub's WebSocket to separate a playback failure from a relay failure.",
         "next:",
@@ -152,29 +147,21 @@ MUST_TRIGGER = [
     ("The parser is fixed. Next step: run the full suite.", "next:"),
     ("**Next:** rerun the parser tests on a copy of the data.", "next:"),
     ("Encontré el fallo. Siguiente paso: revisar los registros del nodo.", "next:"),
-    ("Próximo paso: corregir el paginador.", "next:"),
-    (
-        "The relay is configured. The remaining work is ensuring the camera feeds actually "
-        "reach those vision tools reliably.",
-        "next:",
-    ),
-    ("Two files are done. The remaining step is to update the index.", "next:"),
     ("Next up: run the full suite.", "next:"),
     ("Next action: inspect the worker logs.", "next:"),
     ("NEXT STEP \u2014 rerun the parser test on a copy.", "next:"),
     ("Next\u2014run the parser tests.", "next:"),
     ("Next: rerun the failing test with -v.", "next:"),
-    ("Next: debug the worker's socket timeout.", "next:"),
-    ("The remaining work is debugging the socket timeout.", "next:"),
     ("The remaining work is rerunning the flaky suite.", "next:"),
-    ("Next: re-run the import.", "next:"),
     ("Next: analyze the slow query plan.", "next:"),
-    ("Next: start the dev server and load the page.", "next:"),
     ("El siguiente paso es revisar los registros.", "next:"),
-    ("Next step - fix the parser's date handling.", "next:"),
     ("The parser is fixed. The next step is to run the full suite.", "next:"),
-    ("The only remaining step is to update the index.", "next:"),
     ("_Next:_ check the cache keys.", "next:"),
+    # TD-5437 review round 3: read-only steps, wherever the lead sits.
+    ("Next: `grep -rn TODO src` to list the open items.", "next:"),
+    ("Next: inspect the payload parser.", "next:"),
+    ("Next: run the postgres query tests.", "next:"),
+    ("Siguiente paso: comprobar los registros del nodo.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -461,6 +448,53 @@ MUST_NOT_TRIGGER = [
     "Next: add the API key to the vault",
     # A list item, even with a line after it.
     "## Status\n\n- Done: parser fix\n- Next: run the release checks\n\nThat's it for today.",
+    # TD-5437 counts a "Next" line only for a read-only or diagnostic step.
+    # A step that changes something is left to the model: a miss on purpose.
+    (
+        "I found `vision: true` on the fast tiers and `vision: false` on the local tiers. "
+        "Next: enable `vision: true` on the local brain, worker, and validator tiers."
+    ),
+    "Próximo paso: corregir el paginador.",
+    (
+        "The relay is configured. The remaining work is ensuring the camera feeds actually "
+        "reach those vision tools reliably."
+    ),
+    "Two files are done. The remaining step is to update the index.",
+    "Next: debug the worker's socket timeout.",
+    "The remaining work is debugging the socket timeout.",
+    "Next: re-run the import.",
+    "Next: start the dev server and load the page.",
+    "Next step - fix the parser's date handling.",
+    "The only remaining step is to update the index.",
+    # Review round 3: a fenced block, shipping, live changes, money, messages,
+    # and steps only the person can take.
+    "Next: run the build, then deploy it to Vercel.\n\n```\nnpx next build\n```",
+    "Next: check the logs, then deploy.\n\n```js\napp.use((req, res, next) => next())\n```",
+    "- Next: run the release checks\n\n```\nnext build\n```",
+    "Next: build and upload the app to TestFlight.",
+    "Next: run `twine upload dist/*`.",
+    "Next: `terraform apply` to update the DNS records.",
+    "Next: run `helm upgrade api ./chart`.",
+    "Next: update the live site with the new prices.",
+    "Next: run `shutdown -r now`",
+    "Next: run `systemctl stop nginx`",
+    "Next: `systemctl stop nginx` to check the port.",
+    "Next: run `docker system prune -a`",
+    "Next: `git clean -fdx` to rebuild",
+    "Next: add the camera to the cart and check out.",
+    "Next: retry the checkout.",
+    "Next: run the refund script for the order.",
+    "Next: wire the funds to the contractor.",
+    "Next: write the reply to Ana and mail it.",
+    "Next: open Settings and turn on Developer Mode.",
+    "Next: add the key to the .env file.",
+    "Next: run the setup wizard and follow the prompts.",
+    "Next: call the bank about the charge.",
+    "Next: update the DNS record at Cloudflare.",
+    "Siguiente paso: revisar los cambios antes de la fusión.",
+    "Siguiente paso: revisar el borrador. Luego publícala.",
+    "Next: `curl -X POST https://api.example.com/deploy` to check it.",
+    "Next: check out the release branch.",
 ]
 
 

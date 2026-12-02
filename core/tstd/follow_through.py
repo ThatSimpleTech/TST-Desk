@@ -93,99 +93,62 @@ _PHRASE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 # The progress check writes its notes as "Next: <step>", and models copy the
 # form to end a reply that still has a step to take. The same line also ends
 # finished replies that leave the step to the person ("Next: merge it once CI
-# passes"), so it counts only when the step opens with work the model does
-# itself, never with a verb a person owns, and never as a status-list item.
+# passes"), and no word list can tell every such step apart. So the line
+# counts only when its step is read-only or diagnostic: looking something
+# up, running the tests, or a read-only command. A misread then costs a look,
+# never a merge, a payment or a deletion. A deny list on the rest of the
+# reply, and the nudge's own "answer BLOCKED if the step is the user's", are
+# the second and third layers.
 
-#: Verbs of the model's own work, as the step's first word.
-_OWN_WORK = (
-    "add",
+#: Read-only or diagnostic verbs, as the step's first word.
+_LOOK_WORK = (
+    "analyse",
+    "analyze",
     "audit",
-    "build",
-    "call",
-    "capture",
     "check",
     "compare",
-    "compile",
-    "configure",
-    "copy",
-    "create",
-    "debug",
     "diff",
-    "download",
-    "edit",
-    "enable",
-    "disable",
-    "ensure",
     "enumerate",
-    "extract",
+    "examine",
     "fetch",
     "find",
-    "fix",
     "grep",
-    "implement",
     "inspect",
     "investigate",
     "list",
-    "load",
     "locate",
     "look",
     "map",
     "measure",
-    "open",
     "parse",
-    "patch",
     "probe",
     "profile",
     "query",
     "read",
-    "rebuild",
-    "refactor",
-    "rename",
     "reproduce",
-    "rerun",
-    "retry",
-    "rewrite",
-    "run",
     "scan",
     "search",
     "test",
     "trace",
-    "try",
-    "update",
     "verify",
-    "wire",
-    "write",
-    "analyse",
-    "analyze",
-    "re-run",
-    "start",
 )
-_SPANISH_OWN_WORK = (
-    "revisar",
-    "comprobar",
-    "corregir",
-    "ejecutar",
+_SPANISH_LOOK_WORK = (
+    "analizar",
     "buscar",
-    "leer",
-    "abrir",
-    "probar",
-    "verificar",
-    "arreglar",
-    "añadir",
-    "actualizar",
-    "localizar",
+    "comparar",
+    "comprobar",
+    "consultar",
+    "examinar",
     "inspeccionar",
-    "reproducir",
-    "escribir",
-    "editar",
-    "crear",
-    "implementar",
-    "extraer",
+    "investigar",
+    "leer",
     "listar",
+    "localizar",
     "medir",
-    "configurar",
-    "activar",
-    "desactivar",
+    "rastrear",
+    "reproducir",
+    "revisar",
+    "verificar",
 )
 
 
@@ -195,75 +158,111 @@ def _gerunds(verbs: tuple[str, ...]) -> set[str]:
         forms.add(verb + "ing")
         if verb.endswith("e") and not verb.endswith("ee"):
             forms.add(verb[:-1] + "ing")
-        # run -> running, debug -> debugging, rerun -> rerunning. An extra
-        # form for a verb that does not double ("editting") matches nothing.
+        # map -> mapping. An extra form for a verb that does not double
+        # ("auditting") matches nothing.
         if re.search(r"[^aeiou][aeiou][bdgmnpt]$", verb):
             forms.add(verb + verb[-1] + "ing")
     return forms
 
 
-_OWN_VERB = "|".join(sorted(map(re.escape, _OWN_WORK + _SPANISH_OWN_WORK), key=len, reverse=True))
-_OWN_GERUND = "|".join(sorted(map(re.escape, _gerunds(_OWN_WORK)), key=len, reverse=True))
+_LOOK_VERB = "|".join(
+    sorted(map(re.escape, _LOOK_WORK + _SPANISH_LOOK_WORK), key=len, reverse=True)
+)
+_LOOK_GERUND = "|".join(sorted(map(re.escape, _gerunds(_LOOK_WORK)), key=len, reverse=True))
+#: "run the tests", "rerun the failing test", "run the full suite", "run the build".
+_RUN_CHECKS = (
+    r"(?:re-?)?run(?:ning)? (?:the |all |every |a |one )?(?:\w+ ){0,2}"
+    r"(?:tests?|suite|specs?|linters?|lint|type ?checks?|checks?|benchmarks?|build)\b"
+)
 #: "Next:", "Next step:", "Next up:", "Next step -", and the Spanish forms.
 _NEXT_LEAD = (
     r"^_?(?:next(?: step| up| action)?|siguiente(?: paso)?|pr[oó]ximo paso)_?"
     r"\s*(?::_?|\s[-\u2014\u2013]|[\u2014\u2013])\s*"
 )
-_NEXT_LINE = re.compile(_NEXT_LEAD + rf"(?:(?:{_OWN_VERB})\b|x to (?:{_OWN_VERB})\b)")
-#: "The next step is to run the suite." / "The remaining work is ensuring ...".
+_NEXT_LINE = re.compile(_NEXT_LEAD + rf"(?:(?:{_LOOK_VERB})\b|{_RUN_CHECKS}|x\b)")
+#: "The next step is to run the suite." / "The remaining work is checking ...".
 _NEXT_IS = re.compile(
     r"^(?:the )?(?:only )?(?:next|remaining) (?:step|work) is "
-    rf"(?:to (?:{_OWN_VERB})\b|(?:{_OWN_GERUND})\b)"
-    rf"|^(?:el )?(?:siguiente|pr[oó]ximo) paso es (?:{_OWN_VERB})\b"
+    rf"(?:to (?:{_LOOK_VERB})\b|(?:to )?{_RUN_CHECKS}|(?:{_LOOK_GERUND})\b)"
+    rf"|^(?:el )?(?:siguiente|pr[oó]ximo) paso es (?:{_LOOK_VERB})\b"
 )
-#: What a person owns, matched on the raw text from the "Next" paragraph to the
-#: end of the reply (inline code, quotes and fenced blocks included): shipping,
-#: deciding, paying, signing in, what cannot be undone, production, and the
-#: person themself. Stems catch every form ("merging", "migration", "approval");
-#: a word that merely starts the same way ("payload", "postgres") is a miss, the
-#: safe direction.
+#: A step that opens with inline code counts only for a read-only command.
+_READ_ONLY_CODE = re.compile(
+    r"^(?:web_fetch|web_search|fs_read|fs_list|grep|rg|cat|ls|head|tail|wc|stat|du|df"
+    r"|git (?:log|status|diff|show|blame)|gh (?:pr|run|issue) (?:view|list|checks|diff))\b"
+)
+#: What a person owns, matched on the raw text from the start of the "Next"
+#: line's own paragraph to the end of the reply (inline code, quotes and
+#: fenced blocks after it included): shipping, deciding, paying, signing in,
+#: what cannot be undone, production, and the person themself. Stems catch
+#: most forms ("merging", "migration", "approval").
 _PERSON_OWNS = re.compile(
-    r"\b(?:merg|deploy|releas|publish|approv|decid|decision|choos|choice|purchas"
-    r"|submit|delet|remov|restart|reboot|migrat|uninstall|review|rollback|roll back"
-    r"|rollout|production|credential|password|passcode|registrar|installer|invoice"
-    r"|account|login|log in|sign in|sign-in|signoff|sign-off|2fa|mfa|api key|secret"
-    r"|kubectl)"
-    r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|post|drop|reset|force"
-    r"|prod|click|tap)(?:s|es|ed|ped|ing|ping|ment|ments)?\b"
+    r"\b(?:merg|deploy|releas|publi|approv|decid|decision|choos|choice|purchas"
+    r"|submit|delet|remov|restart|reboot|shutdown|migrat|uninstall|review|rollback"
+    r"|roll back|rollout|production|credential|password|passcode|registrar|installer"
+    r"|invoice|account|login|log in|sign in|sign-in|signoff|sign-off|2fa|mfa|api key|secret"
+    r"|kubectl|checkout|check out|refund|upload)"
+    r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|mail|post|drop|reset|force"
+    r"|prod|click|tap|cart|wire)(?:s|es|ed|ped|ing|ping|ment|ments)?\b"
     r"|\brm\s+-"
     # The person: "your password", "test it yourself".
     r"|\b(?:you|your|yours|yourself|yourselves)\b"
     # Spanish.
-    r"|\b(?:fusion|desplieg|despleg|publica|publiq|lanza|lanz[oó]|aprob|aprueb|decid"
-    r"|decisi|elig|eleg|escog|pag[aáoóuéü]|compr[aáoóeé]|firm|env[ií][aáoóeé]|mand[aáoóeé]"
-    r"|borr|elimin|reinici|migra|producci|contraseñ|cuenta)"
+    r"|\b(?:fusi[oó]n|fusion|desplieg|despleg|publi|lanza|lanzo|lanzó|aprob|aprueb"
+    r"|decid|decisi|elig|eleg|escog|firm|borr|elimin|reinici|migra|producci|contraseñ"
+    r"|cuenta|pag[aáoóuúü]|pagué|compr(?!ob)[aáoóeé]|env[ií][aáoóeé]|mand[aáoóeé])"
     r"|\b(?:tu|tus|usted|ustedes|vos)\b",
     re.IGNORECASE,
 )
 _LIST_LINE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
-#: A raw line that holds a "Next" or "remaining" lead.
-_RAW_LEAD = re.compile(r"\b(?:next|remaining|siguiente|pr[oó]ximo)\b", re.IGNORECASE)
+_FENCE_LINE = re.compile(r"^\s*(?:```|~~~)")
+#: A raw line that opens with a "Next" lead, after markdown emphasis and a list marker.
+_RAW_LEAD = re.compile(
+    r"(?:^\s*(?:(?:[-*+\u2022]|\d+[.)])\s+)?|[.!?]\s+)[*_]{0,2}"
+    r"(?:next|the next|the only|the remaining|remaining|only remaining|siguiente"
+    r"|el siguiente|pr[oó]ximo|el pr[oó]ximo)\b",
+    re.IGNORECASE,
+)
+_CODE_SPAN = re.compile(r"`([^`\n]+)`")
 
 
-def _raw_tail(raw: str) -> tuple[str, str]:
-    """The raw text from the last paragraph with a "Next" lead to the end, and that line."""
-    blocks = re.split(r"\n\s*\n", raw.strip())
-    for index in range(len(blocks) - 1, -1, -1):
-        lines = [line for line in blocks[index].splitlines() if _RAW_LEAD.search(line)]
-        if lines:
-            return "\n\n".join(blocks[index:]), lines[-1]
-    return raw, ""
+def _lead_line(raw: str) -> tuple[int, list[str]] | None:
+    """The index of the last prose line with a "Next" lead, and the raw lines."""
+    lines = raw.replace("\r\n", "\n").split("\n")
+    fenced = False
+    found: int | None = None
+    for index, line in enumerate(lines):
+        if _FENCE_LINE.match(line):
+            fenced = not fenced
+            continue
+        if fenced or line.lstrip().startswith((">", "|", "#", "    ", "\t")):
+            continue
+        if _RAW_LEAD.search(line):
+            found = index
+    return None if found is None else (found, lines)
 
 
 def _next_line(sentence: str, raw: str) -> str | None:
-    """ "next:" when *sentence* is a closing "Next: <own work>" line, else ``None``."""
+    """ "next:" when *sentence* is a closing "Next: <read-only step>" line, else ``None``."""
     if not (_NEXT_LINE.match(sentence) or _NEXT_IS.match(sentence)):
         return None
-    tail, lead = _raw_tail(raw)
-    if _PERSON_OWNS.search(tail):
+    located = _lead_line(raw)
+    if located is None:
         return None
-    lines = [line for line in raw.strip().splitlines() if line.strip()]
-    if _LIST_LINE.match(lead) or (lines and _LIST_LINE.match(lines[-1])):
+    index, lines = located
+    lead = lines[index]
+    if _LIST_LINE.match(lead):
+        return None
+    start = index
+    while start > 0 and lines[start - 1].strip():
+        start -= 1
+    if _PERSON_OWNS.search("\n".join(lines[start:])):
+        return None
+    if re.search(r"(?::|[-\u2014\u2013])\s*[*_]{0,2}`", lead):
+        code = _CODE_SPAN.search(lead)
+        if code is None or not _READ_ONLY_CODE.match(code.group(1).strip()):
+            return None
+    elif _NEXT_LINE.match(sentence) and re.search(r"[:\u2014\u2013-]\s*x\b", sentence):
         return None
     return "next:"
 
