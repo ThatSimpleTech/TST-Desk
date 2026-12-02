@@ -181,6 +181,12 @@ def test_one_huge_line_is_read_in_bounded_time_and_left_out(tmp_path: Path) -> N
     feed = read_feed(tmp_path)
     assert time.monotonic() - started < 2.0
     assert [e.text for e in feed.events] == ["after the huge one"]
+    # Review 2: the cut is listed, not silent.
+    (problem,) = feed.problems
+    assert problem.reason == (
+        "read stopped after its last 3 MiB inside a long line; "
+        "that line and anything older left out"
+    )
     # The read stops at its byte budget, so the huge line is never even whole.
     assert len(path.read_bytes()) > CODE_FEED_EVENTS * EVENT_LINE_BYTES
 
@@ -225,6 +231,26 @@ def test_cards_past_the_cap_and_problems_past_theirs_are_counted(tmp_path: Path)
     problems = read_feed(bad).problems
     assert len(problems) == MAX_PROBLEMS + 1
     assert problems[-1].reason == "and 3 more problems"
+
+
+def test_the_frame_cap_counts_bytes_not_characters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review 2: 4-byte emoji made an 8 MB frame under a 4 MiB cap counted in characters.
+    monkeypatch.setattr(code_feed, "FRAME_BYTES", 40_000)
+    write_card(tmp_path, _card())
+    emoji = "\U0001f600"
+    with (tmp_path / "events.jsonl").open("w", encoding="utf-8") as handle:
+        for n in range(40):
+            line = {
+                "ts": "2026-12-02T13:00:00Z",
+                "card": "api-speed",
+                "text": f"{n:02d}" + emoji * 500,
+            }
+            handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+    feed = read_feed(tmp_path)
+    assert len(feed.model_dump_json().encode("utf-8")) <= 40_000
+    assert feed.events and feed.events[0].text.startswith("39")
 
 
 def test_the_frame_is_kept_under_its_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -308,6 +334,42 @@ async def test_a_get_between_a_change_and_the_tick_still_pushes(tmp_path: Path) 
         assert pushed[0].cards[0].where == "changed"
     finally:
         stop.set()
+        await asyncio.wait_for(task, 2)
+
+
+async def test_a_change_and_a_get_during_a_slow_push_are_still_pushed(tmp_path: Path) -> None:
+    # Review 2, item 1: v2 starts a slow push; v3 plus a get_code_feed during
+    # that push used to leave v3 unpushed until some later change.
+    pushed: list[str] = []
+    gate = asyncio.Event()
+    inside = asyncio.Event()
+    slow = {"on": False}
+
+    async def record(feed: CodeFeed) -> None:
+        if slow["on"]:
+            inside.set()
+            await gate.wait()
+        pushed.append(feed.cards[0].where)
+
+    write_card(tmp_path, _card(where="v1"))
+    watcher = FeedWatcher(lambda: tmp_path, record, interval=0.05)
+    stop = asyncio.Event()
+    task = asyncio.create_task(watcher.run(stop))
+    try:
+        await asyncio.sleep(0.1)  # primed on v1
+        slow["on"] = True
+        write_card(tmp_path, _card(where="v2"))
+        await asyncio.wait_for(inside.wait(), 3)  # the tick is inside the slow push of v2
+        await asyncio.sleep(0.01)  # a distinct mtime for v3
+        write_card(tmp_path, _card(where="v3"))
+        asked = await watcher.snapshot()
+        assert asked.cards[0].where == "v3"
+        slow["on"] = False
+        gate.set()
+        await _until(lambda: pushed == ["v2", "v3"])
+    finally:
+        stop.set()
+        gate.set()
         await asyncio.wait_for(task, 2)
 
 
@@ -534,4 +596,45 @@ async def test_the_push_serializes_off_the_event_loop(
         assert ticks >= 20  # the loop kept running through 0.6 s of scrubbing
     finally:
         running.cancel()
+        await daemon._shutdown()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_symlink_loop_is_listed_as_a_problem(tmp_path: Path) -> None:
+    # Review 2, item 2: Path.resolve() raises RuntimeError on a loop (3.11).
+    write_card(tmp_path, _card())
+    (tmp_path / "cards" / "lp.json").symlink_to(tmp_path / "cards" / "lp.json")
+    (tmp_path / "events.jsonl").symlink_to(tmp_path / "events.jsonl")
+    feed = read_feed(tmp_path)
+    assert [c.id for c in feed.cards] == ["api-speed"]
+    reasons = {p.file: p.reason for p in feed.problems}
+    assert reasons == {"cards/lp.json": "a symlink loop", "events.jsonl": "a symlink loop"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+async def test_a_symlink_loop_still_answers_and_pushes(tmp_path: Path) -> None:
+    daemon = Daemon(data_dir=tmp_path / "data")
+    folder = tmp_path / "data" / "code-feed"
+    write_card(folder, _card(where="before"))
+    phone = _Conn()
+    daemon.ws_server._peers[phone] = PeerView(remote=True, machine=False, viewer=True, phone=True)  # type: ignore[index]
+    pushed: list[CodeFeed] = []
+
+    async def record(feed: CodeFeed) -> None:
+        pushed.append(feed)
+
+    daemon._code_feed = FeedWatcher(lambda: folder, record, interval=0.02)
+    stop = asyncio.Event()
+    task = asyncio.create_task(daemon._code_feed.run(stop))
+    try:
+        await asyncio.sleep(0.1)
+        (folder / "cards" / "lp.json").symlink_to(folder / "cards" / "lp.json")
+        write_card(folder, _card(where="after the loop"))
+        await _until(lambda: bool(pushed) and pushed[-1].cards[0].where == "after the loop")
+        reply = parse_daemon_event(await _ask(daemon, phone))
+        assert isinstance(reply, CodeFeed) and reply.cards[0].where == "after the loop"
+        assert [(p.file, p.reason) for p in reply.problems] == [("cards/lp.json", "a symlink loop")]
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 2)
         await daemon._shutdown()

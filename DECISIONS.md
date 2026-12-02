@@ -22488,22 +22488,25 @@ each number:
 
 Text over a cap is cut with "…", and the cut is listed under "Couldn't read", so it is
 never silent. A file or line over its cap is left out and counted the same way. If a frame
-would still pass 4 MiB, the oldest milestones go first, then the last cards, each counted.
-The tail of `events.jsonl` is read backwards in blocks joined once (linear), and stops after
-200 lines or 200 × 16 KiB, so one huge line can't stall it. Serializing and scrubbing a feed
+would still pass 4 MiB (UTF-8 bytes, as sent, not characters), the oldest milestones go
+first, then the last cards, each counted. The tail of `events.jsonl` is read backwards in
+blocks joined once (linear), and stops after 200 lines or 200 × 16 KiB, so one huge line
+can't stall it; when that budget stops it inside a line, the cut is listed too. Serializing and scrubbing a feed
 run in a worker thread (`asyncio.to_thread`) on this computer and on a hub.
 
 **What is read, and what leaves the computer (from the review).** Only regular files inside
 the folder: a card or events file is opened non-blocking and checked on the descriptor, so
 a FIFO named like a card can't hang the read, and a symlink that resolves outside the folder
-is refused. A phone or a paired computer gets the feed without the folder's absolute path
+is refused, and so is a symlink loop (listed as one, never an error that stops the feed). A
+phone or a paired computer gets the feed without the folder's absolute path
 (`folder: ""`), and a read error says why ("Permission denied") without the path. A window
 on this computer still sees the path, so its empty state can say where to write.
 
 **The push and `get_code_feed` keep separate marks (from the review).** The watcher's
 change check and a `get_code_feed` both re-read the folder, but the push compares against
 what it last pushed, so a request between a change and the next tick can't hide that change
-from other windows and phones.
+from other windows and phones. The push records what it is sending before it awaits the
+send, so a change and a request that land during a slow push are pushed on the next tick.
 
 **Not in v1: pushing only what changed.** Each change sends the whole feed: at a 2 s write
 cadence and a 138 KB feed that is about 250 MB an hour per phone (the review's estimate). A

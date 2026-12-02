@@ -184,7 +184,11 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     like a card can't hang the read, and a symlink that leads out of the
     feed folder is refused (TD-5440 review 3).
     """
-    resolved = path.resolve()
+    try:
+        resolved = path.resolve()
+    except RuntimeError:
+        # Python 3.11/3.12 raise RuntimeError on a symlink loop (3.13: OSError ELOOP).
+        raise ValueError("a symlink loop") from None
     if not resolved.is_relative_to(root):
         raise ValueError("points outside the feed folder")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -219,7 +223,14 @@ def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
 
 
 def tail_lines(path: Path, want: int, *, root: Path | None = None) -> list[str]:
-    """The last *want* non-empty lines of *path*, oldest first.
+    """The last *want* non-empty lines of *path*, oldest first (see _tail)."""
+    return _tail(path, want, root=root)[0]
+
+
+def _tail(path: Path, want: int, *, root: Path | None = None) -> tuple[list[str], bool]:
+    """The last *want* non-empty lines of *path*, oldest first, and whether
+    the byte budget stopped the read inside a line (so it, and anything
+    older, was left out).
 
     Reads backwards in blocks, keeping them in a list and joining once, so
     the cost is linear in what is read; it stops after *want* lines or
@@ -252,7 +263,10 @@ def tail_lines(path: Path, want: int, *, root: Path | None = None) -> list[str]:
     if pos > 0:
         lines = lines[1:]  # the first piece may be the tail of a longer line
     text = [line.decode("utf-8", errors="replace").strip() for line in lines]
-    return [line for line in text if line][-want:]
+    kept = [line for line in text if line][-want:]
+    # Stopped by the budget before finding *want* lines: something was cut.
+    budget_cut = pos > 0 and newlines <= want and len(kept) < want
+    return kept, budget_cut
 
 
 def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEntry]:
@@ -261,7 +275,15 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
     long = 0
     cut = 0
     first: str | None = None
-    for line in tail_lines(path, CODE_FEED_EVENTS, root=root):
+    lines, budget_cut = _tail(path, CODE_FEED_EVENTS, root=root)
+    if budget_cut:
+        budget = CODE_FEED_EVENTS * EVENT_LINE_BYTES // (1024 * 1024)
+        problems.add(
+            EVENTS_FILE,
+            f"read stopped after its last {budget} MiB inside a long line; "
+            "that line and anything older left out",
+        )
+    for line in lines:
         if len(line.encode("utf-8")) > EVENT_LINE_BYTES:
             long += 1
             continue
@@ -291,8 +313,15 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
 
 
 def _fit_frame(feed: CodeFeed, problems: _Problems) -> None:
-    """Drop the oldest events, then the last cards, until the frame fits FRAME_BYTES."""
-    size = len(feed.model_dump_json())
+    """Drop the oldest events, then the last cards, until the frame fits FRAME_BYTES.
+
+    Measured in UTF-8 bytes, as it goes on the wire, not in characters.
+    """
+
+    def frame_bytes() -> int:
+        return len(feed.model_dump_json().encode("utf-8"))
+
+    size = frame_bytes()
     if size <= FRAME_BYTES:
         return
     dropped_events = dropped_cards = 0
@@ -300,11 +329,11 @@ def _fit_frame(feed: CodeFeed, problems: _Problems) -> None:
         feed.events.pop()
         dropped_events += 1
         if dropped_events % 16 == 0 or not feed.events:
-            size = len(feed.model_dump_json())
+            size = frame_bytes()
     while size > FRAME_BYTES and feed.cards:
         feed.cards.pop()
         dropped_cards += 1
-        size = len(feed.model_dump_json())
+        size = frame_bytes()
     limit = f"{FRAME_BYTES // (1024 * 1024)} MiB"
     if dropped_events:
         problems.add(
@@ -425,10 +454,19 @@ class FeedWatcher:
         while not stop.is_set():
             try:
                 await self._refresh()
-                if self._mark != self._pushed and self._feed is not None:
+                # Take the mark and feed being pushed BEFORE the await: a change
+                # plus a get_code_feed during a slow push moves self._mark, and
+                # the next tick must still see that it differs from what was
+                # pushed (TD-5440 review 2, item 1).
+                mark, feed = self._mark, self._feed
+                if mark != self._pushed and feed is not None:
+                    before, self._pushed = self._pushed, mark
                     if primed:
-                        await self._on_change(self._feed)
-                    self._pushed = self._mark
+                        try:
+                            await self._on_change(feed)
+                        except BaseException:
+                            self._pushed = before  # not pushed: try again next tick
+                            raise
                 primed = True
             except Exception:
                 log.exception("code feed: could not read or push the folder")
