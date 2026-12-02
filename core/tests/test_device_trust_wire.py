@@ -20,7 +20,10 @@ from websockets.asyncio.client import connect
 
 from tests.test_add_model import _ask, _stop
 from tests.test_mcp_peer import _drain, _fresh, _pair
+from tests.test_models_on_phone import _phone as _legacy_token_client
 from tests.test_models_on_phone import _seeded
+from tstd import data_version
+from tstd.data_version import NewerData
 from tstd.device_trust import Trust
 from tstd.hub import OWN_TRUST_FIELD
 from tstd.phone_never import COMPUTER_ONLY, KEY_ELSEWHERE, MAIL_PASSWORD
@@ -156,7 +159,7 @@ async def test_a_full_trust_device_may_shut_the_daemon_down(
         await _stop(task, window)
 
 
-async def test_no_device_can_give_itself_or_another_full_trust(tmp_path: Path) -> None:
+async def test_no_device_can_send_the_grant_message(tmp_path: Path) -> None:
     daemon, task, window = await _seeded(tmp_path)
     trusted, trusted_id = await _pair(daemon, "Mine")
     other, other_id = await _pair(daemon, "Other")
@@ -271,4 +274,84 @@ async def test_the_window_token_is_unchanged(tmp_path: Path) -> None:
         state = await _fresh(window, {"type": "get_setup_state"})
         assert state["type"] == "setup_state" and "remote_devices" in state
     finally:
+        await _stop(task, window)
+
+
+# ── review round 1 ───────────────────────────────────────────────────
+
+
+async def test_doctor_names_devices_only_where_the_device_list_is_shown(tmp_path: Path) -> None:
+    """The full-trust row named every device; it reached any phone (review round 1)."""
+    daemon, task, window = await _seeded(tmp_path)
+    trusted, trusted_id = await _pair(daemon, "Mine")
+    ordinary, ordinary_id = await _pair(daemon, "Other")
+    legacy = await _legacy_token_client(daemon)
+    try:
+        await _fresh(window, _trust(trusted_id, True))
+        for who, expect_named in (
+            (window, True),
+            (trusted, True),
+            (ordinary, False),
+            (legacy, False),
+        ):
+            report = await _fresh(who, {"type": "run_diagnostics"}, "diagnostics_report")
+            assert report["type"] == "diagnostics_report", report
+            rows = [c for c in report["checks"] if c["name"] == "device_full_trust"]
+            if expect_named:
+                (row,) = rows
+                assert "Mine" in row["detail"] and trusted_id in row["detail"]
+                assert ordinary_id not in row["detail"]
+            else:
+                assert rows == []
+                assert trusted_id not in json.dumps(report) and "Mine" not in json.dumps(report)
+    finally:
+        for ws in (trusted, ordinary, legacy):
+            await ws.close()
+        await _stop(task, window)
+
+
+async def test_a_newer_versions_file_is_device_trust_failed(tmp_path: Path) -> None:
+    """NewerFile is a ValueError: it was caught as a bad ask (review round 1)."""
+    daemon, task, window = await _seeded(tmp_path)
+    summary, _ = daemon.remote_devices.add("Pixel 8")
+    path = daemon.data_dir / "device-trust.yaml"
+    path.write_text("version: 2\ndevices: {}\n", encoding="utf-8")
+    try:
+        refused = await _fresh(window, _trust(summary.id, True))
+        assert (refused["type"], refused["code"]) == ("error", "device_trust_failed"), refused
+        assert "newer TST Desk" in refused["message"]
+        assert path.read_text(encoding="utf-8") == "version: 2\ndevices: {}\n"
+    finally:
+        await _stop(task, window)
+
+
+async def test_a_read_only_folder_refuses_a_grant_and_keeps_a_revoke_until_restart(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon, task, window = await _seeded(tmp_path)
+    device, device_id = await _pair(daemon)
+    other, other_id = await _pair(daemon, "Other")
+    try:
+        await _fresh(window, _trust(device_id, True))
+        saved = (daemon.data_dir / "device-trust.yaml").read_text(encoding="utf-8")
+        monkeypatch.setattr(data_version, "_read_only", NewerData(format=9, written_by="9.9.9"))
+        refused = await _fresh(window, _trust(other_id, True))
+        assert (refused["type"], refused["code"]) == ("error", "data_read_only"), refused
+        assert not daemon.device_trust.holds(other_id)
+
+        await _drain(window)
+        await window.send(json.dumps(_trust(device_id, False)))
+        first = json.loads(await asyncio.wait_for(window.recv(), 10))
+        assert first["type"] == "error" and first["code"] == "device_trust_not_saved", first
+        assert "until TST Desk restarts" in first["message"] and "Pixel 8" in first["message"]
+        ack = await _ask(window, {"type": "get_setup_state"}, "setup_state")
+        assert ack["remote_devices"][0]["full_trust"] is False
+        assert not daemon.device_trust.holds(device_id)
+        reply = await _refused(device, {"type": "shutdown"})
+        assert reply["code"] == "loopback_only"
+        # Nothing was written: the next start reads it back.
+        assert (daemon.data_dir / "device-trust.yaml").read_text(encoding="utf-8") == saved
+    finally:
+        await device.close()
+        await other.close()
         await _stop(task, window)

@@ -22581,11 +22581,13 @@ revises the first TD-5441 entry above, which kept `LOOPBACK_VERBS` closed to ful
 
 **Decision:** `peer_policy.GRANTING_VERBS` = `set_device_trust`, `set_phone_permission`,
 `add_machine`, `start_pairing`. For a full-trust device `check` refuses those first
-(`loopback_only`, "Only the computer itself can give access…") and opens the rest of
+(`loopback_only`, "This gives access…, so only the computer itself can send it") and opens
+the rest of
 `LOOPBACK_VERBS`, every other machine verb, and a turn's own `run_permissions` for this
 computer's sessions. Each granting verb is refused again where it is handled (both trust and
 permission handlers, the hub's `add_machine`, `start_pairing`'s handler), so a change to the
-policy table alone cannot let a device key mint more trust, devices or computers.
+policy table alone does not open those messages. (Review round 1 corrected what this means:
+see the next entry.)
 
 **What followed in the handlers.** A full-trust device may cancel a pairing code and remove
 any device (with `remove_added`), as the computer does; it may not start one. `check_presets`
@@ -22599,3 +22601,30 @@ information, not an action, and was not asked for.
 
 **Rejected:** keeping removal of devices and computers computer-only. It takes access away
 rather than giving it, so it falls on the "like the window" side of the owner's line.
+
+## 2026-12-02 — TD-5441: review round 1 (Class B)
+
+- **What refusing the four granting messages means.** It stops those messages, not a
+  full-trust device giving access. Such a device can run anything on this computer (add an
+  MCP server or a hook, or have the agent run a shell command), and that program can read
+  `port.json` and run `tst devices trust` or `tst pair`. That is by design: full trust is the
+  window. Every text now says so: the four messages that give access are refused from every
+  device, but a full-trust device can run anything on this computer, so it can do whatever
+  the window can, giving access included; grant it only to a device you would hand this
+  computer to. The earlier "no device can give itself full trust" and "a device key never
+  mints more trust" were wrong and are gone.
+- **`trust_workspace_config` is disclosed.** It was opened with `LOOPBACK_VERBS` but missing
+  from the disclosure: a project's `.tst/config.yaml` can loosen the agent's limits and run
+  `worktree.setup`.
+- **Doctor names devices only where the device list is shown.** `run_diagnostics` is open to
+  phones and its reply is not scrubbed, so the `device_full_trust` row reached an ordinary
+  phone and the legacy token with every full-trust device's name and id. The row is now built
+  per requester: named for the window and full-trust devices, absent for anyone else, as a
+  remote peer's `setup_state` has no `remote_devices`.
+- **The file is read again when it changes.** One stat per check; a new size or modification
+  time reloads it, so deleting it or setting an entry false applies to the next message.
+- **A newer version's read-only folder.** `save()` used to do nothing there, silently. A grant
+  is now refused (`device_trust_failed`, saying to run the newer version); a revoke applies in
+  memory, is logged, and the requester is first sent `device_trust_not_saved` saying it lasts
+  until the next start. The handler also caught `NewerFile` after `ValueError`, its base, so a
+  newer version's file answered `bad_request`; it is now `device_trust_failed` as documented.

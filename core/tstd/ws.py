@@ -290,6 +290,14 @@ class WebSocketServer:
         """Every live connection of one paired device, on either listener."""
         return [conn for conn, dev in self._device_of.items() if dev == device_id]
 
+    async def send_to(self, websocket: ServerConnection, payload: str) -> bool:
+        """One frame to one connection; False when it closed meanwhile."""
+        try:
+            await websocket.send(payload)
+        except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
+            return False
+        return True
+
     async def send_to_device(
         self, device_id: str, frame_for: Callable[[ServerConnection], str]
     ) -> int:

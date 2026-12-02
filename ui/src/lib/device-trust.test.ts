@@ -121,18 +121,23 @@ describe("the words", () => {
 		expect(words.audit_log).toBe("Read and export the audit log.");
 		expect(words.folder_trust).toContain("Trust a project folder's own instructions");
 		expect(words.drain).toContain("Hold every turn for a restart (drain)");
+		expect(words.workspace_config).toBe(
+			"Trust a project's own .tst/config.yaml, which can loosen the agent's limits and runs its worktree setup command.",
+		);
 	});
 
 	it("says who decides and what stays", () => {
 		const copy = fullTrustCopy("Pixel 8");
 		expect(copy.title).toBe("Give Pixel 8 full trust?");
-		expect(copy.lead).toContain("treated like this computer's own window, except for giving access");
+		expect(copy.lead).toContain("treated like this computer's own window");
+		// Review round 1: refusing the four granting messages is no wall; say so.
 		expect(FULL_TRUST_KEPT).toBe(
-			"Only this computer can give access: full trust, phone permissions, pairing another computer, and a pairing code for a new device. No device can give itself or another device full trust.",
+			"The four messages that give access (full trust, phone permissions, pairing another computer, a pairing code for a new device) are refused from every device. But a device with full trust can run anything on this computer, so it can do whatever the window can, giving access included.",
 		);
 		expect(copy.points).toContain(FULL_TRUST_KEPT);
+		expect(JSON.stringify(copy)).not.toMatch(/No device can give|except for giving access/);
 		expect(copy.points).toContain("Removing the device, or pairing it again, ends its full trust.");
-		expect(copy.advice).toBe("Give full trust only to a device that you alone use and keep locked.");
+		expect(copy.advice).toBe("Give full trust only to a device you would hand this computer to.");
 	});
 
 	it("never offers it for another computer", () => {
@@ -251,7 +256,7 @@ describe("a phone's own Settings", () => {
 			expect(root.textContent).not.toContain("The computer gave this device full trust");
 			emit({ this_device_full_trust: true });
 			expect(root.textContent).toContain("The computer gave this device full trust");
-			expect(root.textContent).toContain("except give access");
+			expect(root.textContent).toContain("can run anything on it");
 			openSettings("mcp");
 			flushSync();
 			expect(root.textContent).not.toContain(MCP_OFF);

@@ -224,6 +224,10 @@ async def _set_trust(ws: Any, device_id: str, full_trust: bool) -> int:
         return 1
     await _send(ws, {"type": "set_device_trust", "device_id": device_id, "full_trust": full_trust})
     reply = await _reply(ws, "setup_state")
+    if reply.get("code") == "device_trust_not_saved":
+        # A warning ahead of the ack: it applies, but not past a restart.
+        print(str(reply.get("message") or ""), file=sys.stderr)
+        reply = await _reply(ws, "setup_state")
     if reply.get("type") == "error":
         _print_error(reply)
         return 1

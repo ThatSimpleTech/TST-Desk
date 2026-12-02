@@ -781,13 +781,20 @@ class SetPhonePermission(ClientMessage):
 class SetDeviceTrust(ClientMessage):
     """Give one paired device full trust, or take it away (TD-5441). Loopback only.
 
-    A device with full trust is treated like this computer's window for
-    every verb a phone may send: it needs no phone permission, and the acts
-    no phone permission opens (TD-5301) are open to it. Each device is given
-    it on its own. Persists ``{user_data_dir}/device-trust.yaml``; acked with
+    A device with full trust is treated like this computer's window: no
+    phone permission needed, the acts no phone permission opens (TD-5301)
+    open, and the computer's own verbs too (Configuration, the audit log,
+    folder trust, drain...). The four messages that give access
+    (``peer_policy.GRANTING_VERBS``: this one, ``set_phone_permission``,
+    ``add_machine``, ``start_pairing``) are refused from every device, but a
+    device with full trust can run anything here, so it can do whatever the
+    window can, giving access included. Each device is given it on its own.
+    Persists ``{user_data_dir}/device-trust.yaml``; acked with
     ``setup_state``. An unknown device, or another computer, is
-    ``bad_request``; a file that cannot be written is ``device_trust_failed``.
-    No remote peer may send it, a device with full trust included.
+    ``bad_request``; a file that cannot be written, a newer version's file
+    or a newer version's read-only folder is ``device_trust_failed``. A
+    revoke in that read-only folder applies until the next start and is
+    preceded by the warning ``device_trust_not_saved``.
     """
 
     type: Literal["set_device_trust"] = "set_device_trust"

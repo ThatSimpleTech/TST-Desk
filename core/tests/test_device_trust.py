@@ -31,8 +31,17 @@ from tests.test_peer_policy import (
     _code,
     _msg,
 )
-from tstd import device_trust
-from tstd.device_trust import DeviceTrustStore, Trust, load, newer_file, save, trust_path
+from tstd import data_version, device_trust
+from tstd.data_version import NewerData
+from tstd.device_trust import (
+    DeviceTrustStore,
+    ReadOnlyFolder,
+    Trust,
+    load,
+    newer_file,
+    save,
+    trust_path,
+)
 from tstd.peer_policy import (
     FULL_TRUST_REFUSAL,
     GRANTING_VERBS,
@@ -145,7 +154,7 @@ class TestTheStore:
         _write(tmp_path, {"version": 1, "devices": {DEVICE: GOOD}})
         store = DeviceTrustStore(tmp_path, _registry(tmp_path))
         assert not store.holds(DEVICE) and not store.holds(None)
-        assert store.since(DEVICE) is None and store.doctor_row() is None
+        assert store.since(DEVICE) is None and store.doctor_row(named=True) is None
 
     def test_grant_and_revoke_round_trip(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
@@ -166,14 +175,17 @@ class TestTheStore:
         assert stat.S_IMODE(trust_path(tmp_path).stat().st_mode) == 0o600
         # A fresh start reads the same.
         assert DeviceTrustStore(tmp_path, reg).holds(phone.id)
-        row = store.doctor_row()
+        row = store.doctor_row(named=True)
         assert row is not None and row.status == "warn" and "Pixel" in row.detail
+        assert phone.id in row.detail and "can run anything" in row.detail
+        # Anyone the device list is not shown to gets no row at all.
+        assert store.doctor_row(named=False) is None
 
         with caplog.at_level(logging.INFO, logger="tstd"):
-            assert store.revoke(phone.id) is True
-        assert not store.holds(phone.id) and store.doctor_row() is None
+            assert store.revoke(phone.id) == (True, True)
+        assert not store.holds(phone.id) and store.doctor_row(named=True) is None
         assert not DeviceTrustStore(tmp_path, reg).holds(phone.id)
-        assert store.revoke(phone.id) is False
+        assert store.revoke(phone.id) == (False, True)
         logged = {r.getMessage(): getattr(r, "extra_fields", {}) for r in caplog.records}
         for message in ("device given full trust", "device full trust removed"):
             assert logged[message]["device_id"] == phone.id, message
@@ -234,6 +246,58 @@ class TestTheStore:
             store.grant(phone.id)
         assert not store.holds(phone.id)
 
+    @pytest.mark.parametrize(
+        "edit",
+        [
+            lambda path: path.unlink(),
+            lambda path: path.write_text(
+                path.read_text(encoding="utf-8").replace("full_trust: true", "full_trust: false"),
+                encoding="utf-8",
+            ),
+            lambda path: path.write_text("{not yaml", encoding="utf-8"),
+        ],
+        ids=["deleted", "set-false", "damaged"],
+    )
+    def test_a_hand_edit_applies_to_the_next_check(self, tmp_path: Path, edit: Any) -> None:
+        """No restart: the file is read again when its size or time changes (review round 1)."""
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        store = DeviceTrustStore(tmp_path, reg)
+        store.grant(phone.id)
+        assert store.holds(phone.id)
+        edit(trust_path(tmp_path))
+        assert not store.holds(phone.id)
+        assert store.since(phone.id) is None and store.doctor_row(named=True) is None
+
+    def test_a_file_written_meanwhile_is_read(self, tmp_path: Path) -> None:
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        store = DeviceTrustStore(tmp_path, reg)
+        assert not store.holds(phone.id)
+        body = {"version": 1, "devices": {phone.id: {**GOOD, "paired_at": phone.paired_at}}}
+        _write(tmp_path, body)
+        assert store.holds(phone.id)
+
+    def test_a_read_only_folder_refuses_a_grant_and_keeps_a_revoke_until_restart(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """UPGRADE-02: nothing is written; a grant says so, a revoke holds in memory."""
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        other, _ = reg.add("Tablet")
+        store = DeviceTrustStore(tmp_path, reg)
+        store.grant(phone.id)
+        before = trust_path(tmp_path).read_text(encoding="utf-8")
+        monkeypatch.setattr(data_version, "_read_only", NewerData(format=9, written_by="9.9.9"))
+        with pytest.raises(ReadOnlyFolder, match="newer TST Desk"):
+            store.grant(other.id)
+        assert not store.holds(other.id)
+        assert store.revoke(phone.id) == (True, False)
+        assert not store.holds(phone.id)
+        assert trust_path(tmp_path).read_text(encoding="utf-8") == before
+        # The next start reads the file, which still has it.
+        assert DeviceTrustStore(tmp_path, reg).holds(phone.id)
+
     def test_a_failed_write_leaves_memory_as_it_was(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -293,7 +357,7 @@ class TestThePolicy:
                 )
 
     def test_no_remote_peer_can_send_the_grant_verb(self) -> None:
-        """A device cannot give itself or another device full trust, full trust or not."""
+        """No remote peer can send the grant message, full trust or not."""
         for full_trust in (True, False):
             frame = _msg("set_device_trust", device_id=DEVICE, full_trust=full_trust)
             assert check(frame, LOOPBACK_PLAIN, bridged=False) is None

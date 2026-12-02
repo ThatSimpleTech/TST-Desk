@@ -2863,7 +2863,7 @@ class Daemon:
         results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))
         return _tls_row(results, network_trust.problems(), len(hosts) - len(checked))
 
-    async def _diagnostics_report(self) -> DiagnosticsReport:
+    async def _diagnostics_report(self, *, devices_named: bool = True) -> DiagnosticsReport:
         """Run the doctor checks (TD-1104) and return the report.
 
         Rows in display order: daemon → ``display`` (only after a relaunch,
@@ -3000,8 +3000,9 @@ class Daemon:
         phone_row = self.phone_store.doctor_row()
         if phone_row is not None:
             checks.append(phone_row)
-        # TD-5441: so is a device with full trust.
-        trust_row = self.device_trust.doctor_row()
+        # TD-5441: so is a device with full trust, named only where the device
+        # list is shown (the window, or a device with full trust).
+        trust_row = self.device_trust.doctor_row(named=devices_named)
         if trust_row is not None:
             checks.append(trust_row)
 
@@ -4342,7 +4343,10 @@ class Daemon:
         # UPGRADE-02: a newer version's data folder is read-only here. What
         # reads, quits or stops still works; anything that would change the
         # folder (or start a turn that would) is refused, before the hub.
-        if (newer := read_only()) is not None and msg.type not in READ_ONLY_MESSAGES:
+        # TD-5441: taking a device's full trust away only narrows, so it runs
+        # here too, in memory until the next start (the handler says so).
+        revoke = isinstance(msg, SetDeviceTrust) and not msg.full_trust
+        if (newer := read_only()) is not None and msg.type not in READ_ONLY_MESSAGES and not revoke:
             return build_error(
                 "data_read_only",
                 f"This data folder was written by TST Desk {newer.written_by}. Update TST "
@@ -5982,7 +5986,16 @@ class Daemon:
 
         # ── Diagnostics (TD-1104 doctor) ─────────────────────────────
         if isinstance(msg, RunDiagnostics):
-            return (await self._diagnostics_report()).model_dump_json()
+            # TD-5441: the full-trust row names paired devices, which a remote
+            # peer's setup_state leaves out; only the window and a device with
+            # full trust get it.
+            devices_named = (
+                _connection is None
+                or not self.ws_server.peer_is_remote(_connection)
+                or self.hub.holds_full_trust(_connection)
+            )
+            report = await self._diagnostics_report(devices_named=devices_named)
+            return report.model_dump_json()
 
         # ── Carry on with a newer version's data (TD-5399) ─────────────
         if isinstance(msg, PlanDataBackup | ContinueWithBackup):

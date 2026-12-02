@@ -1963,17 +1963,23 @@ change any key in Settings → Configuration and put the last working `config.ya
 and export the audit log, trust a project folder's own instructions (it is shown their whole
 text, as the window is) or stop trusting one, accept or edit the agent's steering edits,
 `drain`, remove a model, look for model servers on this computer, decide what happens to a
-newer version's data, set a turn's own allow and deny rules as `tst run` does, remove paired
-devices and computers, reconnect a computer and cancel a pairing code.
+newer version's data, set a turn's own allow and deny rules as `tst run` does, trust a
+project's own `.tst/config.yaml` (which can loosen the agent's limits and runs its
+`worktree.setup` command), remove paired devices and computers, reconnect a computer and
+cancel a pairing code.
 
-What gives access stays the computer's, for every device, full trust included: giving or
-taking away full trust, switching phone permissions, pairing another computer, and making a
-pairing code for a new device. Each is refused with `loopback_only` ("Only the computer
-itself can give access…") in the policy and again where it is handled, so a device key can
-never mint more trust, devices or computers, for itself or another. Taking full trust away
-is one press, and the device is under the ordinary rules from its next message. Another
-computer (a device of kind `machine`) cannot be given it. What the device changes stays after
-full trust is taken away or the device is removed, as for any phone.
+Four messages give access: giving or taking away full trust, switching phone permissions,
+pairing another computer, and making a pairing code for a new device. They are refused from
+every device, full trust included, with `loopback_only` ("This gives access…, so only the
+computer itself can send it"), in the policy and again where each is handled. That is not a
+wall around a device with full trust. It can run anything on this computer (add an MCP server
+or a hook, or have the agent run a shell command), and such a program can read `port.json`
+and do whatever the window does, giving access included. Grant full trust only to a device
+you would hand this computer to.
+
+Taking full trust away is one press, and the device is under the ordinary rules from its next
+message. Another computer (a device of kind `machine`) cannot be given it. What the device
+changes stays after full trust is taken away or the device is removed, as for any phone.
 
 The record is `{user_data_dir}/device-trust.yaml` (readable by you only), never
 `config.yaml` and never a workspace file:
@@ -1987,13 +1993,17 @@ devices:
     granted_at: "2026-12-02T09:00:00Z"
 ```
 
-Do not edit it by hand. Anything but this shape reads as no full trust: a missing, unreadable
+The daemon reads it again whenever its size or modification time changes, so deleting it, or
+setting an entry's `full_trust` to anything but `true`, takes effect on the device's next
+message, without a restart. Anything but this shape reads as no full trust: a missing, unreadable
 or damaged file, another version, an entry whose `full_trust` is not exactly `true`, a device
 that is not paired, another computer, or a `paired_at` that is not the device's. Removing a
 device removes its entry, and pairing a phone again makes a new device record, which starts
 without it. Giving and taking it away are logged with the device's id and name, each act full
 trust let through that an ordinary phone is refused is logged with the device and the verb,
-and Doctor shows a warning row while any device holds it.
+and Doctor shows a warning row while any device holds it, naming the devices on this computer's
+window and on full-trust devices only; an ordinary phone gets no such row, as it gets no
+device list.
 
 **A device key on this computer (TD-5441).** A paired device's key also works on the
 loopback listener (`ws://127.0.0.1:<port>`), so a client on this computer that holds a device

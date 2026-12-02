@@ -58,6 +58,11 @@ export const FULL_TRUST_ACTS: FullTrustAct[] = [
 			"Hold every turn for a restart (drain), remove a model, look for model servers on this computer, and decide what happens to a newer version's data.",
 	},
 	{ key: "run_permissions", words: "Set a turn's own allow and deny rules, as tst run does." },
+	{
+		key: "workspace_config",
+		words:
+			"Trust a project's own .tst/config.yaml, which can loosen the agent's limits and runs its worktree setup command.",
+	},
 	{ key: "remove_devices", words: "Remove paired devices and computers, and reconnect a computer." },
 ];
 
@@ -72,12 +77,13 @@ export const COMPUTER_ONLY_KEYS = [
 	"steering_edits",
 	"drain",
 	"run_permissions",
+	"workspace_config",
 	"remove_devices",
 ];
 
-/** What full trust never gives, on any device: what hands out access. */
+/** What refusing the four granting messages does, and does not, mean. */
 export const FULL_TRUST_KEPT =
-	"Only this computer can give access: full trust, phone permissions, pairing another computer, and a pairing code for a new device. No device can give itself or another device full trust.";
+	"The four messages that give access (full trust, phone permissions, pairing another computer, a pairing code for a new device) are refused from every device. But a device with full trust can run anything on this computer, so it can do whatever the window can, giving access included.";
 
 export interface FullTrustCopy {
 	title: string;
@@ -91,7 +97,7 @@ export function fullTrustCopy(name: string): FullTrustCopy {
 	return {
 		title: `Give ${name} full trust?`,
 		lead:
-			`${name} is then treated like this computer's own window, except for giving access, ` +
+			`${name} is then treated like this computer's own window, ` +
 			"with no phone permission switched on here and no prompt on this computer. " +
 			`Anyone holding ${name} can:`,
 		points: [
@@ -99,7 +105,7 @@ export function fullTrustCopy(name: string): FullTrustCopy {
 			"What the device changes stays after you take full trust away or remove the device.",
 			"Removing the device, or pairing it again, ends its full trust.",
 		],
-		advice: "Give full trust only to a device that you alone use and keep locked.",
+		advice: "Give full trust only to a device you would hand this computer to.",
 	};
 }
 

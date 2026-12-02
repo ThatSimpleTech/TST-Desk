@@ -165,7 +165,8 @@ VIEWER_MACHINE_VERBS: frozenset[str] = frozenset({"list_machines"})
 # phone permission with no setting.
 # ``set_device_trust`` (TD-5441) gives or removes a device's full trust. A
 # device with full trust may send the verbs here but those in
-# ``GRANTING_VERBS``, so it can give neither itself nor another device more.
+# ``GRANTING_VERBS``. (It can still run a program here that sends them as the
+# window does: full trust is the window.)
 LOOPBACK_VERBS: frozenset[str] = frozenset(
     {
         "set_phone_permission",
@@ -197,18 +198,19 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
 )
 
 
-# TD-5441: what hands out access. These stay the computer's for every peer,
-# a device with full trust included, so a device key can never mint more
-# trust, more devices or more computers: giving or taking full trust,
+# TD-5441: the messages that hand out access: giving or taking full trust,
 # switching phone permissions, pairing another computer, and minting a
-# pairing code for a new device. ``start_pairing`` is refused for any remote
-# peer by its own handler too, and ``add_machine`` by the hub's.
+# pairing code for a new device. They are refused from every device, a
+# device with full trust included, here and again where each is handled
+# (``start_pairing`` by its own handler, ``add_machine`` by the hub's). That
+# is not a wall around a full-trust device: it can run anything on this
+# computer, and a program it runs can do what the window does.
 GRANTING_VERBS: frozenset[str] = frozenset(
     {"set_device_trust", "set_phone_permission", "add_machine", "start_pairing"}
 )
 FULL_TRUST_REFUSAL = (
-    "Only the computer itself can give access: full trust, phone permissions, "
-    "pairing a device or another computer."
+    "This gives access (full trust, phone permissions, pairing a device or another "
+    "computer), so only the computer itself can send it."
 )
 
 

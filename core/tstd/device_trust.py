@@ -14,17 +14,23 @@ folder trust, drain and the rest of ``peer_policy.LOOPBACK_VERBS``). Each
 device is given it on its own; any number may hold it. Every other device
 is as before, and another computer (``kind: machine``) never holds it.
 
-What hands out access stays the computer's for every device, full trust
-included (``peer_policy.GRANTING_VERBS``): giving or removing full trust
-(``set_device_trust``), phone permissions, pairing another computer and
-minting a pairing code. Each is refused in the policy and again in its
-handler, so a device key can never mint more trust, devices or computers.
+The four messages that give access are refused from every device, full
+trust included (``peer_policy.GRANTING_VERBS``): giving or removing full
+trust (``set_device_trust``), phone permissions, pairing another computer
+and minting a pairing code, in the policy and again in their handlers. That
+is not a wall: a device with full trust can run anything on this computer
+(an MCP server, a hook, a shell command the agent runs), and such a program
+can read ``port.json`` and do what the window does, giving access included.
+So full trust is for a device you would hand this computer to.
 
 The record is ``<data dir>/device-trust.yaml``, beside
 ``remote-devices.yaml``: this computer's own state, not a ``config.yaml`` key,
 and never read from a workspace. Each entry keeps the ``paired_at`` of the
 device record it was given to, so a device paired again (a new record)
-never inherits it, and removing a device removes its entry.
+never inherits it, and removing a device removes its entry. The daemon
+reads the file again whenever its size or modification time changes, so
+deleting it or setting an entry false by hand takes effect on the next
+message.
 
 Everything here fails closed. An absent, unreadable or malformed file, a
 newer version's file, an entry that is not exactly ``full_trust: true``, an
@@ -78,15 +84,35 @@ FULL_TRUST_LINES: Final[tuple[str, ...]] = (
     "hold every turn for a restart (drain), remove a model, look for model servers on this "
     "computer, and decide what happens to a newer version's data",
     "set a turn's own allow and deny rules, as `tst run` does",
+    "trust a project's own .tst/config.yaml, which can loosen the agent's limits and run "
+    "its worktree setup command",
     "remove paired devices and computers, and reconnect a computer",
 )
-# What full trust never gives: what hands out access (``peer_policy.GRANTING_VERBS``).
+# What the four granting messages being refused does and does not mean.
 FULL_TRUST_KEPT: Final = (
-    "Only this computer can give access: full trust, phone permissions, pairing another "
-    "computer, and a pairing code for a new device."
+    "The four messages that give access (full trust, phone permissions, pairing another "
+    "computer, a pairing code for a new device) are refused from every device. But a "
+    "device with full trust can run anything on this computer, so it can do whatever "
+    "the window can, giving access included. Give it only to a device you would hand "
+    "this computer to."
+)
+READ_ONLY_GRANT: Final = (
+    "This data folder was last used by a newer TST Desk, so this version changes nothing "
+    "in it and cannot give full trust. Run the newer version to give it."
+)
+READ_ONLY_REVOKE: Final = (
+    "{name} no longer has full trust, until TST Desk restarts. This data folder was last "
+    "used by a newer TST Desk, so the change is not saved: run the newer version and take "
+    "it away there to make it last."
 )
 
 NOT_PAIRED: Final = "No paired device {device_id}."
+
+
+class ReadOnlyFolder(ValueError):
+    """UPGRADE-02: a newer version's data folder, which this version never writes."""
+
+
 NOT_A_PHONE: Final = (
     "Full trust is for a phone or other device you use. Another computer cannot be given it."
 )
@@ -155,10 +181,11 @@ def load(data_dir: str | Path) -> Records:
     return records
 
 
-def save(data_dir: str | Path, records: Records) -> None:
+def save(data_dir: str | Path, records: Records) -> bool:
     """Write *records* atomically, readable by this user only.
 
     Raises :class:`NewerFile` over a newer version's file (UPGRADE-02).
+    False, with nothing written, in a newer version's data folder.
     """
     path = trust_path(data_dir)
     found = _file_version(_read_mapping(path))
@@ -168,7 +195,7 @@ def save(data_dir: str | Path, records: Records) -> None:
             "here. Update TST Desk; until then no device holds it."
         )
     if read_only() is not None:  # UPGRADE-02: a newer version's folder
-        return
+        return False
     devices = {
         device_id: {"full_trust": True, "paired_at": t.paired_at, "granted_at": t.granted_at}
         for device_id, t in sorted(records.items())
@@ -189,26 +216,58 @@ def save(data_dir: str | Path, records: Records) -> None:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+    return True
+
+
+def _signature(path: Path) -> tuple[int, int] | None:
+    """The file's modification time and size, or None when it cannot be stat'ed."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size
 
 
 class DeviceTrustStore:
     """The daemon's copy of device-trust.yaml, read against the live device list.
 
-    A write that fails leaves memory as it was, so what Settings shows is
-    what the next start reads. The one exception is :meth:`forget`: the
-    device is gone either way, and an entry for a device that is not
-    paired reads as no full trust.
+    The file is read again whenever its size or modification time changes
+    (one stat per check), so a hand edit or a deletion applies to the next
+    message. A write that fails leaves memory as it was, so what Settings
+    shows is what the next start reads. The exceptions: :meth:`forget` (the
+    device is gone either way, and an entry for a device that is not paired
+    reads as no full trust) and a revoke in a newer version's read-only
+    folder, which applies until the next start.
     """
 
     def __init__(self, data_dir: str | Path, devices: RemoteDeviceRegistry) -> None:
         self._data_dir = Path(data_dir)
+        self._path = trust_path(self._data_dir)
         self._devices = devices
+        self._seen: tuple[int, int] | None = None
+        self._records: Records = {}
+        self._refresh()
+
+    def _refresh(self) -> None:
+        seen = _signature(self._path)
+        if seen == self._seen:
+            return
+        self._seen = seen
         self._records = load(self._data_dir)
+
+    def _saved(self, after: Records) -> bool:
+        """Write *after*; memory follows only a write that happened or a read-only folder."""
+        saved = save(self._data_dir, after)
+        self._records = after
+        if saved:
+            self._seen = _signature(self._path)
+        return saved
 
     def holds(self, device_id: str | None) -> bool:
         """Whether *device_id* is a paired phone-kind device given full trust."""
         if device_id is None:
             return False
+        self._refresh()
         record = self._records.get(device_id)
         if record is None or self._devices.kind_of(device_id) != "phone":
             return False
@@ -224,8 +283,9 @@ class DeviceTrustStore:
     def grant(self, device_id: str) -> None:
         """Give one paired device full trust.
 
-        ValueError for an unknown device or another computer; NewerFile or
-        OSError when the file cannot be written.
+        ValueError for an unknown device or another computer; ReadOnlyFolder
+        in a newer version's data folder; NewerFile or OSError when the file
+        cannot be written.
         """
         kind = self._devices.kind_of(device_id)
         paired_at = self._devices.paired_at_of(device_id)
@@ -233,11 +293,13 @@ class DeviceTrustStore:
             raise ValueError(NOT_PAIRED.format(device_id=device_id))
         if kind != "phone":
             raise ValueError(NOT_A_PHONE)
+        if read_only() is not None:
+            raise ReadOnlyFolder(READ_ONLY_GRANT)
+        self._refresh()
         # Entries for devices no longer paired are dropped while writing.
         after = {k: v for k, v in self._records.items() if self.holds(k)}
         after[device_id] = Trust(paired_at=paired_at, granted_at=stamp(utc_now()))
-        save(self._data_dir, after)
-        self._records = after
+        self._saved(after)
         log.warning(
             "device given full trust",
             extra={
@@ -249,55 +311,71 @@ class DeviceTrustStore:
             },
         )
 
-    def revoke(self, device_id: str) -> bool:
-        """Take full trust away. False when the device did not hold it."""
+    def revoke(self, device_id: str) -> tuple[bool, bool]:
+        """Take full trust away: ``(held it, saved)``.
+
+        Not saved only in a newer version's read-only folder: memory drops it
+        at once and the file keeps it, so it is back at the next start.
+        """
+        self._refresh()
         if device_id not in self._records:
-            return False
+            return False, True
         held = self.holds(device_id)
-        after = {k: v for k, v in self._records.items() if k != device_id}
-        save(self._data_dir, after)
-        self._records = after
+        saved = self._saved({k: v for k, v in self._records.items() if k != device_id})
         log.warning(
-            "device full trust removed",
+            "device full trust removed" if saved else "device full trust removed until restart",
             extra={
                 "extra_fields": {
                     "device_id": device_id,
                     "device_name": self._devices.name_of(device_id),
                     "held": held,
+                    "saved": saved,
                 }
             },
         )
-        return held
+        return held, saved
 
     def forget(self, device_id: str) -> None:
         """A device was removed: its entry goes with it. A failed write is logged."""
+        self._refresh()
         if device_id not in self._records:
             return
-        self._records = {k: v for k, v in self._records.items() if k != device_id}
+        after = {k: v for k, v in self._records.items() if k != device_id}
         try:
-            save(self._data_dir, self._records)
+            saved = self._saved(after)
         except NewerFile:
             log.warning("device trust file is a newer version's; left as it is")
+            self._records = after
             return
         except OSError:
             log.exception("could not remove a removed device's full trust from the file")
+            self._records = after
             return
         log.info(
-            "removed device's full trust cleared", extra={"extra_fields": {"device_id": device_id}}
+            "removed device's full trust cleared"
+            if saved
+            else "removed device's full trust cleared until restart (a newer version's folder)",
+            extra={"extra_fields": {"device_id": device_id}},
         )
 
-    def doctor_row(self) -> DiagnosticCheck | None:
-        """A warning while any device holds full trust; no row when none does."""
+    def doctor_row(self, *, named: bool) -> DiagnosticCheck | None:
+        """A warning while any device holds full trust; no row when none does.
+
+        *named* lists each device by name and id, for the computer's window
+        or a device with full trust. Anyone else gets no row: like
+        ``setup_state``, which leaves the device list out for a remote peer.
+        """
+        self._refresh()
         held = [
             f"{self._devices.name_of(device_id) or device_id} ({device_id}) since {t.granted_at}"
             for device_id, t in sorted(self._records.items())
             if self.holds(device_id)
         ]
-        if not held:
+        if not held or not named:
             return None
         return DiagnosticCheck(
             name="device_full_trust",
             status="warn",
-            detail="full trust (every phone permission, and the acts no phone permission "
-            "opens): " + "; ".join(held),
+            detail="treated like this computer's window, and can run anything on it: "
+            + "; ".join(held),
         )

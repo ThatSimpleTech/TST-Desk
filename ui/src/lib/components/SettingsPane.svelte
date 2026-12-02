@@ -231,9 +231,8 @@
 						{#if settings.thisDeviceFullTrust}
 							<!-- TD-5441: said on the device itself, not only on the computer. -->
 							<p class="hint">
-								The computer gave this device full trust: it can do what the computer's own
-								window does, except give access (full trust, phone permissions, pairing). Only
-								the computer can take it away.
+								The computer gave this device full trust: it is treated like the computer's own
+								window, and can run anything on it. Only the computer can take it away.
 							</p>
 						{/if}
 						<div class="keep-running">

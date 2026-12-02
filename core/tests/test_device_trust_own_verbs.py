@@ -2,10 +2,12 @@
 
 The owner's ask was "full and complete access", so a device with full
 trust is treated like the window for the computer's own verbs too:
-Configuration, the audit log, folder trust and drain. What hands out
-access stays the computer's for every device, full trust included: full
-trust itself, phone permissions, pairing another computer and minting a
-pairing code. An ordinary phone is refused all of them, as before.
+Configuration, the audit log, folder trust, a project's own config and
+drain. The four messages that give access (full trust itself, phone
+permissions, pairing another computer, minting a pairing code) are refused
+from every device, full trust included; a full-trust device can still run a
+program here that does what the window does. An ordinary phone is refused
+all of them, as before.
 """
 
 from __future__ import annotations
@@ -18,12 +20,13 @@ from typing import Any
 
 import pytest
 
-from tests.machine_helpers import recv_until, window
+from tests.machine_helpers import eventually, recv_until, window
 from tests.test_add_model import _ask, _stop
 from tests.test_mcp_peer import _drain, _fresh
 from tests.test_models_on_phone import PHONE, _seeded
 from tstd import peer_policy
 from tstd.peer_policy import FULL_TRUST_REFUSAL
+from tstd.workspace_trust import read_view
 
 CONFIG_EDIT = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 6}
 DRAIN = {"type": "drain", "timeout_s": 0, "hold_s": 5}
@@ -166,7 +169,7 @@ async def test_folder_trust_as_the_window(tmp_path: Path) -> None:
         await _stop(task, ws)
 
 
-async def test_full_trust_never_gives_access(
+async def test_the_four_granting_messages_are_refused_from_every_device(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     daemon, task, ws = await _seeded(tmp_path)
@@ -233,5 +236,43 @@ async def test_removing_devices_and_computers_as_the_window(tmp_path: Path) -> N
             assert mine.id in daemon.remote_devices
             cancelled = await _fresh(trusted, {"type": "cancel_pairing"})
             assert cancelled["type"] == "setup_state", cancelled
+    finally:
+        await _stop(task, ws)
+
+
+async def test_a_projects_own_config_as_the_window(tmp_path: Path) -> None:
+    """trust_workspace_config (TD-5113) is opened too, and disclosed (review round 1)."""
+    daemon, task, ws = await _seeded(tmp_path)
+    project = tmp_path / "project"
+    (project / ".tst").mkdir(parents=True)
+    loosening = "policy:\n  rules:\n    - {tool: shell, args: 'make *', effect: auto}\n"
+    (project / ".tst" / "config.yaml").write_text(loosening, encoding="utf-8")
+    summary, key = daemon.remote_devices.add("Pixel 8")
+    try:
+        async with contextlib.AsyncExitStack() as stack:
+            device = await _connect(stack, daemon, key)
+            opened = await _fresh(
+                device, {"type": "open_workspace", "path": str(project)}, "session_state"
+            )
+            sha = read_view(str(project), daemon.workspace_trust).sha256
+            assert (
+                sha is not None
+                and read_view(str(project), daemon.workspace_trust).state != "trusted"
+            )
+            trust = {
+                "type": "trust_workspace_config",
+                "session_id": opened["session_id"],
+                "sha256": sha,
+                "trust": True,
+            }
+            assert (await _refused(device, trust))["code"] == "loopback_only"
+            assert read_view(str(project), daemon.workspace_trust).state != "trusted"
+
+            await _fresh(ws, _trust(summary.id, True))
+            await _drain(device)
+            await device.send(json.dumps(trust))
+            await eventually(
+                lambda: read_view(str(project), daemon.workspace_trust).state == "trusted"
+            )
     finally:
         await _stop(task, ws)

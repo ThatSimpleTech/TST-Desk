@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_pairing import pair, running_daemon
-from tstd import cli
+from tstd import cli, data_version
 from tstd.cli_pairing import (
     _print_pairing_code,
     list_devices,
@@ -23,6 +23,7 @@ from tstd.cli_pairing import (
     set_device_trust,
 )
 from tstd.daemon import Daemon
+from tstd.data_version import NewerData
 
 
 @contextlib.asynccontextmanager
@@ -202,9 +203,11 @@ async def test_devices_trust_and_untrust(
             "read and export the audit log",
             "trust a project folder's own instructions",
             "(drain)",
-            # And what it never gives.
-            "Only this computer can give access: full trust, phone permissions, pairing "
-            "another computer, and a pairing code for a new device.",
+            "trust a project's own .tst/config.yaml",
+            # And what refusing the four granting messages does not mean (review round 1).
+            "are refused from every device. But a device with full trust can run anything on "
+            "this computer, so it can do whatever the window can, giving access included.",
+            "Give it only to a device you would hand this computer to.",
         ):
             assert words in said, words
         assert daemon.device_trust.holds(phone.id)
@@ -240,3 +243,21 @@ async def test_devices_answers_while_the_stop_is_engaged(
         assert await set_device_trust(data_dir, phone.id, False) == 0
         assert await remove_device(data_dir, phone.id) == 0
         assert "Removed: Pixel" in capsys.readouterr().out
+
+
+async def test_untrust_in_a_read_only_folder_warns_and_applies(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UPGRADE-02: the revoke holds until restart, and the terminal is told so."""
+    async with daemon_in(tmp_path) as (daemon, data_dir):
+        phone, _ = daemon.remote_devices.add("Pixel")
+        assert await set_device_trust(data_dir, phone.id, True) == 0
+        capsys.readouterr()
+        monkeypatch.setattr(data_version, "_read_only", NewerData(format=9, written_by="9.9.9"))
+        assert await set_device_trust(data_dir, phone.id, True) == 1
+        assert "written by TST Desk 9.9.9" in capsys.readouterr().err
+        assert await set_device_trust(data_dir, phone.id, False) == 0
+        said = capsys.readouterr()
+        assert "until TST Desk restarts" in said.err
+        assert "Pixel no longer has full trust." in said.out
+        assert not daemon.device_trust.holds(phone.id)

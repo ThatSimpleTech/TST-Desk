@@ -640,10 +640,20 @@ cancel a code and remove any device (with `remove_added`), `CheckPresets` asks t
 servers for it, and a folder's own text (`folder_trust_local`) is sent to it when it asked for
 the card, so it may trust the folder. `GRANTING_VERBS` stay the computer's for every peer,
 full trust included: `set_device_trust`, `set_phone_permission`, `add_machine` and
-`start_pairing`. They are refused first in `check` (`loopback_only`, "Only the computer itself
-can give access…"), and again in `set_device_trust`'s and `set_phone_permission`'s handlers,
-the hub's `add_machine` and `start_pairing`'s handler, so a device key never mints more trust,
-devices or computers. Full trust means nothing for the legacy token or a machine peer; every
+`start_pairing`. They are refused first in `check` (`loopback_only`, "This gives access…"),
+and again in `set_device_trust`'s and `set_phone_permission`'s handlers, the hub's
+`add_machine` and `start_pairing`'s handler. That stops only those messages: a full-trust
+device can run anything on this computer (an MCP server, a hook, a shell command the agent
+runs), and such a program can read `port.json` and do whatever the window can, giving access
+included. So the four messages that give access are refused from every device, but a
+full-trust device can do whatever the window can; it is for a device you would hand this
+computer to. `DeviceTrustStore` stats the file on every check and reads it again when its size
+or modification time changes, so a hand edit or a deletion applies to the next message. In a
+newer version's read-only folder (UPGRADE-02) a grant is `device_trust_failed` and a revoke
+applies in memory until the next start, after a `device_trust_not_saved` warning. Doctor's
+`device_full_trust` row names devices only for the window or a full-trust device; any other
+remote peer gets no row, as its `setup_state` has no device list. Full trust means nothing for
+the legacy token or a machine peer; every
 other device is unchanged. The record is `{user_data_dir}/device-trust.yaml` (version 1,
 0600): an entry per device id with `full_trust: true` and the `paired_at` of the device record
 it was given to. It fails closed (a missing, unreadable, damaged or newer file, anything but
@@ -652,7 +662,7 @@ exactly `true`, an unknown device, a machine, a `paired_at` that does not match)
 entry. A grant and a revoke are logged with the device; so is each message full trust let
 through that an ordinary phone would be refused (`full-trust device sent what a phone is
 refused`, with the device id and verb). Doctor has a `device_full_trust` warning row while
-any device holds it.
+any device holds it (named for the window and full-trust devices only).
 
 `MACHINE_PEER_VERBS` is the session verbs a hub needs (list, attach, detach, send, stop, the
 approval answers, verify, new and fork, branch, tier, plan, effort, Fast and Ultracode
@@ -866,7 +876,7 @@ of them except `set_device_trust`, `set_phone_permission`, `add_machine` and `st
 | `rotate_remote_token` | — | Replace `remote-token` and drop the remote clients that used it. Paired devices keep their own keys. Machine-wide; a no-op while remote attach is off. The token never crosses the wire. Acked with `setup_state` (TD-5005). |
 | `start_pairing` | — | Show a one-time pairing code for a new phone. Turns remote attach on first when it is off. Loopback only. Acked with `pairing_code`, or the error `pairing_unavailable` when no Tailscale address can be bound (TD-5014). |
 | `cancel_pairing` | — | Drop the active pairing code. Loopback only. Acked with `setup_state` (TD-5014). |
-| `set_device_trust` | — | Give one paired device full trust (`full_trust: true`) or take it away (TD-5441): it is then treated like the window, but for the verbs that give access (`peer_policy.GRANTING_VERBS`: this one, `set_phone_permission`, `add_machine`, `start_pairing`). Loopback only: refused with `loopback_only` from every remote peer, a device with full trust included, in the policy and again in the handler. An unknown device or another computer is `bad_request`; a file that cannot be written, or a newer version's, is `device_trust_failed`. Acked with `setup_state`; that device's own connections are sent a fresh `setup_state` at once. Persists `{user_data_dir}/device-trust.yaml`. |
+| `set_device_trust` | — | Give one paired device full trust (`full_trust: true`) or take it away (TD-5441): it is then treated like the window, but for the messages that give access (`peer_policy.GRANTING_VERBS`: this one, `set_phone_permission`, `add_machine`, `start_pairing`), which are refused from every device; it can still run anything here, so it can do whatever the window can, giving access included. In a newer version's read-only folder a grant is `device_trust_failed`, and a revoke applies until the next start after a `device_trust_not_saved` warning. Loopback only: refused with `loopback_only` from every remote peer, a device with full trust included, in the policy and again in the handler. An unknown device or another computer is `bad_request`; a file that cannot be written, or a newer version's, is `device_trust_failed`. Acked with `setup_state`; that device's own connections are sent a fresh `setup_state` at once. Persists `{user_data_dir}/device-trust.yaml`. |
 | `remove_remote_device` | — | Forget one paired device and close only its connections. Loopback, or a phone removing its own entry; any other id from a remote peer gets `loopback_only`. An unknown id changes nothing; a file that cannot be written gets `remove_failed`. Acked with `setup_state` (TD-5014). A hub removing itself from another computer uses the same self-removal (TD-5015). With `remove_added: true` from the computer, the MCP servers that device added or changed (its `mcp_servers_added`) are removed first; from a phone the flag does nothing (TD-5279). The device's full trust goes with it, and pairing it again starts without it (TD-5441). |
 | `preview_mcp_import` | — | Read MCP servers out of pasted JSON (`text`: an `mcpServers` or `servers` block or one bare entry; `//` comments and trailing commas allowed) and say what importing would do. Saves and starts nothing. Answered with `mcp_import_preview`. A paired phone needs the `mcp_servers` phone permission (TD-5253). |
 | `import_mcp_servers` | — | Save the chosen servers from the same `text`: `servers` is a list of `{source_name, id, allow_remote, inputs}`. The daemon parses the text again and checks every choice; each token goes to the keychain and `config.yaml` gets `keychain:<entry>`; a server is saved whole or not at all. An id already listed, an off-box server without `allow_remote`, a value still to be typed, or a refused server (`sse`, `ws`, OAuth, `headersHelper`, a `${...}` placeholder in the command or url) is `bad_request` and nothing is written. No error quotes a value. Acked with `setup_state`. Same phone permission (TD-5253). |
