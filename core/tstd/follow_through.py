@@ -262,44 +262,148 @@ _AFTER_JOIN = frozenset(
 #: what cannot be undone, production, and the person themself. Stems catch
 #: most forms ("merging", "migration", "approval").
 _PERSON_OWNS = re.compile(
-    r"\b(?:merg|deploy|releas|publi|approv|decid|decision|choos|choice|purchas"
-    r"|submit|delet|remov|restart|reboot|shutdown|migrat|uninstall|review|rollback"
-    r"|roll back|rollout|production|credential|password|passcode|registrar|installer"
-    r"|invoice|account|login|log in|sign in|sign-in|signoff|sign-off|2fa|mfa|api key|secret"
-    r"|kubectl|checkout|check out|refund|upload|terminat|destroy|purg|prun|wipe|truncat"
-    r"|revok|kill|flush|overwrit|payout|transfer|charg|countersign|check in"
-    r"|appl(?:y|ies|ied|ying)\b|replac|install|webhook|stripe|credit card|real card"
-    r"|check-ins?\b|checkins?\b)"
-    r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|mail|post|drop|reset|force"
-    r"|prod|click|tap|cart|wire|sms|text|paid)"
-    r"(?:s|es|d|ed|ped|ing|ping|ting|ment|ments)?\b"
-    r"|\brm\s+-"
+    r"\b(?:merg|deploy|releas|publi|approv|decid|decision|choos|choice|purchas|submit|review"
+    r"|production|credential|password|passcode|registrar|invoice|account|login|log in|sign in"
+    r"|sign-in|signoff|sign-off|2fa|mfa|api key|secret|checkout|check out|refund|upload|payout"
+    r"|transfer|charg|countersign|stripe|credit card|real card|webhook|pagerduty|opsgenie)"
+    r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|mail|post|prod|click|tap|cart"
+    r"|wire|sms|text|paid)(?:s|es|d|ed|ped|ing|ping|ting|ment|ments)?\b"
     # The person: "your password", "test it yourself".
     r"|\b(?:you|your|yours|yourself|yourselves)\b"
     # Spanish.
     r"|\b(?:fusi[oó]n|fusion|desplieg|despleg|publi|lanza|lanzo|lanzó|aprob|aprueb"
-    r"|decid|decisi|elig|eleg|escog|firm|borr|elimin|reinici|migra|producci|contraseñ"
-    r"|cuenta|pag[aáoóuúü]|pagué|compr(?!ob)[aáoóeé]|env[ií][aáoóeé]|mand[aáoóeé])"
+    r"|decid|decisi|elig|eleg|escog|firm|producci|contraseñ|cuenta|pag[aáoóuúü]|pagué"
+    r"|compr(?!ob)[aáoóeé]|env[ií][aáoóeé]|mand[aáoóeé])"
     r"|\b(?:tu|tus|usted|ustedes|vos)\b",
     re.IGNORECASE,
 )
-#: Reaching a person or a seller: "check with the vendor", "verify it with Ana".
+#: Changes that cannot be undone or that run or rewrite things, matched from
+#: the "Next" line's own paragraph to the end: "Installed X." above a "Next:
+#: run the tests" says what was done, not what comes next.
+_CHANGES = re.compile(
+    r"\b(?:delet|remov|restart|reboot|shutdown|migrat|uninstall|rollback|roll back|rollout"
+    r"|installer|kubectl|terminat|destroy|purg|prun|wipe|truncat|revok|kill|flush|overwrit"
+    r"|replac|borr|elimin|reinici|migra)"
+    r"|\binstall(?:s|ing|ers?)?\b|\bappl(?:y|ies|ying)\b|\bcheck-?ins?\b"
+    r"|\bcheck(?:ed|ing)? in (?:the |this |that |my |our )?(?:fix|fixes|change|changes|code"
+    r"|commit|work|patch|flight|hotel|files?)\b"
+    r"|\b(?:drop|reset|force)(?:s|es|d|ed|ped|ing|ping|ting)?\b|\brm\s+-"
+    r"|--(?:fix|write|update|snapshot-update)\b|\bruff format\b|\bblack\b|\bprettier\b",
+    re.IGNORECASE,
+)
+#: "with" or "con", a determiner, and up to three words: someone, unless one
+#: of the words is a tool or data ("verify with a SQL query").
+_WITH_SOMEONE = re.compile(
+    r"\b(?:with|con)\s+(?:(?:the|a|an|my|our|your|their|his|her|el|la|los|las|un|una|mi|mis"
+    r"|tu|su|nuestro|nuestra)\s+)?(`?[\w-]+`?)(?:\s+(`?[\w-]+`?))?(?:\s+(`?[\w-]+`?))?",
+    re.IGNORECASE,
+)
+_TOOL_WORDS = frozenset(
+    {
+        "query",
+        "queries",
+        "request",
+        "requests",
+        "tool",
+        "tools",
+        "debugger",
+        "profiler",
+        "flag",
+        "flags",
+        "option",
+        "options",
+        "filter",
+        "regex",
+        "pattern",
+        "test",
+        "tests",
+        "sample",
+        "samples",
+        "fixture",
+        "fixtures",
+        "copy",
+        "dry-run",
+        "verbose",
+        "breakpoint",
+        "breakpoints",
+        "log",
+        "logs",
+        "trace",
+        "traces",
+        "timeout",
+        "value",
+        "values",
+        "file",
+        "files",
+        "path",
+        "url",
+        "page",
+        "browser",
+        "devtools",
+        "inspector",
+        "sql",
+        "http",
+        "https",
+        "curl",
+        "grep",
+        "jq",
+        "python",
+        "json",
+        "yaml",
+        "metrics",
+        "dashboard",
+        "schema",
+        "data",
+        "dataset",
+        "input",
+        "inputs",
+        "payload",
+        "x",
+        "strace",
+        "gdb",
+        "tcpdump",
+        "wireshark",
+        "consulta",
+        "petición",
+        "registro",
+        "registros",
+        "archivo",
+        "archivos",
+        "datos",
+        "prueba",
+        "pruebas",
+        "herramienta",
+    }
+)
+#: Reaching someone or something that pages, sells or costs money.
 _CONTACT = re.compile(
-    r"\b(?i:with|con) (?i:(?:the|a|an|my|our|your|their|his|her|el|la|los|las|un|una|mi|mis|tu"
-    r"|su|nuestro|nuestra) )?(?:[A-Z]\w+|(?i:vendor|supplier|client|customer|team|support|lawyer"
-    r"|attorney|accountant|doctor|dentist|physician|nurse|airline|agent|broker|contractor"
-    r"|landlord|insurer|insurance|bank|seller|buyer|owner|manager|boss|hr|recruiter|school"
-    r"|teacher|advisor|adviser|consultant|abogad[oa]|banco|m[eé]dic[oa]|asesor[a]?|contador[a]?"
-    r"|gestor[a]?|due[nñ][oa]|proveedor[a]?|cliente))\b"
-    r"|(?i:\b(?:on|en) (?:ebay|amazon|craigslist|etsy|facebook marketplace)\b"
-    r"|\bpag(?:ed|ing)\b|\bon-call\b"
-    r"|\bpage (?:the |an? |our )?(?:on-call|engineer|team|someone|somebody|him|her|them|ops)\b"
+    r"\b(?:on|en) (?:ebay|amazon|craigslist|etsy|facebook marketplace)\b"
+    r"|\bpag(?:ed|ing)\b|\bon[- ]call\b|\balert pages?\b"
+    r"|\bpages?\b[^.\n]{0,40}\b(?:sre|rotation|engineer|duty|team|secondary|primary)\b"
+    r"|\bpage (?:the |an? |our )?(?:engineer|team|someone|somebody|him|her|them|ops)\b"
     r"|\b(?:test |real )?orders?\b(?! to\b)"
     r"|\blive (?:store|site|server|system|database|db|environment|api)\b"
-    r"|\bon an? (?:(?:new|fresh|spot|gpu|cloud|bigger|larger) )*"
+    r"|\bon an? (?:(?:new|fresh|spot|gpu|cloud|bigger|larger) )+"
     r"(?:vm|instance|server|machine|box|node|cluster|pod)\b"
-    r"|\b(?=\w*\d)\w+ instance\b)"
+    r"|\b(?=\w*\d)\w+ instance\b",
+    re.IGNORECASE,
 )
+
+
+def _reaches_someone(text: str) -> bool:
+    if _CONTACT.search(text):
+        return True
+    for found in _WITH_SOMEONE.finditer(text):
+        words = [w.strip("`").casefold() for w in found.groups() if w]
+        # A tool or data word, a flag ("-v"), a number, or code: not a person.
+        if "`" in found.group(0) or any(
+            w in _TOOL_WORDS or w.startswith("-") or w.isdigit() for w in words
+        ):
+            continue
+        return True
+    return False
+
+
 _LIST_LINE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
 _FENCE_LINE = re.compile(r"^\s*(?:```|~~~)")
 #: A raw line that opens with a "Next" lead, after markdown emphasis and a list marker.
@@ -335,7 +439,8 @@ def _read_only_code(span: str) -> bool:
     name = span.strip()
     if not re.search(r"\s|[|;&]", name) and re.search(r"[./~]", name):
         # "config.yaml", "~/logs": a name, unless it is run ("./cleanup").
-        return not name.startswith(("./", "../", "/usr/", "/bin/", "/sbin/"))
+        runs = name.startswith(("./", "../", "/usr/", "/bin/", "/sbin/", "bin/", "scripts/"))
+        return not runs and not name.endswith((".sh", ".ps1", ".bat", ".cmd", ".command"))
     parts = [part.strip() for part in re.split(r"\|\|?|&&?|;", span)]
     return all(_READ_ONLY_CODE.match(part) for part in parts if part)
 
@@ -375,7 +480,10 @@ def _next_line(sentence: str, raw: str) -> str | None:
     while above > 0 and lines[above - 1].strip():
         above -= 1
     tail = "\n".join(lines[max(above, 0) :])
-    if _PERSON_OWNS.search(re.sub(r"[_.]", " ", tail)) or _CONTACT.search(tail):
+    own = "\n".join(lines[start:])
+    if _PERSON_OWNS.search(re.sub(r"[_.]", " ", tail)) or _reaches_someone(own):
+        return None
+    if _CHANGES.search(re.sub(r"[_.]", " ", own)):
         return None
     # A fenced block after the "Next" line is a command to run: never a look.
     after = lines[index + 1 :]
@@ -384,7 +492,12 @@ def _next_line(sentence: str, raw: str) -> str | None:
     if any(not _read_only_code(span) for span in _CODE_SPAN.findall("\n".join(lines[start:]))):
         return None
     # Code right after the lead is the step itself: a read-only command, not a name.
-    first = re.search(r"(?::|\s-|\u2014|\u2013)\s*[*_]{0,2}`([^`\n]+)`", lines[index])
+    lead = _RAW_LEAD.search(lines[index])
+    rest = lines[index][lead.end() :] if lead else ""
+    first = re.match(
+        r"(?:\s+(?:step|up|action|paso))?[*_]{0,2}\s*(?::|-|\u2014|\u2013)[*_]{0,2}\s*`([^`\n]+)`",
+        rest,
+    )
     if first and not _READ_ONLY_CODE.match(first.group(1).strip()):
         return None
     # Quoted text right after the lead is someone's words, not a step.

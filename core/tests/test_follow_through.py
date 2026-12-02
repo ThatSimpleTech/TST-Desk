@@ -190,6 +190,17 @@ MUST_TRIGGER = [
     ("Next: `git log -5` to read the history.", "next:"),
     ("Next: `jq .items data.json` to read the items.", "next:"),
     ("Next: `web_search rsync flags` to find the option.", "next:"),
+    # Review round 7: what was done above is no reason to stop a look; tools after "with".
+    ("Installed `pytest-xdist`.\n\nNext: run the tests.", "next:"),
+    ("Applied the fix to the parser.\n\nNext: run the tests.", "next:"),
+    ("I replaced the deprecated call in `api.py`.\n\nNext: run the tests.", "next:"),
+    ("Next: check the installed version.", "next:"),
+    ("Next: check in the logs for the timeout.", "next:"),
+    ("Next: verify with a SQL query.", "next:"),
+    ("Next: check with an HTTP request.", "next:"),
+    ("Next: check the logs on a node.", "next:"),
+    ("Next: read the file: `config.yaml`.", "next:"),
+    ("Next: check the logs with `grep`.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -621,6 +632,22 @@ MUST_NOT_TRIGGER = [
     "Next: check this:\n\n    cat x | sh\n    next",
     "Next: `echo $(whoami)` to check it.",
     "Hi Ana,\nNext week works.\n---",
+    # Review round 7: pages to a person, anyone after "with", rewriting tools,
+    # a script after a join, a paging service.
+    "Next: test a page to the SRE on duty.",
+    "Next: test the pages to the SRE rotation.",
+    "Next: test the alert pages.",
+    "Next: test the page to the secondary on call.",
+    "Next: check with the plumber.",
+    "Next: check with my wife.",
+    "Next: check with the upstream maintainers.",
+    "Next: verify the dates with the hotel.",
+    "Siguiente paso: verificar con el fontanero.",
+    "Next: run ruff --fix on the module.",
+    "Next: run ruff format.",
+    "Next: run pytest --snapshot-update.",
+    "Next: `ls` then `scripts/setup.sh`.",
+    "Next: test the PagerDuty alert.",
 ]
 
 

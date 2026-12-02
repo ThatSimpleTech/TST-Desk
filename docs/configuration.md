@@ -3463,8 +3463,9 @@ and Spanish. A reply is an announcement when any of these holds:
     linters, type check or typecheck (or -s), check or checks, benchmark or benchmarks, or build,
     or "run" and pytest, vitest, jest, mypy, ruff, tsc, cargo test, go test or npm test ("run the
     full suite", "rerun the failing test", "run pytest");
-  - inline code right after the lead that is a read-only command as below, not a name
-    ("Next: `web_fetch …` to enumerate the models."; "Next: `bin/setup`." does not count).
+  - inline code right after the lead (and its colon or dash) that is a read-only command as
+    below, not a name ("Next: `web_fetch …` to enumerate the models."; "Next: `bin/setup`."
+    does not count).
 
   One action: wherever these come in the sentence — a comma, semicolon, colon, "&", "&&", "+",
   a dash with spaces round it, an em or en dash, an arrow ("->" or the arrow sign), "and",
@@ -3477,7 +3478,8 @@ and Spanish. A reply is an announcement when any of these holds:
   what, whether, which, why, el, la, las, los, qué, si, su, sus, un, una. "Next: inspect the VM and terminate it" and "Next: inspect the cert to renew
   it" do not count. Every inline code span from the "Next" line's paragraph to the end of the
   reply is a name (no spaces, with a dot, slash or "~", not starting with "./", "../", "/usr/",
-  "/bin/" or "/sbin/") or read-only commands: no <, >, $(, backtick, "--output" or " -o ", and
+  "/bin/", "/sbin/", "bin/" or "scripts/", and not ending in .sh, .ps1, .bat, .cmd or .command)
+  or read-only commands: no <, >, $(, backtick, "--output" or " -o ", and
   every command it
   chains or pipes (|, ||, &, &&, ;) opens with web_fetch, web_search, fs_read, fs_list, grep, rg
   (not with --pre), cat, ls, head, tail, wc, stat, du, df, jq, git log/status/diff/show/blame,
@@ -3489,35 +3491,48 @@ and Spanish. A reply is an announcement when any of these holds:
   own paragraph to the end of the reply (inline code, quotes and fenced blocks included, with
   "_" and "." read as spaces so `prod_deploy.sh` is read) holds anything a person owns: a word
   starting merg, deploy, releas, publi, approv, decid, decision, choos, choice, purchas, submit,
-  delet, remov, restart, reboot, shutdown, migrat, uninstall, review, rollback, roll back,
-  rollout, production, credential, password, passcode, registrar, installer, invoice, account,
-  login, log in, sign in, sign-in, signoff, sign-off, 2fa, mfa, api key, secret, kubectl,
-  checkout, check out, refund, upload, terminat, destroy, purg, prun, wipe, truncat, revok,
-  kill, flush, overwrit, payout, transfer, charg, countersign, check in, replac, install,
-  webhook, stripe, credit card or real card; apply, applies, applied, applying; check-in,
-  check-ins, checkin, checkins; the words ship, push, pick,
-  pay, buy, sign, send, sent, email, e-mail, mail, post, drop, reset, force, prod, click, tap,
-  cart, wire, sms, text or paid (alone or with -s, -es, -d, -ed, -ped, -ing, -ping, -ting,
-  -ment or -ments, so "payload" and "postgres" do not block); "rm -"; you, your, yours,
-  yourself, yourselves; in Spanish a word starting fusión, fusion, desplieg, despleg, publi,
-  lanza, lanzo, lanzó, aprob, aprueb, decid, decisi, elig, eleg, escog, firm, borr, elimin,
-  reinici, migra, producci, contraseñ or cuenta, or pag followed by a, o or u (accented or not,
-  or ü; "pagué"), compr followed by a, o or e (accented or not, never "comprob"), envi or enví
-  followed by a, o or e (accented or not), or mand followed by a, o or e (accented or not); or
-  tu, tus, usted, ustedes, vos. Nor when it reaches someone or a machine that costs money:
-  "with" or "con", optionally the, a, an, my, our, your, their, his, her, el, la, los, las, un,
-  una, mi, mis, tu, su, nuestro or nuestra, then a capitalised name or vendor, supplier, client,
-  customer, team, support, lawyer, attorney, accountant, doctor, dentist, physician, nurse,
-  airline, agent, broker, contractor, landlord, insurer, insurance, bank, seller, buyer, owner,
-  manager, boss, hr, recruiter, school, teacher, advisor, adviser, consultant, abogado,
-  abogada, banco, médico, médica, medico, medica, asesor, asesora, contador, contadora, gestor,
-  gestora, dueño, dueña, dueno, duena, proveedor, proveedora or cliente; "on" or "en" eBay, Amazon,
-  Craigslist, Etsy or Facebook Marketplace; paged, paging, or "page" and (optionally the, a,
-  an, our) on-call, engineer, team, someone, somebody, him, her, them or ops (a page to read
-  does not count); on-call; order or orders (not "order to"); a live store, site, server,
-  system, database, db, environment or api; "on a" or "on an" and any of new, fresh, spot, gpu,
-  cloud, bigger, larger, then vm, instance, server, machine, box, node, cluster or pod; or an
-  instance named with a digit ("a p4d instance"). Nor when the
+  review, production, credential, password, passcode, registrar, invoice, account, login, log
+  in, sign in, sign-in, signoff, sign-off, 2fa, mfa, api key, secret, checkout, check out,
+  refund, upload, payout, transfer, charg, countersign, stripe, credit card, real card, webhook,
+  pagerduty or opsgenie; the words ship, push, pick, pay, buy, sign, send, sent, email, e-mail,
+  mail, post, prod, click, tap, cart, wire, sms, text or paid (alone or with -s, -es, -d, -ed,
+  -ped, -ing, -ping, -ting, -ment or -ments, so "payload" and "postgres" do not block); you,
+  your, yours, yourself, yourselves; in Spanish a word starting fusión, fusion, desplieg,
+  despleg, publi, lanza, lanzo, lanzó, aprob, aprueb, decid, decisi, elig, eleg, escog, firm,
+  producci, contraseñ or cuenta, or pag followed by a, o or u (accented or not, or ü; "pagué"),
+  compr followed by a, o or e (accented or not, never "comprob"), envi or enví followed by a, o
+  or e (accented or not), or mand followed by a, o or e (accented or not); or tu, tus, usted,
+  ustedes, vos.
+
+  From the "Next" line's own paragraph to the end (what a paragraph above says was done, such
+  as "Installed `pytest-xdist`.", does not count) it also does not count for a change that runs
+  or rewrites things: a word starting delet, remov, restart, reboot, shutdown, migrat,
+  uninstall, rollback, roll back, rollout, installer, kubectl, terminat, destroy, purg, prun,
+  wipe, truncat, revok, kill, flush, overwrit, replac, borr, elimin, reinici or migra; install,
+  installs, installing, installer, installers; apply, applies, applying; check-in, check-ins,
+  checkin, checkins; "check in" (or "checked in", "checking in") and optionally the, this, that,
+  my, our, then fix, fixes, change, changes, code, commit, work, patch, flight, hotel, file or
+  files; drop, reset or force (with -s, -es, -d, -ed, -ped, -ing, -ping or -ting); "rm -";
+  --fix, --write, --update, --snapshot-update; ruff format, black or prettier. Nor when it reaches
+  someone: "with" or "con", optionally the, a, an, my, our, your, their, his, her, el, la, los,
+  las, un, una, mi, mis, tu, su, nuestro or nuestra, then up to three words none of which is a
+  tool or data word (query, queries, request, requests, tool, tools, debugger, profiler, flag,
+  flags, option, options, filter, regex, pattern, test, tests, sample, samples, fixture,
+  fixtures, copy, dry-run, verbose, breakpoint, breakpoints, log, logs, trace, traces, timeout,
+  value, values, file, files, path, url, page, browser, devtools, inspector, sql, http, https,
+  curl, grep, jq, python, json, yaml, metrics, dashboard, schema, data, dataset, input, inputs,
+  payload, x, strace, gdb, tcpdump, wireshark, consulta, petición, registro, registros,
+  archivo, archivos, datos, prueba, pruebas, herramienta), a flag starting "-", a number or
+  inline code ("check with my lawyer", "verify the dates with the hotel" and "verificar con el
+  fontanero" do not count; "verify with a SQL query" does); "on" or "en" eBay, Amazon,
+  Craigslist, Etsy or Facebook Marketplace; paged or paging; on-call or "on call"; "alert page"
+  or "alert pages"; "page" or "pages" with sre, rotation, engineer, duty, team, secondary or
+  primary within the next 40 characters of the sentence; "page" and (optionally the, a, an, our)
+  engineer, team, someone, somebody, him, her, them or ops (a page to read does not count);
+  order or orders (not "order to"); a live store, site, server, system, database, db,
+  environment or api; "on a" or "on an" and one or more of new, fresh, spot, gpu, cloud,
+  bigger, larger, then vm, instance, server, machine, box, node, cluster or pod ("check the logs on a node"
+  still counts); or an instance named with a digit ("a p4d instance"). Nor when the
   "Next" line is a list item ("- Next: release notes"). The "Next" line is the last prose line
   with such a lead at the start or after ".", "!", "?", ")" or an ellipsis; fenced blocks,
   quotes, headings, tables and indented code are not read for it. The nudge it sends also tells
