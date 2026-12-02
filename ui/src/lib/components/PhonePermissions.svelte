@@ -40,6 +40,12 @@
 	<p class="note">
 		Each of these is off until you turn it on here. A phone cannot turn one on.
 	</p>
+	{#if settings.remoteDevices.some((d) => d.full_trust === true)}
+		<!-- TD-5441: these switches do not narrow a device given full trust. -->
+		<p class="note">
+			A device with full trust can do all of these, whatever is switched on here.
+		</p>
+	{/if}
 	{#if settings.phonePermissionsNewer}
 		<p class="note" role="status">
 			These were saved by a newer TST Desk, so every one reads as off here and none can be

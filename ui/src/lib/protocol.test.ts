@@ -192,6 +192,8 @@ import type {
   Ping,
   Error,
   Attachment,
+  SetDeviceTrust,
+  RemoteDeviceSummary,
 } from "./protocol";
 
 // ── Helpers ───────────────────────────────────────────────────────────
@@ -1217,8 +1219,24 @@ describe("Daemon event fixtures match TypeScript types", () => {
     }
     expect(isBoolean(m.speech_enabled)).toBe(true);
     expect(isBoolean(m.speech_ready)).toBe(true);
+    // TD-5441: which device holds full trust, and whether the reader does.
+    const devices = (m.remote_devices ?? []) as RemoteDeviceSummary[];
+    expect(devices.length).toBe(1);
+    expect(devices[0].full_trust).toBe(true);
+    expect(isString(devices[0].full_trust_since)).toBe(true);
+    expect(m.this_device_full_trust).toBe(false);
+    expect(m.device_trust_newer).toBe(false);
     expect(m.seq).toBe(1);
     expect("session_id" in m).toBe(false);
+  });
+
+  it("set_device_trust", () => {
+    // TD-5441: loopback only; the computer gives or takes away full trust.
+    const m = fixtures.set_device_trust as SetDeviceTrust;
+    expect(m.type).toBe("set_device_trust");
+    expect(m.device_id).toBe("dev_0123456789ab");
+    expect(m.full_trust).toBe(true);
+    expect(Object.keys(m).sort()).toEqual(["device_id", "full_trust", "type"]);
   });
 
   it("conversation_reset", () => {
@@ -1540,6 +1558,7 @@ describe("All fixtures have required shape", () => {
       "check_cu_permissions",
       "set_cu_kill",
       "set_remote_attach",
+      "set_device_trust",
       "list_jobs", "save_job", "delete_job",
       "parse_job",
       "run_job",
