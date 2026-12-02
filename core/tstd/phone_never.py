@@ -14,6 +14,10 @@ config here, before the permission check: a phone that has the grant
 gets the same answer as one that does not. ``add_model`` and the model
 list already keep a saved key on its own server for every client
 (TD-5182); this covers the two verbs that change where a key goes.
+
+The owner lifted all four for a device the computer gave full trust
+(TD-5441, ``device_trust``): ``Hub.intercept`` does not ask this for one,
+and ``peer_policy.check`` does not hold it to ``never_from_a_phone``.
 """
 
 from __future__ import annotations

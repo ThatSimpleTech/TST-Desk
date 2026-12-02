@@ -404,6 +404,16 @@ export interface SetPhonePermission extends ClientMessage {
   expires_in_seconds?: number | null;
 }
 
+/** Give one paired device full trust, or take it away (TD-5441). Loopback
+ *  only: no phone or computer can send it, one with full trust included.
+ *  Acked with `setup_state`; `bad_request` for an unknown device or another
+ *  computer, `device_trust_failed` when the file cannot be written. */
+export interface SetDeviceTrust extends ClientMessage {
+  type: "set_device_trust";
+  device_id: string;
+  full_trust: boolean;
+}
+
 /** Pair another computer (TD-5015). Loopback only; runs as a task, answered
  *  by a pushed `machine_list` or an `error` (pair_failed, pair_locked,
  *  machine_unreachable, not_tailscale, machine_limit, machine_busy,
@@ -1676,6 +1686,7 @@ export type ClientMessageUnion =
   | CancelPairing
   | RemoveRemoteDevice
   | SetPhonePermission
+  | SetDeviceTrust
   | DismissScheduleProposal
   | WorkerStop
   | PreviewMcpImport
@@ -2755,6 +2766,11 @@ export interface SetupState extends DaemonEvent {
   phone_permissions?: Record<string, PhonePermissionState>;
   /** UPGRADE-02: the permissions file was saved by a newer TST Desk. */
   phone_permissions_newer?: boolean;
+  /** TD-5441: device-trust.yaml was saved by a newer TST Desk; no device holds full trust. */
+  device_trust_newer?: boolean;
+  /** TD-5441: the paired device reading this holds full trust. Absent from a
+   *  frame sent to every phone at once; the computer's window reads false. */
+  this_device_full_trust?: boolean;
   // TD-4701: hold-to-talk. Additive, default off. The URL never arrives.
   speech_enabled?: boolean;
   speech_ready?: boolean;
@@ -2844,6 +2860,9 @@ export interface RemoteDeviceSummary {
   kind?: "phone" | "machine";
   /** TD-5279: MCP servers this device added or changed that are still listed. */
   mcp_servers_added?: string[];
+  /** TD-5441: the computer gave this device full trust, and when. */
+  full_trust?: boolean;
+  full_trust_since?: string | null;
 }
 
 /** One phone permission (TD-5279). `enabled` is "may a phone use it right now". */

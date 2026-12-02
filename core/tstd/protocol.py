@@ -778,6 +778,31 @@ class SetPhonePermission(ClientMessage):
     expires_in_seconds: int | None = Field(default=None, ge=1)
 
 
+class SetDeviceTrust(ClientMessage):
+    """Give one paired device full trust, or take it away (TD-5441). Loopback only.
+
+    A device with full trust is treated like this computer's window: no
+    phone permission needed, the acts no phone permission opens (TD-5301)
+    open, and the computer's own verbs too (Configuration, the audit log,
+    folder trust, drain...). The four messages that give access
+    (``peer_policy.GRANTING_VERBS``: this one, ``set_phone_permission``,
+    ``add_machine``, ``start_pairing``) are refused from every device, but a
+    device with full trust can run anything here, so it can do whatever the
+    window can, giving access included. Each device is given it on its own.
+    Persists ``{user_data_dir}/device-trust.yaml``; acked with
+    ``setup_state``. An unknown device, or another computer, is
+    ``bad_request``; a file that cannot be written or a newer version's file
+    is ``device_trust_failed``. In a newer version's read-only folder a
+    grant is refused by the read-only gate (``data_read_only``), and a
+    revoke applies until the next start and is preceded by the warning
+    ``device_trust_not_saved``.
+    """
+
+    type: Literal["set_device_trust"] = "set_device_trust"
+    device_id: str = Field(min_length=1)
+    full_trust: bool
+
+
 class AddMachine(ClientMessage):
     """Pair another computer so its sessions show here (TD-5015). Loopback only.
 
@@ -4280,6 +4305,9 @@ class RemoteDeviceSummary(BaseModel):
     #: MCP servers this device added or changed that are still listed
     #: (TD-5279): what removing it would leave behind.
     mcp_servers_added: list[str] = Field(default_factory=list)
+    #: Whether the computer gave this device full trust (TD-5441), and when.
+    full_trust: bool = False
+    full_trust_since: str | None = None
 
 
 class PhonePermissionState(BaseModel):
@@ -4533,6 +4561,13 @@ class SetupState(DaemonEvent):
     # UPGRADE-02: phone-permissions.yaml was saved by a newer TST Desk, so
     # every permission reads as off and none can be changed here.
     phone_permissions_newer: bool = False
+    # TD-5441: device-trust.yaml was saved by a newer TST Desk, so no device
+    # holds full trust here and none can be given it.
+    device_trust_newer: bool = False
+    # TD-5441: whether the paired device reading this holds full trust, so
+    # its pages open what it may now change. Set for a remote peer's own
+    # reply only; the computer's window is no device and reads False.
+    this_device_full_trust: bool = False
     # TD-4701: hold-to-talk. Additive, default off. ``speech_ready`` is
     # enabled plus a configured base_url — the URL itself never leaves
     # the daemon. An older client ignores both fields.
@@ -5960,6 +5995,7 @@ ClientMessageT = Annotated[
     | CancelPairing
     | RemoveRemoteDevice
     | SetPhonePermission
+    | SetDeviceTrust
     | PreviewMcpImport
     | ImportMcpServers
     | AddMachine
@@ -6256,6 +6292,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "cancel_pairing",
         "remove_remote_device",
         "set_phone_permission",
+        "set_device_trust",
         "preview_mcp_import",
         "import_mcp_servers",
         "add_machine",

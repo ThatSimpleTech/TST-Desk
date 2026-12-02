@@ -69,7 +69,7 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 			"What a phone adds stays on this computer after the phone is removed.",
 			"A phone can always switch between the models already here; that needs no permission.",
 			"The key a phone saves goes to the system keychain, never to a file.",
-			"No phone can send a key already saved here to another server, even with this on. It has to type the key for that server.",
+			"No phone can send a key already saved here to another server, even with this on. It has to type the key for that server. Only a device you gave full trust can.",
 		],
 		advice: "Leave this off unless you set up new models while away from the computer.",
 		offOnPhone:
@@ -85,7 +85,7 @@ export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 			"running. The agent can then move this computer's pointer and type with nobody watching.",
 		points: [
 			"A phone can always turn computer use off, show every indicator, or press Stop.",
-			"No phone can release a Stop, even with this on. Only the computer can.",
+			"No phone can release a Stop, even with this on. Only the computer can, or a device you gave full trust.",
 		],
 		advice: "Leave this off unless you start computer-use tasks while away from the computer.",
 		offOnPhone:

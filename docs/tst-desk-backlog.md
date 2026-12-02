@@ -15993,6 +15993,23 @@ N is 20 s. A web process that dies after the window has painted is logged only: 
 
 **Size:** 5 · **Status:** In review
 
+### TD-5441 — Full trust for a paired device you alone use
+
+The owner, of one paired device that he alone uses: "Since this is for my account only, for this I should have full and complete access"; and of the acts no phone permission opens (decision #5, TD-5301): "Everything, those 4 included". Full trust is given to one device at a time, at the computer; any number of devices may hold it.
+
+- [x] A per-device record in `<data dir>/device-trust.yaml` (versioned, 0600), never `config.yaml` and never read from a workspace. Missing, unreadable, malformed, a newer version, anything but exactly `full_trust: true`, an unknown device, another computer, or a `paired_at` that is not the device's all read as no full trust (`test_device_trust.py`).
+- [x] Removing a device removes its full trust, from every removal path; pairing again does not bring it back.
+- [x] Given and taken away only at the computer: `tst devices trust|untrust <id>` and Settings → Phones and devices, whose dialog names every phone permission, the four never-list acts and the computer's own actions it opens, the four messages that stay the computer's, and that a full-trust device can still do whatever the window can, before anything is sent. `set_device_trust` is refused from every remote peer, a device with full trust included, in the policy and again in the handler.
+- [x] A device with full trust is treated like the window for every verb a phone may send: no phone permission, and none of the four never-list acts refused (releasing a computer-use Stop, `shutdown`, sending a saved key to another server, changing the mail server without the password). An ordinary phone is refused each as before, and a paired computer is unchanged (`test_device_trust_wire.py`, over the wire).
+- [x] And for the computer's own actions (the owner's "full and complete access"): Configuration, the audit log, folder trust (shown the folder's whole text, as the window is), a project's own `.tst/config.yaml`, drain, steering edits, removing a model, a turn's own permissions, removing devices and computers (`test_device_trust_own_verbs.py`).
+- [x] The four messages that give access (`set_device_trust`, phone permissions, pairing another computer, making a pairing code) are refused from every device, full trust included, in the policy and again in each handler; an ordinary phone is unchanged for all of these. A full-trust device can still run anything on this computer, so it can do whatever the window can, giving access included: every text says so, and to grant it only to a device you would hand this computer to.
+- [x] Review round 1: `trust_workspace_config` is in the disclosure; Doctor names full-trust devices only for the window and full-trust devices; the file is read again when it changes; in a newer version's read-only folder a grant is refused and a revoke applies until restart with a warning.
+- [x] `tst devices`, Settings and Doctor show which devices hold it; a grant, a revoke and each act it let through that a phone is refused are logged with the device.
+- [x] A paired device's key works on the loopback listener too, as that device: an ordinary device under the phone rules, a full-trust device with full trust, never the window. The window's token is unchanged, a `pair` frame on loopback is still refused, and a removed device's key is refused on both listeners.
+- [x] Before/after on a scratch daemon: a paired device (its key on the loopback listener; the Tailscale listener is covered over the wire in the tests) was refused releasing the Stop and `shutdown`; after `tst devices trust` the same device released the Stop; after `tst devices untrust` both were refused again; given it once more, its `shutdown` stopped the daemon. Running it found `tst devices` gave up while the Stop was engaged (the Stop's state arrived before the answer); it now waits for its own answer.
+
+**Size:** 3 · **Depends on:** TD-5014, TD-5279, TD-5301 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
@@ -16089,7 +16106,7 @@ A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
 
 **Size:** 1 · **Status:** Done
 
-### TD-5441 — The Code feed pushes only what changed
+### TD-5442 — The Code feed pushes only what changed
 
 Follow-up from TD-5440's review. Each change to the feed folder pushes the whole feed to every window and phone: at a 2 s write cadence and a 138 KB feed, about 250 MB an hour per phone.
 

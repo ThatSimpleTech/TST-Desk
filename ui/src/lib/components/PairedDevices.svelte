@@ -4,10 +4,14 @@
 	// to pair again afterwards. A phone viewing this list cannot change it:
 	// the daemon only takes pair/remove from the computer itself. The paired
 	// date sits next to "last seen" so two phones with one name differ.
+	// TD-5441: each row says whether the device holds full trust; the
+	// computer gives it through a disclosure and takes it away in one press.
 	import { onMount } from 'svelte';
-	import { settings } from '../settings.svelte.js';
+	import { settings, setDeviceTrust } from '../settings.svelte.js';
 	import { refreshRemoteDevices, removeRemoteDevice } from '../pair-device.svelte.js';
 	import { pairedWords, relativeWords } from '../pairing';
+	import { canHoldFullTrust, fullTrustWords } from '../device-trust';
+	import DeviceTrustDialog from './DeviceTrustDialog.svelte';
 	import type { RemoteDeviceSummary } from '../protocol';
 
 	let { canManage }: { canManage: boolean } = $props();
@@ -16,6 +20,7 @@
 	// TD-5279: removing a phone does not undo what it changed. The review
 	// lists the MCP servers it added and offers to take them with it.
 	let alsoRemove = $state(false);
+	let trusting = $state<RemoteDeviceSummary | null>(null);
 	let now = $state(Date.now());
 
 	// The daemon pushes presence from here on; this is the first read.
@@ -48,6 +53,12 @@
 	}
 </script>
 
+{#if settings.deviceTrustNewer}
+	<p class="empty" role="status">
+		Full trust was saved by a newer TST Desk, so no device holds it here and none can be given
+		it. Update TST Desk to use it.
+	</p>
+{/if}
 {#if settings.remoteDevices.length === 0}
 	<p class="empty">No phones paired yet.</p>
 {:else}
@@ -68,7 +79,27 @@
 					{/if}
 					<span class="seen">{seen(device)}</span>
 					<span class="seen">{pairedWords(device.paired_at, now)}</span>
+					{#if device.full_trust}
+						<span class="trust">{fullTrustWords(device)}</span>
+					{/if}
 				</span>
+				{#if canManage && canHoldFullTrust(device) && confirming !== device.id}
+					{#if device.full_trust}
+						<button
+							class="choice"
+							type="button"
+							aria-label={`Remove full trust from ${device.name}`}
+							onclick={() => setDeviceTrust(device.id, false)}>Remove full trust</button
+						>
+					{:else if !settings.deviceTrustNewer}
+						<button
+							class="choice"
+							type="button"
+							aria-label={`Give ${device.name} full trust`}
+							onclick={() => (trusting = device)}>Full trust…</button
+						>
+					{/if}
+				{/if}
 				{#if canManage}
 					{#if confirming === device.id}
 						<span class="confirm">
@@ -100,6 +131,10 @@
 			</li>
 		{/each}
 	</ul>
+{/if}
+
+{#if trusting !== null}
+	<DeviceTrustDialog device={trusting} onclose={() => (trusting = null)} />
 {/if}
 
 <style>
@@ -160,6 +195,12 @@
 	.seen {
 		font-size: var(--text-xs);
 		color: var(--color-ink-secondary);
+	}
+
+	.trust {
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium);
+		color: var(--color-warn);
 	}
 
 	.confirm {

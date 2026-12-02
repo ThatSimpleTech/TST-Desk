@@ -22511,4 +22511,120 @@ send, so a change and a request that land during a slow push are pushed on the n
 **Not in v1: pushing only what changed.** Each change sends the whole feed: at a 2 s write
 cadence and a 138 KB feed that is about 250 MB an hour per phone (the review's estimate). A
 delta needs a version per card, a "since" on `get_code_feed`, and a resync rule across the
-hub, so it is its own ticket (TD-5441).
+hub, so it is its own ticket (TD-5442).
+
+## 2026-12-02 — TD-5441: full trust for a paired device; decision #5 lifted for it (Class B)
+
+**Owner decision.** Of one paired device that he alone uses: "Since this is for my account
+only, for this I should have full and complete access." Of the four acts TD-5301 keeps from
+every phone (owner decision #5): "Everything, those 4 included." Decision #5 is lifted for
+devices given full trust, and only for them. Every other phone, the legacy token and every
+paired computer are as before.
+
+**Decision:** a per-device grant, *full trust*, given and taken away only at the computer
+(`set_device_trust`, `tst devices trust|untrust <id>`, Settings → Phones and devices). A device
+that holds it is treated like the computer's window for every verb a phone may send: no phone
+permission is needed (`PHONE_OPT_IN`), and the never-list does not apply (neither
+`phone_verbs.never_from_a_phone` nor `phone_never`'s key and mail checks). It opens nothing
+of `LOOPBACK_VERBS`, the machine verbs or the handlers' own remote checks: the disclosure the
+owner's ask named is every phone permission plus the four acts, and those verbs are the
+computer's own (giving full trust among them). Any number of devices may hold it, each given
+separately; a device of kind `machine` never can.
+
+**Where it lives.** `{user_data_dir}/device-trust.yaml`, its own versioned file beside
+`remote-devices.yaml` and `phone-permissions.yaml`, written 0600: not a `config.yaml` key and
+never read from a workspace, so no repository can grant it. A field on the device record was
+rejected: `remote-devices.yaml` is rewritten on every `last_seen`, and its version cannot move
+without an older build setting the whole list aside. Each entry carries the `paired_at` of the
+device record it was given to, and the store reads it against the live registry, so an entry
+for a removed device, another computer or an earlier pairing of the same id holds nothing.
+`RemoteDeviceRegistry.remove` calls the store, so every removal path (Settings, the CLI, a
+phone forgetting itself, a pairing that replaced it) removes the entry.
+
+**Enforcement.** `Hub.intercept` asks the store on every message, by the device id the
+connection authenticated as, so a revoke applies to the next message with no reconnect.
+`peer_policy.check` stays pure and takes `full_trust` as an argument. `set_device_trust` is in
+`LOOPBACK_VERBS`, which is checked before full trust, and the handler refuses a remote peer a
+second time. The device sees its own state as `this_device_full_trust` on its `setup_state`
+(set per connection in `Hub.finish`, left out of frames sent to every phone), so its pages
+open the controls a permission would.
+
+**Logging.** The audit database keys every row to a session and this belongs to none
+(TD-5279's reasoning), so the trail is the daemon log: a grant and a revoke with the device id
+and name, and each message full trust let through that an ordinary phone is refused, with the
+device id and verb. Doctor shows a warning row while any device holds it. The existing
+`phone_change` notice still fires when the device uses what a phone permission covers.
+
+## 2026-12-02 — TD-5441: a device key on the loopback listener (Class B)
+
+**Decision:** `ws._authenticate` takes a paired device's key on loopback too, looked up before
+the port-file token, and the connection is that device for its whole life: `PeerView.remote`
+is true, the kind is its record's, and `WebSocketServer.peer_is_remote` answers from the
+handshake's classification rather than the socket, so every remote check (the policy, the
+pairing verbs, loopback-only broadcasts) treats it as the device. The legacy `remote-token` is
+still not taken on loopback, and a first `pair` frame there is still `bad_request` (it never
+worked on loopback; pairing stays on the Tailscale listener). With the devices file unreadable,
+a loopback token that is not the window's is `devices_unavailable`, as remotely.
+
+**Rationale:** a client on this computer that holds a device key (a local relay for a phone)
+should not need remote attach on. It widens nothing: any process here can read `port.json`,
+whose token is the window's, and a device key gets less than that. Unpairing closes the
+device's connections on both listeners and its key then fails on both.
+
+## 2026-12-02 — TD-5441: full trust reaches the computer's own actions, but not giving access (Class B)
+
+**Owner decision** (relayed in review, on the open question the first entry left): the owner
+asked for "full and complete access", so a device with full trust is treated like the window
+for the computer-only actions too: Configuration, the audit log, folder trust and drain. Only
+actions that hand out access stay computer-only, for every device, full trust included. This
+revises the first TD-5441 entry above, which kept `LOOPBACK_VERBS` closed to full trust.
+
+**Decision:** `peer_policy.GRANTING_VERBS` = `set_device_trust`, `set_phone_permission`,
+`add_machine`, `start_pairing`. For a full-trust device `check` refuses those first
+(`loopback_only`, "This gives access…, so only the computer itself can send it") and opens
+the rest of
+`LOOPBACK_VERBS`, every other machine verb, and a turn's own `run_permissions` for this
+computer's sessions. Each granting verb is refused again where it is handled (both trust and
+permission handlers, the hub's `add_machine`, `start_pairing`'s handler), so a change to the
+policy table alone does not open those messages. (Review round 1 corrected what this means:
+see the next entry.)
+
+**What followed in the handlers.** A full-trust device may cancel a pairing code and remove
+any device (with `remove_added`), as the computer does; it may not start one. `check_presets`
+asks this computer's model servers for it. Folder trust needed the folder's whole text, which
+only the window was sent (audit of 0.5.12): `PeerView.local_card_asked` records the hello's
+`local_card` on either listener, and `_shows_whole_card` sends `folder_trust_local` to the
+window or to a full-trust device that asked, and accepts `decide_folder_trust` from either.
+The text then crosses the Tailscale listener to that device; that is the point of the grant.
+Its `setup_state` still leaves out the device list and the Tailscale address (A.11): that is
+information, not an action, and was not asked for.
+
+**Rejected:** keeping removal of devices and computers computer-only. It takes access away
+rather than giving it, so it falls on the "like the window" side of the owner's line.
+
+## 2026-12-02 — TD-5441: review round 1 (Class B)
+
+- **What refusing the four granting messages means.** It stops those messages, not a
+  full-trust device giving access. Such a device can run anything on this computer (add an
+  MCP server or a hook, or have the agent run a shell command), and that program can read
+  `port.json` and run `tst devices trust` or `tst pair`. That is by design: full trust is the
+  window. Every text now says so: the four messages that give access are refused from every
+  device, but a full-trust device can run anything on this computer, so it can do whatever
+  the window can, giving access included; grant it only to a device you would hand this
+  computer to. The earlier "no device can give itself full trust" and "a device key never
+  mints more trust" were wrong and are gone.
+- **`trust_workspace_config` is disclosed.** It was opened with `LOOPBACK_VERBS` but missing
+  from the disclosure: a project's `.tst/config.yaml` can loosen the agent's limits and run
+  `worktree.setup`.
+- **Doctor names devices only where the device list is shown.** `run_diagnostics` is open to
+  phones and its reply is not scrubbed, so the `device_full_trust` row reached an ordinary
+  phone and the legacy token with every full-trust device's name and id. The row is now built
+  per requester: named for the window and full-trust devices, absent for anyone else, as a
+  remote peer's `setup_state` has no `remote_devices`.
+- **The file is read again when it changes.** One stat per check; a new size or modification
+  time reloads it, so deleting it or setting an entry false applies to the next message.
+- **A newer version's read-only folder.** `save()` used to do nothing there, silently. A grant
+  is now refused (by the read-only gate, `data_read_only`, saying to run the newer version); a revoke applies in
+  memory, is logged, and the requester is first sent `device_trust_not_saved` saying it lasts
+  until the next start. The handler also caught `NewerFile` after `ValueError`, its base, so a
+  newer version's file answered `bad_request`; it is now `device_trust_failed` as documented.
