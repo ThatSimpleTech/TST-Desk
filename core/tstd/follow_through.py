@@ -87,6 +87,26 @@ _PHRASE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         "lo siguiente es",
         re.compile(r"(?<!\w)lo siguiente es \w+(?:ar|er|ir)(?:l[oa]s?)?(?!\w)"),
     ),
+    # A closing "Next: <step>" line (TD-5437). The progress check writes its
+    # own notes this way ("Next: run the tests"), and models copy the form to
+    # end a reply that still has a step to take. A step that is the person's
+    # ("Next: send me the photo") is a hand-back and never gets here.
+    (
+        "next:",
+        re.compile(
+            r"^(?:next|next step|siguiente|siguiente paso|pr[oó]ximo paso)\s*:\s*"
+            r"(?!(?:nothing|none|n/a|no more|done|nada|ninguno)\b)\w"
+        ),
+    ),
+    # "The remaining work is ensuring the feeds reach the tools." names work
+    # left to do; "The remaining work is yours" hands it over.
+    (
+        "remaining work is",
+        re.compile(
+            r"^(?:the )?remaining (?:work|step) is "
+            r"(?!yours\b|for you\b|on you\b|up to you\b)(?:to \w+|\w+ing)\b"
+        ),
+    ),
 )
 
 # ── Hand-backs: the turn is the person's now ────────────────────────────

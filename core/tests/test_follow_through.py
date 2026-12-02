@@ -131,6 +131,35 @@ MUST_TRIGGER = [
     ("Entendido. Voy a corregir el paginador.", "voy a"),
     ("Moving on to the parser.", "moving on to"),
     ("Moving on to the parser.\n\n## Next steps", "moving on to"),
+    # ── A closing "Next: <step>" line, the progress note's own form (TD-5437) ──
+    # Real turn endings that stopped with no tool call.
+    (
+        "I could not find it under the data folder.\n\nNext: Locate the actual session handoff "
+        "file with `ls -la ~/.local/share/app/sessions*` to read the correct prior context.",
+        "next:",
+    ),
+    (
+        "I found `vision: true` on the fast tiers and `vision: false` on the local tiers. "
+        "Next: enable `vision: true` on the local brain, worker, and validator tiers, then "
+        "restart the app.",
+        "next:",
+    ),
+    (
+        "The stream stalls in the browser only.\n\nNext: Reproduce the office stream through "
+        "the hub's WebSocket to separate a playback failure from a relay failure.",
+        "next:",
+    ),
+    ("Next: `web_fetch https://example.com/products.json` to list the models.", "next:"),
+    ("The parser is fixed. Next step: run the full suite.", "next:"),
+    ("**Next:** rerun the migration on a copy of the database.", "next:"),
+    ("Encontré el fallo. Siguiente paso: revisar los registros del nodo.", "next:"),
+    ("Próximo paso: corregir el paginador.", "next:"),
+    (
+        "The relay is configured. The remaining work is ensuring the camera feeds actually "
+        "reach those vision tools reliably.",
+        "remaining work is",
+    ),
+    ("Two files are done. The remaining step is to update the index.", "remaining work is"),
 ]
 
 #: Replies that end the turn as they are.
@@ -332,6 +361,21 @@ MUST_NOT_TRIGGER = [
     "Aquí tienes el borrador del correo:\n\nHola Ana:\n\nAhora voy a revisar tu pedido.",
     "Hola Luis,\n\nA continuación voy a enviarte las cifras.\n\nUn saludo,\nMarta",
     "El mensaje dice «ahora voy a reiniciar el nodo».",
+    # ── "Next:" and "remaining work" that are the person's, or nothing (TD-5437) ──
+    "Next: send me the FCC ID from the back label.",
+    "Next: you'll need to approve the change.",
+    "Done.\n\nNext: your call on which camera to buy.",
+    "Next: if you want, I can add the camera.",
+    "Next: nothing, it's all done.",
+    "Next: none. Everything passed.",
+    "Next time: I'll remember that.",
+    "Next steps for you: install the camera and connect it to Wi-Fi.",
+    "The prompt template says 'Next: run the tests'.",
+    "The remaining work is yours: install the camera.",
+    "The remaining work is up to you.",
+    "Next: pick an option and I'll implement it.",
+    "Próximo paso: pásame la foto de la etiqueta.",
+    "Siguiente paso: dime qué cámara prefieres.",
 ]
 
 

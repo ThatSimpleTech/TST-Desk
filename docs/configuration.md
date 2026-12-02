@@ -3444,6 +3444,12 @@ and Spanish. A reply is an announcement when either of these holds:
   déjame", "sigo trabajando", "sigo en ello", "todavía estoy trabajando", "continuaré con el resto"
   or "con los demás" (also "seguiré con", "continúo con"), and "lo siguiente es" followed by a verb
   in the infinitive;
+- or one of the last two sentences of the last paragraph opens with "Next:" or "Next step:"
+  ("Siguiente:", "Siguiente paso:", "Próximo paso:") followed by a step, the form the progress
+  check's own notes use ("Next: rerun the migration on a copy."), or with "The remaining work is"
+  or "The remaining step is" followed by "to" and a verb or an -ing verb ("The remaining work is
+  ensuring the feeds reach the tools."). "Next: nothing" or "none", and "The remaining work is
+  yours" or "up to you", do not count;
 - or the last sentence is first person and future ("I'll", "I will", "I'm going to", "I'm about
   to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré), with
   or without a time cue ("The test hangs. I'll fix the call that is waiting on the lock.",

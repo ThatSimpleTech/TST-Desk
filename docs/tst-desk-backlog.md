@@ -16000,6 +16000,15 @@ TD-5428's Continue (the manager accepted it for 0.5.14: "A new turn in the same 
 
 **Size:** 3 · **Status:** Ready
 
+### TD-5437 — A reply that ends on "Next: <step>" is followed through
+
+From live use (the owner: "Why am I having to type continue so often? If there is work to do the model should just continue"): in one long chat, six of nineteen turns ended with no tool call on a closing "Next: <step>" line or "The remaining work is …", and TD-5428's check passed them all, so the turn showed as finished and the owner typed "continue". The progress check writes its own notes as "Next: <step>", and the model copies that form.
+
+- [x] A closing "Next:" or "Next step:" line ("Siguiente:", "Siguiente paso:", "Próximo paso:") with a step after it triggers the check, and so does "The remaining work is" or "The remaining step is" with "to" and a verb or an -ing verb. "Next: nothing" or "none", and "The remaining work is yours" or "up to you", do not; a step that is the person's ("Next: send me the FCC ID", "Next: your call") is a hand-back as before.
+- [x] The six real endings trigger and the chat's thirteen other endings (reports, and questions to the owner) still do not; the table gains each case.
+
+**Size:** 1 · **Status:** In review
+
 ### TD-5427 — A web view that cannot draw is relaunched without compositing, never left blank
 
 From a live Linux install: the WebKitGTK web process aborted at start ("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting..."), the window showed only the File and Edit menu, nothing said why, and the host still logged "connected to tstd". The manager's requirements:
