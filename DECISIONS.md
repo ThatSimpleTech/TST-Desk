@@ -22427,3 +22427,61 @@ script uses one of each. No other variable is set: only the one asked for.
   once; and after a failed relaunch with no EGL override set, the dialog names
   the variable already tried but no other fix.
 
+
+## 2026-12-02 — TD-5441: full trust for a paired device; decision #5 lifted for it (Class B)
+
+**Owner decision.** Of one paired device that he alone uses: "Since this is for my account
+only, for this I should have full and complete access." Of the four acts TD-5301 keeps from
+every phone (owner decision #5): "Everything, those 4 included." Decision #5 is lifted for
+devices given full trust, and only for them. Every other phone, the legacy token and every
+paired computer are as before.
+
+**Decision:** a per-device grant, *full trust*, given and taken away only at the computer
+(`set_device_trust`, `tst devices trust|untrust <id>`, Settings → Phones and devices). A device
+that holds it is treated like the computer's window for every verb a phone may send: no phone
+permission is needed (`PHONE_OPT_IN`), and the never-list does not apply (neither
+`phone_verbs.never_from_a_phone` nor `phone_never`'s key and mail checks). It opens nothing
+of `LOOPBACK_VERBS`, the machine verbs or the handlers' own remote checks: the disclosure the
+owner's ask named is every phone permission plus the four acts, and those verbs are the
+computer's own (giving full trust among them). Any number of devices may hold it, each given
+separately; a device of kind `machine` never can.
+
+**Where it lives.** `{user_data_dir}/device-trust.yaml`, its own versioned file beside
+`remote-devices.yaml` and `phone-permissions.yaml`, written 0600: not a `config.yaml` key and
+never read from a workspace, so no repository can grant it. A field on the device record was
+rejected: `remote-devices.yaml` is rewritten on every `last_seen`, and its version cannot move
+without an older build setting the whole list aside. Each entry carries the `paired_at` of the
+device record it was given to, and the store reads it against the live registry, so an entry
+for a removed device, another computer or an earlier pairing of the same id holds nothing.
+`RemoteDeviceRegistry.remove` calls the store, so every removal path (Settings, the CLI, a
+phone forgetting itself, a pairing that replaced it) removes the entry.
+
+**Enforcement.** `Hub.intercept` asks the store on every message, by the device id the
+connection authenticated as, so a revoke applies to the next message with no reconnect.
+`peer_policy.check` stays pure and takes `full_trust` as an argument. `set_device_trust` is in
+`LOOPBACK_VERBS`, which is checked before full trust, and the handler refuses a remote peer a
+second time. The device sees its own state as `this_device_full_trust` on its `setup_state`
+(set per connection in `Hub.finish`, left out of frames sent to every phone), so its pages
+open the controls a permission would.
+
+**Logging.** The audit database keys every row to a session and this belongs to none
+(TD-5279's reasoning), so the trail is the daemon log: a grant and a revoke with the device id
+and name, and each message full trust let through that an ordinary phone is refused, with the
+device id and verb. Doctor shows a warning row while any device holds it. The existing
+`phone_change` notice still fires when the device uses what a phone permission covers.
+
+## 2026-12-02 — TD-5441: a device key on the loopback listener (Class B)
+
+**Decision:** `ws._authenticate` takes a paired device's key on loopback too, looked up before
+the port-file token, and the connection is that device for its whole life: `PeerView.remote`
+is true, the kind is its record's, and `WebSocketServer.peer_is_remote` answers from the
+handshake's classification rather than the socket, so every remote check (the policy, the
+pairing verbs, loopback-only broadcasts) treats it as the device. The legacy `remote-token` is
+still not taken on loopback, and a first `pair` frame there is still `bad_request` (it never
+worked on loopback; pairing stays on the Tailscale listener). With the devices file unreadable,
+a loopback token that is not the window's is `devices_unavailable`, as remotely.
+
+**Rationale:** a client on this computer that holds a device key (a local relay for a phone)
+should not need remote attach on. It widens nothing: any process here can read `port.json`,
+whose token is the window's, and a device key gets less than that. Unpairing closes the
+device's connections on both listeners and its key then fails on both.

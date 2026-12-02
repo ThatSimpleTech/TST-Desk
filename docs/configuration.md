@@ -59,10 +59,10 @@ no effect.
 data format and the TST Desk version that last ran on it. A build that finds a newer
 format, or a newer version, starts read-only: chats can be read and copied, a banner says
 to update, and nothing in the folder is changed, not even a copy of an unreadable file.
-Files a newer version saved are left as they are: job templates and phone permissions
-from a newer version are not overwritten (saving them is refused with that reason, and
-phone permissions read as all off until you update), and fields or rows this version
-cannot show are carried through when it does save.
+Files a newer version saved are left as they are: job templates, phone permissions and
+device full trust from a newer version are not overwritten (saving them is refused with that
+reason, phone permissions read as all off and no device holds full trust until you update),
+and fields or rows this version cannot show are carried through when it does save.
 
 ---
 
@@ -1917,6 +1917,62 @@ and pairing waits until it can be read again.
 A pairing link opened from another app or a web page never pairs on its own:
 the phone shows "Pair with … at …?" and which saved computer it would
 replace. Only the in-app scanner and the typed code pair directly.
+
+**Full trust for a device you alone use (TD-5441).** A paired phone acts as you, call by
+call, but some changes need a phone permission switched on at the computer (Settings →
+Phones and devices → "What paired phones may change"), and four acts no permission opens:
+releasing a computer-use Stop, shutting TST Desk down, sending an API key already saved here
+to another server, and changing the mail server without typing the mail password. Full trust
+lifts all of that for one device: it is treated like this computer's own window for
+everything a phone can ask for, with no phone permission needed and those four acts open to
+it. Give it in Settings → Phones and devices → **Full trust…** on the device's row, which
+first lists exactly what it allows, or in a terminal:
+
+```text
+tst devices                         # the list; a device with it says FULL TRUST since <time>
+tst devices trust dev_0123456789ab  # give it (prints what it now allows)
+tst devices untrust dev_0123456789ab
+```
+
+Each device is given it on its own, and any number may hold it. Only the computer can give or
+take it away: no phone, other computer or device with full trust can, for itself or for
+another device. Taking it away is one press, and the device is under the ordinary rules from
+its next message. Another computer (a device of kind `machine`) cannot be given it. Full
+trust does not open what only the computer itself does: pairing and removing devices, phone
+permissions, Settings → Configuration, the audit log, folder trust, accepting the agent's
+steering edits and removing a model stay on the computer. What the device changes stays
+after full trust is taken away or the device is removed, as for any phone.
+
+The record is `{user_data_dir}/device-trust.yaml` (readable by you only), never
+`config.yaml` and never a workspace file:
+
+```text
+version: 1
+devices:
+  dev_0123456789ab:
+    full_trust: true
+    paired_at: "2026-12-01T10:00:00Z"   # the device record it was given to
+    granted_at: "2026-12-02T09:00:00Z"
+```
+
+Do not edit it by hand. Anything but this shape reads as no full trust: a missing, unreadable
+or damaged file, another version, an entry whose `full_trust` is not exactly `true`, a device
+that is not paired, another computer, or a `paired_at` that is not the device's. Removing a
+device removes its entry, and pairing a phone again makes a new device record, which starts
+without it. Giving and taking it away are logged with the device's id and name, each act full
+trust let through that an ordinary phone is refused is logged with the device and the verb,
+and Doctor shows a warning row while any device holds it.
+
+**A device key on this computer (TD-5441).** A paired device's key also works on the
+loopback listener (`ws://127.0.0.1:<port>`), so a client on this computer that holds a device
+key, such as a local relay for a phone, does not need remote attach on. It is that device
+there too, under that device's rules: an ordinary device gets the phone rules and its
+permissions, a device with full trust what full trust gives, and never what the window's token
+gives. Removing the device closes its connections and refuses its key on both listeners. The
+window's token in `port.json` works as before. A first `pair` frame on loopback is refused as
+it always was: pairing happens over the Tailscale listener only. If the paired devices file
+cannot be read, a token on loopback that is not the window's is told `devices_unavailable`
+(retry), as on the Tailscale listener.
 
 **Pair another computer (TD-5015).** One computer can show another's
 sessions in its own list, beside its own. On the computer whose sessions you

@@ -15993,6 +15993,20 @@ N is 20 s. A web process that dies after the window has painted is logged only: 
 
 **Size:** 5 · **Status:** In review
 
+### TD-5441 — Full trust for a paired device you alone use
+
+The owner, of one paired device that he alone uses: "Since this is for my account only, for this I should have full and complete access"; and of the acts no phone permission opens (decision #5, TD-5301): "Everything, those 4 included". Full trust is given to one device at a time, at the computer; any number of devices may hold it.
+
+- [x] A per-device record in `<data dir>/device-trust.yaml` (versioned, 0600), never `config.yaml` and never read from a workspace. Missing, unreadable, malformed, a newer version, anything but exactly `full_trust: true`, an unknown device, another computer, or a `paired_at` that is not the device's all read as no full trust (`test_device_trust.py`).
+- [x] Removing a device removes its full trust, from every removal path; pairing again does not bring it back.
+- [x] Given and taken away only at the computer: `tst devices trust|untrust <id>` and Settings → Phones and devices, whose dialog names every phone permission and the four acts before anything is sent. `set_device_trust` is refused from every remote peer, a device with full trust included, in the policy and again in the handler.
+- [x] A device with full trust is treated like the window for every verb a phone may send: no phone permission, and none of the four never-list acts refused (releasing a computer-use Stop, `shutdown`, sending a saved key to another server, changing the mail server without the password). An ordinary phone is refused each as before, and a paired computer is unchanged (`test_device_trust_wire.py`, over the wire).
+- [x] `tst devices`, Settings and Doctor show which devices hold it; a grant, a revoke and each act it let through that a phone is refused are logged with the device.
+- [x] A paired device's key works on the loopback listener too, as that device: an ordinary device under the phone rules, a full-trust device with full trust, never the window. The window's token is unchanged, a `pair` frame on loopback is still refused, and a removed device's key is refused on both listeners.
+- [x] Before/after on a scratch daemon: a paired device (its key on the loopback listener; the Tailscale listener is covered over the wire in the tests) was refused releasing the Stop and `shutdown`; after `tst devices trust` the same device released the Stop; after `tst devices untrust` both were refused again; given it once more, its `shutdown` stopped the daemon. Running it found `tst devices` gave up while the Stop was engaged (the Stop's state arrived before the answer); it now waits for its own answer.
+
+**Size:** 3 · **Depends on:** TD-5014, TD-5279, TD-5301 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
