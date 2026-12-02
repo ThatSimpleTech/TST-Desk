@@ -603,6 +603,14 @@ describe("rail function entries", () => {
     expect(projects.surface).toBe("home");
   });
 
+  it("Code opens the code surface (TD-5440)", () => {
+    expect(activateRailFunction("code")).toBe(true);
+    expect(projects.surface).toBe("code");
+    expect(activateRailFunction("code")).toBe(false);
+    expect(activateRailFunction("home")).toBe(true);
+    expect(projects.surface).toBe("home");
+  });
+
   it("Home is ready once Projects is showing, and takes you back", () => {
     showProjects();
     expect(activateRailFunction("home")).toBe(true);

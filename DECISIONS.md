@@ -22427,3 +22427,44 @@ script uses one of each. No other variable is set: only the one asked for.
   once; and after a failed relaunch with no EGL override set, the dialog names
   the variable already tried but no other fix.
 
+
+## 2026-12-02 — TD-5440: the Code section, fed from a folder your tools write (Class B)
+
+**Asked:** a section that says "Code", updated live, so a person can open it instead of
+asking an agent where each project stands.
+
+**Feed format 1, a folder, not an API.** `cards/<id>.json` (one card per project) plus an
+append-only `events.jsonl`. Any tool can write it with no client library, and TST Desk only
+reads it, so it adds no listener, no network call and no write path. The format is in
+`docs/code-feed.md`; unknown card keys are ignored so writers can keep their own fields.
+A card or line that cannot be read is listed under "Couldn't read" with the reason, never
+dropped.
+
+**Polling, not a change API.** The daemon stats the folder every 2 s off the event loop and
+re-reads only when a name, mtime or size moved. The folder can be anywhere and the
+platforms' change APIs differ; a dozen `stat` calls every 2 s cost nothing measurable, and
+the alternative (`watchfiles`) is a new native dependency in the sidecar. Same reasoning as
+the computer-use stop-file watch (TD-5223).
+
+**200 events a frame.** `code_feed` carries the newest 200 lines of `events.jsonl` (newest
+first) so one frame stays small on a phone. The file is never trimmed by TST Desk.
+
+**Protocol, additive.** `get_code_feed` (no session) → `code_feed` (connection, seq 1). A
+change is pushed with `broadcast(audience="viewers")`, like `job_list`. Frames pass
+`scrub_wire_json`. `get_code_feed` is open to a paired phone (read-only, like `list_jobs`),
+works in read-only data mode, and is a machine-peer verb so a hub can fetch another
+computer's feed. It is not a forwarded verb: it names no session. The peer-policy test that
+pinned "forwarded = machine-peer verbs less self-removal" now also leaves out
+`get_code_feed`.
+
+**Another computer's feed through the hub (TD-5015).** The control link asks for the
+paired computer's feed on connect and every refresh tick (30 s), the same cadence as its
+session rows. The hub keeps the last copy per computer, stamps `machine` and
+`machine_name`, and sends it to its viewers when it changed and to a viewer that asks.
+The reply is matched by type, and a refusal by `in_reply_to: get_code_feed` (every 0.5.x
+daemon names the refused type), so a feed request never takes a place in the route queue
+that pairs `session_list` and approval answers. A computer that refuses it reads as
+`unsupported` ("has an older TST Desk"), not as an empty feed.
+
+**UI.** A fifth rail row, Code, after Scheduled. Cards that need you come first; times show
+in the device's own zone ("7:40 AM CST · 4 minutes ago"). The section is read-only.
