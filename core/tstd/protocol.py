@@ -3170,6 +3170,10 @@ class CostUpdate(DaemonEvent):
     cost_by_tier: dict[str, float] = Field(default_factory=dict)
 
 
+VisionSource = Literal["config", "host", "name", "none"]
+"""What decided whether a tier takes images (TD-5435): ``model_vision.image_support``."""
+
+
 class TierState(DaemonEvent):
     """Active model tier and configured slugs (TD-1006, TD-1720).
 
@@ -3201,6 +3205,10 @@ class TierState(DaemonEvent):
     # Active tier accepts image attachments (TD-4705): its ``vision`` line,
     # or, with none, what its model was found to take (TD-5435). Default false.
     vision: bool = False
+    # TD-5435: what decided ``vision``: the tier's own line, its host's model
+    # list, its name in ``vision_models``, or nothing (off). The composer
+    # words its refusal by it. Additive.
+    vision_source: VisionSource = "none"
     # Tiers this turn moved to a backup endpoint (TD-5120): tier name →
     # 1-based position in its ``fallbacks`` list. ``model_slugs`` and
     # ``hosts`` already name the backup for those tiers. Empty when every

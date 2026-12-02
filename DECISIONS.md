@@ -22460,8 +22460,10 @@ that on by default for any model that supports it").
 - **Host before name.** A host that says a listed name does not take
   images is believed: the server is the one that will refuse the request.
 - **The refusal says why.** "does not report image support" with how to
-  force it on, or "sets vision: false" when config is the reason. The
-  composer's copy covers both, since `tier_state` carries only the answer.
+  force it on, or "sets vision: false" when config is the reason.
+  `tier_state` carries what decided the answer (`vision_source`: config,
+  host, name or none; additive), so the composer words its refusal the
+  same way as the daemon.
 - **The Grok engine is unchanged:** its chats take images whatever the
   tier says, as before.
 

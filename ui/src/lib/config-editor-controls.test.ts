@@ -177,6 +177,11 @@ describe("config controls while saves are out", () => {
 		]);
 		ack(["presets", "x", "brain", "vision"], { ...configEditor.values, presets: { x: { brain: { vision: false } } } });
 		expect(button.textContent?.trim()).toBe("Off");
+		// Clear takes the key out of config.yaml, so the tier follows its model again.
+		(target.querySelector('button[aria-label="Clear vision"]') as HTMLButtonElement).click();
+		flushSync();
+		expect(edits().at(-1)).toMatchObject({ path: ["presets", "x", "brain", "vision"] });
+		expect(edits().at(-1)?.type).not.toBe("set_config_value");
 	});
 
 	it("a switch that always has a value says Off when off", () => {

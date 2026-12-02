@@ -65,6 +65,7 @@
 		value = $bindable(""),
 		limits,
 		allowImages = false,
+		imagesSetOff = false,
 		onsubmit,
 		oncancel,
 		returned = $bindable(null),
@@ -79,6 +80,8 @@
 		limits: AttachmentLimits;
 		/** Active tier accepts images (TD-4705), from `tier_state`. */
 		allowImages?: boolean;
+		/** The tier's own `vision: false` is why images are off (TD-5435). */
+		imagesSetOff?: boolean;
 		onsubmit: (text: string, attachments: readonly AttachmentDraft[]) => void;
 		oncancel?: () => void;
 		/** COMPOSER-04: a refused send's files and reason, given back by the
@@ -178,7 +181,7 @@
 		if (disabled) return;
 		refusal = null;
 		for (const file of files) {
-			const outcome = acceptAttachment(file.name, file.bytes, limits, attachments, allowImages);
+			const outcome = acceptAttachment(file.name, file.bytes, limits, attachments, allowImages, imagesSetOff);
 			if (!outcome.ok) {
 				refusal = outcome.refusal;
 				return;

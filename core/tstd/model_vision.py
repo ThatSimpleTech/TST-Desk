@@ -44,12 +44,12 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, Literal, NamedTuple
+from typing import Any, NamedTuple
 
 from .config import ModelConfig, TierConfig
 from .data_version import read_only
 from .logging import get_logger
-from .protocol import EndpointModel
+from .protocol import EndpointModel, VisionSource
 
 log = get_logger("tstd.model_vision")
 
@@ -58,8 +58,6 @@ FILE_VERSION = 1
 
 VisionKey = tuple[str, str]
 """``(base_url, model)``: one model behind one endpoint, the model in lower case."""
-
-VisionSource = Literal["config", "host", "name", "none"]
 
 
 class ImageSupport(NamedTuple):

@@ -234,6 +234,14 @@ export function detectImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** Why an image is refused, in the daemon's words (TD-5435): the tier's own
+ *  `vision: false`, or a model that does not report image support. */
+function noVisionMessage(name: string, setOff: boolean): string {
+  return setOff
+    ? `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true if the model reads images, or switch to a vision-capable preset.`
+    : `${name} is an image, but the active model does not report image support. If it does read images, set vision: true on that tier in config.yaml, or switch to a vision-capable preset.`;
+}
+
 /** Vet one dropped/picked/pasted file against the caps and the text test.
  *
  *  `staged` is what the composer already holds, so the count and the running
@@ -244,13 +252,16 @@ export function detectImageMime(bytes: Uint8Array): string | null {
  *  When `allowImages` is true (from `tier_state.vision`, TD-4705: the tier's
  *  `vision` line, or with none what its model was found to take, TD-5435),
  *  PNG/JPEG/GIF/WebP pass; other binary still refuses. When false, images
- *  refuse with `attachment_no_vision` rather than the generic binary copy. */
+ *  refuse with `attachment_no_vision` rather than the generic binary copy,
+ *  worded by `imagesSetOff` (`tier_state.vision_source` is "config") as the
+ *  daemon words its own. */
 export function acceptAttachment(
   rawName: string,
   bytes: Uint8Array,
   limits: AttachmentLimits,
   staged: readonly NewAttachment[] = [],
   allowImages = false,
+  imagesSetOff = false,
 ): AttachmentOutcome {
   const name = safeName(rawName) || "file";
 
@@ -340,7 +351,7 @@ export function acceptAttachment(
         refusal: {
           name,
           code: "attachment_no_vision",
-          message: `${name} is an image, but the active model does not take images: it does not report image support, or its tier sets vision: false. If it does read images, set vision: true on that tier in config.yaml, or switch to a vision-capable preset.`,
+          message: noVisionMessage(name, imagesSetOff),
         },
       };
     }

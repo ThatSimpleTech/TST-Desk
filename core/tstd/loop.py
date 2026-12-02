@@ -106,7 +106,7 @@ from .local_worker import (
 from .logging import get_logger, redact_secrets
 from .mcp.deferral import McpToolDeferral
 from .memory_commit import MemoryCommitter
-from .model_vision import takes_images
+from .model_vision import ImageSupport, image_support, takes_images
 from .output_cap import (
     LENGTH_FINISH,
     arguments_complete,
@@ -2163,7 +2163,7 @@ async def agent_loop(
     _last_reported_slugs: dict[str, str] | None = None
     _last_reported_hosts: dict[str, str] | None = None
     _last_reported_backups: dict[str, int] | None = None
-    _last_reported_vision: bool | None = None
+    _last_reported_vision: ImageSupport | None = None
 
     async def report_tier_state(
         tier: TierName, tier_cfg: TierConfig, cu_heavy: bool, backups: TurnBackups
@@ -2183,7 +2183,7 @@ async def agent_loop(
         positions = backups.positions()
         # TD-5435: with no vision line the answer follows the model, and a
         # host's list may have changed it since the last report.
-        vision = takes_images(config, tier_cfg)
+        vision = image_support(config, tier_cfg)
         if (
             tier == _last_reported_tier
             and _model_slugs == _last_reported_slugs
@@ -2206,7 +2206,8 @@ async def agent_loop(
                 preset=config.active_preset,
                 hosts=hosts,
                 plan=router.plan_mode,
-                vision=vision,
+                vision=vision.on,
+                vision_source=vision.source,
                 fallbacks=positions,
                 # The turn's own report carries the picker's state too, or the
                 # chip would drop to the defaults after every turn (TD-5176).

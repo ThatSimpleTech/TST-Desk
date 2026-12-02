@@ -182,6 +182,35 @@ describe("tier state", () => {
     expect(session.tierOverride).toBe("validator");
   });
 
+  it("takes image support and what decided it from tier_state (TD-5435)", () => {
+    ingestEvent(sessionState("s1"));
+    expect(session.vision).toBe(false);
+    expect(session.visionSource).toBe("none");
+    ingestEvent({
+      type: "tier_state",
+      session_id: "s1",
+      tier: "brain",
+      override: null,
+      model_slugs: { brain: "b-slug" },
+      vision: true,
+      vision_source: "host",
+      seq: 2,
+    } as DaemonEventUnion);
+    expect(session.vision).toBe(true);
+    expect(session.visionSource).toBe("host");
+    // An older daemon sends neither: off, decided by nothing.
+    ingestEvent({
+      type: "tier_state",
+      session_id: "s1",
+      tier: "brain",
+      override: null,
+      model_slugs: { brain: "b-slug" },
+      seq: 3,
+    } as DaemonEventUnion);
+    expect(session.vision).toBe(false);
+    expect(session.visionSource).toBe("none");
+  });
+
   it("follows a tier's backup from tier_state and context_usage (TD-5120)", () => {
     ingestEvent(sessionState("s1"));
     ingestEvent({

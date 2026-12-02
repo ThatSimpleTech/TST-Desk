@@ -14,7 +14,7 @@ from typing import Literal
 from urllib.parse import urlparse
 
 from .config import FastConfig, ModelConfig, TierConfig, apply_credential_host
-from .model_vision import takes_images
+from .model_vision import image_support
 from .protocol import TierState, ToolCall
 from .router import TIER_NAMES, TierName
 from .session import Session
@@ -144,6 +144,7 @@ def tier_state_event(session: Session, config: ModelConfig) -> TierState:
     slugs = titlebar_slugs(config, cu_heavy=cu_heavy)
     hosts = titlebar_hosts(config, cu_heavy=cu_heavy)
     fallbacks: dict[str, int] = {}
+    support = image_support(config, tier_cfg)
     # TD-5161: mid-turn (set_plan, set_tier and set_preset are allowed
     # then) a tier on a backup keeps naming the backup, as the loop's own
     # report does; the loop dedups against its last report and would never
@@ -161,7 +162,8 @@ def tier_state_event(session: Session, config: ModelConfig) -> TierState:
         pending_preset=session.pending_preset,
         hosts=hosts,
         plan=session.router.plan_mode,
-        vision=takes_images(config, tier_cfg),
+        vision=support.on,
+        vision_source=support.source,
         fallbacks=fallbacks,
         effort=session.router.effort,
         fast=session.router.fast,

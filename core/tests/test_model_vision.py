@@ -144,6 +144,9 @@ class TestListFormats:
         "google/gemini-2.5-flash",
         "models/gemini-2.5-pro",
         "gemini-2.0-flash-001",
+        "gemini-2.0-flash-lite",
+        "google/gemini-3-pro-preview",
+        "gemini-3-pro-image-preview",
         "gemini-1.5-flash-8b",
         "gemini-2.5-flash-preview-05-20",
         "google/gemma-3-27b-it",
@@ -183,6 +186,10 @@ def test_a_family_that_takes_images_is_on_by_name(slug: str) -> None:
         "anthropic/claude-3.5-haiku",
         "gemini-2.5-flash-preview-tts",
         "gemini-2.5-pro-preview-tts",
+        # Not released names: a speech sibling of a listed family stays off.
+        "gemini-2.0-flash-tts",
+        "gemini-3-pro-preview-tts",
+        "gemini-3-flash-tts",
         "gemini-pro",
         "gemma3:1b",
         "google/gemma-3-1b-it",
@@ -513,6 +520,11 @@ class _Chat:
             }
         )
 
+    def last_tier_state(self) -> TierState:
+        sess = self.daemon.session_registry.get(self.session_id)
+        assert sess is not None
+        return [e for e in sess.event_log.all_events if isinstance(e, TierState)][-1]
+
     def vision_reported(self) -> list[bool]:
         sess = self.daemon.session_registry.get(self.session_id)
         assert sess is not None
@@ -544,6 +556,7 @@ class TestDaemon:
         chat = await _Chat.open(data, workspace)
         try:
             assert chat.vision_reported() == [True]
+            assert chat.last_tier_state().vision_source == "name"
             assert await chat.send_image() is None
             assert len(chat.sent) == 1
             assert handler.hits == []
@@ -579,6 +592,7 @@ class TestDaemon:
             refreshed = await chat.ask({"type": "refresh_model_cards", "preset": "m"})
             assert refreshed is not None and refreshed["type"] == "setup_state"
             assert chat.vision_reported() == [False, True]
+            assert chat.last_tier_state().vision_source == "host"
             hits = len(handler.hits)
             assert await chat.send_image() is None
             assert len(handler.hits) == hits
@@ -604,6 +618,7 @@ class TestDaemon:
             assert reply is not None and reply["code"] == "attachment_no_vision"
             assert "sets vision: false" in reply["message"]
             assert set(chat.vision_reported()) == {False}
+            assert chat.last_tier_state().vision_source == "config"
         finally:
             await chat.daemon._shutdown()
 

@@ -2216,7 +2216,10 @@ class Daemon:
                 (e for e in reversed(sess.event_log.all_events) if isinstance(e, TierState)),
                 None,
             )
-            if last is not None and last.vision != event.vision:
+            if last is not None and (last.vision, last.vision_source) != (
+                event.vision,
+                event.vision_source,
+            ):
                 await sess.event_log.add(event)
 
     async def _card_refresh_loop(self) -> None:
