@@ -55,6 +55,10 @@ from tstd.protocol import (
     CheckpointNotice,
     CheckPresets,
     CloseWorktree,
+    CodeFeed,
+    CodeFeedCard,
+    CodeFeedEntry,
+    CodeFeedProblem,
     CommandEntry,
     CommandList,
     ConfigEditor,
@@ -108,6 +112,7 @@ from tstd.protocol import (
     ForkFrom,
     GetAuditRows,
     GetCharter,
+    GetCodeFeed,
     GetConfigEditor,
     GetHooks,
     GetInstructionStack,
@@ -2169,6 +2174,7 @@ FIXTURES = {
         no_display_applies=False,
     ),
     "list_jobs": ListJobs(),
+    "get_code_feed": GetCodeFeed(),
     "save_job": SaveJob(
         workspace="/home/user/project",
         instruction="summarize the inbox",
@@ -2211,6 +2217,38 @@ FIXTURES = {
     ),
     "delete_job_template": DeleteJobTemplate(template_id="tmpl-1"),
     "get_session_job_source": GetSessionJobSource(session_id="sess-1"),
+    "code_feed": CodeFeed(
+        folder="/home/user/.local/share/tst-desk/code-feed",
+        available=True,
+        cards=[
+            CodeFeedCard(
+                id="api-speed",
+                title="API speed",
+                order=10,
+                state="running",
+                owner="Build agent",
+                where="Live at 6.8 requests per second.",
+                now="A test run until 1:06 PM.",
+                next="Turn the faster setting on.",
+                needs_you="Pick the release day.",
+                updated="2026-12-02T13:40:00Z",
+            )
+        ],
+        events=[
+            CodeFeedEntry(
+                ts="2026-12-02T13:04:42Z",
+                card="api-speed",
+                kind="milestone",
+                text="The faster setting passed every check.",
+                source="speed-lab",
+            )
+        ],
+        problems=[CodeFeedProblem(file="cards/old.json", reason="format: Input should be 1")],
+        read_at="2026-12-02T13:41:00Z",
+        machine="mch_0123456789abcdef",
+        machine_name="Workstation",
+        unsupported=False,
+    ),
     "job_list": JobList(
         jobs=[
             JobEntry(

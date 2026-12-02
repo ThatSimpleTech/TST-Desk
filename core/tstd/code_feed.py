@@ -1,0 +1,473 @@
+"""The Code feed (TD-5440): project cards other tools write, shown live.
+
+A feed is a folder any tool can write: ``cards/<id>.json`` (one project
+card each) and ``events.jsonl`` (append-only milestones). TST Desk never
+writes it. :func:`read_feed` turns the folder into one ``code_feed``
+event; :class:`FeedWatcher` stats the folder every few seconds and calls
+back when anything in it changed, so windows and phones see edits
+without asking.
+
+Polling rather than a change API: the folder can be anywhere, the
+platforms' change APIs differ, and a dozen ``stat`` calls every 2 s is
+nothing (same reasoning as the computer-use stop-file watch, TD-5223).
+
+A file that fails to parse is reported in ``problems``, never dropped
+silently.
+
+Sizes are capped (see DECISIONS.md, TD-5440 review): each text field, each
+card file, each events line, the number of cards and problems, and the
+whole frame. Text over a cap is cut with "…" and the cut is listed in
+``problems``, so a runaway writer can't stall the daemon or overflow a
+paired computer's link. Only regular files inside the folder are read.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import re
+import stat
+from collections.abc import Awaitable, Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+
+from .logging import get_logger
+from .protocol import (
+    CodeFeed,
+    CodeFeedCard,
+    CodeFeedEntry,
+    CodeFeedEventKind,
+    CodeFeedProblem,
+    CodeFeedState,
+)
+
+log = get_logger("tstd.code_feed")
+
+# How many of the newest events one code_feed carries. The whole file stays
+# on disk; this keeps one frame small enough for a phone.
+CODE_FEED_EVENTS = 200
+POLL_SECONDS = 2.0
+CARDS_DIR = "cards"
+EVENTS_FILE = "events.jsonl"
+DEFAULT_FOLDER = "code-feed"
+
+# Size caps (DECISIONS.md, 2026-12-02 TD-5440 review). Characters for text
+# fields, bytes for files and the frame.
+MAX_CARDS = 100
+CARD_FILE_BYTES = 64 * 1024
+EVENT_LINE_BYTES = 16 * 1024
+SHORT_FIELD_CHARS = 200  # title, owner, source
+LONG_FIELD_CHARS = 4000  # where, now, next, needs_you
+EVENT_TEXT_CHARS = 2000
+MAX_PROBLEMS = 20
+PROBLEM_CHARS = 300
+FRAME_BYTES = 4 * 1024 * 1024
+
+_ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+_TAIL_BLOCK = 64 * 1024
+_CUT = "…"
+_SHORT_FIELDS = ("title", "owner")
+_LONG_FIELDS = ("where", "now", "next", "needs_you")
+
+Fingerprint = tuple[tuple[str, int, int], ...]
+
+
+def resolve_folder(configured: str, data_dir: Path) -> Path:
+    """``code_feed.folder``, or ``code-feed/`` in the data dir when empty."""
+    text = configured.strip()
+    if not text:
+        return data_dir / DEFAULT_FOLDER
+    return Path(text).expanduser()
+
+
+def utc_stamp(value: str) -> str:
+    """An ISO-8601 instant with a zone, as UTC ending in ``Z``.
+
+    Raises ValueError for a naive or unparseable time: a feed time with no
+    zone would show a different hour on each device.
+    """
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        raise ValueError(f"time {value!r} has no zone; write it in UTC ending in Z")
+    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+class _CardFile(BaseModel):
+    """What ``cards/<id>.json`` holds (format 1). Unknown keys are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    format: Literal[1]
+    id: str
+    title: str = Field(min_length=1)
+    order: int = 0
+    state: CodeFeedState | None = None
+    owner: str = ""
+    where: str = ""
+    now: str = ""
+    next: str = ""
+    needs_you: str = ""
+    updated: str | None = None
+
+    @field_validator("id")
+    @classmethod
+    def _id_shape(cls, value: str) -> str:
+        if not _ID_RE.match(value):
+            raise ValueError("id must be 1-64 of a-z, 0-9 and '-', starting with a letter or digit")
+        return value
+
+    @field_validator("updated")
+    @classmethod
+    def _updated_utc(cls, value: str | None) -> str | None:
+        return None if value is None or not value.strip() else utc_stamp(value)
+
+
+class _EventLine(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+
+    ts: str
+    card: str
+    kind: CodeFeedEventKind = "note"
+    text: str = Field(min_length=1)
+    source: str = ""
+
+    @field_validator("ts")
+    @classmethod
+    def _ts_utc(cls, value: str) -> str:
+        return utc_stamp(value)
+
+
+class _Problems:
+    """``problems``, capped: past MAX_PROBLEMS one line says how many more."""
+
+    def __init__(self) -> None:
+        self.items: list[CodeFeedProblem] = []
+        self.more = 0
+
+    def add(self, file: str, reason: str) -> None:
+        if len(self.items) < MAX_PROBLEMS:
+            self.items.append(CodeFeedProblem(file=file, reason=_clip(reason, PROBLEM_CHARS)))
+        else:
+            self.more += 1
+
+    def done(self) -> list[CodeFeedProblem]:
+        if self.more:
+            noun = "problem" if self.more == 1 else "problems"
+            self.items.append(CodeFeedProblem(file="", reason=f"and {self.more} more {noun}"))
+        return self.items
+
+
+def _clip(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + _CUT
+
+
+def _reason(error: Exception) -> str:
+    """Why a file could not be read, with no path in it (TD-5440 review 4)."""
+    if isinstance(error, ValidationError):
+        first = error.errors()[0]
+        where = ".".join(str(part) for part in first["loc"]) or "file"
+        return f"{where}: {first['msg']}"
+    if isinstance(error, OSError):
+        # An OSError's str() carries the absolute path; its strerror doesn't.
+        return error.strerror or type(error).__name__
+    return str(error) or type(error).__name__
+
+
+def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
+    """A read-only fd for *path*: a regular file inside *root*, under *max_bytes*.
+
+    Opened non-blocking and checked on the fd, so a FIFO or device named
+    like a card can't hang the read, and a symlink that leads out of the
+    feed folder is refused (TD-5440 review 3).
+    """
+    try:
+        resolved = path.resolve()
+    except RuntimeError:
+        # Python 3.11/3.12 raise RuntimeError on a symlink loop (3.13: OSError ELOOP).
+        raise ValueError("a symlink loop") from None
+    if not resolved.is_relative_to(root):
+        raise ValueError("points outside the feed folder")
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
+    fd = os.open(resolved, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("not a regular file")
+        if max_bytes is not None and info.st_size > max_bytes:
+            raise ValueError(f"larger than {max_bytes // 1024} KiB")
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
+    """The card, and the names of any fields cut to their cap."""
+    with os.fdopen(_open_regular(path, root, CARD_FILE_BYTES), "rb") as handle:
+        raw: Any = json.loads(handle.read(CARD_FILE_BYTES + 1).decode("utf-8"))
+    card = _CardFile.model_validate(raw)
+    if card.id != path.stem:
+        raise ValueError(f"id {card.id!r} does not match the file name {path.name!r}")
+    fields = card.model_dump(exclude={"format"})
+    cut: list[str] = []
+    for name in _SHORT_FIELDS + _LONG_FIELDS:
+        limit = SHORT_FIELD_CHARS if name in _SHORT_FIELDS else LONG_FIELD_CHARS
+        if len(fields[name]) > limit:
+            fields[name] = _clip(fields[name], limit)
+            cut.append(name)
+    return CodeFeedCard(**fields), cut
+
+
+def tail_lines(path: Path, want: int, *, root: Path | None = None) -> list[str]:
+    """The last *want* non-empty lines of *path*, oldest first (see _tail)."""
+    return _tail(path, want, root=root)[0]
+
+
+def _tail(path: Path, want: int, *, root: Path | None = None) -> tuple[list[str], bool]:
+    """The last *want* non-empty lines of *path*, oldest first, and whether
+    the byte budget stopped the read inside a line (so it, and anything
+    older, was left out).
+
+    Reads backwards in blocks, keeping them in a list and joining once, so
+    the cost is linear in what is read; it stops after *want* lines or
+    ``want * EVENT_LINE_BYTES`` bytes, so one huge line can't stall it. A
+    last line with no newline yet is a write in progress and is left for
+    the next read. A line longer than EVENT_LINE_BYTES is dropped by the
+    caller.
+    """
+    budget = max(want, 1) * EVENT_LINE_BYTES
+    fd = _open_regular(path, root if root is not None else path.parent.resolve(), None)
+    with os.fdopen(fd, "rb") as handle:
+        pos = handle.seek(0, os.SEEK_END)
+        blocks: list[bytes] = []
+        newlines = 0
+        read = 0
+        while pos > 0 and newlines <= want and read < budget:
+            step = min(_TAIL_BLOCK, pos)
+            pos -= step
+            handle.seek(pos)
+            block = handle.read(step)
+            blocks.append(block)
+            newlines += block.count(b"\n")
+            read += step
+    blocks.reverse()
+    data = b"".join(blocks)
+    if not data.endswith(b"\n"):
+        cut = data.rfind(b"\n")
+        data = data[: cut + 1] if cut >= 0 else b""
+    lines = data.split(b"\n")
+    if pos > 0:
+        lines = lines[1:]  # the first piece may be the tail of a longer line
+    text = [line.decode("utf-8", errors="replace").strip() for line in lines]
+    kept = [line for line in text if line][-want:]
+    # Stopped by the budget before finding *want* lines: something was cut.
+    budget_cut = pos > 0 and newlines <= want and len(kept) < want
+    return kept, budget_cut
+
+
+def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEntry]:
+    entries: list[CodeFeedEntry] = []
+    bad = 0
+    long = 0
+    cut = 0
+    first: str | None = None
+    lines, budget_cut = _tail(path, CODE_FEED_EVENTS, root=root)
+    if budget_cut:
+        budget = CODE_FEED_EVENTS * EVENT_LINE_BYTES // (1024 * 1024)
+        problems.add(
+            EVENTS_FILE,
+            f"read stopped after its last {budget} MiB inside a long line; "
+            "that line and anything older left out",
+        )
+    for line in lines:
+        if len(line.encode("utf-8")) > EVENT_LINE_BYTES:
+            long += 1
+            continue
+        try:
+            fields = _EventLine.model_validate_json(line).model_dump()
+        except (ValidationError, ValueError) as error:
+            bad += 1
+            first = first or _reason(error)
+            continue
+        if len(fields["text"]) > EVENT_TEXT_CHARS or len(fields["source"]) > SHORT_FIELD_CHARS:
+            cut += 1
+            fields["text"] = _clip(fields["text"], EVENT_TEXT_CHARS)
+            fields["source"] = _clip(fields["source"], SHORT_FIELD_CHARS)
+        fields["card"] = _clip(fields["card"], 64)
+        entries.append(CodeFeedEntry(**fields))
+    if bad:
+        noun = "line" if bad == 1 else "lines"
+        problems.add(EVENTS_FILE, f"{bad} {noun}: {first}")
+    if long:
+        noun = "line" if long == 1 else "lines"
+        problems.add(EVENTS_FILE, f"{long} {noun} over {EVENT_LINE_BYTES // 1024} KiB left out")
+    if cut:
+        noun = "line" if cut == 1 else "lines"
+        problems.add(EVENTS_FILE, f"{cut} {noun} cut to {EVENT_TEXT_CHARS:,} characters")
+    entries.reverse()
+    return entries
+
+
+def _fit_frame(feed: CodeFeed, problems: _Problems) -> None:
+    """Drop the oldest events, then the last cards, until the frame fits FRAME_BYTES.
+
+    Measured in UTF-8 bytes, as it goes on the wire, not in characters.
+    """
+
+    def frame_bytes() -> int:
+        return len(feed.model_dump_json().encode("utf-8"))
+
+    size = frame_bytes()
+    if size <= FRAME_BYTES:
+        return
+    dropped_events = dropped_cards = 0
+    while size > FRAME_BYTES and feed.events:
+        feed.events.pop()
+        dropped_events += 1
+        if dropped_events % 16 == 0 or not feed.events:
+            size = frame_bytes()
+    while size > FRAME_BYTES and feed.cards:
+        feed.cards.pop()
+        dropped_cards += 1
+        size = frame_bytes()
+    limit = f"{FRAME_BYTES // (1024 * 1024)} MiB"
+    if dropped_events:
+        problems.add(
+            EVENTS_FILE, f"{dropped_events} oldest milestones left out to keep it under {limit}"
+        )
+    if dropped_cards:
+        problems.add(CARDS_DIR, f"{dropped_cards} cards left out to keep it under {limit}")
+
+
+def read_feed(folder: Path) -> CodeFeed:
+    """The whole feed as one ``code_feed`` event. Blocking: run off the loop."""
+    read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    feed = CodeFeed(folder=str(folder), read_at=read_at)
+    if not folder.is_dir():
+        return feed
+    feed.available = True
+    root = folder.resolve()
+    problems = _Problems()
+    cards_dir = folder / CARDS_DIR
+    if cards_dir.is_dir():
+        paths = sorted(cards_dir.glob("*.json"))
+        for path in paths[:MAX_CARDS]:
+            name = f"{CARDS_DIR}/{path.name}"
+            try:
+                card, cut = _read_card(path, root)
+            except (OSError, ValueError, ValidationError) as error:
+                problems.add(name, _reason(error))
+                continue
+            feed.cards.append(card)
+            if cut:
+                problems.add(name, f"cut to fit: {', '.join(cut)}")
+        if len(paths) > MAX_CARDS:
+            extra = len(paths) - MAX_CARDS
+            problems.add(CARDS_DIR, f"{extra} cards past the first {MAX_CARDS} left out")
+    feed.cards.sort(key=lambda card: (card.order, card.title.lower(), card.id))
+    events = folder / EVENTS_FILE
+    if events.exists() or events.is_symlink():
+        try:
+            feed.events = _read_events(events, root, problems)
+        except (OSError, ValueError) as error:
+            problems.add(EVENTS_FILE, _reason(error))
+    _fit_frame(feed, problems)
+    feed.problems = problems.done()
+    return feed
+
+
+def for_peer(feed: CodeFeed) -> CodeFeed:
+    """The feed as a phone or another computer gets it: no local folder path."""
+    return feed.model_copy(update={"folder": ""})
+
+
+def fingerprint(folder: Path) -> Fingerprint:
+    """Name, mtime and size of every file the feed reads. Blocking."""
+    marks: list[tuple[str, int, int]] = []
+    candidates = [folder / EVENTS_FILE]
+    cards_dir = folder / CARDS_DIR
+    if cards_dir.is_dir():
+        candidates.extend(sorted(cards_dir.glob("*.json")))
+    for path in candidates:
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        marks.append((str(path), stat.st_mtime_ns, stat.st_size))
+    marks.append((str(folder), int(folder.is_dir()), 0))
+    return tuple(marks)
+
+
+class FeedWatcher:
+    """Keeps the latest feed and calls *on_change* when the folder changes.
+
+    *folder* is called on every tick, so a config reload that moves the
+    folder is followed without a restart.
+    """
+
+    def __init__(
+        self,
+        folder: Callable[[], Path],
+        on_change: Callable[[CodeFeed], Awaitable[None]],
+        *,
+        interval: float = POLL_SECONDS,
+    ) -> None:
+        self._folder = folder
+        self._on_change = on_change
+        self._interval = interval
+        # What the cached feed was read from. snapshot() (get_code_feed) and
+        # run() both refresh it.
+        self._mark: tuple[Path, Fingerprint] | None = None
+        self._feed: CodeFeed | None = None
+        # What run() last pushed (or primed with): its own mark, so a
+        # get_code_feed between a change and the next tick can't hide that
+        # change from the push (TD-5440 review 1).
+        self._pushed: tuple[Path, Fingerprint] | None = None
+
+    async def snapshot(self) -> CodeFeed:
+        """The current feed, re-read only when the folder changed."""
+        await self._refresh()
+        if self._feed is None:  # _refresh always sets it; this narrows the type
+            raise RuntimeError("code feed was not read")
+        return self._feed
+
+    async def _refresh(self) -> bool:
+        folder = self._folder()
+        mark = (folder, await asyncio.to_thread(fingerprint, folder))
+        if self._feed is not None and mark == self._mark:
+            return False
+        self._feed = await asyncio.to_thread(read_feed, folder)
+        self._mark = mark
+        return True
+
+    async def run(self, stop: asyncio.Event) -> None:
+        """Poll until *stop* is set. A failed tick is logged and retried.
+
+        The first read only primes the cache: nobody has seen a feed yet,
+        so there is no change to push.
+        """
+        primed = False
+        while not stop.is_set():
+            try:
+                await self._refresh()
+                # Take the mark and feed being pushed BEFORE the await: a change
+                # plus a get_code_feed during a slow push moves self._mark, and
+                # the next tick must still see that it differs from what was
+                # pushed (TD-5440 review 2, item 1).
+                mark, feed = self._mark, self._feed
+                if mark != self._pushed and feed is not None:
+                    before, self._pushed = self._pushed, mark
+                    if primed:
+                        try:
+                            await self._on_change(feed)
+                        except BaseException:
+                            self._pushed = before  # not pushed: try again next tick
+                            raise
+                primed = True
+            except Exception:
+                log.exception("code feed: could not read or push the folder")
+            await asyncio.sleep(self._interval)

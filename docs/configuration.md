@@ -138,6 +138,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `engine` | mapping | see below | Which agent loop new sessions use. `native` is the TST 3-tier OpenAI-compatible loop. `grok` spawns the installed Grok Build CLI over ACP. Omitted in an older user copy is filled from the shipped file at load. |
 | `steering` | mapping | see below | User-global steering (TD-4845). Omitted in an older user copy is filled from the shipped file at load. |
 | `worktree` | mapping | see below | A git worktree per session (TD-5126). On by default: a session or scheduled job in a git repository works in its own worktree. Omitted in an older user copy is the defaults, on. |
+| `code_feed` | mapping | see below | Where the Code section reads project cards and milestones that your own tools write (TD-5440). Empty folder is `code-feed/` in the data dir. |
 | `hooks` | mapping | no hooks | Commands TST Desk runs around the agent's work: at five points in a session (TD-5134, §2 `hooks`), and `after_write`, a formatter or linter run on the files each `fs_write` or `fs_edit` changed, its failures sent back to the model in that call's result (TD-5135, §2 `hooks.after_write`). Omitted in an older user copy is no hooks. |
 | `lsp` | mapping | no servers | Language servers by file pattern (TD-5139, §2 `lsp`): new errors and warnings in a file the agent writes come back in that write's result, and the `lsp_definition`, `lsp_references` and `lsp_symbols` tools find definitions, uses and declarations. Each server is a child process over stdio, never a socket. Omitted in an older user copy is no servers. |
 
@@ -1425,6 +1426,27 @@ worktree:
   folder: "~/worktrees"
   setup_timeout_s: 900
 ```
+
+### `code_feed`
+
+The Code section (TD-5440) shows project cards and their recent milestones, written by your own
+tools into a folder: one `cards/<id>.json` per project and an append-only `events.jsonl`. The
+format is in [code-feed.md](code-feed.md). TST Desk only reads the folder. It checks it every
+2 seconds and sends a change to every open window and paired phone; a paired computer's copy
+reaches this computer's windows within 30 seconds (TD-5015 hub).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `folder` | string | `""` | The feed folder: an absolute path, or one starting with `~`. Empty is `code-feed/` in the data dir. A folder that does not exist yet shows the empty Code section. |
+
+<!-- verify: model -->
+```yaml
+code_feed:
+  folder: "~/status-feed"
+```
+
+Anything in the folder is shown to every viewer of this computer, paired phones and paired
+computers included, so keep secrets out of it. Outgoing frames still pass the usual redaction.
 
 ### `hooks.after_write`
 

@@ -39,7 +39,7 @@ import {
 	session,
 	workspaceName,
 } from "./session-status.svelte.js";
-import { showHome, showProjects, showArtifacts, showScheduled, projects } from "./projects.svelte.js";
+import { showHome, showProjects, showArtifacts, showScheduled, showCode, projects } from "./projects.svelte.js";
 import { railFunctions, type RailSurface } from "./rail";
 import { rowActivity, type BoundTurn, type RowActivity } from "./rail-activity";
 import { showCancel } from "./chat-store";
@@ -554,6 +554,10 @@ export function activateRailFunction(id: RailSurface): boolean {
 	}
 	if (id === "scheduled") {
 		showScheduled();
+		return true;
+	}
+	if (id === "code") {
+		showCode();
 		return true;
 	}
 	// Marking an entry ready without wiring it here lands back here;

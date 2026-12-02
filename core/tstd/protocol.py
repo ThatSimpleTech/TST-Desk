@@ -2060,6 +2060,18 @@ class ListJobs(ClientMessage):
     type: Literal["list_jobs"] = "list_jobs"
 
 
+class GetCodeFeed(ClientMessage):
+    """Ask for the Code feed (TD-5440).
+
+    Connection-scoped: the feed is a folder other tools write, not a
+    session. The daemon answers with this computer's ``code_feed``; a
+    viewer then also gets one ``code_feed`` per paired computer the hub
+    has a copy of. Reads only; never writes the folder.
+    """
+
+    type: Literal["get_code_feed"] = "get_code_feed"
+
+
 class SaveJob(ClientMessage):
     """Create or replace a scheduled job (TD-3805, TD-3810).
 
@@ -5774,6 +5786,72 @@ class GoogleStatus(DaemonEvent):
     client_secret_stored: bool = False
 
 
+CodeFeedState = Literal["running", "waiting", "blocked", "paused", "done"]
+CodeFeedEventKind = Literal["milestone", "report", "needs_you", "window", "note"]
+
+
+class CodeFeedCard(BaseModel):
+    """One project card from ``cards/<id>.json`` in the feed folder (TD-5440).
+
+    Text fields are what the writing tool put there; empty means it said
+    nothing. ``updated`` is an ISO-8601 UTC instant ending in ``Z``.
+    """
+
+    id: str
+    title: str
+    order: int = 0
+    state: CodeFeedState | None = None
+    owner: str = ""
+    where: str = ""
+    now: str = ""
+    next: str = ""
+    needs_you: str = ""
+    updated: str | None = None
+
+
+class CodeFeedEntry(BaseModel):
+    """One line of ``events.jsonl``: a milestone under a card (TD-5440)."""
+
+    ts: str
+    card: str
+    kind: CodeFeedEventKind = "note"
+    text: str
+    source: str = ""
+
+
+class CodeFeedProblem(BaseModel):
+    """A feed file, or lines of one, that could not be read (TD-5440)."""
+
+    file: str
+    reason: str
+
+
+class CodeFeed(DaemonEvent):
+    """The Code feed: project cards and recent events (TD-5440).
+
+    Connection-scoped; seq is fixed at 1. The reply to ``get_code_feed``,
+    and pushed to viewers when the folder changes. ``events`` are the
+    newest ``CODE_FEED_EVENTS`` lines, newest first. ``problems`` lists
+    what could not be read instead of hiding it. ``machine`` is null for
+    this computer, else the ``mch_`` id of the paired computer the hub
+    copied it from, named by ``machine_name``. ``unsupported`` says that
+    computer's TST Desk has no Code feed. ``available`` is false when the
+    folder does not exist yet.
+    """
+
+    type: Literal["code_feed"] = "code_feed"
+    seq: int = 1
+    folder: str = ""
+    available: bool = False
+    cards: list[CodeFeedCard] = Field(default_factory=list)
+    events: list[CodeFeedEntry] = Field(default_factory=list)
+    problems: list[CodeFeedProblem] = Field(default_factory=list)
+    read_at: str | None = None
+    machine: str | None = None
+    machine_name: str | None = None
+    unsupported: bool = False
+
+
 # ── Discriminated unions ───────────────────────────────────────────────
 
 ClientMessageT = Annotated[
@@ -5917,6 +5995,7 @@ ClientMessageT = Annotated[
     | ListMachines
     | ReconnectMachine
     | ListJobs
+    | GetCodeFeed
     | SaveJob
     | DeleteJob
     | ParseJob
@@ -6048,6 +6127,7 @@ DaemonEventT = Annotated[
     | DesignHit
     | CuPermissions
     | JobList
+    | CodeFeed
     | JobRuns
     | JobDraftReply
     | JobTemplates
@@ -6212,6 +6292,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "list_machines",
         "reconnect_machine",
         "list_jobs",
+        "get_code_feed",
         "save_job",
         "delete_job",
         "parse_job",
@@ -6343,6 +6424,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "design_hit",
         "cu_permissions",
         "job_list",
+        "code_feed",
         "job_runs",
         "job_draft",
         "job_templates",

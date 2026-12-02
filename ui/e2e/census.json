@@ -20,6 +20,7 @@
 		"Send message",
 		"Summarize from here"
 	],
+	"code": [],
 	"decisions": [
 		"A",
 		"All",
@@ -261,6 +262,7 @@
 	],
 	"surfaces": [
 		"Artifacts",
+		"Code",
 		"Home — you are here",
 		"Projects",
 		"Scheduled"

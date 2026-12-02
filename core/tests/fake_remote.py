@@ -42,6 +42,12 @@ class FakeRemote:
         self.machine_id = machine_id
         self.stall = False
         self.approve_error = False
+        # TD-5440: answer get_code_feed with this feed, or as a build that
+        # predates it. Neither set: no answer, as before.
+        self.feed: dict[str, Any] | None = None
+        self.feed_unsupported = False
+        # Refuse get_code_feed with this code instead (a build that knows it).
+        self.feed_error: str | None = None
         self.rows: list[dict[str, Any]] = [row("s1", title="one")]
         self.log: dict[str, list[dict[str, Any]]] = {}
         self.received: list[tuple[int, dict[str, Any]]] = []
@@ -121,6 +127,26 @@ class FakeRemote:
             self.attached[idx].discard(sid)
         elif kind == "user_message" and isinstance(sid, str):
             await self.emit(sid, delta=str(frame.get("content", "")))
+        elif kind == "get_code_feed" and self.feed_unsupported:
+            refusal = {
+                "type": "error",
+                "seq": 1,
+                "code": "unknown_message",
+                "message": "Unknown message type 'get_code_feed'.",
+                "in_reply_to": "get_code_feed",
+            }
+            await ws.send(json.dumps(refusal))
+        elif kind == "get_code_feed" and self.feed_error is not None:
+            error = {
+                "type": "error",
+                "seq": 1,
+                "code": self.feed_error,
+                "message": "Could not read the feed.",
+                "in_reply_to": "get_code_feed",
+            }
+            await ws.send(json.dumps(error))
+        elif kind == "get_code_feed" and self.feed is not None:
+            await ws.send(json.dumps({"type": "code_feed", "seq": 1, **self.feed}))
         elif kind in ("approve", "deny", "always_allow") and self.approve_error:
             error = {
                 "type": "error",

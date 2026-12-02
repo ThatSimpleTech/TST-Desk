@@ -1,6 +1,6 @@
 // Project-home surface store (TD-2801).
 //
-// The rail's Home / Projects / Artifacts / Scheduled rows are honest
+// The rail's Home / Projects / Artifacts / Scheduled / Code rows are honest
 // about which surface the window is showing. Selecting a project is a
 // UI choice — it does not attach a session. New chat and a recent
 // click do that.
@@ -32,6 +32,11 @@ export function showArtifacts(): void {
 /** Open the scheduled-job list (TD-3805). */
 export function showScheduled(): void {
 	projects.surface = "scheduled";
+}
+
+/** Open the Code feed: project cards and recent milestones (TD-5440). */
+export function showCode(): void {
+	projects.surface = "code";
 }
 
 /** Open one project's home. */

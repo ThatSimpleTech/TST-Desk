@@ -481,7 +481,8 @@ class WebSocketServer:
         connection to leave out: the one whose own reply already says it
         (TD-5236). *remote_payload*, with ``audience="loopback"``, is what a
         remote peer gets in place of being skipped: the same state as a
-        remote peer is allowed to see it (TD-5242).
+        remote peer is allowed to see it (TD-5242). With ``"viewers"`` it is
+        what a remote viewer (a phone) gets in place of *payload* (TD-5440).
 
         A client that closed between the snapshot and the send is skipped,
         not an error: it will re-read the state when it reconnects.
@@ -496,10 +497,11 @@ class WebSocketServer:
             if peer.machine or (audience == "viewers" and not peer.viewer):
                 continue
             frame = payload
-            if audience == "loopback" and self.peer_is_remote(conn):
-                if remote_payload is None:
+            if self.peer_is_remote(conn):
+                if audience == "loopback" and remote_payload is None:
                     continue
-                frame = remote_payload
+                if remote_payload is not None:
+                    frame = remote_payload
             try:
                 await conn.send(frame)
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):

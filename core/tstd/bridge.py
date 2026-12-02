@@ -181,6 +181,18 @@ class Bridge:
         if changed or requester is not None:
             self.spawn(self._on_rows(changed, requester))
 
+    def set_feed(self, machine: MachineState, payload: str) -> None:
+        """A computer's Code feed (TD-5440); viewers hear only when it changed."""
+        if payload == machine.feed:
+            return
+        machine.feed = payload
+        for viewer in list(self._viewers):
+            self.spawn(self.deliver(viewer, payload))
+
+    def cached_feeds(self) -> list[str]:
+        """Every paired computer's last Code feed, for a viewer that asks."""
+        return [m.feed for m in self._machines.values() if m.feed is not None]
+
     # ── viewers ───────────────────────────────────────────────────────
 
     def has_viewers(self) -> bool:
@@ -202,6 +214,7 @@ class Bridge:
             machine.start_control()
             machine.nudge()
             machine.refresh()
+            machine.refresh_feed()
         if self._tick is None or self._tick.done():
             self._tick = asyncio.create_task(self._tick_loop(), name="bridge-tick")
 
@@ -231,6 +244,7 @@ class Bridge:
             await asyncio.sleep(self.timings.refresh_seconds)
             for machine in self._machines.values():
                 machine.refresh()
+                machine.refresh_feed()
             now = self.clock()
             for key, lane in list(self._lanes.items()):
                 if lane.idle(now):

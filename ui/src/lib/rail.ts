@@ -14,7 +14,7 @@
 import type { IconName } from "./icons";
 
 /** The function surfaces the rail offers above session history. */
-export type RailSurface = "home" | "projects" | "artifacts" | "scheduled";
+export type RailSurface = "home" | "projects" | "artifacts" | "scheduled" | "code";
 
 /** Why a row is, or isn't, a place to go.
  *
@@ -35,9 +35,9 @@ export interface RailEntry {
 
 /** The function entries for a given current surface, in rail order.
  *
- * Home, Projects, Artifacts, and Scheduled trade `current` / `ready` so
- * the rail is honest about which pane the window is showing (TD-2801 /
- * TD-3202 / TD-3805). Memory is the project-home column, not a fifth
+ * Home, Projects, Artifacts, Scheduled, and Code trade `current` / `ready`
+ * so the rail is honest about which pane the window is showing (TD-2801 /
+ * TD-3202 / TD-3805 / TD-5440). Memory is the project-home column, not a fifth
  * function row (TD-2601).
  */
 export function railFunctions(current: RailSurface = "home"): RailEntry[] {
@@ -68,6 +68,13 @@ export function railFunctions(current: RailSurface = "home"): RailEntry[] {
 			label: "Scheduled",
 			icon: "clock",
 			state: current === "scheduled" ? "current" : "ready",
+			note: null,
+		},
+		{
+			id: "code",
+			label: "Code",
+			icon: "code",
+			state: current === "code" ? "current" : "ready",
 			note: null,
 		},
 	];
