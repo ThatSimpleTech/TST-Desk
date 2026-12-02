@@ -3455,32 +3455,35 @@ and Spanish. A reply is an announcement when any of these holds:
   - a look-up verb: analyse, analyze, audit, check, compare, diff, enumerate, examine, fetch,
     find, grep, inspect, investigate, locate, look, measure, parse, probe, profile, query,
     read, reproduce, scan, search, test, trace, verify (after "is", as "to <verb>" or its -ing
-    form); in Spanish: analizar, buscar, comparar, comprobar, consultar, examinar,
+    form); in Spanish: analizar, buscar, comparar, comprobar, examinar,
     inspeccionar, investigar, leer, listar, localizar, medir, rastrear, reproducir, revisar,
     verificar;
   - running checks: "run" or "rerun" ("re-run", "running"), an optional "the", "all", "every",
     "a" or "one", up to two words, then test or tests, suite, spec or specs, lint, linter or
-    linters, type check or typecheck (or -s), check or checks, benchmark or benchmarks, or build
-    ("run the full suite", "rerun the failing test");
-  - inline code right after the lead ("Next: `web_fetch …` to enumerate the models.").
+    linters, type check or typecheck (or -s), check or checks, benchmark or benchmarks, or build,
+    or "run" and pytest, vitest, jest, mypy, ruff, tsc, cargo test, go test or npm test ("run the
+    full suite", "rerun the failing test", "run pytest");
+  - inline code right after the lead that is a read-only command as below, not a name
+    ("Next: `web_fetch …` to enumerate the models."; "Next: `bin/setup`." does not count).
 
   One action: wherever these come in the sentence — a comma, semicolon, colon, "&", "&&", "+",
   a dash with spaces round it, an em or en dash, an arrow ("->" or the arrow sign), "and",
   "then", "after that", "plus", "as well as", "or", "to", "by", "with", "via", "using",
-  "before", "so" (Spanish "y", "e", "o", "luego", "después", "para", "con") — the next word is a
-  look-up verb above, "run" with checks as above, a number, inline code, or one of a, all, an,
-  any, at, both, determine, distinguish, each, every, figure, for, from, how, identify, if, in,
-  its, learn, list, map, my, narrow, of, on, our, pin, rule, running, see, separate, that, the,
-  their, these, this, those, understand, what, whether, which, why, el, la, las, los, qué, si,
-  su, sus, un, una. "Next: inspect the VM and terminate it" and "Next: inspect the cert to renew
+  "before", "so" (Spanish "y", "e", "o", "luego", "después", "para", "con"), with a "then" or
+  "luego" after it skipped — the next word is a look-up verb above, "run" with checks as above,
+  a number, inline code or quoted text, or one of a, all, an, any, at, both, determine,
+  distinguish, each, every, figure, for, from, how, identify, in, its, learn, list, my, narrow,
+  of, on, our, rule, running, see, separate, that, the, their, these, this, those, understand,
+  what, whether, which, why, el, la, las, los, qué, si, su, sus, un, una. "Next: inspect the VM and terminate it" and "Next: inspect the cert to renew
   it" do not count. Every inline code span from the "Next" line's paragraph to the end of the
   reply is a name (no spaces, with a dot, slash or "~", not starting with "./", "../", "/usr/",
-  "/bin/" or "/sbin/") or read-only commands: no <, >, $( or backtick, and every command it
+  "/bin/" or "/sbin/") or read-only commands: no <, >, $(, backtick, "--output" or " -o ", and
+  every command it
   chains or pipes (|, ||, &, &&, ;) opens with web_fetch, web_search, fs_read, fs_list, grep, rg
   (not with --pre), cat, ls, head, tail, wc, stat, du, df, jq, git log/status/diff/show/blame,
   or gh pr/run/issue view/list/checks/diff. A bare word such as `make` is a command. A fenced or
-  indented block after the "Next" line, or quoted text right after its lead (after a colon,
-  " -", an em or en dash; straight, curly or « quotes), does not count.
+  indented block after the "Next" line does not count, nor does that line when a quote
+  (straight, curly or «) comes right after a colon, " -", an em or en dash anywhere on it.
 
   Nor does it count when the raw text from the start of the paragraph above the "Next" line's
   own paragraph to the end of the reply (inline code, quotes and fenced blocks included, with
@@ -3490,7 +3493,9 @@ and Spanish. A reply is an announcement when any of these holds:
   rollout, production, credential, password, passcode, registrar, installer, invoice, account,
   login, log in, sign in, sign-in, signoff, sign-off, 2fa, mfa, api key, secret, kubectl,
   checkout, check out, refund, upload, terminat, destroy, purg, prun, wipe, truncat, revok,
-  kill, flush, overwrit, payout, transfer, charg or countersign; the words ship, push, pick,
+  kill, flush, overwrit, payout, transfer, charg, countersign, check in, replac, install,
+  webhook, stripe, credit card or real card; apply, applies, applied, applying; check-in,
+  check-ins, checkin, checkins; the words ship, push, pick,
   pay, buy, sign, send, sent, email, e-mail, mail, post, drop, reset, force, prod, click, tap,
   cart, wire, sms, text or paid (alone or with -s, -es, -d, -ed, -ped, -ing, -ping, -ting,
   -ment or -ments, so "payload" and "postgres" do not block); "rm -"; you, your, yours,
@@ -3499,12 +3504,20 @@ and Spanish. A reply is an announcement when any of these holds:
   reinici, migra, producci, contraseñ or cuenta, or pag followed by a, o or u (accented or not,
   or ü; "pagué"), compr followed by a, o or e (accented or not, never "comprob"), envi or enví
   followed by a, o or e (accented or not), or mand followed by a, o or e (accented or not); or
-  tu, tus, usted, ustedes, vos. Nor when it reaches someone: "with" or "con" (optionally "the",
-  "el", "la", "our", "your", "tu") and a capitalised name or vendor, supplier, client, customer,
-  team, support, lawyer, abogado, abogada, bank, banco, landlord, seller, buyer or owner; "on"
-  or "en" eBay, Amazon, Craigslist, Etsy or Facebook Marketplace; page, pages, paged, paging;
-  on-call; order or orders (not "order to"); a live store, site, server, system, database, db,
-  environment or api; or an instance named with a digit ("a fresh p4d instance"). Nor when the
+  tu, tus, usted, ustedes, vos. Nor when it reaches someone or a machine that costs money:
+  "with" or "con", optionally the, a, an, my, our, your, their, his, her, el, la, los, las, un,
+  una, mi, mis, tu, su, nuestro or nuestra, then a capitalised name or vendor, supplier, client,
+  customer, team, support, lawyer, attorney, accountant, doctor, dentist, physician, nurse,
+  airline, agent, broker, contractor, landlord, insurer, insurance, bank, seller, buyer, owner,
+  manager, boss, hr, recruiter, school, teacher, advisor, adviser, consultant, abogado,
+  abogada, banco, médico, médica, medico, medica, asesor, asesora, contador, contadora, gestor,
+  gestora, dueño, dueña, dueno, duena, proveedor, proveedora or cliente; "on" or "en" eBay, Amazon,
+  Craigslist, Etsy or Facebook Marketplace; paged, paging, or "page" and (optionally the, a,
+  an, our) on-call, engineer, team, someone, somebody, him, her, them or ops (a page to read
+  does not count); on-call; order or orders (not "order to"); a live store, site, server,
+  system, database, db, environment or api; "on a" or "on an" and any of new, fresh, spot, gpu,
+  cloud, bigger, larger, then vm, instance, server, machine, box, node, cluster or pod; or an
+  instance named with a digit ("a p4d instance"). Nor when the
   "Next" line is a list item ("- Next: release notes"). The "Next" line is the last prose line
   with such a lead at the start or after ".", "!", "?", ")" or an ellipsis; fenced blocks,
   quotes, headings, tables and indented code are not read for it. The nudge it sends also tells

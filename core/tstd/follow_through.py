@@ -135,7 +135,6 @@ _SPANISH_LOOK_WORK = (
     "buscar",
     "comparar",
     "comprobar",
-    "consultar",
     "examinar",
     "inspeccionar",
     "investigar",
@@ -170,8 +169,9 @@ _LOOK_ONLY = re.compile(rf"(?:{'|'.join(map(re.escape, _LOOK_WORK + _SPANISH_LOO
 _LOOK_GERUND = "|".join(sorted(map(re.escape, _gerunds(_LOOK_WORK)), key=len, reverse=True))
 #: "run the tests", "rerun the failing test", "run the full suite", "run the build".
 _RUN_CHECKS = (
-    r"(?:re-?)?run(?:ning)? (?:the |all |every |a |one )?(?:\w+ ){0,2}"
-    r"(?:tests?|suite|specs?|linters?|lint|type ?checks?|checks?|benchmarks?|build)\b"
+    r"(?:re-?)?run(?:ning)? (?:(?:the |all |every |a |one )?(?:\w+ ){0,2}"
+    r"(?:tests?|suite|specs?|linters?|lint|type ?checks?|checks?|benchmarks?|build)"
+    r"|pytest|vitest|jest|mypy|ruff|tsc|cargo test|go test|npm test)\b"
 )
 #: "Next:", "Next step:", "Next up:", "Next step -", and the Spanish forms.
 _NEXT_LEAD = (
@@ -191,7 +191,7 @@ _READ_ONLY_CODE = re.compile(
     r"|jq|git (?:log|status|diff|show|blame)|gh (?:pr|run|issue) (?:view|list|checks|diff))\b"
 )
 #: Redirection or command substitution: never read-only.
-_SHELL_WRITES = re.compile(r"[<>]|\$\(|`")
+_SHELL_WRITES = re.compile(r"[<>]|\$\(|`|--output\b|\s-o\s")
 #: One action only: after "and", "then", a comma or a semicolon the next word
 #: is another look-up verb, an article or a stand-in, never a new verb
 #: ("Next: inspect the VM and terminate it").
@@ -236,18 +236,15 @@ _AFTER_JOIN = frozenset(
         "figure",
         "learn",
         "list",
-        "map",
         "separate",
         "distinguish",
         "rule",
         "narrow",
-        "pin",
         "what",
         "which",
         "why",
         "how",
         "whether",
-        "if",
         "qué",
         "si",
         "running",
@@ -259,8 +256,8 @@ _AFTER_JOIN = frozenset(
         "for",
     }
 )
-#: What a person owns, matched on the raw text from the start of the "Next"
-#: line's own paragraph to the end of the reply (inline code, quotes and
+#: What a person owns, matched on the raw text from the start of the paragraph
+#: above the "Next" line's paragraph to the end of the reply (inline code, quotes and
 #: fenced blocks after it included): shipping, deciding, paying, signing in,
 #: what cannot be undone, production, and the person themself. Stems catch
 #: most forms ("merging", "migration", "approval").
@@ -270,7 +267,9 @@ _PERSON_OWNS = re.compile(
     r"|roll back|rollout|production|credential|password|passcode|registrar|installer"
     r"|invoice|account|login|log in|sign in|sign-in|signoff|sign-off|2fa|mfa|api key|secret"
     r"|kubectl|checkout|check out|refund|upload|terminat|destroy|purg|prun|wipe|truncat"
-    r"|revok|kill|flush|overwrit|payout|transfer|charg|countersign)"
+    r"|revok|kill|flush|overwrit|payout|transfer|charg|countersign|check in"
+    r"|appl(?:y|ies|ied|ying)\b|replac|install|webhook|stripe|credit card|real card"
+    r"|check-ins?\b|checkins?\b)"
     r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|mail|post|drop|reset|force"
     r"|prod|click|tap|cart|wire|sms|text|paid)"
     r"(?:s|es|d|ed|ped|ing|ping|ting|ment|ments)?\b"
@@ -286,12 +285,20 @@ _PERSON_OWNS = re.compile(
 )
 #: Reaching a person or a seller: "check with the vendor", "verify it with Ana".
 _CONTACT = re.compile(
-    r"\b(?i:with|con) (?i:the |el |la |our |your |tu )?(?:[A-Z]\w+|(?i:vendor|supplier|client"
-    r"|customer|team|support|lawyer|abogad[oa]|bank|banco|landlord|seller|buyer|owner))\b"
+    r"\b(?i:with|con) (?i:(?:the|a|an|my|our|your|their|his|her|el|la|los|las|un|una|mi|mis|tu"
+    r"|su|nuestro|nuestra) )?(?:[A-Z]\w+|(?i:vendor|supplier|client|customer|team|support|lawyer"
+    r"|attorney|accountant|doctor|dentist|physician|nurse|airline|agent|broker|contractor"
+    r"|landlord|insurer|insurance|bank|seller|buyer|owner|manager|boss|hr|recruiter|school"
+    r"|teacher|advisor|adviser|consultant|abogad[oa]|banco|m[eé]dic[oa]|asesor[a]?|contador[a]?"
+    r"|gestor[a]?|due[nñ][oa]|proveedor[a]?|cliente))\b"
     r"|(?i:\b(?:on|en) (?:ebay|amazon|craigslist|etsy|facebook marketplace)\b"
-    r"|\bpag(?:e|es|ed|ing)\b|\bon-call\b|\b(?:test |real )?orders?\b(?! to\b)"
+    r"|\bpag(?:ed|ing)\b|\bon-call\b"
+    r"|\bpage (?:the |an? |our )?(?:on-call|engineer|team|someone|somebody|him|her|them|ops)\b"
+    r"|\b(?:test |real )?orders?\b(?! to\b)"
     r"|\blive (?:store|site|server|system|database|db|environment|api)\b"
-    r"|\b(?:fresh |new )?\w*\d\w* instance\b)"
+    r"|\bon an? (?:(?:new|fresh|spot|gpu|cloud|bigger|larger) )*"
+    r"(?:vm|instance|server|machine|box|node|cluster|pod)\b"
+    r"|\b(?=\w*\d)\w+ instance\b)"
 )
 _LIST_LINE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
 _FENCE_LINE = re.compile(r"^\s*(?:```|~~~)")
@@ -314,7 +321,7 @@ def _lead_line(raw: str) -> tuple[int, list[str]] | None:
         if _FENCE_LINE.match(line):
             fenced = not fenced
             continue
-        if fenced or line.lstrip().startswith((">", "|", "#", "    ", "\t")):
+        if fenced or line.startswith(("    ", "\t")) or line.lstrip().startswith((">", "|", "#")):
             continue
         if _RAW_LEAD.search(line):
             found = index
@@ -375,6 +382,10 @@ def _next_line(sentence: str, raw: str) -> str | None:
     if any(_FENCE_LINE.match(line) or line.startswith(("    ", "\t")) for line in after):
         return None
     if any(not _read_only_code(span) for span in _CODE_SPAN.findall("\n".join(lines[start:]))):
+        return None
+    # Code right after the lead is the step itself: a read-only command, not a name.
+    first = re.search(r"(?::|\s-|\u2014|\u2013)\s*[*_]{0,2}`([^`\n]+)`", lines[index])
+    if first and not _READ_ONLY_CODE.match(first.group(1).strip()):
         return None
     # Quoted text right after the lead is someone's words, not a step.
     quotes = "\"'\u201c\u2018\u00ab"

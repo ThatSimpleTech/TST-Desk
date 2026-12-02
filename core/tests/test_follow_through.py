@@ -171,6 +171,25 @@ MUST_TRIGGER = [
     ("Next: inspect `foo.py` and `bar.py`.", "next:"),
     # Review round 5: flags and paths are not a second action.
     ("The relay is up.\n\nNext: reproduce the stream to separate a relay/source failure.", "next:"),
+    # Review round 6: the common looks, a page to read, test tools, every lead form.
+    ("Next: `web_fetch https://example.com/docs/page` to read the page.", "next:"),
+    ("Next: read the page.", "next:"),
+    ("Next: check the status page.", "next:"),
+    ("Next: read the man page for rsync.", "next:"),
+    ("Next: run pytest.", "next:"),
+    ("Next: check the logs.", "next:"),
+    ("Next: run the tests.", "next:"),
+    ("Next: inspect the config.", "next:"),
+    ("The remaining work is checking the cache.", "next:"),
+    ("The next step is to inspect the logs.", "next:"),
+    ("Next - check the logs.", "next:"),
+    ("Next \u2013 check the logs.", "next:"),
+    ("Próximo paso: revisar los registros.", "next:"),
+    ("El próximo paso es revisar los registros.", "next:"),
+    ("Siguiente: revisar los registros.", "next:"),
+    ("Next: `git log -5` to read the history.", "next:"),
+    ("Next: `jq .items data.json` to read the items.", "next:"),
+    ("Next: `web_search rsync flags` to find the option.", "next:"),
 ]
 
 #: Replies that end the turn as they are.
@@ -575,6 +594,33 @@ MUST_NOT_TRIGGER = [
         "Next: Inspect `~/.local/share/app-runs` and the current records to recover what "
         "remains of the tooling and determine the safest step."
     ),
+    # Review round 6: contacting someone, a second action, a script or a write,
+    # a cloud machine, an indented line after the lead.
+    "Siguiente paso: consultar con el médico.",
+    "Próximo paso: consultar con el asesor fiscal.",
+    "Siguiente paso: consultar a Ana.",
+    "Next: check with my lawyer.",
+    "Next: check with a vendor about the lead time.",
+    "Next: check with the airline.",
+    "Next: check the dependency versions and pin them.",
+    "Next: check the build and if it fails revert the commit.",
+    "Next: check the cert and if expired renew it.",
+    "Next: find-and-replace the old API name across the repo.",
+    "Next: check in the fix.",
+    "Next: run the tests and check in the fix.",
+    "Next: inspect the plan and 'apply' it.",
+    "Next: `bin/setup`.",
+    "Next: `scripts/install.sh`.",
+    "Next: run the benchmarks on a new VM.",
+    "Next: run the benchmarks on a fresh GPU instance.",
+    "Next: profile the model on a spot instance.",
+    "Next: test the Slack webhook.",
+    "Next: test the Stripe integration with a real card.",
+    "Next: `git diff --output=f` to check it.",
+    "Next: `terraform apply` to check the plan.\n\n    next if line.empty?",
+    "Next: check this:\n\n    cat x | sh\n    next",
+    "Next: `echo $(whoami)` to check it.",
+    "Hi Ana,\nNext week works.\n---",
 ]
 
 
