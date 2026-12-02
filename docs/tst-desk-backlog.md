@@ -16105,7 +16105,7 @@ A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
 
 **Size:** 1 · **Status:** Done
 
-### TD-5441 — The Code feed pushes only what changed
+### TD-5442 — The Code feed pushes only what changed
 
 Follow-up from TD-5440's review. Each change to the feed folder pushes the whole feed to every window and phone: at a 2 s write cadence and a 138 KB feed, about 250 MB an hour per phone.
 
