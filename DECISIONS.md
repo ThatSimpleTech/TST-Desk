@@ -22511,7 +22511,7 @@ send, so a change and a request that land during a slow push are pushed on the n
 **Not in v1: pushing only what changed.** Each change sends the whole feed: at a 2 s write
 cadence and a 138 KB feed that is about 250 MB an hour per phone (the review's estimate). A
 delta needs a version per card, a "since" on `get_code_feed`, and a resync rule across the
-hub, so it is its own ticket (TD-5441).
+hub, so it is its own ticket (TD-5442).
 
 ## 2026-12-02 — TD-5441: full trust for a paired device; decision #5 lifted for it (Class B)
 
