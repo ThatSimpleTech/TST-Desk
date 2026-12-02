@@ -232,7 +232,8 @@
 							<!-- TD-5441: said on the device itself, not only on the computer. -->
 							<p class="hint">
 								The computer gave this device full trust: it is treated like the computer's own
-								window, and can run anything on it. Only the computer can take it away.
+								window, and can run anything on it. It ends when the computer takes it away or this
+								device is removed.
 							</p>
 						{/if}
 						<div class="keep-running">

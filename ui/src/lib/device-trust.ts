@@ -63,7 +63,10 @@ export const FULL_TRUST_ACTS: FullTrustAct[] = [
 		words:
 			"Trust a project's own .tst/config.yaml, which can loosen the agent's limits and runs its worktree setup command.",
 	},
-	{ key: "remove_devices", words: "Remove paired devices and computers, and reconnect a computer." },
+	{
+		key: "remove_devices",
+		words: "Remove paired devices and computers, reconnect a computer, and cancel a pairing code.",
+	},
 ];
 
 /** The four acts no phone permission opens, which full trust does. */

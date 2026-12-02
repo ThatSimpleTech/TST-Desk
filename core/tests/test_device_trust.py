@@ -298,6 +298,44 @@ class TestTheStore:
         # The next start reads the file, which still has it.
         assert DeviceTrustStore(tmp_path, reg).holds(phone.id)
 
+    def test_a_revoke_not_saved_survives_a_touch_of_the_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Confirmation review: a re-read after a touch (same bytes, new time) brought
+        a read-only revoke back. Memory wins until the next start."""
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        store = DeviceTrustStore(tmp_path, reg)
+        store.grant(phone.id)
+        monkeypatch.setattr(data_version, "_read_only", NewerData(format=9, written_by="9.9.9"))
+        assert store.revoke(phone.id) == (True, False)
+        path = trust_path(tmp_path)
+        path.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+        assert not store.holds(phone.id)
+        assert DeviceTrustStore(tmp_path, reg).holds(phone.id)
+
+    def test_a_replacement_keeping_size_and_time_is_still_read(self, tmp_path: Path) -> None:
+        """Confirmation review: ``cp -p`` of a same-size file kept the old size and time,
+        so trust was never re-read. The change time and inode catch it."""
+        import os
+
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        store = DeviceTrustStore(tmp_path, reg)
+        store.grant(phone.id)
+        path = trust_path(tmp_path)
+        text = path.read_text(encoding="utf-8")
+        same_size = text.replace("full_trust: true", "full_trust: null")
+        assert len(same_size) == len(text)
+        before = path.stat()
+        spare = tmp_path / "spare.yaml"
+        spare.write_text(same_size, encoding="utf-8")
+        os.utime(spare, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.replace(spare, path)
+        assert path.stat().st_mtime_ns == before.st_mtime_ns
+        assert path.stat().st_size == before.st_size
+        assert not store.holds(phone.id)
+
     def test_a_failed_write_leaves_memory_as_it_was(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

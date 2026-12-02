@@ -86,7 +86,7 @@ FULL_TRUST_LINES: Final[tuple[str, ...]] = (
     "set a turn's own allow and deny rules, as `tst run` does",
     "trust a project's own .tst/config.yaml, which can loosen the agent's limits and run "
     "its worktree setup command",
-    "remove paired devices and computers, and reconnect a computer",
+    "remove paired devices and computers, reconnect a computer, and cancel a pairing code",
 )
 # What the four granting messages being refused does and does not mean.
 FULL_TRUST_KEPT: Final = (
@@ -219,21 +219,26 @@ def save(data_dir: str | Path, records: Records) -> bool:
     return True
 
 
-def _signature(path: Path) -> tuple[int, int] | None:
-    """The file's modification time and size, or None when it cannot be stat'ed."""
+def _signature(path: Path) -> tuple[int, int, int, int] | None:
+    """The file's inode, change time, modification time and size, or None.
+
+    The change time and inode catch a replacement that keeps the old size and
+    modification time (``cp -p``, ``rsync -a``, a utime): those cannot be set
+    back by hand.
+    """
     try:
         found = path.stat()
     except OSError:
         return None
-    return found.st_mtime_ns, found.st_size
+    return found.st_ino, found.st_ctime_ns, found.st_mtime_ns, found.st_size
 
 
 class DeviceTrustStore:
     """The daemon's copy of device-trust.yaml, read against the live device list.
 
-    The file is read again whenever its size or modification time changes
-    (one stat per check), so a hand edit or a deletion applies to the next
-    message. A write that fails leaves memory as it was, so what Settings
+    The file is read again whenever its inode, change time, modification
+    time or size changes (one stat per check), so a hand edit or a deletion
+    applies to the next message. A write that fails leaves memory as it was, so what Settings
     shows is what the next start reads. The exceptions: :meth:`forget` (the
     device is gone either way, and an entry for a device that is not paired
     reads as no full trust) and a revoke in a newer version's read-only
@@ -244,8 +249,11 @@ class DeviceTrustStore:
         self._data_dir = Path(data_dir)
         self._path = trust_path(self._data_dir)
         self._devices = devices
-        self._seen: tuple[int, int] | None = None
+        self._seen: tuple[int, int, int, int] | None = None
         self._records: Records = {}
+        #: Revoked in a newer version's read-only folder: not saved, so a re-read
+        #: of the file would bring the entry back. Memory wins until restart.
+        self._unsaved_revokes: set[str] = set()
         self._refresh()
 
     def _refresh(self) -> None:
@@ -253,7 +261,9 @@ class DeviceTrustStore:
         if seen == self._seen:
             return
         self._seen = seen
-        self._records = load(self._data_dir)
+        self._records = {
+            k: v for k, v in load(self._data_dir).items() if k not in self._unsaved_revokes
+        }
 
     def _saved(self, after: Records) -> bool:
         """Write *after*; memory follows only a write that happened or a read-only folder."""
@@ -322,6 +332,8 @@ class DeviceTrustStore:
             return False, True
         held = self.holds(device_id)
         saved = self._saved({k: v for k, v in self._records.items() if k != device_id})
+        if not saved:
+            self._unsaved_revokes.add(device_id)
         log.warning(
             "device full trust removed" if saved else "device full trust removed until restart",
             extra={

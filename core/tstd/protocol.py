@@ -791,10 +791,11 @@ class SetDeviceTrust(ClientMessage):
     window can, giving access included. Each device is given it on its own.
     Persists ``{user_data_dir}/device-trust.yaml``; acked with
     ``setup_state``. An unknown device, or another computer, is
-    ``bad_request``; a file that cannot be written, a newer version's file
-    or a newer version's read-only folder is ``device_trust_failed``. A
-    revoke in that read-only folder applies until the next start and is
-    preceded by the warning ``device_trust_not_saved``.
+    ``bad_request``; a file that cannot be written or a newer version's file
+    is ``device_trust_failed``. In a newer version's read-only folder a
+    grant is refused by the read-only gate (``data_read_only``), and a
+    revoke applies until the next start and is preceded by the warning
+    ``device_trust_not_saved``.
     """
 
     type: Literal["set_device_trust"] = "set_device_trust"

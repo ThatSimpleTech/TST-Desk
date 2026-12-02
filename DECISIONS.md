@@ -22624,7 +22624,7 @@ rather than giving it, so it falls on the "like the window" side of the owner's 
 - **The file is read again when it changes.** One stat per check; a new size or modification
   time reloads it, so deleting it or setting an entry false applies to the next message.
 - **A newer version's read-only folder.** `save()` used to do nothing there, silently. A grant
-  is now refused (`device_trust_failed`, saying to run the newer version); a revoke applies in
+  is now refused (by the read-only gate, `data_read_only`, saying to run the newer version); a revoke applies in
   memory, is logged, and the requester is first sent `device_trust_not_saved` saying it lasts
   until the next start. The handler also caught `NewerFile` after `ValueError`, its base, so a
   newer version's file answered `bad_request`; it is now `device_trust_failed` as documented.

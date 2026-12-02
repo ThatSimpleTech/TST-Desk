@@ -649,7 +649,7 @@ included. So the four messages that give access are refused from every device, b
 full-trust device can do whatever the window can; it is for a device you would hand this
 computer to. `DeviceTrustStore` stats the file on every check and reads it again when its size
 or modification time changes, so a hand edit or a deletion applies to the next message. In a
-newer version's read-only folder (UPGRADE-02) a grant is `device_trust_failed` and a revoke
+newer version's read-only folder (UPGRADE-02) a grant is refused by the read-only gate (`data_read_only`) and a revoke
 applies in memory until the next start, after a `device_trust_not_saved` warning. Doctor's
 `device_full_trust` row names devices only for the window or a full-trust device; any other
 remote peer gets no row, as its `setup_state` has no device list. Full trust means nothing for
