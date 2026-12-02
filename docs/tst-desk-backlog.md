@@ -16099,3 +16099,11 @@ Follow-up from TD-5440's review. Each change to the feed folder pushes the whole
 - [ ] A test measures bytes per hour at a 2 s write cadence before and after.
 
 **Size:** 3 · **Status:** Open
+
+### TD-5443 — Code feed: three small fixes from TD-5440's review
+
+- [x] A symlink loop is listed as "a symlink loop" on every Python, including 3.13 and later, where it raised `OSError` ELOOP ("Too many levels of symbolic links") rather than `RuntimeError`.
+- [x] The frame cap measures the frame as it is sent: `json.dumps`' spaced separators and the problems list, with room for the lines that say what was left out. A probe was 8,805 B over the 4 MiB cap before.
+- [x] 400 valid lines of exactly 16,384 B give 200 milestones, not 199 and a wrong "inside a long line" problem: the read budget counts each line's newline. The message gives the budget exactly (3.125 MiB, not 3 MiB).
+
+**Size:** 1 · **Status:** Done

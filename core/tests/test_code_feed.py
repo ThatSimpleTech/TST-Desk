@@ -184,7 +184,7 @@ def test_one_huge_line_is_read_in_bounded_time_and_left_out(tmp_path: Path) -> N
     # Review 2: the cut is listed, not silent.
     (problem,) = feed.problems
     assert problem.reason == (
-        "read stopped after its last 3 MiB inside a long line; "
+        "read stopped after its last 3.125 MiB inside a long line; "  # TD-5443: was "3 MiB"
         "that line and anything older left out"
     )
     # The read stops at its byte budget, so the huge line is never even whole.
@@ -638,3 +638,112 @@ async def test_a_symlink_loop_still_answers_and_pushes(tmp_path: Path) -> None:
         stop.set()
         await asyncio.wait_for(task, 2)
         await daemon._shutdown()
+
+
+# ---- TD-5443: the three TD-5440 follow-ups
+
+
+def test_full_length_lines_fill_the_tail(tmp_path: Path) -> None:
+    # 400 valid lines of exactly EVENT_LINE_BYTES gave 199 events and a "long line" problem.
+    head = json.dumps({"ts": "2026-12-02T13:00:00Z", "card": "a", "kind": "milestone", "text": ""})
+    text = "a" * (EVENT_LINE_BYTES - len(head.encode()))
+    line = json.dumps(
+        {"ts": "2026-12-02T13:00:00Z", "card": "a", "kind": "milestone", "text": text}
+    )
+    assert len(line.encode()) == EVENT_LINE_BYTES
+    (tmp_path / "events.jsonl").write_text((line + "\n") * 400, encoding="utf-8")
+    feed = read_feed(tmp_path)
+    assert len(feed.events) == CODE_FEED_EVENTS
+    assert [p.reason for p in feed.problems] == [
+        f"{CODE_FEED_EVENTS} lines cut to 2,000 characters"
+    ]
+
+
+def test_the_budget_message_gives_the_exact_size() -> None:
+    assert code_feed._mib(code_feed._tail_budget(CODE_FEED_EVENTS)) == "3.125 MiB"
+    assert code_feed._mib(4 * 1024 * 1024) == "4 MiB"
+
+
+def test_the_frame_fits_as_it_goes_on_the_wire(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The size check measured compact JSON with no problems list: 8.8 KB over at 4 MiB.
+    from tstd.daemon import _code_feed_wire
+    from tstd.protocol import CodeFeedEntry
+
+    cap = 60_000
+    monkeypatch.setattr(code_feed, "FRAME_BYTES", cap)
+
+    def build(pad: int) -> tuple[CodeFeed, Any]:
+        events = [
+            CodeFeedEntry(ts="2026-12-02T13:00:00Z", card="a", kind="milestone", text="")
+            for _ in range(CODE_FEED_EVENTS)
+        ]
+        events[0].text = "x" * pad
+        feed = CodeFeed(folder="f", read_at="2026-12-02T13:00:00Z", available=True, events=events)
+        problems = code_feed._Problems()
+        for n in range(code_feed.MAX_PROBLEMS + 5):
+            problems.add(f"cards/p{n:02d}.json", "r" * code_feed.PROBLEM_CHARS)
+        return feed, problems
+
+    empty, _ = build(0)
+    feed, problems = build(cap - 100 - len(empty.model_dump_json().encode()))
+    assert len(feed.model_dump_json().encode()) <= cap  # the old check saw nothing to drop
+    code_feed._fit_frame(feed, problems)
+    feed.problems = problems.done()
+    assert len(_code_feed_wire(feed).encode("utf-8")) <= cap
+    # The list was full (25 for 20 places), so the "left out" line is counted in the last one.
+    assert feed.problems[-1].reason == "and 6 more problems"
+    assert len(feed.events) < CODE_FEED_EVENTS
+
+
+@pytest.mark.parametrize("where", ["resolve", "open"])
+def test_a_symlink_loop_reads_the_same_on_every_python(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    # Python 3.13+ raise OSError ELOOP ("Too many levels of symbolic links"), not RuntimeError.
+    import errno
+
+    write_card(tmp_path, _card())
+    target = (tmp_path / "cards" / "api-speed.json").resolve()
+    loop = OSError(errno.ELOOP, "Too many levels of symbolic links")
+    if where == "resolve":
+        real_resolve = Path.resolve
+
+        def resolve(self: Path, strict: bool = False) -> Path:
+            if self.name == "api-speed.json":
+                raise loop
+            return real_resolve(self, strict)
+
+        monkeypatch.setattr(Path, "resolve", resolve)
+    else:
+        real_open = os.open
+
+        def fake_open(path: Any, flags: int, *args: Any) -> int:
+            if Path(path) == target:
+                raise loop
+            return real_open(path, flags, *args)
+
+        monkeypatch.setattr(code_feed.os, "open", fake_open)
+    feed = read_feed(tmp_path)
+    assert [(p.file, p.reason) for p in feed.problems] == [
+        ("cards/api-speed.json", "a symlink loop")
+    ]
+
+
+def test_other_open_errors_keep_their_own_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import errno
+
+    write_card(tmp_path, _card())
+    real_open = os.open
+
+    def fake_open(path: Any, flags: int, *args: Any) -> int:
+        if Path(path).name == "api-speed.json":
+            raise OSError(errno.EACCES, "Permission denied")
+        return real_open(path, flags, *args)
+
+    monkeypatch.setattr(code_feed.os, "open", fake_open)
+    feed = read_feed(tmp_path)
+    assert [(p.file, p.reason) for p in feed.problems] == [
+        ("cards/api-speed.json", "Permission denied")
+    ]
