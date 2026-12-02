@@ -14,9 +14,13 @@ leaves it out follows its model:
 2. Otherwise, whether the model's name matches ``vision_models`` in
    config.yaml: a short shipped list of families whose every model reads
    images. A list, not code, because model names are config (§2.7).
-3. Otherwise off, as every tier was before TD-5435. The source says
-   whether that is because no list has named the model yet
-   (``unchecked``) or because one did and said nothing (``none``).
+3. Otherwise off, as every tier was before TD-5435. The source says why:
+   a list named the model and said nothing (``none``), its server was
+   asked and its list does not name the model (``unlisted``), asking
+   failed (``unreachable``), or no one has asked yet (``unchecked``). The
+   last three are remembered per server and model, so an image refused for
+   one of them does not ask again; Settings' Refresh does, and so does the
+   background refresh for a tier with a slug.
 
 Deciding reads memory only, so a send never waits on the network.
 
@@ -35,7 +39,11 @@ builds, never touches disk. The file is::
 
     {"version": 1,
      "models": [{"base_url": "...", "model": "...", "vision": true | false | null}],
-     "served": [{"base_url": "...", "model": "..."}]}
+     "served": [{"base_url": "...", "model": "..."}],
+     "missing": [{"base_url": "...", "model": "... or empty", "reason": "unlisted"}]}
+
+An empty ``model`` in ``missing`` is a tier with no slug whose server did
+not name exactly one model.
 
 It is a cache: a missing file is the first run, and an unreadable one is
 logged once and relearned at the next listing. ``learn`` changes memory
@@ -56,7 +64,7 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, Literal, NamedTuple, get_args
 
 from .config import ModelConfig, TierConfig
 from .data_version import read_only
@@ -70,6 +78,9 @@ FILE_VERSION = 1
 
 VisionKey = tuple[str, str]
 """``(base_url, model)``: one model behind one endpoint, the model in lower case."""
+
+MissingReason = Literal["unlisted", "unreachable"]
+"""Why an asked server gave no answer: its list does not name the model, or asking failed."""
 
 
 class ImageSupport(NamedTuple):
@@ -107,6 +118,8 @@ class VisionStore:
         self._known: dict[VisionKey, bool | None] = {}
         # An endpoint whose last list named exactly one model: that model.
         self._served: dict[str, str] = {}
+        # A model its server was asked about and gave no answer for.
+        self._missing: dict[VisionKey, MissingReason] = {}
         self._path: Path | None = None
         self._dirty = False
         self._save_failed = False
@@ -132,6 +145,28 @@ class VisionStore:
         """The one model *base_url*'s last list named, or ``None``."""
         return self._served.get(base_key(base_url))
 
+    def missing(self, base_url: str, slug: str | None) -> MissingReason | None:
+        """Why asking *base_url* about *slug* (``None``: its one served model) gave nothing."""
+        return self._missing.get(vision_key(base_url, slug or ""))
+
+    def mark_missing(self, base_url: str, slug: str | None, reason: MissingReason) -> None:
+        """Remember that *base_url* was asked about *slug* and gave no answer.
+
+        ``unlisted``: the list does not name the model, so an answer from an
+        older list no longer stands. ``unreachable``: asking failed, which
+        says nothing new about the model, so an older answer is kept.
+        """
+        key = vision_key(base_url, slug or "")
+        if reason == "unreachable" and key in self._known:
+            return
+        if key in self._known:
+            del self._known[key]
+            self.generation += 1
+            self._dirty = True
+        if self._missing.get(key) != reason:
+            self._missing[key] = reason
+            self._dirty = True
+
     def learn(
         self, base_url: str, rows: Iterable[EndpointModel], *, forget_silent: bool = False
     ) -> int:
@@ -152,9 +187,13 @@ class VisionStore:
             else:
                 self._served[base] = served
             self._dirty = True
+        if served is not None and self._missing.pop((base, ""), None) is not None:
+            self._dirty = True
         changed = 0
         for row in listed:
             key = vision_key(base, row.id)
+            if self._missing.pop(key, None) is not None:
+                self._dirty = True
             before = self._known.get(key)
             if row.vision is None and key in self._known and not forget_silent:
                 continue
@@ -175,6 +214,7 @@ class VisionStore:
         """Forget every answer. Tests call this; the daemon never does."""
         self._known.clear()
         self._served.clear()
+        self._missing.clear()
         self.generation += 1
 
     def enable_persistence(self, path: Path) -> None:
@@ -185,7 +225,7 @@ class VisionStore:
         """
         self._path = path
         try:
-            known, served = _load(path)
+            loaded = _load(path)
         except Exception as e:
             # The backstop for a bad input ``_load`` does not know of: the
             # daemon calls this on startup, and a cache must never stop it.
@@ -193,11 +233,15 @@ class VisionStore:
                 "model image support file could not be loaded; it is relearned",
                 extra={"extra_fields": {"path": str(path), "error": repr(e)}},
             )
-            known, served = {}, {}
-        for key, value in known.items():
-            self._known.setdefault(key, value)
-        for base, model in served.items():
+            loaded = _Loaded({}, {}, {})
+        for key, value in loaded.known.items():
+            if key not in self._missing:
+                self._known.setdefault(key, value)
+        for base, model in loaded.served.items():
             self._served.setdefault(base, model)
+        for key, reason in loaded.missing.items():
+            if key not in self._known:
+                self._missing.setdefault(key, reason)
 
     async def save(self) -> None:
         """Write the answers to the file, off the event loop, if any changed since the last save."""
@@ -217,6 +261,10 @@ class VisionStore:
                 "served": [
                     {"base_url": base, "model": model}
                     for base, model in sorted(self._served.items())
+                ],
+                "missing": [
+                    {"base_url": base_url, "model": model, "reason": reason}
+                    for (base_url, model), reason in sorted(self._missing.items())
                 ],
             }
             await self._write(path, json.dumps(data, indent=2) + "\n")
@@ -251,28 +299,34 @@ def _atomic_write(path: Path, text: str) -> None:
         raise
 
 
-def _named(entry: Any) -> tuple[str, str] | None:
-    """An entry's ``(base_url, model)`` when both are non-empty strings."""
+class _Loaded(NamedTuple):
+    known: dict[VisionKey, bool | None]
+    served: dict[str, str]
+    missing: dict[VisionKey, MissingReason]
+
+
+def _named(entry: Any, *, empty_model: bool = False) -> tuple[str, str] | None:
+    """An entry's ``(base_url, model)`` when both are strings, the URL non-empty."""
     if not isinstance(entry, dict):
         return None
     base_url, model = entry.get("base_url"), entry.get("model")
-    if isinstance(base_url, str) and base_url and isinstance(model, str) and model:
+    if isinstance(base_url, str) and base_url and isinstance(model, str) and (model or empty_model):
         return base_url, model
     return None
 
 
-def _load(path: Path) -> tuple[dict[VisionKey, bool | None], dict[str, str]]:
+def _load(path: Path) -> _Loaded:
     """The usable entries of *path*. A missing file is silent; a bad one is logged once."""
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return {}, {}
+        return _Loaded({}, {}, {})
     except (OSError, UnicodeDecodeError) as e:
         log.warning(
             "model image support file unreadable; it is relearned",
             extra={"extra_fields": {"path": str(path), "error": repr(e)}},
         )
-        return {}, {}
+        return _Loaded({}, {}, {})
     try:
         data: Any = json.loads(text)
     except (ValueError, RecursionError) as e:
@@ -280,22 +334,24 @@ def _load(path: Path) -> tuple[dict[VisionKey, bool | None], dict[str, str]]:
             "model image support file is not valid JSON; it is relearned",
             extra={"extra_fields": {"path": str(path), "error": str(e)}},
         )
-        return {}, {}
+        return _Loaded({}, {}, {})
     version = data.get("version") if isinstance(data, dict) else None
     models = data.get("models") if isinstance(data, dict) else None
     served_rows = data.get("served", []) if isinstance(data, dict) else None
+    missing_rows = data.get("missing", []) if isinstance(data, dict) else None
     # bool is an int to ==; ``"version": true`` is not version 1.
     if (
         isinstance(version, bool)
         or version != FILE_VERSION
         or not isinstance(models, list)
         or not isinstance(served_rows, list)
+        or not isinstance(missing_rows, list)
     ):
         log.warning(
             "model image support file has an unknown shape; it is relearned",
             extra={"extra_fields": {"path": str(path)}},
         )
-        return {}, {}
+        return _Loaded({}, {}, {})
     known: dict[VisionKey, bool | None] = {}
     served: dict[str, str] = {}
     skipped = 0
@@ -312,12 +368,22 @@ def _load(path: Path) -> tuple[dict[VisionKey, bool | None], dict[str, str]]:
             skipped += 1
         else:
             served[base_key(named[0])] = named[1]
+    missing: dict[VisionKey, MissingReason] = {}
+    for entry in missing_rows:
+        named = _named(entry, empty_model=True)
+        reason = entry.get("reason") if named is not None else None
+        if named is None or reason not in get_args(MissingReason):
+            skipped += 1
+        elif reason == "unlisted":
+            missing[vision_key(*named)] = "unlisted"
+        else:
+            missing[vision_key(*named)] = "unreachable"
     if skipped:
         log.warning(
             "model image support file has malformed entries; they are left out",
             extra={"extra_fields": {"path": str(path), "skipped": skipped}},
         )
-    return known, served
+    return _Loaded(known, served, missing)
 
 
 _PROCESS_STORE = VisionStore()
@@ -360,8 +426,9 @@ def image_support(
     store = store or process_vision_store()
     slug = judged_slug(tier, store)
     if slug is None:
-        # No slug and no list from its server yet: nothing to judge by.
-        return ImageSupport(False, "unchecked")
+        # No slug, and no list from its server named one model: nothing to
+        # judge by.
+        return ImageSupport(False, store.missing(tier.base_url, None) or "unchecked")
     learned = store.known(tier.base_url, slug)
     if learned is not None:
         return ImageSupport(learned, "host")
@@ -369,7 +436,7 @@ def image_support(
         return ImageSupport(True, "name")
     if store.checked(tier.base_url, slug):
         return ImageSupport(False, "none")
-    return ImageSupport(False, "unchecked")
+    return ImageSupport(False, store.missing(tier.base_url, slug) or "unchecked")
 
 
 def takes_images(config: ModelConfig, tier: TierConfig, store: VisionStore | None = None) -> bool:

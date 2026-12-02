@@ -184,6 +184,7 @@ from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
+from .turn_images import drop_unsendable_images
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -2443,6 +2444,27 @@ async def agent_loop(
                 return
             continue
         _model_slugs = titlebar_slugs(config, cu_heavy=session_is_cu_heavy(session))
+        # TD-5435: an image let in for a tier with no slug was judged by the
+        # model its server listed last; discovery has just named the one it
+        # serves now. One that takes no images never gets it.
+        unsent = drop_unsendable_images(
+            messages,
+            config,
+            effective_tier(config, router.active_tier, cu_heavy=session_is_cu_heavy(session)),
+        )
+        if unsent is not None:
+            await _show_progress_note(session, messages, unsent)
+            await _emit_turn_complete(
+                session,
+                router.active_tier,
+                turn_start,
+                tracker,
+                failed=True,
+                error_code="attachment_no_vision",
+            )
+            if session.autonomy:
+                return
+            continue
 
         # 2. Tool-call round-trip loop
         #    Each iteration: call provider → execute tool calls → loop

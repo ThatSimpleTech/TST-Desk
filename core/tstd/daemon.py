@@ -2160,6 +2160,12 @@ class Daemon:
         # saying replace an earlier image-support answer; the background one
         # keeps it.
         results = await refresh_cards(self.config, wanted, get_api_key, forget_silent=not auto)
+        if not auto:
+            # A role with no slug has no card, but Refresh still asks its
+            # server which model it serves and whether that takes images.
+            for target in wanted:
+                if target.config.slug is None and target.fallback is None:
+                    await check_vision(self.config, target.config, get_api_key, forget_silent=True)
         await self._announce_vision()
         wrote = False
         for result in results:
@@ -2208,21 +2214,35 @@ class Daemon:
         await store.save()
         await self._announce_vision()
 
-    def _check_vision_soon(self, session: Session) -> None:
-        """Ask the active tier's host about image support, without waiting (TD-5435).
+    def _vision_check_for(self, session: Session) -> tuple[ModelConfig, TierConfig] | None:
+        """The config and tier a background image-support check would ask, or None.
 
-        For an image refused while no list from that host has named the
-        model: the person attached it, so the host the chat calls is asked
-        for its model list in the background, and a send a moment later
-        follows the answer. One check per host and model at a time; a host
-        the machine policy refuses is not asked.
+        None when the chat has no tier yet or the machine policy refuses
+        its host (TD-5419): then no check can start, and the refusal must
+        not promise one.
         """
         config = _session_model_config(session, self.config)
         tier_cfg = _active_tier(session, config)
         if tier_cfg is None:
-            return
+            return None
         if managed_guard.host_refusal(self.config.managed, tier_cfg.base_url) is not None:
+            return None
+        return config, tier_cfg
+
+    def _check_vision_soon(self, session: Session) -> None:
+        """Ask the active tier's host about image support, without waiting (TD-5435).
+
+        For an image refused while that host has never been asked about the
+        model: the person attached it, so the host the chat calls is asked
+        for its model list in the background, and a send a moment later
+        follows the answer. One check per host and model at a time. What it
+        finds, an answer or that the host could not say, is remembered, so
+        a later refusal does not ask again.
+        """
+        target = self._vision_check_for(session)
+        if target is None:
             return
+        config, tier_cfg = target
         key = vision_key(tier_cfg.base_url, judged_slug(tier_cfg) or "")
         if key in self._vision_checks:
             return
@@ -4528,6 +4548,13 @@ class Daemon:
             # TD-5435: memory only, never a request; a tier with no vision
             # line follows what its model was last found to take.
             support = _active_tier_vision(found, _session_model_config(found, self.config))
+            # Not asked yet: a refused image starts a check, and only then
+            # does the refusal say to send again in a moment.
+            checking = (
+                support.source == "unchecked"
+                and found.engine != "grok"
+                and self._vision_check_for(found) is not None
+            )
             try:
                 allow_images = found.engine == "grok" or support.on
                 if msg.attachments:
@@ -4538,7 +4565,7 @@ class Daemon:
                         msg.attachments,
                         found.boundary_config.attachments,
                         allow_images=allow_images,
-                        vision_source=support.source,
+                        vision_source="checking" if checking else support.source,
                     )
                 else:
                     decoded = []
@@ -4553,7 +4580,7 @@ class Daemon:
                         }
                     },
                 )
-                if e.code == "attachment_no_vision" and support.source == "unchecked":
+                if e.code == "attachment_no_vision" and checking:
                     # TD-5435: never asked yet; ask now, so a retry can go through.
                     self._check_vision_soon(found)
                 return build_error(

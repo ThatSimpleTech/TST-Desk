@@ -1088,11 +1088,19 @@ answer comes from, in order:
    it anyway: the model refresh (Settings' **Refresh from servers**, and the
    background pass in `model_refresh` above), the Add a model list and
    **Find models on this computer**, and a loopback tier's model discovery
-   (§3.4). One more case asks: an image refused because no list from the
-   tier's server has named the model yet. The refusal says the model "hasn't
-   been checked yet", and the server is asked for its list in the background,
-   so sending again a moment later follows the answer. A message never waits
-   on a request.
+   (§3.4). **Refresh from servers** also asks the server of a role with no
+   `slug`, which has no model card, for the model it serves. One more case
+   asks: an image refused because the tier's server has never been asked
+   about the model. The refusal says the model "hasn't been checked yet" and
+   that its server is being asked now, and the list is fetched in the
+   background, so sending again a moment later follows the answer. A message
+   never waits on a request. When the list does not name the model (an
+   OpenRouter `:nitro` variant, say), or asking fails (no `/models` route, a
+   refused key, a server that is down), that is remembered too: the next
+   image is refused saying so, with how to set `vision: true`, and nothing is
+   asked again until **Refresh from servers** (or, for a role with a slug,
+   the background pass) asks. A refusal promises a retry only when it has
+   just started a check.
 
    The last answer for each server URL and model is kept in
    `model-vision.json` in the data folder, so it holds after a restart; a
@@ -1103,7 +1111,9 @@ answer comes from, in order:
    other lists keep it. A list that names exactly one model also records it
    as the model served at that URL, so a loopback tier with no `slug` (§3.4)
    is judged by that model from the first message after a restart, before
-   its first turn has discovered the model again.
+   its first turn has discovered the model again. If that turn finds the
+   server now serves a model that does not take images, the image is taken
+   out of the message before any request, and the turn ends saying why.
 2. **Its name**, when no list has said: the name with any `provider/` prefix
    removed, in any capitals, matched against these patterns (`*` and `?` are
    wildcards, as in `deferred_tools`). The shipped list (see `config.yaml`)

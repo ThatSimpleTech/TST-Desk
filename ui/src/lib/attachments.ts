@@ -240,12 +240,20 @@ export function detectImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
-/** Why an image is refused, in the daemon's words (TD-5435): the tier's own
- *  `vision: false`, or a model that does not report image support. */
+/** Why an image is refused, in the daemon's words (TD-5435). An "unchecked"
+ *  model never gets here: the daemon decides it, and asks its server. */
 function noVisionMessage(name: string, source: VisionSource): string {
-  return source === "config"
-    ? `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true if the model reads images, or switch to a vision-capable preset.`
-    : `${name} is an image, but the active model does not report image support. If it does read images, set vision: true on that tier in config.yaml, or switch to a vision-capable preset.`;
+  const setTrue = "set vision: true on that tier in config.yaml";
+  switch (source) {
+    case "config":
+      return `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true if the model reads images, or switch to a vision-capable preset.`;
+    case "unlisted":
+      return `${name} is an image, but the active model's server does not list it, so whether it takes images is not known. If it does read images, ${setTrue}, or switch to a vision-capable preset.`;
+    case "unreachable":
+      return `${name} is an image, but the active model's server could not be asked whether it takes images. Once the server answers, press Refresh from servers in Settings → Models. If the model reads images, ${setTrue}.`;
+    default:
+      return `${name} is an image, but the active model does not report image support. If it does read images, ${setTrue}, or switch to a vision-capable preset.`;
+  }
 }
 
 /** Vet one dropped/picked/pasted file against the caps and the text test.

@@ -3170,11 +3170,13 @@ class CostUpdate(DaemonEvent):
     cost_by_tier: dict[str, float] = Field(default_factory=dict)
 
 
-VisionSource = Literal["config", "host", "name", "none", "unchecked"]
+VisionSource = Literal["config", "host", "name", "none", "unlisted", "unreachable", "unchecked"]
 """What decided whether a tier takes images (TD-5435): ``model_vision.image_support``.
 
 ``none``: its server's list named the model and said nothing about images.
-``unchecked``: no list from its server has named the model yet.
+``unlisted``: its server was asked and its list does not name the model.
+``unreachable``: asking its server failed.
+``unchecked``: its server has not been asked yet.
 """
 
 

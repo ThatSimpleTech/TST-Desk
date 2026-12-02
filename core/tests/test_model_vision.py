@@ -392,6 +392,35 @@ class TestStore:
         again.enable_persistence(path)
         assert again.known(LOCAL, "m") is False
 
+    async def test_a_server_that_gave_no_answer_is_remembered(self, tmp_path: Path) -> None:
+        path = tmp_path / VISION_FILE
+        store = VisionStore()
+        store.enable_persistence(path)
+        store.learn(LOCAL, [EndpointModel(id="m", vision=True)])
+        # Asking failed: says nothing new, so the answer stands.
+        store.mark_missing(LOCAL, "m", "unreachable")
+        assert store.known(LOCAL, "m") is True
+        assert store.missing(LOCAL, "m") is None
+        # The list no longer names it: the old answer goes.
+        store.mark_missing(LOCAL, "m", "unlisted")
+        assert store.known(LOCAL, "m") is None
+        assert image_support(_cfg([]), _tier("m", LOCAL, None), store).source == "unlisted"
+        # A role with no slug whose server could not say which model it serves.
+        other = "http://127.0.0.1:9000/v1"
+        store.mark_missing(other, None, "unreachable")
+        assert image_support(_cfg(), _tier(None, other, None), store).source == "unreachable"
+        await store.save()
+        again = VisionStore()
+        again.enable_persistence(path)
+        assert again.missing(LOCAL, "m") == "unlisted"
+        assert again.missing(other, None) == "unreachable"
+        # A list that names it again clears it; one naming one model, the role's.
+        again.learn(LOCAL, [EndpointModel(id="m", vision=False)])
+        assert again.missing(LOCAL, "m") is None
+        assert again.known(LOCAL, "m") is False
+        again.learn(other, [EndpointModel(id="served")])
+        assert again.missing(other, None) is None
+
     def test_malformed_entries_are_left_out(self, tmp_path: Path) -> None:
         path = tmp_path / VISION_FILE
         good = {"base_url": LOCAL, "model": "m", "vision": True}
@@ -429,6 +458,14 @@ class TestLearning:
         await _refresh(config, Hosts({}, fail={OPENROUTER}))
         assert process_vision_store().known(OPENROUTER, "acme/omni") is True
 
+    async def test_a_refresh_remembers_a_model_not_listed_or_a_host_that_failed(self) -> None:
+        config = _config(_tier("acme/omni:nitro"), _tier("acme/other", LOCAL, None))
+        hosts = Hosts({OPENROUTER: {"data": [{"id": "acme/omni"}]}}, fail={LOCAL})
+        await _refresh(config, hosts)
+        store = process_vision_store()
+        assert store.missing(OPENROUTER, "acme/omni:nitro") == "unlisted"
+        assert store.missing(LOCAL, "acme/other") == "unreachable"
+
     async def test_slug_discovery_teaches_it(self) -> None:
         hosts = Hosts({LOCAL: {"data": [{"id": "local-vl", "vision": True}]}})
         async with hosts.client() as client:
@@ -465,19 +502,44 @@ class TestRefusal:
         assert "Refresh from servers in Settings → Models" in message
         assert "set vision: true" in message
         assert "does not report" not in message
+        # No check was started, so no retry is promised.
+        assert "send it again" not in message
+
+    def test_a_check_just_started_promises_a_retry(self) -> None:
+        message = self._refuse("checking")
+        assert "being asked now: send it again in a moment" in message
+
+    def test_a_model_its_server_does_not_list_says_so(self) -> None:
+        message = self._refuse("unlisted")
+        assert "does not list it" in message
+        assert "set vision: true" in message
+        assert "send it again" not in message
+
+    def test_a_server_that_could_not_be_asked_says_so(self) -> None:
+        message = self._refuse("unreachable")
+        assert "could not be asked" in message
+        assert "Refresh from servers" in message
+        assert "send it again" not in message
 
 
 # ── Through the daemon ────────────────────────────────────────────────────
 
 
 class _Server(BaseHTTPRequestHandler):
-    # Set per test on a subclass (the ``server`` fixture).
+    # Set per test on a subclass (the ``server`` fixture). ``models`` False
+    # answers /v1/models with 404, as a server with no such route does.
     body: ClassVar[dict[str, Any]] = {}
     hits: ClassVar[list[str]] = []
+    models: ClassVar[bool] = True
+
+    def do_POST(self) -> None:
+        type(self).hits.append(f"POST {self.path}")
+        self.send_response(500)
+        self.end_headers()
 
     def do_GET(self) -> None:
         type(self).hits.append(self.path)
-        if self.path != "/v1/models":
+        if self.path != "/v1/models" or not type(self).models:
             self.send_response(404)
             self.end_headers()
             return
@@ -629,6 +691,7 @@ class TestDaemon:
             reply = await chat.send_image()
             assert reply is not None and reply["code"] == "attachment_no_vision"
             assert "hasn't been checked yet" in reply["message"]
+            assert "send it again in a moment" in reply["message"]
             assert chat.sent == []
             # The refusal did not wait on the server; the check runs behind it.
             await _until(lambda: process_vision_store().known(base_url, "acme-omni-1") is True)
@@ -641,6 +704,126 @@ class TestDaemon:
             assert len(chat.sent) == 1
         finally:
             await chat.daemon._shutdown()
+
+    @pytest.mark.parametrize(
+        ("listing", "models", "source", "words"),
+        [
+            # An OpenRouter-style variant the list does not name.
+            (
+                {"data": [{"id": "acme-omni-1", "vision": True}]},
+                True,
+                "unlisted",
+                "does not list it",
+            ),
+            # A server with no /v1/models route.
+            ({"data": []}, False, "unreachable", "could not be asked"),
+        ],
+    )
+    async def test_a_check_that_finds_no_answer_is_remembered_and_not_repeated(
+        self,
+        tmp_path: Path,
+        server: tuple[str, type[_Server]],
+        listing: dict[str, Any],
+        models: bool,
+        source: str,
+        words: str,
+    ) -> None:
+        base_url, handler = server
+        handler.body = listing
+        handler.models = models
+        data, workspace = _setup(tmp_path, _config_text(base_url, "acme-omni-1:nitro"))
+        chat = await _Chat.open(data, workspace)
+        try:
+            reply = await chat.send_image()
+            assert reply is not None and "send it again in a moment" in reply["message"]
+            await _until(lambda: chat.last_tier_state().vision_source == source)
+            hits = len(handler.hits)
+            reply = await chat.send_image()
+            assert reply is not None and reply["code"] == "attachment_no_vision"
+            assert words in reply["message"]
+            assert "send it again" not in reply["message"]
+            await asyncio.sleep(0.2)
+            assert len(handler.hits) == hits
+            state = await chat.ask({"type": "get_setup_state"})
+            assert state is not None
+            assert state["tier_cards"]["brain"]["vision_source"] == source
+        finally:
+            await chat.daemon._shutdown()
+        # Remembered over a restart too.
+        again = VisionStore()
+        again.enable_persistence(data / VISION_FILE)
+        assert again.missing(base_url, "acme-omni-1:nitro") == source
+
+    async def test_refresh_asks_the_server_of_a_role_with_no_slug(
+        self, tmp_path: Path, server: tuple[str, type[_Server]]
+    ) -> None:
+        base_url, handler = server
+        handler.body = {"data": [{"id": "local-vl", "vision": True}]}
+        data, workspace = _setup(tmp_path, _config_text(base_url, None))
+        chat = await _Chat.open(data, workspace)
+        try:
+            assert chat.last_tier_state().vision_source == "unchecked"
+            state = await chat.ask({"type": "refresh_model_cards", "preset": "m"})
+            assert state is not None
+            card = state["tier_cards"]["brain"]
+            assert card["card"] == "no_slug"
+            assert (card["vision"], card["vision_source"]) == (True, "host")
+            assert "/v1/models" in handler.hits
+            assert chat.last_tier_state().vision is True
+            assert await chat.send_image() is None
+        finally:
+            await chat.daemon._shutdown()
+
+    async def test_a_stale_served_model_never_gets_the_image(
+        self,
+        tmp_path: Path,
+        server: tuple[str, type[_Server]],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """The loopback server swapped its vision model for a text one across a restart."""
+        base_url, handler = server
+        handler.body = {"data": [{"id": "local-vl", "vision": True}]}
+        data, workspace = _setup(tmp_path, _config_text(base_url, None))
+        chat = await _Chat.open(data, workspace)
+        try:
+            await chat.ask({"type": "refresh_model_cards", "preset": "m"})
+            assert chat.last_tier_state().vision is True
+        finally:
+            await chat.daemon._shutdown()
+        handler.body = {"data": [{"id": "local-text", "vision": False}]}
+        monkeypatch.setattr(model_vision, "_PROCESS_STORE", VisionStore())
+        model_vision.enable_vision_persistence(data)
+        daemon = Daemon(data_dir=data)
+        try:
+            opened = await _Chat._ask(daemon, {"type": "open_workspace", "path": str(workspace)})
+            assert opened is not None
+            sess = daemon.session_registry.get(str(opened["session_id"]))
+            assert sess is not None
+            image = base64.b64encode(PNG).decode("ascii")
+            reply = await _Chat._ask(
+                daemon,
+                {
+                    "type": "user_message",
+                    "session_id": sess.id,
+                    "content": "what is this?",
+                    "attachments": [{"name": "shot.png", "content_b64": image}],
+                },
+            )
+            # Judged at the gate by the model the server served last time.
+            assert reply is None
+            turn = await wait_for_turn(sess, 1, 15.0)
+            assert turn.failed is True
+            assert turn.error_code == "attachment_no_vision"
+            # The turn learned the model it serves now and never called it.
+            assert not any(hit.startswith("POST") for hit in handler.hits)
+            user = next(m for m in sess.conversation if m.role == "user")
+            assert isinstance(user.content, list)
+            assert all(part.get("type") != "image_url" for part in user.content)
+            said = [m for m in sess.conversation if m.role == "assistant"][-1]
+            assert "not sent" in str(said.content)
+            assert "local-text" in str(said.content)
+        finally:
+            await daemon._shutdown()
 
     async def test_a_model_its_server_says_nothing_about_is_not_asked_again(
         self, tmp_path: Path, server: tuple[str, type[_Server]]

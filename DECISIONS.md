@@ -22503,3 +22503,28 @@ the detected value into config (it would stop following the model).
 - **Settings shows the answer.** `tier_cards` gains `vision` and
   `vision_source` (additive), shown under each role's card.
 
+## 2026-12-02 — TD-5435: review round 2 (Class B)
+
+- **An asked server's silence is remembered.** A check or refresh whose
+  list does not name the model records `unlisted`; one whose fetch fails
+  records `unreachable` (an older answer is kept for that one, since a
+  failure says nothing new about the model). Both are kept in
+  `model-vision.json`, are new `vision_source` values, and stop the
+  refusal from asking again or promising a retry. Refresh from servers
+  asks again; for a role with a slug, so does the background pass. The
+  refusal says "being asked now: send it again in a moment" only when the
+  daemon started (or already has) a check for it; a host the machine
+  policy refuses gets no check and no promise.
+- **Refresh asks a slugless role's server.** `refresh_cards` still makes
+  no card for it (`no_slug`), but the person's Refresh runs the same
+  image-support check the refused-image path uses. The background pass
+  does not: discovery on the role's first turn asks that server anyway.
+- **A turn re-judges its images after discovery.** The served-model
+  record can be stale after a model swap on a loopback server. Right after
+  `resolve_tier_slugs`, the turn's attached images are judged again for
+  the tier the turn starts on; if it takes none, they come out of the
+  message, a line takes their place, and the turn ends failed with
+  `attachment_no_vision` and the reason, before any request. Rejected:
+  dropping the served record at startup, which would refuse every image on
+  a slugless tier after a restart, the case round 1 fixed.
+

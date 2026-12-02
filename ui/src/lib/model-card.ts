@@ -48,6 +48,10 @@ export function imagesLine(card: TierCard): string | null {
 			return "Images: on. The model's name is in vision_models; vision is not set.";
 		case "none":
 			return "Images: off. Its server does not say, and the name is not in vision_models; vision is not set.";
+		case "unlisted":
+			return "Images: off. Its server's list does not name this model; vision is not set.";
+		case "unreachable":
+			return "Images: off. Its server could not be asked; Refresh from servers tries again.";
 		case "unchecked":
 			return "Images: off until checked. Its server has not been asked yet; Refresh from servers asks it.";
 	}

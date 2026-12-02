@@ -15999,7 +15999,7 @@ From a live install: attaching an image failed with "the active model does not a
 
 - [x] A tier's `vision: true` or `vision: false` always wins; a config that sets it behaves as before.
 - [x] With no `vision` line, the tier follows what its host's model list says: OpenRouter's `architecture.input_modalities`, a `"vision": true` row on an OpenAI-compatible `/v1/models`, or LiteLLM's `model_info.supports_vision` (on the row or from `/model/info`). Only lists the daemon already fetches are read (the model refresh, Add a model's list, Find models on this computer, loopback discovery); a send never waits on the network.
-- [x] The last answer per server URL and model is kept in `model-vision.json` in the data folder; a failed or silent listing leaves it as it was.
+- [x] The last answer per server URL and model is kept in `model-vision.json` in the data folder. A failed listing, or the background pass's silent row, leaves it as it was; Refresh from servers takes a silent row as it is (review round 1).
 - [x] With no answer from the host, the model's name decides, from a shipped `vision_models` list in `config.yaml` of families whose every model reads images. Any other model stays off.
 - [x] The Grok engine's chats keep taking images whatever the tier says.
 - [x] The refusal says the model does not report image support and how to turn images on, or that the tier sets `vision: false`.
@@ -16013,6 +16013,12 @@ Review round 1:
 - [x] A loopback tier with no `slug` is judged by the one model its server last listed, so its answer holds over a restart.
 - [x] A delegated worker judges image support at the host its calls go to (credential host applied), as the parent does.
 - [x] A server that stops publishing the field keeps the last answer until Refresh from servers or an explicit `vision`; Settings → Models shows each role's answer and where it came from.
+
+Review round 2:
+
+- [x] A check that finds the model not listed, or cannot reach the server, is remembered (in memory and in `model-vision.json`): the next image is refused saying which, with how to set `vision: true`, and is not asked about again until Refresh from servers. A refusal promises a retry only when it started a check.
+- [x] Refresh from servers asks the server of a role with no `slug` too.
+- [x] A turn on a role with no `slug` judges its images again once discovery has named the model its server serves now, and one that takes no images never gets them.
 
 See `docs/configuration.md` §2 `vision_models`.
 

@@ -72,6 +72,15 @@ describe("imagesLine (TD-5435)", () => {
 		);
 	});
 
+	it("says when its server was asked and could not say", () => {
+		expect(imagesLine({ ...base, vision: false, vision_source: "unlisted" })).toContain(
+			"does not name this model",
+		);
+		expect(imagesLine({ ...base, vision: false, vision_source: "unreachable" })).toContain(
+			"could not be asked",
+		);
+	});
+
 	it("names config when the role sets vision itself", () => {
 		expect(imagesLine({ ...base, vision: false, vision_source: "config" })).toBe(
 			"Images: off, set by vision: false in config.yaml.",

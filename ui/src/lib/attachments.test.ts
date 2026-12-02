@@ -105,6 +105,18 @@ describe("acceptAttachment", () => {
     expect(outcome.ok).toBe(true);
   });
 
+  it("refuses an image its server's list does not name, and one it could not ask, each in its words", () => {
+    const unlisted = acceptAttachment("shot.png", PNG, limits(), [], false, "unlisted");
+    expect(unlisted.ok).toBe(false);
+    if (!unlisted.ok) expect(unlisted.refusal.message).toContain("does not list it");
+    const unreachable = acceptAttachment("shot.png", PNG, limits(), [], false, "unreachable");
+    expect(unreachable.ok).toBe(false);
+    if (!unreachable.ok) {
+      expect(unreachable.refusal.message).toContain("could not be asked");
+      expect(unreachable.refusal.message).not.toContain("send it again");
+    }
+  });
+
   it("refuses an image when the server said nothing, naming the missing report", () => {
     const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "none");
     expect(outcome.ok).toBe(false);

@@ -187,30 +187,53 @@ def _decode_text(name: str, raw: bytes) -> str:
         raise binary from e
 
 
-def _no_vision_refusal(name: str, *, source: str) -> AttachmentError:
-    """Why an image is refused, by what decided the tier takes none (TD-5435).
+_REFRESH = "press Refresh from servers in Settings → Models"
+_SET_TRUE = "set vision: true on that tier in config.yaml"
 
-    *source* is ``model_vision.image_support``'s: ``config`` (the tier's own
-    ``vision: false``), ``unchecked`` (no list from its server has named the
-    model yet; the daemon asks it now), or what its server said (``host``,
-    ``none``).
+
+def no_vision_words(source: str) -> tuple[str, str]:
+    """Why a tier takes no images, and what to do, by what decided it (TD-5435).
+
+    *source* is ``model_vision.image_support``'s, or ``checking``: not
+    checked yet, and the daemon has just started asking its server. Only
+    that case promises that sending again can work.
     """
     if source == "config":
-        why = "the active model's tier sets vision: false in config.yaml"
-        fix = "Set it to true if the model reads images, or switch to a vision-capable preset"
-    elif source == "unchecked":
-        why = (
+        return (
+            "the active model's tier sets vision: false in config.yaml",
+            "Set it to true if the model reads images, or switch to a vision-capable preset",
+        )
+    if source == "checking":
+        return (
             "whether the active model takes images hasn't been checked yet. Its server is "
-            "being asked now: send it again in a moment, or press Refresh from servers in "
-            "Settings → Models"
+            f"being asked now: send it again in a moment, or {_REFRESH}",
+            f"To turn images on yourself, {_SET_TRUE}",
         )
-        fix = "To turn images on yourself, set vision: true on that tier in config.yaml"
-    else:
-        why = "the active model does not report image support"
-        fix = (
-            "If it does read images, set vision: true on that tier in config.yaml, or "
-            "switch to a vision-capable preset"
+    if source == "unchecked":
+        return (
+            "whether the active model takes images hasn't been checked yet. To ask its "
+            f"server, {_REFRESH}",
+            f"To turn images on yourself, {_SET_TRUE}",
         )
+    if source == "unlisted":
+        return (
+            "the active model's server does not list it, so whether it takes images is not known",
+            f"If it does read images, {_SET_TRUE}, or switch to a vision-capable preset",
+        )
+    if source == "unreachable":
+        return (
+            "the active model's server could not be asked whether it takes images. "
+            f"Once the server answers, {_REFRESH}",
+            f"If the model reads images, {_SET_TRUE}",
+        )
+    return (
+        "the active model does not report image support",
+        f"If it does read images, {_SET_TRUE}, or switch to a vision-capable preset",
+    )
+
+
+def _no_vision_refusal(name: str, *, source: str) -> AttachmentError:
+    why, fix = no_vision_words(source)
     return AttachmentError(
         "attachment_no_vision", f"{name} is an image, but {why}. {fix}. Nothing was sent."
     )
