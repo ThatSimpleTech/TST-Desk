@@ -14,6 +14,10 @@ Three kinds of peer matter once computers pair with each other:
 - Everything else (the CLI, the legacy remote token, an old client) sees
   exactly what it saw before TD-5015: own rows, no ``machine_list``.
 
+A paired phone-kind device the computer gave full trust (TD-5441) is
+checked with ``full_trust=True``: no phone permission needed and no
+never-list. The caller looks that up per message; this stays pure.
+
 Pure: no I/O, no daemon imports. A test walks ``_KNOWN_CLIENT_TYPES`` so
 a new verb starts refused for machine peers until it is classified here.
 """
@@ -155,9 +159,13 @@ VIEWER_MACHINE_VERBS: frozenset[str] = frozenset({"list_machines"})
 # ``set_phone_permission`` (TD-5279) decides what a phone may change, so a
 # phone never sends it: it could otherwise grant itself. It is the one
 # phone permission with no setting.
+# ``set_device_trust`` (TD-5441) gives or removes a device's full trust. It
+# is refused here before full trust is looked at, so a device holding it
+# can give neither itself nor another device more.
 LOOPBACK_VERBS: frozenset[str] = frozenset(
     {
         "set_phone_permission",
+        "set_device_trust",
         # TD-5399: carrying on with a newer version's data is this computer's call.
         "plan_data_backup",
         "continue_with_backup",
@@ -342,30 +350,40 @@ def message_session_id(msg: ClientMessage) -> str | None:
 
 
 def check(
-    msg: ClientMessage, peer: PeerView, *, bridged: bool, grants: Collection[str] = ()
+    msg: ClientMessage,
+    peer: PeerView,
+    *,
+    bridged: bool,
+    grants: Collection[str] = (),
+    full_trust: bool = False,
 ) -> str | None:
     """A ready error frame when *peer* may not send *msg*, else None.
 
     *bridged* says the message's ``session_id`` is in the bridged grammar.
     Forwarding itself is the daemon's call; this only refuses. *grants* are
     the phone permissions switched on right now (TD-5279); a caller that
-    passes none refuses every opt-in verb from a phone.
+    passes none refuses every opt-in verb from a phone. *full_trust* says
+    the paired phone-kind device sending it holds full trust (TD-5441): it
+    needs no grant and the never-list does not apply to it. It means
+    nothing for any other peer, and opens no verb of this computer's own.
     """
     sid = message_session_id(msg)
     if msg.type in LOOPBACK_VERBS and (peer.remote or peer.machine):
         return build_error(
             "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
         )
-    # TD-5297: some acts are the computer's whatever a phone was granted.
-    if peer.remote and not peer.machine and never_from_a_phone(msg):
+    trusted = full_trust and peer.phone and not peer.machine
+    # TD-5297: some acts are the computer's whatever a phone was granted,
+    # unless the computer gave that device full trust (TD-5441).
+    if peer.remote and not peer.machine and not trusted and never_from_a_phone(msg):
         return build_error(
             "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
         )
     # TD-5279: only a paired phone can use a grant. The legacy remote token
     # is no device, so nothing switches these on for it; another computer
-    # is refused below as it always was.
+    # is refused below as it always was. A device with full trust needs none.
     capability = required_capability(msg)
-    wants_grant = capability is not None and peer.remote and not peer.machine
+    wants_grant = capability is not None and peer.remote and not peer.machine and not trusted
     if wants_grant and not (peer.phone and capability in grants):
         return build_error(
             "phone_permission_off",

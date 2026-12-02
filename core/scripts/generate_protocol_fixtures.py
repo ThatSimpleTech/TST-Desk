@@ -264,6 +264,7 @@ from tstd.protocol import (
     SetCuIndicators,
     SetCuKill,
     SetCuPolicy,
+    SetDeviceTrust,
     SetEffort,
     SetEmailNotify,
     SetEngine,
@@ -705,6 +706,8 @@ FIXTURES = {
     "set_phone_permission": SetPhonePermission(
         capability="mcp_servers", enabled=True, expires_in_seconds=3600
     ),
+    # Full trust for one paired device (TD-5441). Loopback only.
+    "set_device_trust": SetDeviceTrust(device_id="dev_0123456789ab", full_trust=True),
     # Other computers (TD-5015). Loopback only; the code is a placeholder.
     "add_machine": AddMachine(link="tstdesk://pair?h=100.64.1.5&p=39079&c=ABCD2345&n=tower"),
     "add_machine_address": AddMachine(host="100.64.1.5", port=39079, code="ABCD-2345"),
@@ -1601,6 +1604,18 @@ FIXTURES = {
         cu_show_on_real_display=False,
         remote_attach_enabled=False,
         remote_bind=None,
+        # TD-5441: one paired phone with full trust.
+        remote_devices=[
+            RemoteDeviceSummary(
+                id="dev_0123456789ab",
+                name="Pixel",
+                paired_at="2026-10-14T10:41:00Z",
+                full_trust=True,
+                full_trust_since="2026-12-02T09:00:00Z",
+            )
+        ],
+        device_trust_newer=False,
+        this_device_full_trust=False,
         credentials=[
             CredentialSummary(
                 id="openrouter",

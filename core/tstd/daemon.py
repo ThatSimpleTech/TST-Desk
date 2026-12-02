@@ -180,6 +180,8 @@ from .desktop.permissions import (
     probe_report,
 )
 from .desktop.protocol import DesktopError
+from .device_trust import DeviceTrustStore
+from .device_trust_handler import handle_set_device_trust
 from .discovery import resolve_tier_slugs
 from .effort import effort_record, read_effort_record
 from .endpoint_gate import EndpointGates
@@ -493,6 +495,7 @@ from .protocol import (
     SetCuIndicators,
     SetCuKill,
     SetCuPolicy,
+    SetDeviceTrust,
     SetEffort,
     SetEmailNotify,
     SetEngine,
@@ -1536,6 +1539,10 @@ class Daemon:
         self.remote_devices = RemoteDeviceRegistry(self.data_dir)
         self._start_step("opened paired devices")
         self.remote_devices.load()
+        # TD-5441: full trust for a paired device, given at this computer.
+        # Removing a device, from anywhere, takes its full trust with it.
+        self.device_trust = DeviceTrustStore(self.data_dir, self.remote_devices)
+        self.remote_devices.on_removed = self.device_trust.forget
         self.pairing = PairingCodes()
         self.ws_server = WebSocketServer(
             self.data_dir,
@@ -1564,6 +1571,7 @@ class Daemon:
             policy=dial_policy,
             phone_grants=self.phone_store.live,
             phone_never=lambda msg: never_refusal(msg, self.config),
+            full_trust=self.device_trust.holds,
         )
         self._cu_server: Any = None
         # TD-4835: keychain presence cache — see _credential_is_stored.
@@ -1886,11 +1894,18 @@ class Daemon:
             remote_bind=self.ws_server.extra_host,
             remote_port=self.ws_server.port if self.ws_server.extra_host else None,
             remote_devices=[
-                device.model_copy(update={"mcp_servers_added": self._servers_added_by(device.id)})
+                device.model_copy(
+                    update={
+                        "mcp_servers_added": self._servers_added_by(device.id),
+                        "full_trust": self.device_trust.holds(device.id),
+                        "full_trust_since": self.device_trust.since(device.id),
+                    }
+                )
                 for device in self.remote_devices.summaries(self.ws_server.connected_device_ids())
             ],
             phone_permissions=self.phone_store.states(),
             phone_permissions_newer=self.phone_store.saved_by_newer(),
+            device_trust_newer=self.device_trust.saved_by_newer(),
             credentials=credentials,
             tier_credentials={name: tiers[name].credential for name in tiers},
             tier_loopback={name: is_loopback_url(tiers[name].base_url) for name in tiers},
@@ -2970,6 +2985,10 @@ class Daemon:
         phone_row = self.phone_store.doctor_row()
         if phone_row is not None:
             checks.append(phone_row)
+        # TD-5441: so is a device with full trust.
+        trust_row = self.device_trust.doctor_row()
+        if trust_row is not None:
+            checks.append(trust_row)
 
         return DiagnosticsReport(seq=1, checks=checks)
 
@@ -5164,6 +5183,15 @@ class Daemon:
 
         if isinstance(msg, SetPhonePermission):
             return await self._handle_set_phone_permission(msg)
+        if isinstance(msg, SetDeviceTrust):
+            return await handle_set_device_trust(
+                msg,
+                _connection,
+                ws=self.ws_server,
+                hub=self.hub,
+                trust=self.device_trust,
+                setup_state=self._setup_state_event,
+            )
         if isinstance(msg, RotateRemoteToken):
             return await self._handle_rotate_remote_token()
         if isinstance(msg, StartPairing | CancelPairing | RemoveRemoteDevice):

@@ -379,6 +379,8 @@ def test_summaries_carry_the_connected_flag_and_never_a_hash(tmp_path: Path) -> 
             "connected",
             "kind",
             "mcp_servers_added",
+            "full_trust",
+            "full_trust_since",
         }
 
 

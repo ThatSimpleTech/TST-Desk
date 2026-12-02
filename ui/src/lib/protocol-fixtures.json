@@ -890,6 +890,11 @@
     "enabled": true,
     "expires_in_seconds": 3600
   },
+  "set_device_trust": {
+    "type": "set_device_trust",
+    "device_id": "dev_0123456789ab",
+    "full_trust": true
+  },
   "add_machine": {
     "type": "add_machine",
     "link": "tstdesk://pair?h=100.64.1.5&p=39079&c=ABCD2345&n=tower",
@@ -2349,7 +2354,19 @@
     "remote_attach_enabled": false,
     "remote_bind": null,
     "remote_port": null,
-    "remote_devices": [],
+    "remote_devices": [
+      {
+        "id": "dev_0123456789ab",
+        "name": "Pixel",
+        "paired_at": "2026-10-14T10:41:00Z",
+        "last_seen": null,
+        "connected": false,
+        "kind": "phone",
+        "mcp_servers_added": [],
+        "full_trust": true,
+        "full_trust_since": "2026-12-02T09:00:00Z"
+      }
+    ],
     "credentials": [
       {
         "id": "openrouter",
@@ -2428,6 +2445,8 @@
     ],
     "phone_permissions": {},
     "phone_permissions_newer": false,
+    "device_trust_newer": false,
+    "this_device_full_trust": false,
     "speech_enabled": false,
     "speech_ready": false,
     "email": {
@@ -2487,7 +2506,9 @@
       "last_seen": null,
       "connected": false,
       "kind": "phone",
-      "mcp_servers_added": []
+      "mcp_servers_added": [],
+      "full_trust": false,
+      "full_trust_since": null
     }
   },
   "mcp_import_preview": {

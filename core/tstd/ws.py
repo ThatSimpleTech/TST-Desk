@@ -290,6 +290,22 @@ class WebSocketServer:
         """Every live connection of one paired device, on either listener."""
         return [conn for conn, dev in self._device_of.items() if dev == device_id]
 
+    async def send_to_device(
+        self, device_id: str, frame_for: Callable[[ServerConnection], str]
+    ) -> int:
+        """Send each live connection of one device its own frame (TD-5441).
+
+        A connection that closed meanwhile is skipped. Returns how many got it.
+        """
+        sent = 0
+        for conn in self.connections_of(device_id):
+            try:
+                await conn.send(frame_for(conn))
+            except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
+                continue
+            sent += 1
+        return sent
+
     def device_kind_of(self, websocket: ServerConnection) -> DeviceKind | None:
         """The kind of the device record this connection authenticated with, if any.
 

@@ -1,4 +1,7 @@
-"""TD-5014: ``tst pair`` and ``tst devices [remove <id>]`` against a real daemon."""
+"""TD-5014: ``tst pair`` and ``tst devices [remove <id>]`` against a real daemon.
+
+TD-5441: ``tst devices trust|untrust <id>`` gives or takes away full trust.
+"""
 
 from __future__ import annotations
 
@@ -12,7 +15,13 @@ import pytest
 
 from tests.test_pairing import pair, running_daemon
 from tstd import cli
-from tstd.cli_pairing import _print_pairing_code, list_devices, pair_device, remove_device
+from tstd.cli_pairing import (
+    _print_pairing_code,
+    list_devices,
+    pair_device,
+    remove_device,
+    set_device_trust,
+)
 from tstd.daemon import Daemon
 
 
@@ -48,6 +57,16 @@ class TestParser:
         assert ns.devices_command == "remove"
         assert ns.device_id == "dev_0123456789ab"
         assert ns.data_dir == tmp_path
+
+    @pytest.mark.parametrize("verb", ["trust", "untrust"])
+    def test_devices_trust_and_untrust(self, tmp_path: Path, verb: str) -> None:
+        for argv in (
+            ["devices", verb, "dev_0123456789ab", "--data-dir", str(tmp_path)],
+            ["devices", "--data-dir", str(tmp_path), verb, "dev_0123456789ab"],
+        ):
+            ns = cli.parse_args(argv)
+            assert ns.devices_command == verb and ns.device_id == "dev_0123456789ab"
+            assert ns.data_dir == tmp_path
 
 
 async def test_pair_no_wait_prints_the_code_and_leaves_it_active(
@@ -152,3 +171,63 @@ async def test_no_tailscale_is_a_plain_error(
     async with running_daemon(data_dir, dict):
         assert await pair_device(data_dir, wait=False) == 1
     assert "Tailscale isn't running" in capsys.readouterr().err
+
+
+async def test_devices_trust_and_untrust(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    async with daemon_in(tmp_path) as (daemon, data_dir):
+        phone, _ = daemon.remote_devices.add("Pixel")
+        tower, _ = daemon.remote_devices.add("tower", kind="machine")
+        assert await set_device_trust(data_dir, "dev_000000000000", True) == 1
+        assert "No paired device dev_000000000000." in capsys.readouterr().err
+
+        assert await set_device_trust(data_dir, phone.id, True) == 0
+        said = capsys.readouterr().out
+        assert "Pixel now has full trust." in said
+        # Every phone permission and the four acts no phone permission opens, named.
+        for words in (
+            "MCP servers",
+            "approval prompts off",
+            "models and API keys",
+            "computer use on",
+            "autonomous runs",
+            "release a computer-use Stop",
+            "shut TST Desk down",
+            "already saved here to another server",
+            "without typing the mail password",
+        ):
+            assert words in said, words
+        assert daemon.device_trust.holds(phone.id)
+        assert await list_devices(data_dir) == 0
+        listed = {line.split()[0]: line for line in capsys.readouterr().out.splitlines()}
+        assert "FULL TRUST since " in listed[phone.id]
+        assert "FULL TRUST" not in listed[tower.id]
+
+        assert await set_device_trust(data_dir, tower.id, True) == 1
+        assert "Another computer cannot be given it" in capsys.readouterr().err
+
+        assert await set_device_trust(data_dir, phone.id, False) == 0
+        assert "Pixel no longer has full trust." in capsys.readouterr().out
+        assert not daemon.device_trust.holds(phone.id)
+        assert await list_devices(data_dir) == 0
+        assert "FULL TRUST" not in capsys.readouterr().out
+
+
+async def test_devices_answers_while_the_stop_is_engaged(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A new connection hears the Stop's state first; that is not the answer.
+
+    Found running TD-5441's repro: with the Stop engaged, ``tst devices``
+    printed "get_setup_state did not return setup_state" and gave up.
+    """
+    async with daemon_in(tmp_path) as (daemon, data_dir):
+        phone, _ = daemon.remote_devices.add("Pixel")
+        daemon.set_computer_use_killed(True, write_file=False)
+        assert await list_devices(data_dir) == 0
+        assert phone.id in capsys.readouterr().out
+        assert await set_device_trust(data_dir, phone.id, True) == 0
+        assert await set_device_trust(data_dir, phone.id, False) == 0
+        assert await remove_device(data_dir, phone.id) == 0
+        assert "Removed: Pixel" in capsys.readouterr().out

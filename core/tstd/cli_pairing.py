@@ -1,9 +1,10 @@
 """`tst pair` and `tst devices` (TD-5014).
 
 Both talk to the running daemon over loopback with the port-file token,
-exactly as ``attach`` does: pairing and removal are loopback-only verbs.
-``pair`` prints the code, the link and a terminal QR, then waits for the
-phone (Ctrl-C cancels the code). The code itself is never written to a log.
+exactly as ``attach`` does: pairing, removal and full trust (TD-5441) are
+loopback-only verbs. ``pair`` prints the code, the link and a terminal QR,
+then waits for the phone (Ctrl-C cancels the code). The code itself is
+never written to a log.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from .cli import CliError, _print_error, _recv_event, _send, hello_message, resolve_daemon
+from .device_trust import FULL_TRUST_LINES
 from .remote_devices import CODE_TTL_SECONDS, write_terminal_qr
 
 # The daemon expires the code on its own; a little slack covers clock skew
@@ -37,13 +39,20 @@ def add_pairing_commands(sub: Any, add_data_dir: Callable[[argparse.ArgumentPars
         help="print the code and exit instead of waiting for the phone",
     )
     add_data_dir(pair_p)
-    devices_p = sub.add_parser("devices", help="list paired devices, or remove one")
+    devices_p = sub.add_parser(
+        "devices", help="list paired devices, remove one, or give one full trust"
+    )
     add_data_dir(devices_p)
     devices_sub = devices_p.add_subparsers(dest="devices_command")
-    remove_p = devices_sub.add_parser("remove", help="forget a paired device")
-    remove_p.add_argument("device_id", help="device id from `tst devices`")
-    # SUPPRESS: a default here would overwrite `tst devices --data-dir X remove`.
-    remove_p.add_argument("--data-dir", type=Path, default=argparse.SUPPRESS)
+    for name, text in (
+        ("remove", "forget a paired device"),
+        ("trust", "give a paired device full trust (TD-5441)"),
+        ("untrust", "take a device's full trust away"),
+    ):
+        verb_p = devices_sub.add_parser(name, help=text)
+        verb_p.add_argument("device_id", help="device id from `tst devices`")
+        # SUPPRESS: a default here would overwrite `tst devices --data-dir X remove`.
+        verb_p.add_argument("--data-dir", type=Path, default=argparse.SUPPRESS)
 
 
 async def _with_daemon(data_dir: Path, body: Callable[[Any], Awaitable[int]]) -> int:
@@ -140,9 +149,25 @@ async def pair_device(data_dir: Path, wait: bool = True) -> int:
     return await _with_daemon(data_dir, lambda ws: _pair(ws, wait))
 
 
+async def _reply(ws: Any, want: str, within: float = 15.0) -> dict[str, Any]:
+    """The answer to what was just sent: *want*, or an error.
+
+    A new connection can be sent other frames first, such as the computer-use
+    Stop's state while it is engaged; they are not the answer.
+    """
+    deadline = time.monotonic() + within
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError
+        event = await _recv_event(ws, remaining)
+        if event.get("type") in (want, "error"):
+            return event
+
+
 async def _setup_state(ws: Any) -> dict[str, Any] | None:
     await _send(ws, {"type": "get_setup_state"})
-    reply = await _recv_event(ws, 15.0)
+    reply = await _reply(ws, "setup_state")
     if reply.get("type") == "setup_state":
         return reply
     if reply.get("type") == "error":
@@ -167,7 +192,8 @@ async def _list(ws: Any) -> int:
         return 0
     for d in devices:
         status = "connected" if d.get("connected") else f"last seen {d.get('last_seen') or 'never'}"
-        print(f"{d.get('id')}  {d.get('name')}  paired {d.get('paired_at')}  {status}")
+        trust = f"  FULL TRUST since {d.get('full_trust_since')}" if d.get("full_trust") else ""
+        print(f"{d.get('id')}  {d.get('name')}  paired {d.get('paired_at')}  {status}{trust}")
     return 0
 
 
@@ -180,11 +206,35 @@ async def _remove(ws: Any, device_id: str) -> int:
         print(f"No paired device {device_id}. See `tst devices`.", file=sys.stderr)
         return 1
     await _send(ws, {"type": "remove_remote_device", "device_id": device_id})
-    reply = await _recv_event(ws, 15.0)
+    reply = await _reply(ws, "setup_state")
     if reply.get("type") == "error":
         _print_error(reply)
         return 1
     print(f"Removed: {known[device_id].get('name')}")
+    return 0
+
+
+async def _set_trust(ws: Any, device_id: str, full_trust: bool) -> int:
+    before = await _setup_state(ws)
+    if before is None:
+        return 1
+    known = {str(d.get("id")): d for d in _devices_of(before)}
+    if device_id not in known:
+        print(f"No paired device {device_id}. See `tst devices`.", file=sys.stderr)
+        return 1
+    await _send(ws, {"type": "set_device_trust", "device_id": device_id, "full_trust": full_trust})
+    reply = await _reply(ws, "setup_state")
+    if reply.get("type") == "error":
+        _print_error(reply)
+        return 1
+    name = known[device_id].get("name")
+    if not full_trust:
+        print(f"{name} no longer has full trust. It is a paired phone again.")
+        return 0
+    print(f"{name} now has full trust. From it, without asking this computer, you can:")
+    for line in FULL_TRUST_LINES:
+        print(f"  - {line}")
+    print(f"Take it away with `tst devices untrust {device_id}` or in Settings.")
     return 0
 
 
@@ -198,10 +248,18 @@ async def remove_device(data_dir: Path, device_id: str) -> int:
     return await _with_daemon(data_dir, lambda ws: _remove(ws, device_id))
 
 
+async def set_device_trust(data_dir: Path, device_id: str, full_trust: bool) -> int:
+    """``tst devices trust|untrust <id>``: give or take away full trust (TD-5441)."""
+    return await _with_daemon(data_dir, lambda ws: _set_trust(ws, device_id, full_trust))
+
+
 def run_pairing_command(args: argparse.Namespace, data_dir: Path) -> int:
     """Dispatch ``pair`` / ``devices`` from :func:`tstd.cli.main`."""
     if args.command == "pair":
         return asyncio.run(pair_device(data_dir, wait=not args.no_wait))
-    if getattr(args, "devices_command", None) == "remove":
+    command = getattr(args, "devices_command", None)
+    if command == "remove":
         return asyncio.run(remove_device(data_dir, args.device_id))
+    if command in ("trust", "untrust"):
+        return asyncio.run(set_device_trust(data_dir, args.device_id, command == "trust"))
     return asyncio.run(list_devices(data_dir))

@@ -511,6 +511,8 @@ def test_pairing_completed_carries_a_summary_and_no_key() -> None:
         "connected",
         "kind",
         "mcp_servers_added",
+        "full_trust",
+        "full_trust_since",
     }
 
 
@@ -670,6 +672,8 @@ async def test_pairing_completed_reaches_the_computer_and_not_other_phones(tmp_p
                     "connected",
                     "kind",
                     "mcp_servers_added",
+                    "full_trust",
+                    "full_trust_since",
                 }
                 assert reply["token"] not in json.dumps(state)
             (row,) = await presence(window)

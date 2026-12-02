@@ -1,0 +1,307 @@
+"""TD-5441: full trust for a paired device, the record and the policy.
+
+The record fails closed, a grant and a revoke round-trip through the file,
+removing a device takes its full trust with it, and a re-paired device
+starts without it. In the policy a device with full trust needs no phone
+permission and is not held to the never-list (TD-5301); every other peer
+is exactly as before, and no remote peer can send the grant verb.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import logging
+import stat
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+import yaml
+
+from tests.test_peer_policy import (
+    LOOPBACK_PLAIN,
+    MACHINE,
+    PHONE_PLAIN,
+    PHONE_VIEWER,
+    PLAIN_REMOTE,
+    SELF_PAIRED,
+    VIEWER,
+    _code,
+    _msg,
+)
+from tstd import device_trust
+from tstd.device_trust import DeviceTrustStore, Trust, load, newer_file, save, trust_path
+from tstd.peer_policy import LOOPBACK_VERBS, check
+from tstd.phone_permissions import NewerFile
+from tstd.phone_verbs import PHONE_OPT_IN, required_capability
+from tstd.remote_devices import RemoteDeviceRegistry
+
+_GENERATOR = Path(__file__).resolve().parent.parent / "scripts" / "generate_protocol_fixtures.py"
+DEVICE = "dev_0123456789ab"
+PAIRED = "2026-12-01T10:00:00Z"
+GOOD: dict[str, Any] = {
+    "full_trust": True,
+    "paired_at": PAIRED,
+    "granted_at": "2026-12-02T09:00:00Z",
+}
+
+
+def _fixtures() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("_trust_fixtures", _GENERATOR)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write(tmp_path: Path, body: object) -> None:
+    trust_path(tmp_path).write_text(yaml.safe_dump(body), encoding="utf-8")
+
+
+def _registry(tmp_path: Path) -> RemoteDeviceRegistry:
+    reg = RemoteDeviceRegistry(tmp_path)
+    reg.load()
+    return reg
+
+
+# ── the record fails closed ──────────────────────────────────────────
+
+
+class TestReading:
+    def test_a_missing_file_is_no_full_trust(self, tmp_path: Path) -> None:
+        assert load(tmp_path) == {} and not newer_file(tmp_path)
+
+    @pytest.mark.parametrize(
+        "text",
+        ["{not: [yaml", "\xff\xfe", "- a list\n", "just text\n", "version: 1\ndevices: [a, b]\n"],
+    )
+    def test_a_damaged_file_is_no_full_trust(self, tmp_path: Path, text: str) -> None:
+        trust_path(tmp_path).write_text(text, encoding="utf-8", errors="surrogateescape")
+        assert load(tmp_path) == {}
+
+    def test_an_unreadable_file_is_no_full_trust(self, tmp_path: Path) -> None:
+        trust_path(tmp_path).mkdir()  # reading a directory is an OSError
+        assert load(tmp_path) == {}
+
+    @pytest.mark.parametrize("version", [None, 0, "1", True, 1.0])
+    def test_a_wrong_version_is_no_full_trust(self, tmp_path: Path, version: object) -> None:
+        _write(tmp_path, {"version": version, "devices": {DEVICE: GOOD}})
+        assert load(tmp_path) == {}
+
+    def test_a_newer_versions_file_is_no_full_trust_and_is_not_replaced(
+        self, tmp_path: Path
+    ) -> None:
+        _write(tmp_path, {"version": 2, "devices": {DEVICE: GOOD}})
+        before = trust_path(tmp_path).read_text(encoding="utf-8")
+        assert load(tmp_path) == {} and newer_file(tmp_path)
+        with pytest.raises(NewerFile):
+            save(tmp_path, {DEVICE: Trust(paired_at=PAIRED, granted_at="x")})
+        assert trust_path(tmp_path).read_text(encoding="utf-8") == before
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            {**GOOD, "full_trust": "true"},
+            {**GOOD, "full_trust": 1},
+            {**GOOD, "full_trust": "yes"},
+            {**GOOD, "full_trust": False},
+            {k: v for k, v in GOOD.items() if k != "full_trust"},
+            {**GOOD, "paired_at": None},
+            {**GOOD, "paired_at": ""},
+            {**GOOD, "paired_at": 20261201},
+            "full_trust",
+            True,
+            None,
+        ],
+    )
+    def test_anything_but_exactly_true_is_no_full_trust(self, tmp_path: Path, entry: Any) -> None:
+        _write(tmp_path, {"version": 1, "devices": {DEVICE: entry}})
+        assert load(tmp_path) == {}
+
+    @pytest.mark.parametrize("device_id", ["dev_XYZ", "phone", "dev_0123456789abc", 7])
+    def test_an_id_that_is_no_device_id_is_left_out(self, tmp_path: Path, device_id: Any) -> None:
+        _write(tmp_path, {"version": 1, "devices": {device_id: GOOD}})
+        assert load(tmp_path) == {}
+
+    def test_a_plain_entry_reads(self, tmp_path: Path) -> None:
+        _write(tmp_path, {"version": 1, "devices": {DEVICE: GOOD}})
+        assert load(tmp_path) == {DEVICE: Trust(paired_at=PAIRED, granted_at=GOOD["granted_at"])}
+
+
+# ── the store, against the live device list ──────────────────────────
+
+
+class TestTheStore:
+    def test_an_unknown_device_holds_nothing(self, tmp_path: Path) -> None:
+        _write(tmp_path, {"version": 1, "devices": {DEVICE: GOOD}})
+        store = DeviceTrustStore(tmp_path, _registry(tmp_path))
+        assert not store.holds(DEVICE) and not store.holds(None)
+        assert store.since(DEVICE) is None and store.doctor_row() is None
+
+    def test_grant_and_revoke_round_trip(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        other, _ = reg.add("Tablet")
+        store = DeviceTrustStore(tmp_path, reg)
+        assert not store.holds(phone.id)
+        with caplog.at_level(logging.INFO, logger="tstd"):
+            store.grant(phone.id)
+        assert store.holds(phone.id) and not store.holds(other.id)
+        assert store.since(phone.id)
+        on_disk = yaml.safe_load(trust_path(tmp_path).read_text(encoding="utf-8"))
+        assert on_disk["version"] == 1
+        assert on_disk["devices"][phone.id]["full_trust"] is True
+        assert on_disk["devices"][phone.id]["paired_at"] == phone.paired_at
+        assert stat.S_IMODE(trust_path(tmp_path).stat().st_mode) == 0o600
+        # A fresh start reads the same.
+        assert DeviceTrustStore(tmp_path, reg).holds(phone.id)
+        row = store.doctor_row()
+        assert row is not None and row.status == "warn" and "Pixel" in row.detail
+
+        with caplog.at_level(logging.INFO, logger="tstd"):
+            assert store.revoke(phone.id) is True
+        assert not store.holds(phone.id) and store.doctor_row() is None
+        assert not DeviceTrustStore(tmp_path, reg).holds(phone.id)
+        assert store.revoke(phone.id) is False
+        logged = {r.getMessage(): getattr(r, "extra_fields", {}) for r in caplog.records}
+        for message in ("device given full trust", "device full trust removed"):
+            assert logged[message]["device_id"] == phone.id, message
+            assert logged[message]["device_name"] == "Pixel", message
+
+    def test_another_computer_or_an_unknown_id_cannot_be_given_it(self, tmp_path: Path) -> None:
+        reg = _registry(tmp_path)
+        machine, _ = reg.add("tower", kind="machine")
+        store = DeviceTrustStore(tmp_path, reg)
+        with pytest.raises(ValueError, match="Another computer"):
+            store.grant(machine.id)
+        with pytest.raises(ValueError, match="No paired device"):
+            store.grant(DEVICE)
+        assert not trust_path(tmp_path).exists()
+        # Hand-written for a computer, it still holds nothing.
+        _write(
+            tmp_path,
+            {"version": 1, "devices": {machine.id: {**GOOD, "paired_at": machine.paired_at}}},
+        )
+        assert not DeviceTrustStore(tmp_path, reg).holds(machine.id)
+
+    def test_unpairing_clears_it_and_pairing_again_does_not_bring_it_back(
+        self, tmp_path: Path
+    ) -> None:
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        store = DeviceTrustStore(tmp_path, reg)
+        reg.on_removed = store.forget
+        store.grant(phone.id)
+        assert reg.remove(phone.id)
+        assert not store.holds(phone.id)
+        on_disk = yaml.safe_load(trust_path(tmp_path).read_text(encoding="utf-8"))
+        assert on_disk["devices"] == {}
+        again, _ = reg.add("Pixel")
+        assert again.id != phone.id and not store.holds(again.id)
+
+    def test_an_entry_for_an_earlier_pairing_holds_nothing(self, tmp_path: Path) -> None:
+        """A device record paired again under the same id is not the one trusted."""
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        _write(
+            tmp_path,
+            {"version": 1, "devices": {phone.id: {**GOOD, "paired_at": "2020-01-01T00:00:00Z"}}},
+        )
+        assert not DeviceTrustStore(tmp_path, reg).holds(phone.id)
+        _write(
+            tmp_path, {"version": 1, "devices": {phone.id: {**GOOD, "paired_at": phone.paired_at}}}
+        )
+        assert DeviceTrustStore(tmp_path, reg).holds(phone.id)
+
+    def test_a_newer_file_cannot_be_changed_and_memory_stays(self, tmp_path: Path) -> None:
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        _write(tmp_path, {"version": 2, "devices": {}})
+        store = DeviceTrustStore(tmp_path, reg)
+        assert store.saved_by_newer()
+        with pytest.raises(NewerFile):
+            store.grant(phone.id)
+        assert not store.holds(phone.id)
+
+    def test_a_failed_write_leaves_memory_as_it_was(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        reg = _registry(tmp_path)
+        phone, _ = reg.add("Pixel")
+        store = DeviceTrustStore(tmp_path, reg)
+
+        def refuse(*_: object) -> None:
+            raise OSError(28, "No space left on device")
+
+        monkeypatch.setattr(device_trust, "save", refuse)
+        with pytest.raises(OSError):
+            store.grant(phone.id)
+        assert not store.holds(phone.id)
+
+
+# ── the policy ───────────────────────────────────────────────────────
+
+
+def _opt_in_frames() -> list[Any]:
+    """One real message per opt-in verb, each one that needs its permission."""
+    fixtures = _fixtures().FIXTURES
+    frames = [fixtures[verb] for verb in sorted(PHONE_OPT_IN)]
+    assert all(required_capability(f) is not None for f in frames)
+    return frames
+
+
+NEVER_FRAMES = [_msg("shutdown"), _msg("set_cu_kill", killed=False)]
+
+
+class TestThePolicy:
+    @pytest.mark.parametrize("phone", [PHONE_VIEWER, PHONE_PLAIN])
+    def test_a_full_trust_device_needs_no_permission_for_any_opt_in_verb(self, phone: Any) -> None:
+        for frame in _opt_in_frames():
+            assert check(frame, phone, bridged=False, full_trust=True) is None, frame.type
+            # An ordinary phone, no grants: refused, as before.
+            refusal = check(frame, phone, bridged=False)
+            assert _code(refusal) == "phone_permission_off", frame.type
+
+    @pytest.mark.parametrize("phone", [PHONE_VIEWER, PHONE_PLAIN])
+    def test_the_never_list_read_off_the_message_does_not_hold_it(self, phone: Any) -> None:
+        every = frozenset(PHONE_OPT_IN.values())
+        for frame in NEVER_FRAMES:
+            assert check(frame, phone, bridged=False, full_trust=True) is None, frame.type
+            refusal = check(frame, phone, bridged=False, grants=every)
+            assert _code(refusal) == "loopback_only", frame.type
+
+    def test_full_trust_means_nothing_for_any_other_peer(self) -> None:
+        frames = [*_opt_in_frames(), *NEVER_FRAMES]
+        for frame in frames:
+            for peer in (PLAIN_REMOTE, MACHINE):
+                with_it = check(frame, peer, bridged=False, full_trust=True)
+                assert with_it is not None and with_it == check(frame, peer, bridged=False)
+            for peer in (LOOPBACK_PLAIN, VIEWER, SELF_PAIRED):
+                assert check(frame, peer, bridged=False, full_trust=True) == check(
+                    frame, peer, bridged=False
+                )
+
+    def test_no_remote_peer_can_send_the_grant_verb(self) -> None:
+        """A device cannot give itself or another device full trust, full trust or not."""
+        for full_trust in (True, False):
+            frame = _msg("set_device_trust", device_id=DEVICE, full_trust=full_trust)
+            assert check(frame, LOOPBACK_PLAIN, bridged=False) is None
+            for peer in (PHONE_VIEWER, PHONE_PLAIN, PLAIN_REMOTE, MACHINE, SELF_PAIRED):
+                every = frozenset(PHONE_OPT_IN.values()) | {"set_device_trust"}
+                refusal = check(frame, peer, bridged=False, grants=every, full_trust=True)
+                assert _code(refusal) == "loopback_only", peer
+        assert "set_device_trust" in LOOPBACK_VERBS
+        assert "set_device_trust" not in PHONE_OPT_IN
+
+    def test_full_trust_opens_no_verb_of_the_computers_own(self) -> None:
+        """It is every phone permission and the never-list, nothing of LOOPBACK_VERBS."""
+        fixtures = _fixtures().FIXTURES
+        for verb in sorted(LOOPBACK_VERBS):
+            frame = fixtures.get(verb)
+            if frame is None:
+                continue
+            refusal = check(frame, PHONE_VIEWER, bridged=False, full_trust=True)
+            assert _code(refusal) == "loopback_only", verb
