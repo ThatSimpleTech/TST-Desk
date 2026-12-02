@@ -20,6 +20,7 @@ import pytest
 import yaml
 
 from tests.test_peer_policy import (
+    BRIDGED,
     LOOPBACK_PLAIN,
     MACHINE,
     PHONE_PLAIN,
@@ -32,7 +33,14 @@ from tests.test_peer_policy import (
 )
 from tstd import device_trust
 from tstd.device_trust import DeviceTrustStore, Trust, load, newer_file, save, trust_path
-from tstd.peer_policy import LOOPBACK_VERBS, check
+from tstd.peer_policy import (
+    FULL_TRUST_REFUSAL,
+    GRANTING_VERBS,
+    LOOPBACK_VERBS,
+    MACHINE_VERBS,
+    VIEWER_MACHINE_VERBS,
+    check,
+)
 from tstd.phone_permissions import NewerFile
 from tstd.phone_verbs import PHONE_OPT_IN, required_capability
 from tstd.remote_devices import RemoteDeviceRegistry
@@ -296,12 +304,69 @@ class TestThePolicy:
         assert "set_device_trust" in LOOPBACK_VERBS
         assert "set_device_trust" not in PHONE_OPT_IN
 
-    def test_full_trust_opens_no_verb_of_the_computers_own(self) -> None:
-        """It is every phone permission and the never-list, nothing of LOOPBACK_VERBS."""
-        fixtures = _fixtures().FIXTURES
-        for verb in sorted(LOOPBACK_VERBS):
-            frame = fixtures.get(verb)
-            if frame is None:
-                continue
-            refusal = check(frame, PHONE_VIEWER, bridged=False, full_trust=True)
-            assert _code(refusal) == "loopback_only", verb
+    def test_full_trust_sends_the_computers_own_verbs_but_those_that_give_access(self) -> None:
+        """Configuration, the audit log, folder trust, drain...: as the window. Never a grant."""
+        frames = _own_frames()
+        assert set(frames) == LOOPBACK_VERBS | MACHINE_VERBS | GRANTING_VERBS
+        for verb, frame in sorted(frames.items()):
+            for phone in (PHONE_VIEWER, PHONE_PLAIN):
+                trusted = check(frame, phone, bridged=False, full_trust=True)
+                if verb in GRANTING_VERBS:
+                    assert _code(trusted) == "loopback_only", verb
+                    assert trusted is not None and FULL_TRUST_REFUSAL in trusted, verb
+                else:
+                    assert trusted is None, verb
+                # An ordinary phone, every grant on: as before.
+                every = frozenset(PHONE_OPT_IN.values())
+                ordinary = check(frame, phone, bridged=False, grants=every)
+                if verb == "start_pairing":
+                    assert ordinary is None  # placed for a phone; its handler refuses it
+                elif not (phone.viewer and verb in VIEWER_MACHINE_VERBS):
+                    assert _code(ordinary) == "loopback_only", verb
+
+    def test_the_verbs_that_give_access_are_exactly_these(self) -> None:
+        assert {
+            "set_device_trust",
+            "set_phone_permission",
+            "add_machine",
+            "start_pairing",
+        } == GRANTING_VERBS
+
+    def test_a_turns_own_permissions_as_the_computer_for_its_own_sessions(self) -> None:
+        msg = _msg(
+            "user_message",
+            session_id="s1",
+            content="hi",
+            run_permissions={"allow": [{"tool": "shell", "args": "ls *"}]},
+        )
+        assert check(msg, PHONE_VIEWER, bridged=False, full_trust=True) is None
+        assert _code(check(msg, PHONE_VIEWER, bridged=False)) == "loopback_only"
+        bridged = _msg(
+            "user_message",
+            session_id=BRIDGED,
+            content="hi",
+            run_permissions={"allow": [{"tool": "shell", "args": "ls *"}]},
+        )
+        assert _code(check(bridged, PHONE_VIEWER, bridged=True, full_trust=True)) == "loopback_only"
+
+
+def _own_frames() -> dict[str, Any]:
+    """One message per verb of the computer's own, the machine verbs and the grants."""
+    fixtures = _fixtures().FIXTURES
+    frames = {
+        verb: fixtures[verb]
+        for verb in LOOPBACK_VERBS | MACHINE_VERBS | GRANTING_VERBS
+        if verb in fixtures
+    }
+    frames.update(
+        {
+            "plan_data_backup": _msg("plan_data_backup"),
+            "continue_with_backup": _msg("continue_with_backup"),
+            "restore_last_good_config": _msg("restore_last_good_config"),
+            "revoke_folder_trust": _msg("revoke_folder_trust", folder="/work/project"),
+            "decide_folder_trust": _msg(
+                "decide_folder_trust", session_id="s1", trust=True, shown={"AGENTS.md": "a" * 64}
+            ),
+        }
+    )
+    return frames

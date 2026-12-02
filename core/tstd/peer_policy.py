@@ -15,8 +15,8 @@ Three kinds of peer matter once computers pair with each other:
   exactly what it saw before TD-5015: own rows, no ``machine_list``.
 
 A paired phone-kind device the computer gave full trust (TD-5441) is
-checked with ``full_trust=True``: no phone permission needed and no
-never-list. The caller looks that up per message; this stays pure.
+checked with ``full_trust=True``: as the window is, but for
+``GRANTING_VERBS``. The caller looks that up per message; this stays pure.
 
 Pure: no I/O, no daemon imports. A test walks ``_KNOWN_CLIENT_TYPES`` so
 a new verb starts refused for machine peers until it is classified here.
@@ -163,9 +163,9 @@ VIEWER_MACHINE_VERBS: frozenset[str] = frozenset({"list_machines"})
 # ``set_phone_permission`` (TD-5279) decides what a phone may change, so a
 # phone never sends it: it could otherwise grant itself. It is the one
 # phone permission with no setting.
-# ``set_device_trust`` (TD-5441) gives or removes a device's full trust. It
-# is refused here before full trust is looked at, so a device holding it
-# can give neither itself nor another device more.
+# ``set_device_trust`` (TD-5441) gives or removes a device's full trust. A
+# device with full trust may send the verbs here but those in
+# ``GRANTING_VERBS``, so it can give neither itself nor another device more.
 LOOPBACK_VERBS: frozenset[str] = frozenset(
     {
         "set_phone_permission",
@@ -197,6 +197,21 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
 )
 
 
+# TD-5441: what hands out access. These stay the computer's for every peer,
+# a device with full trust included, so a device key can never mint more
+# trust, more devices or more computers: giving or taking full trust,
+# switching phone permissions, pairing another computer, and minting a
+# pairing code for a new device. ``start_pairing`` is refused for any remote
+# peer by its own handler too, and ``add_machine`` by the hub's.
+GRANTING_VERBS: frozenset[str] = frozenset(
+    {"set_device_trust", "set_phone_permission", "add_machine", "start_pairing"}
+)
+FULL_TRUST_REFUSAL = (
+    "Only the computer itself can give access: full trust, phone permissions, "
+    "pairing a device or another computer."
+)
+
+
 @dataclass(frozen=True)
 class PeerView:
     """One connection as the policy sees it."""
@@ -210,6 +225,9 @@ class PeerView:
     phone: bool = False
     # This computer's window, which asked for the card's own text (TD-5401).
     local_card: bool = False
+    # It asked for the card's own text, on either listener. Only the window,
+    # or a device given full trust (TD-5441), is sent it.
+    local_card_asked: bool = False
     # A client that wants ``replay_done`` after each attach's replay (TD-5411).
     replay_done: bool = False
 
@@ -233,6 +251,7 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
     history = HISTORY_FEATURE in wanted
     phone = remote and not machine and device_kind == "phone"
     local_card = LOCAL_CARD_FEATURE in wanted and not remote and not machine
+    local_card_asked = LOCAL_CARD_FEATURE in wanted and not machine
     return PeerView(
         remote=remote,
         machine=machine,
@@ -240,6 +259,7 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
         history=history,
         phone=phone,
         local_card=local_card,
+        local_card_asked=local_card_asked,
         replay_done=REPLAY_DONE_FEATURE in wanted,
     )
 
@@ -368,15 +388,18 @@ def check(
     the phone permissions switched on right now (TD-5279); a caller that
     passes none refuses every opt-in verb from a phone. *full_trust* says
     the paired phone-kind device sending it holds full trust (TD-5441): it
-    needs no grant and the never-list does not apply to it. It means
-    nothing for any other peer, and opens no verb of this computer's own.
+    is checked as this computer's window is, needing no grant, held to no
+    never-list and sending the computer's own verbs, except
+    ``GRANTING_VERBS``. It means nothing for any other peer.
     """
     sid = message_session_id(msg)
-    if msg.type in LOOPBACK_VERBS and (peer.remote or peer.machine):
+    trusted = full_trust and peer.phone and not peer.machine
+    if trusted and msg.type in GRANTING_VERBS:
+        return build_error("loopback_only", FULL_TRUST_REFUSAL, in_reply_to=msg.type)
+    if msg.type in LOOPBACK_VERBS and (peer.remote or peer.machine) and not trusted:
         return build_error(
             "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
         )
-    trusted = full_trust and peer.phone and not peer.machine
     # TD-5297: some acts are the computer's whatever a phone was granted,
     # unless the computer gave that device full trust (TD-5441).
     if peer.remote and not peer.machine and not trusted and never_from_a_phone(msg):
@@ -395,16 +418,19 @@ def check(
             "on the computer to do this from a phone.",
             in_reply_to=msg.type,
         )
-    # TD-5284: a verb nobody has placed for a phone is not open to one.
-    if peer.remote and not peer.machine and not placed_for_a_phone(msg.type):
+    # TD-5284: a verb nobody has placed for a phone is not open to one. A
+    # device with full trust also sends the computer's own verbs (TD-5441).
+    placed = placed_for_a_phone(msg.type) or (trusted and msg.type in LOOPBACK_VERBS)
+    if peer.remote and not peer.machine and not placed:
         return build_error(
             "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
         )
     # TD-5118: a turn's own allow rules switch approvals off for it, so they
     # come only from ``tst run`` on this computer, for its own sessions; a
-    # phone or another computer still approves call by call.
+    # phone or another computer still approves call by call. A device with
+    # full trust may set them as the computer does (TD-5441).
     if getattr(msg, "run_permissions", None) is not None and (
-        peer.remote or peer.machine or bridged
+        (peer.remote and not trusted) or peer.machine or bridged
     ):
         return build_error(
             "loopback_only",
@@ -430,7 +456,8 @@ def check(
             )
         return None
     if msg.type in MACHINE_VERBS:
-        if peer.loopback or (peer.viewer and msg.type in VIEWER_MACHINE_VERBS):
+        # Full trust reaches every machine verb but pairing one (GRANTING_VERBS).
+        if peer.loopback or trusted or (peer.viewer and msg.type in VIEWER_MACHINE_VERBS):
             return None
         return build_error(
             "loopback_only",

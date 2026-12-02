@@ -3333,6 +3333,20 @@ class Daemon:
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
 
+    def _shows_whole_card(self, connection: Any, peer: PeerView) -> bool:
+        """Who is sent a folder's own text and may trust it.
+
+        This computer's window, which asked for it; or a device the computer
+        gave full trust that asked for it (TD-5441), which is treated as the
+        window. Never another computer, a bridge or a loopback client that
+        did not ask.
+        """
+        if peer.machine:
+            return False
+        if peer.local_card and not peer.remote and not peer.phone:
+            return True
+        return peer.local_card_asked and self.hub.holds_full_trust(connection)
+
     async def _send_local_card(self, connection: Any, peer: PeerView, session: Session) -> None:
         """The folder trust card's own text, to this computer's window only (TD-5401).
 
@@ -3342,7 +3356,8 @@ class Daemon:
         """
         # Only the window, which asked for it: not a phone, another computer,
         # a bridge, or a loopback CLI that may write what it gets to a file.
-        if not peer.local_card or peer.remote or peer.machine or peer.phone:
+        # A device with full trust is the window here (TD-5441).
+        if not self._shows_whole_card(connection, peer):
             return
         local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
         if local is not None and local.files:
@@ -4845,7 +4860,9 @@ class Daemon:
             # TD-5242: asking this computer's model servers is for the person
             # at it (TD-5180's rule for the port scan). A phone still learns
             # about keys and the Grok CLI; a server it cannot ask reads ready.
+            # A device with full trust asks as the computer does (TD-5441).
             from_afar = self.ws_server.peer_view(_connection).remote
+            from_afar = from_afar and not self.hub.holds_full_trust(_connection)
 
             async def _not_asked(_urls: list[str]) -> dict[str, bool]:
                 return {}
@@ -5229,7 +5246,7 @@ class Daemon:
             return await self._handle_set_remote_attach(msg)
 
         if isinstance(msg, SetPhonePermission):
-            return await self._handle_set_phone_permission(msg)
+            return await self._handle_set_phone_permission(msg, _connection)
         if isinstance(msg, SetDeviceTrust):
             return await handle_set_device_trust(
                 msg,
@@ -7158,8 +7175,14 @@ class Daemon:
     async def _handle_pairing_verb(
         self, msg: StartPairing | CancelPairing | RemoveRemoteDevice, connection: Any
     ) -> str | None:
-        """The TD-5014 verbs. The computer itself, except a phone forgetting itself."""
-        if self.ws_server.peer_is_remote(connection):
+        """The TD-5014 verbs. The computer itself, except a phone forgetting itself.
+
+        A device with full trust may cancel a code and remove devices as the
+        computer does (TD-5441), but never mint a pairing code: that would
+        hand out a new device's access.
+        """
+        as_window = self.hub.holds_full_trust(connection) and not isinstance(msg, StartPairing)
+        if self.ws_server.peer_is_remote(connection) and not as_window:
             own = self.ws_server.device_of(connection)
             if isinstance(msg, RemoveRemoteDevice) and own is not None and msg.device_id == own:
                 await self._remove_remote_device(own, connection)
@@ -7202,8 +7225,17 @@ class Daemon:
 
     # ── phone permissions (TD-5279) ───────────────────────────────────
 
-    async def _handle_set_phone_permission(self, msg: SetPhonePermission) -> str:
-        """Switch what a paired phone may change. The peer policy let only loopback in."""
+    async def _handle_set_phone_permission(self, msg: SetPhonePermission, connection: Any) -> str:
+        """Switch what a paired phone may change. The peer policy let only loopback in.
+
+        Checked again here: it hands out access, so no remote peer sends it,
+        a device with full trust included (TD-5441).
+        """
+        peer = self.ws_server.peer_view(connection)
+        if self.ws_server.peer_is_remote(connection) or peer.machine:
+            return build_error(
+                "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
+            )
         try:
             self.phone_store.set(msg.capability, msg.enabled, msg.expires_in_seconds)
         except ValueError as e:
@@ -8482,7 +8514,7 @@ class Daemon:
         if msg.trust:
             # No connection is no window: refused too (review of TD-5414).
             peer = self.ws_server.peer_view(cast(Any, connection)) if connection else None
-            if peer is None or not peer.local_card or peer.remote or peer.machine or peer.phone:
+            if peer is None or not self._shows_whole_card(connection, peer):
                 return build_error(
                     "review_on_computer",
                     "Review this folder's instructions on the computer it is on to trust it.",

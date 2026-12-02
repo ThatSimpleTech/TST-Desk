@@ -22570,3 +22570,32 @@ a loopback token that is not the window's is `devices_unavailable`, as remotely.
 should not need remote attach on. It widens nothing: any process here can read `port.json`,
 whose token is the window's, and a device key gets less than that. Unpairing closes the
 device's connections on both listeners and its key then fails on both.
+
+## 2026-12-02 — TD-5441: full trust reaches the computer's own actions, but not giving access (Class B)
+
+**Owner decision** (relayed in review, on the open question the first entry left): the owner
+asked for "full and complete access", so a device with full trust is treated like the window
+for the computer-only actions too: Configuration, the audit log, folder trust and drain. Only
+actions that hand out access stay computer-only, for every device, full trust included. This
+revises the first TD-5441 entry above, which kept `LOOPBACK_VERBS` closed to full trust.
+
+**Decision:** `peer_policy.GRANTING_VERBS` = `set_device_trust`, `set_phone_permission`,
+`add_machine`, `start_pairing`. For a full-trust device `check` refuses those first
+(`loopback_only`, "Only the computer itself can give access…") and opens the rest of
+`LOOPBACK_VERBS`, every other machine verb, and a turn's own `run_permissions` for this
+computer's sessions. Each granting verb is refused again where it is handled (both trust and
+permission handlers, the hub's `add_machine`, `start_pairing`'s handler), so a change to the
+policy table alone cannot let a device key mint more trust, devices or computers.
+
+**What followed in the handlers.** A full-trust device may cancel a pairing code and remove
+any device (with `remove_added`), as the computer does; it may not start one. `check_presets`
+asks this computer's model servers for it. Folder trust needed the folder's whole text, which
+only the window was sent (audit of 0.5.12): `PeerView.local_card_asked` records the hello's
+`local_card` on either listener, and `_shows_whole_card` sends `folder_trust_local` to the
+window or to a full-trust device that asked, and accepts `decide_folder_trust` from either.
+The text then crosses the Tailscale listener to that device; that is the point of the grant.
+Its `setup_state` still leaves out the device list and the Tailscale address (A.11): that is
+information, not an action, and was not asked for.
+
+**Rejected:** keeping removal of devices and computers computer-only. It takes access away
+rather than giving it, so it falls on the "like the window" side of the owner's line.

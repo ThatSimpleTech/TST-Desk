@@ -231,9 +231,9 @@
 						{#if settings.thisDeviceFullTrust}
 							<!-- TD-5441: said on the device itself, not only on the computer. -->
 							<p class="hint">
-								The computer gave this device full trust: it needs no phone permission, and it
-								can release a Stop, shut TST Desk down, send a saved key to another server and
-								change the mail server. Only the computer can take it away.
+								The computer gave this device full trust: it can do what the computer's own
+								window does, except give access (full trust, phone permissions, pairing). Only
+								the computer can take it away.
 							</p>
 						{/if}
 						<div class="keep-running">
@@ -302,7 +302,7 @@
 						sessionId={session.sessionId}
 						canSkipAll={onComputer || phoneMay('approval_switches')}
 					/>
-					{#if onComputer}<TrustedFolders />{/if}
+					{#if onComputer || settings.thisDeviceFullTrust}<TrustedFolders />{/if}
 				{:else if settings.section === 'mcp'}
 					<SettingsMcp canManage={onComputer || phoneMayManageMcp} />
 				{:else if settings.section === 'email'}

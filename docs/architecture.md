@@ -628,25 +628,31 @@ off the message (`phone_verbs.never_from_a_phone`); the rest are read against th
 (`core/tstd/phone_never.py`). A phone can still save a new key with its own host, or move the
 mail server by typing the password.
 
-**Full trust (TD-5441).** The owner lifted decision #5, and the phone permissions, for a
-device the person at the computer gives full trust (DECISIONS 2026-12-02). `Hub.intercept`
-asks `DeviceTrustStore.holds` (`core/tstd/device_trust.py`) on every message, by the device id
-the connection authenticated as; for a phone-kind device that holds it, `phone_never` is not
-asked and `peer_policy.check(..., full_trust=True)` neither requires a grant nor applies
-`never_from_a_phone`. It opens nothing else: `LOOPBACK_VERBS`, the machine verbs, a turn's own
-`run_permissions` and the handlers' own remote checks (pairing, removing another device) are
-as for any phone. It means nothing for the legacy token or a machine peer, and every other
-device is unchanged. `set_device_trust`, which gives or removes it, is in `LOOPBACK_VERBS`,
-checked before full trust is looked at, and its handler refuses a remote peer again, so no
-device can give itself or another device full trust. The record is
-`{user_data_dir}/device-trust.yaml` (version 1, 0600): an entry per device id with
-`full_trust: true` and the `paired_at` of the device record it was given to. It fails closed
-(a missing, unreadable, damaged or newer file, anything but exactly `true`, an unknown device,
-a machine, a `paired_at` that does not match), and `RemoteDeviceRegistry.remove` tells the
-store, so removing a device from anywhere removes its entry. A grant and a revoke are logged
-with the device; so is each message full trust let through that an ordinary phone would be
-refused (`full-trust device sent what a phone is refused`, with the device id and verb).
-Doctor has a `device_full_trust` warning row while any device holds it.
+**Full trust (TD-5441).** The owner lifted decision #5, the phone permissions and the
+computer-only rule for a device the person at the computer gives full trust ("full and
+complete access", DECISIONS 2026-12-02). `Hub.intercept` asks `DeviceTrustStore.holds`
+(`core/tstd/device_trust.py`) on every message, by the device id the connection authenticated
+as; for a phone-kind device that holds it, `phone_never` is not asked and
+`peer_policy.check(..., full_trust=True)` checks it as the window: no grant, no
+`never_from_a_phone`, `LOOPBACK_VERBS` and the machine verbs open, a turn's own
+`run_permissions` for its own sessions. The handlers follow: `_handle_pairing_verb` lets it
+cancel a code and remove any device (with `remove_added`), `CheckPresets` asks this computer's
+servers for it, and a folder's own text (`folder_trust_local`) is sent to it when it asked for
+the card, so it may trust the folder. `GRANTING_VERBS` stay the computer's for every peer,
+full trust included: `set_device_trust`, `set_phone_permission`, `add_machine` and
+`start_pairing`. They are refused first in `check` (`loopback_only`, "Only the computer itself
+can give access…"), and again in `set_device_trust`'s and `set_phone_permission`'s handlers,
+the hub's `add_machine` and `start_pairing`'s handler, so a device key never mints more trust,
+devices or computers. Full trust means nothing for the legacy token or a machine peer; every
+other device is unchanged. The record is `{user_data_dir}/device-trust.yaml` (version 1,
+0600): an entry per device id with `full_trust: true` and the `paired_at` of the device record
+it was given to. It fails closed (a missing, unreadable, damaged or newer file, anything but
+exactly `true`, an unknown device, a machine, a `paired_at` that does not match), and
+`RemoteDeviceRegistry.remove` tells the store, so removing a device from anywhere removes its
+entry. A grant and a revoke are logged with the device; so is each message full trust let
+through that an ordinary phone would be refused (`full-trust device sent what a phone is
+refused`, with the device id and verb). Doctor has a `device_full_trust` warning row while
+any device holds it.
 
 `MACHINE_PEER_VERBS` is the session verbs a hub needs (list, attach, detach, send, stop, the
 approval answers, verify, new and fork, branch, tier, plan, effort, Fast and Ultracode
@@ -710,6 +716,9 @@ matches. `seq` passes through untouched.
 ### Client → daemon
 
 Every message in `ClientMessageT`. "Session" says whether the message carries a `session_id`.
+"Loopback only", "the computer itself" and "from a phone" below describe every remote peer but
+a paired device the computer gave full trust (TD-5441), which is treated as the window for all
+of them except `set_device_trust`, `set_phone_permission`, `add_machine` and `start_pairing`.
 
 <!-- verify: client-messages -->
 
@@ -857,7 +866,7 @@ Every message in `ClientMessageT`. "Session" says whether the message carries a 
 | `rotate_remote_token` | — | Replace `remote-token` and drop the remote clients that used it. Paired devices keep their own keys. Machine-wide; a no-op while remote attach is off. The token never crosses the wire. Acked with `setup_state` (TD-5005). |
 | `start_pairing` | — | Show a one-time pairing code for a new phone. Turns remote attach on first when it is off. Loopback only. Acked with `pairing_code`, or the error `pairing_unavailable` when no Tailscale address can be bound (TD-5014). |
 | `cancel_pairing` | — | Drop the active pairing code. Loopback only. Acked with `setup_state` (TD-5014). |
-| `set_device_trust` | — | Give one paired device full trust (`full_trust: true`) or take it away (TD-5441). Loopback only: refused with `loopback_only` from every remote peer, a device with full trust included, in the policy and again in the handler. An unknown device or another computer is `bad_request`; a file that cannot be written, or a newer version's, is `device_trust_failed`. Acked with `setup_state`; that device's own connections are sent a fresh `setup_state` at once. Persists `{user_data_dir}/device-trust.yaml`. |
+| `set_device_trust` | — | Give one paired device full trust (`full_trust: true`) or take it away (TD-5441): it is then treated like the window, but for the verbs that give access (`peer_policy.GRANTING_VERBS`: this one, `set_phone_permission`, `add_machine`, `start_pairing`). Loopback only: refused with `loopback_only` from every remote peer, a device with full trust included, in the policy and again in the handler. An unknown device or another computer is `bad_request`; a file that cannot be written, or a newer version's, is `device_trust_failed`. Acked with `setup_state`; that device's own connections are sent a fresh `setup_state` at once. Persists `{user_data_dir}/device-trust.yaml`. |
 | `remove_remote_device` | — | Forget one paired device and close only its connections. Loopback, or a phone removing its own entry; any other id from a remote peer gets `loopback_only`. An unknown id changes nothing; a file that cannot be written gets `remove_failed`. Acked with `setup_state` (TD-5014). A hub removing itself from another computer uses the same self-removal (TD-5015). With `remove_added: true` from the computer, the MCP servers that device added or changed (its `mcp_servers_added`) are removed first; from a phone the flag does nothing (TD-5279). The device's full trust goes with it, and pairing it again starts without it (TD-5441). |
 | `preview_mcp_import` | — | Read MCP servers out of pasted JSON (`text`: an `mcpServers` or `servers` block or one bare entry; `//` comments and trailing commas allowed) and say what importing would do. Saves and starts nothing. Answered with `mcp_import_preview`. A paired phone needs the `mcp_servers` phone permission (TD-5253). |
 | `import_mcp_servers` | — | Save the chosen servers from the same `text`: `servers` is a list of `{source_name, id, allow_remote, inputs}`. The daemon parses the text again and checks every choice; each token goes to the keychain and `config.yaml` gets `keychain:<entry>`; a server is saved whole or not at all. An id already listed, an off-box server without `allow_remote`, a value still to be typed, or a refused server (`sse`, `ws`, OAuth, `headersHelper`, a `${...}` placeholder in the command or url) is `bad_request` and nothing is written. No error quotes a value. Acked with `setup_state`. Same phone permission (TD-5253). |

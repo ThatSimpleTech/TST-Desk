@@ -22,7 +22,7 @@ from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from .cli import CliError, _print_error, _recv_event, _send, hello_message, resolve_daemon
-from .device_trust import FULL_TRUST_LINES
+from .device_trust import FULL_TRUST_KEPT, FULL_TRUST_LINES
 from .remote_devices import CODE_TTL_SECONDS, write_terminal_qr
 
 # The daemon expires the code on its own; a little slack covers clock skew
@@ -234,6 +234,7 @@ async def _set_trust(ws: Any, device_id: str, full_trust: bool) -> int:
     print(f"{name} now has full trust. From it, without asking this computer, you can:")
     for line in FULL_TRUST_LINES:
         print(f"  - {line}")
+    print(FULL_TRUST_KEPT)
     print(f"Take it away with `tst devices untrust {device_id}` or in Settings.")
     return 0
 

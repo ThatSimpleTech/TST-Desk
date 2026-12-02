@@ -1944,11 +1944,13 @@ replace. Only the in-app scanner and the typed code pair directly.
 call, but some changes need a phone permission switched on at the computer (Settings →
 Phones and devices → "What paired phones may change"), and four acts no permission opens:
 releasing a computer-use Stop, shutting TST Desk down, sending an API key already saved here
-to another server, and changing the mail server without typing the mail password. Full trust
-lifts all of that for one device: it is treated like this computer's own window for
-everything a phone can ask for, with no phone permission needed and those four acts open to
-it. Give it in Settings → Phones and devices → **Full trust…** on the device's row, which
-first lists exactly what it allows, or in a terminal:
+to another server, and changing the mail server without typing the mail password. Others are
+the computer's own: Settings → Configuration, the audit log, folder trust, `tst drain` and the
+rest. Full trust lifts all of that for one device, as the owner asked ("full and complete
+access"): it is treated like this computer's own window, with no phone permission needed,
+those four acts open to it, and the computer's own actions too, except those that give
+access (below). Give it in Settings → Phones and devices → **Full trust…** on the device's
+row, which first lists exactly what it allows, or in a terminal:
 
 ```text
 tst devices                         # the list; a device with it says FULL TRUST since <time>
@@ -1956,14 +1958,22 @@ tst devices trust dev_0123456789ab  # give it (prints what it now allows)
 tst devices untrust dev_0123456789ab
 ```
 
-Each device is given it on its own, and any number may hold it. Only the computer can give or
-take it away: no phone, other computer or device with full trust can, for itself or for
-another device. Taking it away is one press, and the device is under the ordinary rules from
-its next message. Another computer (a device of kind `machine`) cannot be given it. Full
-trust does not open what only the computer itself does: pairing and removing devices, phone
-permissions, Settings → Configuration, the audit log, folder trust, accepting the agent's
-steering edits and removing a model stay on the computer. What the device changes stays
-after full trust is taken away or the device is removed, as for any phone.
+Each device is given it on its own, and any number may hold it. With it, a device may also
+change any key in Settings → Configuration and put the last working `config.yaml` back, read
+and export the audit log, trust a project folder's own instructions (it is shown their whole
+text, as the window is) or stop trusting one, accept or edit the agent's steering edits,
+`drain`, remove a model, look for model servers on this computer, decide what happens to a
+newer version's data, set a turn's own allow and deny rules as `tst run` does, remove paired
+devices and computers, reconnect a computer and cancel a pairing code.
+
+What gives access stays the computer's, for every device, full trust included: giving or
+taking away full trust, switching phone permissions, pairing another computer, and making a
+pairing code for a new device. Each is refused with `loopback_only` ("Only the computer
+itself can give access…") in the policy and again where it is handled, so a device key can
+never mint more trust, devices or computers, for itself or another. Taking full trust away
+is one press, and the device is under the ordinary rules from its next message. Another
+computer (a device of kind `machine`) cannot be given it. What the device changes stays after
+full trust is taken away or the device is removed, as for any phone.
 
 The record is `{user_data_dir}/device-trust.yaml` (readable by you only), never
 `config.yaml` and never a workspace file:

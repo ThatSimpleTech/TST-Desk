@@ -218,6 +218,14 @@ class Hub:
         self, msg: ClientMessage, connection: Any, *, include_address: bool
     ) -> str | None:
         if isinstance(msg, AddMachine):
+            # Checked again here: pairing a computer hands out access, so only
+            # this computer's own window or CLI does it, full trust or not (TD-5441).
+            if not self._ws.peer_view(connection).loopback:
+                return build_error(
+                    "loopback_only",
+                    "Only the computer itself can add or remove computers.",
+                    in_reply_to=msg.type,
+                )
             return self.bridge.start_add(
                 connection, link=msg.link, host=msg.host, port=msg.port, code=msg.code
             )

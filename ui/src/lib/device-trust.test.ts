@@ -39,7 +39,9 @@ import SettingsPane from "./components/SettingsPane.svelte";
 import { openSettings, resetSettings, settings, startSettings } from "./settings.svelte.js";
 import { PHONE_PERMISSIONS } from "./phone-permissions";
 import {
+	COMPUTER_ONLY_KEYS,
 	FULL_TRUST_ACTS,
+	FULL_TRUST_KEPT,
 	NEVER_LIST_KEYS,
 	canHoldFullTrust,
 	fullTrustCopy,
@@ -97,9 +99,13 @@ afterEach(() => {
 });
 
 describe("the words", () => {
-	it("names every phone permission, then the four acts no phone permission opens", () => {
+	it("names every phone permission, the four never-list acts and the computer's own", () => {
 		const keys = FULL_TRUST_ACTS.map((a) => a.key);
-		expect(keys).toEqual([...PHONE_PERMISSIONS.map((p) => p.capability), ...NEVER_LIST_KEYS]);
+		expect(keys).toEqual([
+			...PHONE_PERMISSIONS.map((p) => p.capability),
+			...NEVER_LIST_KEYS,
+			...COMPUTER_ONLY_KEYS,
+		]);
 		expect(NEVER_LIST_KEYS).toEqual(["release_stop", "shutdown", "key_elsewhere", "mail_server"]);
 		const words = Object.fromEntries(FULL_TRUST_ACTS.map((a) => [a.key, a.words]));
 		expect(words.release_stop).toBe("Release a computer-use Stop, even one pressed at this computer.");
@@ -110,15 +116,21 @@ describe("the words", () => {
 		expect(words.mail_server).toBe(
 			"Change the mail server without typing the mail password, so the saved password goes to the new server.",
 		);
+		// The owner's "full and complete access": the computer's own pages too.
+		expect(words.configuration).toContain("Settings → Configuration");
+		expect(words.audit_log).toBe("Read and export the audit log.");
+		expect(words.folder_trust).toContain("Trust a project folder's own instructions");
+		expect(words.drain).toContain("Hold every turn for a restart (drain)");
 	});
 
 	it("says who decides and what stays", () => {
 		const copy = fullTrustCopy("Pixel 8");
 		expect(copy.title).toBe("Give Pixel 8 full trust?");
-		expect(copy.lead).toContain("treated like this computer's own window");
-		expect(copy.points).toContain(
-			"Only this computer can give or take away full trust. No device can give it to itself or to another device.",
+		expect(copy.lead).toContain("treated like this computer's own window, except for giving access");
+		expect(FULL_TRUST_KEPT).toBe(
+			"Only this computer can give access: full trust, phone permissions, pairing another computer, and a pairing code for a new device. No device can give itself or another device full trust.",
 		);
+		expect(copy.points).toContain(FULL_TRUST_KEPT);
 		expect(copy.points).toContain("Removing the device, or pairing it again, ends its full trust.");
 		expect(copy.advice).toBe("Give full trust only to a device that you alone use and keep locked.");
 	});
@@ -230,7 +242,7 @@ describe("this device's own trust", () => {
 describe("a phone's own Settings", () => {
 	const MCP_OFF = "Adding or changing MCP servers from a phone is turned off.";
 
-	it("says it holds full trust and opens the MCP page", () => {
+	it("says it holds full trust and opens the MCP page and trusted folders", () => {
 		const stop = startSettings();
 		try {
 			openSettings("devices");
@@ -239,11 +251,18 @@ describe("a phone's own Settings", () => {
 			expect(root.textContent).not.toContain("The computer gave this device full trust");
 			emit({ this_device_full_trust: true });
 			expect(root.textContent).toContain("The computer gave this device full trust");
+			expect(root.textContent).toContain("except give access");
 			openSettings("mcp");
 			flushSync();
 			expect(root.textContent).not.toContain(MCP_OFF);
 			emit({ this_device_full_trust: false });
 			expect(root.textContent).toContain(MCP_OFF);
+			// The trusted folders list, which only the computer's window showed.
+			openSettings("policy");
+			flushSync();
+			expect(root.querySelector('[aria-label="Trusted project folders"]')).toBeNull();
+			emit({ this_device_full_trust: true });
+			expect(root.querySelector('[aria-label="Trusted project folders"]')).not.toBeNull();
 		} finally {
 			stop();
 			resetSettings();

@@ -11,7 +11,8 @@ export interface FullTrustAct {
 	words: string;
 }
 
-/** Every phone permission, then the four acts no phone permission opens (TD-5301). */
+/** Every phone permission, the four acts no phone permission opens (TD-5301),
+ *  then what only the computer's own window could do before. */
 export const FULL_TRUST_ACTS: FullTrustAct[] = [
 	{
 		key: "mcp_servers",
@@ -39,10 +40,44 @@ export const FULL_TRUST_ACTS: FullTrustAct[] = [
 		words:
 			"Change the mail server without typing the mail password, so the saved password goes to the new server.",
 	},
+	{
+		key: "configuration",
+		words:
+			"Change any setting in Settings → Configuration, or put config.yaml's last working copy back.",
+	},
+	{ key: "audit_log", words: "Read and export the audit log." },
+	{
+		key: "folder_trust",
+		words:
+			"Trust a project folder's own instructions after being shown them in full, or stop trusting one.",
+	},
+	{ key: "steering_edits", words: "Accept or edit the agent's proposed changes to instruction files." },
+	{
+		key: "drain",
+		words:
+			"Hold every turn for a restart (drain), remove a model, look for model servers on this computer, and decide what happens to a newer version's data.",
+	},
+	{ key: "run_permissions", words: "Set a turn's own allow and deny rules, as tst run does." },
+	{ key: "remove_devices", words: "Remove paired devices and computers, and reconnect a computer." },
 ];
 
 /** The four acts no phone permission opens, which full trust does. */
 export const NEVER_LIST_KEYS = ["release_stop", "shutdown", "key_elsewhere", "mail_server"];
+
+/** What only the computer's own window could do, which full trust does too. */
+export const COMPUTER_ONLY_KEYS = [
+	"configuration",
+	"audit_log",
+	"folder_trust",
+	"steering_edits",
+	"drain",
+	"run_permissions",
+	"remove_devices",
+];
+
+/** What full trust never gives, on any device: what hands out access. */
+export const FULL_TRUST_KEPT =
+	"Only this computer can give access: full trust, phone permissions, pairing another computer, and a pairing code for a new device. No device can give itself or another device full trust.";
 
 export interface FullTrustCopy {
 	title: string;
@@ -56,12 +91,11 @@ export function fullTrustCopy(name: string): FullTrustCopy {
 	return {
 		title: `Give ${name} full trust?`,
 		lead:
-			`${name} is then treated like this computer's own window for everything a phone can ask ` +
-			"for, with no phone permission switched on here and no prompt on this computer. " +
+			`${name} is then treated like this computer's own window, except for giving access, ` +
+			"with no phone permission switched on here and no prompt on this computer. " +
 			`Anyone holding ${name} can:`,
 		points: [
-			"Only this computer can give or take away full trust. No device can give it to itself or to another device.",
-			"Pairing and removing devices, phone permissions, Configuration, the audit log and folder trust stay on this computer.",
+			FULL_TRUST_KEPT,
 			"What the device changes stays after you take full trust away or remove the device.",
 			"Removing the device, or pairing it again, ends its full trust.",
 		],

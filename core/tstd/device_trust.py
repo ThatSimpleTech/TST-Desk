@@ -5,17 +5,20 @@ account only, for this I should have full and complete access", and of the
 acts no phone permission opens (owner decision #5, TD-5301): "Everything,
 those 4 included".
 
-A device with full trust is treated like this computer's own window for
-every verb a phone may send: it needs no phone permission, and the acts
-``phone_never`` keeps from every other phone (releasing the computer-use
-stop, ``shutdown``, sending a saved key to another server, changing the
-mail server without the password) are open to it. Each device is given it
-on its own; any number may hold it. Every other device is as before, and
-another computer (``kind: machine``) never holds it.
+A device with full trust is treated like this computer's own window: it
+needs no phone permission, the acts ``phone_never`` keeps from every other
+phone (releasing the computer-use stop, ``shutdown``, sending a saved key
+to another server, changing the mail server without the password) are open
+to it, and so are the computer's own verbs (Configuration, the audit log,
+folder trust, drain and the rest of ``peer_policy.LOOPBACK_VERBS``). Each
+device is given it on its own; any number may hold it. Every other device
+is as before, and another computer (``kind: machine``) never holds it.
 
-Only the computer gives or removes it: ``set_device_trust`` is a loopback
-verb, and its handler checks again, so no device can give itself or another
-device full trust.
+What hands out access stays the computer's for every device, full trust
+included (``peer_policy.GRANTING_VERBS``): giving or removing full trust
+(``set_device_trust``), phone permissions, pairing another computer and
+minting a pairing code. Each is refused in the policy and again in its
+handler, so a device key can never mint more trust, devices or computers.
 
 The record is ``<data dir>/device-trust.yaml``, beside
 ``remote-devices.yaml``: this computer's own state, not a ``config.yaml`` key,
@@ -52,8 +55,10 @@ _FILE_VERSION: Final = 1
 _ID_RE: Final = re.compile(r"^dev_[0-9a-f]{12}$")
 
 # What full trust lets a device do, as ``tst devices trust`` says it: each
-# phone permission (``phone_permissions.CAPABILITIES``), then the four acts no
-# phone permission opens. The window's dialog says the same.
+# phone permission (``phone_permissions.CAPABILITIES``), the four acts no
+# phone permission opens, then the computer's own verbs
+# (``peer_policy.LOOPBACK_VERBS`` and the machine verbs) but those that give
+# access. The window's dialog says the same.
 FULL_TRUST_LINES: Final[tuple[str, ...]] = (
     "add, change and remove MCP servers: programs this computer runs as you, "
     "outside the approval system",
@@ -65,6 +70,20 @@ FULL_TRUST_LINES: Final[tuple[str, ...]] = (
     "shut TST Desk down on this computer; nothing on the device can start it again",
     "send an API key already saved here to another server",
     "change the mail server without typing the mail password; the saved one goes there",
+    "change any setting in Settings > Configuration, or put config.yaml's last working copy back",
+    "read and export the audit log",
+    "trust a project folder's own instructions after being shown them in full, "
+    "or stop trusting one",
+    "accept or edit the agent's proposed changes to instruction files",
+    "hold every turn for a restart (drain), remove a model, look for model servers on this "
+    "computer, and decide what happens to a newer version's data",
+    "set a turn's own allow and deny rules, as `tst run` does",
+    "remove paired devices and computers, and reconnect a computer",
+)
+# What full trust never gives: what hands out access (``peer_policy.GRANTING_VERBS``).
+FULL_TRUST_KEPT: Final = (
+    "Only this computer can give access: full trust, phone permissions, pairing another "
+    "computer, and a pairing code for a new device."
 )
 
 NOT_PAIRED: Final = "No paired device {device_id}."

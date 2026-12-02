@@ -185,7 +185,8 @@ async def test_devices_trust_and_untrust(
         assert await set_device_trust(data_dir, phone.id, True) == 0
         said = capsys.readouterr().out
         assert "Pixel now has full trust." in said
-        # Every phone permission and the four acts no phone permission opens, named.
+        # Every phone permission, the four acts no phone permission opens, and the
+        # computer's own verbs, named; then what stays the computer's.
         for words in (
             "MCP servers",
             "approval prompts off",
@@ -196,6 +197,14 @@ async def test_devices_trust_and_untrust(
             "shut TST Desk down",
             "already saved here to another server",
             "without typing the mail password",
+            # The computer's own verbs (TD-5441, the owner's "full and complete access").
+            "Settings > Configuration",
+            "read and export the audit log",
+            "trust a project folder's own instructions",
+            "(drain)",
+            # And what it never gives.
+            "Only this computer can give access: full trust, phone permissions, pairing "
+            "another computer, and a pairing code for a new device.",
         ):
             assert words in said, words
         assert daemon.device_trust.holds(phone.id)
