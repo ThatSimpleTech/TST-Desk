@@ -183,10 +183,8 @@ def test_one_huge_line_is_read_in_bounded_time_and_left_out(tmp_path: Path) -> N
     assert [e.text for e in feed.events] == ["after the huge one"]
     # Review 2: the cut is listed, not silent.
     (problem,) = feed.problems
-    assert problem.reason == (
-        "read stopped after its last 3.125 MiB inside a long line; "  # TD-5443: was "3 MiB"
-        "that line and anything older left out"
-    )
+    # TD-5443: was "... 3 MiB inside a long line; that line and anything older left out".
+    assert problem.reason == "read stopped after its last 3.125 MiB; older lines left out"
     # The read stops at its byte budget, so the huge line is never even whole.
     assert len(path.read_bytes()) > CODE_FEED_EVENTS * EVENT_LINE_BYTES
 
@@ -747,3 +745,91 @@ def test_other_open_errors_keep_their_own_reason(
     assert [(p.file, p.reason) for p in feed.problems] == [
         ("cards/api-speed.json", "Permission denied")
     ]
+
+
+def _full_line(text_bytes: int = EVENT_LINE_BYTES) -> str:
+    """A valid events line of exactly *text_bytes* bytes."""
+    head = json.dumps({"ts": "2026-12-02T13:00:00Z", "card": "a", "kind": "milestone", "text": ""})
+    line = json.dumps(
+        {
+            "ts": "2026-12-02T13:00:00Z",
+            "card": "a",
+            "kind": "milestone",
+            "text": "a" * (text_bytes - len(head.encode())),
+        }
+    )
+    assert len(line.encode()) == text_bytes
+    return line
+
+
+def test_a_real_loop_that_leads_outside_is_still_a_loop(tmp_path: Path) -> None:
+    # Review of TD-5443: on 3.13+ resolve() left this loop half resolved, outside the folder.
+    feed_dir, out = tmp_path / "feed", tmp_path / "out"
+    (feed_dir / "cards").mkdir(parents=True)
+    out.mkdir()
+    os.symlink(out / "b", out / "a")
+    os.symlink(out / "a", out / "b")
+    os.symlink(out / "a", feed_dir / "cards" / "outloop.json")
+    os.symlink(out / "a", feed_dir / "events.jsonl")
+    feed = read_feed(feed_dir)
+    reasons = {p.file: p.reason for p in feed.problems}
+    assert reasons == {"cards/outloop.json": "a symlink loop", "events.jsonl": "a symlink loop"}
+
+
+def test_a_frame_that_redaction_lengthens_still_fits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review of TD-5443: "ab://a@" goes out as "ab://[REDACTED]@", past a cap measured before.
+    from tstd.daemon import _code_feed_wire
+
+    cap = 60_000
+    monkeypatch.setattr(code_feed, "FRAME_BYTES", cap)
+    grows = ("ab://a@ " * 500)[:4000]
+    for n in range(4):
+        write_card(tmp_path, _card(id=f"c{n}", where=grows, now=grows, next=grows))
+    for _ in range(40):
+        append_event(tmp_path, text=grows[:2000])
+    feed = read_feed(tmp_path)
+    wire = _code_feed_wire(feed)
+    assert len(wire.encode("utf-8")) <= cap
+    assert "[REDACTED]" in wire and any("left out" in p.reason for p in feed.problems)
+
+
+def test_a_line_being_written_does_not_cost_a_milestone(tmp_path: Path) -> None:
+    # A guard, not a repro: the read's 64 KiB blocks already leave room for a line in progress.
+    path = tmp_path / "events.jsonl"
+    path.write_text(
+        (_full_line() + "\n") * 200 + '{"ts": "2026-12-02T13:00:00Z", "te' + "x" * 10_000
+    )
+    feed = read_feed(tmp_path)
+    assert len(feed.events) == CODE_FEED_EVENTS
+    assert [p.reason for p in feed.problems] == [
+        f"{CODE_FEED_EVENTS} lines cut to 2,000 characters"
+    ]
+
+
+def test_a_long_line_being_written_is_named_for_what_happened(tmp_path: Path) -> None:
+    # Review of TD-5443: the cut is at the oldest end, not inside a long line.
+    path = tmp_path / "events.jsonl"
+    path.write_text((_full_line() + "\n") * 400 + '{"ts": "' + "x" * 70_000)
+    feed = read_feed(tmp_path)
+    assert 0 < len(feed.events) < CODE_FEED_EVENTS
+    assert feed.problems[0].reason == "read stopped after its last 3.125 MiB; older lines left out"
+
+
+def test_blank_lines_take_no_place(tmp_path: Path) -> None:
+    # Review of TD-5443 (older than it): line, blank line, x 400 gave 103 milestones.
+    (tmp_path / "events.jsonl").write_text((_full_line(16_000) + "\n\n") * 400)
+    feed = read_feed(tmp_path)
+    assert len(feed.events) == CODE_FEED_EVENTS
+    assert [p.reason for p in feed.problems] == [
+        f"{CODE_FEED_EVENTS} lines cut to 2,000 characters"
+    ]
+
+
+def test_a_line_is_measured_as_written_spaces_included(tmp_path: Path) -> None:
+    # Review of TD-5443: 16,384 B of JSON plus 330 spaces was kept as a 16 KiB line.
+    (tmp_path / "events.jsonl").write_text(_full_line() + " " * 330 + "\n" + _full_line(300) + "\n")
+    feed = read_feed(tmp_path)
+    assert len(feed.events) == 1
+    assert [p.reason for p in feed.problems] == ["1 line over 16 KiB left out"]

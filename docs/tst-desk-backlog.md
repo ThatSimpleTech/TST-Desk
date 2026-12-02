@@ -16102,8 +16102,9 @@ Follow-up from TD-5440's review. Each change to the feed folder pushes the whole
 
 ### TD-5443 — Code feed: three small fixes from TD-5440's review
 
-- [x] A symlink loop is listed as "a symlink loop" on every Python, including 3.13 and later, where it raised `OSError` ELOOP ("Too many levels of symbolic links") rather than `RuntimeError`.
-- [x] The frame cap measures the frame as it is sent: `json.dumps`' spaced separators and the problems list, with room for the lines that say what was left out. A probe was 8,805 B over the 4 MiB cap before.
-- [x] 400 valid lines of exactly 16,384 B give 200 milestones, not 199 and a wrong "inside a long line" problem: the read budget counts each line's newline. The message gives the budget exactly (3.125 MiB, not 3 MiB).
+- [x] A symlink loop is listed as "a symlink loop" on every Python. On 3.13 and later `resolve()` left a loop half resolved, so the open failed with ELOOP ("Too many levels of symbolic links"), or a loop that led outside the folder read "points outside the feed folder". A strict resolve names it on every version.
+- [x] The frame cap measures the frame as it is sent: `json.dumps`' spaced separators and the problems list, with room for the lines that say what was left out. The feed is redacted when it is read, so the scrub on the way out (which can lengthen text, `ab://a@` to `ab://[REDACTED]@`) no longer changes its size. A probe was 8,805 B over the 4 MiB cap before, and one with secret-shaped text 89,414 B over.
+- [x] 400 valid lines of exactly 16,384 B give 200 milestones, not 199 and a wrong "inside a long line" problem: the read budget counts each line's newline. When the budget does stop the read, the problem says so plainly ("read stopped after its last 3.125 MiB; older lines left out"), not that it stopped inside a long line. Blank lines no longer take a milestone's place, and a line is measured with its spaces.
+Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 4.5 ms to 44 ms; a 100-card near-cap feed 72 ms to 713 ms). It runs off the event loop and only when the folder changes; the scrub on the way out still runs as well.
 
 **Size:** 1 · **Status:** Done
