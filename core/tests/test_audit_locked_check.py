@@ -20,7 +20,6 @@ from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import connect as real_connect
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
 from tstd.audit_queries import (
-    ChainBroken,
     export_jsonl,
     export_rows,
     session_spend,
@@ -60,8 +59,8 @@ def test_a_check_that_meets_a_lock_before_the_chain_begins_says_so(db: Path) -> 
             store.record_session_attach("s1", "/ws", 1.0)  # the first chained write: kept
         report = store.verify_chain()
         row = audit_doctor_row(report)
-        with pytest.raises(ChainBroken, match="could not be checked just now"):
-            export_rows(store)
+        rows = export_rows(store)  # never refuses (0.5.14): marked instead
+        assert all(str(r["integrity"]).startswith("integrity: not verified") for r in rows)
     assert report.not_checked is not None and report.waiting == 1
     assert row.status == "fail"
     assert "could not be checked just now" in row.detail and "waiting" in row.detail
@@ -83,7 +82,9 @@ def test_a_check_whose_reconnect_meets_an_exclusive_lock_says_so(
     other = exclusive(db)
     try:
         report = store.verify_chain()
-        with pytest.raises(ChainBroken, match="could not be checked just now"):
+        # Under an exclusive lock the rows cannot be read at all: that is a
+        # read error, not a refusal (the usage export never refuses, 0.5.14).
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
             export_rows(store)
     finally:
         other.rollback()
@@ -125,8 +126,8 @@ def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path
     conn.close()
     store = AuditStore(db)
     try:
-        # Doctor's row names the file now (round 15), so the gate refuses first.
-        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
+        # The kept file cannot be read: a read error, never an integrity refusal.
+        with pytest.raises(SpendUnreadable, match=kept.name):
             export_rows(store)
     finally:
         store.close()
@@ -189,7 +190,7 @@ def test_a_kept_blob_is_an_unreadable_file_not_a_crash(db: Path, tmp_path: Path)
     kept = _kept_with(db, "UPDATE model_calls SET model = x'00ff'")
     store = AuditStore(db)
     try:
-        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
+        with pytest.raises(SpendUnreadable, match=kept.name):
             export_jsonl(store, tmp_path / "out.jsonl")
     finally:
         store.close()
@@ -251,7 +252,8 @@ def test_a_kept_value_of_the_wrong_kind_is_unreadable_to_every_reader_and_doctor
     store = AuditStore(db)
     try:
         # The export's gate is Doctor's row, which now names the file.
-        with pytest.raises(ChainBroken, match=kept.name):
+        # Rows that cannot be read at all still stop it, naming the file.
+        with pytest.raises(SpendUnreadable, match=kept.name):
             export_jsonl(store, tmp_path / "out.jsonl")
         for read in (
             lambda: usage_rollup(store, "day"),

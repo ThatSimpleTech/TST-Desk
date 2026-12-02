@@ -15956,8 +15956,21 @@ Approvals are recorded in a chained `approvals` table (schema v10, the manager's
 ### TD-5426 — An admin and security guide (DOCS-18)
 
 - [ ] `docs/admin-guide.md`: OS matrix and prerequisites, silent install per package, where everything lives per OS, backup, uninstall and full removal, update control and the policy file, proxy and TLS, logs and the support bundle, a hardening checklist, and what of DOCS-13 is planned.
+- [ ] It covers the audit key store as 0.5.14 ships it (TD-5420): the OS keychain, `audit.key` only on a computer with no keychain helper, what each protects against, `audit.keychain-keyed`, outage windows, the exports' `integrity` line, and the no-secret-service limit on Linux. TD-5429 adds its setting to the guide when it ships.
+- [ ] It carries the audit key store rules that ship, one plain sentence each, as `docs/managed-policy.md` ("The audit key store") and README "The promises" word them: (C) "not verified" covers only rows inside a recorded outage window; (D) a locked or timed-out keychain never makes `audit.key`. Rules A and B move with TD-5429.
 
 **Size:** 3 · **Status:** Ready
+
+### TD-5429 — An opt-in data-folder audit key, and switching back to the keychain
+
+Split from TD-5420 by the manager: "The data_folder opt-in and switching becomes its own PR, TD-5429, for 0.5.15 or later." The design as built and reviewed is on branch `td/5429-folder-key`; DECISIONS.md records it in the TD-5420 entries marked as TD-5429's design.
+
+- [ ] `audit.key_store: data_folder` is an opt-in (the default is `keychain`), documented, and a managed policy can lock it; Doctor's no-secret-service fix names it again.
+- [ ] (A) `data_folder` is ignored on a folder the OS keychain already keyed, and Doctor says so.
+- [ ] (B) Switching from `data_folder` to `keychain` checks the folder key's log once, sets it aside as `audit.db.folder-key-<stamp>` with the result in its note, and begins a new log with a new keychain key; Doctor and both exports show the result.
+- [ ] A keychain helper installed after `audit.key` signed a log takes the same switch (in 0.5.14 those rows read as changed once the keychain answers).
+
+**Size:** 5 · **Status:** Ready · **Branch:** `td/5429-folder-key`
 
 ## 0.5.14
 

@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 
 from tests.audit_chain_helpers import assert_set_aside, fill, raw, rehash
+from tests.audit_key_helpers import all_marked
 from tstd.audit import AuditStore
-from tstd.audit_chain import ChainBroken, ChainReport
+from tstd.audit_chain import ChainReport
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_hash import canonical, row_hash, sign
 from tstd.audit_key import IntegrityKey
@@ -116,9 +117,8 @@ def test_export_refuses_rows_whose_signatures_were_nulled(
     raw(db, "UPDATE model_calls SET mac = NULL, key_id = NULL")
     assert audit_doctor_row(store.verify_chain()).status == "fail"
     out = tmp_path / "out" / "usage.txt"
-    with pytest.raises(ChainBroken, match="no signature"):
-        export(store, out)  # type: ignore[operator]
-    assert not out.exists()
+    export(store, out)  # type: ignore[operator]
+    assert all_marked(out)  # the usage export never refuses (0.5.14)
 
 
 def test_rows_whose_key_is_not_here_fail_doctor_and_export(
@@ -134,8 +134,8 @@ def test_rows_whose_key_is_not_here_fail_doctor_and_export(
     assert row.status == "fail"
     assert "could not be checked" in row.detail
     assert row.fix is not None and "Unlock the OS keychain and run Doctor again" in row.fix
-    with pytest.raises(ChainBroken, match="could not be checked"):
-        export_jsonl(store, tmp_path / "usage.jsonl")
+    export_jsonl(store, tmp_path / "usage.jsonl")
+    assert all_marked(tmp_path / "usage.jsonl")
 
 
 def test_an_intact_log_still_exports(store: AuditStore, tmp_path: Path) -> None:
@@ -185,6 +185,6 @@ def test_a_dropped_genesis_table_is_reported_and_inserts_go_on(store: AuditStore
 
 @pytest.mark.parametrize("since", [1e300, float("inf"), -1e300])
 def test_an_unrepresentable_time_on_an_unsigned_row_does_not_break_doctor(since: float) -> None:
-    report = ChainReport(5, None, 1, since, 0, "file")
+    report = ChainReport(5, None, 1, since, 0, "file", unsigned_outside=1)
     row = audit_doctor_row(report)
     assert row.status == "fail" and "carry no signature" in row.detail

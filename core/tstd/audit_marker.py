@@ -19,6 +19,9 @@ keychain was locked does not rely on the file for long.
 
 The file, like ``audit.key``, protects only against someone who cannot write
 the data folder; so does a log that has never run with a usable keychain.
+
+When the record goes to the keychain, the folder also records that the
+keychain keyed it (``audit.keychain-keyed``, :mod:`tstd.audit_key_file`).
 """
 
 from __future__ import annotations
@@ -28,16 +31,14 @@ from pathlib import Path
 from typing import Literal
 
 from . import keychain
-from .audit_key import Answer, blocking, folder_id, keychain_get, publish_private
+from .audit_files import publish_private
+from .audit_key import Answer, blocking, chain_begun_account, keychain_get
+from .audit_key_file import note_keychain_keyed
 from .logging import get_logger
 
 log = get_logger("tstd.audit_marker")
 
 MARKER_FILE = "audit.chain-begun"
-
-
-def chain_begun_account(data_dir: Path) -> str:
-    return f"audit-chain-begun-{folder_id(data_dir)}"
 
 
 AnchorState = Literal["begun", "never", "unknown"]
@@ -78,6 +79,8 @@ def ensure_keychain_anchor(data_dir: Path) -> bool:
     account = chain_begun_account(data_dir)
     answer = keychain_get(account)[0]
     if answer != "missing":
+        if answer == "found":
+            note_keychain_keyed(data_dir)
         return answer == "found"
     try:
         blocking(lambda: keychain.store_audit_secret(account, f"chained {int(time.time())}"))
@@ -87,6 +90,7 @@ def ensure_keychain_anchor(data_dir: Path) -> bool:
             extra={"extra_fields": {"error": type(exc).__name__}},
         )
         return False
+    note_keychain_keyed(data_dir)
     return True
 
 
@@ -100,6 +104,7 @@ def record_chain_begun(data_dir: Path, ask_keychain: bool = True) -> bool:
     if ask_keychain:
         try:
             blocking(lambda: keychain.store_audit_secret(chain_begun_account(data_dir), stamp))
+            note_keychain_keyed(data_dir)
             return True
         except Exception as exc:  # the keychain cannot be used: the file instead
             log.info(

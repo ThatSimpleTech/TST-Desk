@@ -33,14 +33,6 @@ class BadRow:
         return f"{self.table} {where}: {self.why}"
 
 
-class ChainBroken(Exception):
-    """An export was refused because Doctor's audit row fails (TD-5420)."""
-
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
-        self.detail = detail
-
-
 @dataclass(frozen=True)
 class ChainReport:
     """What :meth:`AuditStore.verify_chain` found."""
@@ -65,6 +57,25 @@ class ChainReport:
     #: What SQLite said when audit.db could not be read for the check just now
     #: (another program holding it locked; review round 12): nothing was checked.
     not_checked: str | None = None
+    #: The keychain could not answer because no secret service is running (Linux).
+    no_secret_service: bool = False
+    #: The start of the key store outage this run is in, if it is in one.
+    unavailable_since: float | None = None
+    #: Unsigned rows outside every trusted outage window: a break (rule C).
+    unsigned_outside: int = 0
+    #: The trusted outage windows unsigned rows fell in; ``None`` end: still open.
+    outages: tuple[tuple[float, float | None], ...] = ()
+    #: No keychain helper was found on a folder the keychain keyed, so
+    #: ``audit.key`` is not used (rule D).
+    keyed_without_helper: bool = False
+    #: Lines of ``audit.key-store-outages`` that do not parse, so are ignored (round 4).
+    outage_lines_ignored: int = 0
+    #: Of ``unchecked``: rows signed with ``audit.key`` while this run cannot
+    #: sign and the folder does not record that the keychain keyed it.
+    file_key_unchecked: int = 0
+    #: Audit side files in the data folder that are not regular files (or too
+    #: large to read), so are neither read nor written (review round 5, defect 3).
+    side_files_ignored: tuple[str, ...] = ()
 
     @property
     def ok(self) -> bool:

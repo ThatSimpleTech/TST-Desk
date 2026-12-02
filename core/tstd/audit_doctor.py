@@ -2,21 +2,30 @@
 
 from __future__ import annotations
 
-from datetime import datetime
-
 from .audit_chain import ChainReport
+from .audit_doctor_key import (
+    BROKEN_FIX,
+    KEY_NOT_IN_KEYCHAIN,
+    NO_SERVICE_FIX,
+    UNANCHORED_FIX,
+    key_failures,
+    key_warnings,
+)
 from .audit_tamper import NOTE_FILE, LostAtQuit, TamperNote
 from .audit_verify import UNANCHORED_WHY
 from .protocol import DiagnosticCheck
 
-KEY_NOT_IN_KEYCHAIN = "integrity key not in the OS keychain"
+# Doctor's key-store words live in audit_doctor_key; callers import them from here.
+__all__ = [
+    "KEY_NOT_IN_KEYCHAIN",
+    "NO_SERVICE_FIX",
+    "UNANCHORED_FIX",
+    "audit_doctor_row",
+    "audit_in_memory_row",
+    "audit_unreadable_row",
+]
+
 NOT_CHECKED_IN_MEMORY = "The audit log on disk was not checked this run"
-
-UNANCHORED_FIX = (
-    "Unlock the OS keychain and restart TST Desk, then run Doctor again. Until then the "
-    "rows of these tables cannot be vouched for."
-)
-
 SET_ASIDE_FIX = (
     "Keep each set-aside file as it is: it is the evidence. Find out who could write to "
     "the data folder. TST Desk records in the new audit.db. Once this is dealt with, "
@@ -41,73 +50,6 @@ UNREADABLE_FIX = (
     "evidence. Until then every chat pauses when it starts, and Resume goes on without "
     "its earlier spend. Then run Doctor again."
 )
-
-_BROKEN_FIX = (
-    "Keep this audit.db as it is: it is the evidence. Compare it with a backup to see "
-    "what changed, and find out who could write to the data folder. TST Desk keeps "
-    "recording; new rows chain on from the newest one."
-)
-
-
-def _when(stamp: float | None) -> str:
-    if stamp is None:
-        return ""
-    try:
-        return " since " + datetime.fromtimestamp(stamp).strftime("%Y-%m-%d %H:%M")
-    except (ValueError, OverflowError, OSError):
-        # A stored time no calendar holds: the row is named elsewhere.
-        return ""
-
-
-def _failures(report: ChainReport) -> tuple[list[str], list[str]]:
-    """What makes the row fail, and the fixes for it."""
-    details: list[str] = []
-    fixes: list[str] = []
-    if report.unchecked:
-        details.append(
-            f"{report.unchecked} audit rows could not be checked: their integrity key is not "
-            "available here, so they cannot be vouched for"
-        )
-        fixes.append(
-            "Unlock the OS keychain and run Doctor again. Rows signed on another computer or "
-            "in another data folder can only be checked there"
-        )
-    if report.unsigned:
-        # Unsigned rows cannot be vouched for: a run with no key store writes
-        # them, and so does someone who nulls a MAC and rehashes the rows after
-        # it, which needs no key. Either way they are not evidence.
-        details.append(
-            f"{report.unsigned} audit rows carry no signature{_when(report.unsigned_since)}, "
-            "so they cannot be vouched for: no integrity key could be kept when they "
-            "were written, or they were changed after"
-        )
-        fixes.append(
-            "If no key store was available then, this is expected; otherwise treat these "
-            "rows as changed. Make the OS keychain available so new rows are signed"
-        )
-    return details, fixes
-
-
-def _warnings(report: ChainReport) -> list[str]:
-    warnings: list[str] = []
-    if report.key_source == "file":
-        warnings.append(
-            f"{KEY_NOT_IN_KEYCHAIN}: it is in audit.key in the data folder, so anyone who "
-            "can read that folder can rewrite the log unseen. Make the OS keychain "
-            "available and restart TST Desk to keep new rows' key there"
-        )
-    elif report.key_file_unreadable:
-        warnings.append(
-            f"{KEY_NOT_IN_KEYCHAIN}, and the key file audit.key in the data folder could not "
-            "be read, so new rows are recorded unsigned. It is left as it is: replacing it "
-            "would leave the rows it signed unverifiable. Restore its read permission"
-        )
-    elif report.key_source == "none":
-        warnings.append(
-            f"{KEY_NOT_IN_KEYCHAIN}, nor in the data folder: neither could be used, so "
-            "new rows are recorded unsigned"
-        )
-    return warnings
 
 
 def _named(note: TamperNote) -> str:
@@ -154,7 +96,7 @@ def _set_aside_row(report: ChainReport, rows: str) -> DiagnosticCheck:
         # Never "intact" for a log a lock kept from being read (review round 13).
         now = f"the new log {_not_checked_text(report.not_checked)}"
         fix = f"{base} {NOT_CHECKED_FIX}."
-    elif (failures := _failures(report))[0]:
+    elif (failures := key_failures(report))[0]:
         # Nor for one whose rows cannot be vouched for (review round 14).
         details, fixes = failures
         now = "in the new log, " + "; ".join(details)
@@ -282,11 +224,15 @@ def _chain_row(report: ChainReport) -> DiagnosticCheck:
 
 def _with_warnings(row: DiagnosticCheck, report: ChainReport) -> DiagnosticCheck:
     """``row``, failing, with the key warnings it would otherwise drop."""
-    warnings = _warnings(report)
+    warnings = key_warnings(report)
     if row.status != "fail" or not warnings:
         return row
     detail = row.detail.rstrip(".") + "; " + "; ".join(warnings) + "."
     return DiagnosticCheck(name=row.name, status=row.status, detail=detail, fix=row.fix)
+
+
+def _unanchored_fix(report: ChainReport) -> str:
+    return NO_SERVICE_FIX if report.no_secret_service else UNANCHORED_FIX
 
 
 def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
@@ -311,10 +257,10 @@ def _bare_chain_row(report: ChainReport) -> DiagnosticCheck:
                 f"The audit log {'cannot be vouched for' if unanchored else 'was changed'}: "
                 f"{report.first_bad.describe()} ({rows} before it)."
             ),
-            fix=UNANCHORED_FIX if unanchored else _BROKEN_FIX,
+            fix=_unanchored_fix(report) if unanchored else BROKEN_FIX,
         )
-    details, fixes = _failures(report)
-    warnings = _warnings(report)
+    details, fixes = key_failures(report)
+    warnings = key_warnings(report)
     if details:
         # _with_warnings adds the key warnings.
         return DiagnosticCheck(

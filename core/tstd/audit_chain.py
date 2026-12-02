@@ -28,7 +28,6 @@ is not; anyone holding both the database and the key can rewrite history.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import sqlite3
 import threading
 import time
@@ -36,24 +35,27 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
+from .audit_chain_key import KeyInfo, acquire
 from .audit_hash import (
     HEX64,
     REMOVED,
     UNANCHORED,
-    canonical,
     genesis_message,
     lenient_text,
+    rows_digest,
     sign,
 )
 from .audit_insert import ChainTx
-from .audit_key import Answer, IntegrityKey, known_keys, resolve_key
+from .audit_key import IntegrityKey
+from .audit_key_store import Closing, Window, finish_close, open_window
+from .audit_log_now import log_now
 from .audit_marker import (
     chain_begun_state,
     ensure_keychain_anchor,
     file_anchor_exists,
     record_chain_begun,
 )
-from .audit_report import BadRow, ChainBroken, ChainReport, KeyState
+from .audit_report import BadRow, ChainReport, KeyState
 from .audit_schema import CHAIN_COLUMNS, DATA_COLUMNS, Shape, read_shape
 from .logging import get_logger
 
@@ -67,7 +69,6 @@ __all__ = [
     "V9_TABLES",
     "BadRow",
     "Chain",
-    "ChainBroken",
     "ChainReport",
     "KeyState",
 ]
@@ -113,11 +114,9 @@ class Chain:
         self._conn = conn
         self._data_dir = data_dir
         self._lock = threading.Lock()
-        self._key: IntegrityKey | None = None
-        self._key_file_unreadable = False
-        self._keychain_usable = False
-        self._key_answer: Answer = "unavailable"
-        self._key_looked_up = False
+        self._info: KeyInfo | None = None
+        self._opened = time.time()
+        self._outage_since: float | None = None
         # Tables left without a genesis because this run could not tell
         # whether the log was chained before (the keychain could not be read).
         self.unanchored: set[str] = set()
@@ -129,18 +128,29 @@ class Chain:
         # Set when a genesis was made for a log never chained: the "chain
         # begun" record is written once that genesis is committed (round 17).
         self._begun_to_record = False
+        # The outage window this run closed, until audit.db has a genesis to bind it to.
+        self._closing: Closing | None = None
 
     # ── Key ────────────────────────────────────────────────────────────
 
+    def _key_info(self) -> KeyInfo:
+        # Looked up on first use, in the caller's (worker) thread, before any
+        # row is written: an outage window opens before the first unsigned row.
+        if self._info is None:
+            with self._lock:
+                info = acquire(self._conn, CHAINED_TABLES, self._data_dir, self._opened)
+            self._info = info
+            self._outage_since = info.outage_since
+            self._closing = info.closing
+        return self._info
+
+    @property
+    def closing_window(self) -> Window | None:
+        """The window this run closed and will write once the chain began (round 5)."""
+        return self._closing.window if self._closing is not None else None
+
     def _signing_key(self) -> IntegrityKey | None:
-        # Looked up on first use, in the caller's (worker) thread.
-        if not self._key_looked_up:
-            found = resolve_key(self._data_dir)
-            self._key, self._key_file_unreadable = found.key, found.file_unreadable
-            self._keychain_usable = found.keychain_usable
-            self._key_answer = found.keychain_answer
-            self._key_looked_up = True
-        return self._key
+        return self._key_info().key
 
     def key_state(self) -> KeyState:
         key = self._signing_key()
@@ -201,21 +211,25 @@ class Chain:
         folder = self._data_dir
         if folder is None:
             return
+        if self._closing is not None and finish_close(
+            folder, self._closing, log_now(self._conn, CHAINED_TABLES)
+        ):
+            self._closing = None
         if self._begun_to_record:
             # Only once the genesis is committed (round 17): recorded before,
             # a full disk or a kill in between left the record without the
             # genesis, and every later start called the log's chain removed.
             self._begun_to_record = False
-            record_chain_begun(folder, self._keychain_usable)
+            record_chain_begun(folder, self._key_info().keychain_usable)
             return
         # A genesis or a chained row says the chain began here: a record lost
         # to a crash just after the genesis commit is written again, and one
         # made while the keychain was locked is copied to it once it can be used.
         if bool(genesis) or chained:
-            stored = self._keychain_usable and ensure_keychain_anchor(folder)
+            stored = self._key_info().keychain_usable and ensure_keychain_anchor(folder)
             if not stored and not file_anchor_exists(folder):
                 record_chain_begun(folder, False)  # the keychain cannot, or refused (round 18)
-        elif self._keychain_usable and file_anchor_exists(folder):
+        elif self._key_info().keychain_usable and file_anchor_exists(folder):
             ensure_keychain_anchor(folder)
 
     def _read_genesis(self) -> dict[str, str] | None:
@@ -258,13 +272,16 @@ class Chain:
         folder = self._data_dir
         state = "never"
         if filled and folder is not None:
-            state = chain_begun_state(folder, self._key_answer)
+            state = chain_begun_state(folder, self._key_info().answer)
         if state == "never":
             # Recorded by _begin once this genesis is committed (round 17).
             self._begun_to_record = folder is not None
         else:
-            if state == "unknown":
+            if state == "unknown" and folder is not None:
                 self.unanchored.update(intact)
+                self._outage_since = self._outage_since or open_window(
+                    folder, log_now(self._conn, CHAINED_TABLES)
+                )
                 log.warning(
                     "audit chain not begun: the OS keychain could not say whether this log"
                     " was chained before",
@@ -281,15 +298,7 @@ class Chain:
         for table in intact:
             if state != "never" and table in filled:
                 continue
-            through, digest, _ = self.pre_chain_digest(table, None)
-            mac = sign(key, genesis_message(table, through, digest)) if key else None
-            self._conn.execute(
-                "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
-                " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
-                (table, through, digest, mac, key.key_id if key else None, now),
-            )
-            made[table] = digest
-            self._through[table] = through
+            made[table] = self._insert_genesis(table, key, now)
         return made
 
     def _late_genesis(self, key: IntegrityKey | None, genesis: dict[str, str]) -> dict[str, str]:
@@ -307,16 +316,19 @@ class Chain:
         for table in LATE_TABLES:
             if table in genesis or not self.shape(table).ok or self._has_rows(table):
                 continue
-            through, digest, _ = self.pre_chain_digest(table, None)
-            mac = sign(key, genesis_message(table, through, digest)) if key else None
-            self._conn.execute(
-                "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
-                " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
-                (table, through, digest, mac, key.key_id if key else None, now),
-            )
-            made[table] = digest
-            self._through[table] = through
+            made[table] = self._insert_genesis(table, key, now)
         return made
+
+    def _insert_genesis(self, table: str, key: IntegrityKey | None, now: float) -> str:
+        through, digest, _ = self.pre_chain_digest(table, None)
+        mac = sign(key, genesis_message(table, through, digest)) if key else None
+        self._conn.execute(
+            "INSERT INTO chain_genesis (table_name, through_rowid, digest, mac,"
+            " key_id, created) VALUES (?, ?, ?, ?, ?, ?)",
+            (table, through, digest, mac, key.key_id if key else None, now),
+        )
+        self._through[table] = through
+        return digest
 
     def _has_rows(self, table: str) -> bool:
         return self._conn.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone() is not None
@@ -338,19 +350,7 @@ class Chain:
 
     def pre_chain_digest(self, table: str, through: int | None) -> tuple[int, str, int]:
         """Bound, digest and count of rows up to ``through`` (all when None), a line each."""
-        cols = self.data_columns(table)
-        where = "" if through is None else f" WHERE rowid <= {int(through)}"
-        cur = self._conn.execute(
-            f"SELECT rowid, {', '.join(cols)} FROM {table}{where} ORDER BY rowid"
-        )
-        digest = hashlib.sha256()
-        last = count = 0
-        for row in cur:
-            last = int(row[0])
-            count += 1
-            line = canonical(last, dict(zip(cols, row[1:], strict=True))) + "\n"
-            digest.update(line.encode("utf-8", "surrogatepass"))
-        return (last if through is None else through), digest.hexdigest(), count
+        return rows_digest(self._conn, table, self.data_columns(table), through)
 
     def head(self, table: str) -> str:
         """The hash a new row in ``table`` links to. Never fails on a stored value.
@@ -378,26 +378,18 @@ class Chain:
 
     def verify(self) -> ChainReport:
         """Check every genesis and every chained row; stop at the first bad one."""
-        from .audit_verify import Verifier
+        from .audit_verify import check
 
-        key = self._signing_key()
+        info = self._key_info()
         with self._lock:
             # Begin the chain if no insert has yet, so a fresh log verifies.
-            self._begin(key)
-        ring = known_keys(self._data_dir, key)
-        with self._lock:
-            self._conn.execute("BEGIN")
-            try:
-                with lenient_text(self._conn):
-                    found = Verifier(self, ring).run()
-            finally:
-                self._conn.rollback()
-        return ChainReport(
-            *found,
-            key_source=self.key_state(),
-            key_file_unreadable=self._key_file_unreadable or ring.file_unreadable,
-        )
+            self._begin(info.key)
+        return check(self, info, self._outage_since, self._lock)
 
     @property
     def conn(self) -> sqlite3.Connection:
         return self._conn
+
+    @property
+    def data_dir(self) -> Path | None:
+        return self._data_dir

@@ -9,14 +9,28 @@ first; a table that differs is named and none of its rows are read.
 
 from __future__ import annotations
 
+import threading
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .audit_chain import CHAINED_TABLES, BadRow
-from .audit_hash import HEX16, HEX64, genesis_message, mac_matches, row_hash
-from .audit_key import KeyRing
+from .audit_hash import HEX16, HEX64, genesis_message, lenient_text, mac_matches, row_hash
+from .audit_key import KeyRing, known_keys
+from .audit_key_file import KEYED_FILE, keyed_record_ignored
+from .audit_key_store import (
+    OUTAGES_FILE,
+    Window,
+    ignored_lines,
+    note_seen,
+    outages_file_state,
+    windows,
+)
+from .audit_log_now import log_now
+from .audit_report import ChainReport
 
 if TYPE_CHECKING:
     from .audit_chain import Chain
+    from .audit_chain_key import KeyInfo
 
 Found = tuple[int, BadRow | None, int, float | None, int]
 
@@ -37,19 +51,50 @@ def _is_hex(value: object, pattern: Any) -> bool:
 class Verifier:
     """One pass over every table's genesis and chained rows."""
 
-    def __init__(self, chain: Chain, ring: KeyRing) -> None:
+    def __init__(self, chain: Chain, ring: KeyRing, windows: tuple[Window, ...] = ()) -> None:
         self._chain = chain
         # While the keychain holds this folder's key, only keychain keys
         # vouch for rows: a key in the data folder could have been planted
-        # there. Only while it cannot be used does the file key count.
+        # there. Without one, the file key counts only where it is the key
+        # store (rule D; review round 5, defect 1).
         self._from_keychain = bool(ring.keychain)
-        trusted = ring.keychain if self._from_keychain else (ring.file,) if ring.file else ()
+        folder = (ring.file,) if ring.file is not None and ring.file_trusted else ()
+        trusted = ring.keychain if self._from_keychain else folder
         self._keys = {k.key_id: k for k in trusted}
-        self._folder_key_id = ring.file.key_id if ring.file is not None else None
+        distrusted = ring.file is not None and not folder
+        self._folder_key_id = ring.file.key_id if distrusted and ring.file else None
+        # No key store this run, and no record that the keychain keyed the
+        # folder: rows it signed are not verified, not a break.
+        self._file_unconfirmed = ring.file_unconfirmed and not self._from_keychain
+        self._windows = windows
+        self._used: dict[Window, None] = {}
         self.rows = 0
         self.unsigned = 0
+        self.unsigned_outside = 0
         self.unsigned_since: float | None = None
         self.unchecked = 0
+        #: Of ``unchecked``, rows signed with the unconfirmed ``audit.key``.
+        self.file_key_unchecked = 0
+
+    def outages_used(self) -> tuple[tuple[float, float | None], ...]:
+        """The windows unsigned rows fell in, oldest first; an open one after a closed one.
+
+        Review round 4: a closed and an open window with the same start
+        compared None with a float and raised.
+        """
+        used = sorted(self._used, key=lambda w: (w.start, w.end is None, w.end or 0.0))
+        return tuple((w.start, w.end) for w in used)
+
+    def _in_window(self, table: str, rowid: int | None, when: Any) -> bool:
+        """Whether an outage wrote this row: by its position, never its time (round 3)."""
+        if isinstance(when, (int, float)) and not isinstance(when, bool):
+            stamp = float(when)
+            self.unsigned_since = min(self.unsigned_since or stamp, stamp)
+        for window in self._windows:
+            if window.covers(table, rowid):
+                self._used[window] = None
+                return True
+        return False
 
     def _found(self, bad: BadRow | None) -> Found:
         return self.rows, bad, self.unsigned, self.unsigned_since, self.unchecked
@@ -93,15 +138,18 @@ class Verifier:
     ) -> BadRow | None:
         if mac is None and key_id is None:
             self.unsigned += 1
-            if isinstance(when, (int, float)) and not isinstance(when, bool):
-                stamp = float(when)
-                self.unsigned_since = min(self.unsigned_since or stamp, stamp)
+            if not self._in_window(table, rowid, when):
+                self.unsigned_outside += 1
             return None
         if not _is_hex(mac, HEX64) or not _is_hex(key_id, HEX16):
             return BadRow(table, rowid, "has a malformed signature")
         key = self._keys.get(key_id)
         if key is None:
-            if self._from_keychain and key_id == self._folder_key_id:
+            if key_id == self._folder_key_id and self._file_unconfirmed:
+                self.unchecked += 1
+                self.file_key_unchecked += 1
+                return None
+            if key_id == self._folder_key_id:
                 return BadRow(table, rowid, FOLDER_KEY_WHY)
             if self._from_keychain:
                 return BadRow(table, rowid, "is signed with an integrity key this computer lacks")
@@ -157,3 +205,50 @@ class Verifier:
             self.rows += 1
             prev = digest
         return None
+
+
+def ignored_side_files(folder: Path | None) -> tuple[str, ...]:
+    """The audit side files that are not regular files, or too large, so are ignored (round 5)."""
+    if folder is None:
+        return ()
+    found = [OUTAGES_FILE] if outages_file_state(folder) in ("not_regular", "too_large") else []
+    return (*found, *([KEYED_FILE] if keyed_record_ignored(folder) else []))
+
+
+def check(
+    chain: Chain, info: KeyInfo, outage_since: float | None, lock: threading.Lock
+) -> ChainReport:
+    """Verify ``chain`` in one read transaction, with the keys and windows it trusts.
+
+    A run that reads its key from the keychain records that it did, with
+    the newest rowids then (what bounds a later outage window, rule C).
+    """
+    folder = chain.data_dir
+    ring = known_keys(folder, info.key)
+    with lock:
+        chain.conn.execute("BEGIN")
+        try:
+            with lenient_text(chain.conn):
+                now = log_now(chain.conn, CHAINED_TABLES)
+                outage = outage_since is not None
+                closing = chain.closing_window
+                trusted = windows(folder, ring, outage, now) + ((closing,) if closing else ())
+                verifier = Verifier(chain, ring, trusted)
+                found = verifier.run()
+        finally:
+            chain.conn.rollback()
+    if info.key is not None and info.key.source == "keychain" and folder is not None:
+        note_seen(folder, now)
+    return ChainReport(
+        *found,
+        key_source=info.key.source if info.key is not None else "none",
+        key_file_unreadable=info.file_unreadable or ring.file_unreadable,
+        no_secret_service=info.answer == "no_service",
+        unavailable_since=outage_since,
+        unsigned_outside=verifier.unsigned_outside,
+        outages=verifier.outages_used(),
+        keyed_without_helper=info.keyed_without_helper,
+        outage_lines_ignored=ignored_lines(folder),
+        file_key_unchecked=verifier.file_key_unchecked,
+        side_files_ignored=ignored_side_files(folder),
+    )

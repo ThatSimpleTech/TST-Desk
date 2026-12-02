@@ -22345,6 +22345,641 @@ and a decision with its call by id, so the second call's row and result
 would still be ambiguous there. Two calls alike in one reply is a provider
 fault; showing both runs on their own, in both views, says what is known.
 
+## 2026-11-30 — TD-5420: no secret service, `audit.key_store`, and the export gate (Class B, the manager's decision)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+The 0.5.14 packaged check: on Linux with no keyring running, `secret-tool`
+fails at once ("was not provided by any .service files"). A log upgraded from
+0.5.13 never got its chain over its old rows (the keychain cannot say whether
+it was chained, so by design no genesis is made), Doctor's audit row stayed
+failed, and both exports refused, taking away the usage export those users
+had in 0.5.13.
+
+**Reverted: reading "no secret service" as no keychain.** The first fix
+classified that stderr as `KeychainUnavailable`, so the data folder decided.
+An independent review rejected it: a keyring that is only unreachable for a
+run (no session bus, KeePassXC not yet started) would then mint `audit.key`
+and sign with it, and once the keyring was back Doctor reported the rows
+"changed" for good. The classification is main's again: an unknown answer
+that begins no chain, which heals on the next run that can read the
+keychain. The stderr is now `KeychainNoService`, a plain `KeychainError` to
+every caller (the audit key's answer `no_service` decides exactly as
+`error`), named apart only so Doctor can say what to do.
+
+**The manager's decision**, quoted: "1. Doctor says it plainly: 'No secret
+service is running. Start your keyring once and restart TST Desk, or set
+audit.key_store: data_folder.' Also list it under known limits in the notes.
+2. Add the opt-in `audit.key_store: data_folder` (the default is the
+keychain). It's a deliberate user choice, so it never mints a key by
+accident. Document it in the admin guide, and allow the managed policy file
+to lock it. 3. Don't take away the export. A chain that hasn't begun because
+the key store is unavailable is not tampering. In that case both exports
+still work, with the header saying 'integrity: not verified, key store
+unavailable since <time>'. Refuse an export only when the chain is actually
+broken (a bad link or MAC, or a set-aside tampered file). That keeps 0.5.13's
+usage export working for these users."
+
+- **Doctor.** With the no-service answer, the audit row's fix is exactly that
+  sentence, for an unanchored chain and for unchecked or unsigned rows; its
+  status is unchanged (it still fails: the rows cannot be vouched for). A
+  locked or failing keychain keeps its own text.
+- **`audit.key_store`** (`AuditConfig`, `extra="forbid"`): `keychain`
+  (default) or `data_folder`. Read once when the daemon starts and passed to
+  every `AuditStore` it opens, so the writer and Doctor's reader agree; a
+  change applies at the next start. With `data_folder` the key and the
+  "chain begun" record never consult the keychain: `audit.key` is made if
+  missing (0600, never replaced), the record is `audit.chain-begun`, and the
+  chain begins at once over existing rows, as on a computer with no keychain.
+  Doctor's row is a **warning**, not ✓: "integrity key not in the OS keychain",
+  saying `audit.key_store: data_folder` chose it. A ✓ would claim a protection
+  the folder key does not give (anyone who can write the folder can rewrite
+  the log). A managed policy locks it like any key (generic `lock:` handling).
+- **Switching back to `keychain`.** Before this, a keychain key made for a
+  folder whose rows the folder key signed made those rows fail as "signed
+  with the data-folder key", the review's "changed for good". Now, when the
+  keychain answers that it holds no key for the folder and a readable
+  `audit.key` exists, that key is copied into the keychain first
+  (`audit-folder-key-<folder id>`), then the keychain's own key is made.
+  Verification trusts the copy (never the file) for a table's rows only
+  before the first row the keychain's key signed there, so a folder key
+  planted later, or a row signed with the old key after the switch, still
+  fails. The copy is made only when the keychain also holds no "chain begun"
+  record for the folder (it knows nothing of it): a keychain that lost only
+  its key item copies nothing, so a key planted then is not trusted. The same
+  rule covers a folder whose first runs could not use the keychain (review
+  round 1, item 1 made those rows fail once the keychain held a key): before
+  the keychain knew the folder, the file key was its only protection anyway. Rejected: adopting `audit.key` as the keychain key (a leaked folder
+  key would keep signing new rows), and trusting the folder key by a marker
+  file (anyone who can write the folder could write the marker).
+- **The export gate** (`audit_integrity`). Refused: a bad link, hash or MAC, a
+  genesis that does not hold, a removed marker, a changed table, a log set
+  aside as `tampered`, and, keeping their current handling, one set aside as
+  `damaged` (a file SQLite could not open cannot be told from one damaged on
+  purpose) and a kept file whose spend cannot be read (the export would
+  understate it). A log `audit.db` that could not be read for the check just
+  now still refuses too: nothing was checked, so a break could hide, and the
+  next try checks it. Not verified, handed out: an unanchored chain, a
+  `newer` set-aside (not tampering), and a run in memory. Rows whose key is
+  not here (`unchecked`) are not verified once the folder recorded its key
+  store unavailable, or with `data_folder` (the keychain's key is not read);
+  with the key store answering, they are a break (a made-up key id). With the
+  keychain unreadable, a made-up key id cannot be told from the real one.
+  Unsigned rows are not verified only when this folder recorded its key store
+  unavailable at or before the first of them; otherwise they are a break,
+  since nulling a MAC and rehashing the rows after it needs no key. With a
+  record, a MAC nulled on a later row cannot be told from a row written
+  unsigned, nor can a forged record: stated in the docs.
+- **The time.** `audit.key-store-unavailable` (0600, `unavailable <epoch>`, no
+  secret) in the data folder: written once, the first time a run cannot use
+  the key store (keychain locked, failing or with no secret service; no key
+  to sign with; or the chain-begun record unreadable), never replaced, and
+  removed when the chain begins with a key. A computer with no keychain at all
+  whose folder key works writes none: the folder is its key store.
+- **Where the line goes.** The audit export already has a header: the line is
+  an `integrity` key beside `chain` (JSONL) and a last `integrity` column in
+  the check's rows (CSV). The usage export has none, and scripts read every
+  JSONL line as a record and the CSV's first line as its columns; a line
+  before the rows would break exactly the 0.5.13 export the decision keeps.
+  So it is an `integrity` field on every record (the last CSV column), the
+  same text in each.
+
+## 2026-11-30 — TD-5420: the four audit key store rules (Class B, by the manager's approval)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+An independent security review of the `audit.key_store` change found seven
+issues: the leftover `audit.key` could re-sign keychain rows after a switch
+(the cutoff came from the editable rows); a data-folder writer could set
+`data_folder` and re-sign; one outage record explained nulled signatures
+forever; a whole-second outage time refused an untampered export; switching
+keychain → data_folder → keychain broke the log; a locked keychain still
+minted `audit.key`; and a set-aside file's rows exported as "verified" once
+its note was deleted. Four rules were proposed to the manager, who answered
+"A, B, C and D are all approved as written":
+
+- **(A)** data_folder is ignored when the OS keychain already holds this
+  folder's key or its chain-begun record, and Doctor says so; it applies only
+  to folders the keychain has never keyed.
+- **(B)** Switching data_folder→keychain: the keychain mints a NEW key, and the
+  folder key stays trusted only for rows up to per-table heads recorded in the
+  keychain at the switch. That replaces copying audit.key in, which let the
+  leftover file re-sign. (Replaced by the manager in review round 4 with a
+  set-aside: see that entry below.)
+- **(C)** "Not verified" exports cover only rows written inside a recorded
+  outage window (precise start and end, ended by the next run that reads the
+  keychain). Unsigned rows outside a window are a break, so the export
+  refuses.
+- **(D)** A locked or timed-out keychain stops creating audit.key. Rows are
+  written unsigned during the outage. audit.key is made only with no keychain
+  helper installed (TD-5420 criterion 2) or data_folder.
+
+Also approved: the usage export's per-record `integrity` column, last in the
+CSV ("so 0.5.13 scripts that read columns by position keep working"), a field
+in the JSONL; and "Add each of the four rules to the admin and security guide
+in one plain sentence." There is no admin guide yet (TD-5426), so the four
+sentences are in `docs/managed-policy.md` ("The audit key store"), README "The
+promises" and `docs/configuration.md`, and TD-5426 notes that the guide must
+carry them. This entry supersedes, in the entry above, the copy of
+`audit.key` into the keychain and `audit.key-store-unavailable`.
+
+- **A, when the keychain cannot answer** (no secret service, locked, failing).
+  Decided: the log decides. If any row or genesis carries a signature by a key
+  other than `audit.key`'s (or any signature, with no `audit.key`), another key
+  store signed it, so data_folder is ignored and the run is an outage (rows
+  unsigned in a window): nothing the keychain might hold is re-signed with a
+  folder key. Otherwise data_folder applies and Doctor warns that the keychain
+  could not be asked. Rejected: never applying data_folder while the keychain
+  cannot answer, the strict safe side, because it is exactly the case the
+  manager's scenario and Doctor's no-secret-service fix exist for (a Linux
+  computer with no keyring never answers), so data_folder would never work
+  there. Residual, documented: while the keychain cannot answer, someone who
+  can write the folder can re-sign every row and genesis with their own key;
+  Doctor and the exports then say the key is in the data folder, and the first
+  run that can read the keychain names the rows (A then ignores data_folder).
+  A only reads the keychain; it never writes it. "No keychain helper" counts as
+  "never keyed" (it can hold nothing).
+- **B** as built here (an in-place switch pinned by recorded heads) was
+  replaced by the manager in review round 4; the entry "review round 4" below
+  describes the set-aside that took its place.
+- **C, the windows.** `audit.key-store-outages` (0600), append-only, times as
+  Python `repr` (full precision). `start <t>`: written by an outage run before
+  its first row (the key is looked up before any insert); `t` is when that run
+  started (the module's import time), so a row it stamped before it found the
+  outage is inside (review finding 4). `window <start> <end> <key id> <mac>`:
+  written by the first run that can sign again, `end` being when it opened the
+  log, HMAC-signed with its key; for a keychain key, `start` is first raised to
+  the last time a run read this folder's key from the keychain
+  (`audit-key-store-seen-<folder id>`, written at each start and each chain
+  check). A run that can sign trusts only windows a key it trusts signed; in an outage
+  every window in the file is trusted, as nothing else can be read. Chosen
+  over pinning a window list in the keychain (size, and a list to keep in
+  step) and over a single stamp (finding 3). What can be prevented: a forged
+  or edited window, once a run reads the keychain; an open start moved back
+  over rows a keychain run signed before it last recorded reading the
+  keychain. What cannot: during an outage, a data-folder writer can make a
+  break read "not verified" until the keychain answers; rows a keychain run
+  wrote after its last seen record (its start or last chain check) can be
+  stripped and covered by a forged open window before the next start (the
+  seen time is not written at quit: a keychain write there could hold up the
+  five-second shutdown). Deleting the file makes the rows it covered breaks.
+  Doctor still fails on unsigned rows, naming the window, or calling rows
+  outside every window changed.
+- **D.** In keychain mode `audit.key` is read or made only when the keychain
+  answers "no keychain helper". Locked, timed out, no secret service, any
+  failure, a store the keychain refused, or a key it stored but would not read
+  back: an outage, rows unsigned, and an existing `audit.key` is not used
+  either (a leftover folder key signing post-switch rows would fail them).
+- **Finding 7.** The usage export's `integrity` is per record: a record from
+  a file the check did not cover (a kept file, writes kept in memory, or every
+  file for a run in memory) gets the audit export's downgrade, `integrity: not
+  verified, the rows read from <file> are not chain-checked`, never
+  "verified". An empty export has no record and so no integrity value; it is
+  still refused when the chain is broken. Rejected: a line before the records
+  (breaks 0.5.13 scripts).
+- **Structure.** `audit_key_file` (the file key), `audit_key_store`
+  (windows), `audit_chain_key` (the order A, C/D at key lookup; the round 4
+  set-aside is `audit_folder_switch` and `audit_folder_store`),
+  `audit_doctor_key` (Doctor's key words): split so each module stays under
+  ~400 lines.
+
+## 2026-11-30 — TD-5420: review round 3 of the audit key store rules (Class B, within rules A-D)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+A third independent review of be6aa071 reproduced five defects, on the
+in-process fake keychain. Rules A-D stand as approved; these are
+implementation defects within them. Each has a test in
+`core/tests/test_audit_key_round3.py` that fails on be6aa071 and passes now.
+This entry supersedes, in the entry above, C's window format and C's
+time-based coverage. Findings 1, 2, 4 and 5 fixed rule B's in-place switch;
+the manager replaced that switch in review round 4 (entry below), which
+removed what they added (a failed switch started over, window pinning,
+recorded heads), so only finding 3 stands here. Finding 4's test stays: once
+the keychain holds the key, a window the folder key signed vouches for nothing.
+
+- **3. A window covers rows by their place, not their time.** On be6aa071 a
+  row's `ts` decided whether it fell in a window, and `ts` is as easy to edit as
+  the MAC. Now `start <time> <tops> <marks>` records each table's newest rowid
+  when the outage began (tables with a genesis), and `window <start> <end>
+  <spans> <marks> <key id> <mac>` records per table the rowids the outage wrote
+  (`turns=17:21`: rows 18 to 21; a low of -1 also takes in a genesis made in
+  the outage), signed with the times. An unsigned row is not verified only if
+  its rowid is inside a trusted window's span for its table; the time is used
+  only for the export's wording. The seen record in the keychain now carries
+  the tops too, and a keychain run raises each low end to them, so an edited
+  start cannot reach back over rows a keychain run signed. Rowids belong to
+  one audit.db, and a set-aside starts a new one at 1, so every start, window
+  and seen record also carries `marks`, the first 16 hex of each table's first
+  chained row hash: a line applies only to the audit.db whose marks match (any
+  table's first row still the same), an outage that spans a set-aside writes a
+  start for the new file, and a window from the old file covers nothing in the
+  new one. Rejected: the hash of the window's last row instead (it would also
+  bind the file, but the open start and the seen tops need the file too).
+
+Remaining disclosed gaps, worded as in `docs/configuration.md`:
+
+- During an outage nothing outside the data folder can be read, so that run
+  trusts every window the file holds, and someone who can write the folder can
+  make a break read "not verified" until a run reads the keychain again.
+- Rows a keychain run wrote after it last recorded reading the keychain (its
+  start or its last chain check) can be stripped of their signatures and
+  covered by a forged open window before the next start.
+- A whole `audit.db` made up between runs (every table rewritten from its first
+  row, unsigned) with a forged open window reads as another file, so the last
+  keychain read does not bound it, and the next keychain run calls it not
+  verified (never verified): like deleting the file, which the chain never
+  claimed to detect.
+- While the keychain cannot answer, someone who can write the data folder can
+  re-sign every row and genesis with a key of their own (rule A, unchanged).
+- Deleting the outage file turns the rows it covered into breaks, which is
+  loud, not hidden.
+
+Formats changed from be6aa071, which was never released: be6aa071's
+two-field `start` lines, five-field `window` lines and two-field seen records
+are not read. A window or start in the old format
+covers nothing.
+
+## 2026-11-30 — TD-5420: review round 4: rule B replaced by the set-aside (Class B, the manager's decision)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+A fourth independent review of 8adcb6f9 found seven defects. Five came from
+rule B's in-place data_folder→keychain switch (heads not tied to one audit.db;
+an unreadable switch record reading valid rows as folder-signed; an unreadable
+`audit.key` on the first keychain run minting a key with no switch record;
+pinned junk windows; and defect 4 below); two were robustness bugs. The
+manager: "yes, replace B with the set-aside. It's simpler, and it treats the
+folder-key era like every other set-aside, which is easier to explain and to
+audit. A, C and D stay. One addition, which keeps the old rows worth something:
+at the moment of the switch, run the folder-key chain check once, before
+setting the file aside. Record the result in the set-aside note: 'verified
+with the folder key at <time>: intact' or 'broken at row N'. Doctor and both
+exports then show that result for audit.db.folder-key-<stamp> instead of a bare
+'not chain-checked here'. If the check can't run (audit.key unreadable), say so
+in the note and still set the file aside. Fix the two robustness bugs either
+way." Tests: `core/tests/test_audit_key_round4.py`.
+
+- **The switch.** When: `audit.key_store: keychain`, the keychain answers
+  that it holds neither this folder's key nor its chain-begun record,
+  `audit.key` is there (readable or not), the folder has no
+  `audit.keychain-keyed`, and audit.db's chain has begun. Before the first
+  write or check (`audit_folder_store`, under the set-aside lock): close an
+  open outage window with `audit.key` (as any run that can sign does), run the
+  chain check with `audit.key` alone and the windows it signed, carry every
+  chat's start row over (so a chat resumed after the switch has its parent
+  row), rename audit.db and its `-wal`/`-shm` to
+  `audit.db.folder-key-<UTC stamp>` (0600, through the set-aside machinery),
+  add the note, write `audit.keychain-keyed`, begin a new audit.db; only then
+  is the keychain key made. The note's reason is "the audit key moved from
+  the data folder to the OS keychain, so the log the data-folder key signed
+  was set aside and a new log begun; " and the result: "verified with the
+  folder key at <ISO time>: intact" (with how many rows carry no signature,
+  or are signed with another key, when any), "verified with the folder key at
+  <time>: broken at row N of <table> (<why>)", or "not verified with the
+  folder key: audit.key could not be read, so the chain check could not run
+  at <time>". A crash before the rename changes nothing; after it, the new
+  log has no chain, so no second switch: the key is made at the next start
+  (a crash between the rename and the note: last gap below).
+  While a log the folder key signed is still at audit.db (the rename failed),
+  no key is made and the chain-begun record stays out of the keychain: that
+  run is an outage, and the next start tries again. Removed: the heads file,
+  the keychain switch record, window pinning, `audit_switch.py`; a leftover
+  `audit-folder-key-<folder id>` item is never read.
+- **Doctor: warns** for a folder-key file whose check was intact or could not
+  run, naming the file and the result, with the fix "Nothing was changed: this
+  is the record of moving the audit key to the OS keychain…". Not ok: its rows
+  are read for spend and both exports but are not chain-checked now, and the
+  one check was made with a key anyone who could write the folder could have
+  used. Not fail: it is evidence of an honest switch, and a fail would leave
+  every honest switch failing Doctor until the note is deleted, teaching
+  people to delete notes. **Fails** when the check found it broken.
+- **The export gate: "broken at row N" refuses** the usage export (the audit
+  export still writes, status broken, as for any break). It is a real break:
+  the folder key's own check found it, and before the switch the same log,
+  checked in data_folder, refused the export; switching key stores must not
+  turn a refused log into an exported one. Intact or could not run: both
+  exports work, and a row from that file reads `integrity: not verified, the
+  rows read from audit.db.folder-key-<stamp>: <result>` (the audit export's
+  header says it was checked when the key moved, not here). Never "verified"
+  (finding 7): the file is not checked now and may have changed since.
+- **Robustness.** A rowid in `audit.key-store-outages` longer than 19 digits
+  (a 5000-digit one raised ValueError in `int()` and lost the write), a key id
+  or MAC that is not hex, or any line that does not parse is ignored; Doctor
+  says once how many lines were ignored. Ignoring a line only removes a
+  window, so it never makes a break pass. A closed and an open window with the
+  same start are sorted with the open one last (8adcb6f9 compared None with a
+  float). A new audit.db with no genesis and no rows gets no span when an old
+  outage is closed over it.
+- **Defect 4 (rule A when the keychain cannot answer).** A run that minted a
+  keychain key and wrote no row left the log with no keychain signature, so
+  `data_folder` with the keyring gone signed with the folder key and the log
+  broke for good back on the keychain. Now the folder records
+  `audit.keychain-keyed` (0600) when the keychain first holds its key or
+  chain-begun record, or its folder-key log is set aside, and any run that
+  reads the key there writes it again if it is gone. With it, `data_folder`
+  is ignored (Doctor: "this data folder records that the OS keychain keyed it
+  (audit.keychain-keyed)…") and the run is an outage; `audit.key` is not used
+  either when the keychain helper is gone. What deleting it gains: worded
+  below.
+
+Remaining disclosed gaps, worded as in `docs/configuration.md`:
+
+- During an outage nothing outside the data folder can be read, so that run
+  trusts every window the file holds, and someone who can write the folder can
+  make a break read "not verified" until a run reads the keychain again.
+- Rows a keychain run wrote after it last recorded reading the keychain (its
+  start or its last chain check) can be stripped of their signatures and
+  covered by a forged open window before the next start.
+- A whole `audit.db` made up between runs (every table rewritten from its first
+  row, unsigned) with a forged open window reads as another file, so the last
+  keychain read does not bound it, and the next keychain run calls it not
+  verified (never verified): like deleting the file, which the chain never
+  claimed to detect.
+- While the keychain cannot answer, someone who can write the data folder can
+  re-sign every row and genesis with a key of their own; Doctor and the exports
+  then say the key is in the data folder, and the first run that can read the
+  keychain names the rows.
+- Deleting the outage file turns the rows it covered into breaks.
+- Deleting `audit.keychain-keyed` needs only write access to the folder, and
+  gains no more than the log's own signatures allow: while the keychain cannot
+  answer, `data_folder` then applies only to a log no keychain key has signed
+  yet, and the rows the folder key signs read "signed with the data-folder
+  key" as soon as the keychain answers, which is loud, and the record is
+  written again. Deleting the keychain's chain-begun record needs access to
+  the user's keychain, which also holds the key itself.
+- The folder-key check runs once, at the switch, with a key anyone who can
+  write the folder could have used: "intact" says the log held together under
+  that key then. The note is in the data folder like every set-aside note:
+  someone who can write the folder can change the result it records, or
+  delete it (the file's rows then read "not chain-checked").
+- A crash between the rename and the note leaves the file kept with no note:
+  its rows read "not chain-checked", and Doctor does not name it.
+
+## 2026-11-30 — TD-5420: review round 5 of the audit key store rules (Class B, within rules A-D)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+A fifth independent review of 12eff3dd found five defects; the approved rules
+A, C, D and the replaced B stand. Tests: `core/tests/test_audit_key_round5.py`
+(each fails on 12eff3dd).
+
+- **1. `audit.key` trusted during a keychain outage.** With the keychain
+  locked or no secret service, `known_keys` gave the verifier `audit.key`, so
+  a log re-signed with a planted key read "integrity: verified". Rule D: with
+  `audit.key_store: keychain`, `audit.key` signs only on a computer with no
+  keychain helper, for a folder without `audit.keychain-keyed`, so only then
+  does it vouch for rows or windows (`KeyRing.file_trusted`). With a helper
+  installed, a row or genesis signed with it is a break ("signed with the
+  data-folder key") whether or not the keychain answers. The review asked
+  whether a legitimate case exists: one does. A log signed under
+  `data_folder`, then `keychain` set while the keychain cannot answer: that
+  log is still at audit.db waiting for its switch (no `audit.keychain-keyed`).
+  Its folder-key rows are then not verified, not a break (Doctor fails, naming
+  them; both exports work, not verified), and the first run whose keychain
+  answers sets it aside or, if the keychain keyed the folder, names the rows.
+- **2. Windows bound to their file.** A window closed before the genesis
+  existed was signed with marks `-` and spans from -1, and `-` matched every
+  later audit.db. Now a table's mark names its genesis row (table, bound,
+  digest, time made; `audit_log_now`), known as soon as the chain begins and
+  fixed for the file's life. A window is never written with marks `-`: one a
+  run must close before audit.db has a genesis is kept (spans read before the
+  run's first row) and written when the run's chain begins; this run trusts
+  it meanwhile, since it read the spans itself. A table with no genesis gets
+  no span (its rows are not chained; the genesis made next covers them by
+  digest). A window covers a table's rows only while that table's genesis is
+  the one it recorded. A genesis written in an outage can be covered by a
+  window: it is unsigned for the same reason the outage's rows are. An export
+  of rows whose only protection is an unsigned genesis says
+  `integrity: not verified, key store unavailable from <start> to <end>`, and
+  that is accurate: no key ever signed them. Changed after the window was
+  written (the review's zeroed costs with the digest recomputed), the genesis
+  no longer matches the window, and they are a break; changed before it, they
+  still read "not verified".
+- **3. Side files.** Every audit side file is opened like `audit.key`:
+  regular files only, `O_NONBLOCK` and `O_NOFOLLOW`, type checked before and
+  after opening, read up to a cap (4 MiB for `audit.key-store-outages` and
+  `audit.tampered.json`), and appended to only as a regular file
+  (`audit_files`). The outages file when it is anything else is neither read
+  nor written, recording goes on, and Doctor's `audit` row names it;
+  `audit.keychain-keyed` that is not a regular file does not count as the
+  record and is named; `audit.tampered.json` that is not a regular file is a
+  note that cannot be read ("…is not a regular file, so it was not read"),
+  named, and replaced by the next note written. `audit.key-store-unavailable`
+  no longer exists in this build, so there was nothing to change.
+- **4. A planted `audit.keychain-keyed`.** Rule A: when the keychain answers,
+  it decides. A run whose keychain holds neither this folder's key nor its
+  chain-begun record ignores the record and removes it (left, it would make a
+  later outage run treat the honest folder-key log as keychain-keyed and read
+  its rows as changed); `data_folder` then applies, and with `keychain` the
+  folder key's log is set aside as usual. The record counts only when the
+  keychain cannot answer, including when its helper is gone.
+- **5. "intact" with rows signed with another key.** In a log the folder key
+  signed, every signed row and genesis must verify with it. One signed with
+  another key makes the switch's result "verified with the folder key at
+  <time>: broken at row N of <table> (signed with another key)" (or "the start
+  of <table>'s chain (…)" for a genesis), which Doctor and both exports treat
+  as any "broken at row N".
+- **On main** (the review: the file key trusted while the keychain is
+  unavailable, and the plain read of `audit.tampered.json`): both are the code
+  fixes 1 and 3 change on this branch, so they are fixed here when it merges;
+  main itself is not touched by this change.
+
+Remaining disclosed gaps, worded as in `docs/configuration.md`:
+
+- During an outage nothing outside the data folder can be read, so that run
+  trusts every window the file holds, and someone who can write the folder can
+  make a break read "not verified" until a run reads the keychain again.
+- Rows a keychain run wrote after it last recorded reading the keychain (its
+  start or its last chain check) can be stripped of their signatures and
+  covered by a forged open window before the next start.
+- A whole `audit.db` made up between runs (every table's genesis rewritten,
+  unsigned) with a forged open window reads as another file, so the last
+  keychain read does not bound it, and the next keychain run calls it not
+  verified (never verified): like deleting the file, which the chain never
+  claimed to detect.
+- With `data_folder` in effect while the keychain cannot answer, someone who
+  can write the data folder can re-sign every row and genesis with a key of
+  their own; Doctor and the exports then say the key is in the data folder,
+  and the first run that can read the keychain names the rows.
+- Someone who can write the folder can make that case too, by deleting
+  `audit.keychain-keyed` and planting `audit.key`: the rows then read not
+  verified, never verified, until the keychain answers.
+- A genesis written during an outage is unsigned and is covered by the window
+  like the outage's rows, so the rows before the chain began read
+  `integrity: not verified, key store unavailable from <start> to <end>`. That
+  is accurate: no key ever signed them. Changed before the window was written,
+  they still read so; changed after, the genesis no longer matches the window,
+  and they are a break.
+- Deleting the outage file turns the rows it covered into breaks; so does
+  putting something that is not a regular file at its path.
+- The folder-key check, its note, and a crash between the rename and the note:
+  as worded in the round 4 entry above.
+
+## 2026-12-01 — TD-5420: review round 6 of the audit key store rules (Class B, within rules A-D)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+- **A genesis's creation time is disclosed, not signed.** It names the file
+  in an outage window and is not under the genesis MAC (two empty tables'
+  genesis rows are otherwise identical across set-asides). A folder writer who
+  changes only it, then strips and rehashes the signed rows after it and adds a
+  forged open window, gets "not verified" exports instead of a refusal, with
+  the genesis rows still signed; Doctor still fails. Signing the time would not
+  close the disclosed made-up-file case, which already allows the same, so the
+  gap's wording is widened instead (docs/configuration.md says so).
+- **The switch check makes a late table's genesis first.** A table a later
+  step adds (v10: `approvals`) gets its genesis on a log's next run; a switch
+  on that run called the honest folder-key log broken at the start of that
+  table's chain. The check now makes it inside its own rolled-back
+  transaction, so it writes nothing.
+- **A start row that is not UTF-8 is carried with U+FFFD.** Copied as read
+  into the new log, a planted one made every later write of that chat fail;
+  left out, its rows would have no start row. The set-aside file keeps the
+  original.
+
+## 2026-12-01 — TD-5420: review round 7 of the audit key store rules (Class B, within rules A-D)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+- **The switch runs before the Audit view or export reads a row.** Both read
+  rows before the chain check, which is what ran the switch: an export that was
+  the first audit act after a `data_folder`→`keychain` restart sent the old
+  log's rows out as checked `audit.db`, an edited one as verified.
+- **A log the folder key signed holds a signed row.** A new log holding only
+  unsigned rows (the keychain refused its new key) was set aside again on
+  every start, noted as the folder key's and "intact". Signed by any key, so a
+  swapped `audit.key` still switches and its check names the rows.
+- **A lock is "cannot tell", never "not begun".** Read as "not begun", the
+  first check minted a keychain key with the folder log still in place, and
+  Doctor then failed the honest log for good. Now `switch_due` answers due
+  (the run mints nothing and is an outage) and the switch looks again later.
+- **A deeply nested `audit.tampered.json`** (a plant) raised RecursionError;
+  it now reads as an unreadable note.
+
+## 2026-12-01 — TD-5420: review round 8 of the audit key store rules (Class B, within rules A-D)
+
+*Marked 2026-12-01: this entry describes TD-5429's design (branch
+`td/5429-folder-key`). What 0.5.14 ships of it is in "TD-5420: the
+manager's split", below.*
+
+- **A window the folder key signed on this file also makes it the folder key's
+  log.** Round 7 asked for a signed row; a `data_folder` log that only Doctor or
+  an export touched holds none, only a window signed with `audit.key`, and then
+  never switched and refused for good. Held to the file by its genesis marks, so
+  the new log after a switch never matches the old windows.
+- **At the switch, a lock waits and damage is a break.** Any SQLite error read
+  as "the check could not run" (a warning, the export allowed); that wording is
+  kept for an unreadable `audit.key` only. A lock postpones the switch to a run
+  that can read; other errors record "broken at a page audit.db could not read".
+- **The structure check runs before the switch** in the Audit view and export
+  (a trigger added since the store opened is tampering, not a folder-key log),
+  and if the switch runs during the chain check (a lock cleared), the rows are
+  read again.
+- **The note says "the log at audit.db"**, not "the log the data-folder key
+  signed": after a keyring reset the file may be one the keychain's lost key
+  signed.
+- **Note text that is not UTF-8** (a planted lone surrogate, also on main) is
+  made writable on reading, so writing the note back never raises.
+
+## 2026-12-01 — TD-5420: the manager's split: the narrow fix in 0.5.14, `data_folder` in TD-5429 (Class B, the manager's decision)
+
+The manager: "(a) 0.5.14 ships only the narrow fix for the regression #290
+created: Doctor says plainly that no secret service is running and how to start
+one; no key is ever minted by accident (rule D); exports never refuse just
+because the key store is missing; and records written while it was missing carry
+integrity = 'not verified, key store unavailable' (rule C's outage window, and
+the column goes last). Keep the two robustness fixes and every test for those
+paths. Take out audit.key_store: data_folder, the switch logic, and the
+folder-key set-aside. Put it on its own branch. (b) The data_folder opt-in and
+switching becomes its own PR, TD-5429, for 0.5.15 or later."
+
+The branch as it stood is `td/5429-folder-key`. The entries above marked as
+TD-5429's design stay as its record; this one says what ships.
+
+**In 0.5.14.**
+
+- Doctor's no-secret-service fix: "No secret service is running. Start your
+  keyring once and restart TST Desk." The manager's earlier sentence ended ", or
+  set audit.key_store: data_folder."; only that clause is dropped, since the
+  setting is not in this version.
+- Rule D: a locked, timed-out, failing or no-service keychain never makes or
+  uses `audit.key`; it is made only with no keychain helper installed.
+- Rule C: outage windows bound to row ranges per file, with their file marks.
+- The export gate (refused only on a real break), the `integrity` line in both
+  exports, the usage export's per-record `integrity` column last, and finding 7
+  (a row from a file the check did not cover is never "verified").
+- Robustness: outage lines that do not parse are ignored and named; windows with
+  one start never crash a check; side files are read only as regular files with a
+  size cap; a nested or non-UTF-8 `audit.tampered.json` never raises.
+
+**Out, to TD-5429.** The `audit.key_store` setting and its policy lock; rule A;
+the switch and `audit.db.folder-key-<stamp>` set-aside with its note, Doctor and
+export wording; the re-read after a switch in the Audit view and export; the
+removal of an untrue `audit.keychain-keyed`.
+
+**Kept: `audit.keychain-keyed`.** Rule A used it, and so does rule D. The
+keychain helper is looked up on `PATH`, so a run that only cannot find it reads
+as "no keychain helper", where rule D would make `audit.key` on a folder the
+keychain already keyed: a key minted by accident, whose rows read as changed for
+good once the helper is found again. With the record, that run signs nothing.
+
+**Kept: "cannot tell" for `audit.key` beside a helper.** A row signed with
+`audit.key` is never verified once a helper is installed (round 5, defect 1).
+When the run cannot sign and the folder has no `audit.keychain-keyed`, such rows
+are not verified instead of a break, so no export refuses only because the key
+store is unavailable. This was the "log waiting for its switch" state; without a
+switch it is the log a computer signed before a helper was installed, or a key
+someone planted and a record they deleted. When the keychain answers, they are a
+break.
+
+**Not kept: the structure check before the Audit view and export read.** It
+guarded only the switch that ran ahead of the read. On main every read already
+checks the structure first (`audit_spend.sources`), which
+`test_audit_key_round7.py` pins.
+
+**Left as main has it, for TD-5429.** A keychain helper installed after
+`audit.key` signed a log: once the keychain answers, its key is made and the
+earlier rows read "signed with the data-folder key", so Doctor fails and the
+usage export refuses. Until then Doctor's fixes (start the keyring, make the
+keychain available) lead there. The switch handled this case; it went with the
+switch.
+
+## 2026-12-01 — TD-5420: the usage export never refuses for integrity (the manager's decision)
+
+The manager, for 0.5.14: "The usage export never refuses. It's spend data, not
+the audit record. Whenever rows don't verify (a broken chain, rows read as
+changed, or a key store that's unavailable), it still exports every row, with
+the per-record integrity column saying which ... and Doctor names the cause."
+So `audit_queries._gate` returns the integrity value instead of raising: a real
+break reads "integrity: not verified, the chain check failed" on `audit.db`'s
+records (not "changed since signed": the cause is not always an edit, e.g. a
+removed marker or a damaged set-aside file, and Doctor names it), a check that
+could not read the log says so. Every record carries that word, a kept file's
+adding that it is not chain-checked: the break may be in a kept or set-aside
+file, or the run may record in memory, so no record is spared it (review
+rounds 2 and 3); the word never claims the rows changed. A 0.5.13 user whose log `audit.key` signed before a
+keychain helper was installed keeps the usage export they always had. Rows that
+cannot be read at all (an unreadable kept file, a log held by another program
+while the rows are read) still stop it: there is nothing to write. The audit
+export stays as TD-5421 made it (the manager: "it exports every row, with the
+break named in the header, because the rows are the evidence"), so neither
+export refuses; `ChainBroken` and its handlers are gone.
+
 ---
 
 ### TD-5427: a web view that cannot draw

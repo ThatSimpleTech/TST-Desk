@@ -18,6 +18,7 @@ from tests.audit_chain_helpers import as_build, fill, kept_files, raw
 from tstd.audit import MIGRATIONS, AuditStore, audit_db_path
 from tstd.audit_chain import LATE_TABLES, V9_TABLES
 from tstd.audit_doctor import audit_doctor_row
+from tstd.audit_integrity import VERIFIED
 from tstd.audit_rows import read_all
 from tstd.audit_structure import expected_master, read_master, structure_problem
 from tstd.audit_wire import AuditFilters
@@ -224,7 +225,7 @@ def test_the_export_carries_the_approval_columns(tmp_path: Path, fmt: str) -> No
     finally:
         store.close()
     path = tmp_path / f"out.{fmt}"
-    assert write_export("csv" if fmt == "csv" else "jsonl", chain, found.rows, path) == 1
+    assert write_export("csv" if fmt == "csv" else "jsonl", chain, found.rows, path, VERIFIED) == 1
     if fmt == "jsonl":
         (row,) = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()[1:]]
     else:

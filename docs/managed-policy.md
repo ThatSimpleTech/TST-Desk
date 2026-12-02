@@ -115,6 +115,20 @@ unreadable.
   keeps the computer on one release line: a newer release on another line is
   not offered.
 
+## The audit key store
+
+No policy key sets where the audit log's integrity key is kept: it is the OS
+keychain, or `audit.key` in the data folder on a computer with no keychain
+helper (`docs/configuration.md`, "The audit log's integrity key"). When the key
+store cannot be used:
+
+- "Not verified" exports cover only rows written inside a recorded outage
+  window; an unsigned row outside every window is a break, and the export
+  refuses.
+- A locked or timed-out keychain, or one with no secret service, never makes
+  `audit.key`: rows are written unsigned during the outage, and `audit.key` is
+  made only on a computer with no keychain helper.
+
 ## When it cannot be read
 
 A file that is used but does not parse, has a key this version does not

@@ -1,0 +1,336 @@
+"""Key store rules C and D (TD-5420) and the security review of f216b50f.
+
+The review's findings that apply to what ships, each failing on f216b50f:
+
+1. a key in the data folder re-signs keychain rows.
+3. one outage on a chained log no longer explains later nulled signatures.
+4. an untampered outage run's first row stamped before the outage was found.
+6. a locked keychain mints no audit.key.
+7. a set-aside file's rows never export as "verified" once its note is gone.
+
+Then rule D's record, ``audit.keychain-keyed``: a folder the keychain keyed
+never gets a key minted in it when no keychain helper is found.
+
+The keychain is always a fake (:mod:`tests.audit_key_helpers`).
+"""
+
+from __future__ import annotations
+
+import csv
+import time
+from pathlib import Path
+
+import pytest
+
+from tests.audit_chain_helpers import add_column, kept_files, raw
+from tests.audit_key_helpers import (
+    Keyring,
+    all_marked,
+    chained,
+    forge,
+    jsonl,
+    marked_not_verified,
+    turns,
+    v8_log,
+)
+from tstd import audit_key, audit_key_store, keychain
+from tstd.audit import AuditStore
+from tstd.audit_doctor import audit_doctor_row
+from tstd.audit_integrity import NOT_VERIFIED, VERIFIED
+from tstd.audit_key_file import KEYED_FILE, file_mint
+from tstd.audit_key_store import OUTAGES_FILE
+from tstd.audit_outage_lines import parse_time
+from tstd.audit_queries import _COLUMNS, export_csv, export_jsonl
+from tstd.audit_tamper import NOTE_FILE
+from tstd.audit_verify import FOLDER_KEY_WHY
+
+OUTAGE = "integrity: not verified, key store unavailable "
+
+
+# ── Finding 1: a key in the data folder cannot re-sign ──────────────────
+
+
+def test_f1_a_data_folder_key_rewriting_keychain_rows_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A keychain row re-signed with a planted audit.key is named; nothing exports."""
+    db = tmp_path / "audit.db"
+    chained(db, monkeypatch).gone = False
+    planted = file_mint(tmp_path / audit_key.KEY_FILE)
+    assert planted is not None
+    raw(db, "UPDATE turns SET tokens = 999 WHERE id = 3")
+    store = AuditStore(db)
+    try:
+        forge(db, store, "turns", 3, planted)
+        report = store.verify_chain()
+        assert report.first_bad is not None, "f216b50f called this verified"
+        assert (report.first_bad.table, report.first_bad.rowid) == ("turns", 3)
+        assert report.first_bad.why == FOLDER_KEY_WHY
+        assert "was changed" in audit_doctor_row(report).detail
+        marked_not_verified(store, tmp_path, "turns row 3")
+    finally:
+        store.close()
+
+
+# ── Findings 3 and 4, rule C: outage windows ─────────────────────────────
+
+
+def test_f3_an_old_outage_does_not_explain_later_nulled_signatures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "audit.db"
+    ring = chained(db, monkeypatch)
+    store = AuditStore(db)  # one outage on a chained log
+    try:
+        turns(store, 5)
+    finally:
+        store.close()
+    ring.gone = False
+    store = AuditStore(db)  # healthy again: rows signed, the window closed
+    try:
+        turns(store, 6, 7)
+        assert export_jsonl(store, tmp_path / "ok.jsonl") == 1
+        assert jsonl(tmp_path / "ok.jsonl")[0]["integrity"].startswith(OUTAGE)
+    finally:
+        store.close()
+    raw(db, "UPDATE turns SET tokens = 999 WHERE id = 6")
+    store = AuditStore(db)
+    try:
+        forge(db, store, "turns", 6, None)
+        export_jsonl(store, tmp_path / "marked.jsonl")  # never refuses (0.5.14)
+        assert all_marked(tmp_path / "marked.jsonl")
+        report = store.verify_chain()
+        assert report.first_bad is None and report.unsigned_outside == 2
+        assert "outside any recorded key store outage" in audit_doctor_row(report).detail
+        marked_not_verified(store, tmp_path, "outside any recorded key store outage")
+    finally:
+        store.close()
+
+
+def test_f4_a_row_stamped_before_the_outage_was_found_still_exports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window starts when the run started, in full precision, not at a whole second."""
+    db = tmp_path / "audit.db"
+    chained(db, monkeypatch)
+    started = time.time() - 10.0
+    monkeypatch.setattr(audit_key_store, "RUN_STARTED", started, raising=False)
+    store = AuditStore(db)
+    try:
+        # A model call this run stamped before its first write found the outage.
+        store.append_model_call("s1", 1, "brain", "m", 5, 0, 5, 0.25, ts=started + 5.0)
+        assert export_jsonl(store, tmp_path / "u.jsonl") == 2  # f216b50f refused it
+        report = store.verify_chain()
+        assert report.unsigned and not report.unsigned_outside
+        assert report.unavailable_since == started
+    finally:
+        store.close()
+    (line,) = (tmp_path / OUTAGES_FILE).read_text().splitlines()
+    assert line.startswith(f"start {started!r} ") and ",turns=4" in line
+    assert all(r["integrity"].startswith(OUTAGE + "since ") for r in jsonl(tmp_path / "u.jsonl"))
+
+
+def test_rule_c_a_forged_window_vouches_for_nothing_once_the_keychain_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A window line no trusted key signed is passed over: nulled rows stay a break."""
+    db = tmp_path / "audit.db"
+    ring = chained(db, monkeypatch)
+    ring.gone = False
+    with (tmp_path / OUTAGES_FILE).open("a") as f:
+        f.write(f"window 0.0 {time.time() + 1e6!r} turns=-1:1000000 - {'0' * 16} {'0' * 64}\n")
+    raw(db, "UPDATE turns SET tokens = 999 WHERE id = 3")
+    store = AuditStore(db)
+    try:
+        forge(db, store, "turns", 3, None)
+        marked_not_verified(store, tmp_path, "outside any recorded key store outage")
+    finally:
+        store.close()
+
+
+def test_rule_c_a_moved_start_is_raised_to_the_last_keychain_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An open start moved before the last healthy run cannot reach back over its rows.
+
+    Neither its time nor its rows: with every table's top dropped (``-``), each
+    low end is raised to the newest rowid the last keychain read recorded.
+    """
+    db = tmp_path / "audit.db"
+    ring = chained(db, monkeypatch)
+    seen = parse_time(ring.items[audit_key.seen_account(tmp_path)].split(" ")[1])
+    assert seen is not None
+    with (tmp_path / OUTAGES_FILE).open("a") as f:
+        f.write("start 1.0 - -\n")
+    ring.gone = False
+    store = AuditStore(db)
+    try:
+        report = store.verify_chain()
+        assert report.ok
+    finally:
+        store.close()
+    window = (tmp_path / OUTAGES_FILE).read_text().splitlines()[-1].split(" ")
+    assert float(window[1]) == seen
+    assert window[3] == "-", "no row the last healthy run saw is inside"
+
+
+# ── Finding 6, rule D ────────────────────────────────────────────────────
+
+
+def test_f6_a_locked_keychain_mints_nothing_and_writes_inside_a_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "audit.db"
+    ring = chained(db, monkeypatch)
+    ring.gone = False
+    ring.locked = True
+    store = AuditStore(db)
+    try:
+        turns(store, 5)
+        row = store._conn.execute("SELECT mac, key_id FROM turns WHERE id = 5").fetchone()
+        assert row == (None, None)
+    finally:
+        store.close()
+    assert not (tmp_path / audit_key.KEY_FILE).exists(), "f216b50f minted audit.key here"
+    assert (tmp_path / OUTAGES_FILE).read_text().startswith("start ")
+    ring.locked = False
+    store = AuditStore(db)
+    try:
+        report = store.verify_chain()
+        assert report.first_bad is None and report.unsigned == 1 and not report.unsigned_outside
+        assert "was changed" not in audit_doctor_row(report).detail
+        assert export_csv(store, tmp_path / "u.csv") == 1
+    finally:
+        store.close()
+    with (tmp_path / "u.csv").open(newline="") as f:
+        assert next(csv.DictReader(f))["integrity"].startswith(OUTAGE + "from ")
+
+
+# ── Finding 7: a set-aside file's rows are not chain-checked ─────────────
+
+
+def test_f7_a_set_aside_files_rows_never_export_as_verified(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "audit.db"
+    ring = chained(db, monkeypatch)
+    ring.gone = False
+    add_column(db, "turns", "extra TEXT")
+    store = AuditStore(db)
+    try:
+        store.append_session("s1", "/ws", time.time())
+        store.append_model_call("s1", None, "brain", "m", 5, 0, 5, 0.25, ts=time.time())
+    finally:
+        store.close()
+    (kept,) = kept_files(db)
+    (tmp_path / NOTE_FILE).unlink()
+    raw(kept, "UPDATE model_calls SET cost = 0.01")
+    store = AuditStore(db)
+    try:
+        assert export_csv(store, tmp_path / "u.csv") == 2
+    finally:
+        store.close()
+    with (tmp_path / "u.csv").open(newline="") as f:
+        reader = csv.reader(f)
+        header = next(reader)
+        rows = [dict(zip(header, r, strict=True)) for r in reader]
+    assert header[-1] == "integrity" and tuple(header) == _COLUMNS
+    by_source = {r["source"]: r["integrity"] for r in rows}
+    assert by_source["audit.db"] == VERIFIED
+    assert by_source[kept.name] == (
+        f"{NOT_VERIFIED}, the rows read from {kept.name} are not chain-checked"
+    )
+
+
+def test_the_integrity_column_is_last_in_the_usage_csv(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = tmp_path / "audit.db"
+    chained(db, monkeypatch).gone = False
+    store = AuditStore(db)
+    try:
+        export_csv(store, tmp_path / "u.csv")
+    finally:
+        store.close()
+    with (tmp_path / "u.csv").open(newline="") as f:
+        header = next(csv.reader(f))
+    assert header[-2:] == ["source", "integrity"]
+    assert header[:-2] == [
+        "session_id", "turn_id", "tier", "model", "prompt_tokens", "cached_prompt_tokens",
+        "completion_tokens", "cost", "is_classifier", "ts", "worker_id", "parent_call_id",
+    ]  # fmt: skip
+
+
+# ── Rule D: no key minted on a folder the keychain keyed ─────────────────
+
+
+def _keyed_without_rows(db: Path, monkeypatch: pytest.MonkeyPatch) -> Keyring:
+    """A keychain key minted for this folder by a run that wrote no row."""
+    v8_log(db)
+    ring = Keyring(monkeypatch)
+    ring.gone = False
+    store = AuditStore(db)
+    try:
+        assert store._chain.key_state() == "keychain"
+    finally:
+        store.close()
+    assert (db.parent / KEYED_FILE).exists(), "recorded when the key was minted"
+    return ring
+
+
+def _no_helper(ring: Keyring) -> None:
+    ring.broken["audit-"] = keychain.KeychainUnavailable("no keychain helper")
+
+
+def test_no_keychain_helper_on_a_keychain_keyed_folder_signs_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The helper is found on PATH: a run that cannot find it mints no audit.key."""
+    db = tmp_path / "audit.db"
+    ring = _keyed_without_rows(db, monkeypatch)
+    _no_helper(ring)
+    store = AuditStore(db)
+    try:
+        turns(store, 5)
+        report = store.verify_chain()
+        assert report.key_source == "none" and report.keyed_without_helper
+        assert "audit.keychain-keyed" in audit_doctor_row(report).detail
+    finally:
+        store.close()
+    assert not (tmp_path / audit_key.KEY_FILE).exists()
+    ring.broken.clear()
+    store = AuditStore(db)
+    try:
+        report = store.verify_chain()
+        # The outage's rows waited unanchored; the keychain run's genesis covers them.
+        assert report.first_bad is None, report.first_bad
+        assert not report.unsigned_outside and report.key_source == "keychain"
+        assert export_jsonl(store, tmp_path / "u.jsonl") == 1
+    finally:
+        store.close()
+
+
+def test_deleting_the_keychain_keyed_record_gains_only_a_loud_break(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The disclosed gap: audit.key is then made, and its rows read as changed later."""
+    db = tmp_path / "audit.db"
+    ring = _keyed_without_rows(db, monkeypatch)
+    (tmp_path / KEYED_FILE).unlink()  # what a data-folder writer can do
+    _no_helper(ring)
+    store = AuditStore(db)
+    try:
+        turns(store, 5)
+        assert store.verify_chain().key_source == "file"
+    finally:
+        store.close()
+    ring.broken.clear()
+    store = AuditStore(db)
+    try:
+        report = store.verify_chain()
+        assert report.first_bad is not None and report.first_bad.why == FOLDER_KEY_WHY
+        assert audit_doctor_row(report).status == "fail"
+        marked_not_verified(store, tmp_path, "data-folder key")
+    finally:
+        store.close()
+    assert (tmp_path / KEYED_FILE).exists(), "the next keychain run records it again"

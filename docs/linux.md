@@ -51,6 +51,20 @@ still handshake and run the keyless `local` preset.
 
 ---
 
+**Known limit: no secret service running.** Without a keyring on the session
+bus (or with no session bus), `secret-tool` fails at once, and TST Desk cannot
+tell that from a keyring that is only not started yet, so it keeps nothing in
+the data folder in its place. An audit log upgraded from 0.5.13 then stays
+unchained over its old rows: Doctor's `audit` row fails with "No secret service
+is running. Start your keyring once and restart TST Desk.", and the usage and
+audit exports still work, marked `integrity: not verified, key store
+unavailable since <time>`. Starting the keyring once and restarting begins the
+chain and closes that outage window (rows written during it stay "not
+verified", from its start to its end). A locked keyring is the same outage: no
+`audit.key` is made.
+
+---
+
 ## 3. File permissions
 
 `sessions.json`, `port.json`, and `remote-token` are written `chmod 0600`.

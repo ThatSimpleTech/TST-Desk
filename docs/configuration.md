@@ -1628,18 +1628,57 @@ and its non-NULL values) and signed with an HMAC key kept in the OS keychain
 under an account of its own for each data folder,
 `audit-integrity-key-<first 16 hex of SHA-256 of the folder's absolute path>`.
 It is made the first time a row is written, and only when the keychain answers
-that the account is empty: any other failure never replaces it (that run uses
-`audit.key` if there is one, or records unsigned). The shared
+that the account is empty: any other answer never replaces it. The shared
 `audit-integrity-key` of the first chained builds is still read, so their rows
 verify. While the keychain holds the key, a row signed with any other key
 fails, including a key in the data folder.
 
-When the keychain cannot be used (none on this computer, locked, or slow to
-answer) the key is `audit.key` in the data folder, created owner-only and never
-replaced once it exists, and Doctor's `audit` row warns "integrity key not in
-the OS keychain": anyone who can read the data folder, or a backup of it, then
-has the key. An `audit.key` that cannot be read is left as it is; rows are
+Only on a computer with no keychain helper at all is the key `audit.key` in
+the data folder, created owner-only and never replaced once it exists, and
+Doctor's `audit` row warns "integrity key not in the OS keychain": anyone who
+can read the data folder, or a backup of it, then has the key. A keychain that
+is locked, slow to answer, has no secret service, or fails is an outage: no
+`audit.key` is made or used, and rows are recorded unsigned in an outage window
+(below). An `audit.key` that cannot be read is left as it is; rows are
 recorded unsigned and Doctor says the key file could not be read.
+
+Once the keychain has keyed a folder (made its key, or stored its chain-begun
+record), the folder records that in `audit.keychain-keyed` (0600), and any
+start that reads the key from the keychain writes it again if it is gone. The
+keychain helper is looked up on `PATH`, so a run that only cannot find it looks
+like a computer with none: with this record, no `audit.key` is made, used or
+trusted, rows are recorded unsigned in an outage window, and Doctor's `audit`
+row says "this data folder records that the OS keychain keyed it
+(audit.keychain-keyed)". Only a regular file counts; anything else at that
+path (a FIFO, a link, a folder) is ignored, and Doctor names it. Someone who
+can write the folder can delete the record: a run that finds no helper then
+makes `audit.key`, and its rows read as changed once the keychain is used
+again, which is loud, not hidden.
+
+`audit.key` vouches for rows only where it signs: on a computer with no
+keychain helper, for a folder without that record. With a keychain helper
+installed, a row or genesis signed with it is never verified. When the
+keychain answers, or the folder has that record, it is a break ("signed with
+the data-folder key"). When the keychain cannot answer and the folder has no
+record, those rows are not verified: Doctor's
+`audit` row fails ("N audit rows are signed with the key in the data folder
+(audit.key), which does not vouch for rows while a keychain helper is
+installed, and the OS keychain could not be used, so they cannot be vouched
+for") and both exports work, marked not verified. A log that `audit.key` signed
+before a keychain helper was installed is in that position: once the keychain
+answers, TST Desk makes its key there and the earlier rows read as changed, so
+Doctor fails; the usage export still writes those rows, marked "changed since
+signed". Moving such a log over is not part
+of this version (TD-5429 in the backlog).
+
+On Linux, `secret-tool` fails at once when no secret service is running on the
+session bus ("was not provided by any .service files", D-Bus `ServiceUnknown`)
+or there is no session bus ("Cannot autolaunch D-Bus"). That is not read as "no
+keychain on this computer": the keyring may only be unreachable for this run
+(KeePassXC not yet started, a run with no session bus). It is an outage, like
+a locked keychain: an upgraded log's chain does not begin over its old rows,
+and Doctor's `audit` row fails with "No secret service is running. Start your
+keyring once and restart TST Desk." Both exports still work meanwhile (below).
 
 When the chain first begins in a data folder (once its first genesis is
 saved), that is recorded in the keychain (`audit-chain-begun-<folder id>`), or, without one, in
@@ -1681,7 +1720,7 @@ alone whose schema version this build does not know is set aside as
 `audit.db.newer-<stamp>` (below).
 
 What recording promises: a missing or locked key store never stops it. When
-neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
+the key store cannot be used, rows are recorded unsigned in an outage window
 and Doctor's `audit` row says so. It does not promise to survive every lock,
 crash or full disk. A write that meets a lock or busy error anywhere (a turn
 with its model calls, a tool call, a session starting or reattaching) is kept
@@ -1691,7 +1730,7 @@ runs; Doctor says how many are waiting, the chat is told its write is kept
 and retried (not that nothing is recorded), and at most 10,000 are kept. If
 `audit.db` cannot even be read for Doctor's check (another program holds it
 locked), Doctor's `audit` row fails saying the log could not be checked just
-now, with how many wait, and the export refuses until it can be. When TST
+now, with how many wait, and the usage export marks its rows not verified. When TST
 Desk quits it tries them once more, waiting a fraction of a second on a lock so
 quitting stays inside its five-second shutdown limit. Any it still cannot write
 are lost: only their count and the time (no row data) go into
@@ -1737,10 +1776,108 @@ Doctor checks the chain and names the first bad row. Its row fails for rows it
 cannot vouch for: unsigned rows (since someone who changes a row could leave it
 unsigned too) and rows whose key is not available (unlock the keychain and run
 Doctor again; rows signed in another data folder or on another computer can
-only be checked there). The usage export refuses whenever Doctor's row fails
-for the rows themselves (writes lost at a quit, a full disk or past the 10,000
-do not stop it: they are not in the file to check); otherwise it holds the model calls of `audit.db` and every kept file, each
-row naming its file in a `source` column, so it adds up to the usage report.
+only be checked there).
+
+The usage export never refuses for integrity (the manager's decision for
+0.5.14: it is spend data a 0.5.13 user could always export, not the audit
+record). Every row is written with a per-record `integrity` value (the last CSV
+column), and Doctor names the cause. When the chain is actually broken (a row
+that fails its link, hash or signature, a genesis that does not hold, a chain
+marker removed, a table whose columns changed, a log set aside as changed
+(`tampered`) or one SQLite could not open (`damaged`)), the value is
+"integrity: not verified, the chain check failed" on every record (the break
+may be in a kept or set-aside file; Doctor names where), and a kept file's
+records add that they are not chain-checked. When `audit.db` cannot be read for the
+check at all (another program holds it), it says so. The audit export never
+refuses either: it writes every row and names the break in its header, because
+the rows are the evidence. Only rows that
+cannot be read at all stop it: a kept file whose spend cannot be read (the
+export would understate it), or `audit.db` held by another program while the
+rows themselves are read. Writes lost
+at a quit, a full disk or past the 10,000 do not stop it: they are not in the
+file to check. When the key store could not be used to verify the rows, the
+export works and says so: a chain that could not begin over an upgraded log's
+rows because the keychain could not say whether it was chained, rows whose key
+is not readable here while this run is in a key store outage, and unsigned
+rows written inside a recorded outage window. Rows whose key is not here while
+the key store answered are a break.
+
+"Not verified" covers only rows written inside a recorded outage window; an
+unsigned row outside every window is a break, which the usage export marks
+"the chain check failed". Outage
+windows are lines in `audit.key-store-outages` (0600) in the
+data folder, only ever appended to, times in full precision. A window covers
+rows by their place in the log, never by their time, since a row's time is as
+easy to edit as its signature. The first run of an outage writes `start <time>
+<tops> <marks>` before its first row: `tops` is each table's newest row number
+then, so the outage's rows are the ones after; `marks` tells which `audit.db`
+that was (16 hex naming each table's genesis row: its table, bound, digest and
+time made), and `time`, when that run started, is shown in the export. Later runs of the same outage leave
+it open, unless `audit.db` was set aside and started again, which numbers its
+rows from 1: they then write a `start` for the new file. The first run that
+can sign again (reads its key from the keychain, or `audit.key` where it is
+the key store) closes it with `window <start> <end>
+<spans> <marks> <key id> <mac>` before its first row: `spans` is, per table,
+the row numbers the outage wrote (from the start's top to the newest row then),
+`marks` the file's, `end` when that run opened the log, signed (HMAC) with its
+key. A window covers a table's rows only while that table's genesis is the one
+it recorded: in another `audit.db`, or after that genesis was edited, it covers
+nothing. It is never written without marks: when `audit.db` has no genesis yet
+(an upgraded log whose chain an outage could not begin), the window is written
+once the run's chain begins, and a table with no genesis gets no span (its
+rows are not chained yet; the genesis made next covers them by its digest).
+A genesis written during an outage is unsigned and is covered by the window
+like the outage's rows, so the rows before the chain began read
+`integrity: not verified, key store unavailable from <start> to <end>`. That
+is accurate: no key ever signed them. Changed before the window was written,
+they still read so; changed after, the genesis no longer matches the window,
+and they are a break. With a
+keychain key, each table's first row in the window and the start time are first
+raised to the newest row and the time when a run last read this folder's key
+from the keychain (`audit-key-store-seen-<folder id>`, written at each start
+and each chain check), so a start someone edited cannot reach back over rows a
+keychain run signed. A run that can sign trusts only windows a key it trusts
+signed (once the keychain holds the key, never one signed with `audit.key`);
+a forged or edited line vouches for nothing, so the rows it would cover stay a
+break. Unsigned rows outside every trusted window's rows are a break, since
+nulling a signature and rehashing the rows after it needs no key. What cannot
+be prevented: during an outage nothing outside the data folder can be read, so
+that run trusts every window the file holds, and someone who can write the
+folder can make a break read "not verified" until a run reads the keychain
+again; rows a keychain run wrote after it last recorded reading the keychain
+(its start or its last chain check) can be stripped of their signatures and
+covered by a forged open window before the next start; and a whole `audit.db`
+made up between runs (every table's genesis rewritten, unsigned, or only
+each genesis's unsigned creation time changed) with a forged open window reads
+as another file, so the last keychain read does not
+bound it, and the next keychain run calls it not verified (never verified):
+like deleting the file, which the chain never claimed to detect. Deleting the
+outage file turns the rows it covered into breaks. A line that is not one TST
+Desk writes (a row number past 19 digits, a field out of place) is ignored and
+never stops a write or a check; Doctor's `audit` row says, once, how many lines
+were ignored. Ignoring a line only takes a window away, so it never makes a
+break pass. The file is opened only as a regular file, never waiting on it and
+never through a link, and read only up to 4 MiB; anything else at its path (a
+FIFO, a link, a device, a larger file) is neither read nor written, recording
+goes on (the outage's rows then read as changed), and Doctor's `audit` row
+names it. `audit.tampered.json` is read the same way (up to 4 MiB); anything
+else there is a note that cannot be read, which Doctor names.
+
+A log set aside as written by a newer TST Desk is not tampering either: the
+export works, not verified. The export holds the model calls of `audit.db` and
+every kept file, each row naming its file in a `source` column, so it adds up
+to the usage report, and what the check could say for that row's file in an
+`integrity` column, the last one: `integrity: verified` (`integrity: verified,
+with the key in the data folder` for the folder key), `integrity: not verified,
+key store unavailable since <ISO-8601 UTC time>` (an outage still open) or
+`from <time> to <time>` (one that ended), or another reason. A row from a kept
+file (`audit.db.tampered-*`, `audit.db.damaged-*`, `audit.db.newer-*`) or the
+writes kept in memory is never "verified", since no check covers it now:
+`integrity: not verified, the rows read from <file> are not chain-checked`. It
+is a field of every record, last in the CSV and a field of every JSONL record,
+not a line before them, so a script that read the 0.5.13 export by column
+position reads this one. An empty export has no record, so it carries no
+integrity value; it is still refused when the chain is broken.
 An `audit.db` whose `schema_migrations` names a version this build does not
 know (a newer TST Desk migrated it, for example before a downgrade and
 "Continue with a backup", or someone wrote the row), in a folder not marked
@@ -1758,7 +1895,8 @@ A run whose audit log is in memory says the file was not checked; its row
 still fails while the note names a set-aside or a file on disk cannot be read,
 so marking the folder newer does not turn a failure into a warning. Its export
 holds the files on disk and this run's rows (source "this run (in memory)"),
-and refuses only when that row fails for the rows themselves. An edit,
+marked not verified, and refuses only when the note names a log set aside as
+changed or damaged, or a file on disk cannot be read. An edit,
 insertion, deletion or renumbering of any row but the newest in the current
 `audit.db` is detected; removing the newest rows, or the file, is not, a kept
 file's own rows are not checked, and anyone with the database and the key can
@@ -1853,7 +1991,9 @@ written. The file starts with the chain check:
 
 - JSONL: the first line is `{"chain": {"status": …, "detail": …, "first_bad": …,
   "rows_checked": …, "unsigned": …, "unchecked": …, "set_aside": […],
-  "checked_sources": […], "unchecked_sources": […], "checked_at": …}}`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
+  "checked_sources": […], "unchecked_sources": […], "checked_at": …},
+  "integrity": …}`, where `integrity` is the usage export's line (above), or
+  `integrity: broken`; every later line is one row (`ts` in ISO-8601 UTC, `kind`,
   `session_id`, `tool`, `decision_class`, `decision`, `allowed_by`,
   `approval_outcome`, `approver_kind`, `approver`, `approval_ts` (ISO-8601
   UTC), `tool_call_id`, `worker_id`, `parent_call_id` (TD-5423: a child's
@@ -1862,7 +2002,7 @@ written. The file starts with the chain check:
   started, separated by spaces; empty otherwise),
   `summary`, `source`, `id`, `detail`).
 - CSV: the first line names the check's columns (`chain_status`,
-  `chain_detail`, …) and the second holds its values; the third is the rows'
+  `chain_detail`, …, `integrity`) and the second holds its values; the third is the rows'
   header and every later line a row, with `detail` as JSON. There is no `#`
   comment line: spreadsheets have no comment syntax and would show one as data
   anyway, while two plain rows read as a small table above the big one. A
