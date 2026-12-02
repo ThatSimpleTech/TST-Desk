@@ -116,6 +116,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "extract_attachment",
         "fork_from",
         "get_charter",
+        "get_code_feed",
         "get_hooks",
         "get_instruction_stack",
         "get_preset_roles",

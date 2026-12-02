@@ -111,15 +111,19 @@ MACHINE_PEER_VERBS: frozenset[str] = frozenset(
         # TD-5131: the chip count for a staged PDF, DOCX or XLSX. It reads
         # only the bytes it is handed, stores nothing and starts no turn.
         "extract_attachment",
+        # TD-5440: the Code feed. It only reads this computer's feed folder;
+        # a hub shows it to its own windows under this computer's name.
+        "get_code_feed",
         # Only for its own device id; the existing pairing gate checks that.
         "remove_remote_device",
     }
 )
 
-# What a hub forwards for a bridged id: the same list less the self-removal.
+# What a hub forwards for a bridged id: the same list less the self-removal
+# and the Code feed, which names no session (the hub asks for it itself).
 # ``list_sessions`` is answered from the hub's cache, never forwarded per
 # call; it is listed so the UI's copy of this set matches the spec.
-FORWARDED_VERBS: frozenset[str] = MACHINE_PEER_VERBS - {"remove_remote_device"}
+FORWARDED_VERBS: frozenset[str] = MACHINE_PEER_VERBS - {"remove_remote_device", "get_code_feed"}
 
 # Approvals are never queued while a lane connects (A.8): a late approve
 # could land after the person stopped expecting it. An answer to a question

@@ -5,6 +5,11 @@ and last-seen, asks for the computer's own ``session_list`` (every 30 s,
 on connect, and 1 s after a row event on a lane), and carries approvals
 sent while no lane is open. Answers on one socket arrive in send order,
 so ``routes`` says who each ``session_list`` or ``error`` is for.
+
+It also asks for the computer's Code feed, on connect and every 30 s
+(TD-5440). That answer is a ``code_feed``, or an ``error`` whose
+``in_reply_to`` is ``get_code_feed`` from a computer that predates the
+feed, so it never takes a place in ``routes``.
 """
 
 from __future__ import annotations
@@ -16,15 +21,19 @@ from collections.abc import Awaitable, Callable, Coroutine
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from pydantic import ValidationError
+
 from .bridge_link import UpstreamLink
 from .bridge_wire import rewrite_from_remote
 from .logging import get_logger
 from .machines import MachineRecord
-from .protocol import MachineStatus, MachineSummary, scrub_wire_json
+from .protocol import CodeFeed, MachineStatus, MachineSummary, scrub_wire_json
 
 log = get_logger("tstd.bridge")
 
 _LIST_SESSIONS = json.dumps({"type": "list_sessions"})
+_GET_CODE_FEED_TYPE = "get_code_feed"
+_GET_CODE_FEED = json.dumps({"type": _GET_CODE_FEED_TYPE})
 
 
 @dataclass(frozen=True)
@@ -76,6 +85,8 @@ class MachineHost(Protocol):
         self, machine: MachineState, rows: list[dict[str, Any]], requester: Any
     ) -> None: ...
 
+    def set_feed(self, machine: MachineState, payload: str) -> None: ...
+
     def machines_changed(self) -> None: ...
 
     def wake_lanes(self, mch: str) -> None: ...
@@ -89,6 +100,10 @@ class MachineState:
         self._host = host
         self.link: UpstreamLink | None = None
         self.rows: list[dict[str, Any]] = []
+        # TD-5440: the last code_feed from this computer, ready for viewers,
+        # and whether a request for it is unanswered on the control link.
+        self.feed: str | None = None
+        self._feed_asked = False
         self.status: MachineStatus = "connecting"
         self.detail: str | None = None
         self.routes: deque[Route] = deque()
@@ -138,6 +153,7 @@ class MachineState:
             self._refresh.cancel()
             self._refresh = None
         self.routes.clear()
+        self._feed_asked = False
         if link is not None:
             self.status, self.detail = link.status, link.detail
             if self.status == "connected":
@@ -164,6 +180,13 @@ class MachineState:
         if link.send(_LIST_SESSIONS):
             self.routes.append(Route(None))
 
+    def refresh_feed(self) -> None:
+        """Ask for the computer's Code feed (one request in flight at a time)."""
+        link = self.link
+        if link is None or not link.is_open or self._feed_asked:
+            return
+        self._feed_asked = link.send(_GET_CODE_FEED)
+
     def debounce_refresh(self) -> None:
         if self._refresh is not None:
             return
@@ -187,7 +210,9 @@ class MachineState:
 
     async def _on_open(self) -> None:
         self.routes.clear()
+        self._feed_asked = False
         self.refresh(force=True)
+        self.refresh_feed()
         self._host.wake_lanes(self.mch)
 
     async def _on_frame(self, frame: dict[str, Any]) -> None:
@@ -201,7 +226,16 @@ class MachineState:
             if out is not None:
                 self._host.set_rows(self, out.get("sessions") or [], None)
             return
+        if kind == "code_feed":
+            self._feed_asked = False
+            self._take_feed(frame)
+            return
         if kind != "error":
+            return
+        if frame.get("in_reply_to") == _GET_CODE_FEED_TYPE:
+            # Its TST Desk predates the Code feed: say so, not an empty feed.
+            self._feed_asked = False
+            self._host.set_feed(self, self._stamp(CodeFeed(unsupported=True)))
             return
         head = self.routes.popleft() if self.routes else None
         if head is None or head.viewer is None:
@@ -216,3 +250,19 @@ class MachineState:
         if out.get("session_id") is None and head.session_id is not None:
             out["session_id"] = head.session_id
         await self._host.deliver(head.viewer, scrub_wire_json(json.dumps(out)))
+
+    def _take_feed(self, frame: dict[str, Any]) -> None:
+        try:
+            feed = CodeFeed.model_validate(frame)
+        except ValidationError:
+            log.info(
+                "a paired computer sent a code feed this build cannot read",
+                extra={"extra_fields": {"machine": self.mch}},
+            )
+            return
+        self._host.set_feed(self, self._stamp(feed))
+
+    def _stamp(self, feed: CodeFeed) -> str:
+        """The feed as this hub's viewers see it: under the computer's name."""
+        update = {"machine": self.mch, "machine_name": self.name, "seq": 1}
+        return scrub_wire_json(feed.model_copy(update=update).model_dump_json())

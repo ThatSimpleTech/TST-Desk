@@ -823,6 +823,25 @@ class WorktreeConfig(BaseModel):
         return value
 
 
+class CodeFeedConfig(BaseModel):
+    """Where the Code section reads its feed (TD-5440), machine-wide.
+
+    ``folder`` holds ``cards/*.json`` and ``events.jsonl``, written by any
+    tool; empty is ``code-feed/`` in the data dir. TST Desk only reads it.
+    """
+
+    folder: str = ""
+
+    @field_validator("folder")
+    @classmethod
+    def _absolute(cls, value: str) -> str:
+        if value.strip() and not Path(value.strip()).expanduser().is_absolute():
+            raise ValueError(
+                f"code_feed.folder must be an absolute path (or start with ~), not {value!r}"
+            )
+        return value
+
+
 class SessionConfig(BaseModel):
     """On-disk session event-log window (TD-2901).
 
@@ -1997,6 +2016,7 @@ class ModelConfig(BaseModel):
     provider_retry: ProviderRetryConfig = Field(default_factory=ProviderRetryConfig)
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     worktree: WorktreeConfig = Field(default_factory=WorktreeConfig)
+    code_feed: CodeFeedConfig = Field(default_factory=CodeFeedConfig)
     computer_use: ComputerUseConfig = Field(default_factory=ComputerUseConfig)
     judgments: JudgmentsConfig = Field(default_factory=JudgmentsConfig)
     remote: RemoteConfig = Field(default_factory=RemoteConfig)

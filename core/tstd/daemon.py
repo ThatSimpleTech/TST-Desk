@@ -80,6 +80,7 @@ from .boundary_config import (
 from .browser import BrowserDriver, BrowserError, browser_driver_from_config, normalize_hit
 from .card_write import save_tier_values
 from .chat_history import restorable_history
+from .code_feed import FeedWatcher, resolve_folder
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
@@ -330,6 +331,7 @@ from .protocol import (
     CheckPresets,
     ClientMessageT,
     CloseWorktree,
+    CodeFeed,
     CommandEntry,
     CommandList,
     CompactContext,
@@ -377,6 +379,7 @@ from .protocol import (
     ForkFrom,
     GetAuditRows,
     GetCharter,
+    GetCodeFeed,
     GetConfigEditor,
     GetHooks,
     GetInstructionStack,
@@ -1566,6 +1569,11 @@ class Daemon:
             phone_never=lambda msg: never_refusal(msg, self.config),
         )
         self._cu_server: Any = None
+        # TD-5440: the Code feed folder, followed while the daemon runs.
+        self._code_feed = FeedWatcher(
+            lambda: resolve_folder(self.config.code_feed.folder, self.data_dir),
+            self._push_code_feed,
+        )
         # TD-4835: keychain presence cache — see _credential_is_stored.
         self._stored_probe_cache: dict[str, bool] = {}
         # Shared across sessions so the kill-switch is process-wide.
@@ -3418,6 +3426,9 @@ class Daemon:
         if await asyncio.to_thread(cu_stopfile.stop_engaged):
             self.set_computer_use_killed(True, write_file=False)
         self._tasks.append(asyncio.create_task(self._cu_stop_watch(), name="cu-stop-watch"))
+        self._tasks.append(
+            asyncio.create_task(self._code_feed.run(self._shutdown_event), name="code-feed")
+        )
         # TD-5294: probe the sandbox once off the loop, so the first shell
         # call and approval card read a cached answer.
         self._tasks.append(
@@ -4033,6 +4044,24 @@ class Daemon:
             return
         if changed:
             await self._push_job_list()
+
+    async def _push_code_feed(self, feed: CodeFeed) -> None:
+        """Send a changed Code feed to every viewer (TD-5440). Never raises."""
+        try:
+            await self.ws_server.broadcast(
+                scrub_wire_json(feed.model_dump_json()), audience="viewers"
+            )
+        except Exception:
+            log.exception("failed to push the code feed")
+
+    async def _handle_get_code_feed(self, connection: Any) -> str:
+        """This computer's feed; a viewer also gets each paired computer's copy."""
+        if connection is not None and self.ws_server.peer_view(connection).viewer:
+            for payload in self.hub.bridge.cached_feeds():
+                with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+                    await connection.send(payload)
+        feed = await self._code_feed.snapshot()
+        return scrub_wire_json(feed.model_dump_json())
 
     async def _push_job_list(self) -> None:
         """Broadcast the job list to every viewer (TD-5015). Never raises."""
@@ -5428,6 +5457,9 @@ class Daemon:
 
         if isinstance(msg, ListJobs):
             return await self._handle_list_jobs()
+
+        if isinstance(msg, GetCodeFeed):
+            return await self._handle_get_code_feed(_connection)
 
         if isinstance(msg, SaveJob):
             return await self._handle_save_job(msg)
