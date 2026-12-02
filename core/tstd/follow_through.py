@@ -155,6 +155,10 @@ _OWN_WORK = (
     "verify",
     "wire",
     "write",
+    "analyse",
+    "analyze",
+    "re-run",
+    "start",
 )
 _SPANISH_OWN_WORK = (
     "revisar",
@@ -191,7 +195,9 @@ def _gerunds(verbs: tuple[str, ...]) -> set[str]:
         forms.add(verb + "ing")
         if verb.endswith("e") and not verb.endswith("ee"):
             forms.add(verb[:-1] + "ing")
-        if re.fullmatch(r"[^aeiou]*[aeiou][bdgmnprt]", verb):
+        # run -> running, debug -> debugging, rerun -> rerunning. An extra
+        # form for a verb that does not double ("editting") matches nothing.
+        if re.search(r"[^aeiou][aeiou][bdgmnpt]$", verb):
             forms.add(verb + verb[-1] + "ing")
     return forms
 
@@ -201,31 +207,63 @@ _OWN_GERUND = "|".join(sorted(map(re.escape, _gerunds(_OWN_WORK)), key=len, reve
 #: "Next:", "Next step:", "Next up:", "Next step -", and the Spanish forms.
 _NEXT_LEAD = (
     r"^_?(?:next(?: step| up| action)?|siguiente(?: paso)?|pr[oó]ximo paso)_?"
-    r"\s*(?::_?|\s[-\u2014\u2013])\s*"
+    r"\s*(?::_?|\s[-\u2014\u2013]|[\u2014\u2013])\s*"
 )
 _NEXT_LINE = re.compile(_NEXT_LEAD + rf"(?:(?:{_OWN_VERB})\b|x to (?:{_OWN_VERB})\b)")
 #: "The next step is to run the suite." / "The remaining work is ensuring ...".
 _NEXT_IS = re.compile(
     r"^(?:the )?(?:only )?(?:next|remaining) (?:step|work) is "
     rf"(?:to (?:{_OWN_VERB})\b|(?:{_OWN_GERUND})\b)"
+    rf"|^(?:el )?(?:siguiente|pr[oó]ximo) paso es (?:{_OWN_VERB})\b"
 )
-#: Verbs a person owns: shipping, deciding, paying, and what cannot be undone.
+#: What a person owns, matched on the raw text from the "Next" paragraph to the
+#: end of the reply (inline code, quotes and fenced blocks included): shipping,
+#: deciding, paying, signing in, what cannot be undone, production, and the
+#: person themself. Stems catch every form ("merging", "migration", "approval");
+#: a word that merely starts the same way ("payload", "postgres") is a miss, the
+#: safe direction.
 _PERSON_OWNS = re.compile(
-    r"\b(?:merge|deploy|release|publish|ship|push|approve|decide|choose|pick|pay|buy"
-    r"|purchase|order|sign|submit|send|email|post|delete|remove|drop|reset|restart"
-    r"|reboot|migrate|roll ?back|uninstall|review)\w*\b"
+    r"\b(?:merg|deploy|releas|publish|approv|decid|decision|choos|choice|purchas"
+    r"|submit|delet|remov|restart|reboot|migrat|uninstall|review|rollback|roll back"
+    r"|rollout|production|credential|password|passcode|registrar|installer|invoice"
+    r"|account|login|log in|sign in|sign-in|signoff|sign-off|2fa|mfa|api key|secret"
+    r"|kubectl)"
+    r"|\b(?:ship|push|pick|pay|buy|sign|send|sent|email|e-mail|post|drop|reset|force"
+    r"|prod|click|tap)(?:s|es|ed|ped|ing|ping|ment|ments)?\b"
+    r"|\brm\s+-"
+    # The person: "your password", "test it yourself".
+    r"|\b(?:you|your|yours|yourself|yourselves)\b"
+    # Spanish.
+    r"|\b(?:fusion|desplieg|despleg|publica|publiq|lanza|lanz[oó]|aprob|aprueb|decid"
+    r"|decisi|elig|eleg|escog|pag[aáoóuéü]|compr[aáoóeé]|firm|env[ií][aáoóeé]|mand[aáoóeé]"
+    r"|borr|elimin|reinici|migra|producci|contraseñ|cuenta)"
+    r"|\b(?:tu|tus|usted|ustedes|vos)\b",
+    re.IGNORECASE,
 )
 _LIST_LINE = re.compile(r"^\s*(?:[-*+\u2022]|\d+[.)])\s")
+#: A raw line that holds a "Next" or "remaining" lead.
+_RAW_LEAD = re.compile(r"\b(?:next|remaining|siguiente|pr[oó]ximo)\b", re.IGNORECASE)
+
+
+def _raw_tail(raw: str) -> tuple[str, str]:
+    """The raw text from the last paragraph with a "Next" lead to the end, and that line."""
+    blocks = re.split(r"\n\s*\n", raw.strip())
+    for index in range(len(blocks) - 1, -1, -1):
+        lines = [line for line in blocks[index].splitlines() if _RAW_LEAD.search(line)]
+        if lines:
+            return "\n\n".join(blocks[index:]), lines[-1]
+    return raw, ""
 
 
 def _next_line(sentence: str, raw: str) -> str | None:
     """ "next:" when *sentence* is a closing "Next: <own work>" line, else ``None``."""
     if not (_NEXT_LINE.match(sentence) or _NEXT_IS.match(sentence)):
         return None
-    if _PERSON_OWNS.search(sentence):
+    tail, lead = _raw_tail(raw)
+    if _PERSON_OWNS.search(tail):
         return None
     lines = [line for line in raw.strip().splitlines() if line.strip()]
-    if lines and _LIST_LINE.match(lines[-1]):
+    if _LIST_LINE.match(lead) or (lines and _LIST_LINE.match(lines[-1])):
         return None
     return "next:"
 

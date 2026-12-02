@@ -70,6 +70,7 @@ FOLLOW_THROUGH_INSTRUCTION = (
     "Follow-through check. Tools are off for this reply. "
     "Your reply announced a next step but made no tool call. "
     "Carry on with the step you announced (answer CONTINUE), or answer DONE or BLOCKED. "
+    "If that step is the user's to take, or needs their go-ahead, answer BLOCKED. "
     f"{_CHECK_LABELS}"
 )
 
