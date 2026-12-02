@@ -240,3 +240,39 @@ async def test_the_same_call_cut_at_the_cap_again_and_again_pauses(tmp_path: Pat
     await runner.cancel()  # type: ignore[attr-defined]
     assert "repeated" in _pause_reason(session)
     assert len(_brain_calls(mock)) <= 4
+
+
+async def test_answering_the_nudge_with_a_call_and_talking_again_pauses(tmp_path: Path) -> None:
+    # Final review: a reply that announces a step, a follow-through answered
+    # with a tool call (not run, no tools offered), then the same reply again.
+    # Each round reset the windows and the call was never noted: 80 rounds,
+    # 161 model calls, no tool run and no pause.
+    session, mock, runner = await _run(tmp_path, [_say(ANNOUNCES), _echo("x")] * 40)
+    await wait_for_state(session, "paused", 60.0)
+    await runner.cancel()  # type: ignore[attr-defined]
+    assert "repeated" in _pause_reason(session)
+    assert len(_brain_calls(mock)) <= 8
+
+
+def test_only_a_named_step_opens_fresh_windows() -> None:
+    from tstd.progress_guard import ProgressGuard
+
+    guard = ProgressGuard()
+    for _ in range(MODEL_CALL_WINDOW):
+        guard.note_model_call()
+    guard.note_follow_through("read the notes", named=False)
+    guard.note_check_continued()
+    assert guard.before_model_call() == "check"
+    guard.note_follow_through("extract the actions")
+    guard.note_check_continued()
+    assert guard.before_model_call() == "proceed"
+
+
+def test_the_done_check_sending_back_opens_fresh_windows() -> None:
+    from tstd.progress_guard import ProgressGuard
+
+    guard = ProgressGuard()
+    for _ in range(MODEL_CALL_WINDOW):
+        guard.note_model_call()
+    guard.note_sent_back()
+    assert guard.before_model_call() == "proceed"

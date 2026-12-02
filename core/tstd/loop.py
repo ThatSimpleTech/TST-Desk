@@ -502,7 +502,7 @@ async def _progress_check_gate(
             return "stop"
         checked = "end" if stop_check is None else await stop_check.at_turn_end(messages)
         if checked == "retry":
-            guard.note_check_continued()
+            guard.note_sent_back()
             return "proceed"
         if checked == "stopped":
             await _finish_stopped_turn(session, tier, turn_start, tracker)
@@ -3327,9 +3327,9 @@ async def agent_loop(
                             guard.note_reply()
                         # A call cut at the output cap is still a call: a model
                         # repeating it is going round (TD-5438 review).
+                        # By name only: the cut point moves with the reply.
                         cut_notes = [
-                            (str(call["name"]), str(call["arguments"]), False)
-                            for call in cut_calls.values()
+                            (str(call["name"]), "<cut>", False) for call in cut_calls.values()
                         ]
                         guard.note_tools([*notes, *cut_notes])
                     if session.autonomy and session.autonomy_class_c:
@@ -3398,7 +3398,7 @@ async def agent_loop(
                 break
             checked = await stop_check.at_turn_end(messages)
             if checked == "retry":
-                guard.note_check_continued()
+                guard.note_sent_back()
                 continue
             if checked == "stopped":
                 await _finish_stopped_turn(session, tier, turn_start, tracker)

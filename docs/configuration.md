@@ -2510,7 +2510,8 @@ names the entry whose `max_output_tokens` applied (for example `presets.mine.wor
 limit; an open chat keeps the settings it started with. An empty reply that did not end at the
 cap is asked once more first; a second empty reply right after it fails as `empty_completion`,
 and resending is the fix. The retry is re-armed after each call that goes through, so a long turn
-is not failed by an empty reply long after an earlier one (TD-5438). Either line suggests a new chat only
+is not failed by an empty reply long after an earlier one (TD-5438). This retry does not follow
+`provider_retry.max_retries`. Either line suggests a new chat only
 when the conversation has reached the point where it would be compacted. There is one such
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. The progress check, a delegated worker, the after-write review and memory distillation do
@@ -3412,7 +3413,9 @@ label at all shows in full in the chat and ends the turn, the same as a reply ma
 row (a call cut at the output cap counts), or an empty answer, a tool call, a repeated next step, or a failed call in answer to that
 question.
 Resume, on the banner, starts the counters over and continues the same turn. A reply resets the
-12-call stretch only; a file write resets both. Unattended autonomy runs keep the charter
+12-call stretch only; a file write resets both, and so does the follow-through or done check
+sending the model back to work after it named a step. A follow-through answered only with a tool
+call names no step: that call counts as a call, so the same one again and again pauses. Unattended autonomy runs keep the charter
 breakers and do not take this check.
 
 **A reply that says it will continue is followed through (TD-5428).** This is not a setting

@@ -173,6 +173,8 @@ class ProgressGuard:
     last_fingerprint: tuple[tuple[str, str], ...] | None = None
     identical_streak: int = 0
     pause_reason: str = ""
+    #: The last follow-through named a step: the next send-back opens fresh windows.
+    step_named: bool = False
 
     def can_follow_through(self) -> bool:
         """Whether this turn may still be asked to follow through."""
@@ -181,16 +183,28 @@ class ProgressGuard:
         return True
 
     def note_check_continued(self) -> None:
-        """A check's answer sent the model back to work: fresh windows (TD-5438)."""
+        """A follow-through sent the model back: fresh windows if it named a step (TD-5438).
+
+        An answer that was only a tool call named nothing: the windows keep
+        counting, so a model that answers with a call and then talks again
+        is still asked, and paused when it goes round.
+        """
+        if self.step_named:
+            self.note_sent_back()
+        self.step_named = False
+
+    def note_sent_back(self) -> None:
+        """The done-check sent the model back to work: fresh windows."""
         self.tools_since_progress = 0
         self.model_calls_since_progress = 0
 
-    def note_follow_through(self, action: str) -> None:
+    def note_follow_through(self, action: str, *, named: bool = True) -> None:
         """A follow-through nudge carried on: remember its step for the repeat check.
 
         Nudges are not counted: there is no limit on them.
         """
         self.last_continue = _norm(action)
+        self.step_named = named
 
     def note_reply(self) -> None:
         """User-visible text resets the tool window, not the model-call window.

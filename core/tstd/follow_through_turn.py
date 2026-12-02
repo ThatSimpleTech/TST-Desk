@@ -110,7 +110,12 @@ async def follow_through(
     if answer.tool_calls and label is None:
         # It went to work. The call was made with no tools offered, so it
         # is not run: the next request offers them and it is made again.
-        guard.note_follow_through(content or guard.last_continue)
+        guard.note_follow_through(content or guard.last_continue, named=False)
+        # The call it tried counts as a call: the same one again and again is
+        # a model going round (TD-5438 review).
+        calls = answer.tool_calls
+        tried = calls.values() if isinstance(calls, dict) else calls
+        guard.note_tools([(str(call.get("name", "")), "", False) for call in tried])
         await _carry_on(session, messages)
         return "retry"
     if kind == "pause":
