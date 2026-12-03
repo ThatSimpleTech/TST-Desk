@@ -37,6 +37,131 @@ REDACTED = "[REDACTED]"
 _SK_WORD = r"(?:[A-Z]?[a-z]{1,24}[0-9]{0,4}|[A-Z]{1,4}[0-9]{0,4}|[0-9]{1,8})"
 _SK_WORDS = rf"{_SK_WORD}(?:[-_]+{_SK_WORD})*[-_]*(?![a-zA-Z0-9_-])"
 
+# TD-5447: a private key's body when the block has no END line (a key cut
+# short by an output limit, or pasted without it). Its lines are split by any
+# line break, real or written as an escape at any depth: "\n" in a JSON or
+# .env value or a Python repr, "\\n" in JSON inside JSON, "\u000a", "\012",
+# "%0A", "&#10;", "<br>", or one JSON string per line ("…", "…"). Around a
+# break there may be spaces, quotes, commas, "+", a shell's "\", ANSI colours
+# or zero-width characters, and in front of a line a comment or quote mark, a
+# diff's "-"/"+", or a tool's line number ("12 | ", "2:", "key.pem:2:"). A
+# key character may itself be escaped ("\/", "%2F", "&#x2F;").
+# The first line must read as key text: a DER or OpenSSH key's start, or a
+# digit, "+" or "/" in it, and no "=", ":", "(" or ".name" after it. So prose
+# after a BEGIN line ("Paste your key here") and code after one
+# (HEADER = "…"\nkey_bytes = b64decode(body)) stay. Once a key line is seen,
+# every key-character line after it goes too. A key on one line with spaces
+# for its newlines goes run by run the same way.
+# A literal start, so the search skips ahead to "-----" (an any-case group
+# here would make every "-" a place to try). The spaces in the line may be
+# URL- or JSON-encoded ("BEGIN%20PRIVATE%20KEY", "BEGIN+PRIVATE+KEY").
+_PEM_SP = r"(?: |%20|\+|\\+u0020)"
+_PEM_BEGIN = (
+    rf"-----(?:BEGIN{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?"
+    rf"|begin{_PEM_SP}(?:[a-z0-9]+{_PEM_SP})*?private{_PEM_SP}key(?:{_PEM_SP}block)?)-----"
+)
+_PEM_END = (
+    rf"-----(?:END{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?"
+    rf"|end{_PEM_SP}(?:[a-z0-9]+{_PEM_SP})*?private{_PEM_SP}key(?:{_PEM_SP}block)?)-----"
+)
+_SSH2_BEGIN = r"---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----"
+_SSH2_END = r"---- END SSH2 ENCRYPTED PRIVATE KEY ----"
+_PEM_NEXT_BEGIN = rf"(?:-----(?:BEGIN|begin){_PEM_SP}|---- BEGIN )"
+_PEM_BREAKS = r"\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+_PEM_VBREAK = rf"[{_PEM_BREAKS}]"
+_PEM_HSPACE = rf"[^\S{_PEM_BREAKS}]"
+# What follows the backslashes of an escaped line break.
+_PEM_ESCAPED_BREAK = (
+    r"(?:[nrfv]|u(?:000[a-dA-D]|001[c-eC-E]|0085|202[89])|x(?:0[a-dA-D]|85)|0?1[25])"
+)
+_PEM_BREAK_ENTITY = r"(?:(?:amp;)*+#(?:0*1[03]|[xX]0*[aAdD]);|NewLine;)"
+_PEM_QUOTE = r"\\*[\"'`]"
+# An HTML line: <br>, or a block or cell tag (<p>, </div>, <td class="x">).
+_PEM_TAG = r"<(?:br\s*/?|/?(?:p|div|li|tr|td|pre|code|span)(?![A-Za-z0-9])[^<>]{0,64})>"
+_PEM_NEWLINE = (
+    rf"(?:\r\n|{_PEM_VBREAK}|\\+r\\+n|\\+{_PEM_ESCAPED_BREAK}|%0[dD]%0[aA]|%0[aAdD]|&{_PEM_BREAK_ENTITY}"
+    rf"|{_PEM_TAG}|\\+N\{{(?:LINE FEED|LF|NEW LINE|CARRIAGE RETURN|CR)\}}"
+    # SQL: '…' || chr(10) || '…'
+    rf"|{_PEM_QUOTE}{_PEM_HSPACE}*+\|\|{_PEM_HSPACE}*+(?i:chr|char)\(1[03]\)"
+    rf"{_PEM_HSPACE}*+\|\|{_PEM_HSPACE}*+{_PEM_QUOTE})"
+)
+_PEM_ANSI = r"(?:\x1b|\\+u001[bB]|\\+x1[bB]|\\+e)\[[0-9;]*m"
+_PEM_DECOR = (
+    rf"(?:{_PEM_HSPACE}|\\+t|\\+u00(?:[aA]0|09)|{_PEM_ANSI}|[,+|$]"
+    r"|[\u200b-\u200d\u2060\ufeff]|\\+u(?:200[b-dB-D]|2060|[fF][eE][fF][fF])|\\++(?=\r?\n))"
+)
+# A line's prefix: a log line's time and source (syslog, journalctl, an ISO
+# time, "[INFO]"), a line number (cat -n, less -N, grep, bat), a comment, quote
+# or diff mark, or the Python prompt. Several may stack ("> > ").
+_PEM_PREFIX = (
+    r"(?:[A-Z][a-z]{2}[ \t]++\d{1,2}[ \t]++\d\d:\d\d:\d\d[ \t]++[^\s:]++[ \t]++[^\s:]++:"
+    r"|\d{4}-\d\d-\d\d[T ][\d:.,]++(?:Z|[-+]\d\d:?\d\d)?"
+    r"(?:[ \t]++(?:stdout|stderr)[ \t]++[FP])?"  # a container log line
+    rf"|\[[^\]{_PEM_BREAKS}]{{1,64}}\]"
+    r"|(?:[\w./-]+?[:-])?\d{1,7}"
+    r"(?:\t|\\+t|→|\\+u2192|[ \t]*+(?:│|\\+u2502|\||-(?!-))|:|\.(?=[ \t])|[ \t]++)"
+    r"|(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL)(?![A-Za-z0-9]):?"
+    r"|[^\s\"'`]{1,32}\t"  # a column before a tab
+    r"|//+|#+|>+|<+(?=[ \t])|;+|%++(?!0[aAdD])|\*+|\|+|--?(?!-)|\.\.\.)"
+)
+# The rest of a line, to its line break, real or escaped; read once.
+_PEM_REST_OF_LINE = (
+    rf"(?:[^\\%&<{_PEM_BREAKS}]++|\\++(?!{_PEM_ESCAPED_BREAK})|%(?!0[aAdD])"
+    rf"|&(?!{_PEM_BREAK_ENTITY})|(?!{_PEM_TAG})<)*+"
+)
+# A string ends and the next one starts: one per line in source code
+# ('"…\n" +' then '"…'), or one after another on one line ('"…", "…"'). A
+# quote is crossed only so: a closing quote alone ends the key, and so does a
+# run of quotes ('"""').
+_PEM_NEXT_STRING = (
+    rf"{_PEM_QUOTE}{_PEM_DECOR}*+(?:(?:#|//){_PEM_REST_OF_LINE})?"  # a comment after it
+    rf"(?:{_PEM_NEWLINE}{_PEM_DECOR}*+(?:{_PEM_PREFIX}{_PEM_DECOR}*+)*+)*+{_PEM_QUOTE}(?![\"'`])"
+)
+_PEM_SEP = (
+    rf"(?:(?:{_PEM_NEXT_STRING}|{_PEM_DECOR}*+{_PEM_NEWLINE})"
+    rf"(?:{_PEM_DECOR}*+{_PEM_PREFIX})*+{_PEM_DECOR}*+"
+    rf"(?:{_PEM_NEXT_STRING}(?:{_PEM_DECOR}*+{_PEM_PREFIX})*+{_PEM_DECOR}*+)?)++"
+)
+_PEM_CHARS = r"A-Za-z0-9+/=_-"
+# One key character, plain or escaped ("\\/", "\\u002b", "%2F", "&#x2F;", "&sol;").
+_PEM_ONE_CHAR = (
+    rf"(?:[{_PEM_CHARS}]|\\+/|\\+u00(?:2[bBfF]|3[dD])|%2[bBfF]|%3[dD]"
+    r"|&#(?:[xX]0*2[bBfF]|[xX]0*3[dD]|0*4[37]|0*61);|&(?:sol|plus|equals);)"
+)
+_PEM_CHAR = rf"(?:[{_PEM_CHARS}]++|{_PEM_ONE_CHAR})"
+_PEM_RUN = rf"(?!--){_PEM_CHAR}++"
+_PEM_LONG = rf"(?=[{_PEM_CHARS}]{{40}}){_PEM_RUN}"
+# Key text: a DER key's start, OpenSSH's, or a digit, "+" or "/" in the run.
+_PEM_KEYISH = (
+    rf"(?=M[IHC]|b3Blbn|[A-Za-z_-]*+(?:[0-9+/]|\\+/|\\+u00|%2|&))"
+    rf"(?={_PEM_ONE_CHAR}{{8}}){_PEM_RUN}"
+)
+# What makes a run code, not a key line: an assignment, a dict key, a call,
+# an attribute.
+_PEM_CODE_NEXT = rf"(?:\.(?=[A-Za-z_])|\(|{_PEM_HSPACE}*+{_PEM_QUOTE}?{_PEM_HSPACE}*+[=:])"
+# A first key line is not followed by words on the same line
+# ("sha256sum key.pem", "base64encoded body here"), only by more key text,
+# a line break, a cut or a string's end.
+_PEM_LINE_ENDS = rf"(?!{_PEM_HSPACE}++(?!{_PEM_KEYISH})[A-Za-z_])"
+# A DER or OpenSSH key's start ("MIIEvQ…", not "MIN_KEY_LEN") is a key line
+# whatever follows; any other first line must not read as code or run on into
+# words.
+_PEM_FIRST = (
+    rf"(?:(?=M[IHC][A-Z0-9+/]*+[a-z0-9]|b3Blbn)(?={_PEM_ONE_CHAR}{{8}}){_PEM_RUN}"
+    rf"(?!{_PEM_CODE_NEXT})|{_PEM_KEYISH}(?!{_PEM_CODE_NEXT}){_PEM_LINE_ENDS})"
+)
+# A later line that is one plain word ("hello", "Then", "return") is not key
+# text: a key line's random letters never read as one.
+_PEM_NOT_A_WORD = rf"(?!(?:[A-Z]?[a-z]++|[A-Z]{{1,7}})(?!{_PEM_ONE_CHAR}))"
+# An old-style key's or an armored block's header line, read to its line break.
+_PEM_INFO = rf"(?:Proc-Type|DEK-Info|Version|Comment|Charset|Hash|Subject):{_PEM_REST_OF_LINE}"
+_PEM_CUT = r"(?=\Z|[\"'…\]}]|\\+u2026)"
+_PEM_BODY_CUT_SHORT = (
+    rf"(?:(?:{_PEM_SEP}(?:{_PEM_INFO}|{_PEM_FIRST})|{_PEM_HSPACE}*+{_PEM_FIRST})"
+    rf"(?:{_PEM_SEP}(?:{_PEM_INFO}|{_PEM_NOT_A_WORD}{_PEM_RUN}(?!{_PEM_CODE_NEXT}))"
+    rf"|{_PEM_HSPACE}++(?:{_PEM_LONG}|{_PEM_KEYISH}|{_PEM_RUN}{_PEM_CUT}))*+)?"
+)
+
 # Patterns that must be redacted in log output (from tst-cua policy.py).
 SECRET_PATTERNS: list[re.Pattern[str]] = [
     # OpenAI / OpenRouter / Anthropic key. Dashed forms (sk-or-v1-…,
@@ -57,11 +182,18 @@ SECRET_PATTERNS: list[re.Pattern[str]] = [
     re.compile(r"(gho_[A-Za-z0-9_]{20,})"),  # GitHub OAuth token
     re.compile(r"(ghs_[A-Za-z0-9_]{20,})"),  # GitHub server token
     re.compile(r"(AKIA[0-9A-Z]{16})"),  # AWS access key
-    # SECUX-02: the whole PEM block, body and END line too; a block cut
-    # short still loses everything after its BEGIN line.
+    # SECUX-02: the whole PEM block, body and END line too. A block cut
+    # short (no END line) loses its body: every line after the BEGIN line
+    # that reads as key text (TD-5447, see _PEM_BODY_CUT_SHORT). The search
+    # for the END line stops at the next BEGIN line, so a text with many
+    # BEGIN lines and no END line is read once, not once per BEGIN line.
     re.compile(
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----"
-        r"(?:[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----|[A-Za-z0-9+/=\s]*)"
+        rf"{_PEM_BEGIN}"
+        rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_PEM_END}|{_PEM_BODY_CUT_SHORT})"
+    ),
+    re.compile(
+        rf"{_SSH2_BEGIN}"
+        rf"(?:(?:(?!{_PEM_NEXT_BEGIN})[\s\S])*?{_SSH2_END}|{_PEM_BODY_CUT_SHORT})"
     ),
     re.compile(r"(-----BEGIN\s+(RSA |EC |DSA |OPENSSH )?PRIVATE KEY)"),  # a header alone
     re.compile(r"\b(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{16,}"),  # Stripe secret / restricted
@@ -85,6 +217,87 @@ _SECRET_ASSIGNMENT = re.compile(
     r"\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY)"
     r"[A-Z0-9_]*\s*[=:]\s*[\"']?)(?![$({\[<])([^\s\"'(){}\[\],;&]{4,})"
 )
+# TD-5447: the same names in any case, as in ~/.aws/credentials
+# (``aws_secret_access_key = …``) or a lower-case .env. Code the agent reads
+# names values the same way (``next_token = pos+1``, ``apiToken: Uint8Array``,
+# ``max_tokens=4096``, ``auth_token_ttl=3600s``), and a mask written back into
+# a file breaks it. So here the name must end in a credential word, with a
+# name character before it ("db_password", "apiToken", not "token_ttl" or
+# "tokenizer"); "=" or ":" must not start a comparison ("=="); and the value
+# must hold a digit, "/", "+" or "=", may not run into "(" or "[", and may not
+# read as code (_looks_like_code): a comparison, a number, version or hex
+# literal, a word with up to 3 digits after it ("secret1"), a snake_case,
+# dotted or type name ("Uint8Array"), or arithmetic on names and numbers.
+_ASSIGNED = r"[^\s\"'`(){}\[\],;&]"
+_SECRET_NAME_ENDS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "access_key",
+    "accesskey",
+    "private_key",
+    "privatekey",
+    "secret_key",
+    "secretkey",
+)
+_SECRET_NAME_END_ANY_CASE = re.compile(
+    "|".join(
+        "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else c for c in word)
+        for word in _SECRET_NAME_ENDS
+    )
+)
+# A value may hold a mask a pattern above already made ("AKIA…abc+/="
+# becomes "[REDACTED]abc+/="): the value still goes whole, as secret_spans says.
+_ANY_CASE_VALUE = re.compile(
+    r"[ \t]*+[=:](?!=)[ \t]*+[\"']?(?!\$|[({<]|\[(?!REDACTED\]))"
+    rf"((?:\[REDACTED\]|{_ASSIGNED})(?:\[REDACTED\]|{_ASSIGNED})*+)"
+)
+_LOOKS_LIKE_CODE = re.compile(
+    r"v?[0-9]++(?:\.[0-9]++)*+(?:[eE][-+]?[0-9]++)?"  # a number or version: 4096, 1e10, v1.2.3
+    r"|v?[0-9]++(?:\.[0-9]++)++[-+][0-9A-Za-z.-]++"  # a version's build: 1.0.0+build.5
+    r"|[0-9]++(?:_[0-9]++)++|0[oO][0-7]++|0[bB][01]++"  # 1_000, 0o755, 0b1010
+    r"|[0-9]++(?:[_.][0-9]++)*+[A-Za-z]{1,5}"  # a number and its unit: 3600s, 0.5f, 10_000ns
+    r"|[0-9]++(?::[0-9]++)++"  # a time: 12:30, 10:30:00
+    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9:.]++(?:Z|[-+][0-9:]++)?)?"  # a date: 2024-01-01T00:00:00Z
+    r"|[a-z]++(?:/[a-z]++)++"  # words joined by "/": image/png, a/b/c
+    r"|0[xX][0-9a-fA-F]++"  # a hex literal
+    r"|[A-Za-z]++[0-9]{0,3}"  # a word, up to 3 digits after it: secret1, gpt2
+    r"|[A-Za-z_][A-Za-z0-9_]*+(?:\.[A-Za-z_][A-Za-z0-9_]*+)++"  # a dotted name: cfg.token
+    r"|(?:[A-Z][a-z]++[0-9]*+)++"  # a type name: Uint8Array, Base64String
+)
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*+")
+# A name as code writes it: lower or snake case, camelCase or PascalCase
+# words (a key's random letters are none of these), dotted or not.
+_WORD = r"(?:[a-z_$][a-z0-9_$]*+(?:[A-Z][a-z][a-z0-9_]*+)*+|(?:[A-Z][a-z][a-z0-9_]*+)++)[A-Z]?"
+_OPERATORS = "-+*/%?|^<>!"
+_EXPRESSION = re.compile(
+    rf"(?:{_WORD}(?:\.{_WORD})*+|[0-9]++(?:\.[0-9]++)?)?"
+    rf"(?:[-+*/%?|^<>!]{{1,3}}(?:{_WORD}(?:\.{_WORD})*+|[0-9]++(?:\.[0-9]++)?))*+"
+    r"[-+*/%?|^<>!]{0,3}"
+)
+_NUMBER_OPERAND = re.compile(r"(?:^|[-+*/%?|^<>!])[0-9]")
+
+
+def _looks_like_code(value: str) -> bool:
+    if not any(c.isdigit() or c in "/+=" for c in value):
+        return True
+    if any(op in value for op in ("==", "!=", ">=", "<=")):  # a===b, t!==null, n>=1
+        return True
+    if _LOOKS_LIKE_CODE.fullmatch(value):
+        return True
+    if "_" in value and _IDENTIFIER.fullmatch(value):  # a snake_case name: token_v2
+        return True
+    # Arithmetic on names and numbers: pos+1, offset+limit, 2**16, a??n+1. Division
+    # alone counts only with a number in it, as a key's "/" joins random runs.
+    # e.data.token+ (the rest is a quoted string) counts too.
+    return _EXPRESSION.fullmatch(value) is not None and (
+        any(c in _OPERATORS and c != "/" for c in value)
+        or _NUMBER_OPERAND.search(value) is not None
+    )
+
 
 # The user info of a URL (``https://user:pass@host`` or ``https://token@host``)
 # is a credential on every output path (LIVE2-01).
@@ -161,6 +374,65 @@ _KNOWN_SECRETS: tuple[str, ...] = ()
 MIN_KNOWN_SECRET_CHARS = 8
 
 
+def _any_case_assignments(text: str) -> list[tuple[int, int]]:
+    """Where the values of the any-case secret assignments in *text* are, in order.
+
+    The credential words are found by plain search on a lower-cased copy: a
+    regex tried at every position of long prose costs several times more. A
+    value is read once: a credential word inside a value already read is skipped.
+    """
+    lowered = text.lower()
+    if len(lowered) == len(text):
+        ends = sorted(
+            {at + len(word) for word in _SECRET_NAME_ENDS for at in _find_all(lowered, word)}
+        )
+    else:  # a few characters change length when lower-cased; positions would drift
+        ends = sorted({m.end() for m in _SECRET_NAME_END_ANY_CASE.finditer(text)})
+    found: list[tuple[int, int]] = []
+    read_to = 0
+    for end in ends:
+        if end < read_to or (end < len(text) and _is_name_char(text[end])):
+            continue
+        start = end - next(len(w) for w in _SECRET_NAME_ENDS if lowered.endswith(w, 0, end))
+        # A name character before the word, or a mask a pattern made of the
+        # name's first part ("AKIA…token" is "[REDACTED]token" by now).
+        if start == 0 or not (_is_name_char(text[start - 1]) or text.endswith(REDACTED, 0, start)):
+            continue
+        match = _ANY_CASE_VALUE.match(text, end)
+        if match is None:
+            continue
+        read_to = match.end()
+        if len(match.group(1)) < 4 or (read_to < len(text) and text[read_to] in "(["):
+            continue
+        if not _looks_like_code(match.group(1)):
+            found.append(match.span(1))
+    return found
+
+
+def _is_name_char(char: str) -> bool:
+    return char.isascii() and (char.isalnum() or char == "_")
+
+
+def _masked(text: str, spans: list[tuple[int, int]]) -> str:
+    """*text* with each of the (in order, not overlapping) *spans* replaced by REDACTED."""
+    if not spans:
+        return text
+    parts, last = [], 0
+    for start, end in spans:
+        parts += [text[last:start], REDACTED]
+        last = end
+    parts.append(text[last:])
+    return "".join(parts)
+
+
+def _find_all(text: str, word: str) -> list[int]:
+    found, at = [], text.find(word)
+    while at != -1:
+        found.append(at)
+        at = text.find(word, at + 1)
+    return found
+
+
 def register_secret_value(value: str) -> None:
     """Scrub *value* from every output path for the life of the process.
 
@@ -197,6 +469,7 @@ def redact_secrets(text: str) -> str:
     for pattern in SECRET_PATTERNS:
         text = pattern.sub(REDACTED, text)
     text = _SECRET_ASSIGNMENT.sub(lambda m: m.group(1) + REDACTED, text)
+    text = _masked(text, _any_case_assignments(text))
     return _URL_USERINFO.sub(_masked_userinfo, text)
 
 
@@ -215,6 +488,7 @@ def secret_spans(text: str) -> list[tuple[int, int]]:
     for pattern in SECRET_PATTERNS:
         found += [m.span() for m in pattern.finditer(text)]
     found += [m.span(2) for m in _SECRET_ASSIGNMENT.finditer(text)]
+    found += _any_case_assignments(text)
     for m in _URL_USERINFO.finditer(text):
         if m.group(3) is None:
             found.append(m.span(2))
