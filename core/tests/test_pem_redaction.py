@@ -489,6 +489,166 @@ def test_code_that_names_a_secret_is_left_alone(text: str) -> None:
     assert secret_spans(text) == []
 
 
+# ── Real tokens after a secret name; code that names a type (TD-5450) ────────
+
+
+@pytest.mark.parametrize(
+    ("text", "kept", "value"),
+    [
+        # Values that read as a snake_case, dotted or type name, or as arithmetic.
+        # The provider-shaped ones are put together here, so the repository holds
+        # no text a secret scanner takes for a real token.
+        ("npm_token=" + "npm_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ" + "0123456789", "npm_token=", None),
+        (
+            "shopify_access_token=" + "shpat_" + "0123456789abcdef" * 2,
+            "shopify_access_token=",
+            None,
+        ),
+        (
+            "sendgrid_api_key=" + "SG." + "aBcDeFgHiJkLmNoPqRsTuV" + "." + "wXyZ0123456789" * 3,
+            "sendgrid_api_key=",
+            None,
+        ),
+        ("jwt_secret=MySuperSecretKey2024", "jwt_secret=", None),
+        ("smtp_password=Abc123Def456", "smtp_password=", None),
+        ("db_password=Summer2024!", "db_password=", "Summer2024"),
+        # The name alone, in any case.
+        ("password=AbC123/xyz+9Q=", "password=", None),
+        ("PASSWORD=AbC123/xyz+9Q=", "PASSWORD=", None),
+        ("Token: abc123/xyz", "Token: ", None),
+        # A quoted key, as JSON and Python dicts write one.
+        (
+            '{"client_secret": "x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH"}',
+            '{"client_secret": "',
+            "x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH",
+        ),
+        (
+            "{'api_token': 'x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH'}",
+            "{'api_token': '",
+            "x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH",
+        ),
+        ('{"password":"Summer2024!"}', '{"password":"', "Summer2024"),
+        # A key's "==" padding is not a comparison.
+        ("db_secret=dGhpcyBpcyBhIHNlY3JldDEy==", "db_secret=", None),
+        ("password=AbC123/xyz+9Q==", "password=", None),
+        # A quoted type name is a value, not an annotation.
+        ('{"smtp_password": "Abc123Def456"}', '{"smtp_password": "', "Abc123Def456"),
+        # Found by the review: escaped JSON, PHP and Go, a header, a quoted value
+        # with "&" in it, and a key whose parts read as names but mix case.
+        (
+            '{\\"client_secret\\":\\"x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH\\"}',
+            '{\\"client_secret\\":\\"',
+            "x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH",
+        ),
+        ('"{\\"password\\": \\"Summer2024!\\"}"', '"{\\"password\\": \\"', "Summer2024"),
+        ("'password' => 'Summer2024!'", "'password' => '", "Summer2024"),
+        ("TOKEN := x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH", "TOKEN := ", None),
+        ("X-API-Key: 9f8e7d6c5b4a39281706f5e4d3c2b1a0", "X-API-Key: ", None),
+        ("secret_key = 'django-insecure-h7#q!x2v@k9$z&3m'", "secret_key = '", "&3m"),
+        ("api_token=tok_xK9MqVbNlPrT", "api_token=", None),
+        ("password=Passw0rd!", "password=", "Passw0rd"),
+        # Found by the re-review: a random key after an unquoted name reads as a
+        # type when its cases fall into words; a type has one acronym at most.
+        ("  client_secret: RVdD53X83RZJzzzzgEOzdmenCkhvMdga", "  client_secret: ", None),
+        ("password: QXVOC06GR67YxrEBgneO", "password: ", None),
+        ("X-Auth-Token: ITclorXwIS8HGNWkz2YS", "X-Auth-Token: ", None),
+        ("x-api-key: AbCdEf0123456789XyZ", "x-api-key: ", None),
+        ("token: IyGaiTcEhIlKc6UbjPcX", "token: ", None),
+        ("client_secret: MgmY0T5s1U7P4V2O6Zfd", "client_secret: ", None),  # 4 digit groups
+        (
+            "client_secret: JleFjhneu1UMSCnRmtlD",
+            "client_secret: ",
+            None,
+        ),  # "SCn": acronym, one letter
+        # Backticks and Make.
+        ("token=`x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH`", "token=`", "x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH"),
+        ("TOKEN ?= x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH", "TOKEN ?= ", None),
+        ("secret_key = `django-insecure-h7#q!x2v@k9$z&3m`", "secret_key = `", "&3m"),
+        # An upper-case name after an escaped line break.
+        ('"text": "a\\nDB_PASSWORD=hunter22"', '"text": "a\\nDB_PASSWORD=', "hunter22"),
+    ],
+)
+def test_a_real_token_after_a_secret_name_goes(text: str, kept: str, value: str | None) -> None:
+    out = redact_secrets(text)
+    assert out.startswith(kept + REDACTED)
+    assert (value or text[len(kept) :]) not in out
+    ((start, _end),) = secret_spans(text)
+    assert start == len(kept)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Found in real code by the corpus check (TD-5450): types in annotations.
+        "private_key: Ed25519PrivateKey | Ed448PrivateKey",
+        "        private_key: PKCS7PrivateKeyTypes,",
+        "    private_key: x25519.X25519PrivateKey",
+        "MLKEM768X25519PrivateKey = rust_openssl.hpke.MLKEM768X25519PrivateKey",
+        "self, private_key: ed25519.Ed25519PrivateKey, f_priv: _FragList",
+        "authToken: Int32Array;",
+        # Colours, version ranges, minified code.
+        'Token: "#ddd0c0",',
+        "Token:              '#d0d0d0',",
+        '"@esfx/canceltoken": "^1.0.0",',
+        '"next-token": "~2.1",',
+        'case"Token":i=e.value;break',
+        # Quoted keys whose values are code, references or settings.
+        '{"password": password}',
+        '{"token": None, "max_tokens": 4096}',
+        '"secret": "${SECRET}"',
+        '"api_key": "<YOUR_API_KEY>"',
+        '"access_token": {"type": "string"}',
+        '"token": "token_v2"',
+        "password: str = field(default='')",
+        "Password: Optional[str]",
+        # The name alone, with code after it.
+        "token = pos+1",
+        "secret: cfg.secret_v2",
+        # Found by the review in real Rust: paths, generics, algorithm names.
+        "use winnow::token::take_till1;",
+        "            [::]          => { $crate::token::Colon2 };",
+        "    secret: Zeroizing<PayloadU8>,",
+        "    generate_private_key: x25519_generate_private_key,",
+        "    let raw_private_key: Curve25519SeedBin<'_> = private_key",
+        "    pub Token: super::super::super::Win32::Foundation::HANDLE,",
+        "    pub Token: D3DKMT_PRESENTHISTORYTOKEN_0,",
+        "        pub frag_token: crate::__u32,",
+        "pub const InheritPrivateKey: X509RequestInheritOptions = 3i32;",
+        # Names in code, joined or typed, outside an annotation.
+        "my_token = Http2Client",
+        "api_token = Config.TOKEN_V2",
+        "api_token = Config::TOKEN_V2",
+        "private_key = x25519_private_key",
+        # Numeronyms (found by the re-review), addresses, paths, exponents.
+        "db_secret = k8s_secret",
+        "api_token = i18n_token",
+        "next_token = e2e_token",
+        "my_password = p2p_password",
+        "api_key = a11y_key",
+        "x_token = l10n_key",
+        "token = e2e-0001",
+        "token: x2-ab3c",
+        "    secret_key: SecretKey<Secp256k1>,",
+        "{token:1e3*r}",
+        "token: 127.0.0.1:8080",
+        "secret: /run/secrets/db.pem",
+        # Minified and plain JavaScript, package specs, selectors, escapes.
+        "{token:e?1:0}",
+        'throw new Error("at state: "+Br+", token: "+Ot);switch(Tt[0]){case 1:jt.push(Ot)',
+        '"input:p|input:password": "inp[type=password]",',
+        "const token = /--ease-out:\\s*cubic-bezier\\(([^)]*)\\)/.exec(css)",
+        '"jsonwebtoken": "npm:jsonwebtoken@9.0.0",',
+        '"@x/token": "^1.0.0-beta.2",',
+        'parse_document("token: 12345\\nx")',
+        "token => token.trim()",
+        "x_token := pos+1",
+    ],
+)
+def test_code_that_names_a_type_or_setting_is_left_alone(text: str) -> None:
+    assert redact_secrets(text) == text
+    assert secret_spans(text) == []
+
+
 @pytest.mark.parametrize(
     ("text", "kept"),
     [
@@ -496,8 +656,17 @@ def test_code_that_names_a_secret_is_left_alone(text: str) -> None:
         ("q_token=" * 64000 + "(", None),
         ("my_token = " * 64000 + "x(y)", None),
         ("x_token=" + "a_" * 64000 + "/", f"x_token={REDACTED}"),
+        ("x_token=" + "a=" * 64000 + "b.c", None),
+        ('"token": ' * 64000 + "x", None),
     ],
-    ids=["one long name", "names in one value", "names in a chain", "a long snake_case value"],
+    ids=[
+        "one long name",
+        "names in one value",
+        "names in a chain",
+        "a long snake_case value",
+        "an assignment chain",
+        "quoted keys",
+    ],
 )
 def test_many_secret_words_in_a_row_are_read_once(text: str, kept: str | None) -> None:
     # Each word was read to the end of the run: 24 s for 80 KB; a snake_case
