@@ -16196,3 +16196,10 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] A card or `events.jsonl` linked through a missing folder to a loop (`missing/../loop`) reads "a symlink loop"; on 3.11 the non-strict resolve raised `RuntimeError` and stopped the feed. A `cards` that can't be listed (no read bit, a file, a symlink loop) is listed as "Permission denied", "not a folder" or "a symlink loop"; before, its cards were gone with no reason given.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5453 — Shell: cookie 0.18.3 (GHSA-8wcq-xq25-7fhm)
+
+- [x] `cookie` moves from 0.18.2 to 0.18.3 in `shell/Cargo.lock`, which closes the Dependabot alert. Only Tauri uses the crate, and Tauri builds it without the `private` feature, so private cookie jars, which the advisory is about, were never compiled into the app.
+- [ ] `glib` 0.18.5 (GHSA-wrw7-89jp-8q8g, fixed in 0.20) stays: the fix needs the GTK bindings Tauri 2 builds on to move to 0.20. The shell never uses `VariantStrIter`.
+
+**Size:** 1 · **Status:** Done
