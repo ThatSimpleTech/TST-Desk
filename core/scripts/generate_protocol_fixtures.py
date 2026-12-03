@@ -2243,7 +2243,9 @@ FIXTURES = {
                 source="speed-lab",
             )
         ],
-        problems=[CodeFeedProblem(file="cards/old.json", reason="format: Input should be 1")],
+        problems=[
+            CodeFeedProblem(file="cards/old.json", reason="format: isn't one of the allowed values")
+        ],
         read_at="2026-12-02T13:41:00Z",
         machine="mch_0123456789abcdef",
         machine_name="Workstation",

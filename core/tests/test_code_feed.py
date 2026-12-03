@@ -937,6 +937,15 @@ def test_a_card_problem_names_the_field_never_the_value(
 
 
 @pytest.mark.parametrize("secret", sorted(SECRETS))
+def test_a_card_that_isnt_utf8_shows_no_byte_of_it(tmp_path: Path, secret: str) -> None:
+    (tmp_path / "cards").mkdir()
+    text = json.dumps(_card(id="c", now=SECRETS[secret])).encode("utf-8")
+    (tmp_path / "cards" / "c.json").write_bytes(text[:-1] + b', "x": "\xff"}')
+    (problem,) = read_feed(tmp_path).problems
+    assert (problem.file, problem.reason) == ("cards/c.json", "isn't UTF-8 text")
+
+
+@pytest.mark.parametrize("secret", sorted(SECRETS))
 @pytest.mark.parametrize("case", sorted(LINE_CASES))
 def test_an_events_problem_names_the_field_never_the_value(
     tmp_path: Path, case: str, secret: str
