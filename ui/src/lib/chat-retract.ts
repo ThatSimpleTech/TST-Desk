@@ -7,8 +7,12 @@
 // began, and a retract for that id cuts the row back to the note: its text,
 // its thinking and the text parts it opened. Tool calls never arrive inside a
 // response (their `tool_call` comes after it ends), so a tool that already ran
-// stays on the row. Text with no id (a failure line, a progress note, an older
-// daemon) never starts a response and is never withdrawn.
+// stays on the row. Text with no id (a failure line, an older daemon) never
+// starts a response and is never withdrawn.
+//
+// The follow-through check (TD-5428) withdraws a reply the same way when its
+// own answer takes the reply's place. Nothing is asked again then, so the
+// Working line does not come back, and the thinking behind the reply stays.
 
 import type { ChatMessage } from "./chat-message";
 
@@ -20,6 +24,9 @@ export function retryLine(reason: string | null): string {
   if (reason === "output_cap_thinking") return "Out of room to think. Asking again with a larger limit";
   return "Reply interrupted. Asking again";
 }
+
+/** The retract reason for a reply the follow-through check's answer replaces. */
+export const FOLLOW_THROUGH_REPLACED = "follow_through_replaced";
 
 /** Where one model response began on a row: the lengths it found. */
 export interface ResponseMark {
@@ -56,14 +63,18 @@ export function markResponse(row: ChatMessage, responseId: string | null | undef
  *  now while the response streamed (TD-1704) puts a user row in the middle,
  *  so its later deltas open a second row: both are withdrawn (TD-5160).
  *  False when no row does: the deltas were never seen, or already gone. */
-export function withdrawResponse(messages: ChatMessage[], responseId: string): boolean {
+export function withdrawResponse(
+  messages: ChatMessage[],
+  responseId: string,
+  keepThinking = false,
+): boolean {
   let found = false;
   for (let i = messages.length - 1; i >= 0; i--) {
     const row = messages[i];
     if (row.role !== "assistant") continue;
     const mark = row.responseMark;
     if (mark === undefined || mark.id !== responseId) continue;
-    cutBack(row, mark);
+    cutBack(row, mark, keepThinking);
     found = true;
     // An earlier row the response alone filled would stay as an empty
     // bubble; the newest one is where the retry's text arrives.
@@ -81,15 +92,17 @@ function isBlank(row: ChatMessage): boolean {
   );
 }
 
-function cutBack(row: ChatMessage, mark: ResponseMark): void {
+function cutBack(row: ChatMessage, mark: ResponseMark, keepThinking: boolean): void {
   row.text = row.text.slice(0, mark.text);
-  if (mark.reasoning === null) {
-    delete row.reasoning;
-  } else if (row.reasoning !== undefined) {
-    row.reasoning = row.reasoning.slice(0, mark.reasoning);
+  if (!keepThinking) {
+    if (mark.reasoning === null) {
+      delete row.reasoning;
+    } else if (row.reasoning !== undefined) {
+      row.reasoning = row.reasoning.slice(0, mark.reasoning);
+    }
+    setOrDelete(row, "reasoningStartedAt", mark.reasoningStartedAt);
+    setOrDelete(row, "reasoningMs", mark.reasoningMs);
   }
-  setOrDelete(row, "reasoningStartedAt", mark.reasoningStartedAt);
-  setOrDelete(row, "reasoningMs", mark.reasoningMs);
   const parts = row.parts;
   if (parts !== undefined) {
     parts.splice(mark.parts);

@@ -15980,6 +15980,54 @@ A11Y-03's Fix ("make an accidental cancel recoverable") and INTERACT-01 (b), con
 
 **Size:** 1 · **Status:** In review
 
+### TD-5428 — A reply that says it will continue is followed through, not shown as finished
+
+From live use: a model ended its turn on a reply with no tool call that said it was still working and what it would do next, and the chat showed the turn as finished. The manager's ask.
+
+- [x] A follow-through check on interactive turns, sharing the progress guard's CONTINUE/DONE/BLOCKED protocol: when the final tool-free reply announces next steps ("next I'll", "I'm still working", "now I will", "let me now"; or a first-person future in the last sentence (an acknowledgement followed by a habit, such as "Understood, I'll use tabs.", does not count; "Understood. I'll fix the paginator." does); or "Running the tests now."), and on no other reply, the model gets one short tool-free nudge to carry on with the step it announced, or answer DONE or BLOCKED. A hand-back or permission ask ("Reply yes and I'll run it", "with your permission", "once you confirm"), a bare acknowledgement ("Understood. I'll use tabs."), an offer, a standing habit, text in quotes or code, and a drafted message never trigger it (docs/configuration.md lists the exact rules).
+- [x] No per-turn limit (the owner: "If there is work still to do then it should not stop and just do it"): every announcing stop is nudged, and the nudge does not spend the progress guard's windows; a repeated next step pauses, and the model-call budget and other caps still apply. It runs with skip-all too (the manager's correction: the owner runs with approvals off, and the nudge is not a cap); never for autonomy or delegates.
+- [x] A DONE answer replaces the reply on its bubble; an answer with no label, or a check cut off at the token limit, never does (never a second copy of it); BLOCKED adds under it. If the model still stops, the turn ends and the window marks that reply "Stopped after saying it would continue", with a Continue button (the stopped turn's Continue, TD-5417) that stays while only notices follow the reply.
+- [x] Detection is a short phrase list plus "the last sentence is first-person future, or work under way", in English and Spanish (narrowed from "the last sentence is future tense" by hand-back, permission, acknowledgement, quote and draft exclusions; DECISIONS.md). Each detection is logged with the matched phrase, and one table of whole reply texts is the source of truth: those that must trigger, those that must not ("I'll be here if you need anything", hand-backs, acknowledgements, drafts, quotes) and those left out on purpose.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5430 — Continue after a reply that stopped short resumes the same turn
+
+TD-5428's Continue (the manager accepted it for 0.5.14: "A new turn in the same chat is fine for 0.5.14. The model keeps the whole conversation, which is what matters") starts a new turn in the same chat, with fresh counters and a fresh nudge. This story makes it reopen the ended turn instead: a protocol message and daemon state to resume a turn that ended on "Stopped after saying it would continue".
+
+- [ ] Continue on a marked reply resumes that turn (its counters and its "Worked for" time), not a new one.
+- [ ] A test resumes a marked turn and checks it is the same turn.
+
+**Size:** 3 · **Status:** Ready
+
+### TD-5437 — A reply that ends on "Next: <step>" is followed through
+
+From live use (the owner: "Why am I having to type continue so often? If there is work to do the model should just continue"): in one long chat, six of nineteen turns ended with no tool call on a closing "Next: <step>" line or "The remaining work is …", and TD-5428's check passed them all, so the turn showed as finished and the owner typed "continue". The progress check writes its own notes as "Next: <step>", and the model copies that form.
+
+- [x] A closing "Next" line ("Next:", "Next step:", "Next up:", "Next action:", "Next step -", "Siguiente paso:", "Próximo paso:"), or "The next step is" / "The remaining step is" / "The remaining work is" / "El siguiente paso es", triggers the check only when its step is read-only or diagnostic: a look-up verb (locate, inspect, read, check, search, grep, fetch, trace, compare, reproduce, verify and the rest of the list in docs/configuration.md), running the tests, suite, linter or build, or a read-only command in inline code (web_fetch, grep, ls, git log, gh pr view …). A step that changes something does not count, so a misread costs a look, never a merge, a payment or a deletion (review round 3: no word list could catch every person-owned step, such as "upload to TestFlight" or "`terraform apply`").
+- [x] Even a read-only step does not count when the raw text from the paragraph above the "Next" line's paragraph to the end of the reply, code, quotes and fences included, holds anything a person owns (English and Spanish stems, and "you/your/tu/usted"), or when that line is a list item. The "Next" line is found among prose lines only, never inside a fence, quote, heading or table.
+- [x] One action only (review rounds 4 and 5): the "Next" line must be the reply's last sentence; after any join (and, then, a comma, colon, semicolon, dash, "&", "+", "or", "to", "by", "with", "so" and the rest in docs/configuration.md) comes another look-up, a check run, an article, a number, code or a thinking word, never a new verb ("Next: inspect the VM and terminate it", "Next: inspect the cert to renew it"). Every inline code span to the end of the reply is a name or read-only commands, chained or piped, with no redirect or substitution; a bare word such as `make` is a command (`cat install.sh | sh`, `ls && terraform apply`, "verify with `./apply.sh`" do not count). The deny check reads the paragraph above too, splits `snake_case` and dotted names, and a step that reaches someone (a vendor, a doctor, "my lawyer", a named person, a marketplace, paging the on-call engineer, an order, a live store) or a machine that costs money (on a new, spot or GPU VM or instance, an instance named with a digit) does not count; code right after the lead must be a read-only command, never a name such as `bin/setup` (review round 6). Review round 7: anyone after "with" counts as contact unless a tool or data word follows ("check with the plumber" does not count; "verify with a SQL query" does); pages to a person, "on call" and paging services count as contact; rewriting tools (--fix, --write, ruff format) and scripts under bin/ or scripts/ count as changes; changes are read from the "Next" paragraph on, so "Installed X." above "Next: run the tests" does not stop it. A fenced or indented block after the "Next" line never counts.
+- [x] The follow-through nudge tells the model to answer BLOCKED when the step is the person's to take or needs their go-ahead.
+- [x] Of the chat's nineteen endings, three that stopped on a read-only "Next" step now trigger ("Next: Locate…", "Next: Reproduce…", "Next: `web_fetch …` to enumerate…"). Three do not, by design: "Next: Inspect … to recover what remains" (a purpose clause), "Next: enable … then restart TST Desk" and "The remaining work is ensuring …". The other thirteen (reports, and questions to the owner) still do not. The table holds every case from the seven review rounds.
+
+**Size:** 1 · **Status:** In review
+
+### TD-5438 — No limit on how long an interactive turn runs
+
+From live use (the owner: "There should not be a limit on how long it can run"): the progress guard paused a long research or debugging turn after its third check ("three checks did not finish the turn") and after 52 model calls with no file write, and the owner had to type "continue".
+
+- [x] A `CONTINUE` answer to the progress check opens a fresh stretch as many times as the model names a new next step; the three-check limit is gone.
+- [x] 52 model calls with no file write ask the same question instead of pausing; `CONTINUE` resets both stretches.
+- [x] The turn still pauses when it is going round: the same tool call three times in a row, or an empty answer, a tool call, or a repeated next step in answer to the check. Skip-all still skips the spend, wall-clock and iteration caps, as before.
+- [x] A check answered through the follow-through path, or sent back by the done-check, opens fresh windows too (review: the 52-call count was not reset there, so the model was asked again after every call).
+- [x] With approvals off, the follow-through nudge no longer stops past the spend, time or call caps (review: `cap_reached` ignored skip-all, a TD-5428 slip).
+- [x] The empty-reply retry and the context-overflow retry are one per hiccup, re-armed after each call that goes through, not one per turn; two in a row still fail the turn, and the overflow's half budget stays for the turn.
+- [x] Review round 2: a follow-through or done-check retry in the main loop opens fresh windows too, and a call cut at the output cap counts toward "the same tool call three times in a row".
+- [x] Final review: fresh windows follow only a follow-through that named a step, or the done check sending the model back; a follow-through answered only with a tool call counts that call, so a model that answers with a call and talks again pauses as going round instead of looping (80 rounds, 161 calls, no pause before). A cut call is fingerprinted by its tool name, since the cut point moves.
+- [x] Tests: forty checks in a row each answered with a new step keep the turn going; the identical-call pause still holds after many continues. tests/test_no_run_limit.py runs the whole loop: six tool windows and three 52-call windows with no pause, a check answered through the follow-through path, a follow-through in the main loop, both caps with approvals off, both retries apart and in a row, and a cut call repeated. Against TD-5438's first commit, nine of the eleven loop tests from rounds 1 and 2 fail; the final review's loop test (a follow-through answered with a call, again and again) fails before its fix too.
+
+**Size:** 1 · **Status:** In review
+
 ### TD-5427 — A web view that cannot draw is relaunched without compositing, never left blank
 
 From a live Linux install: the WebKitGTK web process aborted at start ("Could not create default EGL display: EGL_BAD_PARAMETER. Aborting..."), the window showed only the File and Edit menu, nothing said why, and the host still logged "connected to tstd". The manager's requirements:
