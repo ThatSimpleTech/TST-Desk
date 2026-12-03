@@ -1216,3 +1216,128 @@ async def test_a_push_and_a_get_share_the_scrubbed_frames(
         assert len(funnel) == 2  # ...and each reply still goes through the funnel's scrub
     finally:
         await daemon._shutdown()
+
+
+# ── TD-5448: one bad card or line never stops the feed ──────────────────────
+
+_GOOD_CARD = _card(id="good", title="Still here")
+_DEEP = "[" * 3000 + "]" * 3000
+# Each bad card holds a value no reason may show.
+BAD_CARDS: dict[str, tuple[str, str]] = {
+    "updated_year_1_east": (
+        json.dumps(_card(id="bad", updated="0001-01-01T00:00:00+01:00", now="VALUEmarker")),
+        "updated: out of range",
+    ),
+    "updated_year_9999_west": (
+        json.dumps(_card(id="bad", updated="9999-12-31T23:59:59-01:00", now="VALUEmarker")),
+        "updated: out of range",
+    ),
+    "nested_3000_deep": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + f', "x": {_DEEP}}}',
+        "too deeply nested",
+    ),
+    "nested_20000_deep_unclosed": (
+        '{"now": "VALUEmarker", "x": ' + "[" * 20000,
+        "too deeply nested",
+    ),
+    "order_infinity": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": Infinity}',
+        "order: isn't a finite number",
+    ),
+    "order_nan": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": NaN}',
+        "order: isn't a finite number",
+    ),
+    "order_1e400": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": 1e400}',
+        "order: isn't a finite number",
+    ),
+    "order_1e30": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": 1e30}',
+        "order: is too big a number",
+    ),
+    # Found by review: valid JSON that no UTF-8 frame can carry stopped the feed.
+    "lone_surrogate": (
+        json.dumps(_card(id="bad", now="\udfffVALUEmarker")),
+        "now: isn't UTF-8 text",
+    ),
+}
+BAD_LINES: dict[str, tuple[str, str]] = {
+    "ts_year_1_east": (
+        json.dumps({**_GOOD_LINE, "ts": "0001-01-01T00:00:00+01:00", "text": "VALUEmarker"}),
+        "ts: out of range",
+    ),
+    "ts_year_9999_west": (
+        json.dumps({**_GOOD_LINE, "ts": "9999-12-31T23:59:59-01:00", "text": "VALUEmarker"}),
+        "ts: out of range",
+    ),
+    # A deep line never stopped the feed; this checks the words ("isn't valid JSON" before).
+    "nested_3000_deep": (
+        json.dumps({**_GOOD_LINE, "text": "VALUEmarker"})[:-1] + f', "x": {_DEEP}}}',
+        "too deeply nested",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BAD_CARDS))
+def test_one_bad_card_never_stops_the_feed(tmp_path: Path, case: str) -> None:
+    text, reason = BAD_CARDS[case]
+    write_card(tmp_path, _GOOD_CARD)
+    (tmp_path / "cards" / "bad.json").write_text(text, encoding="utf-8")
+    append_event(tmp_path, card="good", text="fine")
+    feed = read_feed(tmp_path)
+    assert [card.id for card in feed.cards] == ["good"] and len(feed.events) == 1
+    assert [(p.file, p.reason) for p in feed.problems] == [("cards/bad.json", reason)]
+    assert "VALUEmarker" not in feed.model_dump_json()
+
+
+def test_a_card_file_name_that_is_not_utf8_never_stops_the_feed(tmp_path: Path) -> None:
+    # Found by review: the name's bad byte reached the frame and stopped the feed.
+    write_card(tmp_path, _GOOD_CARD)
+    cards = os.fsencode(tmp_path / "cards")
+    try:
+        with open(os.path.join(cards, b"\xffbad.json"), "wb") as handle:
+            handle.write(json.dumps(_card(id="bad")).encode())
+    except OSError:
+        pytest.skip("this filesystem refuses a name that isn't UTF-8")
+    feed = read_feed(tmp_path)
+    wire_frame(feed)
+    assert [card.id for card in feed.cards] == ["good"]
+    assert [(p.file, p.reason) for p in feed.problems] == [
+        ("cards/\ufffdbad.json", "id does not match the file name")
+    ]
+
+
+@pytest.mark.parametrize("case", sorted(BAD_LINES))
+def test_one_bad_events_line_never_stops_the_feed(tmp_path: Path, case: str) -> None:
+    text, reason = BAD_LINES[case]
+    write_card(tmp_path, _GOOD_CARD)
+    append_event(tmp_path, card="good", text="before")
+    with (tmp_path / "events.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+    append_event(tmp_path, card="good", text="after")
+    feed = read_feed(tmp_path)
+    assert [card.id for card in feed.cards] == ["good"]
+    assert [event.text for event in feed.events] == ["after", "before"]
+    assert [(p.file, p.reason) for p in feed.problems] == [("events.jsonl", f"1 line: {reason}")]
+    assert "VALUEmarker" not in feed.model_dump_json()
+
+
+async def test_the_watcher_keeps_pushing_past_a_bad_card(tmp_path: Path) -> None:
+    pushed: list[CodeFeed] = []
+
+    async def record(feed: CodeFeed) -> None:
+        pushed.append(feed)
+
+    write_card(tmp_path, _GOOD_CARD)
+    watcher = FeedWatcher(lambda: tmp_path, record, interval=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(watcher.run(stop))
+    try:
+        await _until(lambda: watcher._mark is not None)  # the first read only primes
+        (tmp_path / "cards" / "bad.json").write_text(BAD_CARDS["updated_year_1_east"][0])
+        await _until(lambda: any(feed.problems for feed in pushed))
+        assert [card.id for card in pushed[-1].cards] == ["good"]
+    finally:
+        stop.set()
+        await task

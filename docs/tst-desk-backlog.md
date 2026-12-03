@@ -16171,3 +16171,14 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] The watcher keeps the current feed's scrubbed frames, one for a window (with the folder's path) and one for a phone or another computer (without it), and empties them when its fingerprint says the folder changed, or when a secret is registered at run time (`register_secret_value`): a frame scrubbed before that would still hold it, and the push sends frames as they are. A frame scrubbed while a secret was being registered isn't kept. The push and `get_code_feed` share the frames; each reply still goes through the reply funnel's scrub.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5448 — Code feed: one bad card or line never stops the feed
+
+- [x] A card or events line whose time can't be put in UTC (`updated` or `ts` in year 1 east of UTC, or in 9999 west of it) is listed as "updated: out of range" or "ts: out of range". Before, the OverflowError stopped the whole read, so the feed stopped updating until the file was fixed.
+- [x] A card nested deeper than Python's stack (about 1,000 levels; a 3,000-deep card fits in its 64 KiB) is listed as "too deeply nested", and so is an events line past pydantic's nesting limit (it read "isn't valid JSON"). Before, the card's RecursionError stopped the whole read.
+- [x] A card whose text holds a lone surrogate (`\udfff`, valid JSON that no UTF-8 frame can carry) is listed as "<field>: isn't UTF-8 text". Before, the frame's sizing raised UnicodeEncodeError and the feed stopped.
+- [x] A card file whose name isn't UTF-8 (Linux allows any bytes) is listed under its name with U+FFFD for the bad bytes. Before, the name stopped the feed the same way.
+- [x] `order: Infinity`, `NaN` or `1e400` reads "isn't a finite number" and `1e30` "is too big a number", not "isn't valid". No reason echoes the value.
+- [x] Any error a card's or a line's content can cause is that card's or line's problem; the rest of the feed is read and pushed.
+
+**Size:** 1 · **Status:** Done

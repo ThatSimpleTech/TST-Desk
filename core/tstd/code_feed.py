@@ -100,6 +100,11 @@ class FeedError(ValueError):
     """
 
 
+#: Fixed words for the two errors that used to stop the whole feed (TD-5448).
+_OUT_OF_RANGE = "out of range"
+_TOO_DEEP = "too deeply nested"
+
+
 def utc_stamp(value: str) -> str:
     """An ISO-8601 instant with a zone, as UTC ending in ``Z``.
 
@@ -112,7 +117,11 @@ def utc_stamp(value: str) -> str:
         raise FeedError("isn't an ISO-8601 time") from None
     if parsed.tzinfo is None:
         raise FeedError("has no zone; write it in UTC ending in Z")
-    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        in_utc = parsed.astimezone(UTC)
+    except OverflowError:  # year 1 east of UTC, or 9999 west of it (TD-5448)
+        raise FeedError(_OUT_OF_RANGE) from None
+    return in_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class _CardFile(BaseModel):
@@ -202,6 +211,8 @@ _INVALID: Final[dict[str, str]] = {
     "enum": "isn't one of the allowed values",
     "json_invalid": "isn't valid JSON",
     "json_type": "isn't valid JSON",
+    "finite_number": "isn't a finite number",
+    "int_parsing_size": "is too big a number",
     "model_type": "isn't a JSON object",
     "model_attributes_type": "isn't a JSON object",
     "dict_type": "isn't a JSON object",
@@ -246,10 +257,17 @@ def _reason(error: Exception) -> str:
         first = error.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         own = first.get("ctx", {}).get("error")
-        what = (
-            str(own) if isinstance(own, FeedError) else _INVALID.get(first["type"], "isn't valid")
-        )
+        if isinstance(own, FeedError):
+            what = str(own)
+        elif first["type"] == "json_invalid" and "recursion limit" in first["msg"]:
+            what = _TOO_DEEP  # pydantic's own JSON reader stops at its nesting limit
+        else:
+            what = _INVALID.get(first["type"], "isn't valid")
         return f"{where}: {what}" if where else what
+    if isinstance(error, OverflowError):
+        return _OUT_OF_RANGE
+    if isinstance(error, RecursionError):
+        return _TOO_DEEP
     if isinstance(error, OSError):
         # An OSError's str() carries the absolute path; its strerror doesn't.
         return error.strerror or type(error).__name__
@@ -311,6 +329,15 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     return fd
 
 
+def _shown_name(name: str) -> str:
+    """A file name as a frame can carry it: bytes that aren't UTF-8 show as U+FFFD.
+
+    Linux allows any bytes in a name, and Python keeps the bad ones as lone
+    surrogates, which stopped the whole feed when the frame was sized (TD-5448).
+    """
+    return os.fsencode(name).decode("utf-8", "replace")
+
+
 def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
     """The card, and the names of any fields cut to their cap."""
     with os.fdopen(_open_regular(path, root, CARD_FILE_BYTES), "rb") as handle:
@@ -321,10 +348,20 @@ def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
         raise
     except ValueError:  # Python's cap on integer digits; its message quotes nothing useful
         raise FeedError("holds a number too long to read") from None
+    except RecursionError:  # json nests deeper than Python's stack (TD-5448)
+        raise FeedError(_TOO_DEEP) from None
     card = _CardFile.model_validate(raw)
     if card.id != path.stem:
         raise FeedError("id does not match the file name")
     fields = card.model_dump(exclude={"format"})
+    for name, value in fields.items():
+        # JSON can spell a lone surrogate (\udfff) that no UTF-8 frame can carry;
+        # it would stop the whole feed when the frame is sized (TD-5448).
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise FeedError(f"{name}: isn't UTF-8 text") from None
     cut: list[str] = []
     for name in _SHORT_FIELDS + _LONG_FIELDS:
         limit = SHORT_FIELD_CHARS if name in _SHORT_FIELDS else LONG_FIELD_CHARS
@@ -416,7 +453,7 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
             continue
         try:
             fields = _EventLine.model_validate_json(line).model_dump()
-        except (ValidationError, ValueError) as error:
+        except (ValidationError, ValueError, OverflowError, RecursionError) as error:
             bad += 1
             first = first or _reason(error)
             continue
@@ -504,10 +541,12 @@ def read_feed(folder: Path) -> CodeFeed:
     if cards_dir.is_dir():
         paths = sorted(cards_dir.glob("*.json"))
         for path in paths[:MAX_CARDS]:
-            name = f"{CARDS_DIR}/{path.name}"
+            name = f"{CARDS_DIR}/{_shown_name(path.name)}"
             try:
                 card, cut = _read_card(path, root)
-            except (OSError, ValueError, ValidationError) as error:
+            # One card never stops the feed: any error a card's content can cause
+            # is that card's problem (TD-5448).
+            except (OSError, ValueError, ValidationError, OverflowError, RecursionError) as error:
                 problems.add(name, _reason(error))
                 continue
             feed.cards.append(card)
@@ -521,7 +560,7 @@ def read_feed(folder: Path) -> CodeFeed:
     if events.exists() or events.is_symlink():
         try:
             feed.events = _read_events(events, root, problems)
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, OverflowError, RecursionError) as error:
             problems.add(EVENTS_FILE, _reason(error))
     # Redacted once here, so the wire's scrub (scrub_wire_json) leaves the frame the size
     # _fit_frame measures: redaction can lengthen text ("ab://a@" -> "ab://[REDACTED]@").
