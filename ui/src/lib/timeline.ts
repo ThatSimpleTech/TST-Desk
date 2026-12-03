@@ -21,6 +21,7 @@
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
 import { formatTokens } from "./context-gauge";
+import { FOLLOW_THROUGH_REPLACED } from "./chat-retract";
 
 /** Presentation category driving visually distinct treatment (AC #6).
  *  `turn` is the group header the other kinds sit under: one per user
@@ -219,6 +220,7 @@ function retractTitle(reason: string): string {
   if (reason === "stream_interrupted") return "Reply cut off";
   if (reason === "reply_guarded") return "Reply guard cut the reply";
   if (reason === "output_cap_thinking") return "Thinking used the output limit";
+  if (reason === FOLLOW_THROUGH_REPLACED) return "Reply replaced";
   return "Provider went quiet";
 }
 
@@ -226,6 +228,7 @@ function retractTitle(reason: string): string {
  *  wrote no answer to withdraw; its retry gets a larger limit (TD-5233). */
 function retractPreview(reason: string): string {
   if (reason === "output_cap_thinking") return "Asking again with a larger output limit.";
+  if (reason === FOLLOW_THROUGH_REPLACED) return "The follow-through check's answer took its place.";
   return "The partial reply was withdrawn; asking again.";
 }
 
