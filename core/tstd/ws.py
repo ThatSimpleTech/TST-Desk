@@ -584,14 +584,13 @@ class WebSocketServer:
         A client that closed between the snapshot and the send is skipped,
         not an error: it will re-read the state when it reconnects.
         """
-        sent = 0
         if loopback_only:
             audience = "loopback"
         # Every place is taken in one pass, before any send, so a later
-        # broadcast never reaches a connection ahead of this one. Connections
-        # whose turn has come are sent first; one whose line is waiting (a
-        # reply being scrubbed) gets the frame after them, so the rest are
-        # not held up.
+        # broadcast never reaches a connection ahead of this one. Each
+        # connection is then sent to in its own task: one that is waiting (a
+        # reply being scrubbed) or draining (a reader that stopped reading)
+        # never holds up another connection's frames.
         places: list[tuple[ServerConnection, _Place, str]] = []
         for conn in list(self._handshaken):
             if conn is exclude:
@@ -606,23 +605,24 @@ class WebSocketServer:
                 if remote_payload is not None:
                     frame = remote_payload
             places.append((conn, self._take_place(conn), frame))
+
+        async def send_one(conn: ServerConnection, place: _Place, frame: str) -> bool:
+            place.sent = True
+            try:
+                await self._await_turn(conn, place)
+                await conn.send(frame)
+            except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
+                return False
+            return True
+
         try:
-            for first_pass in (True, False):
-                for conn, place, frame in places:
-                    if place.sent or (first_pass and not place.turn.done()):
-                        continue
-                    place.sent = True
-                    try:
-                        await self._await_turn(conn, place)
-                        await conn.send(frame)
-                    except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
-                        continue
-                    sent += 1
+            results = await asyncio.gather(*(send_one(*entry) for entry in places))
         finally:
+            # A task cancelled before it started never left its place.
             for conn, place, _frame in places:
                 if not place.sent:
                     self._leave(conn, place)
-        return sent
+        return sum(results)
 
     async def stop(self) -> None:
         """Stop the WebSocket server and close all connections.
@@ -756,11 +756,15 @@ class WebSocketServer:
             raise
         except Exception:
             log.exception("request handler failed")
-            return build_error(
+            error = build_error(
                 "internal_error",
                 "TST Desk hit an error handling that request. Nothing else was affected.",
                 in_reply_to=_message_type(raw),
             )
+            # In line like any reply (TD-5446): never ahead of an older push.
+            # The caller sends it without yielding first.
+            await self._await_turn(websocket, self._take_place(websocket))
+            return error
 
     async def _on_connect(self, websocket: ServerConnection) -> None:
         """Handle a new client connection, requiring a token handshake."""

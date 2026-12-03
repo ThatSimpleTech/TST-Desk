@@ -275,6 +275,81 @@ async def test_a_cancelled_broadcast_leaves_no_place_behind(
     assert busy.sent[1:] == ["LATER"]
 
 
+async def test_a_broadcast_stuck_on_a_slow_reader_never_holds_up_another_connection(
+    daemon: Daemon,
+) -> None:
+    # Second re-review: the broadcast held every connection's place while it
+    # waited out one reader's drain, so a push to the window waited too.
+    a, b = _Conn(), _Conn()
+    _viewer(daemon, a)
+    _viewer(daemon, b)
+    slow, fast = list(daemon.ws_server._handshaken)  # type: ignore[misc]
+    slow.drain = 1.0  # a phone that stopped reading
+    broadcast = asyncio.create_task(daemon.ws_server.broadcast("BROADCAST"))
+    await asyncio.sleep(0.02)
+    live = asyncio.create_task(daemon.hub._send(fast, "LIVE"))
+    await asyncio.sleep(0.1)
+    assert fast.sent == ["BROADCAST", "LIVE"]
+    await asyncio.gather(broadcast, live)
+    assert broadcast.result() == 2
+
+
+async def test_a_window_mid_scrub_is_not_held_up_by_a_slow_reader(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record_scrubs(monkeypatch, delay=0.2)
+    a, b = _Conn(), _Conn()
+    _viewer(daemon, a)
+    _viewer(daemon, b)
+    window, phone = list(daemon.ws_server._handshaken)  # type: ignore[misc]
+    phone.drain = 1.5
+    big = _frame("x" * SCRUB_OFF_LOOP_CHARS)
+
+    async def answer() -> None:
+        await window.send(await daemon._scrub_reply(big, window))
+
+    replying = asyncio.create_task(answer())
+    await asyncio.sleep(0.05)
+    broadcast = asyncio.create_task(daemon.ws_server.broadcast("BROADCAST"))
+    await asyncio.sleep(0.05)
+    live = asyncio.create_task(daemon.hub._send(window, "LIVE"))
+    await asyncio.sleep(0.4)  # the scrub ended at about 0.2 s
+    assert [frame[:9] for frame in window.sent] == [big[:9], "BROADCAST", "LIVE"]
+    await asyncio.gather(replying, broadcast, live)
+
+
+async def test_an_error_reply_waits_behind_an_older_push(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Second re-review: a handler that raised was answered with no place in
+    # the line, ahead of a push already waiting.
+    _record_scrubs(monkeypatch, delay=0.2)
+    conn = _Conn()
+    _viewer(daemon, conn)
+    big = _frame("x" * SCRUB_OFF_LOOP_CHARS)
+
+    async def background_reply() -> None:  # an extraction result, say
+        await conn.send(await daemon._scrub_reply(big, conn))
+
+    background = asyncio.create_task(background_reply())
+    await asyncio.sleep(0.02)
+    push = asyncio.create_task(daemon.hub._send(conn, "PUSH older"))
+    await asyncio.sleep(0.02)
+
+    async def fails(_raw: str, _conn: object) -> str | None:
+        raise RuntimeError("a handler bug")
+
+    monkeypatch.setattr(daemon, "_dispatch_message", fails)
+    daemon.ws_server._message_handler = daemon._handle_message
+    error = await daemon.ws_server._answer(json.dumps({"type": "list_sessions"}), conn)  # type: ignore[arg-type]
+    assert error is not None
+    await conn.send(error)  # as _on_connect does
+    await asyncio.gather(background, push)
+    kinds = [json.loads(f)["type"] if f.startswith("{") else f for f in conn.sent]
+    assert kinds == ["session_list", "PUSH older", "error"]
+    assert conn not in daemon.ws_server._send_lines
+
+
 async def test_a_large_get_code_feed_reply_still_goes_through_the_funnel(
     tmp_path: Path, daemon: Daemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
