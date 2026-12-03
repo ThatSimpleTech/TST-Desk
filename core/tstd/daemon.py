@@ -80,7 +80,7 @@ from .boundary_config import (
 from .browser import BrowserDriver, BrowserError, browser_driver_from_config, normalize_hit
 from .card_write import save_tier_values
 from .chat_history import restorable_history
-from .code_feed import FeedWatcher, for_peer, resolve_folder
+from .code_feed import FeedWatcher, resolve_folder, wire_frame
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
@@ -747,7 +747,7 @@ log = get_logger("tstd.daemon")
 
 def _code_feed_wire(feed: CodeFeed) -> str:
     """One code_feed frame, scrubbed (TD-5440). Blocking: run in a thread."""
-    return scrub_wire_json(feed.model_dump_json())
+    return wire_frame(feed)
 
 
 _R = TypeVar("_R")
@@ -4092,11 +4092,14 @@ class Daemon:
 
         A window on this computer gets the folder's path; a phone gets the
         feed without it (review 4). Serializing and scrubbing run off the
-        loop: a large feed must not stall other clients (review 2).
+        loop: a large feed must not stall other clients (review 2). The
+        watcher keeps both frames until the folder changes, so a
+        get_code_feed after the push doesn't make them again (TD-5444);
+        its reply still goes through the reply funnel's scrub.
         """
         try:
-            local = await asyncio.to_thread(_code_feed_wire, feed)
-            remote = await asyncio.to_thread(_code_feed_wire, for_peer(feed))
+            local = await self._code_feed.wire(feed, peer=False)
+            remote = await self._code_feed.wire(feed, peer=True)
             await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
         except Exception:
             log.exception("failed to push the code feed")
@@ -4112,9 +4115,9 @@ class Daemon:
                 with contextlib.suppress(websockets.exceptions.ConnectionClosed):
                     await connection.send(payload)
         feed = await self._code_feed.snapshot()
-        if peer is not None and (peer.remote or peer.machine):
-            feed = for_peer(feed)
-        return await asyncio.to_thread(_code_feed_wire, feed)
+        return await self._code_feed.wire(
+            feed, peer=peer is not None and (peer.remote or peer.machine)
+        )
 
     async def _push_job_list(self) -> None:
         """Broadcast the job list to every viewer (TD-5015). Never raises."""
