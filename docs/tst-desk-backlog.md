@@ -16183,3 +16183,10 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] Re-review: text whose lower-cased copy is a different length ("İstanbul office password") made the any-case name search raise; each word's start now comes from where it was found. A BEGIN line with more than one space between its words ("BEGIN RSA  PRIVATE KEY") is matched again, as main did. The escaped-"/" and "+" test body has runs of 8 or more characters, so a whole line showing is caught. With "İ" in the text, `secret_key` and `secretkey` names are found again: the any-case search now tries the longest word first.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5449 — Scrubber: the sk- rule reads a run once
+
+- [x] The sk- key rule's words check (TD-5160) ran at every "sk-" after a lowercase letter and read to the end of the run, so a run of "xsk-" was quadratic: 2.9 s for 8,000 of them, and a Code feed read of such lines took minutes. Every reply's scrub runs this rule. It now reads each run once and finds exactly the same keys as the regex it replaces (kept as `_SkKeys.pattern`; the two are checked against each other on 20,000 random texts).
+- [x] The UI belt (`ui/src/lib/redact.ts`) used the same rule and was quadratic too (3.7 s for 32,000 in node); it now uses the same one-pass reading, checked against the old regex the same way.
+
+**Size:** 1 · **Status:** Done
