@@ -1216,3 +1216,287 @@ async def test_a_push_and_a_get_share_the_scrubbed_frames(
         assert len(funnel) == 2  # ...and each reply still goes through the funnel's scrub
     finally:
         await daemon._shutdown()
+
+
+# ── TD-5448: one bad card or line never stops the feed ──────────────────────
+
+_GOOD_CARD = _card(id="good", title="Still here")
+_DEEP = "[" * 3000 + "]" * 3000
+# Each bad card holds a value no reason may show.
+BAD_CARDS: dict[str, tuple[str, str]] = {
+    "updated_year_1_east": (
+        json.dumps(_card(id="bad", updated="0001-01-01T00:00:00+01:00", now="VALUEmarker")),
+        "updated: out of range",
+    ),
+    "updated_year_9999_west": (
+        json.dumps(_card(id="bad", updated="9999-12-31T23:59:59-01:00", now="VALUEmarker")),
+        "updated: out of range",
+    ),
+    "nested_3000_deep": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + f', "x": {_DEEP}}}',
+        "too deeply nested",
+    ),
+    "nested_20000_deep_unclosed": (
+        '{"now": "VALUEmarker", "x": ' + "[" * 20000,
+        "too deeply nested",
+    ),
+    "order_infinity": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": Infinity}',
+        "order: isn't a finite number",
+    ),
+    "order_nan": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": NaN}',
+        "order: isn't a finite number",
+    ),
+    "order_1e400": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": 1e400}',
+        "order: isn't a finite number",
+    ),
+    "order_1e30": (
+        json.dumps(_card(id="bad", now="VALUEmarker"))[:-1] + ', "order": 1e30}',
+        "order: is too big a number",
+    ),
+    # Found by review: valid JSON that no UTF-8 frame can carry stopped the feed.
+    "lone_surrogate": (
+        json.dumps(_card(id="bad", now="\udfffVALUEmarker")),
+        "now: isn't UTF-8 text",
+    ),
+}
+BAD_LINES: dict[str, tuple[str, str]] = {
+    "ts_year_1_east": (
+        json.dumps({**_GOOD_LINE, "ts": "0001-01-01T00:00:00+01:00", "text": "VALUEmarker"}),
+        "ts: out of range",
+    ),
+    "ts_year_9999_west": (
+        json.dumps({**_GOOD_LINE, "ts": "9999-12-31T23:59:59-01:00", "text": "VALUEmarker"}),
+        "ts: out of range",
+    ),
+    # A deep line never stopped the feed; this checks the words ("isn't valid JSON" before).
+    "nested_3000_deep": (
+        json.dumps({**_GOOD_LINE, "text": "VALUEmarker"})[:-1] + f', "x": {_DEEP}}}',
+        "too deeply nested",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", sorted(BAD_CARDS))
+def test_one_bad_card_never_stops_the_feed(tmp_path: Path, case: str) -> None:
+    text, reason = BAD_CARDS[case]
+    write_card(tmp_path, _GOOD_CARD)
+    (tmp_path / "cards" / "bad.json").write_text(text, encoding="utf-8")
+    append_event(tmp_path, card="good", text="fine")
+    feed = read_feed(tmp_path)
+    assert [card.id for card in feed.cards] == ["good"] and len(feed.events) == 1
+    assert [(p.file, p.reason) for p in feed.problems] == [("cards/bad.json", reason)]
+    assert "VALUEmarker" not in feed.model_dump_json()
+
+
+def test_a_card_file_name_that_is_not_utf8_never_stops_the_feed(tmp_path: Path) -> None:
+    # Found by review: the name's bad byte reached the frame and stopped the feed.
+    write_card(tmp_path, _GOOD_CARD)
+    cards = os.fsencode(tmp_path / "cards")
+    try:
+        with open(os.path.join(cards, b"\xffbad.json"), "wb") as handle:
+            handle.write(json.dumps(_card(id="bad")).encode())
+    except OSError:
+        pytest.skip("this filesystem refuses a name that isn't UTF-8")
+    feed = read_feed(tmp_path)
+    wire_frame(feed)
+    assert [card.id for card in feed.cards] == ["good"]
+    assert [(p.file, p.reason) for p in feed.problems] == [
+        ("cards/\ufffdbad.json", "id does not match the file name")
+    ]
+
+
+_LONG_NAME = "a" * 300  # past every filesystem's name limit: ENAMETOOLONG
+
+
+def _events_to_a_long_name(feed_dir: Path, _tmp: Path) -> Path | None:
+    (feed_dir / "events.jsonl").symlink_to(_LONG_NAME)
+    return None
+
+
+def _events_into_a_locked_folder(feed_dir: Path, tmp: Path) -> Path | None:
+    locked = tmp / "locked"
+    locked.mkdir()
+    (locked / "events.jsonl").write_text("", encoding="utf-8")
+    (feed_dir / "events.jsonl").symlink_to(locked / "events.jsonl")
+    locked.chmod(0o600)  # no execute bit: nothing inside can be reached
+    return locked
+
+
+def _cards_to_a_long_name(feed_dir: Path, _tmp: Path) -> Path | None:
+    for card in (feed_dir / "cards").iterdir():
+        card.unlink()
+    (feed_dir / "cards").rmdir()
+    (feed_dir / "cards").symlink_to(_LONG_NAME)
+    return None
+
+
+def _feed_folder_locked(feed_dir: Path, _tmp: Path) -> Path | None:
+    feed_dir.chmod(0o600)
+    return feed_dir
+
+
+def _card_through_a_missing_folder_to_a_loop(feed_dir: Path, _tmp: Path) -> Path | None:
+    cards = feed_dir / "cards"
+    (cards / "loop").symlink_to("loop")
+    (cards / "x.json").symlink_to("missing/../loop")
+    return None
+
+
+def _events_through_a_missing_folder_to_a_loop(feed_dir: Path, _tmp: Path) -> Path | None:
+    (feed_dir / "loop").symlink_to("loop")
+    (feed_dir / "events.jsonl").symlink_to("missing/../loop")
+    return None
+
+
+def _cards_without_a_read_bit(feed_dir: Path, _tmp: Path) -> Path | None:
+    (feed_dir / "cards").chmod(0o300)
+    return feed_dir / "cards"
+
+
+def _cards_as(kind: str) -> Callable[[Path, Path], Path | None]:
+    def make(feed_dir: Path, _tmp: Path) -> Path | None:
+        cards = feed_dir / "cards"
+        for card in cards.iterdir():
+            card.unlink()
+        cards.rmdir()
+        if kind == "file":
+            cards.write_text("x", encoding="utf-8")
+        else:
+            cards.symlink_to("cards")
+        return None
+
+    return make
+
+
+# case: (make it, available, cards kept, events kept, problems)
+PATH_ERRORS: dict[
+    str, tuple[Callable[[Path, Path], Path | None], bool, list[str], int, list[tuple[str, str]]]
+] = {
+    "events.jsonl links to a name too long": (
+        _events_to_a_long_name,
+        True,
+        ["good"],
+        0,
+        [("events.jsonl", "File name too long")],
+    ),
+    "events.jsonl links into a folder with no execute bit": (
+        _events_into_a_locked_folder,
+        True,
+        ["good"],
+        0,
+        [("events.jsonl", "Permission denied")],
+    ),
+    "cards links to a name too long": (
+        _cards_to_a_long_name,
+        True,
+        [],
+        1,
+        [("cards", "File name too long")],
+    ),
+    "a card links through a missing folder to a loop": (
+        _card_through_a_missing_folder_to_a_loop,
+        True,
+        ["good"],
+        0,
+        [("cards/x.json", "a symlink loop")],
+    ),
+    "events.jsonl links through a missing folder to a loop": (
+        _events_through_a_missing_folder_to_a_loop,
+        True,
+        ["good"],
+        0,
+        [("events.jsonl", "a symlink loop")],
+    ),
+    "cards has no read bit": (
+        _cards_without_a_read_bit,
+        True,
+        [],
+        0,
+        [("cards", "Permission denied")],
+    ),
+    "cards is a file": (_cards_as("file"), True, [], 0, [("cards", "not a folder")]),
+    "cards is a symlink loop": (_cards_as("loop"), True, [], 0, [("cards", "a symlink loop")]),
+    "the feed folder has no execute bit": (
+        _feed_folder_locked,
+        True,
+        [],
+        0,
+        [("cards", "Permission denied"), ("events.jsonl", "Permission denied")],
+    ),
+}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks and modes differ on Windows")
+@pytest.mark.parametrize("case", sorted(PATH_ERRORS))
+def test_a_path_that_cannot_be_checked_never_stops_the_feed(tmp_path: Path, case: str) -> None:
+    # Re-review: Path.exists()/is_dir() raise for these, and they were checked
+    # outside the try, so read_feed and the watcher's fingerprint failed.
+    make, available, cards, events, problems = PATH_ERRORS[case]
+    feed_dir = tmp_path / "feed"
+    write_card(feed_dir, _GOOD_CARD)
+    if events:
+        (feed_dir / "events.jsonl").write_text("", encoding="utf-8")
+        append_event(feed_dir, card="good", text="kept")
+    locked = make(feed_dir, tmp_path)
+    try:
+        if locked is not None and os.access(locked, os.R_OK | os.X_OK):
+            pytest.skip("running as a user that no mode stops")
+        feed = read_feed(feed_dir)
+        mark = fingerprint(feed_dir)
+    finally:
+        if locked is not None:
+            locked.chmod(0o700)
+    assert feed.available is available
+    assert [card.id for card in feed.cards] == cards
+    assert len(feed.events) == events
+    assert [(p.file, p.reason) for p in feed.problems] == problems
+    wire_frame(feed)
+    assert mark  # the watcher's check didn't raise either
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_feed_folder_that_cannot_be_checked_is_listed_not_raised(tmp_path: Path) -> None:
+    folder = tmp_path / "feed"
+    folder.symlink_to(_LONG_NAME)
+    feed = read_feed(folder)
+    assert feed.available is False
+    assert [(p.file, p.reason) for p in feed.problems] == [(".", "File name too long")]
+    assert fingerprint(folder)
+
+
+@pytest.mark.parametrize("case", sorted(BAD_LINES))
+def test_one_bad_events_line_never_stops_the_feed(tmp_path: Path, case: str) -> None:
+    text, reason = BAD_LINES[case]
+    write_card(tmp_path, _GOOD_CARD)
+    append_event(tmp_path, card="good", text="before")
+    with (tmp_path / "events.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(text + "\n")
+    append_event(tmp_path, card="good", text="after")
+    feed = read_feed(tmp_path)
+    assert [card.id for card in feed.cards] == ["good"]
+    assert [event.text for event in feed.events] == ["after", "before"]
+    assert [(p.file, p.reason) for p in feed.problems] == [("events.jsonl", f"1 line: {reason}")]
+    assert "VALUEmarker" not in feed.model_dump_json()
+
+
+async def test_the_watcher_keeps_pushing_past_a_bad_card(tmp_path: Path) -> None:
+    pushed: list[CodeFeed] = []
+
+    async def record(feed: CodeFeed) -> None:
+        pushed.append(feed)
+
+    write_card(tmp_path, _GOOD_CARD)
+    watcher = FeedWatcher(lambda: tmp_path, record, interval=0.01)
+    stop = asyncio.Event()
+    task = asyncio.create_task(watcher.run(stop))
+    try:
+        await _until(lambda: watcher._mark is not None)  # the first read only primes
+        (tmp_path / "cards" / "bad.json").write_text(BAD_CARDS["updated_year_1_east"][0])
+        await _until(lambda: any(feed.problems for feed in pushed))
+        assert [card.id for card in pushed[-1].cards] == ["good"]
+    finally:
+        stop.set()
+        await task

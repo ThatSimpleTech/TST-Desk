@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import errno
+import fnmatch
 import json
 import os
 import re
@@ -100,6 +101,11 @@ class FeedError(ValueError):
     """
 
 
+#: Fixed words for the two errors that used to stop the whole feed (TD-5448).
+_OUT_OF_RANGE = "out of range"
+_TOO_DEEP = "too deeply nested"
+
+
 def utc_stamp(value: str) -> str:
     """An ISO-8601 instant with a zone, as UTC ending in ``Z``.
 
@@ -112,7 +118,11 @@ def utc_stamp(value: str) -> str:
         raise FeedError("isn't an ISO-8601 time") from None
     if parsed.tzinfo is None:
         raise FeedError("has no zone; write it in UTC ending in Z")
-    return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        in_utc = parsed.astimezone(UTC)
+    except OverflowError:  # year 1 east of UTC, or 9999 west of it (TD-5448)
+        raise FeedError(_OUT_OF_RANGE) from None
+    return in_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 class _CardFile(BaseModel):
@@ -202,6 +212,8 @@ _INVALID: Final[dict[str, str]] = {
     "enum": "isn't one of the allowed values",
     "json_invalid": "isn't valid JSON",
     "json_type": "isn't valid JSON",
+    "finite_number": "isn't a finite number",
+    "int_parsing_size": "is too big a number",
     "model_type": "isn't a JSON object",
     "model_attributes_type": "isn't a JSON object",
     "dict_type": "isn't a JSON object",
@@ -246,10 +258,17 @@ def _reason(error: Exception) -> str:
         first = error.errors()[0]
         where = ".".join(str(part) for part in first["loc"])
         own = first.get("ctx", {}).get("error")
-        what = (
-            str(own) if isinstance(own, FeedError) else _INVALID.get(first["type"], "isn't valid")
-        )
+        if isinstance(own, FeedError):
+            what = str(own)
+        elif first["type"] == "json_invalid" and "recursion limit" in first["msg"]:
+            what = _TOO_DEEP  # pydantic's own JSON reader stops at its nesting limit
+        else:
+            what = _INVALID.get(first["type"], "isn't valid")
         return f"{where}: {what}" if where else what
+    if isinstance(error, OverflowError):
+        return _OUT_OF_RANGE
+    if isinstance(error, RecursionError):
+        return _TOO_DEEP
     if isinstance(error, OSError):
         # An OSError's str() carries the absolute path; its strerror doesn't.
         return error.strerror or type(error).__name__
@@ -290,7 +309,12 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise FeedError(_LOOP) from None
-        resolved = path.resolve()  # e.g. a link to nothing: checked and opened as before
+        try:
+            resolved = path.resolve()  # e.g. a link to nothing: checked and opened as before
+        except RuntimeError:
+            # A link through a missing folder to a loop (missing/../loop): strict
+            # resolve fails on the missing part, and 3.11/3.12 name the loop here.
+            raise FeedError(_LOOP) from None
     if not resolved.is_relative_to(root):
         raise FeedError("points outside the feed folder")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -311,6 +335,15 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     return fd
 
 
+def _shown_name(name: str) -> str:
+    """A file name as a frame can carry it: bytes that aren't UTF-8 show as U+FFFD.
+
+    Linux allows any bytes in a name, and Python keeps the bad ones as lone
+    surrogates, which stopped the whole feed when the frame was sized (TD-5448).
+    """
+    return os.fsencode(name).decode("utf-8", "replace")
+
+
 def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
     """The card, and the names of any fields cut to their cap."""
     with os.fdopen(_open_regular(path, root, CARD_FILE_BYTES), "rb") as handle:
@@ -321,10 +354,20 @@ def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
         raise
     except ValueError:  # Python's cap on integer digits; its message quotes nothing useful
         raise FeedError("holds a number too long to read") from None
+    except RecursionError:  # json nests deeper than Python's stack (TD-5448)
+        raise FeedError(_TOO_DEEP) from None
     card = _CardFile.model_validate(raw)
     if card.id != path.stem:
         raise FeedError("id does not match the file name")
     fields = card.model_dump(exclude={"format"})
+    for name, value in fields.items():
+        # JSON can spell a lone surrogate (\udfff) that no UTF-8 frame can carry;
+        # it would stop the whole feed when the frame is sized (TD-5448).
+        if isinstance(value, str):
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise FeedError(f"{name}: isn't UTF-8 text") from None
     cut: list[str] = []
     for name in _SHORT_FIELDS + _LONG_FIELDS:
         limit = SHORT_FIELD_CHARS if name in _SHORT_FIELDS else LONG_FIELD_CHARS
@@ -416,7 +459,7 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
             continue
         try:
             fields = _EventLine.model_validate_json(line).model_dump()
-        except (ValidationError, ValueError) as error:
+        except (ValidationError, ValueError, OverflowError, RecursionError) as error:
             bad += 1
             first = first or _reason(error)
             continue
@@ -491,38 +534,69 @@ def _fit_frame(feed: CodeFeed, problems: _Problems) -> None:
         problems.add(CARDS_DIR, cards_line(dropped_cards))
 
 
+def _card_paths(cards_dir: Path) -> list[Path]:
+    """The ``*.json`` entries of ``cards/``, as ``glob`` lists them; none if it's missing.
+
+    Listed with scandir, not glob: 3.11's glob drops an unreadable folder's
+    error, and the cards would be gone with no reason given (TD-5448 re-review).
+    """
+    try:
+        with os.scandir(cards_dir) as entries:
+            names = [entry.name for entry in entries if fnmatch.fnmatchcase(entry.name, "*.json")]
+    except FileNotFoundError:
+        return []
+    except NotADirectoryError:
+        raise FeedError("not a folder") from None
+    except OSError as error:
+        raise _loop_or(error) from None
+    return sorted(cards_dir / name for name in names)
+
+
 def read_feed(folder: Path) -> CodeFeed:
     """The whole feed as one ``code_feed`` event. Blocking: run off the loop."""
     read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     feed = CodeFeed(folder=str(folder), read_at=read_at)
-    if not folder.is_dir():
+    problems = _Problems()
+    # A path check can raise too (a symlink to a name too long, a folder with no
+    # execute bit): that is the folder's, the cards folder's or the events file's
+    # problem, never the whole feed's (TD-5448 re-review).
+    try:
+        if not folder.is_dir():
+            return feed
+        root = folder.resolve()
+    except OSError as error:
+        problems.add(".", _reason(error))
+        feed.problems = problems.done()
         return feed
     feed.available = True
-    root = folder.resolve()
-    problems = _Problems()
     cards_dir = folder / CARDS_DIR
-    if cards_dir.is_dir():
-        paths = sorted(cards_dir.glob("*.json"))
-        for path in paths[:MAX_CARDS]:
-            name = f"{CARDS_DIR}/{path.name}"
-            try:
-                card, cut = _read_card(path, root)
-            except (OSError, ValueError, ValidationError) as error:
-                problems.add(name, _reason(error))
-                continue
-            feed.cards.append(card)
-            if cut:
-                problems.add(name, f"cut to fit: {', '.join(cut)}")
-        if len(paths) > MAX_CARDS:
-            extra = len(paths) - MAX_CARDS
-            problems.add(CARDS_DIR, f"{extra} cards past the first {MAX_CARDS} left out")
+    try:
+        paths = _card_paths(cards_dir)
+    except (OSError, FeedError) as error:
+        problems.add(CARDS_DIR, _reason(error))
+        paths = []
+    for path in paths[:MAX_CARDS]:
+        name = f"{CARDS_DIR}/{_shown_name(path.name)}"
+        try:
+            card, cut = _read_card(path, root)
+        # One card never stops the feed: any error a card's content can cause
+        # is that card's problem (TD-5448).
+        except (OSError, ValueError, ValidationError, OverflowError, RecursionError) as error:
+            problems.add(name, _reason(error))
+            continue
+        feed.cards.append(card)
+        if cut:
+            problems.add(name, f"cut to fit: {', '.join(cut)}")
+    if len(paths) > MAX_CARDS:
+        extra = len(paths) - MAX_CARDS
+        problems.add(CARDS_DIR, f"{extra} cards past the first {MAX_CARDS} left out")
     feed.cards.sort(key=lambda card: (card.order, card.title.lower(), card.id))
     events = folder / EVENTS_FILE
-    if events.exists() or events.is_symlink():
-        try:
+    try:
+        if events.exists() or events.is_symlink():
             feed.events = _read_events(events, root, problems)
-        except (OSError, ValueError) as error:
-            problems.add(EVENTS_FILE, _reason(error))
+    except (OSError, ValueError, OverflowError, RecursionError) as error:
+        problems.add(EVENTS_FILE, _reason(error))
     # Redacted once here, so the wire's scrub (scrub_wire_json) leaves the frame the size
     # _fit_frame measures: redaction can lengthen text ("ab://a@" -> "ab://[REDACTED]@").
     feed = CodeFeed.model_validate(redact_structure(feed.model_dump(mode="json")))
@@ -546,15 +620,21 @@ def fingerprint(folder: Path) -> Fingerprint:
     marks: list[tuple[str, int, int]] = []
     candidates = [folder / EVENTS_FILE]
     cards_dir = folder / CARDS_DIR
-    if cards_dir.is_dir():
-        candidates.extend(sorted(cards_dir.glob("*.json")))
+    try:
+        candidates.extend(_card_paths(cards_dir))
+    except (OSError, FeedError) as error:  # read_feed lists it; the mark changes when it's fixed
+        marks.append((str(cards_dir), -1, getattr(error, "errno", None) or 0))
     for path in candidates:
         try:
             stat = path.stat()
         except OSError:
             continue
         marks.append((str(path), stat.st_mtime_ns, stat.st_size))
-    marks.append((str(folder), int(folder.is_dir()), 0))
+    try:
+        is_dir = int(folder.is_dir())
+    except OSError as error:
+        is_dir = -(error.errno or 1)
+    marks.append((str(folder), is_dir, 0))
     return tuple(marks)
 
 
