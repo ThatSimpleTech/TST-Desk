@@ -23,11 +23,20 @@ TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 
 
 class _Conn:
-    def __init__(self) -> None:
+    """Like a websockets connection: the frame is written at once, then the send drains."""
+
+    def __init__(self, drain: float = 0.01) -> None:
+        self.drain = drain
         self.sent: list[str] = []
 
     async def send(self, payload: str) -> None:
         self.sent.append(payload)
+        await asyncio.sleep(self.drain)  # yields, as a real drain can
+
+
+def _viewer(daemon: Daemon, conn: _Conn) -> None:
+    daemon.ws_server._handshaken.add(conn)  # type: ignore[arg-type]
+    daemon.ws_server._peers[conn] = PeerView(remote=False, machine=False, viewer=True)  # type: ignore[index]
 
 
 @pytest.fixture
@@ -161,8 +170,7 @@ async def test_a_broadcast_waits_only_for_the_connection_whose_reply_is_scrubbin
     _record_scrubs(monkeypatch, delay=0.3)
     busy, other = _Conn(), _Conn()
     for conn in (busy, other):
-        daemon.ws_server._handshaken.add(conn)  # type: ignore[arg-type]
-        daemon.ws_server._peers[conn] = PeerView(remote=False, machine=False, viewer=False)  # type: ignore[index]
+        _viewer(daemon, conn)
     big = _frame("x" * SCRUB_OFF_LOOP_CHARS)
 
     async def answer() -> None:
@@ -179,6 +187,92 @@ async def test_a_broadcast_waits_only_for_the_connection_whose_reply_is_scrubbin
     await asyncio.gather(replying, broadcast)
     assert broadcast.result() == 2
     assert [frame[:5] for frame in busy.sent] == [big[:5], "EVENT"]
+
+
+async def test_broadcasts_keep_their_order_at_a_fast_connection(daemon: Daemon) -> None:
+    # Re-review: a send lock held across a slow reader's drain made the
+    # second broadcast skip ahead at the other connections.
+    a, b = _Conn(), _Conn()
+    _viewer(daemon, a)
+    _viewer(daemon, b)
+    slow, fast = list(daemon.ws_server._handshaken)  # type: ignore[misc]
+    slow.drain = 0.2  # whichever the broadcast visits first
+    first = asyncio.create_task(daemon.ws_server.broadcast("FEED v1"))
+    await asyncio.sleep(0.02)  # the first is draining into the slow reader
+    second = asyncio.create_task(daemon.ws_server.broadcast("FEED v2"))
+    await asyncio.gather(first, second)
+    assert fast.sent == ["FEED v1", "FEED v2"]
+    assert slow.sent == ["FEED v1", "FEED v2"]
+
+
+async def test_an_older_push_is_not_overtaken_by_a_newer_small_reply(daemon: Daemon) -> None:
+    # Re-review: a push queued behind a slow drain went out after a later
+    # small reply, and the window kept the older list.
+    conn = _Conn(drain=0.2)
+    _viewer(daemon, conn)
+    big_push = asyncio.create_task(daemon.ws_server.push(conn, "CODE_FEED"))
+    await asyncio.sleep(0.02)  # the push is draining
+    old_list = asyncio.create_task(daemon.hub._send(conn, "SESSION_LIST old"))
+    await asyncio.sleep(0.02)
+
+    async def answer() -> None:
+        reply = json.dumps({"type": "session_list", "sessions": [], "v": "new"})
+        await conn.send(await daemon._scrub_reply(reply, conn))
+
+    await asyncio.gather(big_push, old_list, answer())
+    assert conn.sent[:2] == ["CODE_FEED", "SESSION_LIST old"]
+    assert json.loads(conn.sent[2])["v"] == "new"
+
+
+async def test_a_slow_readers_drain_never_holds_up_the_next_frame(daemon: Daemon) -> None:
+    conn = _Conn(drain=0.3)
+    first = asyncio.create_task(daemon.ws_server.push(conn, "ONE"))
+    await asyncio.sleep(0.02)
+    second = asyncio.create_task(daemon.ws_server.push(conn, "TWO"))
+    await asyncio.sleep(0.02)
+    assert conn.sent == ["ONE", "TWO"]  # written while ONE still drains
+    await asyncio.gather(first, second)
+
+
+async def test_a_scrub_that_fails_leaves_the_line(daemon: Daemon) -> None:
+    conn = _Conn()
+    with pytest.raises(json.JSONDecodeError):
+        await daemon._scrub_reply("{not json" + "x" * SCRUB_OFF_LOOP_CHARS, conn)
+    await asyncio.wait_for(daemon.ws_server.push(conn, "AFTER"), 1)
+    assert conn.sent == ["AFTER"]
+    assert conn not in daemon.ws_server._send_lines
+
+
+async def test_a_reply_cancelled_mid_scrub_lets_the_pushes_behind_it_go(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record_scrubs(monkeypatch, delay=0.3)
+    conn = _Conn()
+    replying = asyncio.create_task(daemon._scrub_reply(_frame("x" * SCRUB_OFF_LOOP_CHARS), conn))
+    await asyncio.sleep(0.05)
+    pushed = asyncio.create_task(daemon.ws_server.push(conn, "PUSH"))
+    await asyncio.sleep(0.02)
+    assert conn.sent == []  # waiting for the reply
+    replying.cancel()
+    await asyncio.wait_for(pushed, 1)
+    assert conn.sent == ["PUSH"]
+
+
+async def test_a_cancelled_broadcast_leaves_no_place_behind(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record_scrubs(monkeypatch, delay=0.3)
+    busy = _Conn()
+    _viewer(daemon, busy)
+    replying = asyncio.create_task(daemon._scrub_reply(_frame("x" * SCRUB_OFF_LOOP_CHARS), busy))
+    await asyncio.sleep(0.05)
+    broadcast = asyncio.create_task(daemon.ws_server.broadcast("EVENT"))
+    await asyncio.sleep(0.02)
+    broadcast.cancel()
+    reply = await replying
+    await busy.send(reply)
+    await asyncio.wait_for(daemon.ws_server.push(busy, "LATER"), 1)
+    assert busy.sent[1:] == ["LATER"]
 
 
 async def test_a_large_get_code_feed_reply_still_goes_through_the_funnel(

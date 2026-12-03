@@ -16176,5 +16176,6 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 - [x] A reply of 16 KiB or more is scrubbed on a worker thread; a smaller one is scrubbed inline as before. Every reply still goes through the funnel's scrub. A near-cap `get_code_feed` reply held the event loop for about 200 ms while it was scrubbed, so every other connection's frames waited behind it; the longest stall is now about 10 ms.
 - [x] A frame pushed to a connection while its reply is being scrubbed (a newer session list, a Code feed push, a session event) waits until that reply is sent, so the client never keeps an older reply over a newer push. Other connections are not held up: a broadcast sends to them first and to the busy connection after its reply.
+- [x] Frames to one connection leave in the order they were made: each sender takes a place in the connection's line when its frame is built (a reply when its scrub starts), and nothing is held across a send, so a slow reader's drain never reorders or holds up another frame. A newer small reply no longer overtakes an older push, and broadcasts keep their order at every connection.
 
 **Size:** 1 · **Status:** Done

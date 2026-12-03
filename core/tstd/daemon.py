@@ -4426,17 +4426,21 @@ class Daemon:
     async def _scrub_reply(self, payload: str, connection: Any) -> str:
         """The reply funnel's scrub (TD-4802), never skipped; a large reply's runs off the loop.
 
-        A near-cap ``get_code_feed`` reply took about 250 ms to scrub, and every
+        A near-cap ``get_code_feed`` reply took about 200 ms to scrub, and every
         other connection's frames (an interrupt, an approval) waited behind it
-        (TD-5446). The thread still shares the GIL, so the loop gets a turn at
-        each switch interval. Pushes to *connection* wait until the reply is
-        sent, so it never arrives after a newer push (``WebSocketServer.replying``).
+        (TD-5446). The thread still shares the GIL, so the loop gets a turn
+        between the scrub's steps. The reply keeps its place in *connection*'s
+        send line (``WebSocketServer.replying``): it leaves after frames already
+        waiting and ahead of any pushed during the scrub. The caller sends it
+        without yielding first.
         """
-        if len(payload) < SCRUB_OFF_LOOP_CHARS:
-            return scrub_wire_json(payload)
         if connection is None:
+            if len(payload) < SCRUB_OFF_LOOP_CHARS:
+                return scrub_wire_json(payload)
             return await asyncio.to_thread(scrub_wire_json, payload)
         async with self.ws_server.replying(connection):
+            if len(payload) < SCRUB_OFF_LOOP_CHARS:
+                return scrub_wire_json(payload)
             return await asyncio.to_thread(scrub_wire_json, payload)
 
     async def _compact_in_background(
