@@ -2204,8 +2204,15 @@ export interface TierState extends DaemonEvent {
   hosts?: Record<string, string>;
   /** Plan mode (brain lock). Omitted by older daemons — treat as off. */
   plan?: boolean;
-  /** Active tier accepts images (TD-4705). Omitted by older daemons — treat as off. */
+  /** Active tier accepts images (TD-4705): its `vision` line, or with none what
+   *  its model was found to take (TD-5435). Omitted by older daemons — treat as off. */
   vision?: boolean;
+  /** TD-5435: what decided `vision` (see `VisionSource`): the tier's own line
+   *  ("config"), its server's model list ("host"), its name in `vision_models`
+   *  ("name"), or nothing: the list named it without a word ("none"), does not
+   *  name it ("unlisted"), could not be read ("unreachable"), or its server has
+   *  not been asked yet ("unchecked"). Omitted by older daemons. */
+  vision_source?: VisionSource;
   /** Tiers this turn moved to a backup endpoint (TD-5120): tier → 1-based
    *  position in its `fallbacks`. `model_slugs` and `hosts` already name the
    *  backup. Omitted by older daemons — treat as none. */
@@ -3054,6 +3061,19 @@ export type CardStatus =
   | "no_slug"
   | "write_failed";
 
+/** TD-5435: what decided whether a tier takes images. "none": its server's list
+ *  named the model and said nothing; "unlisted": its server was asked and its list
+ *  does not name the model; "unreachable": asking failed; "unchecked": its server
+ *  has not been asked yet. */
+export type VisionSource =
+  | "config"
+  | "host"
+  | "name"
+  | "none"
+  | "unlisted"
+  | "unreachable"
+  | "unchecked";
+
 export interface TierCard {
   input_price: number;
   output_price: number;
@@ -3065,6 +3085,9 @@ export interface TierCard {
   /** SETMODEL-02: the other entries this role shares through a YAML anchor
    *  ("preset.role", or "preset" for a whole model). Additive. */
   shared_with?: string[];
+  /** TD-5435: whether this role takes images now, and what decided it. Additive. */
+  vision?: boolean;
+  vision_source?: VisionSource;
 }
 
 export interface CredentialSummary {
@@ -3086,6 +3109,8 @@ export interface EndpointModel {
   // TD-5185: pricing.input_cache_read and top_provider.max_completion_tokens.
   cache_read_price?: number | null;
   max_output_tokens?: number | null;
+  // TD-5435: whether the server says the model reads images; null when it does not say.
+  vision?: boolean | null;
 }
 
 // TD-5172: reply to list_endpoint_models. `error` is plain text for the

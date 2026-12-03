@@ -306,10 +306,12 @@ class TierConfig(BaseModel):
     cache_write_price: float | None = Field(default=None, ge=0)
     context_window: int = Field(gt=0)
     max_output_tokens: int = Field(gt=0)
-    # When true, PNG/JPEG/GIF/WebP attachments are accepted on user turns
-    # routed to this tier (TD-4705). Default false — capability is config,
-    # never inferred from a slug in code.
-    vision: bool = False
+    # Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns
+    # routed to this tier (TD-4705). true or false always wins. Left out,
+    # it follows the model (TD-5435): what its host's model list last said,
+    # else whether the name is in ``vision_models``; neither means off.
+    # See model_vision.takes_images.
+    vision: bool | None = None
     # When true, the picker's effort level goes out as ``reasoning_effort``
     # on this tier's requests. Turn it on only for a gateway or provider
     # that supports the field, so a server that rejects unknown fields
@@ -2011,6 +2013,10 @@ class ModelConfig(BaseModel):
     # How many calls one model server answers at once, daemon-wide (TD-5269).
     model_concurrency: ModelConcurrencyConfig = Field(default_factory=ModelConcurrencyConfig)
     model_refresh: ModelRefreshConfig = Field(default_factory=ModelRefreshConfig)
+    # Model names that take images, for a tier with no ``vision`` line whose
+    # host has not said (TD-5435). fnmatch patterns. The shipped list is in
+    # config.yaml; the loader fills it into older copies.
+    vision_models: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
     shell: ShellConfig = Field(default_factory=ShellConfig)
     sandbox: SandboxDefaults = Field(default_factory=SandboxDefaults)
     provider_retry: ProviderRetryConfig = Field(default_factory=ProviderRetryConfig)
@@ -2062,6 +2068,8 @@ class ModelConfig(BaseModel):
                 data = {**data, "active_preset": ""}
             if data.get("local_servers") is None and "local_servers" in data:
                 data = {**data, "local_servers": []}
+            if data.get("vision_models") is None and "vision_models" in data:
+                data = {**data, "vision_models": []}
         return data
 
     @model_validator(mode="after")
@@ -2386,6 +2394,7 @@ FILLED_FROM_SHIPPED: tuple[str, ...] = (
     "mcp",
     "credentials",
     "local_servers",
+    "vision_models",
 )
 
 
@@ -2438,7 +2447,7 @@ def _config_from_data(data: dict[str, Any], source: Path, policy: ManagedPolicy)
         if key in data:
             continue
         value = _shipped().get(key)
-        # local_servers (TD-5180) is the one list among the mappings.
+        # local_servers (TD-5180) and vision_models (TD-5435) are lists.
         if isinstance(value, dict | list):
             data[key] = value
 

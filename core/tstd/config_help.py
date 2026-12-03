@@ -44,6 +44,7 @@ SECTION_TITLES: dict[str, str] = {
     "model_concurrency": "Calls at once per model server",
     "workflow": "Workflow",
     "model_refresh": "Model refresh",
+    "vision_models": "Models that take images",
     "shell": "Shell",
     "sandbox": "Shell sandbox",
     "provider_retry": "Provider retries",
@@ -104,6 +105,9 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "while Ultracode is on.",
     "ModelConfig.model_refresh": "Refresh every model's prices, windows and slug spelling in "
     "the background.",
+    "ModelConfig.vision_models": "Model names that take images, for a role with vision not "
+    "set whose server has not said. Wildcards * and ?; the provider/ prefix and case are "
+    "ignored. Empty: names are not matched.",
     "ModelConfig.shell": "The read-only shell list: commands that run without asking.",
     "ModelConfig.sandbox": "The shell sandbox for every workspace on this computer (Linux).",
     "SandboxDefaults.default": (
@@ -198,7 +202,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         TOKENS,
     ),
     "TierConfig.vision": "Accept image attachments on turns routed here, and let fs_read "
-    "return images.",
+    "return images. Not set: on when the model's server lists it as taking images, or its "
+    "name is in vision_models.",
     "TierConfig.reasoning_effort": "Send the picker's effort level as reasoning_effort. Only "
     "for a server that supports the field.",
     "TierConfig.credential": "Named key to send. Not set: a loopback endpoint sends none, an "

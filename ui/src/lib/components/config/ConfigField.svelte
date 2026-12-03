@@ -115,7 +115,7 @@
 	</div>
 	<div class="cfg-control">
 		{#if control === 'toggle'}
-			<ConfigToggle {id} {value} {disabled} {onsave} />
+			<ConfigToggle {id} {value} {disabled} nullable={node.nullable} {onsave} />
 		{:else if control === 'choice' || control === 'select'}
 			<ConfigChoice
 				{id}

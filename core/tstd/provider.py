@@ -271,6 +271,69 @@ def current_turn_reasoning(messages: Sequence[ChatMessage]) -> list[ChatMessage]
     ]
 
 
+#: Where an image stood in a tool result once it moves (TD-5435).
+TOOL_IMAGE_MOVED = "[The image from this result is in the next message.]"
+#: Heads the user message that carries the tool results' images.
+TOOL_IMAGES_INTRO = "Images from the tool results above, in the order the calls were made."
+
+
+def tool_images_after_results(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """Tool results' images moved into a user message right after them (TD-5435).
+
+    OpenAI's Chat Completions API takes only text in a tool message ("For
+    tool messages, only type text is supported"), so a request with an
+    image part there is refused, and keeps being refused while that
+    message stays in the history. Images belong in user messages on every
+    OpenAI-compatible host. Each tool result keeps its text, with a line
+    saying its image follows; after the run of results for one assistant
+    message, a user message carries the images in call order, each under
+    a line naming its call.
+
+    Only the request body changes. The stored conversation keeps each image
+    with its result, so the image cap, compaction and the history see what
+    they did, and every request is built the same way, which keeps a
+    server's prompt cache warm.
+    """
+    if not any(m.role == "tool" and _image_parts(m.content) for m in messages):
+        return list(messages)
+    out: list[ChatMessage] = []
+    names: dict[str, str] = {}
+    moved: list[dict[str, Any]] = []
+    for message in messages:
+        if message.role != "tool" and moved:
+            out.append(ChatMessage(role="user", content=_moved_images(moved)))
+            moved = []
+        if message.role == "assistant":
+            for call in message.tool_calls or []:
+                if call.function is not None:
+                    names[call.id] = call.function.name
+        images = _image_parts(message.content) if message.role == "tool" else []
+        if not images:
+            out.append(message)
+            continue
+        text = content_as_text(message.content)
+        out.append(
+            replace(message, content=f"{text}\n{TOOL_IMAGE_MOVED}" if text else TOOL_IMAGE_MOVED)
+        )
+        call_id = message.tool_call_id or ""
+        name = names.get(call_id)
+        label = f"From {name} (call {call_id}):" if name else f"From call {call_id}:"
+        moved.extend([{"type": "text", "text": label}, *images])
+    if moved:
+        out.append(ChatMessage(role="user", content=_moved_images(moved)))
+    return out
+
+
+def _image_parts(content: MessageContent | None) -> list[dict[str, Any]]:
+    if not isinstance(content, list):
+        return []
+    return [part for part in content if part.get("type") == "image_url"]
+
+
+def _moved_images(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [{"type": "text", "text": TOOL_IMAGES_INTRO}, *parts]
+
+
 def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     """The messages as the request body carries them (TD-5142).
 
@@ -350,7 +413,9 @@ class ChatCompletionRequest:
             "model": self.model,
             "messages": [
                 self._message_to_dict(m)
-                for m in wire_messages(current_turn_reasoning(self.messages))
+                for m in wire_messages(
+                    tool_images_after_results(current_turn_reasoning(self.messages))
+                )
             ],
         }
         if self.tools:

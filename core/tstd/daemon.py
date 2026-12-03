@@ -252,7 +252,7 @@ from .memory_trigger import (
     completed_turn_count,
     distill_if_due,
 )
-from .model_cards import CardResult, changed_values, refresh_cards, targets
+from .model_cards import CardResult, changed_values, check_vision, refresh_cards, targets
 from .model_setup import (
     TEST_MAX_TOKENS,
     TEST_PROMPT,
@@ -260,6 +260,14 @@ from .model_setup import (
     default_max_output,
     list_endpoint_models,
     preset_name_for,
+)
+from .model_vision import (
+    ImageSupport,
+    enable_vision_persistence,
+    image_support,
+    judged_slug,
+    process_vision_store,
+    vision_key,
 )
 from .net_log import name_hosts as name_log_hosts
 from .notify.discord import schedule as schedule_discord_notify
@@ -372,6 +380,7 @@ from .protocol import (
     DrainResult,
     DuplicatePreset,
     EmailNotifyState,
+    EndpointModel,
     EndpointModels,
     EndSession,
     ExportAudit,
@@ -1252,16 +1261,19 @@ def _session_model_config(session: Session, fallback: ModelConfig) -> ModelConfi
     return session.config if session.config is not None else fallback
 
 
-def _active_tier_vision(session: Session, config: ModelConfig) -> bool:
-    """Whether the active tier accepts image attachments (TD-4705)."""
+def _active_tier(session: Session, config: ModelConfig) -> TierConfig | None:
+    """The tier the session's next call goes to, credential host applied."""
     if session.router is None:
-        return False
-    tier_cfg = effective_tier(
-        config,
-        session.router.active_tier,
-        cu_heavy=session_is_cu_heavy(session),
-    )
-    return tier_cfg.vision
+        return None
+    return effective_tier(config, session.router.active_tier, cu_heavy=session_is_cu_heavy(session))
+
+
+def _active_tier_vision(session: Session, config: ModelConfig) -> ImageSupport:
+    """Whether the active tier accepts image attachments, and why (TD-4705, TD-5435)."""
+    tier_cfg = _active_tier(session, config)
+    if tier_cfg is None:
+        return ImageSupport(False, "none")
+    return image_support(config, tier_cfg)
 
 
 def _job_entry(job: Job, *, running: bool = False) -> JobEntry:
@@ -1462,6 +1474,9 @@ class Daemon:
         self._card_results: dict[tuple[str, str], CardResult] = {}
         # A background refresh and a Settings one never write at once (TD-5197).
         self._card_lock = asyncio.Lock()
+        # TD-5435: hosts being asked about image support after a refused
+        # image, so a second refusal does not ask again while one is out.
+        self._vision_checks: set[tuple[str, str]] = set()
         self._provider = provider
         self._clients: dict[tuple[str, str, tuple[float | None, ...]], ProviderLike] = {}
         self._pending_memory: dict[str, DistillEmit] = {}
@@ -2171,7 +2186,17 @@ class Daemon:
             )
             is None
         ]
-        results = await refresh_cards(self.config, wanted, get_api_key)
+        # TD-5435: the person's own Refresh also lets a host that stopped
+        # saying replace an earlier image-support answer; the background one
+        # keeps it.
+        results = await refresh_cards(self.config, wanted, get_api_key, forget_silent=not auto)
+        if not auto:
+            # A role with no slug has no card, but Refresh still asks its
+            # server which model it serves and whether that takes images.
+            for target in wanted:
+                if target.config.slug is None and target.fallback is None:
+                    await check_vision(self.config, target.config, get_api_key, forget_silent=True)
+        await self._announce_vision()
         wrote = False
         for result in results:
             changes = changed_values(result.target.config, result.values)
@@ -2210,6 +2235,85 @@ class Daemon:
             except ConfigError as e:
                 return build_error("bad_request", f"Saved, but the config no longer loads: {e}")
         return None
+
+    async def _learn_vision(self, listings: list[tuple[str, list[EndpointModel]]]) -> None:
+        """Keep what model lists the user asked for say about image input (TD-5435)."""
+        store = process_vision_store()
+        for base_url, models in listings:
+            store.learn(base_url, models)
+        await store.save()
+        await self._announce_vision()
+
+    def _vision_check_for(self, session: Session) -> tuple[ModelConfig, TierConfig] | None:
+        """The config and tier a background image-support check would ask, or None.
+
+        None when the chat has no tier yet or the machine policy refuses
+        its host (TD-5419): then no check can start, and the refusal must
+        not promise one.
+        """
+        config = _session_model_config(session, self.config)
+        tier_cfg = _active_tier(session, config)
+        if tier_cfg is None:
+            return None
+        if managed_guard.host_refusal(self.config.managed, tier_cfg.base_url) is not None:
+            return None
+        return config, tier_cfg
+
+    def _check_vision_soon(self, session: Session) -> None:
+        """Ask the active tier's host about image support, without waiting (TD-5435).
+
+        For an image refused while that host has never been asked about the
+        model: the person attached it, so the host the chat calls is asked
+        for its model list in the background, and a send a moment later
+        follows the answer. One check per host and model at a time. What it
+        finds, an answer or that the host could not say, is remembered, so
+        a later refusal does not ask again.
+        """
+        target = self._vision_check_for(session)
+        if target is None:
+            return
+        config, tier_cfg = target
+        key = vision_key(tier_cfg.base_url, judged_slug(tier_cfg) or "")
+        if key in self._vision_checks:
+            return
+        self._vision_checks.add(key)
+
+        async def ask() -> None:
+            try:
+                error = await check_vision(config, tier_cfg, get_api_key)
+                if error is not None:
+                    log.info(
+                        "image support check failed",
+                        extra={"extra_fields": {"base_url": key[0], "error": error[:200]}},
+                    )
+                await self._announce_vision()
+            except Exception:
+                log.exception("image support check failed", extra={"extra_fields": {}})
+            finally:
+                self._vision_checks.discard(key)
+
+        self._tasks.append(asyncio.get_running_loop().create_task(ask(), name="vision-check"))
+
+    async def _announce_vision(self) -> None:
+        """Tell each open native chat whose image support just changed (TD-5435).
+
+        A host's answer can arrive between turns (a background refresh, Add
+        a model's list); without this the composer would keep the old
+        answer until the chat next reported its tier.
+        """
+        for sess in self.session_registry.all_sessions():
+            if sess.engine == "grok" or sess.router is None:
+                continue
+            event = tier_state_event(sess, _session_model_config(sess, self.config))
+            last = next(
+                (e for e in reversed(sess.event_log.all_events) if isinstance(e, TierState)),
+                None,
+            )
+            if last is not None and (last.vision, last.vision_source) != (
+                event.vision,
+                event.vision_source,
+            ):
+                await sess.event_log.add(event)
 
     async def _card_refresh_loop(self) -> None:
         """Refresh every preset's model cards in the background (TD-5197).
@@ -2296,6 +2400,8 @@ class Daemon:
             text = ""
         for name, tier in tiers.items():
             last = self._card_results.get((owner, name))
+            # TD-5435: what an unset vision comes to now, and why.
+            support = image_support(self.config, apply_credential_host(self.config, tier))
             cards[name] = TierCard(
                 input_price=tier.input_price,
                 output_price=tier.output_price,
@@ -2305,6 +2411,8 @@ class Daemon:
                 card=last.status if last is not None else None,
                 detail=last.detail if last is not None else None,
                 shared_with=shared_with(text, owner, name) if text else [],
+                vision=support.on,
+                vision_source=support.source,
             )
         return cards
 
@@ -3292,6 +3400,9 @@ class Daemon:
             # Off the loop, like the audit open below, so a slow disk never
             # blocks it; the start count moves when each step ends (TD-5396).
             await asyncio.to_thread(enable_calibration_persistence, self.data_dir)
+            # TD-5435: so are hosts' answers on which models take images, so
+            # a send right after a restart needs no listing to be offered them.
+            await asyncio.to_thread(enable_vision_persistence, self.data_dir)
             self._start_step("read token ratios")
 
             # Audit writer before revive so restored loops can record calls.
@@ -4522,10 +4633,18 @@ class Daemon:
             # so a UI-only gate is no gate at all. A refusal drops the whole
             # message — the copy says so — rather than delivering a turn the
             # user believes carried files it did not.
+            # TD-5435: memory only, never a request; a tier with no vision
+            # line follows what its model was last found to take.
+            support = _active_tier_vision(found, _session_model_config(found, self.config))
+            # Not asked yet: a refused image starts a check, and only then
+            # does the refusal say to send again in a moment.
+            checking = (
+                support.source == "unchecked"
+                and found.engine != "grok"
+                and self._vision_check_for(found) is not None
+            )
             try:
-                allow_images = found.engine == "grok" or _active_tier_vision(
-                    found, _session_model_config(found, self.config)
-                )
+                allow_images = found.engine == "grok" or support.on
                 if msg.attachments:
                     # A PDF, DOCX or XLSX is turned into text here (TD-5131):
                     # PDFium and unzip block, so off the event loop.
@@ -4534,6 +4653,7 @@ class Daemon:
                         msg.attachments,
                         found.boundary_config.attachments,
                         allow_images=allow_images,
+                        vision_source="checking" if checking else support.source,
                     )
                 else:
                     decoded = []
@@ -4548,6 +4668,9 @@ class Daemon:
                         }
                     },
                 )
+                if e.code == "attachment_no_vision" and checking:
+                    # TD-5435: never asked yet; ask now, so a retry can go through.
+                    self._check_vision_soon(found)
                 return build_error(
                     e.code, e.message, session_id=msg.session_id, in_reply_to=msg.type
                 )
@@ -5616,7 +5739,9 @@ class Daemon:
 
         # ── Add a model (TD-5172) ────────────────────────────────────
         if isinstance(msg, ListEndpointModels):
-            return (await self._list_endpoint_models(msg)).model_dump_json()
+            listed = await self._list_endpoint_models(msg)
+            await self._learn_vision([(listed.base_url, listed.models)])
+            return listed.model_dump_json()
 
         if isinstance(msg, ScanLocalServers):
             # TD-5419: only the local servers on hosts the policy allows.
@@ -5625,7 +5750,9 @@ class Daemon:
                 for s in self.config.local_servers
                 if managed_guard.host_refusal(self.config.managed, s.base_url) is None
             ]
-            return (await scan_local_servers(servers)).model_dump_json()
+            scanned = await scan_local_servers(servers)
+            await self._learn_vision([(srv.base_url, srv.models) for srv in scanned.servers])
+            return scanned.model_dump_json()
 
         if isinstance(msg, AddModel):
             added = await self._handle_add_model(msg)

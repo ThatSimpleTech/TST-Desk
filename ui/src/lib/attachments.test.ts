@@ -85,6 +85,43 @@ describe("acceptAttachment", () => {
     expect(outcome.refusal.code).toBe("attachment_no_vision");
     expect(outcome.refusal.message).toContain("shot.png");
     expect(outcome.refusal.message).toContain("vision: true");
+    // TD-5435: with no vision line images follow the model, so the copy
+    // says the model does not report them, and how to turn them on.
+    expect(outcome.refusal.message).toContain("does not report image support");
+    expect(outcome.refusal.message).not.toContain("vision: false");
+  });
+
+  it("refuses an image on a tier set to vision: false with copy naming that setting", () => {
+    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "config");
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.refusal.code).toBe("attachment_no_vision");
+    expect(outcome.refusal.message).toContain("sets vision: false");
+    expect(outcome.refusal.message).not.toContain("does not report");
+  });
+
+  it("stages an image for a model not checked yet: the daemon decides, and asks its server", () => {
+    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "unchecked");
+    expect(outcome.ok).toBe(true);
+  });
+
+  it("refuses an image its server's list does not name, and one it could not ask, each in its words", () => {
+    const unlisted = acceptAttachment("shot.png", PNG, limits(), [], false, "unlisted");
+    expect(unlisted.ok).toBe(false);
+    if (!unlisted.ok) expect(unlisted.refusal.message).toContain("does not list it");
+    const unreachable = acceptAttachment("shot.png", PNG, limits(), [], false, "unreachable");
+    expect(unreachable.ok).toBe(false);
+    if (!unreachable.ok) {
+      expect(unreachable.refusal.message).toContain("could not be asked");
+      expect(unreachable.refusal.message).not.toContain("send it again");
+    }
+  });
+
+  it("refuses an image when the server said nothing, naming the missing report", () => {
+    const outcome = acceptAttachment("shot.png", PNG, limits(), [], false, "none");
+    expect(outcome.ok).toBe(false);
+    if (outcome.ok) return;
+    expect(outcome.refusal.message).toContain("does not report image support");
   });
 
   it("accepts JPEG, GIF, and WebP headers as images when vision is enabled", () => {

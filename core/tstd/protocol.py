@@ -3207,6 +3207,16 @@ class CostUpdate(DaemonEvent):
     cost_by_tier: dict[str, float] = Field(default_factory=dict)
 
 
+VisionSource = Literal["config", "host", "name", "none", "unlisted", "unreachable", "unchecked"]
+"""What decided whether a tier takes images (TD-5435): ``model_vision.image_support``.
+
+``none``: its server's list named the model and said nothing about images.
+``unlisted``: its server was asked and its list does not name the model.
+``unreachable``: asking its server failed.
+``unchecked``: its server has not been asked yet.
+"""
+
+
 class TierState(DaemonEvent):
     """Active model tier and configured slugs (TD-1006, TD-1720).
 
@@ -3235,8 +3245,14 @@ class TierState(DaemonEvent):
     # Plan mode (TD-4603): when true, every completion is brain until
     # cleared. Default false so older fixtures and emitters stay valid.
     plan: bool = False
-    # Active tier accepts image attachments (TD-4705). Default false.
+    # Active tier accepts image attachments (TD-4705): its ``vision`` line,
+    # or, with none, what its model was found to take (TD-5435). Default false.
     vision: bool = False
+    # TD-5435: what decided ``vision``: the tier's own line, its host's model
+    # list, its name in ``vision_models``, or nothing (off: said nothing, or
+    # not asked yet). The composer words its refusal by it, and leaves an
+    # unchecked one to the daemon, which asks. Additive.
+    vision_source: VisionSource = "none"
     # Tiers this turn moved to a backup endpoint (TD-5120): tier name →
     # 1-based position in its ``fallbacks`` list. ``model_slugs`` and
     # ``hosts`` already name the backup for those tiers. Empty when every
@@ -4232,6 +4248,10 @@ class TierCard(BaseModel):
     # SETMODEL-02: the other entries this role shares through a YAML anchor
     # ("preset.role", or "preset" for a whole model). Additive.
     shared_with: list[str] = Field(default_factory=list)
+    # TD-5435: whether this role takes images now, and what decided it, so
+    # Settings can say what an unset ``vision`` comes to. Additive.
+    vision: bool = False
+    vision_source: VisionSource = "none"
 
 
 class CredentialSummary(BaseModel):
@@ -4858,6 +4878,9 @@ class EndpointModel(BaseModel):
     to the model's ceiling (TD-5189): vLLM's ``max_model_len``, llama.cpp's
     ``meta.n_ctx``, or a LiteLLM gateway's ``model_info.max_input_tokens``.
     When set, ``context_window`` equals it.
+
+    ``vision`` is whether the server says the model reads images (TD-5435),
+    ``None`` when it does not say. Additive.
     """
 
     id: str
@@ -4867,6 +4890,7 @@ class EndpointModel(BaseModel):
     output_price: float | None = None
     cache_read_price: float | None = None
     max_output_tokens: int | None = None
+    vision: bool | None = None
 
 
 class EndpointModels(DaemonEvent):

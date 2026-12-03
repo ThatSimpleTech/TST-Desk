@@ -31,3 +31,28 @@ export function cardNote(card: TierCard): string | null {
 			return `Card not used: ${card.detail ?? card.card}. Values are from config.yaml.`;
 	}
 }
+
+/** What an unset `vision` comes to for this role, and why (TD-5435). Null when
+ *  the daemon did not say (an older one). */
+export function imagesLine(card: TierCard): string | null {
+	if (card.vision === undefined || card.vision_source === undefined) return null;
+	const state = card.vision ? "on" : "off";
+	switch (card.vision_source) {
+		case "config":
+			return `Images: ${state}, set by vision: ${card.vision} in config.yaml.`;
+		case "host":
+			return card.vision
+				? "Images: on. Its server lists the model as taking images; vision is not set."
+				: "Images: off. Its server lists the model without image input; vision is not set.";
+		case "name":
+			return "Images: on. The model's name is in vision_models; vision is not set.";
+		case "none":
+			return "Images: off. Its server does not say, and the name is not in vision_models; vision is not set.";
+		case "unlisted":
+			return "Images: off. Its server's list does not name this model; vision is not set.";
+		case "unreachable":
+			return "Images: off. Its server could not be asked; Refresh from servers tries again.";
+		case "unchecked":
+			return "Images: off until checked. Its server has not been asked yet; Refresh from servers asks it.";
+	}
+}

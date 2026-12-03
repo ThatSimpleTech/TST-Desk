@@ -14,7 +14,13 @@
 // Pure and DOM-free apart from TextDecoder (available in node and the
 // browser), so it unit-tests under vitest's node environment.
 
-import type { Attachment, AttachmentExtracted, AttachmentLimits, ExtractAttachment } from "./protocol";
+import type {
+  Attachment,
+  AttachmentExtracted,
+  AttachmentLimits,
+  ExtractAttachment,
+  VisionSource,
+} from "./protocol";
 
 /** Mirrors core/tstd/attachments.py. Used only until the first
  *  `boundary_update` names the workspace's real numbers. */
@@ -234,6 +240,22 @@ export function detectImageMime(bytes: Uint8Array): string | null {
   return null;
 }
 
+/** Why an image is refused, in the daemon's words (TD-5435). An "unchecked"
+ *  model never gets here: the daemon decides it, and asks its server. */
+function noVisionMessage(name: string, source: VisionSource): string {
+  const setTrue = "set vision: true on that tier in config.yaml";
+  switch (source) {
+    case "config":
+      return `${name} is an image, but the active model's tier sets vision: false in config.yaml. Set it to true if the model reads images, or switch to a vision-capable preset.`;
+    case "unlisted":
+      return `${name} is an image, but the active model's server does not list it, so whether it takes images is not known. If it does read images, ${setTrue}, or switch to a vision-capable preset.`;
+    case "unreachable":
+      return `${name} is an image, but the active model's server could not be asked whether it takes images. Once the server answers, press Refresh from servers in Settings → Models. If the model reads images, ${setTrue}.`;
+    default:
+      return `${name} is an image, but the active model does not report image support. If it does read images, ${setTrue}, or switch to a vision-capable preset.`;
+  }
+}
+
 /** Vet one dropped/picked/pasted file against the caps and the text test.
  *
  *  `staged` is what the composer already holds, so the count and the running
@@ -241,15 +263,21 @@ export function detectImageMime(bytes: Uint8Array): string | null {
  *  refusal names the file and the way forward, and none of them claims
  *  anything was sent — nothing has been.
  *
- *  When `allowImages` is true (from `tier_state.vision`, TD-4705), PNG/JPEG/
- *  GIF/WebP pass; other binary still refuses. When false, images refuse with
- *  `attachment_no_vision` rather than the generic binary copy. */
+ *  When `allowImages` is true (from `tier_state.vision`, TD-4705: the tier's
+ *  `vision` line, or with none what its model was found to take, TD-5435),
+ *  PNG/JPEG/GIF/WebP pass; other binary still refuses. When false, images
+ *  refuse with `attachment_no_vision` rather than the generic binary copy,
+ *  worded by `imagesSource` (`tier_state.vision_source`) as the daemon words
+ *  its own. An "unchecked" model's image is staged anyway: the daemon decides
+ *  on send, and asks the model's server if it must refuse, so a retry a
+ *  moment later can go through. */
 export function acceptAttachment(
   rawName: string,
   bytes: Uint8Array,
   limits: AttachmentLimits,
   staged: readonly NewAttachment[] = [],
   allowImages = false,
+  imagesSource: VisionSource = "none",
 ): AttachmentOutcome {
   const name = safeName(rawName) || "file";
 
@@ -333,13 +361,13 @@ export function acceptAttachment(
 
   const mime = detectImageMime(bytes);
   if (mime !== null) {
-    if (!allowImages) {
+    if (!allowImages && imagesSource !== "unchecked") {
       return {
         ok: false,
         refusal: {
           name,
           code: "attachment_no_vision",
-          message: `${name} is an image, but the active model does not accept images. Set vision: true on that tier in config.yaml, or switch to a vision-capable preset.`,
+          message: noVisionMessage(name, imagesSource),
         },
       };
     }

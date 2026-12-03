@@ -50,14 +50,41 @@ def _per_million(value: Any) -> float | None:
     return round(price * 1_000_000, 6)
 
 
+def _takes_images(entry: dict[str, Any]) -> bool | None:
+    """Whether a ``/models`` row says its model reads images (TD-5435), or ``None``.
+
+    The first of these a row carries decides: a ``vision`` flag (an
+    OpenAI-compatible server that publishes one), OpenRouter's
+    ``architecture.input_modalities`` (or its older ``architecture.modality``,
+    ``text+image->text``), and LiteLLM's ``model_info.supports_vision``.
+    """
+    flag = entry.get("vision")
+    if isinstance(flag, bool):
+        return flag
+    raw_arch = entry.get("architecture")
+    arch: dict[str, Any] = raw_arch if isinstance(raw_arch, dict) else {}
+    inputs = arch.get("input_modalities")
+    if isinstance(inputs, list) and inputs:
+        return any(isinstance(m, str) and m.strip().casefold() == "image" for m in inputs)
+    modality = arch.get("modality")
+    if isinstance(modality, str) and "->" in modality:
+        sources = modality.split("->", 1)[0].split("+")
+        return any(m.strip().casefold() == "image" for m in sources)
+    raw_info = entry.get("model_info")
+    info: dict[str, Any] = raw_info if isinstance(raw_info, dict) else {}
+    supports = info.get("supports_vision")
+    return supports if isinstance(supports, bool) else None
+
+
 def parse_model_list(payload: Any) -> list[EndpointModel] | None:
     """Rows from an OpenAI ``/models`` body, or ``None`` if it is not one.
 
     Picks up what servers commonly report beside the id: a context length
     (``context_length``; or the served window, vLLM's ``max_model_len`` or
     llama.cpp's ``meta.n_ctx``, which wins), per-token prices
-    including the cache-read rate, and OpenRouter's output cap
-    (``top_provider.max_completion_tokens``, TD-5185).
+    including the cache-read rate, OpenRouter's output cap
+    (``top_provider.max_completion_tokens``, TD-5185), and whether the
+    model reads images (TD-5435, :func:`_takes_images`).
     """
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
         return None
@@ -87,6 +114,7 @@ def parse_model_list(payload: Any) -> list[EndpointModel] | None:
                 output_price=_per_million(pricing.get("completion")),
                 cache_read_price=_per_million(pricing.get("input_cache_read")),
                 max_output_tokens=_positive_int(top.get("max_completion_tokens")),
+                vision=_takes_images(entry),
             )
         )
     rows.sort(key=lambda row: row.id.lower())
@@ -151,10 +179,11 @@ async def list_endpoint_models(
         )
     if not rows:
         return EndpointModels(base_url=endpoint, error="The server lists no models.")
-    # A gateway that lists bare ids (LiteLLM) may keep windows on /model/info.
-    # A list that already carries windows (OpenRouter) is not asked twice.
+    # A gateway that lists bare ids (LiteLLM) may keep windows on /model/info,
+    # and image support beside them (TD-5435). A list that already carries
+    # windows (OpenRouter) is not asked twice.
     if ask_gateway and any(row.context_window is None for row in rows):
-        rows = await _with_gateway_windows(endpoint, headers, rows, client)
+        rows = await _with_gateway_info(endpoint, headers, rows, client)
     return EndpointModels(base_url=endpoint, models=rows)
 
 
@@ -181,35 +210,66 @@ def parse_gateway_windows(payload: Any) -> dict[str, int]:
     return windows
 
 
-async def _with_gateway_windows(
+def parse_gateway_vision(payload: Any) -> dict[str, bool]:
+    """``model_name`` → image support from a LiteLLM ``/model/info`` body (TD-5435).
+
+    ``model_info.supports_vision`` as the gateway reports it. A name with
+    several deployments takes images only if every one that says does: a
+    request may land on any of them.
+    """
+    if not isinstance(payload, dict) or not isinstance(payload.get("data"), list):
+        return {}
+    vision: dict[str, bool] = {}
+    for entry in payload["data"]:
+        if not isinstance(entry, dict):
+            continue
+        name = entry.get("model_name")
+        info = entry.get("model_info")
+        if not isinstance(name, str) or not isinstance(info, dict):
+            continue
+        supports = info.get("supports_vision")
+        if isinstance(supports, bool):
+            vision[name] = supports and vision.get(name, True)
+    return vision
+
+
+async def _with_gateway_info(
     endpoint: str,
     headers: dict[str, str],
     rows: list[EndpointModel],
     client: httpx.AsyncClient | None,
 ) -> list[EndpointModel]:
-    """Fill windows a gateway keeps off ``/models`` from its ``/model/info``.
+    """Fill windows and image support a gateway keeps off ``/models`` from ``/model/info``.
 
     LiteLLM lists only ids on ``/models``. Any failure leaves *rows* as they
-    were: most servers have no such route, and that is not an error.
+    were: most servers have no such route, and that is not an error. What
+    a row already says is kept.
     """
     owned = client is None
     http = client or httpx.AsyncClient(timeout=LIST_TIMEOUT, transport=direct_transport(endpoint))
+    payload: Any = None
     try:
         response = await http.get(f"{endpoint}/model/info", headers=headers)
-        windows = parse_gateway_windows(response.json()) if response.status_code == 200 else {}
+        if response.status_code == 200:
+            payload = response.json()
     except (httpx.HTTPError, ValueError):
-        windows = {}
+        payload = None
     finally:
         if owned:
             await http.aclose()
-    if not windows:
+    windows = parse_gateway_windows(payload)
+    vision = parse_gateway_vision(payload)
+    if not windows and not vision:
         return rows
-    return [
-        row.model_copy(update={"context_window": windows[row.id], "served_window": windows[row.id]})
-        if row.served_window is None and row.id in windows
-        else row
-        for row in rows
-    ]
+    filled: list[EndpointModel] = []
+    for row in rows:
+        update: dict[str, Any] = {}
+        if row.served_window is None and row.id in windows:
+            update["context_window"] = update["served_window"] = windows[row.id]
+        if row.vision is None and row.id in vision:
+            update["vision"] = vision[row.id]
+        filled.append(row.model_copy(update=update) if update else row)
+    return filled
 
 
 def preset_name_for(label: str, existing: set[str]) -> str:

@@ -1630,6 +1630,7 @@
     },
     "plan": false,
     "vision": false,
+    "vision_source": "none",
     "fallbacks": {},
     "effort": "medium",
     "fast": false,
@@ -1658,6 +1659,7 @@
     },
     "plan": false,
     "vision": false,
+    "vision_source": "none",
     "fallbacks": {},
     "effort": "medium",
     "fast": false,
@@ -1686,6 +1688,7 @@
     },
     "plan": true,
     "vision": false,
+    "vision_source": "none",
     "fallbacks": {},
     "effort": "medium",
     "fast": false,
@@ -1714,6 +1717,7 @@
     },
     "plan": false,
     "vision": false,
+    "vision_source": "none",
     "fallbacks": {},
     "effort": "high",
     "fast": false,
@@ -2199,6 +2203,7 @@
     },
     "plan": false,
     "vision": false,
+    "vision_source": "none",
     "fallbacks": {
       "brain": 1
     },
@@ -2712,7 +2717,8 @@
         "input_price": 3.0,
         "output_price": 15.0,
         "cache_read_price": null,
-        "max_output_tokens": null
+        "max_output_tokens": null,
+        "vision": null
       },
       {
         "id": "vendor/model-b",
@@ -2721,7 +2727,8 @@
         "input_price": null,
         "output_price": null,
         "cache_read_price": null,
-        "max_output_tokens": null
+        "max_output_tokens": null,
+        "vision": null
       }
     ],
     "error": null
@@ -2963,7 +2970,8 @@
             "input_price": null,
             "output_price": null,
             "cache_read_price": null,
-            "max_output_tokens": null
+            "max_output_tokens": null,
+            "vision": null
           },
           {
             "id": "qwen3:8b",
@@ -2972,7 +2980,8 @@
             "input_price": null,
             "output_price": null,
             "cache_read_price": null,
-            "max_output_tokens": null
+            "max_output_tokens": null,
+            "vision": null
           }
         ]
       }

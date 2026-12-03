@@ -1,6 +1,6 @@
 // TD-5185: the read-only line under each tier in Settings.
 import { describe, it, expect } from "vitest";
-import { cardLine, cardNote } from "./model-card";
+import { cardLine, cardNote, imagesLine } from "./model-card";
 import type { TierCard } from "./protocol";
 
 const base: TierCard = {
@@ -51,5 +51,39 @@ describe("cardNote", () => {
 	it("says a card with no price left only the prices alone", () => {
 		const note = cardNote({ ...base, card: "no_pricing", detail: "x publishes no price for y." });
 		expect(note).toBe("The server lists no price; prices are from config.yaml.");
+	});
+});
+
+describe("imagesLine (TD-5435)", () => {
+	it("says nothing when the daemon did not say", () => {
+		expect(imagesLine(base)).toBeNull();
+	});
+
+	it("says what an unset vision comes to, and where from", () => {
+		expect(imagesLine({ ...base, vision: true, vision_source: "host" })).toContain(
+			"Its server lists the model as taking images",
+		);
+		expect(imagesLine({ ...base, vision: true, vision_source: "name" })).toContain("vision_models");
+		expect(imagesLine({ ...base, vision: false, vision_source: "unchecked" })).toContain(
+			"Refresh from servers",
+		);
+		expect(imagesLine({ ...base, vision: false, vision_source: "none" })).toContain(
+			"does not say",
+		);
+	});
+
+	it("says when its server was asked and could not say", () => {
+		expect(imagesLine({ ...base, vision: false, vision_source: "unlisted" })).toContain(
+			"does not name this model",
+		);
+		expect(imagesLine({ ...base, vision: false, vision_source: "unreachable" })).toContain(
+			"could not be asked",
+		);
+	});
+
+	it("names config when the role sets vision itself", () => {
+		expect(imagesLine({ ...base, vision: false, vision_source: "config" })).toBe(
+			"Images: off, set by vision: false in config.yaml.",
+		);
 	});
 });

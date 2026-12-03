@@ -27,6 +27,12 @@ What it will not do, each a way a guess would land in config:
   otherwise the hand-set number is the truth;
 - price a backup from its primary's card or the other way round. Each entry
   is refreshed from its own slug at its own host (TD-5120).
+
+Each list fetched here also tells ``model_vision`` which models take images
+(TD-5435). That answer is not written to config: a tier with no ``vision``
+line follows it, and one that has the line keeps it. ``check_vision`` asks
+one tier's host for the same list for that alone, when an image was refused
+before the host had ever been asked.
 """
 
 from __future__ import annotations
@@ -49,6 +55,7 @@ from .config import (
 from .key_hosts import key_refusal
 from .keychain import KeychainError
 from .model_setup import default_max_output, list_endpoint_models
+from .model_vision import process_vision_store
 from .protocol import EndpointModel, EndpointModels
 
 CardStatus = Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"]
@@ -199,11 +206,17 @@ async def refresh_cards(
     read_key: KeyReader,
     *,
     client: httpx.AsyncClient | None = None,
+    forget_silent: bool = False,
 ) -> list[CardResult]:
     """Fetch each host's list once and match every target against it.
 
     The key sent is the one the tier itself sends, and only to the host the
-    tier itself calls, checked against the saved-key rule (TD-5182).
+    tier itself calls, checked against the saved-key rule (TD-5182). What
+    each list says about image input goes to the vision store (TD-5435);
+    *forget_silent* (the person's own Refresh) lets a row that no longer
+    says replace an earlier answer. A target whose host failed, or whose list
+    does not name it, is remembered as such, so an image refused for it does
+    not ask again.
     """
     listings: dict[tuple[str, str | None], EndpointModels] = {}
     results: list[CardResult] = []
@@ -216,8 +229,54 @@ async def refresh_cards(
         key = (host, credential)
         if key not in listings:
             listings[key] = await _fetch(config, host, credential, read_key, client)
-        results.append(match(target, host, listings[key]))
+            process_vision_store().learn(host, listings[key].models, forget_silent=forget_silent)
+        result = match(target, host, listings[key])
+        _note_missing(host, target.config.slug, result.status)
+        results.append(result)
+    await process_vision_store().save()
     return results
+
+
+def _note_missing(host: str, slug: str | None, status: CardStatus) -> None:
+    """Remember a host asked about *slug* that gave no answer (TD-5435)."""
+    if status == "fetch_failed":
+        process_vision_store().mark_missing(host, slug, "unreachable")
+    elif status == "not_listed":
+        process_vision_store().mark_missing(host, slug, "unlisted")
+
+
+async def check_vision(
+    config: ModelConfig,
+    tier: TierConfig,
+    read_key: KeyReader,
+    *,
+    client: httpx.AsyncClient | None = None,
+    forget_silent: bool = False,
+) -> str | None:
+    """Ask *tier*'s host for its model list, for image support only (TD-5435).
+
+    The same request, key and saved-key rule as a refresh; nothing is
+    written to config. Returns the fetch's error, or ``None``. A tier with
+    no slug is asked too: its loopback server's list says which model it
+    serves. A failed fetch, or a list that does not name the model (for a
+    tier with no slug: not exactly one model), is remembered.
+    """
+    host = resolve_base_url(config, tier).rstrip("/")
+    listing = await _fetch(config, host, resolve_credential_id(tier, config), read_key, client)
+    store = process_vision_store()
+    if listing.error is not None:
+        store.mark_missing(host, tier.slug, "unreachable")
+    else:
+        store.learn(host, listing.models, forget_silent=forget_silent)
+        named = (
+            store.checked(host, tier.slug)
+            if tier.slug is not None
+            else store.served_model(host) is not None
+        )
+        if not named:
+            store.mark_missing(host, tier.slug, "unlisted")
+    await store.save()
+    return listing.error
 
 
 async def _fetch(

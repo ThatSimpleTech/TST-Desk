@@ -22427,6 +22427,106 @@ script uses one of each. No other variable is set: only the one asked for.
   once; and after a failed relaunch with no EGL override set, the dialog names
   the variable already tried but no other fix.
 
+## 2026-12-02 — TD-5435: a tier with no `vision` line follows its model (Class B, the owner's decision)
+
+**Decision:** `vision` on a tier becomes `true`, `false` or unset. Set, it
+wins exactly as before. Unset, the tier takes images when its host's model
+list says the model does, otherwise when the model's name matches the new
+top-level `vision_models` list, otherwise not. This replaces TD-4705's
+"capability is config, never inferred", at the owner's request ("Please put
+that on by default for any model that supports it").
+
+- **Only lists already fetched are read.** The model-card refresh (Settings
+  and the background pass), Add a model's list, Find models on this
+  computer, and loopback slug discovery each parse the rows they already
+  get: OpenRouter's `architecture.input_modalities` (and its older
+  `modality` string), a `vision` flag on an OpenAI-compatible row, and
+  LiteLLM's `model_info.supports_vision` on the row or from `/model/info`,
+  which is asked only where it already was (no window on `/models`). No new
+  request exists, and none is made on a send.
+- **The answer is a cache, not config.** It is kept per URL and model in
+  `model-vision.json` in the data folder, like token ratios (TD-5013), so it
+  holds over a restart and before the first background pass. Writing it
+  into `config.yaml` would turn the next answer into an explicit setting.
+  A row that says nothing keeps the last answer; one that says otherwise
+  replaces it. An open chat gets a fresh `tier_state` when its answer moves.
+- **The name list is config, not code (§2.7).** Model names rot and are
+  config by directive; TD-4705 rejected slug guessing in Python for that
+  reason. The fallback list ships in `config.yaml` and is filled into older
+  copies at load, so it is documented, editable, and `[]` turns it off. It
+  names only families whose every model reads images; a speech, audio or
+  text-only sibling (o3-mini, Claude 3.5 Haiku, Gemma 3 1B, Gemini TTS) is
+  left out by the patterns.
+- **Host before name.** A host that says a listed name does not take
+  images is believed: the server is the one that will refuse the request.
+- **The refusal says why.** "does not report image support" with how to
+  force it on, or "sets vision: false" when config is the reason.
+  `tier_state` carries what decided the answer (`vision_source`: config,
+  host, name or none; additive), so the composer words its refusal the
+  same way as the daemon.
+- **The Grok engine is unchanged:** its chats take images whatever the
+  tier says, as before.
+
+**Alternatives rejected:** a hard-coded family table in Python (§2.7);
+asking the host on the send (a send would wait on the network); writing
+the detected value into config (it would stop following the model).
+
+## 2026-12-02 — TD-5435: review round 1 (Class B)
+
+- **Tool images go in a user message on the wire.** OpenAI's Chat
+  Completions reference says of a tool message's content parts: "For tool
+  messages, only type `text` is supported." With images on by default, an
+  OpenAI-hosted tier's `fs_read` of a picture would have failed, and kept
+  failing while that message stayed in history. `ChatCompletionRequest`
+  now moves each tool result's image parts into one user message after
+  that step's results, in call order, each under a line naming its call,
+  and leaves a line in the result saying the image follows. Only the
+  request body changes: the stored conversation, the image cap, compaction
+  and the history are as they were, and the body is built the same way
+  each time, so a prompt cache holds. Rejected: a flagged user message in
+  the stored conversation, which every turn-counting path would have had
+  to learn to skip.
+- **"Not checked yet" is its own answer, and it asks.** The source is
+  `unchecked` until a list from the tier's server names the model, and
+  `none` once one has with no word on images. An image refused while
+  `unchecked` says so, points to Refresh from servers, and starts one
+  background request for that server's model list (the same request,
+  key rule and machine policy as a refresh; nothing written to config).
+  The composer stages such an image instead of refusing it, so the daemon
+  can decide and ask. One request per host and model at a time.
+- **A slugless loopback tier is judged by its served model.** A list that
+  names exactly one model records it as served at that URL (kept in
+  `model-vision.json`), the same rule discovery uses to pick a model.
+- **A silent row keeps the answer, except on the person's Refresh.** The
+  background pass, discovery and the walkthrough lists keep an answer a
+  row no longer gives; Settings' Refresh replaces it with "not said".
+- **Settings shows the answer.** `tier_cards` gains `vision` and
+  `vision_source` (additive), shown under each role's card.
+
+## 2026-12-02 — TD-5435: review round 2 (Class B)
+
+- **An asked server's silence is remembered.** A check or refresh whose
+  list does not name the model records `unlisted`; one whose fetch fails
+  records `unreachable` (an older answer is kept for that one, since a
+  failure says nothing new about the model). Both are kept in
+  `model-vision.json`, are new `vision_source` values, and stop the
+  refusal from asking again or promising a retry. Refresh from servers
+  asks again; for a role with a slug, so does the background pass. The
+  refusal says "being asked now: send it again in a moment" only when the
+  daemon started (or already has) a check for it; a host the machine
+  policy refuses gets no check and no promise.
+- **Refresh asks a slugless role's server.** `refresh_cards` still makes
+  no card for it (`no_slug`), but the person's Refresh runs the same
+  image-support check the refused-image path uses. The background pass
+  does not: discovery on the role's first turn asks that server anyway.
+- **A turn re-judges its images after discovery.** The served-model
+  record can be stale after a model swap on a loopback server. Right after
+  `resolve_tier_slugs`, the turn's attached images are judged again for
+  the tier the turn starts on; if it takes none, they come out of the
+  message, a line takes their place, and the turn ends failed with
+  `attachment_no_vision` and the reason, before any request. Rejected:
+  dropping the served record at startup, which would refuse every image on
+  a slugless tier after a restart, the case round 1 fixed.
 
 ## 2026-12-02 — TD-5440: the Code section, fed from a folder your tools write (Class B)
 

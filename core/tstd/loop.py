@@ -106,6 +106,7 @@ from .local_worker import (
 from .logging import get_logger, redact_secrets
 from .mcp.deferral import McpToolDeferral
 from .memory_commit import MemoryCommitter
+from .model_vision import ImageSupport, image_support, takes_images
 from .output_cap import (
     LENGTH_FINISH,
     arguments_complete,
@@ -183,6 +184,7 @@ from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
+from .turn_images import drop_unsendable_images
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -2162,6 +2164,7 @@ async def agent_loop(
     _last_reported_slugs: dict[str, str] | None = None
     _last_reported_hosts: dict[str, str] | None = None
     _last_reported_backups: dict[str, int] | None = None
+    _last_reported_vision: ImageSupport | None = None
 
     async def report_tier_state(
         tier: TierName, tier_cfg: TierConfig, cu_heavy: bool, backups: TurnBackups
@@ -2174,22 +2177,27 @@ async def agent_loop(
         which names the backup for its tier (TD-5120).
         """
         nonlocal _model_slugs, _last_reported_tier, _last_reported_slugs
-        nonlocal _last_reported_hosts, _last_reported_backups
+        nonlocal _last_reported_hosts, _last_reported_backups, _last_reported_vision
         _model_slugs, hosts = backups.overlay(
             titlebar_slugs(config, cu_heavy=cu_heavy), titlebar_hosts(config, cu_heavy=cu_heavy)
         )
         positions = backups.positions()
+        # TD-5435: with no vision line the answer follows the model, and a
+        # host's list may have changed it since the last report.
+        vision = image_support(config, tier_cfg)
         if (
             tier == _last_reported_tier
             and _model_slugs == _last_reported_slugs
             and hosts == _last_reported_hosts
             and positions == _last_reported_backups
+            and vision == _last_reported_vision
         ):
             return
         _last_reported_tier = tier
         _last_reported_slugs = _model_slugs
         _last_reported_hosts = hosts
         _last_reported_backups = positions
+        _last_reported_vision = vision
         await session.event_log.add(
             TierState(
                 session_id=session.id,
@@ -2199,7 +2207,8 @@ async def agent_loop(
                 preset=config.active_preset,
                 hosts=hosts,
                 plan=router.plan_mode,
-                vision=tier_cfg.vision,
+                vision=vision.on,
+                vision_source=vision.source,
                 fallbacks=positions,
                 # The turn's own report carries the picker's state too, or the
                 # chip would drop to the defaults after every turn (TD-5176).
@@ -2435,6 +2444,27 @@ async def agent_loop(
                 return
             continue
         _model_slugs = titlebar_slugs(config, cu_heavy=session_is_cu_heavy(session))
+        # TD-5435: an image let in for a tier with no slug was judged by the
+        # model its server listed last; discovery has just named the one it
+        # serves now. One that takes no images never gets it.
+        unsent = drop_unsendable_images(
+            messages,
+            config,
+            effective_tier(config, router.active_tier, cu_heavy=session_is_cu_heavy(session)),
+        )
+        if unsent is not None:
+            await _show_progress_note(session, messages, unsent)
+            await _emit_turn_complete(
+                session,
+                router.active_tier,
+                turn_start,
+                tracker,
+                failed=True,
+                error_code="attachment_no_vision",
+            )
+            if session.autonomy:
+                return
+            continue
 
         # 2. Tool-call round-trip loop
         #    Each iteration: call provider → execute tool calls → loop
@@ -3216,7 +3246,7 @@ async def agent_loop(
                             ),
                         )
                     )
-                    session.tool_vision = next_cfg.vision
+                    session.tool_vision = takes_images(config, next_cfg)
                     session.tool_max_images = config.computer_use.max_prompt_images
                     # Yield control so the event loop can process cancellation
                     # between the ToolCall event emission and the dispatch.

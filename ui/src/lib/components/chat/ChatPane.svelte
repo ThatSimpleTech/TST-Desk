@@ -295,6 +295,7 @@
 			bind:returned={chat.refusedSend}
 			limits={session.attachmentLimits}
 			allowImages={session.vision}
+			imagesSource={session.visionSource}
 			onsubmit={submitDraft}
 			oncancel={cancelTurn}
 		/>
