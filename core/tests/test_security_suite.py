@@ -18,6 +18,8 @@ import sqlite3
 import string
 import sys
 import tempfile
+import time
+import tracemalloc
 from enum import StrEnum
 from io import StringIO
 from pathlib import Path
@@ -49,7 +51,9 @@ from tstd.logging import (
     SECRET_PATTERNS,
     JSONFormatter,
     SecretsRedactionFilter,
+    _SkKeys,
     redact_secrets,
+    secret_spans,
 )
 from tstd.mock import MockProvider, Script
 from tstd.protocol import DaemonEvent, ShellOutput, build_error, scrub_wire_json
@@ -767,6 +771,75 @@ def test_a_coloured_word_diff_of_a_rotated_key_shows_neither_key() -> None:
     assert old_key not in scrubbed
     assert new_key not in scrubbed
     assert scrubbed == f"OPENAI_API_KEY= \x1b[31m{REDACTED}\x1b[m\x1b[32m{REDACTED}\x1b[m"
+
+
+# TD-5449: the sk- rule is found in one pass. The regex it replaces is kept as
+# _SkKeys.pattern, and the two must agree on every text.
+_SK_PIECES = [
+    "sk-", "sk-", "x", "a", "Ask-", "task-", "-", "_", "--", "proj", "Tool", "API", "v2",
+    "api03", "2026", "abcdefghijklmnopqrstuvwxyzabc", "AbCdEf", "Q7xZ", "0123456789", "ZZZZZ",
+    " ", ".", "\n", "é", "İ", "k", "s", "ABCDE12345", "word", "Word", "aB",
+]  # fmt: skip
+
+
+def test_the_sk_rule_finds_exactly_what_its_regex_found() -> None:
+    keys, regex = _SkKeys(), re.compile(_SkKeys.pattern)
+    rng = random.Random(5449)
+    for _ in range(20_000):
+        text = "".join(rng.choice(_SK_PIECES) for _ in range(rng.randint(1, 40)))
+        assert [m.span() for m in keys.finditer(text)] == [
+            m.span() for m in regex.finditer(text)
+        ], text
+        assert keys.sub(REDACTED, text) == regex.sub(REDACTED, text), text
+
+
+def test_the_sk_rule_answers_like_its_regex() -> None:
+    # Review: a caller may use it as the re.Pattern it replaced.
+    keys, regex = _SkKeys(), re.compile(_SkKeys.pattern)
+    text = "a sk-" + "a" * 20 + " b sk-" + "B" * 20
+    ours, theirs = keys.search(text), regex.search(text)
+    assert ours is not None and theirs is not None
+    for group in (0, 1):
+        assert ours.group(group) == theirs.group(group)
+        assert ours.span(group) == theirs.span(group)
+        assert (ours.start(group), ours.end(group)) == (theirs.start(group), theirs.end(group))
+    assert ours[1] == theirs[1]
+    assert keys.sub(lambda m: m.group()[:5], text) == regex.sub(lambda m: m.group()[:5], text)
+    assert keys.sub(REDACTED, text, count=1) == regex.sub(REDACTED, text, count=1)
+    assert [m.span() for m in keys.finditer(text)] == [m.span() for m in regex.finditer(text)]
+    with pytest.raises(ValueError):
+        keys.sub(r"\1", text)
+
+
+def test_a_key_after_a_word_run_in_the_same_run_is_still_caught() -> None:
+    # "xsk-foo-" reads as words, but "Ask-…" isn't after a lowercase letter.
+    key = "abcdefghijklmnopq"
+    assert redact_secrets(f"xsk-foo-Ask-{key}") == f"xsk-foo-A{REDACTED}"
+    assert redact_secrets(f"xsk-foo-sk-{key}") == f"xsk-foo-{REDACTED}"
+
+
+@pytest.mark.parametrize(
+    "text", ["xsk-" + "a-" * (1 << 19), "xsk-" * (1 << 18)], ids=["a- run", "xsk- run"]
+)
+def test_a_long_run_of_sk_words_takes_no_memory_per_segment(text: str) -> None:
+    # Review: a list and a dict entry per segment came to 90x a 1 MiB input.
+    tracemalloc.start()
+    try:
+        assert redact_secrets(text) == text
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * len(text)
+
+
+@pytest.mark.parametrize("unit", ["xsk-", "xsk_", "ask-word-"])
+def test_a_long_run_of_sk_words_is_read_once(unit: str) -> None:
+    # The regex took about 3 s for 8,000 "xsk-"; 128,000 would take minutes.
+    text = unit * 128_000
+    started = time.perf_counter()
+    assert redact_secrets(text) == text
+    assert secret_spans(text) == []
+    assert time.perf_counter() - started < 5
 
 
 def _random_sk_keys() -> list[str]:

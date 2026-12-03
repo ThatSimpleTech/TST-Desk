@@ -16205,3 +16205,10 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] A broadcast sends to each connection in its own task, so a reader that stopped reading (a phone in the background) never holds up another connection's frames while it drains. A reply to a request whose handler raised takes its place in the line like any reply.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5449 — Scrubber: the sk- rule reads a run once
+
+- [x] The sk- key rule's words check (TD-5160) ran at every "sk-" after a lowercase letter and read to the end of the run, so a run of "xsk-" was quadratic: 2.9 s for 8,000 of them, and a Code feed read of such lines took minutes. Every reply's scrub runs this rule. It now reads each run once and finds exactly the same keys as the regex it replaces (kept as `_SkKeys.pattern`; the two are checked against each other on 20,000 random texts).
+- [x] The UI belt (`ui/src/lib/redact.ts`) used the same rule and was quadratic too (3.7 s for 32,000 in node); it now uses the same one-pass reading, checked against the old regex the same way.
+
+**Size:** 1 · **Status:** Done
