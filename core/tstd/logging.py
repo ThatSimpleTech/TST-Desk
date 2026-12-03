@@ -15,7 +15,7 @@ import re
 import sys
 import tempfile
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -36,6 +36,135 @@ REDACTED = "[REDACTED]"
 # a long segment or mixed case inside one, so it never fits.
 _SK_WORD = r"(?:[A-Z]?[a-z]{1,24}[0-9]{0,4}|[A-Z]{1,4}[0-9]{0,4}|[0-9]{1,8})"
 _SK_WORDS = rf"{_SK_WORD}(?:[-_]+{_SK_WORD})*[-_]*(?![a-zA-Z0-9_-])"
+_SK_WORD_RE = re.compile(_SK_WORD)
+_SK_RUN = re.compile(r"[a-zA-Z0-9_-]*")
+_SK_SEPARATORS = re.compile(r"[-_]+")
+
+
+class _SkFound:
+    """One sk- key found by _SkKeys, shaped like the regex's re.Match.
+
+    The regex had one group, the whole key, so group 0 and group 1 are the same.
+    """
+
+    __slots__ = ("_span", "_text")
+
+    def __init__(self, text: str, span: tuple[int, int]) -> None:
+        self._text = text
+        self._span = span
+
+    def span(self, group: int = 0) -> tuple[int, int]:
+        _sk_group(group)
+        return self._span
+
+    def start(self, group: int = 0) -> int:
+        return self.span(group)[0]
+
+    def end(self, group: int = 0) -> int:
+        return self.span(group)[1]
+
+    def group(self, group: int = 0) -> str:
+        start, end = self.span(group)
+        return self._text[start:end]
+
+    def __getitem__(self, group: int) -> str:
+        return self.group(group)
+
+
+def _sk_group(group: int) -> None:
+    if group not in (0, 1):
+        raise IndexError("no such group")
+
+
+class _SkKeys:
+    """The sk- key pattern, found in one pass (TD-5449).
+
+    It finds exactly what this regex finds::
+
+        (?:(?<![a-z])|(?!sk-{_SK_WORDS}))sk-[a-zA-Z0-9][a-zA-Z0-9_-]{15,}
+
+    The regex tried its _SK_WORDS lookahead at every "sk-" after a lowercase
+    letter, and the lookahead reads to the end of the run, so a run of n
+    "xsk-" took n²/2 steps: about 3 s for 32 KB, 149 s for a feed read. Here
+    a run is read once. The text after "sk-" starts a segment of its run
+    (split by "-" and "_"), so "the rest of the run reads as words" is "every
+    segment from here to the run's end is a word": it starts after the run's
+    last segment that isn't a word, found in one pass.
+    """
+
+    pattern = rf"((?:(?<![a-z])|(?!sk-{_SK_WORDS}))sk-[a-zA-Z0-9][a-zA-Z0-9_-]{{15,}})"
+
+    def _spans(self, text: str) -> list[tuple[int, int]]:
+        spans: list[tuple[int, int]] = []
+        pos = 0
+        run_from = run_end = -1
+        last_non_word: int | None = None  # of the current run, read when first needed
+        while (at := text.find("sk-", pos)) >= 0:
+            body = at + 3
+            if body >= len(text) or not (text[body].isascii() and text[body].isalnum()):
+                pos = at + 1
+                continue
+            if not run_from <= body < run_end:  # a new run: every later body in it ends there too
+                run_from, run_end = body, _SK_RUN.match(text, body).end()  # type: ignore[union-attr]
+                last_non_word = None
+            if run_end - body < 16:
+                pos = at + 1
+                continue
+            if at > 0 and "a" <= text[at - 1] <= "z":
+                if last_non_word is None:
+                    last_non_word = _sk_last_non_word(text, run_from, run_end)
+                if body > last_non_word:  # every segment from here is a word
+                    pos = at + 1
+                    continue
+            spans.append((at, run_end))
+            pos = run_end
+        return spans
+
+    def finditer(self, text: str) -> Iterator[_SkFound]:
+        return iter([_SkFound(text, span) for span in self._spans(text)])
+
+    def search(self, text: str) -> _SkFound | None:
+        return next(self.finditer(text), None)
+
+    def sub(self, repl: str | Callable[[_SkFound], str], text: str, count: int = 0) -> str:
+        """As re.sub: *repl* is a string or a function of the match.
+
+        A string is put in as written; a regex template ("\\1", "\\g<0>") is
+        refused rather than put in literally.
+        """
+        if isinstance(repl, str) and "\\" in repl:
+            raise ValueError("_SkKeys.sub takes no regex template")
+        parts: list[str] = []
+        last = 0
+        for n, found in enumerate(self.finditer(text)):
+            if count and n >= count:
+                break
+            start, end = found.span()
+            parts += [text[last:start], repl if isinstance(repl, str) else repl(found)]
+            last = end
+        if not parts:
+            return text
+        parts.append(text[last:])
+        return "".join(parts)
+
+
+def _sk_last_non_word(text: str, start: int, end: int) -> int:
+    """Where the last segment of text[start:end] that isn't a word starts; -1 if none.
+
+    Every segment after it is a word, so the text from a segment start reads
+    as words exactly when it starts after this one. One number per run, so
+    the memory doesn't grow with the run (TD-5449 review).
+    """
+    last = -1
+    at = start
+    for sep in _SK_SEPARATORS.finditer(text, start, end):
+        if sep.start() > at and _SK_WORD_RE.fullmatch(text, at, sep.start()) is None:
+            last = at
+        at = sep.end()
+    if at < end and _SK_WORD_RE.fullmatch(text, at, end) is None:
+        last = at
+    return last
+
 
 # TD-5447: a private key's body when the block has no END line (a key cut
 # short by an output limit, or pasted without it). Its lines are split by any
@@ -164,7 +293,7 @@ _PEM_BODY_CUT_SHORT = (
 )
 
 # Patterns that must be redacted in log output (from tst-cua policy.py).
-SECRET_PATTERNS: list[re.Pattern[str]] = [
+SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
     # OpenAI / OpenRouter / Anthropic key. Dashed forms (sk-or-v1-…,
     # sk-proj-…, sk-ant-…) are the shapes the shipped presets actually
     # hold. Straight after a lowercase letter (TD-5160) a match is let go
@@ -175,7 +304,8 @@ SECRET_PATTERNS: list[re.Pattern[str]] = [
     # key's random part never reads as words. The UI belt in
     # ui/src/lib/redact.ts uses the same sk- rule (TD-5161): it also cleans
     # OS notification banners, which a person reads.
-    re.compile(rf"((?:(?<![a-z])|(?!sk-{_SK_WORDS}))sk-[a-zA-Z0-9][a-zA-Z0-9_-]{{15,}})"),
+    # Found in one pass by _SkKeys: the same regex is quadratic on "xsk-" runs (TD-5449).
+    _SkKeys(),
     re.compile(r"(github_pat_[a-zA-Z0-9_]{36,})"),  # GitHub fine-grained PAT
     re.compile(r"(ghp_[a-zA-Z0-9]{36,})"),  # GitHub classic PAT
     re.compile(r"(ghu_[A-Za-z0-9_]{20,})"),  # GitHub user-to-server token

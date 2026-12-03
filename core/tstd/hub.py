@@ -242,7 +242,7 @@ class Hub:
 
     async def _send(self, connection: Any, payload: str) -> None:
         with contextlib.suppress(Exception):
-            await connection.send(payload)
+            await self._ws.push(connection, payload)  # after any reply in hand (TD-5446)
 
     async def _merged_list(self) -> str:
         own = await self._own_session_list()

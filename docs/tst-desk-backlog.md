@@ -16197,6 +16197,22 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 **Size:** 1 · **Status:** Done
 
+### TD-5446 — Reply funnel: a large reply is scrubbed off the event loop
+
+- [x] A reply of 16 KiB or more is scrubbed on a worker thread; a smaller one is scrubbed inline as before. Every reply still goes through the funnel's scrub. A near-cap `get_code_feed` reply held the event loop for about 200 ms while it was scrubbed, so every other connection's frames waited behind it; the longest stall is now about 10 ms.
+- [x] A frame pushed to a connection while its reply is being scrubbed (a newer session list, a Code feed push, a session event) waits until that reply is sent, so the client never keeps an older reply over a newer push. Other connections are not held up: a broadcast sends to them first and to the busy connection after its reply.
+- [x] Frames to one connection leave in the order they were made: each sender takes a place in the connection's line when its frame is built (a reply when its scrub starts), and nothing is held across a send, so a slow reader's drain never reorders or holds up another frame. A newer small reply no longer overtakes an older push, and broadcasts keep their order at every connection.
+- [x] A broadcast sends to each connection in its own task, so a reader that stopped reading (a phone in the background) never holds up another connection's frames while it drains. A reply to a request whose handler raised takes its place in the line like any reply.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5449 — Scrubber: the sk- rule reads a run once
+
+- [x] The sk- key rule's words check (TD-5160) ran at every "sk-" after a lowercase letter and read to the end of the run, so a run of "xsk-" was quadratic: 2.9 s for 8,000 of them, and a Code feed read of such lines took minutes. Every reply's scrub runs this rule. It now reads each run once and finds exactly the same keys as the regex it replaces (kept as `_SkKeys.pattern`; the two are checked against each other on 20,000 random texts).
+- [x] The UI belt (`ui/src/lib/redact.ts`) used the same rule and was quadratic too (3.7 s for 32,000 in node); it now uses the same one-pass reading, checked against the old regex the same way.
+
+**Size:** 1 · **Status:** Done
+
 ### TD-5453 — Shell: cookie 0.18.3 (GHSA-8wcq-xq25-7fhm)
 
 - [x] `cookie` moves from 0.18.2 to 0.18.3 in `shell/Cargo.lock`, which closes the Dependabot alert. Only Tauri uses the crate, and Tauri builds it without the `private` feature, so private cookie jars, which the advisory is about, were never compiled into the app.

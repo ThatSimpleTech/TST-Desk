@@ -32,7 +32,8 @@ import asyncio
 import contextlib
 import json
 import secrets
-from collections.abc import Awaitable, Callable
+from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -81,6 +82,18 @@ from .remote_devices import (
 from .tailscale_bind import InterfaceEnumerator, resolve_remote_bind
 
 log = get_logger("tstd.ws")
+
+
+class _Place:
+    """One frame's place in its connection's send line (TD-5446)."""
+
+    __slots__ = ("ready", "sent", "turn")
+
+    def __init__(self, ready: bool) -> None:
+        self.ready = ready  # a reply is ready once scrubbed; a push at once
+        self.sent = False
+        self.turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+
 
 # Who a broadcast reaches (TD-5015). Machine peers never get one.
 Audience = Literal["all", "viewers", "loopback"]
@@ -205,6 +218,11 @@ class WebSocketServer:
         # Connections past the handshake — the only ones a ping is meaningful
         # to, and the only ones that ever receive one.
         self._handshaken: set[ServerConnection] = set()
+        # Each connection's line of frames waiting to be sent (TD-5446). A
+        # line exists only while a frame waits: it is dropped when it empties
+        # and on disconnect. A plain dict, not a weak one: a caller's
+        # connection may be any object, such as a bare object().
+        self._send_lines: dict[Any, deque[_Place]] = {}
         self._handshake_timeout = handshake_timeout
         self._message_handler = message_handler
         self._on_disconnect = on_disconnect
@@ -290,10 +308,80 @@ class WebSocketServer:
         """Every live connection of one paired device, on either listener."""
         return [conn for conn, dev in self._device_of.items() if dev == device_id]
 
+    # ── frame order per connection (TD-5446) ─────────────────────────
+    #
+    # A frame is written to the socket when its send() starts, before the
+    # send yields to drain, so frames reach a client in the order their
+    # sends start. A reply scrubbed off the loop would break that: a push
+    # made during the scrub would start first. So each sender takes a place
+    # in its connection's line when its frame is built, and sends only from
+    # the head. Nothing is held across a send: a slow reader's drain never
+    # holds up another frame. With no line, a sender takes and leaves its
+    # place without yielding, as before.
+
+    def _take_place(self, websocket: Any, *, ready: bool = True) -> _Place:
+        line = self._send_lines.get(websocket)
+        if line is None:
+            line = self._send_lines[websocket] = deque()
+        place = _Place(ready)
+        line.append(place)
+        self._wake_head(websocket)
+        return place
+
+    def _wake_head(self, websocket: Any) -> None:
+        line = self._send_lines.get(websocket)
+        if line and line[0].ready and not line[0].turn.done():
+            line[0].turn.set_result(None)
+
+    def _leave(self, websocket: Any, place: _Place) -> None:
+        line = self._send_lines.get(websocket)
+        if line is None:
+            return
+        with contextlib.suppress(ValueError):
+            line.remove(place)
+        if line:
+            self._wake_head(websocket)
+        else:
+            del self._send_lines[websocket]
+
+    async def _await_turn(self, websocket: Any, place: _Place) -> None:
+        """Wait to reach the head of the line, then leave it; the caller sends at once.
+
+        The next sender is woken here, but runs only after the caller's
+        send has written its frame and yielded.
+        """
+        try:
+            await place.turn
+        finally:
+            self._leave(websocket, place)
+
+    @contextlib.asynccontextmanager
+    async def replying(self, websocket: Any) -> AsyncIterator[None]:
+        """A reply's place in its connection's line, taken before it is scrubbed.
+
+        On a clean exit the reply waits for its turn: after frames that were
+        waiting before it, ahead of every frame pushed during the scrub.
+        The caller must send the reply without yielding in between.
+        """
+        place = self._take_place(websocket, ready=False)
+        try:
+            yield
+        except BaseException:
+            self._leave(websocket, place)
+            raise
+        place.ready = True
+        self._wake_head(websocket)
+        await self._await_turn(websocket, place)
+
+    async def push(self, websocket: Any, frame: str) -> None:
+        """A frame this server pushes: in line behind any reply being scrubbed."""
+        await self._await_turn(websocket, self._take_place(websocket))
+        await websocket.send(frame)
+
     async def send_to(self, websocket: ServerConnection, payload: str) -> bool:
         """One frame to one connection; False when it closed meanwhile."""
         try:
-            await websocket.send(payload)
+            await self.push(websocket, payload)
         except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
             return False
         return True
@@ -308,7 +396,7 @@ class WebSocketServer:
         sent = 0
         for conn in self.connections_of(device_id):
             try:
-                await conn.send(frame_for(conn))
+                await self.push(conn, frame_for(conn))
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
                 continue
             sent += 1
@@ -495,9 +583,14 @@ class WebSocketServer:
         A client that closed between the snapshot and the send is skipped,
         not an error: it will re-read the state when it reconnects.
         """
-        sent = 0
         if loopback_only:
             audience = "loopback"
+        # Every place is taken in one pass, before any send, so a later
+        # broadcast never reaches a connection ahead of this one. Each
+        # connection is then sent to in its own task: one that is waiting (a
+        # reply being scrubbed) or draining (a reader that stopped reading)
+        # never holds up another connection's frames.
+        places: list[tuple[ServerConnection, _Place, str]] = []
         for conn in list(self._handshaken):
             if conn is exclude:
                 continue
@@ -510,12 +603,25 @@ class WebSocketServer:
                     continue
                 if remote_payload is not None:
                     frame = remote_payload
+            places.append((conn, self._take_place(conn), frame))
+
+        async def send_one(conn: ServerConnection, place: _Place, frame: str) -> bool:
+            place.sent = True
             try:
+                await self._await_turn(conn, place)
                 await conn.send(frame)
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
-                continue
-            sent += 1
-        return sent
+                return False
+            return True
+
+        try:
+            results = await asyncio.gather(*(send_one(*entry) for entry in places))
+        finally:
+            # A task cancelled before it started never left its place.
+            for conn, place, _frame in places:
+                if not place.sent:
+                    self._leave(conn, place)
+        return sum(results)
 
     async def stop(self) -> None:
         """Stop the WebSocket server and close all connections.
@@ -649,11 +755,15 @@ class WebSocketServer:
             raise
         except Exception:
             log.exception("request handler failed")
-            return build_error(
+            error = build_error(
                 "internal_error",
                 "TST Desk hit an error handling that request. Nothing else was affected.",
                 in_reply_to=_message_type(raw),
             )
+            # In line like any reply (TD-5446): never ahead of an older push.
+            # The caller sends it without yielding first.
+            await self._await_turn(websocket, self._take_place(websocket))
+            return error
 
     async def _on_connect(self, websocket: ServerConnection) -> None:
         """Handle a new client connection, requiring a token handshake."""
@@ -732,6 +842,10 @@ class WebSocketServer:
             self._device_of.pop(websocket, None)
             self._device_kind.pop(websocket, None)
             self._peers.pop(websocket, None)
+            # A sender still waiting on this connection goes on and finds it closed.
+            for place in self._send_lines.pop(websocket, ()):
+                if not place.turn.done():
+                    place.turn.set_result(None)
             if self._on_disconnect is not None:
                 await self._on_disconnect(websocket)
             # The id from the handshake, not the map: close_device() untracks
