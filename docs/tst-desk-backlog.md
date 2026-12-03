@@ -16183,3 +16183,16 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] Re-review: text whose lower-cased copy is a different length ("İstanbul office password") made the any-case name search raise; each word's start now comes from where it was found. A BEGIN line with more than one space between its words ("BEGIN RSA  PRIVATE KEY") is matched again, as main did. The escaped-"/" and "+" test body has runs of 8 or more characters, so a whole line showing is caught. With "İ" in the text, `secret_key` and `secretkey` names are found again: the any-case search now tries the longest word first.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5448 — Code feed: one bad card or line never stops the feed
+
+- [x] A card or events line whose time can't be put in UTC (`updated` or `ts` in year 1 east of UTC, or in 9999 west of it) is listed as "updated: out of range" or "ts: out of range". Before, the OverflowError stopped the whole read, so the feed stopped updating until the file was fixed.
+- [x] A card nested deeper than Python's stack (about 1,000 levels; a 3,000-deep card fits in its 64 KiB) is listed as "too deeply nested", and so is an events line past pydantic's nesting limit (it read "isn't valid JSON"). Before, the card's RecursionError stopped the whole read.
+- [x] A card whose text holds a lone surrogate (`\udfff`, valid JSON that no UTF-8 frame can carry) is listed as "<field>: isn't UTF-8 text". Before, the frame's sizing raised UnicodeEncodeError and the feed stopped.
+- [x] A card file whose name isn't UTF-8 (Linux allows any bytes) is listed under its name with U+FFFD for the bad bytes. Before, the name stopped the feed the same way.
+- [x] `order: Infinity`, `NaN` or `1e400` reads "isn't a finite number" and `1e30` "is too big a number", not "isn't valid". No reason echoes the value.
+- [x] Any error a card's or a line's content can cause is that card's or line's problem; the rest of the feed is read and pushed.
+- [x] A path that can't even be checked is listed, not raised: `events.jsonl` or `cards` linked to a name too long or into a folder with no execute bit, or a feed folder with no execute bit, reads "File name too long" or "Permission denied" under `events.jsonl`, `cards` or `.`. Before, `exists()`/`is_dir()` raised outside the try and stopped the feed and the watcher's every tick.
+- [x] A card or `events.jsonl` linked through a missing folder to a loop (`missing/../loop`) reads "a symlink loop"; on 3.11 the non-strict resolve raised `RuntimeError` and stopped the feed. A `cards` that can't be listed (no read bit, a file, a symlink loop) is listed as "Permission denied", "not a folder" or "a symlink loop"; before, its cards were gone with no reason given.
+
+**Size:** 1 · **Status:** Done
