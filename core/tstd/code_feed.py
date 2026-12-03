@@ -24,6 +24,8 @@ paired computer's link. Only regular files inside the folder are read.
 from __future__ import annotations
 
 import asyncio
+import copy
+import errno
 import json
 import os
 import re
@@ -35,7 +37,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from .logging import get_logger
+from .logging import get_logger, redact_secrets, redact_structure
 from .protocol import (
     CodeFeed,
     CodeFeedCard,
@@ -69,6 +71,8 @@ FRAME_BYTES = 4 * 1024 * 1024
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _TAIL_BLOCK = 64 * 1024
+#: A newline count no read reaches: the second pass reads on to the budget or the start.
+_READ_THE_REST = 1 << 62
 _CUT = "…"
 _SHORT_FIELDS = ("title", "owner")
 _LONG_FIELDS = ("where", "now", "next", "needs_you")
@@ -150,7 +154,12 @@ class _Problems:
 
     def add(self, file: str, reason: str) -> None:
         if len(self.items) < MAX_PROBLEMS:
-            self.items.append(CodeFeedProblem(file=file, reason=_clip(reason, PROBLEM_CHARS)))
+            # Redacted here, so the wire's scrub leaves the frame the size _fit_frame measured.
+            self.items.append(
+                CodeFeedProblem(
+                    file=redact_secrets(file), reason=_clip(redact_secrets(reason), PROBLEM_CHARS)
+                )
+            )
         else:
             self.more += 1
 
@@ -177,6 +186,14 @@ def _reason(error: Exception) -> str:
     return str(error) or type(error).__name__
 
 
+_LOOP = "a symlink loop"
+
+
+def _loop_or(error: OSError) -> Exception:
+    """A symlink loop reads the same on every Python; any other OSError is itself."""
+    return ValueError(_LOOP) if error.errno == errno.ELOOP else error
+
+
 def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     """A read-only fd for *path*: a regular file inside *root*, under *max_bytes*.
 
@@ -185,14 +202,24 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     feed folder is refused (TD-5440 review 3).
     """
     try:
-        resolved = path.resolve()
+        # Strict, so a loop is named a loop on every Python: 3.13+ resolve() leaves a loop half
+        # resolved, which may point outside the folder, and names it only when strict.
+        resolved = path.resolve(strict=True)
     except RuntimeError:
-        # Python 3.11/3.12 raise RuntimeError on a symlink loop (3.13: OSError ELOOP).
-        raise ValueError("a symlink loop") from None
+        # Python 3.11/3.12 raise RuntimeError on a symlink loop.
+        raise ValueError(_LOOP) from None
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError(_LOOP) from None
+        resolved = path.resolve()  # e.g. a link to nothing: checked and opened as before
     if not resolved.is_relative_to(root):
         raise ValueError("points outside the feed folder")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
-    fd = os.open(resolved, flags)
+    try:
+        fd = os.open(resolved, flags)
+    except OSError as error:
+        # Python 3.13+ resolve() leaves a loop in place, and opening it fails with ELOOP.
+        raise _loop_or(error) from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
@@ -227,45 +254,64 @@ def tail_lines(path: Path, want: int, *, root: Path | None = None) -> list[str]:
     return _tail(path, want, root=root)[0]
 
 
+def _tail_budget(want: int) -> int:
+    """Bytes a tail may read: *want* lines of EVENT_LINE_BYTES, each with its newline, plus the
+    newline before the first one (which shows where it starts)."""
+    return max(want, 1) * (EVENT_LINE_BYTES + 1) + 1
+
+
+def _mib(size: int) -> str:
+    """*size* bytes in MiB to a thousandth: 3,277,001 B is "3.125 MiB", not "3 MiB"."""
+    return f"{size / (1024 * 1024):.3f}".rstrip("0").rstrip(".") + " MiB"
+
+
 def _tail(path: Path, want: int, *, root: Path | None = None) -> tuple[list[str], bool]:
     """The last *want* non-empty lines of *path*, oldest first, and whether
-    the byte budget stopped the read inside a line (so it, and anything
-    older, was left out).
+    the byte budget stopped the read first (so older lines were left out).
 
-    Reads backwards in blocks, keeping them in a list and joining once, so
-    the cost is linear in what is read; it stops after *want* lines or
-    ``want * EVENT_LINE_BYTES`` bytes, so one huge line can't stall it. A
-    last line with no newline yet is a write in progress and is left for
-    the next read. A line longer than EVENT_LINE_BYTES is dropped by the
-    caller.
+    Reads backwards in blocks, keeping them in a list and joining them once
+    per pass, so the cost is linear in what is read; it stops after *want*
+    lines or ``_tail_budget(want)`` bytes, so one huge line can't stall it.
+    Blank lines take no place: when they did, it reads on for more. A last
+    line with no newline yet is a write in progress, left for the next read.
+    Lines keep
+    their spaces (only a CR is taken off), so the caller measures a line as
+    written; one longer than EVENT_LINE_BYTES is dropped by the caller.
     """
-    budget = max(want, 1) * EVENT_LINE_BYTES
+    budget = _tail_budget(want)
     fd = _open_regular(path, root if root is not None else path.parent.resolve(), None)
     with os.fdopen(fd, "rb") as handle:
         pos = handle.seek(0, os.SEEK_END)
         blocks: list[bytes] = []
         newlines = 0
         read = 0
-        while pos > 0 and newlines <= want and read < budget:
-            step = min(_TAIL_BLOCK, pos)
-            pos -= step
-            handle.seek(pos)
-            block = handle.read(step)
-            blocks.append(block)
-            newlines += block.count(b"\n")
-            read += step
-    blocks.reverse()
-    data = b"".join(blocks)
-    if not data.endswith(b"\n"):
-        cut = data.rfind(b"\n")
-        data = data[: cut + 1] if cut >= 0 else b""
-    lines = data.split(b"\n")
-    if pos > 0:
-        lines = lines[1:]  # the first piece may be the tail of a longer line
-    text = [line.decode("utf-8", errors="replace").strip() for line in lines]
-    kept = [line for line in text if line][-want:]
-    # Stopped by the budget before finding *want* lines: something was cut.
-    budget_cut = pos > 0 and newlines <= want and len(kept) < want
+        need = want
+        while True:
+            while pos > 0 and newlines <= need and read < budget:
+                step = min(_TAIL_BLOCK, pos)
+                pos -= step
+                handle.seek(pos)
+                block = handle.read(step)
+                blocks.append(block)
+                newlines += block.count(b"\n")
+                read += step
+            data = b"".join(reversed(blocks))
+            if not data.endswith(b"\n"):
+                cut = data.rfind(b"\n")
+                data = data[: cut + 1] if cut >= 0 else b""
+            lines = data.split(b"\n")
+            if pos > 0:
+                lines = lines[1:]  # the first piece may be the tail of a longer line
+            text = [line.decode("utf-8", errors="replace").rstrip("\r") for line in lines]
+            kept = [line for line in text if line.strip()][-want:]
+            exhausted = read >= budget
+            if len(kept) >= want or pos == 0 or exhausted:
+                break
+            # Blank lines took places: read the rest of the budget in one go, so
+            # there are at most two passes (one more block per pass re-joined and
+            # re-decoded everything read so far: quadratic on a file of blank lines).
+            need = _READ_THE_REST
+    budget_cut = pos > 0 and exhausted and len(kept) < want
     return kept, budget_cut
 
 
@@ -277,12 +323,8 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
     first: str | None = None
     lines, budget_cut = _tail(path, CODE_FEED_EVENTS, root=root)
     if budget_cut:
-        budget = CODE_FEED_EVENTS * EVENT_LINE_BYTES // (1024 * 1024)
-        problems.add(
-            EVENTS_FILE,
-            f"read stopped after its last {budget} MiB inside a long line; "
-            "that line and anything older left out",
-        )
+        budget = _mib(_tail_budget(CODE_FEED_EVENTS))
+        problems.add(EVENTS_FILE, f"read stopped after its last {budget}; older lines left out")
     for line in lines:
         if len(line.encode("utf-8")) > EVENT_LINE_BYTES:
             long += 1
@@ -312,35 +354,56 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
     return entries
 
 
+def _wire_bytes(feed: CodeFeed) -> int:
+    """The frame's size as it goes out: ``scrub_wire_json`` writes it with ``json.dumps``'
+    default separators (", " and ": "), and it is sent as UTF-8. Exact once the feed and its
+    problems are redacted (read_feed, _Problems.add): the scrub then changes nothing."""
+    return len(json.dumps(feed.model_dump(mode="json"), ensure_ascii=False).encode("utf-8"))
+
+
 def _fit_frame(feed: CodeFeed, problems: _Problems) -> None:
     """Drop the oldest events, then the last cards, until the frame fits FRAME_BYTES.
 
-    Measured in UTF-8 bytes, as it goes on the wire, not in characters.
+    Measured in UTF-8 bytes as it goes on the wire, problems list included: once
+    anything is dropped, with room for the lines saying so (TD-5443).
     """
+    events_before, cards_before = len(feed.events), len(feed.cards)
+    limit = f"{FRAME_BYTES // (1024 * 1024)} MiB"
 
-    def frame_bytes() -> int:
-        return len(feed.model_dump_json().encode("utf-8"))
+    def events_line(count: int) -> str:
+        return f"{count} oldest milestones left out to keep it under {limit}"
 
-    size = frame_bytes()
-    if size <= FRAME_BYTES:
+    def cards_line(count: int) -> str:
+        return f"{count} cards left out to keep it under {limit}"
+
+    def frame_bytes(*, room: bool) -> int:
+        trial = copy.deepcopy(problems)
+        if room:  # the widest lines this could add
+            trial.add(EVENTS_FILE, events_line(events_before))
+            trial.add(CARDS_DIR, cards_line(cards_before))
+        feed.problems = trial.done()
+        try:
+            return _wire_bytes(feed)
+        finally:
+            feed.problems = []
+
+    if frame_bytes(room=False) <= FRAME_BYTES:
         return
+    size = frame_bytes(room=True)
     dropped_events = dropped_cards = 0
     while size > FRAME_BYTES and feed.events:
         feed.events.pop()
         dropped_events += 1
         if dropped_events % 16 == 0 or not feed.events:
-            size = frame_bytes()
+            size = frame_bytes(room=True)
     while size > FRAME_BYTES and feed.cards:
         feed.cards.pop()
         dropped_cards += 1
-        size = frame_bytes()
-    limit = f"{FRAME_BYTES // (1024 * 1024)} MiB"
+        size = frame_bytes(room=True)
     if dropped_events:
-        problems.add(
-            EVENTS_FILE, f"{dropped_events} oldest milestones left out to keep it under {limit}"
-        )
+        problems.add(EVENTS_FILE, events_line(dropped_events))
     if dropped_cards:
-        problems.add(CARDS_DIR, f"{dropped_cards} cards left out to keep it under {limit}")
+        problems.add(CARDS_DIR, cards_line(dropped_cards))
 
 
 def read_feed(folder: Path) -> CodeFeed:
@@ -375,6 +438,9 @@ def read_feed(folder: Path) -> CodeFeed:
             feed.events = _read_events(events, root, problems)
         except (OSError, ValueError) as error:
             problems.add(EVENTS_FILE, _reason(error))
+    # Redacted once here, so the wire's scrub (scrub_wire_json) leaves the frame the size
+    # _fit_frame measures: redaction can lengthen text ("ab://a@" -> "ab://[REDACTED]@").
+    feed = CodeFeed.model_validate(redact_structure(feed.model_dump(mode="json")))
     _fit_frame(feed, problems)
     feed.problems = problems.done()
     return feed

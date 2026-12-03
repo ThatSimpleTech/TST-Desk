@@ -75,11 +75,13 @@ from your own tool if it grows.
 TST Desk reads only regular files inside the folder (a symlink that leads outside it, a
 symlink loop, or a pipe named like a card, is listed as a problem and skipped). Text is cut at 200 characters
 for a title, owner or source, 4,000 for where / now / next / needs you, and 2,000 for a
-milestone; a card file over 64 KiB or an events line over 16 KiB is left out; at most 100
-cards are read; reading `events.jsonl` stops after its last 200 lines or 3 MiB; a frame
-stays under 4 MiB (bytes), dropping the oldest milestones first. Every cut or skip is
-listed under "Couldn't read" with the reason. A phone or another computer sees
-the feed without the folder's path.
+milestone; a card file over 64 KiB or an events line over 16 KiB (spaces included) is left
+out; at most 100 cards are read; reading `events.jsonl` stops after its last 200 non-blank
+lines, or once it has read about 3.1 MiB (room for 200 full-length lines); a frame stays
+under 4 MiB in bytes as it is sent, its problems list included, dropping the oldest
+milestones first. Every cut or skip is listed under "Couldn't read" with the reason.
+Secret-shaped text (a key, a token, a password in a URL) is shown as `[REDACTED]`. A phone or
+another computer sees the feed without the folder's path.
 
 ## Writing safely
 
