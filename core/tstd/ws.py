@@ -32,7 +32,8 @@ import asyncio
 import contextlib
 import json
 import secrets
-from collections.abc import Awaitable, Callable
+import weakref
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -205,6 +206,9 @@ class WebSocketServer:
         # Connections past the handshake — the only ones a ping is meaningful
         # to, and the only ones that ever receive one.
         self._handshaken: set[ServerConnection] = set()
+        # One lock per connection: a reply being scrubbed off the loop holds
+        # it, and a push to that connection waits for it (TD-5446).
+        self._send_locks: weakref.WeakKeyDictionary[Any, asyncio.Lock] = weakref.WeakKeyDictionary()
         self._handshake_timeout = handshake_timeout
         self._message_handler = message_handler
         self._on_disconnect = on_disconnect
@@ -290,10 +294,34 @@ class WebSocketServer:
         """Every live connection of one paired device, on either listener."""
         return [conn for conn, dev in self._device_of.items() if dev == device_id]
 
+    def _send_lock(self, websocket: Any) -> asyncio.Lock:
+        lock = self._send_locks.get(websocket)
+        if lock is None:
+            lock = self._send_locks[websocket] = asyncio.Lock()
+        return lock
+
+    @contextlib.asynccontextmanager
+    async def replying(self, websocket: Any) -> AsyncIterator[None]:
+        """Hold pushes to *websocket* while its reply is scrubbed off the loop (TD-5446).
+
+        The reply was built before the scrub, so a push made meanwhile can be
+        newer. Without the hold that push went out first and the client then
+        kept the older reply (a session list, a Code feed). The reply's own
+        send writes its frame before it yields, so it leaves ahead of every
+        push waiting here; the lock is fair, so those keep their order too.
+        """
+        async with self._send_lock(websocket):
+            yield
+
+    async def push(self, websocket: Any, frame: str) -> None:
+        """A frame this server pushes, after any reply the connection has in hand."""
+        async with self._send_lock(websocket):
+            await websocket.send(frame)
+
     async def send_to(self, websocket: ServerConnection, payload: str) -> bool:
         """One frame to one connection; False when it closed meanwhile."""
         try:
-            await websocket.send(payload)
+            await self.push(websocket, payload)
         except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
             return False
         return True
@@ -308,7 +336,7 @@ class WebSocketServer:
         sent = 0
         for conn in self.connections_of(device_id):
             try:
-                await conn.send(frame_for(conn))
+                await self.push(conn, frame_for(conn))
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
                 continue
             sent += 1
@@ -498,6 +526,7 @@ class WebSocketServer:
         sent = 0
         if loopback_only:
             audience = "loopback"
+        held: list[tuple[ServerConnection, str]] = []
         for conn in list(self._handshaken):
             if conn is exclude:
                 continue
@@ -510,8 +539,17 @@ class WebSocketServer:
                     continue
                 if remote_payload is not None:
                     frame = remote_payload
+            if self._send_lock(conn).locked():
+                held.append((conn, frame))  # after its reply, without holding up the rest
+                continue
             try:
-                await conn.send(frame)
+                await self.push(conn, frame)
+            except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
+                continue
+            sent += 1
+        for conn, frame in held:
+            try:
+                await self.push(conn, frame)
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
                 continue
             sent += 1
@@ -732,6 +770,7 @@ class WebSocketServer:
             self._device_of.pop(websocket, None)
             self._device_kind.pop(websocket, None)
             self._peers.pop(websocket, None)
+            self._send_locks.pop(websocket, None)
             if self._on_disconnect is not None:
                 await self._on_disconnect(websocket)
             # The id from the handshake, not the map: close_device() untracks

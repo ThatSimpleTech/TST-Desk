@@ -1162,6 +1162,12 @@ def _shipped_typesafe_base_url() -> str:
 #: The connection whose message is being handled, or None outside a handler.
 _ANSWERING: ContextVar[object | None] = ContextVar("tstd_answering", default=None)
 
+#: A reply at least this long is scrubbed on a worker thread (TD-5446). A
+#: reply under it holds the event loop for about 3 ms at most; a thread's
+#: round trip costs about 50 microseconds.
+SCRUB_OFF_LOOP_CHARS = 16 * 1024
+
+
 #: The line under the label of the entry "Add Grok to your models" writes (TD-5258).
 GROK_PRESET_DESCRIPTION = "The Grok CLI, with its own model"
 
@@ -2592,7 +2598,7 @@ class Daemon:
         payload = event.model_dump_json()
         for conn in list(self._attached_clients.get(session_id, set())):
             with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                await conn.send(payload)
+                await self.ws_server.push(conn, payload)
 
     async def _provider_probe(
         self,
@@ -3473,7 +3479,7 @@ class Daemon:
             return
         local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
         if local is not None and local.files:
-            await connection.send(local.model_dump_json())
+            await self.ws_server.push(connection, local.model_dump_json())
 
     @property
     def skip_all_approvals(self) -> bool:
@@ -4224,7 +4230,7 @@ class Daemon:
         if peer is not None and peer.viewer:
             for payload in self.hub.bridge.cached_feeds():
                 with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                    await connection.send(payload)
+                    await self.ws_server.push(connection, payload)
         feed = await self._code_feed.snapshot()
         return await self._code_feed.wire(
             feed, peer=peer is not None and (peer.remote or peer.machine)
@@ -4415,7 +4421,23 @@ class Daemon:
             return None
         # TD-5015: a viewer's session_list carries every computer's rows;
         # a remote peer's setup_state drops this computer's devices.
-        return scrub_wire_json(self.hub.finish(reply, _connection))
+        return await self._scrub_reply(self.hub.finish(reply, _connection), _connection)
+
+    async def _scrub_reply(self, payload: str, connection: Any) -> str:
+        """The reply funnel's scrub (TD-4802), never skipped; a large reply's runs off the loop.
+
+        A near-cap ``get_code_feed`` reply took about 250 ms to scrub, and every
+        other connection's frames (an interrupt, an approval) waited behind it
+        (TD-5446). The thread still shares the GIL, so the loop gets a turn at
+        each switch interval. Pushes to *connection* wait until the reply is
+        sent, so it never arrives after a newer push (``WebSocketServer.replying``).
+        """
+        if len(payload) < SCRUB_OFF_LOOP_CHARS:
+            return scrub_wire_json(payload)
+        if connection is None:
+            return await asyncio.to_thread(scrub_wire_json, payload)
+        async with self.ws_server.replying(connection):
+            return await asyncio.to_thread(scrub_wire_json, payload)
 
     async def _compact_in_background(
         self, session: Session, msg: CompactContext, connection: Any
@@ -4432,7 +4454,9 @@ class Daemon:
             return
         reply = build_error(code, _COMPACT_REFUSALS.get(code, code), session_id=msg.session_id)
         with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-            await connection.send(scrub_wire_json(self.hub.finish(reply, connection)))
+            await connection.send(
+                await self._scrub_reply(self.hub.finish(reply, connection), connection)
+            )
 
     async def _dispatch_message(self, raw: str, _connection: Any) -> str | None:
         """Handle a post-handshake message from a client.
@@ -4819,7 +4843,9 @@ class Daemon:
 
             async def send(reply: str) -> None:
                 with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                    await connection.send(scrub_wire_json(self.hub.finish(reply, connection)))
+                    await connection.send(
+                        await self._scrub_reply(self.hub.finish(reply, connection), connection)
+                    )
 
             self._extractions.start(msg, found.boundary_config.attachments, send)
             return None
@@ -7363,7 +7389,9 @@ class Daemon:
         # Through the reply chokepoint: a remote peer removing itself must
         # not get this computer's device list and address (TD-5015).
         with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-            await connection.send(scrub_wire_json(self.hub.finish(reply, connection)))
+            await connection.send(
+                await self._scrub_reply(self.hub.finish(reply, connection), connection)
+            )
         await self.ws_server.close_device(device_id)
 
     # ── phone permissions (TD-5279) ───────────────────────────────────
@@ -7641,12 +7669,13 @@ class Daemon:
         # the same gap/dup rules over whatever is still in the window.
         earliest = session.event_log.earliest_seq
         if msg.from_seq < earliest:
-            await connection.send(
+            await self.ws_server.push(
+                connection,
                 LogTrimmed(
                     session_id=session_id,
                     requested_from_seq=msg.from_seq,
                     earliest_seq=earliest,
-                ).model_dump_json()
+                ).model_dump_json(),
             )
             # TD-5201: and, for a window, what the saved conversation still
             # has of it. Built off the loop from copies: a long conversation
@@ -7658,17 +7687,22 @@ class Daemon:
                     list(session.conversation),
                     session.event_log.all_events,
                 )
-                await connection.send(outbound_event(history, peer, hosts).model_dump_json())
+                await self.ws_server.push(
+                    connection, outbound_event(history, peer, hosts).model_dump_json()
+                )
         replay_from = max(msg.from_seq, earliest)
         replayed = replay_from - 1
         for event in session.event_log.events_from(replay_from):
-            await connection.send(outbound_event(event, peer, hosts).model_dump_json())
+            await self.ws_server.push(
+                connection, outbound_event(event, peer, hosts).model_dump_json()
+            )
             replayed = event.seq
         # What follows is live (TD-5411): the window announces only turns
         # that end after this. Only to a client that asked.
         if peer.replay_done:
-            await connection.send(
-                ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json()
+            await self.ws_server.push(
+                connection,
+                ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json(),
             )
         # The card's own text, after the replay's logged copy (TD-5401).
         await self._send_local_card(connection, peer, session)
@@ -7686,7 +7720,9 @@ class Daemon:
                     # Read each wake: the config may have changed since attach.
                     live = service_hosts(self.config.model_dump()) if peer.machine else ()
                     for event in session.event_log.events_from(seen_seq + 1):
-                        await connection.send(outbound_event(event, peer, live).model_dump_json())
+                        await self.ws_server.push(
+                            connection, outbound_event(event, peer, live).model_dump_json()
+                        )
                         if isinstance(event, BoundaryUpdateMsg) and event.folder_trust:
                             await self._send_local_card(connection, peer, session)
                     seen_seq = new_seq
@@ -9052,11 +9088,11 @@ class Daemon:
         if self.ws_server.peer_view(connection).loopback:
             for event in self._store_recoveries():
                 with contextlib.suppress(Exception):
-                    await connection.send(event.model_dump_json())
+                    await self.ws_server.push(connection, event.model_dump_json())
         if self._cu_killed:
             # TD-5223: a window that opens while stopped shows it at once.
             with contextlib.suppress(Exception):
-                await connection.send(CuKillState(killed=True).model_dump_json())
+                await self.ws_server.push(connection, CuKillState(killed=True).model_dump_json())
 
     async def _on_connection_closed(self, connection: Any) -> None:
         """Clean up all subscriptions for a disconnected client."""

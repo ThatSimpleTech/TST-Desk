@@ -16171,3 +16171,10 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] The watcher keeps the current feed's scrubbed frames, one for a window (with the folder's path) and one for a phone or another computer (without it), and empties them when its fingerprint says the folder changed, or when a secret is registered at run time (`register_secret_value`): a frame scrubbed before that would still hold it, and the push sends frames as they are. A frame scrubbed while a secret was being registered isn't kept. The push and `get_code_feed` share the frames; each reply still goes through the reply funnel's scrub.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5446 — Reply funnel: a large reply is scrubbed off the event loop
+
+- [x] A reply of 16 KiB or more is scrubbed on a worker thread; a smaller one is scrubbed inline as before. Every reply still goes through the funnel's scrub. A near-cap `get_code_feed` reply held the event loop for about 200 ms while it was scrubbed, so every other connection's frames waited behind it; the longest stall is now about 10 ms.
+- [x] A frame pushed to a connection while its reply is being scrubbed (a newer session list, a Code feed push, a session event) waits until that reply is sent, so the client never keeps an older reply over a newer push. Other connections are not held up: a broadcast sends to them first and to the busy connection after its reply.
+
+**Size:** 1 · **Status:** Done
