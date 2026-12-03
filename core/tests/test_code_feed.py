@@ -1308,6 +1308,109 @@ def test_a_card_file_name_that_is_not_utf8_never_stops_the_feed(tmp_path: Path) 
     ]
 
 
+_LONG_NAME = "a" * 300  # past every filesystem's name limit: ENAMETOOLONG
+
+
+def _events_to_a_long_name(feed_dir: Path, _tmp: Path) -> Path | None:
+    (feed_dir / "events.jsonl").symlink_to(_LONG_NAME)
+    return None
+
+
+def _events_into_a_locked_folder(feed_dir: Path, tmp: Path) -> Path | None:
+    locked = tmp / "locked"
+    locked.mkdir()
+    (locked / "events.jsonl").write_text("", encoding="utf-8")
+    (feed_dir / "events.jsonl").symlink_to(locked / "events.jsonl")
+    locked.chmod(0o600)  # no execute bit: nothing inside can be reached
+    return locked
+
+
+def _cards_to_a_long_name(feed_dir: Path, _tmp: Path) -> Path | None:
+    for card in (feed_dir / "cards").iterdir():
+        card.unlink()
+    (feed_dir / "cards").rmdir()
+    (feed_dir / "cards").symlink_to(_LONG_NAME)
+    return None
+
+
+def _feed_folder_locked(feed_dir: Path, _tmp: Path) -> Path | None:
+    feed_dir.chmod(0o600)
+    return feed_dir
+
+
+# case: (make it, available, cards kept, events kept, problems)
+PATH_ERRORS: dict[
+    str, tuple[Callable[[Path, Path], Path | None], bool, list[str], int, list[tuple[str, str]]]
+] = {
+    "events.jsonl links to a name too long": (
+        _events_to_a_long_name,
+        True,
+        ["good"],
+        0,
+        [("events.jsonl", "File name too long")],
+    ),
+    "events.jsonl links into a folder with no execute bit": (
+        _events_into_a_locked_folder,
+        True,
+        ["good"],
+        0,
+        [("events.jsonl", "Permission denied")],
+    ),
+    "cards links to a name too long": (
+        _cards_to_a_long_name,
+        True,
+        [],
+        1,
+        [("cards", "File name too long")],
+    ),
+    "the feed folder has no execute bit": (
+        _feed_folder_locked,
+        True,
+        [],
+        0,
+        [("cards", "Permission denied"), ("events.jsonl", "Permission denied")],
+    ),
+}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks and modes differ on Windows")
+@pytest.mark.parametrize("case", sorted(PATH_ERRORS))
+def test_a_path_that_cannot_be_checked_never_stops_the_feed(tmp_path: Path, case: str) -> None:
+    # Re-review: Path.exists()/is_dir() raise for these, and they were checked
+    # outside the try, so read_feed and the watcher's fingerprint failed.
+    make, available, cards, events, problems = PATH_ERRORS[case]
+    feed_dir = tmp_path / "feed"
+    write_card(feed_dir, _GOOD_CARD)
+    if events:
+        (feed_dir / "events.jsonl").write_text("", encoding="utf-8")
+        append_event(feed_dir, card="good", text="kept")
+    locked = make(feed_dir, tmp_path)
+    try:
+        if locked is not None and os.access(locked / ".", os.X_OK):
+            pytest.skip("running as a user that no mode stops")
+        feed = read_feed(feed_dir)
+        mark = fingerprint(feed_dir)
+    finally:
+        if locked is not None:
+            locked.chmod(0o700)
+    assert feed.available is available
+    assert [card.id for card in feed.cards] == cards
+    assert len(feed.events) == events
+    assert [(p.file, p.reason) for p in feed.problems] == problems
+    wire_frame(feed)
+    assert mark  # the watcher's check didn't raise either
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="symlinks need privileges on Windows")
+def test_a_feed_folder_that_cannot_be_checked_is_listed_not_raised(tmp_path: Path) -> None:
+    folder = tmp_path / "feed"
+    folder.symlink_to(_LONG_NAME)
+    feed = read_feed(folder)
+    assert feed.available is False
+    assert [(p.file, p.reason) for p in feed.problems] == [(".", "File name too long")]
+    assert fingerprint(folder)
+
+
 @pytest.mark.parametrize("case", sorted(BAD_LINES))
 def test_one_bad_events_line_never_stops_the_feed(tmp_path: Path, case: str) -> None:
     text, reason = BAD_LINES[case]

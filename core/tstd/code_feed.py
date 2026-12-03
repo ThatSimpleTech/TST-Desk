@@ -532,36 +532,47 @@ def read_feed(folder: Path) -> CodeFeed:
     """The whole feed as one ``code_feed`` event. Blocking: run off the loop."""
     read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     feed = CodeFeed(folder=str(folder), read_at=read_at)
-    if not folder.is_dir():
+    problems = _Problems()
+    # A path check can raise too (a symlink to a name too long, a folder with no
+    # execute bit): that is the folder's, the cards folder's or the events file's
+    # problem, never the whole feed's (TD-5448 re-review).
+    try:
+        if not folder.is_dir():
+            return feed
+        root = folder.resolve()
+    except OSError as error:
+        problems.add(".", _reason(error))
+        feed.problems = problems.done()
         return feed
     feed.available = True
-    root = folder.resolve()
-    problems = _Problems()
     cards_dir = folder / CARDS_DIR
-    if cards_dir.is_dir():
-        paths = sorted(cards_dir.glob("*.json"))
-        for path in paths[:MAX_CARDS]:
-            name = f"{CARDS_DIR}/{_shown_name(path.name)}"
-            try:
-                card, cut = _read_card(path, root)
-            # One card never stops the feed: any error a card's content can cause
-            # is that card's problem (TD-5448).
-            except (OSError, ValueError, ValidationError, OverflowError, RecursionError) as error:
-                problems.add(name, _reason(error))
-                continue
-            feed.cards.append(card)
-            if cut:
-                problems.add(name, f"cut to fit: {', '.join(cut)}")
-        if len(paths) > MAX_CARDS:
-            extra = len(paths) - MAX_CARDS
-            problems.add(CARDS_DIR, f"{extra} cards past the first {MAX_CARDS} left out")
+    try:
+        paths = sorted(cards_dir.glob("*.json")) if cards_dir.is_dir() else []
+    except OSError as error:
+        problems.add(CARDS_DIR, _reason(error))
+        paths = []
+    for path in paths[:MAX_CARDS]:
+        name = f"{CARDS_DIR}/{_shown_name(path.name)}"
+        try:
+            card, cut = _read_card(path, root)
+        # One card never stops the feed: any error a card's content can cause
+        # is that card's problem (TD-5448).
+        except (OSError, ValueError, ValidationError, OverflowError, RecursionError) as error:
+            problems.add(name, _reason(error))
+            continue
+        feed.cards.append(card)
+        if cut:
+            problems.add(name, f"cut to fit: {', '.join(cut)}")
+    if len(paths) > MAX_CARDS:
+        extra = len(paths) - MAX_CARDS
+        problems.add(CARDS_DIR, f"{extra} cards past the first {MAX_CARDS} left out")
     feed.cards.sort(key=lambda card: (card.order, card.title.lower(), card.id))
     events = folder / EVENTS_FILE
-    if events.exists() or events.is_symlink():
-        try:
+    try:
+        if events.exists() or events.is_symlink():
             feed.events = _read_events(events, root, problems)
-        except (OSError, ValueError, OverflowError, RecursionError) as error:
-            problems.add(EVENTS_FILE, _reason(error))
+    except (OSError, ValueError, OverflowError, RecursionError) as error:
+        problems.add(EVENTS_FILE, _reason(error))
     # Redacted once here, so the wire's scrub (scrub_wire_json) leaves the frame the size
     # _fit_frame measures: redaction can lengthen text ("ab://a@" -> "ab://[REDACTED]@").
     feed = CodeFeed.model_validate(redact_structure(feed.model_dump(mode="json")))
@@ -585,15 +596,22 @@ def fingerprint(folder: Path) -> Fingerprint:
     marks: list[tuple[str, int, int]] = []
     candidates = [folder / EVENTS_FILE]
     cards_dir = folder / CARDS_DIR
-    if cards_dir.is_dir():
-        candidates.extend(sorted(cards_dir.glob("*.json")))
+    try:
+        if cards_dir.is_dir():
+            candidates.extend(sorted(cards_dir.glob("*.json")))
+    except OSError as error:  # read_feed lists it; the mark changes when it's fixed
+        marks.append((str(cards_dir), -1, error.errno or 0))
     for path in candidates:
         try:
             stat = path.stat()
         except OSError:
             continue
         marks.append((str(path), stat.st_mtime_ns, stat.st_size))
-    marks.append((str(folder), int(folder.is_dir()), 0))
+    try:
+        is_dir = int(folder.is_dir())
+    except OSError as error:
+        is_dir = -(error.errno or 1)
+    marks.append((str(folder), is_dir, 0))
     return tuple(marks)
 
 
