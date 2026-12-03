@@ -657,6 +657,23 @@ def test_full_length_lines_fill_the_tail(tmp_path: Path) -> None:
     ]
 
 
+def test_a_tail_of_blank_lines_is_read_in_two_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review of #303: each pass read one more block and re-decoded everything read so
+    far, so a tail of blank lines was quadratic (3 MiB of newlines took 5-7 s). It
+    now reads the rest of the budget in one go: at most two passes."""
+    monkeypatch.setattr(code_feed, "_TAIL_BLOCK", 4096)
+    good = json.dumps({"ts": "2026-12-02T13:00:00Z", "card": "a", "kind": "note", "text": "x"})
+    path = tmp_path / "events.jsonl"
+    path.write_bytes(((good + "\n") * 10).encode() + b"\n" * (2 * 1024 * 1024))
+    started = time.monotonic()
+    lines = code_feed.tail_lines(path, CODE_FEED_EVENTS)
+    elapsed = time.monotonic() - started
+    assert len(lines) == 10
+    assert elapsed < 2.0, elapsed
+
+
 def test_the_budget_message_gives_the_exact_size() -> None:
     assert code_feed._mib(code_feed._tail_budget(CODE_FEED_EVENTS)) == "3.125 MiB"
     assert code_feed._mib(4 * 1024 * 1024) == "4 MiB"

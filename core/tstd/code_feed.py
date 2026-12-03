@@ -71,6 +71,8 @@ FRAME_BYTES = 4 * 1024 * 1024
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 _TAIL_BLOCK = 64 * 1024
+#: A newline count no read reaches: the second pass reads on to the budget or the start.
+_READ_THE_REST = 1 << 62
 _CUT = "…"
 _SHORT_FIELDS = ("title", "owner")
 _LONG_FIELDS = ("where", "now", "next", "needs_you")
@@ -305,7 +307,10 @@ def _tail(path: Path, want: int, *, root: Path | None = None) -> tuple[list[str]
             exhausted = read >= budget
             if len(kept) >= want or pos == 0 or exhausted:
                 break
-            need = newlines + (want - len(kept))  # blank lines took places: read on
+            # Blank lines took places: read the rest of the budget in one go, so
+            # there are at most two passes (one more block per pass re-joined and
+            # re-decoded everything read so far: quadratic on a file of blank lines).
+            need = _READ_THE_REST
     budget_cut = pos > 0 and exhausted and len(kept) < want
     return kept, budget_cut
 
