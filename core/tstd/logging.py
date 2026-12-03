@@ -244,10 +244,12 @@ _SECRET_NAME_ENDS = (
     "secret_key",
     "secretkey",
 )
+# Longest word first: the search doesn't overlap, so "secret" tried first
+# would hide "secret_key" and "secretkey" (re-review of TD-5447).
 _SECRET_NAME_END_ANY_CASE = re.compile(
     "|".join(
         "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else c for c in word)
-        for word in _SECRET_NAME_ENDS
+        for word in sorted(_SECRET_NAME_ENDS, key=len, reverse=True)
     )
 )
 # A value may hold a mask a pattern above already made ("AKIA…abc+/="

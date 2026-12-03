@@ -535,6 +535,9 @@ def test_a_first_key_line_cut_before_a_word_still_goes() -> None:
         "İstanbul office password",
         "İ token",
         "İzmir db_password=hunter2x9 and more",
+        "İ app_secret_key=AbC123/xyz+9Q=",
+        "İstanbul jwtSecretKey: AbC123/xyz+9Q=",
+        "İ aws_secretkey=AbC123/xyz+9Q=",
         "İ" * 50 + " api_secret: Abc123xyz/=",
     ],
 )
@@ -545,4 +548,9 @@ def test_text_that_changes_length_when_lower_cased_never_raises(text: str) -> No
     assert out.startswith("İ")
     _wire(text)
     if "=" in text or ": " in text:
+        value = re.split(r"=|: ", text, maxsplit=1)[1].split()[0]
+        assert value not in out
         assert REDACTED in out
+    # Re-review 2: with "İ" in the text, "secret" hid "secret_key"; the same
+    # text with "I" is masked the same way.
+    assert out.replace("İ", "I") == redact_secrets(text.replace("İ", "I"))
