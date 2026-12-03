@@ -33,10 +33,12 @@ URL_BODY = [
     "MIIEvQIBADANBgkqhkiG9w0BAQEF-_ASCBKcwggSjAgEAAoIBAQC7urlLINEone",
     "Zm9vYmFy_YmF6-cXV4c2VjcmV0TElORXR3b3NlY3JldExJTkV0d29zZWNyZXQ",
 ]
-# A body full of "/" and "+", for shapes that escape them.
+# A body with "/" and "+" in every line, for shapes that escape them. Each run
+# between them is 8 or more characters, so a run that shows is caught however
+# "/" and "+" are written (re-review: with shorter runs, one gram did it all).
 SLASH_BODY = [
-    "MIIEvQ+BADAN/gkqhk+G9w0/AQEF+ASCBK/wggSj+gEAAoIB/QC7slash+LINE/n",
-    "Zm9v/mFy+mF6/XV4+2Vj/mV0+ElO/XR3/2Vj+mV0/ExJ+kV0/29z+WNy/XQ=",
+    "MIIEvQIBADAN/gkqhkiG9w0BA+QEFAASCBKcw/ggSjAgEAAoIB+AQC7slashLINEn",
+    "Zm9vYmFyYmF6/cXV4c2VjcmV0+TElORXR3b3Nl/Y3JldExJTkV0+d29zZWNyZXQ=",
 ]
 # Any 8 characters in a row from a body would be part of the key showing.
 GRAMS = {line[i : i + 8] for line in BODY + URL_BODY + SLASH_BODY for i in range(len(line) - 7)}
@@ -180,6 +182,10 @@ SHAPES: dict[str, str] = {
     "comment between source strings, no END": pem("RSA ", '\\n"  # nosec\n  "', end=False),
     "URL-encoded, with END": pem("RSA ", "%0A").replace(" ", "%20"),
     "form-encoded, with END": pem("RSA ", "%0A").replace(" ", "+"),
+    # Found by the re-review: main's header allowed several spaces.
+    "two spaces in the BEGIN line, no END": pem("RSA ", "\n", end=False).replace(
+        "RSA PRIVATE", "RSA  PRIVATE"
+    ),
     "\\u002b and \\u002f escapes, no END": pem(
         "RSA ", "\\n", end=False, body=_escaped_body("\\u002f", "\\u002b")
     ),
@@ -219,6 +225,13 @@ def _cut_short(text: str) -> Iterator[str]:
     for at in range(start, len(text) + 1):
         for ending in ENDINGS:
             yield text[:at] + ending
+
+
+def test_every_run_between_escaped_characters_is_long_enough_to_catch() -> None:
+    # The escaped-"/" and "+" shapes only catch a run that shows if it holds a gram.
+    for line in SLASH_BODY:
+        assert "/" in line and "+" in line
+        assert all(len(run) >= 8 for run in re.split(r"[/+]", line)), line
 
 
 @pytest.mark.parametrize("shape", list(SHAPES))
@@ -514,3 +527,22 @@ def test_a_first_key_line_cut_before_a_word_still_goes() -> None:
     # Found by the fourth review: 8 to 39 characters of a DER key's first line showed.
     text = f"{begin('')}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC575 truncated"
     assert not any(gram in redact_secrets(text) for gram in GRAMS)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "İstanbul office password",
+        "İ token",
+        "İzmir db_password=hunter2x9 and more",
+        "İ" * 50 + " api_secret: Abc123xyz/=",
+    ],
+)
+def test_text_that_changes_length_when_lower_cased_never_raises(text: str) -> None:
+    # Re-review: "İ" lower-cases to two characters, so positions found in the
+    # lower-cased copy drifted, and redact_secrets raised StopIteration.
+    out = redact_secrets(text)
+    assert out.startswith("İ")
+    _wire(text)
+    if "=" in text or ": " in text:
+        assert REDACTED in out

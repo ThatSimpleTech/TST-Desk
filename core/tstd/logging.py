@@ -54,8 +54,9 @@ _SK_WORDS = rf"{_SK_WORD}(?:[-_]+{_SK_WORD})*[-_]*(?![a-zA-Z0-9_-])"
 # for its newlines goes run by run the same way.
 # A literal start, so the search skips ahead to "-----" (an any-case group
 # here would make every "-" a place to try). The spaces in the line may be
-# URL- or JSON-encoded ("BEGIN%20PRIVATE%20KEY", "BEGIN+PRIVATE+KEY").
-_PEM_SP = r"(?: |%20|\+|\\+u0020)"
+# URL- or JSON-encoded ("BEGIN%20PRIVATE%20KEY", "BEGIN+PRIVATE+KEY"), and
+# there may be more than one ("BEGIN RSA  PRIVATE KEY", as main allowed).
+_PEM_SP = r"(?: |%20|\+|\\+u0020)+"
 _PEM_BEGIN = (
     rf"-----(?:BEGIN{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?"
     rf"|begin{_PEM_SP}(?:[a-z0-9]+{_PEM_SP})*?private{_PEM_SP}key(?:{_PEM_SP}block)?)-----"
@@ -382,18 +383,22 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     value is read once: a credential word inside a value already read is skipped.
     """
     lowered = text.lower()
+    # Where each credential word starts, by where it ends; the first word in
+    # _SECRET_NAME_ENDS wins when two end at the same place.
+    starts: dict[int, int] = {}
     if len(lowered) == len(text):
-        ends = sorted(
-            {at + len(word) for word in _SECRET_NAME_ENDS for at in _find_all(lowered, word)}
-        )
-    else:  # a few characters change length when lower-cased; positions would drift
-        ends = sorted({m.end() for m in _SECRET_NAME_END_ANY_CASE.finditer(text)})
+        for word in _SECRET_NAME_ENDS:
+            for at in _find_all(lowered, word):
+                starts.setdefault(at + len(word), at)
+    else:  # a few characters change length when lower-cased ("İ"); positions would drift
+        for m in _SECRET_NAME_END_ANY_CASE.finditer(text):
+            starts.setdefault(m.end(), m.start())
     found: list[tuple[int, int]] = []
     read_to = 0
-    for end in ends:
+    for end in sorted(starts):
         if end < read_to or (end < len(text) and _is_name_char(text[end])):
             continue
-        start = end - next(len(w) for w in _SECRET_NAME_ENDS if lowered.endswith(w, 0, end))
+        start = starts[end]
         # A name character before the word, or a mask a pattern made of the
         # name's first part ("AKIA…token" is "[REDACTED]token" by now).
         if start == 0 or not (_is_name_char(text[start - 1]) or text.endswith(REDACTED, 0, start)):
