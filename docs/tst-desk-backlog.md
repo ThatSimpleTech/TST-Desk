@@ -16212,3 +16212,10 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] The UI belt (`ui/src/lib/redact.ts`) used the same rule and was quadratic too (3.7 s for 32,000 in node); it now uses the same one-pass reading, checked against the old regex the same way.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5453 — Shell: cookie 0.18.3 (GHSA-8wcq-xq25-7fhm)
+
+- [x] `cookie` moves from 0.18.2 to 0.18.3 in `shell/Cargo.lock`, which closes the Dependabot alert. Only Tauri uses the crate, and Tauri builds it without the `private` feature, so private cookie jars, which the advisory is about, were never compiled into the app.
+- [ ] `glib` 0.18.5 (GHSA-wrw7-89jp-8q8g, fixed in 0.20) stays: the fix needs the GTK bindings Tauri 2 builds on to move to 0.20. The shell never uses `VariantStrIter`.
+
+**Size:** 1 · **Status:** Done
