@@ -30,6 +30,7 @@ from tstd.code_feed import (
     read_feed,
     resolve_folder,
     tail_lines,
+    wire_frame,
 )
 from tstd.config import CodeFeedConfig
 from tstd.daemon import Daemon
@@ -568,13 +569,14 @@ async def test_the_push_serializes_off_the_event_loop(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Review 2: scrub_wire_json on a 15 MB feed stalled the loop 2.6 s.
-    from tstd import daemon as daemon_module
+    # The frames are scrubbed in code_feed.wire_frame since TD-5444.
+    from tstd import code_feed as code_feed_module
 
     def slow_scrub(text: str) -> str:
         time.sleep(0.3)
         return text
 
-    monkeypatch.setattr(daemon_module, "scrub_wire_json", slow_scrub)
+    monkeypatch.setattr(code_feed_module, "scrub_wire_json", slow_scrub)
     daemon = Daemon(data_dir=tmp_path / "data")
 
     async def broadcast(payload: str, **_: Any) -> int:
@@ -987,5 +989,159 @@ async def test_no_frame_shows_a_value_from_a_problem(tmp_path: Path, secret: str
             assert isinstance(feed, CodeFeed) and len(feed.problems) == count
             assert not feed.cards and not feed.events  # every card and line was bad
             assert _clean(frame)
+    finally:
+        await daemon._shutdown()
+
+
+# ── TD-5444: text is cut after it is scrubbed ────────────────────────────
+
+# A GitHub classic token is ghp_ plus 36 or more characters; cut short, the
+# scrubber no longer knows it, so the cut must come after the scrub.
+_TOKEN_TAIL = "Ab3dEf6hIj9kLm2nOp5qRs8tUv1wXy4zAb7cDe"
+_TOKEN = "ghp_" + _TOKEN_TAIL
+
+
+@pytest.mark.parametrize("field", ["where", "now", "next", "needs_you"])
+def test_a_token_straddling_the_card_cut_is_scrubbed_whole(tmp_path: Path, field: str) -> None:
+    # The cut keeps 3,999 characters: the token starts 24 before it, so a cut
+    # before the scrub left "ghp_" and 20 of its characters on show.
+    text = "x" * (3999 - 24) + _TOKEN + " and more after it" * 10
+    write_card(tmp_path, _card(**{field: text}))
+    card = read_feed(tmp_path).cards[0]
+    shown = getattr(card, field)
+    assert "ghp_" not in shown and _TOKEN_TAIL[:8] not in shown
+    assert "[REDACTED]" in shown
+
+
+def test_a_token_straddling_the_event_cut_is_scrubbed_whole(tmp_path: Path) -> None:
+    append_event(tmp_path, text="y" * (1999 - 24) + _TOKEN + " and more after it" * 10)
+    shown = read_feed(tmp_path).events[0].text
+    assert "ghp_" not in shown and _TOKEN_TAIL[:8] not in shown
+    assert "[REDACTED]" in shown
+
+
+# A whole private key in a 200-character field (title, owner, an event's source):
+# cut first, it lost its END line and its body showed; scrubbed first, it goes.
+_KEY_LINE = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7SHORTmarker00"
+
+
+@pytest.mark.parametrize("newline", ["\\n", "\n"], ids=["escaped", "real"])
+def test_a_key_in_a_200_character_field_is_scrubbed_whole(tmp_path: Path, newline: str) -> None:
+    key = newline.join(
+        ["-----BEGIN RSA PRIVATE KEY-----", *[_KEY_LINE] * 25, "-----END RSA PRIVATE KEY-----"]
+    )
+    write_card(tmp_path, _card(title=key, owner=key))
+    append_event(tmp_path, source=key)
+    feed = read_feed(tmp_path)
+    for shown in (feed.cards[0].title, feed.cards[0].owner, feed.events[0].source):
+        assert "SHORTmarker" not in shown and "MIIEvQIB" not in shown
+        assert shown == "[REDACTED]"
+    assert "SHORTmarker" not in wire_frame(feed)
+
+
+# ── TD-5444: the scrubbed frames are made once per change ─────────────────
+
+
+def _count_scrubs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    from tstd import code_feed
+
+    seen: list[str] = []
+    real = code_feed.scrub_wire_json
+
+    def counting(payload: str) -> str:
+        seen.append(payload)
+        return real(payload)
+
+    monkeypatch.setattr(code_feed, "scrub_wire_json", counting)
+    return seen
+
+
+async def test_each_change_is_scrubbed_once_per_kind_of_frame(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scrubs = _count_scrubs(monkeypatch)
+    write_card(tmp_path, _card(now="first"))
+    watcher = FeedWatcher(lambda: tmp_path, _ignore)
+    feed = await watcher.snapshot()
+    window = [await watcher.wire(feed, peer=False) for _ in range(3)]
+    phone = [await watcher.wire(feed, peer=True) for _ in range(3)]
+    assert len(scrubs) == 2  # one window frame, one phone frame
+    assert len(set(window)) == 1 and len(set(phone)) == 1
+    own, peer = parse_daemon_event(window[0]), parse_daemon_event(phone[0])
+    assert isinstance(own, CodeFeed) and own.folder == str(tmp_path)
+    assert isinstance(peer, CodeFeed) and peer.folder == ""  # kept apart: no path to a phone
+    assert await watcher.snapshot() is feed  # nothing changed: same feed, same frames
+    assert await watcher.wire(feed, peer=True) == phone[0] and len(scrubs) == 2
+
+    write_card(tmp_path, _card(now="second"))  # the fingerprint changes
+    changed = await watcher.snapshot()
+    assert changed is not feed
+    fresh = parse_daemon_event(await watcher.wire(changed, peer=True))
+    assert isinstance(fresh, CodeFeed) and fresh.cards[0].now == "second"
+    assert len(scrubs) == 3
+
+
+async def test_a_feed_that_is_no_longer_current_is_not_cached(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scrubs = _count_scrubs(monkeypatch)
+    write_card(tmp_path, _card(now="old"))
+    watcher = FeedWatcher(lambda: tmp_path, _ignore)
+    old = await watcher.snapshot()
+    # A different size, so the fingerprint changes even where file times are coarse.
+    write_card(tmp_path, _card(now="newer"))
+    new = await watcher.snapshot()
+    for _ in range(2):
+        frame = parse_daemon_event(await watcher.wire(old, peer=False))
+        assert isinstance(frame, CodeFeed) and frame.cards[0].now == "old"
+    assert len(scrubs) == 2  # the old feed is scrubbed each time, never kept
+    current = parse_daemon_event(await watcher.wire(new, peer=False))
+    assert isinstance(current, CodeFeed) and current.cards[0].now == "newer"
+
+
+async def test_a_push_and_a_get_share_the_scrubbed_frames(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tstd import daemon as daemon_module
+
+    scrubs = _count_scrubs(monkeypatch)
+    funnel: list[str] = []
+    real_funnel = daemon_module.scrub_wire_json
+
+    def funnel_scrub(payload: str) -> str:
+        funnel.append(payload)
+        return real_funnel(payload)
+
+    monkeypatch.setattr(daemon_module, "scrub_wire_json", funnel_scrub)
+    daemon = Daemon(data_dir=tmp_path / "data")
+    sent: list[tuple[str, str | None]] = []
+
+    async def broadcast(
+        payload: str,
+        *,
+        audience: str = "all",
+        loopback_only: bool = False,
+        remote_payload: str | None = None,
+    ) -> int:
+        sent.append((payload, remote_payload))
+        return 1
+
+    daemon.ws_server.broadcast = broadcast  # type: ignore[method-assign]
+    folder = tmp_path / "data" / "code-feed"
+    write_card(folder, _card(now="pushed"))
+    daemon._code_feed = FeedWatcher(lambda: folder, daemon._push_code_feed)
+    phone, window = _Conn(), _Conn()
+    peers = daemon.ws_server._peers
+    peers[phone] = PeerView(remote=True, machine=False, viewer=False, phone=True)  # type: ignore[index]
+    peers[window] = PeerView(remote=False, machine=False, viewer=False)  # type: ignore[index]
+    try:
+        feed = await daemon._code_feed.snapshot()
+        await daemon._push_code_feed(feed)
+        ((local, remote),) = sent
+        assert len(scrubs) == 2
+        assert await _ask(daemon, window) == local
+        assert await _ask(daemon, phone) == remote
+        assert len(scrubs) == 2  # the gets reuse the push's frames...
+        assert len(funnel) == 2  # ...and each reply still goes through the funnel's scrub
     finally:
         await daemon._shutdown()

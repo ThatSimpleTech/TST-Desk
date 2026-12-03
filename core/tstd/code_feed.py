@@ -45,6 +45,7 @@ from .protocol import (
     CodeFeedEventKind,
     CodeFeedProblem,
     CodeFeedState,
+    scrub_wire_json,
 )
 
 log = get_logger("tstd.code_feed")
@@ -223,6 +224,21 @@ _JSON_MESSAGES: Final[tuple[str, ...]] = (
 )
 
 
+def _fit(text: str, limit: int) -> tuple[str, bool]:
+    """*text* within *limit*, and whether it had to be cut.
+
+    Text over the limit is scrubbed BEFORE it is cut: a secret split by the cut is no
+    longer one the scrubber knows, and its first part would show (TD-5444). Text that
+    fits is left to read_feed's scrub of the whole feed, so it is scrubbed once.
+    """
+    if len(text) <= limit:
+        return text, False
+    text = redact_secrets(text)
+    if len(text) <= limit:
+        return text, False
+    return _clip(text, limit), True
+
+
 def _reason(error: Exception) -> str:
     """Why a file could not be read: which field and what's wrong, never a value
     from the folder (TD-5445), and no path (TD-5440 review 4)."""
@@ -312,8 +328,8 @@ def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
     cut: list[str] = []
     for name in _SHORT_FIELDS + _LONG_FIELDS:
         limit = SHORT_FIELD_CHARS if name in _SHORT_FIELDS else LONG_FIELD_CHARS
-        if len(fields[name]) > limit:
-            fields[name] = _clip(fields[name], limit)
+        fields[name], was_cut = _fit(fields[name], limit)
+        if was_cut:
             cut.append(name)
     return CodeFeedCard(**fields), cut
 
@@ -404,11 +420,11 @@ def _read_events(path: Path, root: Path, problems: _Problems) -> list[CodeFeedEn
             bad += 1
             first = first or _reason(error)
             continue
-        if len(fields["text"]) > EVENT_TEXT_CHARS or len(fields["source"]) > SHORT_FIELD_CHARS:
+        fields["text"], text_cut = _fit(fields["text"], EVENT_TEXT_CHARS)
+        fields["source"], source_cut = _fit(fields["source"], SHORT_FIELD_CHARS)
+        if text_cut or source_cut:
             cut += 1
-            fields["text"] = _clip(fields["text"], EVENT_TEXT_CHARS)
-            fields["source"] = _clip(fields["source"], SHORT_FIELD_CHARS)
-        fields["card"] = _clip(fields["card"], 64)
+        fields["card"], _ = _fit(fields["card"], 64)
         entries.append(CodeFeedEntry(**fields))
     if bad:
         noun = "line" if bad == 1 else "lines"
@@ -520,6 +536,11 @@ def for_peer(feed: CodeFeed) -> CodeFeed:
     return feed.model_copy(update={"folder": ""})
 
 
+def wire_frame(feed: CodeFeed) -> str:
+    """*feed* as one ``code_feed`` frame, scrubbed as it is sent (TD-5440). Blocking."""
+    return scrub_wire_json(feed.model_dump_json())
+
+
 def fingerprint(folder: Path) -> Fingerprint:
     """Name, mtime and size of every file the feed reads. Blocking."""
     marks: list[tuple[str, int, int]] = []
@@ -562,6 +583,12 @@ class FeedWatcher:
         # get_code_feed between a change and the next tick can't hide that
         # change from the push (TD-5440 review 1).
         self._pushed: tuple[Path, Fingerprint] | None = None
+        # The cached feed's scrubbed frames, one for a window (with the folder's path)
+        # and one for a phone or another computer (without it), made off the event loop
+        # once per change and shared by the push and get_code_feed. Emptied whenever the
+        # fingerprint says the folder changed (_refresh) (TD-5444). A get_code_feed reply
+        # still goes through the reply funnel's own scrub, like every reply.
+        self._frames: dict[bool, str] = {}
 
     async def snapshot(self) -> CodeFeed:
         """The current feed, re-read only when the folder changed."""
@@ -577,7 +604,20 @@ class FeedWatcher:
             return False
         self._feed = await asyncio.to_thread(read_feed, folder)
         self._mark = mark
+        self._frames = {}
         return True
+
+    async def wire(self, feed: CodeFeed, *, peer: bool) -> str:
+        """*feed* as one scrubbed frame: for a window, or (*peer*) for a phone or another
+        computer, which get no folder path. The cached feed's frames are made once per
+        change; any other feed is scrubbed as it comes (TD-5444)."""
+        cached = feed is self._feed
+        if cached and peer in self._frames:
+            return self._frames[peer]
+        frame = await asyncio.to_thread(wire_frame, for_peer(feed) if peer else feed)
+        if cached and feed is self._feed:  # still the current feed after the await
+            self._frames[peer] = frame
+        return frame
 
     async def run(self, stop: asyncio.Event) -> None:
         """Poll until *stop* is set. A failed tick is logged and retried.

@@ -16133,3 +16133,11 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] Tested with a private key (both shapes), an API key and a bearer token in each way a card or an events line can fail (12 card cases, 8 line cases), each reason checked exactly, and in the window's, a phone's and the hub's frames.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5444 — Code feed: scrub before the cut; scrubbed frames made once per change
+
+- [x] Card and event text over its cap is scrubbed before it is cut. A token split by the 4,000- or 2,000-character cut was no longer one the scrubber knew, and its first 20 characters showed. Text that fits is scrubbed once, with the whole feed.
+- [x] The 200-character fields (a card's title and owner, an event's source) are scrubbed before their cut too: a whole private key there lost its END line to the cut and its body showed. Tested with a 1,700-character key, escaped and real newlines.
+- [x] The watcher keeps the current feed's scrubbed frames, one for a window (with the folder's path) and one for a phone or another computer (without it), and empties them when its fingerprint says the folder changed. The push and `get_code_feed` share them; each reply still goes through the reply funnel's scrub.
+
+**Size:** 1 · **Status:** Done
