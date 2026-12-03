@@ -16136,8 +16136,7 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 ### TD-5444 — Code feed: scrub before the cut; scrubbed frames made once per change
 
-- [x] Card and event text over its cap is scrubbed before it is cut. A token split by the 4,000- or 2,000-character cut was no longer one the scrubber knew, and its first 20 characters showed. Text that fits is scrubbed once, with the whole feed.
-- [x] The 200-character fields (a card's title and owner, an event's source) are scrubbed before their cut too: a whole private key there lost its END line to the cut and its body showed. Tested with a 1,700-character key, escaped and real newlines.
-- [x] The watcher keeps the current feed's scrubbed frames, one for a window (with the folder's path) and one for a phone or another computer (without it), and empties them when its fingerprint says the folder changed. The push and `get_code_feed` share them; each reply still goes through the reply funnel's scrub.
+- [x] Text over its cap is scrubbed before it is cut, at every cut: a card's 4,000-character fields (where, now, next, needs_you) and 200-character fields (title, owner), and an event's 2,000-character text, 200-character source and 64-character card id. A token split by the cut was no longer one the scrubber knew, and its first 20 characters showed; a whole private key in a 200-character field lost its END line to the cut and its body showed (tested with a 1,700-character key, escaped and real newlines). Text that fits is scrubbed once, with the whole feed.
+- [x] The watcher keeps the current feed's scrubbed frames, one for a window (with the folder's path) and one for a phone or another computer (without it), and empties them when its fingerprint says the folder changed, or when a secret is registered at run time (`register_secret_value`): a frame scrubbed before that would still hold it, and the push sends frames as they are. A frame scrubbed while a secret was being registered isn't kept. The push and `get_code_feed` share the frames; each reply still goes through the reply funnel's scrub.
 
 **Size:** 1 · **Status:** Done

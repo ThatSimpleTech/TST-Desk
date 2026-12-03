@@ -1081,6 +1081,77 @@ async def test_each_change_is_scrubbed_once_per_kind_of_frame(
     assert len(scrubs) == 3
 
 
+# A secret registered at run time (register_secret_value, e.g. an MCP server's
+# token) after the frames were made: the next push must not send it raw.
+_RUNTIME_SECRET = "plain-runtime-value-7Hq2xW9k"
+
+
+def _fresh_known_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tstd import logging as tstd_logging
+
+    monkeypatch.setattr(tstd_logging, "_KNOWN_SECRETS", tstd_logging._KNOWN_SECRETS)
+
+
+async def test_a_secret_registered_after_caching_never_reaches_a_push_or_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tstd.logging import register_secret_value
+
+    _fresh_known_secrets(monkeypatch)
+    daemon = Daemon(data_dir=tmp_path / "data")
+    sent: list[str] = []
+
+    async def broadcast(payload: str, **kwargs: Any) -> int:
+        sent.extend([payload, kwargs.get("remote_payload") or ""])
+        return 1
+
+    daemon.ws_server.broadcast = broadcast  # type: ignore[method-assign]
+    folder = tmp_path / "data" / "code-feed"
+    write_card(folder, _card(now=f"the deploy token is {_RUNTIME_SECRET}"))
+    daemon._code_feed = FeedWatcher(lambda: folder, daemon._push_code_feed)
+    phone, window = _Conn(), _Conn()
+    peers = daemon.ws_server._peers
+    peers[phone] = PeerView(remote=True, machine=False, viewer=False, phone=True)  # type: ignore[index]
+    peers[window] = PeerView(remote=False, machine=False, viewer=False)  # type: ignore[index]
+    try:
+        feed = await daemon._code_feed.snapshot()
+        await daemon._push_code_feed(feed)
+        assert all(_RUNTIME_SECRET in frame for frame in sent)  # not a secret yet: cached as is
+        register_secret_value(_RUNTIME_SECRET)
+        sent.clear()
+        await daemon._push_code_feed(feed)
+        replies = [await _ask(daemon, window), await _ask(daemon, phone)]
+        assert len(sent) == 2
+        for frame in sent + replies:
+            assert _RUNTIME_SECRET not in frame and "[REDACTED]" in frame
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_frame_scrubbed_while_a_secret_was_registered_is_not_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tstd import code_feed
+    from tstd.logging import register_secret_value
+
+    _fresh_known_secrets(monkeypatch)
+    folder = tmp_path / "feed"
+    write_card(folder, _card(now=f"the deploy token is {_RUNTIME_SECRET}"))
+    watcher = FeedWatcher(lambda: folder, _ignore)
+    feed = await watcher.snapshot()
+    real = code_feed.wire_frame
+
+    def registered_meanwhile(feed: CodeFeed) -> str:
+        frame = real(feed)
+        register_secret_value(_RUNTIME_SECRET)
+        return frame
+
+    monkeypatch.setattr(code_feed, "wire_frame", registered_meanwhile)
+    await watcher.wire(feed, peer=False)  # scrubbed before the value was a secret
+    monkeypatch.setattr(code_feed, "wire_frame", real)
+    assert _RUNTIME_SECRET not in await watcher.wire(feed, peer=False)
+
+
 async def test_a_feed_that_is_no_longer_current_is_not_cached(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

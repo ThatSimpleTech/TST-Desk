@@ -37,7 +37,7 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from .logging import get_logger, redact_secrets, redact_structure
+from .logging import get_logger, known_secrets_count, redact_secrets, redact_structure
 from .protocol import (
     CodeFeed,
     CodeFeedCard,
@@ -586,9 +586,12 @@ class FeedWatcher:
         # The cached feed's scrubbed frames, one for a window (with the folder's path)
         # and one for a phone or another computer (without it), made off the event loop
         # once per change and shared by the push and get_code_feed. Emptied whenever the
-        # fingerprint says the folder changed (_refresh) (TD-5444). A get_code_feed reply
-        # still goes through the reply funnel's own scrub, like every reply.
+        # fingerprint says the folder changed (_refresh), and whenever a secret is
+        # registered at run time (register_secret_value): a frame scrubbed before
+        # that would still hold it, and the push sends frames as they are (TD-5444).
+        # A get_code_feed reply still goes through the reply funnel's own scrub.
         self._frames: dict[bool, str] = {}
+        self._frames_secrets = known_secrets_count()
 
     async def snapshot(self) -> CodeFeed:
         """The current feed, re-read only when the folder changed."""
@@ -611,11 +614,17 @@ class FeedWatcher:
         """*feed* as one scrubbed frame: for a window, or (*peer*) for a phone or another
         computer, which get no folder path. The cached feed's frames are made once per
         change; any other feed is scrubbed as it comes (TD-5444)."""
+        secrets = known_secrets_count()
+        if secrets != self._frames_secrets:
+            self._frames = {}
+            self._frames_secrets = secrets
         cached = feed is self._feed
         if cached and peer in self._frames:
             return self._frames[peer]
         frame = await asyncio.to_thread(wire_frame, for_peer(feed) if peer else feed)
-        if cached and feed is self._feed:  # still the current feed after the await
+        # Kept only if the feed is still the current one and no secret was registered
+        # while it was being scrubbed.
+        if cached and feed is self._feed and known_secrets_count() == self._frames_secrets:
             self._frames[peer] = frame
         return frame
 

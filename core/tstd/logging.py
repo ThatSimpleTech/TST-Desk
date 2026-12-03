@@ -175,6 +175,13 @@ def register_secret_value(value: str) -> None:
         _KNOWN_SECRETS = tuple(sorted({*_KNOWN_SECRETS, *fresh}, key=len, reverse=True))
 
 
+def known_secrets_count() -> int:
+    """How many exact secret texts are registered. It only grows (nothing is ever
+    unregistered), so a cache of scrubbed text that notes it can tell when its text
+    was scrubbed without a secret registered since (TD-5444)."""
+    return len(_KNOWN_SECRETS)
+
+
 def redact_secrets(text: str) -> str:
     """Replace known credential patterns in *text* with ``[REDACTED]``.
 
