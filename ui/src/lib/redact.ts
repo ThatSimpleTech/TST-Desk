@@ -27,24 +27,22 @@ const SK_KEY_START = /[a-zA-Z0-9]/;
  */
 export const SK_KEY_SOURCE = `(?:(?<![a-z])|(?!sk-${SK_WORDS}))sk-[a-zA-Z0-9][a-zA-Z0-9_-]{15,}`;
 
-/** For each segment start in text[start, end): do it and every later segment read as words? */
-function wordsFrom(text: string, start: number, end: number): Map<number, boolean> {
-	const segments: [number, number][] = [];
+/**
+ * Where the last segment of text[start, end) that isn't a word starts; -1 if
+ * none. Every segment after it is a word, so the text from a segment start
+ * reads as words exactly when it starts after this one. One number per run,
+ * so memory doesn't grow with the run (TD-5449 review).
+ */
+function lastNonWord(text: string, start: number, end: number): number {
+	let last = -1;
 	let at = start;
 	for (let i = start; i <= end; i++) {
 		if (i === end || text[i] === "-" || text[i] === "_") {
-			if (i > at) segments.push([at, i]);
+			if (i > at && !SK_WORD_FULL.test(text.slice(at, i))) last = at;
 			at = i + 1;
 		}
 	}
-	const out = new Map<number, boolean>();
-	let allWords = true;
-	for (let k = segments.length - 1; k >= 0; k--) {
-		const [s, e] = segments[k];
-		allWords = allWords && SK_WORD_FULL.test(text.slice(s, e));
-		out.set(s, allWords);
-	}
-	return out;
+	return last;
 }
 
 /** Where the sk- keys in *text* are, as [start, end) pairs, in order. */
@@ -53,7 +51,7 @@ export function skKeySpans(text: string): [number, number][] {
 	let pos = 0;
 	let runFrom = -1;
 	let runEnd = -1;
-	let words: Map<number, boolean> | null = null;
+	let lastBad: number | null = null; // of the current run, read when first needed
 	for (let at = text.indexOf("sk-", pos); at >= 0; at = text.indexOf("sk-", pos)) {
 		const body = at + 3;
 		if (body >= text.length || !SK_KEY_START.test(text[body])) {
@@ -65,7 +63,7 @@ export function skKeySpans(text: string): [number, number][] {
 			runFrom = body;
 			runEnd = body;
 			while (runEnd < text.length && SK_RUN_CHAR.test(text[runEnd])) runEnd++;
-			words = null;
+			lastBad = null;
 		}
 		if (runEnd - body < 16) {
 			pos = at + 1;
@@ -73,8 +71,8 @@ export function skKeySpans(text: string): [number, number][] {
 		}
 		const prev = at > 0 ? text[at - 1] : "";
 		if (prev >= "a" && prev <= "z") {
-			words ??= wordsFrom(text, runFrom, runEnd);
-			if (words.get(body)) {
+			lastBad ??= lastNonWord(text, runFrom, runEnd);
+			if (body > lastBad) {
 				pos = at + 1;
 				continue;
 			}

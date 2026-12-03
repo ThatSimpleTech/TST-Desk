@@ -88,8 +88,8 @@ class _SkKeys:
     "xsk-" took n²/2 steps: about 3 s for 32 KB, 149 s for a feed read. Here
     a run is read once. The text after "sk-" starts a segment of its run
     (split by "-" and "_"), so "the rest of the run reads as words" is "every
-    segment from here to the run's end is a word", known for every segment
-    start from one pass from the right.
+    segment from here to the run's end is a word": it starts after the run's
+    last segment that isn't a word, found in one pass.
     """
 
     pattern = rf"((?:(?<![a-z])|(?!sk-{_SK_WORDS}))sk-[a-zA-Z0-9][a-zA-Z0-9_-]{{15,}})"
@@ -98,7 +98,7 @@ class _SkKeys:
         spans: list[tuple[int, int]] = []
         pos = 0
         run_from = run_end = -1
-        words_from: dict[int, bool] = {}
+        last_non_word: int | None = None  # of the current run, read when first needed
         while (at := text.find("sk-", pos)) >= 0:
             body = at + 3
             if body >= len(text) or not (text[body].isascii() and text[body].isalnum()):
@@ -106,14 +106,14 @@ class _SkKeys:
                 continue
             if not run_from <= body < run_end:  # a new run: every later body in it ends there too
                 run_from, run_end = body, _SK_RUN.match(text, body).end()  # type: ignore[union-attr]
-                words_from = {}
+                last_non_word = None
             if run_end - body < 16:
                 pos = at + 1
                 continue
             if at > 0 and "a" <= text[at - 1] <= "z":
-                if not words_from:
-                    words_from = _sk_words_from(text, run_from, run_end)
-                if words_from.get(body, False):
+                if last_non_word is None:
+                    last_non_word = _sk_last_non_word(text, run_from, run_end)
+                if body > last_non_word:  # every segment from here is a word
                     pos = at + 1
                     continue
             spans.append((at, run_end))
@@ -148,22 +148,22 @@ class _SkKeys:
         return "".join(parts)
 
 
-def _sk_words_from(text: str, start: int, end: int) -> dict[int, bool]:
-    """For each segment start in text[start:end]: do it and all after it read as words?"""
-    segments: list[tuple[int, int]] = []
+def _sk_last_non_word(text: str, start: int, end: int) -> int:
+    """Where the last segment of text[start:end] that isn't a word starts; -1 if none.
+
+    Every segment after it is a word, so the text from a segment start reads
+    as words exactly when it starts after this one. One number per run, so
+    the memory doesn't grow with the run (TD-5449 review).
+    """
+    last = -1
     at = start
     for sep in _SK_SEPARATORS.finditer(text, start, end):
-        if sep.start() > at:
-            segments.append((at, sep.start()))
+        if sep.start() > at and _SK_WORD_RE.fullmatch(text, at, sep.start()) is None:
+            last = at
         at = sep.end()
-    if at < end:
-        segments.append((at, end))
-    words_from: dict[int, bool] = {}
-    all_words = True
-    for seg_start, seg_end in reversed(segments):
-        all_words = all_words and _SK_WORD_RE.fullmatch(text, seg_start, seg_end) is not None
-        words_from[seg_start] = all_words
-    return words_from
+    if at < end and _SK_WORD_RE.fullmatch(text, at, end) is None:
+        last = at
+    return last
 
 
 # TD-5447: a private key's body when the block has no END line (a key cut

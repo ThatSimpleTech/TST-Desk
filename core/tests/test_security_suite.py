@@ -19,6 +19,7 @@ import string
 import sys
 import tempfile
 import time
+import tracemalloc
 from enum import StrEnum
 from io import StringIO
 from pathlib import Path
@@ -815,6 +816,20 @@ def test_a_key_after_a_word_run_in_the_same_run_is_still_caught() -> None:
     key = "abcdefghijklmnopq"
     assert redact_secrets(f"xsk-foo-Ask-{key}") == f"xsk-foo-A{REDACTED}"
     assert redact_secrets(f"xsk-foo-sk-{key}") == f"xsk-foo-{REDACTED}"
+
+
+@pytest.mark.parametrize(
+    "text", ["xsk-" + "a-" * (1 << 19), "xsk-" * (1 << 18)], ids=["a- run", "xsk- run"]
+)
+def test_a_long_run_of_sk_words_takes_no_memory_per_segment(text: str) -> None:
+    # Review: a list and a dict entry per segment came to 90x a 1 MiB input.
+    tracemalloc.start()
+    try:
+        assert redact_secrets(text) == text
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 3 * len(text)
 
 
 @pytest.mark.parametrize("unit", ["xsk-", "xsk_", "ask-word-"])
