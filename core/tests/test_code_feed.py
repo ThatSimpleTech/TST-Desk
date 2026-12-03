@@ -1338,6 +1338,39 @@ def _feed_folder_locked(feed_dir: Path, _tmp: Path) -> Path | None:
     return feed_dir
 
 
+def _card_through_a_missing_folder_to_a_loop(feed_dir: Path, _tmp: Path) -> Path | None:
+    cards = feed_dir / "cards"
+    (cards / "loop").symlink_to("loop")
+    (cards / "x.json").symlink_to("missing/../loop")
+    return None
+
+
+def _events_through_a_missing_folder_to_a_loop(feed_dir: Path, _tmp: Path) -> Path | None:
+    (feed_dir / "loop").symlink_to("loop")
+    (feed_dir / "events.jsonl").symlink_to("missing/../loop")
+    return None
+
+
+def _cards_without_a_read_bit(feed_dir: Path, _tmp: Path) -> Path | None:
+    (feed_dir / "cards").chmod(0o300)
+    return feed_dir / "cards"
+
+
+def _cards_as(kind: str) -> Callable[[Path, Path], Path | None]:
+    def make(feed_dir: Path, _tmp: Path) -> Path | None:
+        cards = feed_dir / "cards"
+        for card in cards.iterdir():
+            card.unlink()
+        cards.rmdir()
+        if kind == "file":
+            cards.write_text("x", encoding="utf-8")
+        else:
+            cards.symlink_to("cards")
+        return None
+
+    return make
+
+
 # case: (make it, available, cards kept, events kept, problems)
 PATH_ERRORS: dict[
     str, tuple[Callable[[Path, Path], Path | None], bool, list[str], int, list[tuple[str, str]]]
@@ -1363,6 +1396,29 @@ PATH_ERRORS: dict[
         1,
         [("cards", "File name too long")],
     ),
+    "a card links through a missing folder to a loop": (
+        _card_through_a_missing_folder_to_a_loop,
+        True,
+        ["good"],
+        0,
+        [("cards/x.json", "a symlink loop")],
+    ),
+    "events.jsonl links through a missing folder to a loop": (
+        _events_through_a_missing_folder_to_a_loop,
+        True,
+        ["good"],
+        0,
+        [("events.jsonl", "a symlink loop")],
+    ),
+    "cards has no read bit": (
+        _cards_without_a_read_bit,
+        True,
+        [],
+        0,
+        [("cards", "Permission denied")],
+    ),
+    "cards is a file": (_cards_as("file"), True, [], 0, [("cards", "not a folder")]),
+    "cards is a symlink loop": (_cards_as("loop"), True, [], 0, [("cards", "a symlink loop")]),
     "the feed folder has no execute bit": (
         _feed_folder_locked,
         True,
@@ -1386,7 +1442,7 @@ def test_a_path_that_cannot_be_checked_never_stops_the_feed(tmp_path: Path, case
         append_event(feed_dir, card="good", text="kept")
     locked = make(feed_dir, tmp_path)
     try:
-        if locked is not None and os.access(locked / ".", os.X_OK):
+        if locked is not None and os.access(locked, os.R_OK | os.X_OK):
             pytest.skip("running as a user that no mode stops")
         feed = read_feed(feed_dir)
         mark = fingerprint(feed_dir)

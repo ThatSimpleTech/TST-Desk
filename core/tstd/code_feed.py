@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import errno
+import fnmatch
 import json
 import os
 import re
@@ -308,7 +309,12 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     except OSError as error:
         if error.errno == errno.ELOOP:
             raise FeedError(_LOOP) from None
-        resolved = path.resolve()  # e.g. a link to nothing: checked and opened as before
+        try:
+            resolved = path.resolve()  # e.g. a link to nothing: checked and opened as before
+        except RuntimeError:
+            # A link through a missing folder to a loop (missing/../loop): strict
+            # resolve fails on the missing part, and 3.11/3.12 name the loop here.
+            raise FeedError(_LOOP) from None
     if not resolved.is_relative_to(root):
         raise FeedError("points outside the feed folder")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
@@ -528,6 +534,24 @@ def _fit_frame(feed: CodeFeed, problems: _Problems) -> None:
         problems.add(CARDS_DIR, cards_line(dropped_cards))
 
 
+def _card_paths(cards_dir: Path) -> list[Path]:
+    """The ``*.json`` entries of ``cards/``, as ``glob`` lists them; none if it's missing.
+
+    Listed with scandir, not glob: 3.11's glob drops an unreadable folder's
+    error, and the cards would be gone with no reason given (TD-5448 re-review).
+    """
+    try:
+        with os.scandir(cards_dir) as entries:
+            names = [entry.name for entry in entries if fnmatch.fnmatchcase(entry.name, "*.json")]
+    except FileNotFoundError:
+        return []
+    except NotADirectoryError:
+        raise FeedError("not a folder") from None
+    except OSError as error:
+        raise _loop_or(error) from None
+    return sorted(cards_dir / name for name in names)
+
+
 def read_feed(folder: Path) -> CodeFeed:
     """The whole feed as one ``code_feed`` event. Blocking: run off the loop."""
     read_at = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -547,8 +571,8 @@ def read_feed(folder: Path) -> CodeFeed:
     feed.available = True
     cards_dir = folder / CARDS_DIR
     try:
-        paths = sorted(cards_dir.glob("*.json")) if cards_dir.is_dir() else []
-    except OSError as error:
+        paths = _card_paths(cards_dir)
+    except (OSError, FeedError) as error:
         problems.add(CARDS_DIR, _reason(error))
         paths = []
     for path in paths[:MAX_CARDS]:
@@ -597,10 +621,9 @@ def fingerprint(folder: Path) -> Fingerprint:
     candidates = [folder / EVENTS_FILE]
     cards_dir = folder / CARDS_DIR
     try:
-        if cards_dir.is_dir():
-            candidates.extend(sorted(cards_dir.glob("*.json")))
-    except OSError as error:  # read_feed lists it; the mark changes when it's fixed
-        marks.append((str(cards_dir), -1, error.errno or 0))
+        candidates.extend(_card_paths(cards_dir))
+    except (OSError, FeedError) as error:  # read_feed lists it; the mark changes when it's fixed
+        marks.append((str(cards_dir), -1, getattr(error, "errno", None) or 0))
     for path in candidates:
         try:
             stat = path.stat()

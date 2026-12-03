@@ -16181,5 +16181,6 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] `order: Infinity`, `NaN` or `1e400` reads "isn't a finite number" and `1e30` "is too big a number", not "isn't valid". No reason echoes the value.
 - [x] Any error a card's or a line's content can cause is that card's or line's problem; the rest of the feed is read and pushed.
 - [x] A path that can't even be checked is listed, not raised: `events.jsonl` or `cards` linked to a name too long or into a folder with no execute bit, or a feed folder with no execute bit, reads "File name too long" or "Permission denied" under `events.jsonl`, `cards` or `.`. Before, `exists()`/`is_dir()` raised outside the try and stopped the feed and the watcher's every tick.
+- [x] A card or `events.jsonl` linked through a missing folder to a loop (`missing/../loop`) reads "a symlink loop"; on 3.11 the non-strict resolve raised `RuntimeError` and stopped the feed. A `cards` that can't be listed (no read bit, a file, a symlink loop) is listed as "Permission denied", "not a folder" or "a symlink loop"; before, its cards were gone with no reason given.
 
 **Size:** 1 · **Status:** Done
