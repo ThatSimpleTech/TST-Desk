@@ -3555,7 +3555,7 @@
     "problems": [
       {
         "file": "cards/old.json",
-        "reason": "format: Input should be 1"
+        "reason": "format: isn't one of the allowed values"
       }
     ],
     "read_at": "2026-12-02T13:41:00Z",

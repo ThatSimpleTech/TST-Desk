@@ -79,7 +79,8 @@ milestone; a card file over 64 KiB or an events line over 16 KiB (spaces include
 out; at most 100 cards are read; reading `events.jsonl` stops after its last 200 non-blank
 lines, or once it has read about 3.1 MiB (room for 200 full-length lines); a frame stays
 under 4 MiB in bytes as it is sent, its problems list included, dropping the oldest
-milestones first. Every cut or skip is listed under "Couldn't read" with the reason.
+milestones first. Every cut or skip is listed under "Couldn't read" with the reason:
+which field and what's wrong, never the value itself.
 Secret-shaped text (a key, a token, a password in a URL) is shown as `[REDACTED]`. A phone or
 another computer sees the feed without the folder's path.
 

@@ -242,7 +242,7 @@ describe("the pane", () => {
           card("b", { title: "Busy project", state: "running", owner: "Build agent", where: "Live.", now: "A test.", next: "Ship.", needs_you: "Pick a day." }),
         ],
         events,
-        problems: [{ file: "cards/old.json", reason: "format: Input should be 1" }],
+        problems: [{ file: "cards/old.json", reason: "format: isn't one of the allowed values" }],
       }),
     );
     const titles = [...target.querySelectorAll(".card-title")].map((n) => n.textContent);

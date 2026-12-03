@@ -33,7 +33,7 @@ import stat
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -88,15 +88,29 @@ def resolve_folder(configured: str, data_dir: Path) -> Path:
     return Path(text).expanduser()
 
 
+class FeedError(ValueError):
+    """Why a card or line can't be read, in words TST Desk wrote itself.
+
+    A problem reason never echoes a value from the folder (TD-5445): a bad field
+    can hold anything, a private key included, and the scrubber can miss part of
+    one. Raise this with fixed text only. Besides this class's text, :func:`_reason`
+    shows only field names, fixed words per validation error, the OS's own error
+    text and json's fixed messages.
+    """
+
+
 def utc_stamp(value: str) -> str:
     """An ISO-8601 instant with a zone, as UTC ending in ``Z``.
 
-    Raises ValueError for a naive or unparseable time: a feed time with no
+    Raises FeedError for a naive or unparseable time: a feed time with no
     zone would show a different hour on each device.
     """
-    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        raise FeedError("isn't an ISO-8601 time") from None
     if parsed.tzinfo is None:
-        raise ValueError(f"time {value!r} has no zone; write it in UTC ending in Z")
+        raise FeedError("has no zone; write it in UTC ending in Z")
     return parsed.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
@@ -121,7 +135,7 @@ class _CardFile(BaseModel):
     @classmethod
     def _id_shape(cls, value: str) -> str:
         if not _ID_RE.match(value):
-            raise ValueError("id must be 1-64 of a-z, 0-9 and '-', starting with a letter or digit")
+            raise FeedError("must be 1-64 of a-z, 0-9 and '-', starting with a letter or digit")
         return value
 
     @field_validator("updated")
@@ -174,16 +188,65 @@ def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + _CUT
 
 
+#: What a validation error says, by its type: never pydantic's own message, which
+#: may quote the value (TD-5445). Anything else "isn't valid".
+_INVALID: Final[dict[str, str]] = {
+    "missing": "is missing",
+    "string_type": "isn't text",
+    "string_too_short": "is empty",
+    "int_type": "isn't a whole number",
+    "int_parsing": "isn't a whole number",
+    "int_from_float": "isn't a whole number",
+    "literal_error": "isn't one of the allowed values",
+    "enum": "isn't one of the allowed values",
+    "json_invalid": "isn't valid JSON",
+    "json_type": "isn't valid JSON",
+    "model_type": "isn't a JSON object",
+    "model_attributes_type": "isn't a JSON object",
+    "dict_type": "isn't a JSON object",
+}
+
+
+#: json's messages, by their fixed start (json.decoder / json.scanner).
+_JSON_MESSAGES: Final[tuple[str, ...]] = (
+    "Expecting value",
+    "Expecting property name enclosed in double quotes",
+    "Expecting ':' delimiter",
+    "Expecting ',' delimiter",
+    "Unterminated string starting at",
+    "Invalid control character",
+    "Invalid \\uXXXX escape",
+    "Invalid \\escape",
+    "Extra data",
+    "Illegal trailing comma before end of array",
+    "Illegal trailing comma before end of object",
+)
+
+
 def _reason(error: Exception) -> str:
-    """Why a file could not be read, with no path in it (TD-5440 review 4)."""
+    """Why a file could not be read: which field and what's wrong, never a value
+    from the folder (TD-5445), and no path (TD-5440 review 4)."""
     if isinstance(error, ValidationError):
         first = error.errors()[0]
-        where = ".".join(str(part) for part in first["loc"]) or "file"
-        return f"{where}: {first['msg']}"
+        where = ".".join(str(part) for part in first["loc"])
+        own = first.get("ctx", {}).get("error")
+        what = (
+            str(own) if isinstance(own, FeedError) else _INVALID.get(first["type"], "isn't valid")
+        )
+        return f"{where}: {what}" if where else what
     if isinstance(error, OSError):
         # An OSError's str() carries the absolute path; its strerror doesn't.
         return error.strerror or type(error).__name__
-    return str(error) or type(error).__name__
+    if isinstance(error, FeedError):
+        return str(error)
+    if isinstance(error, json.JSONDecodeError):
+        # json's own fixed words, and where; never the rest of its message, which can
+        # quote the characters it means ("Invalid \\escape: 'x'").
+        what = next((m for m in _JSON_MESSAGES if error.msg.startswith(m)), "isn't valid JSON")
+        return f"{what}: line {error.lineno} column {error.colno}"
+    if isinstance(error, UnicodeDecodeError):
+        return "isn't UTF-8 text"
+    return type(error).__name__
 
 
 _LOOP = "a symlink loop"
@@ -191,7 +254,7 @@ _LOOP = "a symlink loop"
 
 def _loop_or(error: OSError) -> Exception:
     """A symlink loop reads the same on every Python; any other OSError is itself."""
-    return ValueError(_LOOP) if error.errno == errno.ELOOP else error
+    return FeedError(_LOOP) if error.errno == errno.ELOOP else error
 
 
 def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
@@ -207,13 +270,13 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
         resolved = path.resolve(strict=True)
     except RuntimeError:
         # Python 3.11/3.12 raise RuntimeError on a symlink loop.
-        raise ValueError(_LOOP) from None
+        raise FeedError(_LOOP) from None
     except OSError as error:
         if error.errno == errno.ELOOP:
-            raise ValueError(_LOOP) from None
+            raise FeedError(_LOOP) from None
         resolved = path.resolve()  # e.g. a link to nothing: checked and opened as before
     if not resolved.is_relative_to(root):
-        raise ValueError("points outside the feed folder")
+        raise FeedError("points outside the feed folder")
     flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_CLOEXEC", 0)
     try:
         fd = os.open(resolved, flags)
@@ -223,9 +286,9 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
-            raise ValueError("not a regular file")
+            raise FeedError("not a regular file")
         if max_bytes is not None and info.st_size > max_bytes:
-            raise ValueError(f"larger than {max_bytes // 1024} KiB")
+            raise FeedError(f"larger than {max_bytes // 1024} KiB")
     except BaseException:
         os.close(fd)
         raise
@@ -235,10 +298,16 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
 def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
     """The card, and the names of any fields cut to their cap."""
     with os.fdopen(_open_regular(path, root, CARD_FILE_BYTES), "rb") as handle:
-        raw: Any = json.loads(handle.read(CARD_FILE_BYTES + 1).decode("utf-8"))
+        text = handle.read(CARD_FILE_BYTES + 1).decode("utf-8")
+    try:
+        raw: Any = json.loads(text)
+    except json.JSONDecodeError:
+        raise
+    except ValueError:  # Python's cap on integer digits; its message quotes nothing useful
+        raise FeedError("holds a number too long to read") from None
     card = _CardFile.model_validate(raw)
     if card.id != path.stem:
-        raise ValueError(f"id {card.id!r} does not match the file name {path.name!r}")
+        raise FeedError("id does not match the file name")
     fields = card.model_dump(exclude={"format"})
     cut: list[str] = []
     for name in _SHORT_FIELDS + _LONG_FIELDS:
