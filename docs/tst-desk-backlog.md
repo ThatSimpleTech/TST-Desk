@@ -16125,3 +16125,10 @@ Follow-up from TD-5440's review. Each change to the feed folder pushes the whole
 Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 4.5 ms to 44 ms; a 100-card near-cap feed 72 ms to 713 ms). It runs off the event loop and only when the folder changes; the scrub on the way out still runs as well.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5445 — Code feed: a problem reason never echoes a value
+
+- [x] A card or events line that can't be read is listed with which field and what's wrong ("ts: isn't an ISO-8601 time"), never the value. Before, a bad `ts` or `updated` was quoted (Python's repr), so a private key there showed its body: repr writes its newlines as `\n`, and the scrubber doesn't know a key in that shape without its END line. The card-id mismatch no longer quotes the id or file name, and pydantic's own messages are replaced by fixed words per error type.
+- [x] Tested with a private key (both shapes), an API key and a bearer token in each field that can fail, in the window's, a phone's and the hub's frames.
+
+**Size:** 1 · **Status:** Done

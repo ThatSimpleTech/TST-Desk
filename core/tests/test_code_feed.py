@@ -107,7 +107,7 @@ def test_a_full_card_and_its_events_are_read(tmp_path: Path) -> None:
         ("bad.json", "{not json", "Expecting property name"),
         ("old.json", json.dumps(_card(id="old", format=2)), "format"),
         ("no-title.json", json.dumps({"format": 1, "id": "no-title"}), "title"),
-        ("BAD_ID.json", json.dumps(_card(id="BAD_ID")), "id must be"),
+        ("BAD_ID.json", json.dumps(_card(id="BAD_ID")), "id: must be"),
         ("other.json", json.dumps(_card(id="api-speed")), "does not match the file name"),
         ("naive.json", json.dumps(_card(id="naive", updated="2026-12-02T13:40:00")), "no zone"),
         ("state.json", json.dumps(_card(id="state", state="exploded")), "state"),
@@ -850,3 +850,74 @@ def test_a_line_is_measured_as_written_spaces_included(tmp_path: Path) -> None:
     feed = read_feed(tmp_path)
     assert len(feed.events) == 1
     assert [p.reason for p in feed.problems] == ["1 line over 16 KiB left out"]
+
+
+# ── TD-5445: a problem reason never echoes a value ────────────────────────
+
+# Each secret carries a marker; no frame may show a marker anywhere. The first
+# PEM block is the shape the scrubber misses (escaped newlines, no END line).
+SECRETS: dict[str, str] = {
+    "pem_escaped": "-----BEGIN RSA PRIVATE KEY-----\\nMIIEpemBODYmarkerA0b1C2d3E4\\nf5G6h7",
+    "pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEpemBODYmarkerA0b1C2d3E4\nf5G6h7",
+    "api_key": "sk-ant-api03-APIKEYmarker" + "Q7r8S9t0" * 5,
+    "bearer": "Bearer BEARERmarker0123456789abcdef",
+}
+MARKERS = ("pemBODYmarker", "APIKEYmarker", "BEARERmarker")
+
+
+def secret_folder(folder: Path, secret: str) -> int:
+    """A card or line made unreadable by *secret* in each field that can fail; how many."""
+    cards = {
+        "format": _card(id="c-format", format=secret),
+        "id": _card(id=secret),
+        "order": _card(id="c-order", order=secret),
+        "state": _card(id="c-state", state=secret),
+        "updated": _card(id="c-updated", updated=secret),
+    }
+    for field, card in cards.items():
+        write_card(folder, card, name=f"c-{field}")
+    (folder / "cards" / "c-json.json").write_text("{" + secret, encoding="utf-8")
+    (folder / "cards" / "c-list.json").write_text(json.dumps([secret]), encoding="utf-8")
+    good = {"ts": "2026-12-02T13:04:42Z", "card": "c-1", "text": "fine"}
+    lines = [
+        {**good, "ts": secret},
+        {**good, "kind": secret},
+        {**good, "text": ""},
+    ]
+    with (folder / "events.jsonl").open("w", encoding="utf-8") as handle:
+        for line in lines:
+            handle.write(json.dumps(line) + "\n")
+        handle.write("{" + json.dumps(secret) + "\n")
+        handle.write(json.dumps(secret) + "\n")
+    return len(cards) + 2
+
+
+@pytest.mark.parametrize("kind", sorted(SECRETS))
+def test_no_problem_reason_echoes_a_value(tmp_path: Path, kind: str) -> None:
+    bad_cards = secret_folder(tmp_path, SECRETS[kind])
+    feed = read_feed(tmp_path)
+    assert len([p for p in feed.problems if p.file.startswith("cards/")]) == bad_cards
+    assert [p.reason for p in feed.problems if p.file == "events.jsonl"] == [
+        "5 lines: ts: isn't an ISO-8601 time"
+    ]
+    for problem in feed.problems:
+        assert not any(m in problem.reason for m in MARKERS), problem
+        assert "[REDACTED]" not in problem.reason  # nothing echoed for the scrubber to catch
+
+
+@pytest.mark.parametrize("kind", sorted(SECRETS))
+async def test_no_frame_shows_a_value_from_a_problem(tmp_path: Path, kind: str) -> None:
+    daemon = Daemon(data_dir=tmp_path / "data")
+    secret_folder(tmp_path / "data" / "code-feed", SECRETS[kind])
+    phone, window = _Conn(), _Conn()
+    peers = daemon.ws_server._peers
+    peers[phone] = PeerView(remote=True, machine=False, viewer=True, phone=True)  # type: ignore[index]
+    peers[window] = PeerView(remote=False, machine=False, viewer=True)  # type: ignore[index]
+    try:
+        for conn in (window, phone):
+            frame = await _ask(daemon, conn)
+            feed = parse_daemon_event(frame)
+            assert isinstance(feed, CodeFeed) and len(feed.problems) == 8
+            assert not any(m in frame for m in MARKERS)
+    finally:
+        await daemon._shutdown()
