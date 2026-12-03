@@ -116,7 +116,8 @@ def test_classify(remote: bool, kind: object, features: list[str], expected: Pee
 
 def test_the_machine_peer_set_is_exactly_the_spec_list() -> None:
     assert MACHINE_PEER_VERBS <= protocol._KNOWN_CLIENT_TYPES
-    assert MACHINE_PEER_VERBS - {"remove_remote_device"} == FORWARDED_VERBS
+    # TD-5440: get_code_feed is a machine-peer verb with no session, so never forwarded.
+    assert MACHINE_PEER_VERBS - {"remove_remote_device", "get_code_feed"} == FORWARDED_VERBS
     assert APPROVAL_VERBS <= FORWARDED_VERBS
     assert MACHINE_VERBS.isdisjoint(MACHINE_PEER_VERBS)
     assert NEVER_FOR_MACHINES <= protocol._KNOWN_CLIENT_TYPES

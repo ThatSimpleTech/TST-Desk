@@ -778,6 +778,31 @@ class SetPhonePermission(ClientMessage):
     expires_in_seconds: int | None = Field(default=None, ge=1)
 
 
+class SetDeviceTrust(ClientMessage):
+    """Give one paired device full trust, or take it away (TD-5441). Loopback only.
+
+    A device with full trust is treated like this computer's window: no
+    phone permission needed, the acts no phone permission opens (TD-5301)
+    open, and the computer's own verbs too (Configuration, the audit log,
+    folder trust, drain...). The four messages that give access
+    (``peer_policy.GRANTING_VERBS``: this one, ``set_phone_permission``,
+    ``add_machine``, ``start_pairing``) are refused from every device, but a
+    device with full trust can run anything here, so it can do whatever the
+    window can, giving access included. Each device is given it on its own.
+    Persists ``{user_data_dir}/device-trust.yaml``; acked with
+    ``setup_state``. An unknown device, or another computer, is
+    ``bad_request``; a file that cannot be written or a newer version's file
+    is ``device_trust_failed``. In a newer version's read-only folder a
+    grant is refused by the read-only gate (``data_read_only``), and a
+    revoke applies until the next start and is preceded by the warning
+    ``device_trust_not_saved``.
+    """
+
+    type: Literal["set_device_trust"] = "set_device_trust"
+    device_id: str = Field(min_length=1)
+    full_trust: bool
+
+
 class AddMachine(ClientMessage):
     """Pair another computer so its sessions show here (TD-5015). Loopback only.
 
@@ -2041,6 +2066,18 @@ class ListJobs(ClientMessage):
     """
 
     type: Literal["list_jobs"] = "list_jobs"
+
+
+class GetCodeFeed(ClientMessage):
+    """Ask for the Code feed (TD-5440).
+
+    Connection-scoped: the feed is a folder other tools write, not a
+    session. The daemon answers with this computer's ``code_feed``; a
+    viewer then also gets one ``code_feed`` per paired computer the hub
+    has a copy of. Reads only; never writes the folder.
+    """
+
+    type: Literal["get_code_feed"] = "get_code_feed"
 
 
 class SaveJob(ClientMessage):
@@ -4288,6 +4325,9 @@ class RemoteDeviceSummary(BaseModel):
     #: MCP servers this device added or changed that are still listed
     #: (TD-5279): what removing it would leave behind.
     mcp_servers_added: list[str] = Field(default_factory=list)
+    #: Whether the computer gave this device full trust (TD-5441), and when.
+    full_trust: bool = False
+    full_trust_since: str | None = None
 
 
 class PhonePermissionState(BaseModel):
@@ -4541,6 +4581,13 @@ class SetupState(DaemonEvent):
     # UPGRADE-02: phone-permissions.yaml was saved by a newer TST Desk, so
     # every permission reads as off and none can be changed here.
     phone_permissions_newer: bool = False
+    # TD-5441: device-trust.yaml was saved by a newer TST Desk, so no device
+    # holds full trust here and none can be given it.
+    device_trust_newer: bool = False
+    # TD-5441: whether the paired device reading this holds full trust, so
+    # its pages open what it may now change. Set for a remote peer's own
+    # reply only; the computer's window is no device and reads False.
+    this_device_full_trust: bool = False
     # TD-4701: hold-to-talk. Additive, default off. ``speech_ready`` is
     # enabled plus a configured base_url — the URL itself never leaves
     # the daemon. An older client ignores both fields.
@@ -5771,6 +5818,72 @@ class GoogleStatus(DaemonEvent):
     client_secret_stored: bool = False
 
 
+CodeFeedState = Literal["running", "waiting", "blocked", "paused", "done"]
+CodeFeedEventKind = Literal["milestone", "report", "needs_you", "window", "note"]
+
+
+class CodeFeedCard(BaseModel):
+    """One project card from ``cards/<id>.json`` in the feed folder (TD-5440).
+
+    Text fields are what the writing tool put there; empty means it said
+    nothing. ``updated`` is an ISO-8601 UTC instant ending in ``Z``.
+    """
+
+    id: str
+    title: str
+    order: int = 0
+    state: CodeFeedState | None = None
+    owner: str = ""
+    where: str = ""
+    now: str = ""
+    next: str = ""
+    needs_you: str = ""
+    updated: str | None = None
+
+
+class CodeFeedEntry(BaseModel):
+    """One line of ``events.jsonl``: a milestone under a card (TD-5440)."""
+
+    ts: str
+    card: str
+    kind: CodeFeedEventKind = "note"
+    text: str
+    source: str = ""
+
+
+class CodeFeedProblem(BaseModel):
+    """A feed file, or lines of one, that could not be read (TD-5440)."""
+
+    file: str
+    reason: str
+
+
+class CodeFeed(DaemonEvent):
+    """The Code feed: project cards and recent events (TD-5440).
+
+    Connection-scoped; seq is fixed at 1. The reply to ``get_code_feed``,
+    and pushed to viewers when the folder changes. ``events`` are the
+    newest ``CODE_FEED_EVENTS`` lines, newest first. ``problems`` lists
+    what could not be read instead of hiding it. ``machine`` is null for
+    this computer, else the ``mch_`` id of the paired computer the hub
+    copied it from, named by ``machine_name``. ``unsupported`` says that
+    computer's TST Desk has no Code feed. ``available`` is false when the
+    folder does not exist yet.
+    """
+
+    type: Literal["code_feed"] = "code_feed"
+    seq: int = 1
+    folder: str = ""
+    available: bool = False
+    cards: list[CodeFeedCard] = Field(default_factory=list)
+    events: list[CodeFeedEntry] = Field(default_factory=list)
+    problems: list[CodeFeedProblem] = Field(default_factory=list)
+    read_at: str | None = None
+    machine: str | None = None
+    machine_name: str | None = None
+    unsupported: bool = False
+
+
 # ── Discriminated unions ───────────────────────────────────────────────
 
 ClientMessageT = Annotated[
@@ -5906,6 +6019,7 @@ ClientMessageT = Annotated[
     | CancelPairing
     | RemoveRemoteDevice
     | SetPhonePermission
+    | SetDeviceTrust
     | PreviewMcpImport
     | ImportMcpServers
     | AddMachine
@@ -5913,6 +6027,7 @@ ClientMessageT = Annotated[
     | ListMachines
     | ReconnectMachine
     | ListJobs
+    | GetCodeFeed
     | SaveJob
     | DeleteJob
     | ParseJob
@@ -6044,6 +6159,7 @@ DaemonEventT = Annotated[
     | DesignHit
     | CuPermissions
     | JobList
+    | CodeFeed
     | JobRuns
     | JobDraftReply
     | JobTemplates
@@ -6200,6 +6316,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "cancel_pairing",
         "remove_remote_device",
         "set_phone_permission",
+        "set_device_trust",
         "preview_mcp_import",
         "import_mcp_servers",
         "add_machine",
@@ -6207,6 +6324,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "list_machines",
         "reconnect_machine",
         "list_jobs",
+        "get_code_feed",
         "save_job",
         "delete_job",
         "parse_job",
@@ -6338,6 +6456,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "design_hit",
         "cu_permissions",
         "job_list",
+        "code_feed",
         "job_runs",
         "job_draft",
         "job_templates",

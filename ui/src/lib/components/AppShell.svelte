@@ -51,9 +51,11 @@
 	import ProjectPane from './ProjectPane.svelte';
 	import ArtifactPane from './ArtifactPane.svelte';
 	import ScheduledPane from './ScheduledPane.svelte';
+	import CodePane from './CodePane.svelte';
 	import { projects } from '../projects.svelte.js';
 	import { startArtifacts, bindArtifacts } from '../artifacts.svelte.js';
 	import { startScheduled, refreshJobs } from '../scheduled.svelte.js';
+	import { startCodeFeed, refreshCodeFeed } from '../code-feed.svelte.js';
 	import TitleBar from './TitleBar.svelte';
 	import NotificationBanner from '../NotificationBanner.svelte';
 	import UpdateBanner from '../UpdateBanner.svelte';
@@ -274,6 +276,7 @@
 		const offCuFocus = startCuFocus();
 		const offArtifacts = startArtifacts();
 		const offScheduled = startScheduled();
+		const offCodeFeed = startCodeFeed();
 		const offScreen = startScreen();
 		const offCuIndicators = startCuIndicators();
 		const offDesign = startDesign();
@@ -328,6 +331,7 @@
 			offCuFocus();
 			offArtifacts();
 			offScheduled();
+			offCodeFeed();
 			offScreen();
 			offCuIndicators();
 			offDesign();
@@ -369,6 +373,12 @@
 		// A worktree session's files are in its worktree (TD-5126).
 		const tree = sessions.rows.find((r) => r.sessionId === session.sessionId)?.worktree;
 		bindArtifacts(session.sessionId, tree?.path ?? session.workspacePath);
+	});
+
+	// Code (TD-5440): asked once when opened; after that the daemon pushes.
+	$effect(() => {
+		if (projects.surface !== 'code') return;
+		refreshCodeFeed();
 	});
 
 	$effect(() => {
@@ -542,7 +552,9 @@
 						? 'Artifacts'
 						: projects.surface === 'scheduled'
 							? 'Scheduled'
-							: 'Chat pane'}
+							: projects.surface === 'code'
+								? 'Code'
+								: 'Chat pane'}
 			>
 				<!-- Chat stays mounted when another surface is showing so the
 				     store subscription is not torn down (TD-2801). -->
@@ -559,6 +571,8 @@
 					<div class="pane-layer"><ArtifactPane /></div>
 				{:else if projects.surface === 'scheduled'}
 					<div class="pane-layer"><ScheduledPane /></div>
+				{:else if projects.surface === 'code'}
+					<div class="pane-layer"><CodePane /></div>
 				{/if}
 			</section>
 		{/snippet}

@@ -80,6 +80,7 @@ from .boundary_config import (
 from .browser import BrowserDriver, BrowserError, browser_driver_from_config, normalize_hit
 from .card_write import save_tier_values
 from .chat_history import restorable_history
+from .code_feed import FeedWatcher, for_peer, resolve_folder
 from .config import (
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
@@ -180,6 +181,8 @@ from .desktop.permissions import (
     probe_report,
 )
 from .desktop.protocol import DesktopError
+from .device_trust import DeviceTrustStore
+from .device_trust_handler import handle_set_device_trust
 from .discovery import resolve_tier_slugs
 from .effort import effort_record, read_effort_record
 from .endpoint_gate import EndpointGates
@@ -338,6 +341,7 @@ from .protocol import (
     CheckPresets,
     ClientMessageT,
     CloseWorktree,
+    CodeFeed,
     CommandEntry,
     CommandList,
     CompactContext,
@@ -386,6 +390,7 @@ from .protocol import (
     ForkFrom,
     GetAuditRows,
     GetCharter,
+    GetCodeFeed,
     GetConfigEditor,
     GetHooks,
     GetInstructionStack,
@@ -502,6 +507,7 @@ from .protocol import (
     SetCuIndicators,
     SetCuKill,
     SetCuPolicy,
+    SetDeviceTrust,
     SetEffort,
     SetEmailNotify,
     SetEngine,
@@ -746,6 +752,13 @@ _INDEXED_KINDS = frozenset(
 )
 
 log = get_logger("tstd.daemon")
+
+
+def _code_feed_wire(feed: CodeFeed) -> str:
+    """One code_feed frame, scrubbed (TD-5440). Blocking: run in a thread."""
+    return scrub_wire_json(feed.model_dump_json())
+
+
 _R = TypeVar("_R")
 
 #: Seconds after start before the first background card refresh (TD-5197):
@@ -1551,6 +1564,10 @@ class Daemon:
         self.remote_devices = RemoteDeviceRegistry(self.data_dir)
         self._start_step("opened paired devices")
         self.remote_devices.load()
+        # TD-5441: full trust for a paired device, given at this computer.
+        # Removing a device, from anywhere, takes its full trust with it.
+        self.device_trust = DeviceTrustStore(self.data_dir, self.remote_devices)
+        self.remote_devices.on_removed = self.device_trust.forget
         self.pairing = PairingCodes()
         self.ws_server = WebSocketServer(
             self.data_dir,
@@ -1579,8 +1596,14 @@ class Daemon:
             policy=dial_policy,
             phone_grants=self.phone_store.live,
             phone_never=lambda msg: never_refusal(msg, self.config),
+            full_trust=self.device_trust.holds,
         )
         self._cu_server: Any = None
+        # TD-5440: the Code feed folder, followed while the daemon runs.
+        self._code_feed = FeedWatcher(
+            lambda: resolve_folder(self.config.code_feed.folder, self.data_dir),
+            self._push_code_feed,
+        )
         # TD-4835: keychain presence cache — see _credential_is_stored.
         self._stored_probe_cache: dict[str, bool] = {}
         # Shared across sessions so the kill-switch is process-wide.
@@ -1901,11 +1924,18 @@ class Daemon:
             remote_bind=self.ws_server.extra_host,
             remote_port=self.ws_server.port if self.ws_server.extra_host else None,
             remote_devices=[
-                device.model_copy(update={"mcp_servers_added": self._servers_added_by(device.id)})
+                device.model_copy(
+                    update={
+                        "mcp_servers_added": self._servers_added_by(device.id),
+                        "full_trust": self.device_trust.holds(device.id),
+                        "full_trust_since": self.device_trust.since(device.id),
+                    }
+                )
                 for device in self.remote_devices.summaries(self.ws_server.connected_device_ids())
             ],
             phone_permissions=self.phone_store.states(),
             phone_permissions_newer=self.phone_store.saved_by_newer(),
+            device_trust_newer=self.device_trust.saved_by_newer(),
             credentials=credentials,
             tier_credentials={name: tiers[name].credential for name in tiers},
             tier_loopback={name: is_loopback_url(tiers[name].base_url) for name in tiers},
@@ -2941,7 +2971,7 @@ class Daemon:
         results = list(await asyncio.gather(*(network_trust.probe(h) for h in checked)))
         return _tls_row(results, network_trust.problems(), len(hosts) - len(checked))
 
-    async def _diagnostics_report(self) -> DiagnosticsReport:
+    async def _diagnostics_report(self, *, devices_named: bool = True) -> DiagnosticsReport:
         """Run the doctor checks (TD-1104) and return the report.
 
         Rows in display order: daemon → ``display`` (only after a relaunch,
@@ -3078,6 +3108,11 @@ class Daemon:
         phone_row = self.phone_store.doctor_row()
         if phone_row is not None:
             checks.append(phone_row)
+        # TD-5441: so is a device with full trust, named only where the device
+        # list is shown (the window, or a device with full trust).
+        trust_row = self.device_trust.doctor_row(named=devices_named)
+        if trust_row is not None:
+            checks.append(trust_row)
 
         return DiagnosticsReport(seq=1, checks=checks)
 
@@ -3410,6 +3445,20 @@ class Daemon:
             extra={"extra_fields": {"uptime": f"{self.state.uptime:.1f}s"}},
         )
 
+    def _shows_whole_card(self, connection: Any, peer: PeerView) -> bool:
+        """Who is sent a folder's own text and may trust it.
+
+        This computer's window, which asked for it; or a device the computer
+        gave full trust that asked for it (TD-5441), which is treated as the
+        window. Never another computer, a bridge or a loopback client that
+        did not ask.
+        """
+        if peer.machine:
+            return False
+        if peer.local_card and not peer.remote and not peer.phone:
+            return True
+        return peer.local_card_asked and self.hub.holds_full_trust(connection)
+
     async def _send_local_card(self, connection: Any, peer: PeerView, session: Session) -> None:
         """The folder trust card's own text, to this computer's window only (TD-5401).
 
@@ -3419,7 +3468,8 @@ class Daemon:
         """
         # Only the window, which asked for it: not a phone, another computer,
         # a bridge, or a loopback CLI that may write what it gets to a file.
-        if not peer.local_card or peer.remote or peer.machine or peer.phone:
+        # A device with full trust is the window here (TD-5441).
+        if not self._shows_whole_card(connection, peer):
             return
         local = await asyncio.to_thread(folder_trust_local, session.id, session.workspace_path)
         if local is not None and local.files:
@@ -3529,6 +3579,9 @@ class Daemon:
         if await asyncio.to_thread(cu_stopfile.stop_engaged):
             self.set_computer_use_killed(True, write_file=False)
         self._tasks.append(asyncio.create_task(self._cu_stop_watch(), name="cu-stop-watch"))
+        self._tasks.append(
+            asyncio.create_task(self._code_feed.run(self._shutdown_event), name="code-feed")
+        )
         # TD-5294: probe the sandbox once off the loop, so the first shell
         # call and approval card read a cached answer.
         self._tasks.append(
@@ -4145,6 +4198,35 @@ class Daemon:
         if changed:
             await self._push_job_list()
 
+    async def _push_code_feed(self, feed: CodeFeed) -> None:
+        """Send a changed Code feed to every viewer (TD-5440). Never raises.
+
+        A window on this computer gets the folder's path; a phone gets the
+        feed without it (review 4). Serializing and scrubbing run off the
+        loop: a large feed must not stall other clients (review 2).
+        """
+        try:
+            local = await asyncio.to_thread(_code_feed_wire, feed)
+            remote = await asyncio.to_thread(_code_feed_wire, for_peer(feed))
+            await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
+        except Exception:
+            log.exception("failed to push the code feed")
+
+    async def _handle_get_code_feed(self, connection: Any) -> str:
+        """This computer's feed; a viewer also gets each paired computer's copy.
+
+        A phone or another computer gets it without the folder's path.
+        """
+        peer = self.ws_server.peer_view(connection) if connection is not None else None
+        if peer is not None and peer.viewer:
+            for payload in self.hub.bridge.cached_feeds():
+                with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+                    await connection.send(payload)
+        feed = await self._code_feed.snapshot()
+        if peer is not None and (peer.remote or peer.machine):
+            feed = for_peer(feed)
+        return await asyncio.to_thread(_code_feed_wire, feed)
+
     async def _push_job_list(self) -> None:
         """Broadcast the job list to every viewer (TD-5015). Never raises."""
         try:
@@ -4372,7 +4454,10 @@ class Daemon:
         # UPGRADE-02: a newer version's data folder is read-only here. What
         # reads, quits or stops still works; anything that would change the
         # folder (or start a turn that would) is refused, before the hub.
-        if (newer := read_only()) is not None and msg.type not in READ_ONLY_MESSAGES:
+        # TD-5441: taking a device's full trust away only narrows, so it runs
+        # here too, in memory until the next start (the handler says so).
+        revoke = isinstance(msg, SetDeviceTrust) and not msg.full_trust
+        if (newer := read_only()) is not None and msg.type not in READ_ONLY_MESSAGES and not revoke:
             return build_error(
                 "data_read_only",
                 f"This data folder was written by TST Desk {newer.written_by}. Update TST "
@@ -4902,7 +4987,9 @@ class Daemon:
             # TD-5242: asking this computer's model servers is for the person
             # at it (TD-5180's rule for the port scan). A phone still learns
             # about keys and the Grok CLI; a server it cannot ask reads ready.
+            # A device with full trust asks as the computer does (TD-5441).
             from_afar = self.ws_server.peer_view(_connection).remote
+            from_afar = from_afar and not self.hub.holds_full_trust(_connection)
 
             async def _not_asked(_urls: list[str]) -> dict[str, bool]:
                 return {}
@@ -5286,7 +5373,16 @@ class Daemon:
             return await self._handle_set_remote_attach(msg)
 
         if isinstance(msg, SetPhonePermission):
-            return await self._handle_set_phone_permission(msg)
+            return await self._handle_set_phone_permission(msg, _connection)
+        if isinstance(msg, SetDeviceTrust):
+            return await handle_set_device_trust(
+                msg,
+                _connection,
+                ws=self.ws_server,
+                hub=self.hub,
+                trust=self.device_trust,
+                setup_state=self._setup_state_event,
+            )
         if isinstance(msg, RotateRemoteToken):
             return await self._handle_rotate_remote_token()
         if isinstance(msg, StartPairing | CancelPairing | RemoveRemoteDevice):
@@ -5551,6 +5647,9 @@ class Daemon:
 
         if isinstance(msg, ListJobs):
             return await self._handle_list_jobs()
+
+        if isinstance(msg, GetCodeFeed):
+            return await self._handle_get_code_feed(_connection)
 
         if isinstance(msg, SaveJob):
             return await self._handle_save_job(msg)
@@ -6014,7 +6113,16 @@ class Daemon:
 
         # ── Diagnostics (TD-1104 doctor) ─────────────────────────────
         if isinstance(msg, RunDiagnostics):
-            return (await self._diagnostics_report()).model_dump_json()
+            # TD-5441: the full-trust row names paired devices, which a remote
+            # peer's setup_state leaves out; only the window and a device with
+            # full trust get it.
+            devices_named = (
+                _connection is None
+                or not self.ws_server.peer_is_remote(_connection)
+                or self.hub.holds_full_trust(_connection)
+            )
+            report = await self._diagnostics_report(devices_named=devices_named)
+            return report.model_dump_json()
 
         # ── Carry on with a newer version's data (TD-5399) ─────────────
         if isinstance(msg, PlanDataBackup | ContinueWithBackup):
@@ -7207,8 +7315,14 @@ class Daemon:
     async def _handle_pairing_verb(
         self, msg: StartPairing | CancelPairing | RemoveRemoteDevice, connection: Any
     ) -> str | None:
-        """The TD-5014 verbs. The computer itself, except a phone forgetting itself."""
-        if self.ws_server.peer_is_remote(connection):
+        """The TD-5014 verbs. The computer itself, except a phone forgetting itself.
+
+        A device with full trust may cancel a code and remove devices as the
+        computer does (TD-5441), but never mint a pairing code: that would
+        hand out a new device's access.
+        """
+        as_window = self.hub.holds_full_trust(connection) and not isinstance(msg, StartPairing)
+        if self.ws_server.peer_is_remote(connection) and not as_window:
             own = self.ws_server.device_of(connection)
             if isinstance(msg, RemoveRemoteDevice) and own is not None and msg.device_id == own:
                 await self._remove_remote_device(own, connection)
@@ -7251,8 +7365,17 @@ class Daemon:
 
     # ── phone permissions (TD-5279) ───────────────────────────────────
 
-    async def _handle_set_phone_permission(self, msg: SetPhonePermission) -> str:
-        """Switch what a paired phone may change. The peer policy let only loopback in."""
+    async def _handle_set_phone_permission(self, msg: SetPhonePermission, connection: Any) -> str:
+        """Switch what a paired phone may change. The peer policy let only loopback in.
+
+        Checked again here: it hands out access, so no remote peer sends it,
+        a device with full trust included (TD-5441).
+        """
+        peer = self.ws_server.peer_view(connection)
+        if self.ws_server.peer_is_remote(connection) or peer.machine:
+            return build_error(
+                "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
+            )
         try:
             self.phone_store.set(msg.capability, msg.enabled, msg.expires_in_seconds)
         except ValueError as e:
@@ -8531,7 +8654,7 @@ class Daemon:
         if msg.trust:
             # No connection is no window: refused too (review of TD-5414).
             peer = self.ws_server.peer_view(cast(Any, connection)) if connection else None
-            if peer is None or not peer.local_card or peer.remote or peer.machine or peer.phone:
+            if peer is None or not self._shows_whole_card(connection, peer):
                 return build_error(
                     "review_on_computer",
                     "Review this folder's instructions on the computer it is on to trust it.",

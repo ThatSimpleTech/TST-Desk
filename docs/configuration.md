@@ -59,10 +59,10 @@ no effect.
 data format and the TST Desk version that last ran on it. A build that finds a newer
 format, or a newer version, starts read-only: chats can be read and copied, a banner says
 to update, and nothing in the folder is changed, not even a copy of an unreadable file.
-Files a newer version saved are left as they are: job templates and phone permissions
-from a newer version are not overwritten (saving them is refused with that reason, and
-phone permissions read as all off until you update), and fields or rows this version
-cannot show are carried through when it does save.
+Files a newer version saved are left as they are: job templates, phone permissions and
+device full trust from a newer version are not overwritten (saving them is refused with that
+reason, phone permissions read as all off and no device holds full trust until you update),
+and fields or rows this version cannot show are carried through when it does save.
 
 ---
 
@@ -139,6 +139,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `engine` | mapping | see below | Which agent loop new sessions use. `native` is the TST 3-tier OpenAI-compatible loop. `grok` spawns the installed Grok Build CLI over ACP. Omitted in an older user copy is filled from the shipped file at load. |
 | `steering` | mapping | see below | User-global steering (TD-4845). Omitted in an older user copy is filled from the shipped file at load. |
 | `worktree` | mapping | see below | A git worktree per session (TD-5126). On by default: a session or scheduled job in a git repository works in its own worktree. Omitted in an older user copy is the defaults, on. |
+| `code_feed` | mapping | see below | Where the Code section reads project cards and milestones that your own tools write (TD-5440). Empty folder is `code-feed/` in the data dir. |
 | `hooks` | mapping | no hooks | Commands TST Desk runs around the agent's work: at five points in a session (TD-5134, §2 `hooks`), and `after_write`, a formatter or linter run on the files each `fs_write` or `fs_edit` changed, its failures sent back to the model in that call's result (TD-5135, §2 `hooks.after_write`). Omitted in an older user copy is no hooks. |
 | `lsp` | mapping | no servers | Language servers by file pattern (TD-5139, §2 `lsp`): new errors and warnings in a file the agent writes come back in that write's result, and the `lsp_definition`, `lsp_references` and `lsp_symbols` tools find definitions, uses and declarations. Each server is a child process over stdio, never a socket. Omitted in an older user copy is no servers. |
 
@@ -1493,6 +1494,27 @@ worktree:
   setup_timeout_s: 900
 ```
 
+### `code_feed`
+
+The Code section (TD-5440) shows project cards and their recent milestones, written by your own
+tools into a folder: one `cards/<id>.json` per project and an append-only `events.jsonl`. The
+format is in [code-feed.md](code-feed.md). TST Desk only reads the folder. It checks it every
+2 seconds and sends a change to every open window and paired phone; a paired computer's copy
+reaches this computer's windows within 30 seconds (TD-5015 hub).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `folder` | string | `""` | The feed folder: an absolute path, or one starting with `~`. Empty is `code-feed/` in the data dir. A folder that does not exist yet shows the empty Code section. |
+
+<!-- verify: model -->
+```yaml
+code_feed:
+  folder: "~/status-feed"
+```
+
+Anything in the folder is shown to every viewer of this computer, paired phones and paired
+computers included, so keep secrets out of it. Outgoing frames still pass the usual redaction.
+
 ### `hooks.after_write`
 
 Run a formatter or linter after the agent writes a file (TD-5135). Local models make more format
@@ -1984,6 +2006,82 @@ and pairing waits until it can be read again.
 A pairing link opened from another app or a web page never pairs on its own:
 the phone shows "Pair with … at …?" and which saved computer it would
 replace. Only the in-app scanner and the typed code pair directly.
+
+**Full trust for a device you alone use (TD-5441).** A paired phone acts as you, call by
+call, but some changes need a phone permission switched on at the computer (Settings →
+Phones and devices → "What paired phones may change"), and four acts no permission opens:
+releasing a computer-use Stop, shutting TST Desk down, sending an API key already saved here
+to another server, and changing the mail server without typing the mail password. Others are
+the computer's own: Settings → Configuration, the audit log, folder trust, `tst drain` and the
+rest. Full trust lifts all of that for one device, as the owner asked ("full and complete
+access"): it is treated like this computer's own window, with no phone permission needed,
+those four acts open to it, and the computer's own actions too, except those that give
+access (below). Give it in Settings → Phones and devices → **Full trust…** on the device's
+row, which first lists exactly what it allows, or in a terminal:
+
+```text
+tst devices                         # the list; a device with it says FULL TRUST since <time>
+tst devices trust dev_0123456789ab  # give it (prints what it now allows)
+tst devices untrust dev_0123456789ab
+```
+
+Each device is given it on its own, and any number may hold it. With it, a device may also
+change any key in Settings → Configuration and put the last working `config.yaml` back, read
+and export the audit log, trust a project folder's own instructions (it is shown their whole
+text, as the window is) or stop trusting one, accept or edit the agent's steering edits,
+`drain`, remove a model, look for model servers on this computer, decide what happens to a
+newer version's data, set a turn's own allow and deny rules as `tst run` does, trust a
+project's own `.tst/config.yaml` (which can loosen the agent's limits and runs its
+`worktree.setup` command), remove paired devices and computers, reconnect a computer and
+cancel a pairing code.
+
+Four messages give access: giving or taking away full trust, switching phone permissions,
+pairing another computer, and making a pairing code for a new device. They are refused from
+every device, full trust included, with `loopback_only` ("This gives access…, so only the
+computer itself can send it"), in the policy and again where each is handled. That is not a
+wall around a device with full trust. It can run anything on this computer (add an MCP server
+or a hook, or have the agent run a shell command), and such a program can read `port.json`
+and do whatever the window does, giving access included. Grant full trust only to a device
+you would hand this computer to.
+
+Taking full trust away is one press, and the device is under the ordinary rules from its next
+message. Another computer (a device of kind `machine`) cannot be given it. What the device
+changes stays after full trust is taken away or the device is removed, as for any phone.
+
+The record is `{user_data_dir}/device-trust.yaml` (readable by you only), never
+`config.yaml` and never a workspace file:
+
+```text
+version: 1
+devices:
+  dev_0123456789ab:
+    full_trust: true
+    paired_at: "2026-12-01T10:00:00Z"   # the device record it was given to
+    granted_at: "2026-12-02T09:00:00Z"
+```
+
+The daemon reads it again whenever its size or modification time changes, so deleting it, or
+setting an entry's `full_trust` to anything but `true`, takes effect on the device's next
+message, without a restart. Anything but this shape reads as no full trust: a missing, unreadable
+or damaged file, another version, an entry whose `full_trust` is not exactly `true`, a device
+that is not paired, another computer, or a `paired_at` that is not the device's. Removing a
+device removes its entry, and pairing a phone again makes a new device record, which starts
+without it. Giving and taking it away are logged with the device's id and name, each act full
+trust let through that an ordinary phone is refused is logged with the device and the verb,
+and Doctor shows a warning row while any device holds it, naming the devices on this computer's
+window and on full-trust devices only; an ordinary phone gets no such row, as it gets no
+device list.
+
+**A device key on this computer (TD-5441).** A paired device's key also works on the
+loopback listener (`ws://127.0.0.1:<port>`), so a client on this computer that holds a device
+key, such as a local relay for a phone, does not need remote attach on. It is that device
+there too, under that device's rules: an ordinary device gets the phone rules and its
+permissions, a device with full trust what full trust gives, and never what the window's token
+gives. Removing the device closes its connections and refuses its key on both listeners. The
+window's token in `port.json` works as before. A first `pair` frame on loopback is refused as
+it always was: pairing happens over the Tailscale listener only. If the paired devices file
+cannot be read, a token on loopback that is not the window's is told `devices_unavailable`
+(retry), as on the Tailscale listener.
 
 **Pair another computer (TD-5015).** One computer can show another's
 sessions in its own list, beside its own. On the computer whose sessions you

@@ -56,7 +56,9 @@
 	const onComputer = isTauri();
 	// TD-5279: off the computer the MCP page is read-only unless the computer
 	// switched it on for phones. setup_state arrives again when that changes.
+	// TD-5441: a device the computer gave full trust needs no permission.
 	function phoneMay(capability: string): boolean {
+		if (settings.thisDeviceFullTrust) return true;
 		return isGranted(settings.phonePermissions, capability, Date.now());
 	}
 	let phoneMayManageMcp = $derived(phoneMay('mcp_servers'));
@@ -226,6 +228,14 @@
 					{/if}
 					{#if !onComputer}
 						<p class="hint">Pair or remove phones in Settings on the computer.</p>
+						{#if settings.thisDeviceFullTrust}
+							<!-- TD-5441: said on the device itself, not only on the computer. -->
+							<p class="hint">
+								The computer gave this device full trust: it is treated like the computer's own
+								window, and can run anything on it. It ends when the computer takes it away or this
+								device is removed.
+							</p>
+						{/if}
 						<div class="keep-running">
 							<p class="keep-title">This device</p>
 							<button class="choice" type="button" onclick={() => forgetRemoteTarget()}
@@ -292,7 +302,7 @@
 						sessionId={session.sessionId}
 						canSkipAll={onComputer || phoneMay('approval_switches')}
 					/>
-					{#if onComputer}<TrustedFolders />{/if}
+					{#if onComputer || settings.thisDeviceFullTrust}<TrustedFolders />{/if}
 				{:else if settings.section === 'mcp'}
 					<SettingsMcp canManage={onComputer || phoneMayManageMcp} />
 				{:else if settings.section === 'email'}

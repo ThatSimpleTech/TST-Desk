@@ -436,6 +436,14 @@ worktree:
   folder: ""
   setup_timeout_s: 600
 
+# The Code section (TD-5440): project cards and recent milestones that your
+# own tools write into a folder (cards/<id>.json and events.jsonl; see
+# docs/code-feed.md). TST Desk only reads it and shows changes within a few
+# seconds, on this computer, a paired phone, and paired computers. Empty is
+# code-feed/ in this data dir.
+code_feed:
+  folder: ""
+
 # Commands run after the agent writes a file (TD-5135). Each after_write
 # hook runs on the files an fs_write or fs_edit changed that match its
 # patterns, in the workspace, with secrets stripped from its environment.

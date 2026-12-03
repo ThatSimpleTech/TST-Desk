@@ -79,7 +79,9 @@ PHONE_OPT_IN: dict[str, str] = {
 # (TD-5297) and starting an unattended run (TD-5298) have. Some acts are
 # refused outright whatever a phone was granted (TD-5301, ``phone_never``):
 # releasing the computer-use stop, ``shutdown``, sending a saved key to
-# another server and changing the mail server without the password. Still
+# another server and changing the mail server without the password. A
+# device the computer gave full trust (TD-5441) needs no permission and is
+# held to none of those four; this table is unchanged for it. Still
 # here and waiting: the connector sign-ins. Some are refused or narrowed
 # for a remote peer by their own handler (``start_pairing``,
 # ``remove_remote_device``); being here only means the policy passes them on.
@@ -116,6 +118,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "extract_attachment",
         "fork_from",
         "get_charter",
+        "get_code_feed",
         "get_hooks",
         "get_instruction_stack",
         "get_preset_roles",

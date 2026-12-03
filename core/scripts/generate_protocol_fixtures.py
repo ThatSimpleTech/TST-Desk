@@ -55,6 +55,10 @@ from tstd.protocol import (
     CheckpointNotice,
     CheckPresets,
     CloseWorktree,
+    CodeFeed,
+    CodeFeedCard,
+    CodeFeedEntry,
+    CodeFeedProblem,
     CommandEntry,
     CommandList,
     ConfigEditor,
@@ -108,6 +112,7 @@ from tstd.protocol import (
     ForkFrom,
     GetAuditRows,
     GetCharter,
+    GetCodeFeed,
     GetConfigEditor,
     GetHooks,
     GetInstructionStack,
@@ -264,6 +269,7 @@ from tstd.protocol import (
     SetCuIndicators,
     SetCuKill,
     SetCuPolicy,
+    SetDeviceTrust,
     SetEffort,
     SetEmailNotify,
     SetEngine,
@@ -705,6 +711,8 @@ FIXTURES = {
     "set_phone_permission": SetPhonePermission(
         capability="mcp_servers", enabled=True, expires_in_seconds=3600
     ),
+    # Full trust for one paired device (TD-5441). Loopback only.
+    "set_device_trust": SetDeviceTrust(device_id="dev_0123456789ab", full_trust=True),
     # Other computers (TD-5015). Loopback only; the code is a placeholder.
     "add_machine": AddMachine(link="tstdesk://pair?h=100.64.1.5&p=39079&c=ABCD2345&n=tower"),
     "add_machine_address": AddMachine(host="100.64.1.5", port=39079, code="ABCD-2345"),
@@ -1601,6 +1609,18 @@ FIXTURES = {
         cu_show_on_real_display=False,
         remote_attach_enabled=False,
         remote_bind=None,
+        # TD-5441: one paired phone with full trust.
+        remote_devices=[
+            RemoteDeviceSummary(
+                id="dev_0123456789ab",
+                name="Pixel",
+                paired_at="2026-10-14T10:41:00Z",
+                full_trust=True,
+                full_trust_since="2026-12-02T09:00:00Z",
+            )
+        ],
+        device_trust_newer=False,
+        this_device_full_trust=False,
         credentials=[
             CredentialSummary(
                 id="openrouter",
@@ -2154,6 +2174,7 @@ FIXTURES = {
         no_display_applies=False,
     ),
     "list_jobs": ListJobs(),
+    "get_code_feed": GetCodeFeed(),
     "save_job": SaveJob(
         workspace="/home/user/project",
         instruction="summarize the inbox",
@@ -2196,6 +2217,40 @@ FIXTURES = {
     ),
     "delete_job_template": DeleteJobTemplate(template_id="tmpl-1"),
     "get_session_job_source": GetSessionJobSource(session_id="sess-1"),
+    "code_feed": CodeFeed(
+        folder="/home/user/.local/share/tst-desk/code-feed",
+        available=True,
+        cards=[
+            CodeFeedCard(
+                id="api-speed",
+                title="API speed",
+                order=10,
+                state="running",
+                owner="Build agent",
+                where="Live at 6.8 requests per second.",
+                now="A test run until 1:06 PM.",
+                next="Turn the faster setting on.",
+                needs_you="Pick the release day.",
+                updated="2026-12-02T13:40:00Z",
+            )
+        ],
+        events=[
+            CodeFeedEntry(
+                ts="2026-12-02T13:04:42Z",
+                card="api-speed",
+                kind="milestone",
+                text="The faster setting passed every check.",
+                source="speed-lab",
+            )
+        ],
+        problems=[
+            CodeFeedProblem(file="cards/old.json", reason="format: isn't one of the allowed values")
+        ],
+        read_at="2026-12-02T13:41:00Z",
+        machine="mch_0123456789abcdef",
+        machine_name="Workstation",
+        unsupported=False,
+    ),
     "job_list": JobList(
         jobs=[
             JobEntry(

@@ -48,6 +48,9 @@ log = get_logger("tstd.hub")
 # What a remote peer's setup_state leaves out (A.11): this computer's own
 # paired devices and its Tailscale address are for its own window only.
 REMOTE_SETUP_STATE_DROPS = ("remote_devices", "remote_bind", "remote_port")
+# TD-5441: whether the device reading it holds full trust. Set per
+# connection in Hub.finish; a broadcast meant for every phone leaves it out.
+OWN_TRUST_FIELD = "this_device_full_trust"
 
 _TYPE_RE = re.compile(r'^\{\s*"type"\s*:\s*"([a-z_]+)"')
 
@@ -61,10 +64,19 @@ def frame_type(payload: str) -> str | None:
     return match.group(1) if match else None
 
 
-def scrub_setup_state(payload: str) -> str:
+def scrub_setup_state(payload: str, full_trust: bool | None = None) -> str:
+    """*payload* as a remote peer may see it.
+
+    *full_trust* is that peer's own device's (TD-5441); None, for a frame
+    sent to every phone at once, leaves the field out so no phone reads
+    another's.
+    """
     data = json.loads(payload)
     for key in REMOTE_SETUP_STATE_DROPS:
         data.pop(key, None)
+    data.pop(OWN_TRUST_FIELD, None)
+    if full_trust is not None:
+        data[OWN_TRUST_FIELD] = full_trust
     return json.dumps(data, ensure_ascii=False)
 
 
@@ -91,8 +103,13 @@ class Hub:
         timings: Timings = DEFAULT_TIMINGS,
         phone_grants: Callable[[], Collection[str]] | None = None,
         phone_never: Callable[[ClientMessage], str | None] | None = None,
+        full_trust: Callable[[str], bool] | None = None,
     ) -> None:
         self._ws = ws_server
+        # TD-5441: whether a paired device holds full trust right now, by its
+        # id. Asked on every message, so a revoke applies to the next one.
+        # Without a source no device holds it.
+        self._full_trust = full_trust
         # TD-5279: the phone permissions switched on right now. Without a
         # source there are none, so every opt-in verb is refused.
         self._phone_grants = phone_grants
@@ -132,24 +149,56 @@ class Hub:
 
     # ── the two chokepoints ───────────────────────────────────────────
 
+    def holds_full_trust(self, connection: Any) -> bool:
+        """Whether *connection* is a paired phone-kind device with full trust (TD-5441)."""
+        if self._full_trust is None or not self._ws.peer_view(connection).phone:
+            return False
+        device_id = self._ws.device_of(connection)
+        return device_id is not None and self._full_trust(device_id)
+
+    def _ordinary_refusal(
+        self, msg: ClientMessage, connection: Any, *, bridged: bool, grants: Collection[str]
+    ) -> str | None:
+        """What a paired phone without full trust would be told, or None."""
+        peer = self._ws.peer_view(connection)
+        sid = message_session_id(msg)
+        if peer.remote and not peer.machine and self._phone_never is not None:
+            never = self._phone_never(msg)
+            if never is not None:
+                return build_error("loopback_only", never, session_id=sid, in_reply_to=msg.type)
+        return check(msg, peer, bridged=bridged, grants=grants)
+
     async def intercept(self, msg: ClientMessage, connection: Any) -> object:
         """A reply (str or None) when the hub handles *msg*, else NOT_HANDLED."""
         peer = self._ws.peer_view(connection)
         sid = message_session_id(msg)
         bridged = sid is not None and is_bridged(sid)
-        if peer.remote and not peer.machine and self._phone_never is not None:
-            never = self._phone_never(msg)
-            if never is not None:
-                return build_error("loopback_only", never, session_id=sid, in_reply_to=msg.type)
         grants = self._phone_grants() if self._phone_grants is not None else ()
-        refusal = check(msg, peer, bridged=bridged, grants=grants)
-        if refusal is not None:
-            return refusal
+        if self.holds_full_trust(connection):
+            refusal = check(msg, peer, bridged=bridged, grants=grants, full_trust=True)
+            if refusal is not None:
+                return refusal
+            self._log_full_trust_use(msg, connection, bridged=bridged, grants=grants)
+        else:
+            refusal = self._ordinary_refusal(msg, connection, bridged=bridged, grants=grants)
+            if refusal is not None:
+                return refusal
         if msg.type in MACHINE_VERBS:
             return await self._machine_verb(msg, connection, include_address=peer.loopback)
         if bridged and peer.viewer:
             return self.bridge.forward(connection, msg.model_dump(mode="json"))
         return NOT_HANDLED
+
+    def _log_full_trust_use(
+        self, msg: ClientMessage, connection: Any, *, bridged: bool, grants: Collection[str]
+    ) -> None:
+        """The daemon log's line when full trust let through what a phone is refused."""
+        if self._ordinary_refusal(msg, connection, bridged=bridged, grants=grants) is None:
+            return
+        log.warning(
+            "full-trust device sent what a phone is refused",
+            extra={"extra_fields": {"device_id": self._ws.device_of(connection), "verb": msg.type}},
+        )
 
     def finish(self, reply: str, connection: Any) -> str:
         """Merge a viewer's session_list; scrub a remote peer's setup_state."""
@@ -160,7 +209,7 @@ class Hub:
         if kind == "session_list" and peer.viewer:
             return merge_session_list(reply, self.bridge.cached_rows())
         if kind == "setup_state" and peer.remote:
-            return scrub_setup_state(reply)
+            return scrub_setup_state(reply, self.holds_full_trust(connection))
         return reply
 
     # ── machine verbs ─────────────────────────────────────────────────
@@ -169,6 +218,14 @@ class Hub:
         self, msg: ClientMessage, connection: Any, *, include_address: bool
     ) -> str | None:
         if isinstance(msg, AddMachine):
+            # Checked again here: pairing a computer hands out access, so only
+            # this computer's own window or CLI does it, full trust or not (TD-5441).
+            if not self._ws.peer_view(connection).loopback:
+                return build_error(
+                    "loopback_only",
+                    "Only the computer itself can add or remove computers.",
+                    in_reply_to=msg.type,
+                )
             return self.bridge.start_add(
                 connection, link=msg.link, host=msg.host, port=msg.port, code=msg.code
             )

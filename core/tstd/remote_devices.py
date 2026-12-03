@@ -295,6 +295,10 @@ class RemoteDeviceRegistry:
         # Clock reading of the last last_seen write, per device.
         self._last_written: dict[str, float] = {}
         self._unavailable = False
+        # TD-5441: told the id of each device removed, wherever the removal
+        # came from (Settings, ``tst devices remove``, a phone forgetting
+        # itself, a pairing that replaced it), so its full trust goes too.
+        self.on_removed: Callable[[str], None] | None = None
 
     @property
     def path(self) -> Path:
@@ -481,6 +485,8 @@ class RemoteDeviceRegistry:
         del self._devices[device_id]
         self._last_written.pop(device_id, None)
         log.info("remote device removed", extra={"extra_fields": {"device_id": device_id}})
+        if self.on_removed is not None:
+            self.on_removed(device_id)
         return True
 
     def touch_last_seen(self, device_id: str) -> bool:
@@ -514,6 +520,11 @@ class RemoteDeviceRegistry:
         """The device's display name, or None when the id is unknown. Never its key."""
         device = self._devices.get(device_id)
         return None if device is None else device.name
+
+    def paired_at_of(self, device_id: str) -> str | None:
+        """When the device was paired, or None when the id is unknown (TD-5441)."""
+        device = self._devices.get(device_id)
+        return None if device is None else device.paired_at
 
     def kind_of(self, device_id: str) -> DeviceKind | None:
         """The device's kind, or None when the id is unknown."""

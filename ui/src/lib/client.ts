@@ -156,6 +156,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "design_hit", // TD-3403
   "cu_permissions", // TD-3302
   "job_list", // TD-3805
+  "code_feed", // TD-5440
   "job_runs", // TD-3811
   "job_draft", // TD-3803
   "job_templates", // TD-3816

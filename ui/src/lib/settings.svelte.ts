@@ -170,6 +170,10 @@ export const settings = $state({
 	phonePermissions: {} as Record<string, PhonePermissionState>,
 	/** UPGRADE-02: the permissions file is a newer version's. */
 	phonePermissionsNewer: false,
+	/** TD-5441: device-trust.yaml is a newer version's; no device holds full trust. */
+	deviceTrustNewer: false,
+	/** TD-5441: this window is a paired device the computer gave full trust. */
+	thisDeviceFullTrust: false,
 	/** Agent engine for new sessions. */
 	engine: "native" as "native" | "grok",
 	grokAvailable: false,
@@ -301,6 +305,8 @@ export function resetSettings(): void {
 	settings.remoteDevices = [];
 	settings.phonePermissions = {};
 	settings.phonePermissionsNewer = false;
+	settings.deviceTrustNewer = false;
+	settings.thisDeviceFullTrust = false;
 	settings.engine = "native";
 	settings.grokAvailable = false;
 	settings.grokBinary = null;
@@ -517,6 +523,12 @@ function reduce(event: DaemonEventUnion): void {
 		settings.remoteDevices = event.remote_devices ?? [];
 		settings.phonePermissions = event.phone_permissions ?? {};
 		settings.phonePermissionsNewer = event.phone_permissions_newer ?? false;
+		settings.deviceTrustNewer = event.device_trust_newer ?? false;
+		// A frame sent to every phone at once leaves this out: keep what this
+		// device's own reply said.
+		if (event.this_device_full_trust !== undefined) {
+			settings.thisDeviceFullTrust = event.this_device_full_trust;
+		}
 		settings.engine = event.engine ?? "native";
 		settings.grokAvailable = event.grok_available ?? false;
 		settings.grokBinary = event.grok_binary ?? null;
@@ -904,6 +916,12 @@ export function setPhonePermission(
 		enabled,
 		...(enabled && expiresInSeconds !== null ? { expires_in_seconds: expiresInSeconds } : {}),
 	});
+}
+
+/** Give a paired device full trust, or take it away (TD-5441). The daemon
+ *  takes this from the computer's own window only. Acked with setup_state. */
+export function setDeviceTrust(deviceId: string, fullTrust: boolean): void {
+	sendToDaemon({ type: "set_device_trust", device_id: deviceId, full_trust: fullTrust });
 }
 
 /** New phone token (TD-5005). Acked with setup_state; the token stays in the file. */

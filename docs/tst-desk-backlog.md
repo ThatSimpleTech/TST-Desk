@@ -16024,6 +16024,23 @@ See `docs/configuration.md` §2 `vision_models`.
 
 **Size:** 3 · **Status:** In review
 
+### TD-5441 — Full trust for a paired device you alone use
+
+The owner, of one paired device that he alone uses: "Since this is for my account only, for this I should have full and complete access"; and of the acts no phone permission opens (decision #5, TD-5301): "Everything, those 4 included". Full trust is given to one device at a time, at the computer; any number of devices may hold it.
+
+- [x] A per-device record in `<data dir>/device-trust.yaml` (versioned, 0600), never `config.yaml` and never read from a workspace. Missing, unreadable, malformed, a newer version, anything but exactly `full_trust: true`, an unknown device, another computer, or a `paired_at` that is not the device's all read as no full trust (`test_device_trust.py`).
+- [x] Removing a device removes its full trust, from every removal path; pairing again does not bring it back.
+- [x] Given and taken away only at the computer: `tst devices trust|untrust <id>` and Settings → Phones and devices, whose dialog names every phone permission, the four never-list acts and the computer's own actions it opens, the four messages that stay the computer's, and that a full-trust device can still do whatever the window can, before anything is sent. `set_device_trust` is refused from every remote peer, a device with full trust included, in the policy and again in the handler.
+- [x] A device with full trust is treated like the window for every verb a phone may send: no phone permission, and none of the four never-list acts refused (releasing a computer-use Stop, `shutdown`, sending a saved key to another server, changing the mail server without the password). An ordinary phone is refused each as before, and a paired computer is unchanged (`test_device_trust_wire.py`, over the wire).
+- [x] And for the computer's own actions (the owner's "full and complete access"): Configuration, the audit log, folder trust (shown the folder's whole text, as the window is), a project's own `.tst/config.yaml`, drain, steering edits, removing a model, a turn's own permissions, removing devices and computers (`test_device_trust_own_verbs.py`).
+- [x] The four messages that give access (`set_device_trust`, phone permissions, pairing another computer, making a pairing code) are refused from every device, full trust included, in the policy and again in each handler; an ordinary phone is unchanged for all of these. A full-trust device can still run anything on this computer, so it can do whatever the window can, giving access included: every text says so, and to grant it only to a device you would hand this computer to.
+- [x] Review round 1: `trust_workspace_config` is in the disclosure; Doctor names full-trust devices only for the window and full-trust devices; the file is read again when it changes; in a newer version's read-only folder a grant is refused and a revoke applies until restart with a warning.
+- [x] `tst devices`, Settings and Doctor show which devices hold it; a grant, a revoke and each act it let through that a phone is refused are logged with the device.
+- [x] A paired device's key works on the loopback listener too, as that device: an ordinary device under the phone rules, a full-trust device with full trust, never the window. The window's token is unchanged, a `pair` frame on loopback is still refused, and a removed device's key is refused on both listeners.
+- [x] Before/after on a scratch daemon: a paired device (its key on the loopback listener; the Tailscale listener is covered over the wire in the tests) was refused releasing the Stop and `shutdown`; after `tst devices trust` the same device released the Stop; after `tst devices untrust` both were refused again; given it once more, its `shutdown` stopped the daemon. Running it found `tst devices` gave up while the Stop was engaged (the Stop's state arrived before the answer); it now waits for its own answer.
+
+**Size:** 3 · **Depends on:** TD-5014, TD-5279, TD-5301 · **Status:** In review
+
 ## 0.5.13 — dialogs, keyboard and accessibility (the UI inspection of 2026-11-28, item 11)
 
 The report's "Fix first" item 11: one dialog and keyboard foundation, Undo on Linux, native controls that follow the app's theme, and the four failures a VPAT would have to list as blocking. Each story is one PR with a before/after repro.
@@ -16117,5 +16134,33 @@ A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
 
 - [x] In the dark theme, `--color-on-accent` is the dark ink, and the accent and its hover reach 4.5:1 with it.
 - [x] The token test checks on-accent on accent and on accent-hover in both themes, `ok`, `warn` and `err` on each surface, and muted ink on the user bubble.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5442 — The Code feed pushes only what changed
+
+Follow-up from TD-5440's review. Each change to the feed folder pushes the whole feed to every window and phone: at a 2 s write cadence and a 138 KB feed, about 250 MB an hour per phone.
+
+- [ ] Each card and the milestone list carry a version; `code_feed` can carry only the cards and milestones that changed since a version the client names.
+- [ ] `get_code_feed` takes an optional "since"; a client that missed a push (reconnect, a version gap) asks for the whole feed again.
+- [ ] A hub keeps per-computer versions and asks a paired computer only for what changed.
+- [ ] A test measures bytes per hour at a 2 s write cadence before and after.
+
+**Size:** 3 · **Status:** Open
+
+### TD-5443 — Code feed: three small fixes from TD-5440's review
+
+- [x] A symlink loop is listed as "a symlink loop" on every Python. On 3.13 and later `resolve()` left a loop half resolved, so the open failed with ELOOP ("Too many levels of symbolic links"), or a loop that led outside the folder read "points outside the feed folder". A strict resolve names it on every version.
+- [x] The frame cap measures the frame as it is sent: `json.dumps`' spaced separators and the problems list, with room for the lines that say what was left out. The feed is redacted when it is read, so the scrub on the way out (which can lengthen text, `ab://a@` to `ab://[REDACTED]@`) no longer changes its size. A probe was 8,805 B over the 4 MiB cap before, and one with secret-shaped text 89,414 B over.
+- [x] 400 valid lines of exactly 16,384 B give 200 milestones, not 199 and a wrong "inside a long line" problem: the read budget counts each line's newline. When the budget does stop the read, the problem says so plainly ("read stopped after its last 3.125 MiB; older lines left out"), not that it stopped inside a long line. Blank lines no longer take a milestone's place, and a line is measured with its spaces.
+Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 4.5 ms to 44 ms; a 100-card near-cap feed 72 ms to 713 ms). It runs off the event loop and only when the folder changes; the scrub on the way out still runs as well.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5445 — Code feed: a problem reason never echoes a value
+
+- [x] A card or events line that can't be read is listed with which field and what's wrong ("ts: isn't an ISO-8601 time"), never the value. Before, a bad `ts` or `updated` was quoted (Python's repr), so a private key there showed its body: repr writes its newlines as `\n`, and the scrubber doesn't know a key in that shape without its END line. The card-id mismatch no longer quotes the id or file name, and pydantic's own messages are replaced by fixed words per error type.
+- [x] A card that isn't JSON keeps json's own fixed words and where ("Expecting ',' delimiter: line 1 column 9"), never the rest of the message; a number too long to read and a line that isn't JSON say so plainly.
+- [x] Tested with a private key (both shapes), an API key and a bearer token in each way a card or an events line can fail (12 card cases, 8 line cases), each reason checked exactly, and in the window's, a phone's and the hub's frames.
 
 **Size:** 1 · **Status:** Done

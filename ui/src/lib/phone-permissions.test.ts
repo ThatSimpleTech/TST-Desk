@@ -124,7 +124,7 @@ describe("the words", () => {
 		const copy = permissionCopy("computer_use");
 		expect(copy?.title).toBe("Let paired phones change computer use");
 		expect(copy?.points).toContain(
-			"No phone can release a Stop, even with this on. Only the computer can.",
+			"No phone can release a Stop, even with this on. Only the computer can, or a device you gave full trust.",
 		);
 	});
 

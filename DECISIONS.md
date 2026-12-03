@@ -22528,3 +22528,203 @@ the detected value into config (it would stop following the model).
   dropping the served record at startup, which would refuse every image on
   a slugless tier after a restart, the case round 1 fixed.
 
+## 2026-12-02 — TD-5440: the Code section, fed from a folder your tools write (Class B)
+
+**Asked:** a section that says "Code", updated live, so a person can open it instead of
+asking an agent where each project stands.
+
+**Feed format 1, a folder, not an API.** `cards/<id>.json` (one card per project) plus an
+append-only `events.jsonl`. Any tool can write it with no client library, and TST Desk only
+reads it, so it adds no listener, no network call and no write path. The format is in
+`docs/code-feed.md`; unknown card keys are ignored so writers can keep their own fields.
+A card or line that cannot be read is listed under "Couldn't read" with the reason, never
+dropped.
+
+**Polling, not a change API.** The daemon stats the folder every 2 s off the event loop and
+re-reads only when a name, mtime or size moved. The folder can be anywhere and the
+platforms' change APIs differ; a dozen `stat` calls every 2 s cost nothing measurable, and
+the alternative (`watchfiles`) is a new native dependency in the sidecar. Same reasoning as
+the computer-use stop-file watch (TD-5223).
+
+**200 events a frame.** `code_feed` carries the newest 200 lines of `events.jsonl` (newest
+first) so one frame stays small on a phone. The file is never trimmed by TST Desk.
+
+**Protocol, additive.** `get_code_feed` (no session) → `code_feed` (connection, seq 1). A
+change is pushed with `broadcast(audience="viewers")`, like `job_list`. Frames pass
+`scrub_wire_json`. `get_code_feed` is open to a paired phone (read-only, like `list_jobs`),
+works in read-only data mode, and is a machine-peer verb so a hub can fetch another
+computer's feed. It is not a forwarded verb: it names no session. The peer-policy test that
+pinned "forwarded = machine-peer verbs less self-removal" now also leaves out
+`get_code_feed`.
+
+**Another computer's feed through the hub (TD-5015).** The control link asks for the
+paired computer's feed on connect and every refresh tick (30 s), the same cadence as its
+session rows. The hub keeps the last copy per computer, stamps `machine` and
+`machine_name`, and sends it to its viewers when it changed and to a viewer that asks.
+The reply is matched by type, and a refusal by `in_reply_to: get_code_feed` (every 0.5.x
+daemon names the refused type), so a feed request never takes a place in the route queue
+that pairs `session_list` and approval answers. A computer that answers `unknown_message`
+reads as `unsupported` ("has an older TST Desk"), not as an empty feed; any other refusal
+keeps the last copy and the next tick asks again.
+
+**UI.** A fifth rail row, Code, after Scheduled. Cards that need you come first; times show
+in the device's own zone ("7:40 AM CST · 4 minutes ago"). The section is read-only.
+
+**Size caps (from the PR's review).** Without them, 150 milestones of 100 KB took 2 s to
+read and made a 15 MB frame, scrubbing it stalled the event loop 2.6 s, and a feed over a
+hub link's 32 MiB frame limit would close and reopen that link in a loop. The caps, and why
+each number:
+
+| What | Cap | Why |
+|---|---|---|
+| Title, owner, a milestone's source | 200 characters | a line of text; longer is a writer bug |
+| Where it stands, running now, next, needs you | 4,000 characters | a few paragraphs, more than a card shows unexpanded |
+| A milestone's text | 2,000 characters | a long paragraph; the pane clamps it to 3 lines anyway |
+| A card file | 64 KiB | the capped fields are about 17 KB of plain text; the rest is room for other scripts and a writer's own keys |
+| An events line | 16 KiB | a 2,000-character text plus its fields, with room for escapes |
+| Cards read | 100 | a board, not a database |
+| Problems listed | 20, then "and N more" | a broken writer shouldn't swamp the cards |
+| The frame | 4 MiB | an eighth of the 32 MiB a hub link accepts, and small enough for a phone |
+
+Text over a cap is cut with "…", and the cut is listed under "Couldn't read", so it is
+never silent. A file or line over its cap is left out and counted the same way. If a frame
+would still pass 4 MiB (UTF-8 bytes, as sent, not characters), the oldest milestones go
+first, then the last cards, each counted. The tail of `events.jsonl` is read backwards in
+blocks joined once (linear), and stops after 200 lines or 200 × 16 KiB, so one huge line
+can't stall it; when that budget stops it inside a line, the cut is listed too. Serializing and scrubbing a feed
+run in a worker thread (`asyncio.to_thread`) on this computer and on a hub.
+
+**What is read, and what leaves the computer (from the review).** Only regular files inside
+the folder: a card or events file is opened non-blocking and checked on the descriptor, so
+a FIFO named like a card can't hang the read, and a symlink that resolves outside the folder
+is refused, and so is a symlink loop (listed as one, never an error that stops the feed). A
+phone or a paired computer gets the feed without the folder's absolute path
+(`folder: ""`), and a read error says why ("Permission denied") without the path. A window
+on this computer still sees the path, so its empty state can say where to write.
+
+**The push and `get_code_feed` keep separate marks (from the review).** The watcher's
+change check and a `get_code_feed` both re-read the folder, but the push compares against
+what it last pushed, so a request between a change and the next tick can't hide that change
+from other windows and phones. The push records what it is sending before it awaits the
+send, so a change and a request that land during a slow push are pushed on the next tick.
+
+**Not in v1: pushing only what changed.** Each change sends the whole feed: at a 2 s write
+cadence and a 138 KB feed that is about 250 MB an hour per phone (the review's estimate). A
+delta needs a version per card, a "since" on `get_code_feed`, and a resync rule across the
+hub, so it is its own ticket (TD-5442).
+
+## 2026-12-02 — TD-5441: full trust for a paired device; decision #5 lifted for it (Class B)
+
+**Owner decision.** Of one paired device that he alone uses: "Since this is for my account
+only, for this I should have full and complete access." Of the four acts TD-5301 keeps from
+every phone (owner decision #5): "Everything, those 4 included." Decision #5 is lifted for
+devices given full trust, and only for them. Every other phone, the legacy token and every
+paired computer are as before.
+
+**Decision:** a per-device grant, *full trust*, given and taken away only at the computer
+(`set_device_trust`, `tst devices trust|untrust <id>`, Settings → Phones and devices). A device
+that holds it is treated like the computer's window for every verb a phone may send: no phone
+permission is needed (`PHONE_OPT_IN`), and the never-list does not apply (neither
+`phone_verbs.never_from_a_phone` nor `phone_never`'s key and mail checks). It opens nothing
+of `LOOPBACK_VERBS`, the machine verbs or the handlers' own remote checks: the disclosure the
+owner's ask named is every phone permission plus the four acts, and those verbs are the
+computer's own (giving full trust among them). Any number of devices may hold it, each given
+separately; a device of kind `machine` never can.
+
+**Where it lives.** `{user_data_dir}/device-trust.yaml`, its own versioned file beside
+`remote-devices.yaml` and `phone-permissions.yaml`, written 0600: not a `config.yaml` key and
+never read from a workspace, so no repository can grant it. A field on the device record was
+rejected: `remote-devices.yaml` is rewritten on every `last_seen`, and its version cannot move
+without an older build setting the whole list aside. Each entry carries the `paired_at` of the
+device record it was given to, and the store reads it against the live registry, so an entry
+for a removed device, another computer or an earlier pairing of the same id holds nothing.
+`RemoteDeviceRegistry.remove` calls the store, so every removal path (Settings, the CLI, a
+phone forgetting itself, a pairing that replaced it) removes the entry.
+
+**Enforcement.** `Hub.intercept` asks the store on every message, by the device id the
+connection authenticated as, so a revoke applies to the next message with no reconnect.
+`peer_policy.check` stays pure and takes `full_trust` as an argument. `set_device_trust` is in
+`LOOPBACK_VERBS`, which is checked before full trust, and the handler refuses a remote peer a
+second time. The device sees its own state as `this_device_full_trust` on its `setup_state`
+(set per connection in `Hub.finish`, left out of frames sent to every phone), so its pages
+open the controls a permission would.
+
+**Logging.** The audit database keys every row to a session and this belongs to none
+(TD-5279's reasoning), so the trail is the daemon log: a grant and a revoke with the device id
+and name, and each message full trust let through that an ordinary phone is refused, with the
+device id and verb. Doctor shows a warning row while any device holds it. The existing
+`phone_change` notice still fires when the device uses what a phone permission covers.
+
+## 2026-12-02 — TD-5441: a device key on the loopback listener (Class B)
+
+**Decision:** `ws._authenticate` takes a paired device's key on loopback too, looked up before
+the port-file token, and the connection is that device for its whole life: `PeerView.remote`
+is true, the kind is its record's, and `WebSocketServer.peer_is_remote` answers from the
+handshake's classification rather than the socket, so every remote check (the policy, the
+pairing verbs, loopback-only broadcasts) treats it as the device. The legacy `remote-token` is
+still not taken on loopback, and a first `pair` frame there is still `bad_request` (it never
+worked on loopback; pairing stays on the Tailscale listener). With the devices file unreadable,
+a loopback token that is not the window's is `devices_unavailable`, as remotely.
+
+**Rationale:** a client on this computer that holds a device key (a local relay for a phone)
+should not need remote attach on. It widens nothing: any process here can read `port.json`,
+whose token is the window's, and a device key gets less than that. Unpairing closes the
+device's connections on both listeners and its key then fails on both.
+
+## 2026-12-02 — TD-5441: full trust reaches the computer's own actions, but not giving access (Class B)
+
+**Owner decision** (relayed in review, on the open question the first entry left): the owner
+asked for "full and complete access", so a device with full trust is treated like the window
+for the computer-only actions too: Configuration, the audit log, folder trust and drain. Only
+actions that hand out access stay computer-only, for every device, full trust included. This
+revises the first TD-5441 entry above, which kept `LOOPBACK_VERBS` closed to full trust.
+
+**Decision:** `peer_policy.GRANTING_VERBS` = `set_device_trust`, `set_phone_permission`,
+`add_machine`, `start_pairing`. For a full-trust device `check` refuses those first
+(`loopback_only`, "This gives access…, so only the computer itself can send it") and opens
+the rest of
+`LOOPBACK_VERBS`, every other machine verb, and a turn's own `run_permissions` for this
+computer's sessions. Each granting verb is refused again where it is handled (both trust and
+permission handlers, the hub's `add_machine`, `start_pairing`'s handler), so a change to the
+policy table alone does not open those messages. (Review round 1 corrected what this means:
+see the next entry.)
+
+**What followed in the handlers.** A full-trust device may cancel a pairing code and remove
+any device (with `remove_added`), as the computer does; it may not start one. `check_presets`
+asks this computer's model servers for it. Folder trust needed the folder's whole text, which
+only the window was sent (audit of 0.5.12): `PeerView.local_card_asked` records the hello's
+`local_card` on either listener, and `_shows_whole_card` sends `folder_trust_local` to the
+window or to a full-trust device that asked, and accepts `decide_folder_trust` from either.
+The text then crosses the Tailscale listener to that device; that is the point of the grant.
+Its `setup_state` still leaves out the device list and the Tailscale address (A.11): that is
+information, not an action, and was not asked for.
+
+**Rejected:** keeping removal of devices and computers computer-only. It takes access away
+rather than giving it, so it falls on the "like the window" side of the owner's line.
+
+## 2026-12-02 — TD-5441: review round 1 (Class B)
+
+- **What refusing the four granting messages means.** It stops those messages, not a
+  full-trust device giving access. Such a device can run anything on this computer (add an
+  MCP server or a hook, or have the agent run a shell command), and that program can read
+  `port.json` and run `tst devices trust` or `tst pair`. That is by design: full trust is the
+  window. Every text now says so: the four messages that give access are refused from every
+  device, but a full-trust device can run anything on this computer, so it can do whatever
+  the window can, giving access included; grant it only to a device you would hand this
+  computer to. The earlier "no device can give itself full trust" and "a device key never
+  mints more trust" were wrong and are gone.
+- **`trust_workspace_config` is disclosed.** It was opened with `LOOPBACK_VERBS` but missing
+  from the disclosure: a project's `.tst/config.yaml` can loosen the agent's limits and run
+  `worktree.setup`.
+- **Doctor names devices only where the device list is shown.** `run_diagnostics` is open to
+  phones and its reply is not scrubbed, so the `device_full_trust` row reached an ordinary
+  phone and the legacy token with every full-trust device's name and id. The row is now built
+  per requester: named for the window and full-trust devices, absent for anyone else, as a
+  remote peer's `setup_state` has no `remote_devices`.
+- **The file is read again when it changes.** One stat per check; a new size or modification
+  time reloads it, so deleting it or setting an entry false applies to the next message.
+- **A newer version's read-only folder.** `save()` used to do nothing there, silently. A grant
+  is now refused (by the read-only gate, `data_read_only`, saying to run the newer version); a revoke applies in
+  memory, is logged, and the requester is first sent `device_trust_not_saved` saying it lasts
+  until the next start. The handler also caught `NewerFile` after `ValueError`, its base, so a
+  newer version's file answered `bad_request`; it is now `device_trust_failed` as documented.

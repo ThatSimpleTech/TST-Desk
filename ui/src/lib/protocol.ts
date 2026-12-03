@@ -404,6 +404,16 @@ export interface SetPhonePermission extends ClientMessage {
   expires_in_seconds?: number | null;
 }
 
+/** Give one paired device full trust, or take it away (TD-5441). Loopback
+ *  only: no phone or computer can send it, one with full trust included.
+ *  Acked with `setup_state`; `bad_request` for an unknown device or another
+ *  computer, `device_trust_failed` when the file cannot be written. */
+export interface SetDeviceTrust extends ClientMessage {
+  type: "set_device_trust";
+  device_id: string;
+  full_trust: boolean;
+}
+
 /** Pair another computer (TD-5015). Loopback only; runs as a task, answered
  *  by a pushed `machine_list` or an `error` (pair_failed, pair_locked,
  *  machine_unreachable, not_tailscale, machine_limit, machine_busy,
@@ -1408,6 +1418,12 @@ export interface ListJobs extends ClientMessage {
   type: "list_jobs";
 }
 
+/** Ask for the Code feed (TD-5440). Answered with `code_feed`; a viewer
+ *  also gets one `code_feed` per paired computer the hub has a copy of. */
+export interface GetCodeFeed extends ClientMessage {
+  type: "get_code_feed";
+}
+
 /** Create or replace a scheduled job from draft fields (TD-3805, TD-3810).
  *
  *  An existing `id` updates that job and keeps its run receipt. On that
@@ -1670,6 +1686,7 @@ export type ClientMessageUnion =
   | CancelPairing
   | RemoveRemoteDevice
   | SetPhonePermission
+  | SetDeviceTrust
   | DismissScheduleProposal
   | WorkerStop
   | PreviewMcpImport
@@ -1679,6 +1696,7 @@ export type ClientMessageUnion =
   | ListMachines
   | ReconnectMachine
   | ListJobs
+  | GetCodeFeed
   | SaveJob
   | DeleteJob
   | ParseJob
@@ -2755,6 +2773,11 @@ export interface SetupState extends DaemonEvent {
   phone_permissions?: Record<string, PhonePermissionState>;
   /** UPGRADE-02: the permissions file was saved by a newer TST Desk. */
   phone_permissions_newer?: boolean;
+  /** TD-5441: device-trust.yaml was saved by a newer TST Desk; no device holds full trust. */
+  device_trust_newer?: boolean;
+  /** TD-5441: the paired device reading this holds full trust. Absent from a
+   *  frame sent to every phone at once; the computer's window reads false. */
+  this_device_full_trust?: boolean;
   // TD-4701: hold-to-talk. Additive, default off. The URL never arrives.
   speech_enabled?: boolean;
   speech_ready?: boolean;
@@ -2844,6 +2867,9 @@ export interface RemoteDeviceSummary {
   kind?: "phone" | "machine";
   /** TD-5279: MCP servers this device added or changed that are still listed. */
   mcp_servers_added?: string[];
+  /** TD-5441: the computer gave this device full trust, and when. */
+  full_trust?: boolean;
+  full_trust_since?: string | null;
 }
 
 /** One phone permission (TD-5279). `enabled` is "may a phone use it right now". */
@@ -4020,6 +4046,54 @@ export interface MicrosoftStatus extends DaemonEvent {
 }
 
 /** Google connector snapshot (TD-4854). Connection-scoped. No token, no secret, no auth code. */
+export type CodeFeedState = "running" | "waiting" | "blocked" | "paused" | "done";
+export type CodeFeedEventKind = "milestone" | "report" | "needs_you" | "window" | "note";
+
+/** One project card from `cards/<id>.json` (TD-5440). `updated` is UTC ending in Z. */
+export interface CodeFeedCard {
+  id: string;
+  title: string;
+  order?: number;
+  state?: CodeFeedState | null;
+  owner?: string;
+  where?: string;
+  now?: string;
+  next?: string;
+  needs_you?: string;
+  updated?: string | null;
+}
+
+/** One line of `events.jsonl` (TD-5440). */
+export interface CodeFeedEntry {
+  ts: string;
+  card: string;
+  kind?: CodeFeedEventKind;
+  text: string;
+  source?: string;
+}
+
+/** A feed file, or lines of one, that could not be read (TD-5440). */
+export interface CodeFeedProblem {
+  file: string;
+  reason: string;
+}
+
+/** The Code feed (TD-5440). Seq fixed at 1. `events` are newest first.
+ *  `machine` is null for this computer, else the paired computer the hub
+ *  copied it from; `unsupported` says that computer has no Code feed. */
+export interface CodeFeed extends DaemonEvent {
+  type: "code_feed";
+  folder?: string;
+  available?: boolean;
+  cards?: CodeFeedCard[];
+  events?: CodeFeedEntry[];
+  problems?: CodeFeedProblem[];
+  read_at?: string | null;
+  machine?: string | null;
+  machine_name?: string | null;
+  unsupported?: boolean;
+}
+
 export interface GoogleStatus extends DaemonEvent {
   type: "google_status";
   enabled?: boolean;
@@ -4133,6 +4207,7 @@ export type DaemonEventUnion =
   | DesignHit
   | CuPermissions
   | JobList
+  | CodeFeed
   | JobRuns
   | JobDraftReply
   | JobTemplates

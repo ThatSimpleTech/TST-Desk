@@ -1,0 +1,141 @@
+<script lang="ts">
+	// "Give <device> full trust?" (TD-5441). On the computer only: the daemon
+	// takes the grant from nowhere else. It names every act full trust opens
+	// before anything is sent; taking it away needs no dialog, because that
+	// only narrows.
+	import { modal } from '../modal';
+	import { setDeviceTrust } from '../settings.svelte.js';
+	import { FULL_TRUST_ACTS, fullTrustCopy } from '../device-trust';
+	import type { RemoteDeviceSummary } from '../protocol';
+
+	let { device, onclose }: { device: RemoteDeviceSummary; onclose: () => void } = $props();
+
+	let copy = $derived(fullTrustCopy(device.name));
+
+	function give(): void {
+		setDeviceTrust(device.id, true);
+		onclose();
+	}
+
+	function onKeydown(event: KeyboardEvent): void {
+		if (event.key !== 'Escape') return;
+		event.stopPropagation();
+		onclose();
+	}
+</script>
+
+<div
+	class="overlay"
+	role="dialog"
+	tabindex="-1"
+	aria-modal="true"
+	aria-label={copy.title}
+	onkeydown={onKeydown}
+	use:modal={{ onclose }}
+>
+	<div class="card">
+		<h2 class="title">{copy.title}</h2>
+		<p class="body">{copy.lead}</p>
+		<ul class="points" aria-label="What full trust allows">
+			{#each FULL_TRUST_ACTS as act (act.key)}
+				<li>{act.words}</li>
+			{/each}
+		</ul>
+		<ul class="points notes">
+			{#each copy.points as point (point)}
+				<li>{point}</li>
+			{/each}
+		</ul>
+		<p class="body">{copy.advice}</p>
+		<div class="actions">
+			<!-- svelte-ignore a11y_autofocus -->
+			<button class="btn btn--primary" type="button" autofocus onclick={onclose}>Keep as is</button>
+			<button class="btn btn--danger" type="button" onclick={give}>Give full trust</button>
+		</div>
+	</div>
+</div>
+
+<style>
+	.overlay {
+		position: fixed;
+		inset: 0;
+		z-index: var(--z-modal);
+		display: grid;
+		place-items: center;
+		background: rgb(0 0 0 / 0.28);
+	}
+
+	.card {
+		width: min(32rem, 92vw);
+		max-height: 90vh;
+		overflow-y: auto;
+		background: var(--color-lifted);
+		border: 1px solid var(--color-hairline);
+		border-radius: var(--radius-lg);
+		box-shadow: var(--shadow-lg);
+		padding: var(--space-5);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-3);
+	}
+
+	.title {
+		margin: 0;
+		font-size: var(--text-lg);
+		font-weight: var(--weight-semibold);
+		color: var(--color-ink);
+	}
+
+	.body,
+	.points {
+		margin: 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink);
+		line-height: 1.5;
+	}
+
+	.points {
+		padding-left: var(--space-5);
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-1);
+	}
+
+	.notes {
+		color: var(--color-ink-secondary);
+	}
+
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: var(--space-2);
+		justify-content: flex-end;
+		margin-top: var(--space-2);
+	}
+
+	.btn {
+		font-size: var(--text-sm);
+		font-weight: var(--weight-medium);
+		padding: var(--space-2) var(--space-3);
+		border-radius: var(--radius-md);
+		border: 1px solid var(--color-hairline);
+		background: transparent;
+		color: var(--color-ink);
+		cursor: pointer;
+	}
+
+	.btn--primary {
+		background: var(--color-accent);
+		border-color: var(--color-accent);
+		color: var(--color-on-accent);
+	}
+
+	.btn--primary:hover {
+		background: var(--color-accent-hover);
+	}
+
+	.btn--danger {
+		color: var(--color-err);
+		border-color: var(--color-err);
+	}
+</style>
