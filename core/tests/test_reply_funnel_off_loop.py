@@ -350,6 +350,20 @@ async def test_an_error_reply_waits_behind_an_older_push(
     assert conn not in daemon.ws_server._send_lines
 
 
+@pytest.mark.parametrize("size", [100, SCRUB_OFF_LOOP_CHARS + 200])
+async def test_any_object_can_be_the_connection(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    # CI: a caller passed a bare object(), which can't be weakly referenced,
+    # and the send line raised TypeError. Its reply is scrubbed and returned.
+    threads = _record_scrubs(monkeypatch)
+    connection = object()
+    out = await daemon._scrub_reply(_frame(f"my token is {TOKEN} " + "x" * size), connection)
+    assert TOKEN not in out
+    assert len(threads) == 1
+    assert connection not in daemon.ws_server._send_lines
+
+
 async def test_a_large_get_code_feed_reply_still_goes_through_the_funnel(
     tmp_path: Path, daemon: Daemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:

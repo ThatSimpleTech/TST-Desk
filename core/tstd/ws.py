@@ -32,7 +32,6 @@ import asyncio
 import contextlib
 import json
 import secrets
-import weakref
 from collections import deque
 from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
@@ -219,11 +218,11 @@ class WebSocketServer:
         # Connections past the handshake — the only ones a ping is meaningful
         # to, and the only ones that ever receive one.
         self._handshaken: set[ServerConnection] = set()
-        # Each connection's line of frames waiting to be sent (TD-5446); a
-        # connection with nothing waiting has no line.
-        self._send_lines: weakref.WeakKeyDictionary[Any, deque[_Place]] = (
-            weakref.WeakKeyDictionary()
-        )
+        # Each connection's line of frames waiting to be sent (TD-5446). A
+        # line exists only while a frame waits: it is dropped when it empties
+        # and on disconnect. A plain dict, not a weak one: a caller's
+        # connection may be any object, such as a bare object().
+        self._send_lines: dict[Any, deque[_Place]] = {}
         self._handshake_timeout = handshake_timeout
         self._message_handler = message_handler
         self._on_disconnect = on_disconnect
