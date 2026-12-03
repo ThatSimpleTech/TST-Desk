@@ -93,7 +93,9 @@ class FeedError(ValueError):
 
     A problem reason never echoes a value from the folder (TD-5445): a bad field
     can hold anything, a private key included, and the scrubber can miss part of
-    one. Raise this with fixed text only; :func:`_reason` shows nothing else.
+    one. Raise this with fixed text only. Besides this class's text, :func:`_reason`
+    shows only field names, fixed words per validation error, the OS's own error
+    text and json's fixed messages.
     """
 
 
@@ -205,26 +207,43 @@ _INVALID: Final[dict[str, str]] = {
 }
 
 
+#: json's messages, by their fixed start (json.decoder / json.scanner).
+_JSON_MESSAGES: Final[tuple[str, ...]] = (
+    "Expecting value",
+    "Expecting property name enclosed in double quotes",
+    "Expecting ':' delimiter",
+    "Expecting ',' delimiter",
+    "Unterminated string starting at",
+    "Invalid control character",
+    "Invalid \\uXXXX escape",
+    "Invalid \\escape",
+    "Extra data",
+    "Illegal trailing comma before end of array",
+    "Illegal trailing comma before end of object",
+)
+
+
 def _reason(error: Exception) -> str:
     """Why a file could not be read: which field and what's wrong, never a value
     from the folder (TD-5445), and no path (TD-5440 review 4)."""
     if isinstance(error, ValidationError):
         first = error.errors()[0]
-        where = ".".join(str(part) for part in first["loc"]) or "file"
+        where = ".".join(str(part) for part in first["loc"])
         own = first.get("ctx", {}).get("error")
         what = (
             str(own) if isinstance(own, FeedError) else _INVALID.get(first["type"], "isn't valid")
         )
-        return f"{where}: {what}"
+        return f"{where}: {what}" if where else what
     if isinstance(error, OSError):
         # An OSError's str() carries the absolute path; its strerror doesn't.
         return error.strerror or type(error).__name__
     if isinstance(error, FeedError):
         return str(error)
     if isinstance(error, json.JSONDecodeError):
-        # json's own words ("Expecting value"), up to the colon after which a few
-        # say which characters they mean ("Invalid \\escape: ..."), and where.
-        return f"{error.msg.split(':')[0]}: line {error.lineno} column {error.colno}"
+        # json's own fixed words, and where; never the rest of its message, which can
+        # quote the characters it means ("Invalid \\escape: 'x'").
+        what = next((m for m in _JSON_MESSAGES if error.msg.startswith(m)), "isn't valid JSON")
+        return f"{what}: line {error.lineno} column {error.colno}"
     if isinstance(error, UnicodeDecodeError):
         return "isn't UTF-8 text"
     return type(error).__name__
@@ -279,7 +298,13 @@ def _open_regular(path: Path, root: Path, max_bytes: int | None) -> int:
 def _read_card(path: Path, root: Path) -> tuple[CodeFeedCard, list[str]]:
     """The card, and the names of any fields cut to their cap."""
     with os.fdopen(_open_regular(path, root, CARD_FILE_BYTES), "rb") as handle:
-        raw: Any = json.loads(handle.read(CARD_FILE_BYTES + 1).decode("utf-8"))
+        text = handle.read(CARD_FILE_BYTES + 1).decode("utf-8")
+    try:
+        raw: Any = json.loads(text)
+    except json.JSONDecodeError:
+        raise
+    except ValueError:  # Python's cap on integer digits; its message quotes nothing useful
+        raise FeedError("holds a number too long to read") from None
     card = _CardFile.model_validate(raw)
     if card.id != path.stem:
         raise FeedError("id does not match the file name")

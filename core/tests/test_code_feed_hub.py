@@ -178,16 +178,18 @@ async def test_one_request_in_flight_when_the_computer_never_answers(
 async def test_the_hub_frame_shows_no_value_from_a_problem(
     bridge: Bridge, remote: FakeRemote, tmp_path: Path, kind: str
 ) -> None:
-    # TD-5445: the other computer's problems reach this computer's viewers as they are.
+    # TD-5445: the other computer's problems (made by this same read_feed) reach this
+    # computer's viewers as they are; the hub adds nothing from the folder.
     from tests.test_code_feed import MARKERS, SECRETS, secret_folder
     from tstd.code_feed import read_feed
 
     folder = tmp_path / "other-computer-feed"
-    secret_folder(folder, SECRETS[kind])
+    count = secret_folder(folder, SECRETS[kind])
     remote.feed = read_feed(folder).model_dump(mode="json")
     viewer = _Viewer()
     bridge.viewer_connected(viewer)
     await eventually(lambda: bool(viewer.feeds()))
     (feed,) = viewer.feeds()
-    assert len(feed["problems"]) == 8
-    assert not any(m in json.dumps(feed) for m in MARKERS)
+    assert len(feed["problems"]) == count
+    shown = json.dumps(feed)
+    assert not any(m in shown for m in MARKERS) and "[REDACTED]" not in shown

@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -854,8 +855,8 @@ def test_a_line_is_measured_as_written_spaces_included(tmp_path: Path) -> None:
 
 # ── TD-5445: a problem reason never echoes a value ────────────────────────
 
-# Each secret carries a marker; no frame may show a marker anywhere. The first
-# PEM block is the shape the scrubber misses (escaped newlines, no END line).
+# Each secret carries a marker; no reason or frame may show a marker anywhere. The
+# first PEM block is the shape the scrubber misses (escaped newlines, no END line).
 SECRETS: dict[str, str] = {
     "pem_escaped": "-----BEGIN RSA PRIVATE KEY-----\\nMIIEpemBODYmarkerA0b1C2d3E4\\nf5G6h7",
     "pem": "-----BEGIN RSA PRIVATE KEY-----\nMIIEpemBODYmarkerA0b1C2d3E4\nf5G6h7",
@@ -863,52 +864,109 @@ SECRETS: dict[str, str] = {
     "bearer": "Bearer BEARERmarker0123456789abcdef",
 }
 MARKERS = ("pemBODYmarker", "APIKEYmarker", "BEARERmarker")
+_GOOD_LINE = {"ts": "2026-12-02T13:04:42Z", "card": "c-1", "text": "fine"}
+
+# Every way a card or an events line can fail, each holding the secret where it can,
+# and the reason it must give: which field and what's wrong, nothing from the file.
+CARD_CASES: dict[str, tuple[Callable[[str], str], str]] = {
+    "format": (
+        lambda s: json.dumps(_card(id="c", format=s)),
+        "format: isn't one of the allowed values",
+    ),
+    "id": (
+        lambda s: json.dumps(_card(id=s)),
+        "id: must be 1-64 of a-z, 0-9 and '-', starting with a letter or digit",
+    ),
+    "id_vs_name": (
+        lambda s: json.dumps(_card(id="other", now=s)),
+        "id does not match the file name",
+    ),
+    "title_missing": (
+        lambda s: json.dumps({"format": 1, "id": "c", "now": s}),
+        "title: is missing",
+    ),
+    "title_empty": (lambda s: json.dumps(_card(id="c", title="", now=s)), "title: is empty"),
+    "title_not_text": (lambda s: json.dumps(_card(id="c", title={s: s})), "title: isn't text"),
+    "order": (lambda s: json.dumps(_card(id="c", order=s)), "order: isn't a whole number"),
+    "order_too_long": (
+        lambda s: json.dumps(_card(id="c", now=s))[:-1] + ', "order": ' + "9" * 5000 + "}",
+        "holds a number too long to read",
+    ),
+    "state": (
+        lambda s: json.dumps(_card(id="c", state=s)),
+        "state: isn't one of the allowed values",
+    ),
+    "updated": (lambda s: json.dumps(_card(id="c", updated=s)), "updated: isn't an ISO-8601 time"),
+    "not_json": (
+        lambda s: "{" + s,
+        "Expecting property name enclosed in double quotes: line 1 column 2",
+    ),
+    "not_an_object": (lambda s: json.dumps([s]), "isn't a JSON object"),
+}
+LINE_CASES: dict[str, tuple[Callable[[str], str], str]] = {
+    "ts": (lambda s: json.dumps({**_GOOD_LINE, "ts": s}), "ts: isn't an ISO-8601 time"),
+    "kind": (
+        lambda s: json.dumps({**_GOOD_LINE, "kind": s}),
+        "kind: isn't one of the allowed values",
+    ),
+    "card": (lambda s: json.dumps({**_GOOD_LINE, "card": {s: s}}), "card: isn't text"),
+    "source": (lambda s: json.dumps({**_GOOD_LINE, "source": [s]}), "source: isn't text"),
+    "text_empty": (lambda s: json.dumps({**_GOOD_LINE, "text": "", "source": s}), "text: is empty"),
+    "text_missing": (lambda s: json.dumps({"ts": _GOOD_LINE["ts"], "card": s}), "text: is missing"),
+    "not_json": (lambda s: "{" + json.dumps(s), "isn't valid JSON"),
+    "not_an_object": (lambda s: json.dumps(s), "isn't a JSON object"),
+}
+
+
+def _clean(text: str) -> bool:
+    """Nothing of a secret, and nothing echoed for the scrubber to have caught."""
+    return not any(m in text for m in MARKERS) and "[REDACTED]" not in text
+
+
+@pytest.mark.parametrize("secret", sorted(SECRETS))
+@pytest.mark.parametrize("case", sorted(CARD_CASES))
+def test_a_card_problem_names_the_field_never_the_value(
+    tmp_path: Path, case: str, secret: str
+) -> None:
+    make, reason = CARD_CASES[case]
+    (tmp_path / "cards").mkdir()
+    (tmp_path / "cards" / "c.json").write_text(make(SECRETS[secret]), encoding="utf-8")
+    (problem,) = read_feed(tmp_path).problems
+    assert (problem.file, problem.reason) == ("cards/c.json", reason)
+    assert _clean(problem.reason)
+
+
+@pytest.mark.parametrize("secret", sorted(SECRETS))
+@pytest.mark.parametrize("case", sorted(LINE_CASES))
+def test_an_events_problem_names_the_field_never_the_value(
+    tmp_path: Path, case: str, secret: str
+) -> None:
+    make, reason = LINE_CASES[case]
+    (tmp_path / "events.jsonl").write_text(make(SECRETS[secret]) + "\n", encoding="utf-8")
+    (problem,) = read_feed(tmp_path).problems
+    assert (problem.file, problem.reason) == ("events.jsonl", f"1 line: {reason}")
+    assert _clean(problem.reason)
 
 
 def secret_folder(folder: Path, secret: str) -> int:
-    """A card or line made unreadable by *secret* in each field that can fail; how many."""
-    cards = {
-        "format": _card(id="c-format", format=secret),
-        "id": _card(id=secret),
-        "order": _card(id="c-order", order=secret),
-        "state": _card(id="c-state", state=secret),
-        "updated": _card(id="c-updated", updated=secret),
-    }
-    for field, card in cards.items():
-        write_card(folder, card, name=f"c-{field}")
-    (folder / "cards" / "c-json.json").write_text("{" + secret, encoding="utf-8")
-    (folder / "cards" / "c-list.json").write_text(json.dumps([secret]), encoding="utf-8")
-    good = {"ts": "2026-12-02T13:04:42Z", "card": "c-1", "text": "fine"}
-    lines = [
-        {**good, "ts": secret},
-        {**good, "kind": secret},
-        {**good, "text": ""},
-    ]
-    with (folder / "events.jsonl").open("w", encoding="utf-8") as handle:
-        for line in lines:
-            handle.write(json.dumps(line) + "\n")
-        handle.write("{" + json.dumps(secret) + "\n")
-        handle.write(json.dumps(secret) + "\n")
-    return len(cards) + 2
+    """Every failing card and events line, each holding *secret*; returns how many
+    problems the feed lists (one per card, one for all the events lines)."""
+    (folder / "cards").mkdir(parents=True, exist_ok=True)
+    for case, (make, _reason) in CARD_CASES.items():
+        name = "c" if case == "id_vs_name" else f"c-{case.replace('_', '-')}"
+        text = make(secret)
+        if case not in ("id", "id_vs_name", "not_json", "not_an_object", "order_too_long"):
+            text = text.replace('"id": "c"', f'"id": "{name}"')
+        (folder / "cards" / f"{name}.json").write_text(text, encoding="utf-8")
+    lines = [make(secret) for make, _reason in LINE_CASES.values()]
+    (folder / "events.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return len(CARD_CASES) + 1
 
 
-@pytest.mark.parametrize("kind", sorted(SECRETS))
-def test_no_problem_reason_echoes_a_value(tmp_path: Path, kind: str) -> None:
-    bad_cards = secret_folder(tmp_path, SECRETS[kind])
-    feed = read_feed(tmp_path)
-    assert len([p for p in feed.problems if p.file.startswith("cards/")]) == bad_cards
-    assert [p.reason for p in feed.problems if p.file == "events.jsonl"] == [
-        "5 lines: ts: isn't an ISO-8601 time"
-    ]
-    for problem in feed.problems:
-        assert not any(m in problem.reason for m in MARKERS), problem
-        assert "[REDACTED]" not in problem.reason  # nothing echoed for the scrubber to catch
-
-
-@pytest.mark.parametrize("kind", sorted(SECRETS))
-async def test_no_frame_shows_a_value_from_a_problem(tmp_path: Path, kind: str) -> None:
+@pytest.mark.parametrize("secret", sorted(SECRETS))
+async def test_no_frame_shows_a_value_from_a_problem(tmp_path: Path, secret: str) -> None:
     daemon = Daemon(data_dir=tmp_path / "data")
-    secret_folder(tmp_path / "data" / "code-feed", SECRETS[kind])
+    count = secret_folder(tmp_path / "data" / "code-feed", SECRETS[secret])
     phone, window = _Conn(), _Conn()
     peers = daemon.ws_server._peers
     peers[phone] = PeerView(remote=True, machine=False, viewer=True, phone=True)  # type: ignore[index]
@@ -917,7 +975,8 @@ async def test_no_frame_shows_a_value_from_a_problem(tmp_path: Path, kind: str) 
         for conn in (window, phone):
             frame = await _ask(daemon, conn)
             feed = parse_daemon_event(frame)
-            assert isinstance(feed, CodeFeed) and len(feed.problems) == 8
-            assert not any(m in frame for m in MARKERS)
+            assert isinstance(feed, CodeFeed) and len(feed.problems) == count
+            assert not feed.cards and not feed.events  # every card and line was bad
+            assert _clean(frame)
     finally:
         await daemon._shutdown()
