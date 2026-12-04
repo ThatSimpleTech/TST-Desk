@@ -427,9 +427,17 @@ SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
 # (capitals, digits, underscores) so code the agent reads, such as
 # ``token = get_token()``, is left alone, and a reference (``$VAR``,
 # ``${VAR}``) or a call is never taken for a value.
+#
+# TD-5454: the name is read once. Written as "[A-Z][A-Z0-9_]*WORD[A-Z0-9_]*",
+# a long name with many credential words and no "=" ("TOKEN" 8,000 times,
+# 5 s) tried every word in it against every end. The name's characters can't
+# be "=", ":" or a space, so a name is always the whole run: a lookahead finds
+# a credential word in it after its first letter, and the run is read once.
+# It matches exactly what the regex before it did (tests/test_security_suite.py).
+_SECRET_NAME_WORDS = r"(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY)"
 _SECRET_ASSIGNMENT = re.compile(
-    r"\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY)"
-    r"[A-Z0-9_]*\s*[=:]\s*[\"']?)(?![$({\[<])([^\s\"'(){}\[\],;&]{4,})"
+    rf"\b(?=[A-Z][A-Z0-9_]*?{_SECRET_NAME_WORDS})"
+    r"([A-Z][A-Z0-9_]*+\s*[=:]\s*[\"']?)(?![$({\[<])([^\s\"'(){}\[\],;&]{4,})"
 )
 # TD-5450: the same, right after an escaped line break or tab ("a\nDB_PASSWORD=…"),
 # where "\b" doesn't hold. Found on the text itself, beside main's rules

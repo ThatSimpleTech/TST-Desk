@@ -16224,6 +16224,13 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 **Size:** 1 · **Status:** Done
 
+### TD-5454 — Scrubber: the upper-case secret-name rule reads a name once
+
+- [x] The rule for env-style names (`DB_PASSWORD=…`, `API_TOKEN: "…"`) tried every credential word in a long upper-case name against every place the name could end, so a run with many such words and no `=` was quadratic: 5 s for 8,000 `TOKEN`, minutes for 128,000. Every reply's scrub runs this rule, and since TD-5450 so does its copy for names after an escaped line break. A lookahead now finds a credential word after the name's first letter and the name is read once; a name is always the whole run, since `=`, `:` and spaces can't be in it. 128,000 `TOKEN` take a third of a second.
+- [x] It finds exactly what the regex before it found, after a word boundary and after an escaped line break alike: kept in the tests and checked there on 20,000 seeded texts; a longer fuzz outside the repo (1,000,000 texts) and the review's (200,000, with Unicode word characters and spaces) found no difference either.
+
+**Size:** 1 · **Status:** Done
+
 ### TD-5451 — Scrubber: a private key streamed in chunks, and the last PEM shapes
 
 - [x] A reply, its thinking and a command's output reach the event log a chunk at a time, and each chunk was scrubbed alone: a key whose BEGIN line came in one chunk showed every body line in the chunks after it. Now, once a key's BEGIN line has come in a stream (a model response's text, its thinking, a command's stdout or stderr), the stream holds what follows until the key's END line, the stream's end (the turn's end; the command's result; the reply's own tool call) or 16 KB, and scrubs what it held in one piece, exactly as the whole text would be scrubbed (`KeyStreams`). Before that, each chunk is scrubbed as it comes, but for a line's end that may start a BEGIN line. A chunk held back whole adds no event; a stream's held text and the event that ends it go in together; a withdrawn response loses what it held. Text after a BEGIN line shows when its key ends, its stream ends or 16 KB pass.
