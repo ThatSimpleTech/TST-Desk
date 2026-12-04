@@ -11,16 +11,29 @@ Every key here is made up; the BEGIN lines are built so no file holds one whole.
 
 from __future__ import annotations
 
+import asyncio
 import json
+import random
 import re
+import string
 import time
 from collections.abc import Callable, Iterator
+from typing import Literal
 
 import pytest
 
-from tstd.logging import REDACTED, redact_secrets, secret_spans
-from tstd.protocol import AssistantDelta, ShellOutput, ToolResult, scrub_wire_json
-from tstd.session import _redact_event
+from tstd.logging import REDACTED, KeyStreams, redact_secrets, secret_spans
+from tstd.protocol import (
+    AssistantDelta,
+    AssistantRetract,
+    DaemonEvent,
+    ShellOutput,
+    ToolCall,
+    ToolResult,
+    TurnComplete,
+    scrub_wire_json,
+)
+from tstd.session import SessionEventLog, _redact_event
 
 DASHES = "-" * 5
 BODY = [
@@ -206,6 +219,45 @@ SHAPES: dict[str, str] = {
         "---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----", "", ['Comment: "rsa-key-1"'], end=False
     ),
 }
+
+
+def _with_begin(text: str, begin_line: str) -> str:
+    return text.replace(begin("RSA "), begin_line, 1)
+
+
+# Found later (TD-5451): log and container line prefixes, PHP and PowerShell
+# strings, XML lines, a mixed-case header, spaces before the closing dashes,
+# and a one-line key whose last run has no digit, "+" or "/".
+LETTERS = "kqhkiGwBAQEFAASCBKcwggSjAgEAAoIBAQCsecretLINEtwoLetters"
+GRAMS |= {LETTERS[i : i + 8] for i in range(len(LETTERS) - 7)}
+_PY_LOG = "2026-12-03 10:00:00,123 INFO app: "
+SHAPES.update(
+    {
+        "Python log format, no END": pem("RSA ", "\n", end=False, prefix=_PY_LOG),
+        "PHP string concat, no END": pem("RSA ", '\\r\\n" .\n    "', end=False),
+        "PHP string concat on one line, no END": pem("RSA ", '\\n" . "', end=False),
+        "PowerShell `n, no END": pem("RSA ", "`n", end=False),
+        "PowerShell `r`n, no END": pem("RSA ", "`r`n", end=False),
+        "<line> elements, no END": "\n".join(
+            f"<line>{line}</line>" for line in pem("RSA ", "\n", end=False).splitlines()
+        )
+        + "\n",
+        "mixed-case header, no END": _with_begin(
+            pem("RSA ", "\n", end=False), f"{DASHES}Begin RSA Private Key{DASHES}"
+        ),
+        "mixed-case header and END line": _with_begin(
+            pem("RSA ", "\n"), f"{DASHES}Begin RSA Private Key{DASHES}"
+        ).replace(f"{DASHES}END RSA PRIVATE KEY{DASHES}", f"{DASHES}End RSA Private Key{DASHES}"),
+        "compose v1 prefix, no END": pem("RSA ", "\n", end=False, prefix="app_1  | "),
+        "spaces before the closing dashes, no END": _with_begin(
+            pem("RSA ", "\n", end=False), f"{DASHES}BEGIN RSA PRIVATE KEY  {DASHES}"
+        ),
+        "one line, letters-only run, no END": pem(
+            "RSA ", " ", end=False, body=[BODY[0], LETTERS, BODY[2]]
+        ),
+        "letters-only line, no END": pem("RSA ", "\n", end=False, body=[BODY[0], LETTERS, BODY[2]]),
+    }
+)
 # How output limits end a text they cut: nothing, a closing quote, an ellipsis, a note.
 ENDINGS = ["", '"', "…", "\n[output truncated]", " (truncated)"]
 
@@ -221,7 +273,7 @@ def _wire_escaped(text: str) -> str:
 
 def _cut_short(text: str) -> Iterator[str]:
     """*text* cut at every point after its BEGIN line, each way a cut can end."""
-    start = re.search(r"(?i)KEY(?: BLOCK)?-----|KEY ----", text).end()  # type: ignore[union-attr]
+    start = re.search(r"(?i)KEY(?: BLOCK)? *-----|KEY ----", text).end()  # type: ignore[union-attr]
     for at in range(start, len(text) + 1):
         for ending in ENDINGS:
             yield text[:at] + ending
@@ -826,3 +878,550 @@ def test_text_that_changes_length_when_lower_cased_never_raises(text: str) -> No
     # Re-review 2: with "İ" in the text, "secret" hid "secret_key"; the same
     # text with "I" is masked the same way.
     assert out.replace("İ", "I") == redact_secrets(text.replace("İ", "I"))
+
+
+# ── A key streamed in chunks (TD-5451) ───────────────────────────────────
+# A reply or a command's output reaches the event log a chunk at a time. Each
+# chunk was scrubbed alone, so a key whose BEGIN line came in one chunk showed
+# every body line after it.
+# Chunks of one character, for the shapes whose separators run over several
+# characters; every shape streams in chunks of 5 and 64.
+STREAMED_BY_ONE = [
+    "RSA, real newlines, END",
+    "escaped \\n, no END",
+    "service-account JSON",
+    "one line, spaces for newlines, no END",
+    "numbered lines (cat -n), no END",
+    "SSH2 private key, no END",
+    "source string per line, no END",
+    "source string concat, no END",
+    "ANSI coloured lines, no END",
+    "shell line continuation, no END",
+    "PHP string concat, no END",
+    "Python log format, no END",
+]
+
+
+def _chunks(text: str, size: int) -> list[str]:
+    return [text[i : i + size] for i in range(0, len(text), size)]
+
+
+def _turn_complete() -> DaemonEvent:
+    return TurnComplete(seq=1, session_id="s1", tokens=0, cost=0, tier="brain", duration=0)
+
+
+async def _streamed(kind: str, chunks: list[str]) -> str:
+    """*chunks* through the event log as a reply or a command's output, ended
+    as a stream ends (the turn, or the tool's result), shown as a client sees it."""
+    log = SessionEventLog()
+    for chunk in chunks:
+        if kind == "reply":
+            await log.add(AssistantDelta(seq=1, session_id="s1", delta=chunk, response_id="r1"))
+        else:
+            await log.add(
+                ShellOutput(seq=1, session_id="s1", tool_call_id="t1", stream="stdout", chunk=chunk)
+            )
+    if kind == "reply":
+        await log.add(_turn_complete())
+    else:
+        await log.add(
+            ToolResult(seq=1, session_id="s1", tool_call_id="t1", status="success", output="")
+        )
+    assert len(log._key_streams) == 0
+    return "".join(
+        e.delta if isinstance(e, AssistantDelta) else e.chunk
+        for e in log.events_from(0)
+        if isinstance(e, AssistantDelta | ShellOutput)
+    )
+
+
+@pytest.mark.parametrize(
+    ("shape", "size"),
+    [(shape, 1) for shape in STREAMED_BY_ONE] + [(shape, n) for shape in SHAPES for n in (5, 64)],
+)
+@pytest.mark.parametrize("kind", ["reply", "output"])
+async def test_a_key_streamed_in_chunks_never_shows(kind: str, shape: str, size: int) -> None:
+    text = SHAPES[shape] + "\nthat was the key"
+    shown = await _streamed(kind, _chunks(text, size))
+    assert not any(g in shown for g in GRAMS), shown
+    assert shown.endswith("\nthat was the key")  # the text after the key stays
+
+
+# The review's log prefixes (TD-5451): Python's default, Go, logback, Rust's
+# tracing, a Procfile runner, glog, logfmt, pytest, fluentd, a box-drawn column.
+LOG_PREFIXES = [
+    "INFO:root:",
+    "2026/12/03 10:00:00 ",
+    "2026-12-03 10:00:00.123 [main] INFO  c.e.App - ",
+    "2026-12-03T10:00:00.123Z  INFO app::module: ",
+    "web.1    | ",
+    "I1203 10:00:00.123456    1 main.go:42] ",
+    'level=info msg="',
+    "E   ",
+    "2026-12-03 10:00:00 +0000 [info]: ",
+    "  \u2502 ",
+]
+
+
+@pytest.mark.parametrize("prefix", LOG_PREFIXES)
+@pytest.mark.parametrize("end", [True, False], ids=["END", "no END"])
+async def test_a_key_behind_any_log_prefix_never_shows(prefix: str, end: bool) -> None:
+    text = pem("RSA ", "\n", end=end, prefix=prefix) + "\nafter"
+    for shown in [redact_secrets(text)] + [
+        await _streamed("output", _chunks(text, n)) for n in (1, 7, 64)
+    ]:
+        assert not any(g in shown for g in GRAMS), shown
+        assert shown.endswith("\nafter")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        begin() + "\n" * 300 + "\n".join(BODY) + "\n",
+        begin() + " " * 300 + "\n" + "\n".join(BODY) + "\n",
+        begin() + "\r\n" * 300 + "\r\n".join(BODY) + "\r\n",
+        begin() + "\n" + "".join(line.ljust(330) + "\n" for line in BODY),
+    ],
+    ids=["300 blank lines", "300 spaces", "300 CRLF lines", "lines padded to 330"],
+)
+async def test_padding_never_ends_a_streamed_key(text: str) -> None:
+    assert not any(g in redact_secrets(text) for g in GRAMS)
+    for n in (7, 64):
+        shown = await _streamed("output", _chunks(text, n))
+        assert not any(g in shown for g in GRAMS), shown
+
+
+def _held_most(text: str, size: int) -> tuple[int, float, str]:
+    """*text* through one stream in chunks of *size*: the most it held at
+    once, the seconds it took, and all it let go, its end included."""
+    streams, most, shown = KeyStreams(), 0, []
+    started = time.perf_counter()
+    for chunk in _chunks(text, size):
+        shown.append(streams.scrub("s", chunk))
+        most = max(most, len(streams._held.get("s", "")))
+    shown.append(streams.flush("s"))
+    return most, time.perf_counter() - started, "".join(shown)
+
+
+# What a stream holds is at most 16 KB and a chunk (the most after a BEGIN
+# line), and it is scrubbed once when it goes, not on every chunk: the time
+# is the whole-text scrub's, whatever the chunks.
+@pytest.mark.parametrize(
+    "text",
+    [
+        # about 13.8 KB: an RSA-16384 key is about 12.6 KB, the most a stream
+        # holds 16 KB
+        begin() + "\n" + " ".join(f"{line}{i:04d}" for i in range(200) for line in BODY[:1]),
+        begin() + "\nMIIEvQIBADANBgkq\n" + "a1\n" * 2000,
+        begin().replace(" ", "+") + "%0A" + "%2F".join("MIIEvQ0" for _ in range(3000)),
+    ],
+    ids=["one line, spaces", "short lines", "form-encoded, %2F"],
+)
+def test_what_a_stream_keeps_stays_small(text: str) -> None:
+    # The review: the whole text was kept and read again on every chunk, so a
+    # 13 KB key in 4-character chunks took 8 s.
+    most, seconds, shown = _held_most(text, 4)
+    assert most <= 16384 + 4, most
+    assert seconds < 5
+    assert not any(g in shown for g in GRAMS)
+
+
+@pytest.mark.parametrize("size", [1, 3, 4, 7, 40])
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"{begin()} base64encodedvalue here, and v2 of it.\nNext line of prose.\n",
+        f"{begin()}\npath/to/file_v2.txt is where it was.\n",
+        "- a list item -- and a dash run ---\nSome prose; x = a - b.\n"
+        f"{begin('')} marks where a key starts; keep that file out of git.\n"
+        "The next line is prose, about sha256 and base64 and v1.2.3.\n",
+    ],
+    ids=["words after BEGIN", "a path after BEGIN", "prose"],
+)
+@pytest.mark.parametrize("kind", ["reply", "output"])
+async def test_text_with_no_key_streams_as_the_whole_text_scrubs(
+    kind: str, text: str, size: int
+) -> None:
+    # The review: a chunk's end cut a word, and a cut word with a digit or "/"
+    # read as a key's last line cut short.
+    assert await _streamed(kind, _chunks(text * 2, size)) == redact_secrets(text * 2)
+
+
+@pytest.mark.parametrize("size", [1, 7, 64, 500])
+async def test_a_key_in_no_known_shape_goes_when_its_end_line_comes(size: int) -> None:
+    # Lines no rule reads as a key's: the whole text's BEGIN-to-END rule masks
+    # them, and a stream holds them back until END comes.
+    body = "\n".join(f"~~ {line} ~~" for line in BODY)
+    text = f"Here it is:\n{begin()}\n{body}\n{DASHES}END RSA PRIVATE KEY{DASHES}\nDone."
+    assert redact_secrets(text) == f"Here it is:\n{REDACTED}\nDone."
+    shown = await _streamed("output", _chunks(text, size))
+    assert not any(g in shown for g in GRAMS), shown
+    assert shown.startswith("Here it is:\n") and shown.endswith("\nDone.")
+
+
+async def test_one_mask_streamed_in_pieces_shows_once() -> None:
+    text = pem("RSA ", "\n", end=False) + "\nthat was the key"
+    shown = await _streamed("output", _chunks(text, 3))
+    assert shown == redact_secrets(text)
+
+
+async def test_held_text_goes_out_before_the_tool_call_that_ends_it() -> None:
+    log = SessionEventLog()
+    for chunk in [f"{begin()}\n", "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\nDone. Now the ", "tool"]:
+        await log.add(AssistantDelta(seq=1, session_id="s1", delta=chunk, response_id="r1"))
+    await log.add(ToolCall(seq=1, session_id="s1", tool_call_id="t1", name="fs_read", arguments={}))
+    kinds = [e.type for e in log.events_from(0)]
+    assert kinds[-1] == "tool_call"
+    reply = "".join(e.delta for e in log.events_from(0) if isinstance(e, AssistantDelta))
+    assert reply.endswith("Done. Now the tool")
+    assert "MIIEvQIB" not in reply
+
+
+async def test_a_key_on_stdout_while_stderr_interleaves() -> None:
+    text = pem("RSA ", "\n", end=False) + "\nthat was the key"
+    log = SessionEventLog()
+    for chunk in _chunks(text, 5):
+        for name, part in (("stdout", chunk), ("stderr", "warn ")):
+            await log.add(
+                ShellOutput(seq=1, session_id="s1", tool_call_id="t1", stream=name, chunk=part)
+            )
+    await log.add(
+        ToolResult(seq=1, session_id="s1", tool_call_id="t1", status="success", output="")
+    )
+    out = "".join(
+        e.chunk for e in log.events_from(0) if isinstance(e, ShellOutput) and e.stream == "stdout"
+    )
+    err = "".join(
+        e.chunk for e in log.events_from(0) if isinstance(e, ShellOutput) and e.stream == "stderr"
+    )
+    assert not any(g in out for g in GRAMS), out
+    # stderr's chunks come between stdout's: stdout holds on until its result,
+    # and comes out as its whole text is scrubbed; stderr stays as it was.
+    assert out == redact_secrets(text)
+    assert err == "warn " * len(_chunks(text, 5))
+
+
+async def test_a_withdrawn_response_loses_what_it_held() -> None:
+    log = SessionEventLog()
+    await log.add(
+        AssistantDelta(seq=1, session_id="s1", delta=f"{begin()}\nMIIE", response_id="r1")
+    )
+    await log.add(
+        AssistantRetract(seq=1, session_id="s1", response_id="r1", reason="stream_stalled")
+    )
+    assert len(log._key_streams) == 0
+    assert all(e.type != "assistant_delta" or "MIIE" not in e.delta for e in log.events_from(0))
+
+
+async def test_a_stream_is_forgotten_when_its_tool_or_turn_ends() -> None:
+    log = SessionEventLog()
+    head = f"{begin()}\nMIIEvQIB"
+    await log.add(
+        ShellOutput(seq=1, session_id="s1", tool_call_id="t1", stream="stdout", chunk=head)
+    )
+    await log.add(AssistantDelta(seq=1, session_id="s1", delta=head, response_id="r1"))
+    assert len(log._key_streams) == 2
+    await log.add(
+        ToolResult(seq=1, session_id="s1", tool_call_id="t1", status="success", output="")
+    )
+    assert len(log._key_streams) == 1
+    await log.add(_turn_complete())
+    assert len(log._key_streams) == 0
+
+
+@pytest.mark.parametrize(
+    "padding", ["\n", " ", "\t", "\r\n", "|", ", "], ids=["LF", "space", "tab", "CRLF", "|", ", "]
+)
+def test_padding_after_a_key_is_held_back_only_so_far(padding: str) -> None:
+    # The review: padding never ended the key, and all of it was held: a
+    # million blank lines held 1 MB and took 104 s.
+    text = begin() + "\n" + padding * (400_000 // len(padding)) + "after"
+    most, seconds, shown = _held_most(text, 4096)
+    assert most <= 16384 + 4096, most
+    assert seconds < 5
+    assert shown.endswith("after")  # the word after it stays
+
+
+def test_a_table_after_a_begin_line_is_kept_only_so_far() -> None:
+    # The review: rows that repeat a pattern no squeeze knows were all kept.
+    text = begin() + "\n" + "|        |        |\n" * 10_000
+    most, seconds, shown = _held_most(text, 4096)
+    assert most <= 16384 + 4096, most
+    assert seconds < 5
+    assert shown.endswith("|        |        |\n")
+
+
+QUOTED_LOG_LINES = {
+    "logfmt": lambda line: f'level=info msg="{line}"',
+    "slog": lambda line: f'time=2026-12-03T10:00:00Z level=INFO msg="{line}"',
+    "JSON lines": lambda line: '{"level": 30, "msg": "' + line + '"}',
+    "Python repr": lambda line: f"INFO:root:'{line}'",
+    "Go %q": lambda line: f'2026/12/03 10:00:00 "{line}"',
+    "logfmt with more fields": lambda line: f'level=info msg="{line}" caller=main.go:12',
+    "JSON lines, msg first": lambda line: '{"msg": "' + line + '", "level": 30}',
+}
+
+
+@pytest.mark.parametrize("shape", list(QUOTED_LOG_LINES))
+async def test_a_key_logged_line_by_line_in_quotes_never_shows(shape: str) -> None:
+    quote = QUOTED_LOG_LINES[shape]
+    text = "\n".join(quote(line) for line in [begin(), *BODY]) + "\nafter"
+    for shown in [redact_secrets(text)] + [
+        await _streamed("output", _chunks(text, n)) for n in (1, 7, 64)
+    ]:
+        assert not any(g in shown for g in GRAMS), shown
+        assert shown.endswith("\nafter")
+    # On the wire, inside a JSON string: escaped quotes and line breaks.
+    assert not any(g in redact_secrets(_wire_escaped(text)) for g in GRAMS)
+    # With another stream's chunk after each one, every chunk is let go at once.
+    log = SessionEventLog()
+    for chunk in _chunks(text, 3):
+        for name, part in (("stdout", chunk), ("stderr", ".")):
+            await log.add(
+                ShellOutput(seq=1, session_id="s1", tool_call_id="t1", stream=name, chunk=part)
+            )
+    out = "".join(
+        e.chunk for e in log.events_from(0) if isinstance(e, ShellOutput) and e.stream == "stdout"
+    )
+    assert not any(g in out for g in GRAMS), out
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "The file is at src/components/Button123",
+        "-rw------- 1 root root 1704 Dec  3 /etc/ssl/private/server2048",
+        "see the notes in src/server/tls/config2024",
+        "commit 3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2b",
+    ],
+)
+def test_a_line_after_a_begin_line_that_ends_in_a_path_or_hash_stays(line: str) -> None:
+    # The review: a log prefix taken as any words cost these lines.
+    assert redact_secrets(f"{begin()}\n{line}\n") == f"{REDACTED}\n{line}\n"
+    assert redact_secrets(f"{begin()}\n...\n{line}\n") == f"{REDACTED}\n...\n{line}\n"
+
+
+async def test_a_chunk_held_back_whole_adds_no_event() -> None:
+    log = SessionEventLog()
+    text = pem("RSA ", "\n", end=False) + "\nthat was the key"
+    for chunk in _chunks(text, 3):
+        await log.add(AssistantDelta(seq=1, session_id="s1", delta=chunk, response_id="r1"))
+    await log.add(_turn_complete())
+    deltas = [e.delta for e in log.events_from(0) if isinstance(e, AssistantDelta)]
+    assert all(deltas), deltas
+    assert "".join(deltas) == redact_secrets(text)
+
+
+async def test_every_stream_ends_with_the_turn() -> None:
+    log = SessionEventLog()
+    head = f"{begin()}\nMIIEvQIB"
+    await log.add(
+        ShellOutput(seq=1, session_id="s1", tool_call_id="bg", stream="stdout", chunk=head)
+    )
+    await log.add(_turn_complete())
+    assert len(log._key_streams) == 0
+    assert not log._stream_events
+
+
+# The third review (TD-5451).
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [f"10:00:0{i} INFO http: GET /api/v1/Accounts/ListAllTransactions{i}" for i in range(4)],
+        ["The file is at src/components/LoginButton/v2/IndexPage"],
+        ["export PYTHONPATH=/home/User/projects/MyApp/src/v2"],
+        ['level=info path="/api/v1/Accounts/ListAllTransactions7"'],
+    ],
+    ids=["log lines with paths", "a path", "an export", "a logfmt path"],
+)
+def test_a_log_line_that_ends_in_a_path_stays(lines: list[str]) -> None:
+    # The review: a log prefix before any long mixed-case run took lines main kept.
+    text = begin() + "\n" + "\n".join(lines) + "\nnext\n"
+    assert redact_secrets(text) == REDACTED + text[len(begin()) :]
+
+
+@pytest.mark.parametrize("body", [URL_BODY, SLASH_BODY], ids=["base64url", "with / and +"])
+@pytest.mark.parametrize("prefix", LOG_PREFIXES)
+def test_a_base64url_key_behind_a_log_prefix_never_shows(prefix: str, body: list[str]) -> None:
+    text = pem("RSA ", "\n", end=False, prefix=prefix, body=body) + "\nafter"
+    assert not any(g in redact_secrets(text) for g in GRAMS)
+
+
+async def test_stdout_reads_on_while_stderr_comes_between_its_chunks() -> None:
+    # The review: a grep over certificates, with "Permission denied" on stderr
+    # between stdout's chunks, came out as [REDACTED] pieces.
+    found = "".join(f"./certs/site{i}/server.pem:1:{begin()}\n" for i in range(5))
+    text = found + "./README.md:3:keep keys out of git\n./notes.txt:9:rotate yearly\n"
+    log = SessionEventLog()
+    for chunk in _chunks(text, 16):
+        await log.add(
+            ShellOutput(seq=1, session_id="s1", tool_call_id="t1", stream="stdout", chunk=chunk)
+        )
+        await log.add(
+            ShellOutput(
+                seq=1, session_id="s1", tool_call_id="t1", stream="stderr", chunk="denied\n"
+            )
+        )
+    await log.add(
+        ToolResult(seq=1, session_id="s1", tool_call_id="t1", status="success", output="")
+    )
+    out = "".join(
+        e.chunk for e in log.events_from(0) if isinstance(e, ShellOutput) and e.stream == "stdout"
+    )
+    assert out == redact_secrets(text)
+
+
+async def test_a_long_key_in_no_known_shape_goes_when_its_end_line_comes() -> None:
+    # The review: a body over 4,096 characters (an RSA-8192 key's size) showed.
+    body = "\n".join(f"~~ {BODY[i % 3]} ~~" for i in range(100))
+    text = f"{begin()}\n{body}\n{DASHES}END RSA PRIVATE KEY{DASHES}\nDone."
+    assert redact_secrets(text) == f"{REDACTED}\nDone."
+    shown = await _streamed("output", _chunks(text, 64))
+    assert not any(g in shown for g in GRAMS), shown
+    assert shown.endswith("\nDone.")
+
+
+async def test_a_streams_text_keeps_its_order_while_a_subscriber_waits() -> None:
+    # The third review's sequence: each stream's text comes out in its order.
+    # (A chunk of another stream no longer lets a stream's held text go, so
+    # this race can't arise; a stream's held text and the event that ends it
+    # also go in under one hold of the lock.)
+    log = SessionEventLog()
+
+    async def slow(_event: DaemonEvent, _log: object) -> None:
+        await asyncio.sleep(0.01)
+
+    def out(chunk: str, stream: Literal["stdout", "stderr"]) -> ShellOutput:
+        return ShellOutput(seq=1, session_id="s1", tool_call_id="t1", stream=stream, chunk=chunk)
+
+    log.subscribe(slow)
+    await log.add(out("e1 -", "stderr"))  # holds "-": it may start a BEGIN line
+    first = asyncio.create_task(log.add(out("o1 o2 -", "stdout")))
+    await asyncio.sleep(0.001)  # the first add() waits on the subscriber
+    second = asyncio.create_task(log.add(out("e2", "stderr")))
+    await asyncio.gather(first, second)
+    await log.add(
+        ToolResult(seq=1, session_id="s1", tool_call_id="t1", status="success", output="")
+    )
+    shown = log.events_from(0)
+    stdout = "".join(e.chunk for e in shown if isinstance(e, ShellOutput) and e.stream == "stdout")
+    stderr = "".join(e.chunk for e in shown if isinstance(e, ShellOutput) and e.stream == "stderr")
+    assert (stdout, stderr) == ("o1 o2 -", "e1 -e2")
+
+
+def test_a_key_split_by_other_spaces_stays_small() -> None:
+    # The review: no-break spaces between runs were never a line's end, so all
+    # of the key was kept and read again on every chunk.
+    text = begin() + "\n" + "\u00a0".join(f"{BODY[0]}{i:04d}" for i in range(200))
+    most, seconds, shown = _held_most(text, 7)
+    assert most <= 16384 + 7, most
+    assert seconds < 5
+    assert not any(g in shown for g in GRAMS)
+
+
+async def test_a_chunk_held_back_whole_returns_scrubbed() -> None:
+    log = SessionEventLog()
+    first = await log.add(
+        AssistantDelta(seq=1, session_id="s1", delta=begin()[:20], response_id="r1")
+    )
+    assert isinstance(first, AssistantDelta)
+    assert first.delta == ""
+
+
+@pytest.mark.parametrize("size", [1, 7, 64])
+async def test_a_key_behind_long_colour_codes_never_shows(size: int) -> None:
+    # Each line behind about 400 characters of colour codes: while they come
+    # in, the line has no key text yet, and that never ends the key.
+    colours = "\x1b[38;5;123m\x1b[48;5;12m\x1b[1m" * 12
+    text = begin() + "\n" + "\n".join(colours + line for line in BODY) + "\nafter"
+    shown = await _streamed("output", _chunks(text, size))
+    assert not any(g in shown for g in GRAMS), shown
+
+
+# The fifth review (TD-5451).
+@pytest.mark.parametrize("size", [64, 4096])
+async def test_a_key_after_a_long_window_never_shows(size: int) -> None:
+    # A grep hit's BEGIN line opened the window, 16 KB of other output filled
+    # it, and the whole key after it showed past the cut.
+    key = pem("RSA ", "\n")
+    text = f"./a.pem:1:{begin()}\n" + "./b.txt: nothing to see here\n" * 560 + key + "after\n"
+    assert not any(g in redact_secrets(text) for g in GRAMS)
+    shown = await _streamed("output", _chunks(text, size))
+    assert not any(g in shown for g in GRAMS), shown[-600:]
+    assert shown == redact_secrets(text)
+
+
+@pytest.mark.parametrize("size", [64, 4096])
+async def test_many_keys_cut_short_one_after_another_never_show(size: int) -> None:
+    # `head -n 31 keys/*.pem` over 12 RSA-4096 keys: each cut short after 30
+    # lines, 24 KB in all, so the 16 KB cut falls inside a key.
+    rng = random.Random(4096)
+    alphabet = string.ascii_letters + string.digits + "+/"
+    keys = [
+        ["".join(rng.choice(alphabet) for _ in range(64)) for _ in range(30)] for _ in range(12)
+    ]
+    text = "".join(
+        f"==> keys/{i}.pem <==\n{begin()}\n" + "\n".join(lines) + "\n\n"
+        for i, lines in enumerate(keys)
+    )
+    shown = await _streamed("output", _chunks(text, size))
+    assert not any(line in shown for lines in keys for line in lines)
+    assert shown == redact_secrets(text)
+
+
+def test_a_run_with_many_case_switches_is_read_in_linear_time() -> None:
+    # The review: a run with 11 switches made the 12-switch test try every
+    # subset of them, from each "=" before it: 1.1 s a line.
+    run = "1A" + "a" * 10 + "".join("A" * 10 + "a" * 10 for _ in range(5))  # 11 switches
+    line = "=" * 250 + run + "=" * 10 + " ."
+    text = begin() + "\n" + "\n".join([line] * 20) + "\n"
+    started = time.perf_counter()
+    redact_secrets(text)
+    assert time.perf_counter() - started < 0.5
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "web.1 | GET /v1/Organizations/OrgUnits/ListAllMembersWithRolesV2",
+        "ok: TestUserAccountRegistrationServiceHandlesDuplicateEmails2",
+    ],
+)
+def test_a_log_line_that_ends_in_a_long_name_stays(line: str) -> None:
+    text = begin() + "\n" + line + "\nnext\n"
+    assert redact_secrets(text) == REDACTED + text[len(begin()) :]
+
+
+# The re-review of the fifth round (TD-5451).
+@pytest.mark.parametrize("extra", range(55, 85, 3))
+def test_a_window_that_ends_inside_a_begin_line_still_holds_it(extra: int) -> None:
+    # The window ran over while a key's BEGIN line was being written, and the
+    # next chunk began mid-line ("ATE KEY-----"), read as plain text.
+    text = f"./a.pem:1:{begin()}\n" + "./b.txt: nothing\n" * 960 + "x" * extra + "\n"
+    text += pem("RSA ", "\n") + "after\n"
+    _most, _seconds, shown = _held_most(text, 64)
+    assert not any(g in shown for g in GRAMS)
+    assert shown == redact_secrets(text)
+
+
+def test_a_key_whose_first_line_has_few_digits_never_shows_behind_a_prefix() -> None:
+    # One random 64-character line in about 700 has fewer than three digits.
+    first = "JllRalzS+LFH9JBCnKsCxM+uQOEZWCOtDcvvsLBqIXQRTTrBsafGSxwSTPcpMtl1"
+    text = f"x: {begin()}\nx: {first}\nx: {BODY[1]}\nx: done\n"
+    assert first not in redact_secrets(text)
+    assert BODY[1] not in redact_secrets(text)
+
+
+def test_a_key_behind_pythons_padded_level_never_shows_however_cut() -> None:
+    text = pem("RSA ", "\n", end=False, prefix="2026-12-03 10:00:00,123 INFO     app: ")
+    for cut in range(len(begin()) + 1, len(text) + 1):
+        assert not any(g in redact_secrets(text[:cut]) for g in GRAMS), cut
+
+
+def test_a_long_run_of_equals_signs_after_a_begin_line_is_read_once() -> None:
+    # The re-review: "=" counted as key text, so each of 256 places a prefix
+    # could end scanned the whole run: 2.4 s for 200 KB.
+    text = f"{begin()}\nx: " + "=" * 200_000 + "a1B\n"
+    started = time.perf_counter()
+    redact_secrets(text)
+    assert time.perf_counter() - started < 0.5

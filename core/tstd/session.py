@@ -32,7 +32,7 @@ from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .hooks import HookRunner
-from .logging import get_logger, redact_structure
+from .logging import KeyStreams, get_logger, redact_structure
 from .plan_review import PendingPlan, carry_for
 from .plan_review import resolve_all as resolve_plans
 from .policy import (
@@ -44,14 +44,20 @@ from .policy import (
 )
 from .protocol import (
     ApprovalWorker,
+    AssistantDelta,
+    AssistantReasoning,
+    AssistantRetract,
     ConversationReset,
     DaemonEvent,
     LineCommentAnchor,
     RunPermissions,
     ShellJobInfo,
+    ShellOutput,
     TaskListItem,
+    ToolCall,
     ToolResult,
     TurnAttachment,
+    TurnComplete,
     WorkerJobInfo,
     WorkerResult,
 )
@@ -185,6 +191,33 @@ def _same_messages(a: list[ChatMessage], b: list[ChatMessage]) -> bool:
     return len(a) == len(b) and all(x is y for x, y in zip(a, b, strict=True))
 
 
+def _ends(event: DaemonEvent, stream: object) -> bool:
+    """Whether *event* ends *stream* (a key in tuple form, its kind first)."""
+    if isinstance(event, TurnComplete):
+        return True
+    if not isinstance(stream, tuple):
+        return False
+    if stream[0] == "shell":
+        return isinstance(event, ToolResult) and event.tool_call_id == stream[1]
+    # The reply's own tool call ends the text before it; one a worker made,
+    # relayed onto this log, comes between its chunks.
+    return isinstance(event, ToolCall) and event.worker_id is None
+
+
+def _stream_text(event: DaemonEvent) -> str:
+    """A streamed chunk's text."""
+    if isinstance(event, ShellOutput):
+        return event.chunk
+    assert isinstance(event, AssistantDelta | AssistantReasoning)
+    return event.delta
+
+
+def _with_text(event: DaemonEvent, text: str) -> DaemonEvent:
+    """A copy of a streamed chunk with *text* in place of its own."""
+    field = "chunk" if isinstance(event, ShellOutput) else "delta"
+    return event.model_copy(update={field: text})
+
+
 def _redact_event(event: DaemonEvent) -> DaemonEvent:
     """Scrub secret-shaped text before an event is stored or broadcast (TD-1405).
 
@@ -246,6 +279,11 @@ class SessionEventLog:
         self._lock = asyncio.Lock()
         self._new_event = asyncio.Event()
         self._subscribers: list[EventSubscriber] = []
+        # A key split across a stream's chunks (TD-5451): each chunk is read
+        # after what came before it in its stream.
+        self._key_streams = KeyStreams()
+        # Each stream's last chunk: what its held text goes out as.
+        self._stream_events: dict[tuple[str, str | None, str | None], DaemonEvent] = {}
 
     def subscribe(self, callback: EventSubscriber) -> None:
         """Register a callback to be notified of new events."""
@@ -265,25 +303,101 @@ class SessionEventLog:
         Returns:
             The event with its seq set, for convenience.
         """
-        event = _redact_event(event)
-        async with self._lock:
-            self._seq += 1
-            if self._ordered and self._holds(event):
-                # Already stored: the new seq moves it where it sits.
-                self._ordered = False
-            # Pydantic v2 allows attribute assignment on non-frozen models
-            event.seq = self._seq
-            self._events.append(event)
-            self._new_event.set()
-            self._new_event = asyncio.Event()
+        # Before the first await, so a stream's chunks are read in the order
+        # they are added.
+        flushed, scrubbed = self._scrub_stream(event)
+        events = [_redact_event(held) for held in flushed]
+        if scrubbed is not None:
+            events.append(_redact_event(scrubbed))
+        if not events:
+            # All of it held back: it goes out with a later chunk.
+            return _redact_event(_with_text(event, ""))
+        # A stream's held text and the event go in together, under one hold
+        # of the lock: no other add() comes between them.
+        await self._append(events)
+        return events[-1]
 
+    async def _append(self, events: list[DaemonEvent]) -> None:
+        async with self._lock:
+            for event in events:
+                self._stamp(event)
         # Notify subscribers outside the lock so they can read the log
-        for sub in self._subscribers:
-            try:
-                await sub(event, self)
-            except Exception:
-                log.exception("event subscriber failed")
-        return event
+        for event in events:
+            for sub in self._subscribers:
+                try:
+                    await sub(event, self)
+                except Exception:
+                    log.exception("event subscriber failed")
+
+    def _stamp(self, event: DaemonEvent) -> None:
+        """Give *event* the next seq and store it (the lock held)."""
+        self._seq += 1
+        if self._ordered and self._holds(event):
+            # Already stored: the new seq moves it where it sits.
+            self._ordered = False
+        # Pydantic v2 allows attribute assignment on non-frozen models
+        event.seq = self._seq
+        self._events.append(event)
+        self._new_event.set()
+        self._new_event = asyncio.Event()
+
+    def _scrub_stream(self, event: DaemonEvent) -> tuple[list[DaemonEvent], DaemonEvent | None]:
+        """A streamed chunk, scrubbed after the rest of its stream (TD-5451).
+
+        A key whose BEGIN line came in one chunk and its body in the next
+        showed the body: alone, a chunk is just text. Chat text and thinking
+        are a stream per model response; a command's output, per stdout and
+        stderr. Once a key's BEGIN line has come, a stream holds what follows
+        until the key's END line, the stream's end or 16 KB (KeyStreams). What
+        it holds when the stream ends goes out, as one more chunk of it, just
+        before the event that ends it (the turn's end; a command's result for
+        its output; the reply's own tool call for its text). A response that
+        is withdrawn loses what it holds.
+
+        Returns the held chunks to add first, and *event* as it is added:
+        None when all of a chunk is held back.
+        """
+        streams = self._key_streams
+        stream: tuple[str, str | None, str | None] | None = None
+        if isinstance(event, AssistantDelta | AssistantReasoning):
+            stream = (event.type, event.response_id, None)
+        elif isinstance(event, ShellOutput):
+            stream = ("shell", event.tool_call_id, event.stream)
+        elif isinstance(event, AssistantRetract):
+            for kind in ("assistant_delta", "assistant_reasoning"):
+                streams.end((kind, event.response_id, None))
+                self._stream_events.pop((kind, event.response_id, None), None)
+        # A stream lets its held text go just before an event that ends it
+        # (the turn's end; a command's result for its output; a tool call for
+        # the reply's text before it), read as the end of its text. Another
+        # event (stderr between stdout's chunks, a parallel tool's) comes
+        # between its chunks: it goes on holding, to be read with what comes
+        # next.
+        flushed: list[DaemonEvent] = []
+        for other in streams.holding():
+            if other != stream and _ends(event, other):
+                text = streams.flush(other)
+                last = self._stream_events[cast("tuple[str, str | None, str | None]", other)]
+                if text:
+                    flushed.append(_with_text(last, text))
+        if stream is not None:
+            self._stream_events[stream] = event
+            text = _stream_text(event)
+            scrubbed = streams.scrub(stream, text)
+            if text and not scrubbed:
+                return flushed, None
+            if scrubbed != text:
+                event = _with_text(event, scrubbed)
+        elif isinstance(event, ToolResult):
+            for name in ("stdout", "stderr"):
+                streams.end(("shell", event.tool_call_id, name))
+                self._stream_events.pop(("shell", event.tool_call_id, name), None)
+        elif isinstance(event, TurnComplete):
+            # Every stream ends with the turn: a command sent to the
+            # background writes to its job, not here.
+            streams.end_where(lambda _stream: True)
+            self._stream_events.clear()
+        return flushed, event
 
     def events_from(self, seq: int) -> list[DaemonEvent]:
         """Return all events with seq >= `seq`, in seq order.
