@@ -6,6 +6,7 @@ A logging filter redacts known credential patterns before anything is written.
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import json
 import logging
@@ -345,9 +346,13 @@ SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
 # ``token = get_token()``, is left alone, and a reference (``$VAR``,
 # ``${VAR}``) or a call is never taken for a value.
 _SECRET_ASSIGNMENT = re.compile(
-    r"(?:\b|(?<=\\[nrt]))([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY)"
+    r"\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY)"
     r"[A-Z0-9_]*\s*[=:]\s*[\"']?)(?![$({\[<])([^\s\"'(){}\[\],;&]{4,})"
 )
+# TD-5450: the same, right after an escaped line break or tab ("a\nDB_PASSWORD=…"),
+# where "\b" doesn't hold. Found on the text itself, beside main's rules
+# (_assignment_spans), so main's rules run exactly as they did.
+_ESCAPED_SECRET_ASSIGNMENT = re.compile(r"(?<=\\[nrt])" + _SECRET_ASSIGNMENT.pattern[2:])
 # TD-5447: the same names in any case, as in ~/.aws/credentials
 # (``aws_secret_access_key = …``) or a lower-case .env. Code the agent reads
 # names values the same way (``next_token = pos+1``, ``apiToken: Uint8Array``,
@@ -361,7 +366,9 @@ _SECRET_ASSIGNMENT = re.compile(
 # after it ("secret1"), a snake_case, dotted or type name ("Uint8Array"), or
 # arithmetic on names and numbers. A name in code has at most 3 digits in each
 # part (TD-5450): "npm_aBc…789", "SG.aBc….uVw…" and "Summer2024" are values.
-_ASSIGNED = r"[^\s\"'`(){}\[\],;&\\]"  # "\\" starts an escape: \n, \" (TD-5450)
+# A backslash ends a value only as an escape that ends it (\n, \", \\);
+# JSON's "\/" stays inside (TD-5450 review: wJalr…\/K7MDENG\/… showed).
+_ASSIGNED = r"(?:[^\s\"'`(){}\[\],;&\\]|\\(?![nrt\"'\\]))"
 _SECRET_NAME_ENDS = (
     "password",
     "passwd",
@@ -387,25 +394,34 @@ _SECRET_NAME_END_ANY_CASE = re.compile(
 )
 # A value may hold a mask a pattern above already made ("AKIA…abc+/="
 # becomes "[REDACTED]abc+/="): the value still goes whole, as secret_spans says.
+# A command-line flag's value, after a space: --password X, --token X.
+_FLAG_VALUE = re.compile(rf"[ \t]++[\"']?(?![-$({{<])((?:{_ASSIGNED})++)")
+# A separator and a key with its "=": ;user=, &id=.
+_NEXT_KEY = re.compile(r"[,;&][ \t]*+[A-Za-z_][A-Za-z0-9_.-]*+=")
 _ANY_CASE_VALUE = re.compile(
-    r"\\*+[\"']?[ \t]*+(?:=>|:=|\?=|=(?![=>])|:(?![:=]))"  # =, :, PHP's =>, Go's :=, Make's ?=
-    r"[ \t]*+\\*+[\"'`]?(?!\$|[({<]|\[(?!REDACTED\]))"
+    r"\\*+[\"']?\]?[ \t]*+(?:=>|:=|\?=|=(?![=>])|:(?![:=]))"  # =, :, PHP's =>, Go's :=, Make's ?=
+    r"[ \t]*+(?:\\++(?=[\"'`]))?"  # an escaped quote's backslashes: {\"k\":\"…
+    r"(?:[bBrRuUfF]{1,2}(?=[\"']))?(?:'''|\"\"\"|[\"'`])?"  # b'…', r"…", '''…'''
+    r"(?!\$|[({<]|\[(?!REDACTED\]))"
     rf"((?:\[REDACTED\]|{_ASSIGNED})(?:\[REDACTED\]|{_ASSIGNED})*+)"
 )
 _LOOKS_LIKE_CODE = re.compile(
     r"v?[0-9]++(?:\.[0-9]++)*+(?:[eE][-+]?[0-9]++)?"  # a number or version: 4096, 1e10, v1.2.3
     r"|[~^][0-9]++(?:\.(?:[0-9]++|[xX*]))*+(?:-[0-9A-Za-z.-]++)?"  # a range: ^1.0.0, ^1.0-beta.2
     r"|npm:@?[A-Za-z0-9/._-]++@[~^]?[0-9][0-9A-Za-z.+-]*+"  # an npm alias: npm:jsonwebtoken@9.0.0
-    r"|v?[0-9]++(?:\.[0-9]++)++[-+][0-9A-Za-z.-]++"  # a version's build: 1.0.0+build.5
+    r"|v?[0-9]++(?:\.[0-9]++)++(?:-[0-9A-Za-z.-]++)?(?:\+[0-9A-Za-z.-]++)?"  # 1.0.0-rc.1+build.5
     r"|[0-9]++(?:_[0-9]++)++|0[oO][0-7]++|0[bB][01]++"  # 1_000, 0o755, 0b1010
     r"|[0-9]++(?:[_.][0-9]++)*+[A-Za-z]{1,5}"  # a number and its unit: 3600s, 0.5f, 10_000ns
     r"|[0-9]++(?::[0-9]++)++"  # a time: 12:30, 10:30:00
     r"|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9:.]++(?:Z|[-+][0-9:]++)?)?"  # a date: 2024-01-01T00:00:00Z
-    r"|[a-z]++(?:/[a-z]++)++"  # words joined by "/": image/png, a/b/c
+    r"|[A-Za-z]++(?:/[A-Za-z]++)++"  # words joined by "/": image/png, Password/secret
+    # a relative path to a file, in lower-case names: docs/auth/v2.md
+    r"|[a-z][a-z0-9_-]*+(?:/[a-z][a-z0-9_-]*+)++\.[a-z][a-z0-9]{0,4}"
     r"|0[xX][0-9a-fA-F]++"  # a hex literal
     r"|#(?:[0-9a-fA-F]{3,4}){1,2}"  # a colour: #fff, #d8dee9, #d8dee9ff
     r"|[0-9]{1,3}(?:\.[0-9]{1,3}){3}(?::[0-9]++)?"  # an address: 127.0.0.1:8080
-    r"|(?:/[a-z0-9._-]++){2,}/?"  # a lower-case path: /run/secrets/db.pem
+    r"|~?(?:/[a-z0-9._-]++){2,}/?"  # a lower-case path: /run/secrets/db.pem, ~/.keys/a.txt
+    r"|(?:md5|sha1|sha224|sha256|sha384|sha512):[0-9a-f]++"  # a digest: sha256:ab12…
     r"|[A-Za-z]++[0-9]{0,3}"  # a word, up to 3 digits after it: secret1, gpt2
 )
 # One part of a name between "_", "." and "::": lower or camelCase, PascalCase,
@@ -420,8 +436,11 @@ _NAME_PART = re.compile(
 )
 # A lower-case word and its digits: an algorithm's name (x25519, sha256, utf8).
 _ALGORITHM = re.compile(r"[a-z]++[0-9]++")
-_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*+")
+_IDENTIFIER = re.compile(r"[A-Za-z_$][A-Za-z0-9_]*+")  # "$" only first: $crate, not Pa$$w0rd
 _OPERAND_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*+")
+# A minified name: one or two characters (i=e.value). A password's "=" has a
+# longer run before it (Pa55=word, Welcome=3).
+_MINIFIED_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]?")
 # A type as an annotation names it, after ":" with no quote (TD-5450 review of
 # real code): PascalCase, acronyms and digits in any number (Ed25519PrivateKey,
 # PKCS7PrivateKeyTypes, MLKEM768X25519PrivateKey, HANDLE).
@@ -437,13 +456,15 @@ _ACRONYM = re.compile(r"[A-Z]{2,}")  # a type has one at most: MLKEM768X25519Pri
 # What joins the names of a path: "." and "::"; in an annotation also a
 # type's generics and operators: Zeroizing<PayloadU8>, Foo|None, *const T.
 _PATH_JOINS = re.compile(r"\.|::")
-_TYPE_JOINS = re.compile(r"\.|::|[<>|*?!]")
+_NAME_PARTS_SPLIT = re.compile(r"[_$]")
+_TYPE_JOINS = re.compile(r"\.|::|[<>|*?]")
+_UPPER_TYPE = re.compile(r"[A-Z]++[0-9]{0,3}")
 # A name on a lower-case module or object path, in any case after it:
 # rust_openssl.hpke.MLKEM768X25519PrivateKey. A key's first part ("SG.") isn't one.
 _ON_MODULE_PATH = re.compile(r"(?:[a-z_][a-z0-9_]*+(?:\.|::))++[A-Za-z_][A-Za-z0-9_]*+")
 # A name as code writes it: lower or snake case, camelCase or PascalCase
 # words (a key's random letters are none of these), dotted or not.
-_WORD = r"(?:[a-z_$][a-z0-9_$]*+(?:[A-Z][a-z][a-z0-9_]*+)*+|(?:[A-Z][a-z][a-z0-9_]*+)++)[A-Z]?"
+_WORD = r"(?:[a-z_$][a-z0-9_]*+(?:[A-Z][a-z][a-z0-9_]*+)*+|(?:[A-Z][a-z][a-z0-9_]*+)++)[A-Z]?"
 _OPERATORS = "-+*/%?|^<>!"
 _NUMBER = r"[0-9]++(?:\.[0-9]++)?(?:[eE][-+]?[0-9]++)?"  # 1, 0.5, 1e3
 _EXPRESSION = re.compile(
@@ -454,11 +475,12 @@ _EXPRESSION = re.compile(
 _NUMBER_OPERAND = re.compile(r"(?:^|[-+*/%?|^<>!])[0-9]")
 
 
-def _looks_like_code(value: str, annotation: bool = False) -> bool:
+def _looks_like_code(value: str, annotation: bool = False, quoted: bool = False) -> bool:
     """Does *value*, assigned to a credential name, read as code rather than a secret?
 
     *annotation*: it follows ":" after a name with no quote, where code names a
-    type (``private_key: Ed25519PrivateKey``) or a field's value.
+    type (``private_key: Ed25519PrivateKey``) or a field's value. *quoted*: it
+    is a string, which holds no code's assignments, conditionals or module paths.
     """
     if not any(c.isdigit() or c in "/+=" for c in value):
         return True
@@ -470,7 +492,8 @@ def _looks_like_code(value: str, annotation: bool = False) -> bool:
     names, sep, rest = value.rstrip("=").rpartition("=")
     if (
         sep
-        and all(_IDENTIFIER.fullmatch(name) for name in names.split("="))
+        and not quoted
+        and all(_MINIFIED_NAME.fullmatch(name) for name in names.split("="))
         and _looks_like_code(rest)  # holds no "=": one level deep
     ):
         return True
@@ -479,7 +502,7 @@ def _looks_like_code(value: str, annotation: bool = False) -> bool:
     if value[0] == "/" and len(value) > 1 and not (value[1].isalnum() or value[1] in "._~/+"):
         return True
     # A conditional: e?1:0.
-    if "?" in value and ":" in value and _looks_like_code(value.replace(":", "?")):
+    if not quoted and "?" in value and ":" in value and _looks_like_code(value.replace(":", "?")):
         return True
     if _LOOKS_LIKE_CODE.fullmatch(value):
         return True
@@ -487,7 +510,7 @@ def _looks_like_code(value: str, annotation: bool = False) -> bool:
     # code, "abc12345" isn't); the rest are names joined or typed.
     if (not value.isalnum() or value[:1].isupper()) and _reads_as_names(value, annotation):
         return True
-    if _ON_MODULE_PATH.fullmatch(value):
+    if not quoted and _ON_MODULE_PATH.fullmatch(value):  # "ya29.a0AfH6…" is a token
         return True
     # Arithmetic on names and numbers: pos+1, offset+limit, 2**16, a??n+1. Division
     # alone counts only with a number in it, as a key's "/" joins random runs.
@@ -498,8 +521,24 @@ def _looks_like_code(value: str, annotation: bool = False) -> bool:
             any(c in _OPERATORS and c != "/" for c in value)
             or _NUMBER_OPERAND.search(value) is not None
         )
-        and all(_reads_as_names(name) for name in _OPERAND_NAME.findall(value))
+        and all(_reads_as_names(name) for name in _operand_names(value))
     )
+
+
+# What _EXPRESSION joins names and numbers with, as spaces (see _operand_names).
+_EXPRESSION_JOINS = str.maketrans(dict.fromkeys(_OPERATORS + ".", " "))
+
+
+def _operand_names(expression: str) -> set[str]:
+    """The names in an expression _EXPRESSION matched: pos+1 → {"pos"}, e.x → {"e", "x"}.
+
+    The same as the set of _OPERAND_NAME.findall(expression), in a few string
+    calls: a long expression ("a+a+…") has many operands, most of them alike.
+    """
+    parts = set(expression.translate(_EXPRESSION_JOINS).split())
+    names = {part.lstrip("0123456789") for part in parts}
+    names.discard("")
+    return names
 
 
 def _is_type(name: str) -> bool:
@@ -527,13 +566,26 @@ def _reads_as_names(value: str, annotation: bool = False) -> bool:
     operators may join names. "Summer2024", "Abc123Def456" and "npm_aBcD…789"
     are not names; "MySuperSecretKey2024" is only as a type.
     """
+    # A name doesn't end in "." (summer2024., COMPANY66.); outside an
+    # annotation it doesn't start or end with "::" either.
+    if (
+        value.endswith(".")
+        or value.startswith(".")
+        or (not annotation and (value.startswith("::") or value.endswith("::")))
+    ):
+        return False
+    # A lone upper-case word after ":" is a type as letters and up to 3 digits
+    # (UINT32, X509, HANDLE); ORACLE2024 and QJLKNTG0U are values.
+    if annotation and value.isalnum() and not any(c.islower() for c in value):
+        return _UPPER_TYPE.fullmatch(value) is not None
     joins = _TYPE_JOINS if annotation else _PATH_JOINS
-    for name in joins.split(value):
+    # Each name once: a long path repeats its names ("a.a.a…").
+    for name in set(joins.split(value)):
         if not name:
             continue
         if _IDENTIFIER.fullmatch(name) is None:
             return False
-        for part in re.split(r"[_$]", name):
+        for part in _NAME_PARTS_SPLIT.split(name):
             if not part or part.isdigit():
                 continue
             if annotation and _is_type(part):  # D3DKMT_PRESENTHISTORYTOKEN_0
@@ -624,6 +676,15 @@ _KNOWN_SECRETS: tuple[str, ...] = ()
 MIN_KNOWN_SECRET_CHARS = 8
 
 
+# Escapes that end a value: \n, \r, \t, \", \', \\ (as in _ASSIGNED).
+_ESCAPE_ENDS = frozenset("nrt\"'\\")
+
+
+# An ARN names a resource, a secret's name included:
+# arn:aws:secretsmanager:…:secret:prod/app-token-AbCdEf.
+_ARN = re.compile(r"arn:aws[a-z-]*+:[^\s\"'`,;&=]++")
+
+
 def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     """Where the values of the any-case secret assignments in *text* are, in order.
 
@@ -632,36 +693,54 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
     value is read once: a credential word inside a value already read is skipped.
     """
     lowered = text.lower()
-    # Where each credential word ends: the name ends there, if a name
-    # character doesn't follow.
-    ends: set[int] = set()
+    # Where each credential word starts, by where it ends: the name ends there,
+    # if a name character doesn't follow.
+    starts: dict[int, int] = {}
     if len(lowered) == len(text):
         for word in _SECRET_NAME_ENDS:
-            ends.update(at + len(word) for at in _find_all(lowered, word))
+            for at in _find_all(lowered, word):
+                starts.setdefault(at + len(word), at)
     else:  # a few characters change length when lower-cased ("İ"); positions would drift
-        ends.update(m.end() for m in _SECRET_NAME_END_ANY_CASE.finditer(text))
+        for m in _SECRET_NAME_END_ANY_CASE.finditer(text):
+            starts.setdefault(m.end(), m.start())
     found: list[tuple[int, int]] = []
+    arns = [m.span() for m in _ARN.finditer(text)] if "arn:" in text else []
+    arn_at = 0
     read_to = 0
-    for end in sorted(ends):
+    for end in sorted(starts):
         if end < read_to or (end < len(text) and _is_name_char(text[end])):
             continue
+        start = starts[end]
+        while arn_at < len(arns) and arns[arn_at][1] <= start:
+            arn_at += 1
+        if arn_at < len(arns) and arns[arn_at][0] <= start:  # a word inside an ARN
+            continue
         match = _ANY_CASE_VALUE.match(text, end)
+        if match is None and text.endswith("--", 0, start):  # --password X
+            match = _FLAG_VALUE.match(text, end)
         if match is None:
             continue
         value_at, read_to = match.span(1)
         quote = text[value_at - 1]
-        if quote in "\"'`":
+        quoted = quote in "\"'`"
+        if quoted:
             # A quoted value runs to its closing quote: 'django-insecure-h7#q!x2v@k9$z&3m'.
             # Not past a space or a bracket: the quote may close a string
             # instead (", token: "+t);…), and "inp[type=password]" is a selector.
             close = read_to
             while (
                 close < len(text)
-                and text[close] not in (quote, "\\", "(", "[", "{")
+                and text[close] not in (quote, "(", "[", "{")
                 and not text[close].isspace()
+                and not (text[close] == "\\" and text[close + 1 : close + 2] in _ESCAPE_ENDS)
             ):
                 close += 1
-            if close < len(text) and text[close] == quote:
+            # Not into the next key: "ab1;user="bob" ends at ";".
+            if (
+                close < len(text)
+                and text[close] == quote
+                and _NEXT_KEY.search(text, read_to, close) is None
+            ):
                 read_to = close
         elif read_to < len(text) and text[read_to] in "([":
             continue
@@ -669,10 +748,207 @@ def _any_case_assignments(text: str) -> list[tuple[int, int]]:
         if len(value) < 4:
             continue
         lead = text[end:value_at]
-        annotation = lead.lstrip(" \t").startswith(":") and quote not in "\"'`"
-        if not _looks_like_code(value, annotation):
+        annotation = lead.lstrip(" \t").startswith(":") and not quoted
+        if not _looks_like_code(value, annotation, quoted):
             found.append((value_at, read_to))
     return found
+
+
+# ── TD-5447's any-case rule, as main had it ───────────────────────────────
+# TD-5450 only adds masks: everything this rule masked stays masked (the bar for
+# TD-5450 is no value main masked shows). Kept as it was, with "_V1"/"_v1"
+# names; _assignment_spans masks what either rule finds. The newer rule above
+# finds more (the credential word alone, quoted keys, values that only looked
+# like names) and is not bound by this one's limits.
+_V1_ASSIGNED = r"[^\s\"'`(){}\[\],;&]"
+_V1_SECRET_NAME_ENDS = (
+    "password",
+    "passwd",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "access_key",
+    "accesskey",
+    "private_key",
+    "privatekey",
+    "secret_key",
+    "secretkey",
+)
+# Longest word first: the search doesn't overlap, so "secret" tried first
+# would hide "secret_key" and "secretkey" (re-review of TD-5447).
+_V1_SECRET_NAME_END_ANY_CASE = re.compile(
+    "|".join(
+        "".join(f"[{c.upper()}{c.lower()}]" if c.isalpha() else c for c in word)
+        for word in sorted(_V1_SECRET_NAME_ENDS, key=len, reverse=True)
+    )
+)
+# A value may hold a mask a pattern above already made ("AKIA…abc+/="
+# becomes "[REDACTED]abc+/="): the value still goes whole, as secret_spans says.
+_V1_ANY_CASE_VALUE = re.compile(
+    r"[ \t]*+[=:](?!=)[ \t]*+[\"']?(?!\$|[({<]|\[(?!REDACTED\]))"
+    rf"((?:\[REDACTED\]|{_V1_ASSIGNED})(?:\[REDACTED\]|{_V1_ASSIGNED})*+)"
+)
+_V1_LOOKS_LIKE_CODE = re.compile(
+    r"v?[0-9]++(?:\.[0-9]++)*+(?:[eE][-+]?[0-9]++)?"  # a number or version: 4096, 1e10, v1.2.3
+    r"|v?[0-9]++(?:\.[0-9]++)++[-+][0-9A-Za-z.-]++"  # a version's build: 1.0.0+build.5
+    r"|[0-9]++(?:_[0-9]++)++|0[oO][0-7]++|0[bB][01]++"  # 1_000, 0o755, 0b1010
+    r"|[0-9]++(?:[_.][0-9]++)*+[A-Za-z]{1,5}"  # a number and its unit: 3600s, 0.5f, 10_000ns
+    r"|[0-9]++(?::[0-9]++)++"  # a time: 12:30, 10:30:00
+    r"|[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9:.]++(?:Z|[-+][0-9:]++)?)?"  # a date: 2024-01-01T00:00:00Z
+    r"|[a-z]++(?:/[a-z]++)++"  # words joined by "/": image/png, a/b/c
+    r"|0[xX][0-9a-fA-F]++"  # a hex literal
+    r"|[A-Za-z]++[0-9]{0,3}"  # a word, up to 3 digits after it: secret1, gpt2
+    r"|[A-Za-z_][A-Za-z0-9_]*+(?:\.[A-Za-z_][A-Za-z0-9_]*+)++"  # a dotted name: cfg.token
+    r"|(?:[A-Z][a-z]++[0-9]*+)++"  # a type name: Uint8Array, Base64String
+)
+_V1_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*+")
+# A name as code writes it: lower or snake case, camelCase or PascalCase
+# words (a key's random letters are none of these), dotted or not.
+_V1_WORD = r"(?:[a-z_$][a-z0-9_$]*+(?:[A-Z][a-z][a-z0-9_]*+)*+|(?:[A-Z][a-z][a-z0-9_]*+)++)[A-Z]?"
+_V1_OPERATORS = "-+*/%?|^<>!"
+_V1_EXPRESSION = re.compile(
+    rf"(?:{_V1_WORD}(?:\.{_V1_WORD})*+|[0-9]++(?:\.[0-9]++)?)?"
+    rf"(?:[-+*/%?|^<>!]{{1,3}}(?:{_V1_WORD}(?:\.{_V1_WORD})*+|[0-9]++(?:\.[0-9]++)?))*+"
+    r"[-+*/%?|^<>!]{0,3}"
+)
+_V1_NUMBER_OPERAND = re.compile(r"(?:^|[-+*/%?|^<>!])[0-9]")
+
+
+def _v1_looks_like_code(value: str) -> bool:
+    if not any(c.isdigit() or c in "/+=" for c in value):
+        return True
+    if any(op in value for op in ("==", "!=", ">=", "<=")):  # a===b, t!==null, n>=1
+        return True
+    if _V1_LOOKS_LIKE_CODE.fullmatch(value):
+        return True
+    if "_" in value and _V1_IDENTIFIER.fullmatch(value):  # a snake_case name: token_v2
+        return True
+    # Arithmetic on names and numbers: pos+1, offset+limit, 2**16, a??n+1. Division
+    # alone counts only with a number in it, as a key's "/" joins random runs.
+    # e.data.token+ (the rest is a quoted string) counts too.
+    return _V1_EXPRESSION.fullmatch(value) is not None and (
+        any(c in _V1_OPERATORS and c != "/" for c in value)
+        or _V1_NUMBER_OPERAND.search(value) is not None
+    )
+
+
+def _v1_any_case_assignments(text: str) -> list[tuple[int, int]]:
+    """Where the values of the any-case secret assignments in *text* are, in order.
+
+    The credential words are found by plain search on a lower-cased copy: a
+    regex tried at every position of long prose costs several times more. A
+    value is read once: a credential word inside a value already read is skipped.
+    """
+    lowered = text.lower()
+    # Where each credential word starts, by where it ends; the first word in
+    # _V1_SECRET_NAME_ENDS wins when two end at the same place.
+    starts: dict[int, int] = {}
+    if len(lowered) == len(text):
+        for word in _V1_SECRET_NAME_ENDS:
+            for at in _find_all(lowered, word):
+                starts.setdefault(at + len(word), at)
+    else:  # a few characters change length when lower-cased ("İ"); positions would drift
+        for m in _V1_SECRET_NAME_END_ANY_CASE.finditer(text):
+            starts.setdefault(m.end(), m.start())
+    found: list[tuple[int, int]] = []
+    read_to = 0
+    for end in sorted(starts):
+        if end < read_to or (end < len(text) and _is_name_char(text[end])):
+            continue
+        start = starts[end]
+        # A name character before the word, or a mask a pattern made of the
+        # name's first part ("AKIA…token" is "[REDACTED]token" by now).
+        if start == 0 or not (_is_name_char(text[start - 1]) or text.endswith(REDACTED, 0, start)):
+            continue
+        match = _V1_ANY_CASE_VALUE.match(text, end)
+        if match is None:
+            continue
+        read_to = match.end()
+        if len(match.group(1)) < 4 or (read_to < len(text) and text[read_to] in "(["):
+            continue
+        if not _v1_looks_like_code(match.group(1)):
+            found.append(match.span(1))
+    return found
+
+
+def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """*spans* in order, empty ones dropped, overlapping or touching ones joined."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(span for span in spans if span[1] > span[0]):
+        if merged and start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def _userinfo_spans(text: str) -> list[tuple[int, int]]:
+    """The secret parts of URL user info: the password of ``user:password@``, a bare ``token@``."""
+    found = []
+    for m in _URL_USERINFO.finditer(text):
+        if m.group(3) is None:
+            found.append(m.span(2))
+        elif len(m.group(3)) > 1:
+            found.append((m.start(3) + 1, m.end(3)))
+    return found
+
+
+def _masked_with_origin(
+    text: str, spans: list[tuple[int, int]]
+) -> tuple[str, Callable[[list[tuple[int, int]]], list[tuple[int, int]]]]:
+    """*text* with the merged *spans* masked, and a function that takes spans
+    found in the masked text back to *text*: a span that touches a mask
+    takes in all the text that mask hides."""
+    if not spans:
+        return text, lambda found: found
+    masked_at: list[int] = []  # where each mask starts in the masked text
+    shifts: list[int] = []  # how much shorter the masked text is after it
+    parts, last, shift = [], 0, 0
+    for start, end in spans:
+        parts += [text[last:start], REDACTED]
+        masked_at.append(start - shift)
+        shift += end - start - len(REDACTED)
+        shifts.append(shift)
+        last = end
+    parts.append(text[last:])
+
+    def origin(at: int, is_end: bool) -> int:
+        # The mask that holds the character at *at* (or before it, for an end).
+        char = at - 1 if is_end else at
+        i = bisect.bisect_right(masked_at, char) - 1
+        if i < 0:
+            return at
+        if char < masked_at[i] + len(REDACTED):  # inside the mask
+            return spans[i][1] if is_end else spans[i][0]
+        return at + shifts[i]
+
+    def back(found: list[tuple[int, int]]) -> list[tuple[int, int]]:
+        return [(origin(a, False), origin(b, True)) for a, b in found if b > a]
+
+    return "".join(parts), back
+
+
+def _assignment_spans(text: str) -> list[tuple[int, int]]:
+    """Where the secret assignments and URL user info in *text* are, merged.
+
+    Main's rules run as main ran them (TD-5450: nothing main masked may
+    show): the upper-case rule, then its any-case rule on what that left,
+    then URL user info on what both left. Their masks are taken back to
+    *text*, and the newer any-case rule and URL user info are found on
+    *text* itself, so one rule's mask never hides the name or the
+    ``scheme://`` another needs (TD-5450 re-review).
+    """
+    upper = [m.span(2) for m in _SECRET_ASSIGNMENT.finditer(text)]
+    after_upper, back = _masked_with_origin(text, _merged(upper))
+    main = _merged(upper + back(_v1_any_case_assignments(after_upper)))
+    found = main + _any_case_assignments(text)
+    if "\\" in text:
+        found += [m.span(2) for m in _ESCAPED_SECRET_ASSIGNMENT.finditer(text)]
+    if "@" in text:
+        after_main, back = _masked_with_origin(text, main)
+        found += back(_userinfo_spans(after_main)) + _userinfo_spans(text)
+    return _merged(found)
 
 
 def _is_name_char(char: str) -> bool:
@@ -734,9 +1010,7 @@ def redact_secrets(text: str) -> str:
             text = text.replace(known, REDACTED)
     for pattern in SECRET_PATTERNS:
         text = pattern.sub(REDACTED, text)
-    text = _SECRET_ASSIGNMENT.sub(lambda m: m.group(1) + REDACTED, text)
-    text = _masked(text, _any_case_assignments(text))
-    return _URL_USERINFO.sub(_masked_userinfo, text)
+    return _masked(text, _assignment_spans(text))
 
 
 def secret_spans(text: str) -> list[tuple[int, int]]:
@@ -753,28 +1027,9 @@ def secret_spans(text: str) -> list[tuple[int, int]]:
             start = text.find(known, start + len(known))
     for pattern in SECRET_PATTERNS:
         found += [m.span() for m in pattern.finditer(text)]
-    found += [m.span(2) for m in _SECRET_ASSIGNMENT.finditer(text)]
-    found += _any_case_assignments(text)
-    for m in _URL_USERINFO.finditer(text):
-        if m.group(3) is None:
-            found.append(m.span(2))
-        elif len(m.group(3)) > 1:
-            found.append((m.start(3) + 1, m.end(3)))
-    merged: list[tuple[int, int]] = []
-    for start, end in sorted(s for s in found if s[1] > s[0]):
-        if merged and start <= merged[-1][1]:
-            merged[-1] = (merged[-1][0], max(merged[-1][1], end))
-        else:
-            merged.append((start, end))
+    found += _assignment_spans(text)
+    merged = _merged(found)
     return merged
-
-
-def _masked_userinfo(match: re.Match[str]) -> str:
-    """``user:password@`` keeps the user; a bare ``token@`` is all secret."""
-    scheme, user, password = match.group(1), match.group(2), match.group(3)
-    if password is None:
-        return f"{scheme}{REDACTED}@"
-    return f"{scheme}{user}:{REDACTED}@"
 
 
 # A URL, without the sentence punctuation that may follow it.
