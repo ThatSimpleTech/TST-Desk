@@ -257,10 +257,17 @@ class Hub:
         targets = self._ws.viewer_connections() if changed else []
         if requester is not None and requester not in targets:
             targets.append(requester)
-        for connection in targets:
-            await self._send(connection, payload)
+        # Every viewer at once (TD-5452): one that stopped reading never holds
+        # up the next.
+        await self._deliver([(connection, payload) for connection in targets])
 
     async def _on_machines(self) -> None:
+        frames = []
         for connection in self._ws.viewer_connections():
             peer = self._ws.peer_view(connection)
-            await self._send(connection, self.bridge.machine_list(include_address=peer.loopback))
+            frames.append((connection, self.bridge.machine_list(include_address=peer.loopback)))
+        await self._deliver(frames)
+
+    async def _deliver(self, frames: list[tuple[Any, str]]) -> None:
+        with contextlib.suppress(Exception):
+            await self._ws.deliver(frames)

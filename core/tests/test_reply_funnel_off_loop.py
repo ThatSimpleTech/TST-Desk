@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 import time
@@ -11,10 +12,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import websockets
 
 from tstd import daemon as daemon_module
 from tstd.code_feed import FeedWatcher
 from tstd.daemon import SCRUB_OFF_LOOP_CHARS, Daemon
+from tstd.desktop.mock import MockDesktopDriver
 from tstd.logging import REDACTED
 from tstd.peer_policy import PeerView
 
@@ -374,3 +377,195 @@ async def test_a_large_get_code_feed_reply_still_goes_through_the_funnel(
     assert len(reply) >= SCRUB_OFF_LOOP_CHARS
     assert len(threads) == 1
     assert json.loads(reply)["type"] == "code_feed"
+
+
+# ── Every connection at once (TD-5452) ──────────────────────────────────
+# The session and machine list updates, cu_permissions and send_to_device sent
+# to one connection after another: the second waited out the first's drain
+# (1.005 s behind a reader draining 1.0 s).
+
+
+def _first_is_slow(conns: list[Any]) -> tuple[_Conn, _Conn]:
+    slow, fast = conns
+    slow.drain = 1.0  # a phone that stopped reading, reached first
+    return slow, fast
+
+
+def _two_viewers(daemon: Daemon) -> tuple[_Conn, _Conn]:
+    for conn in (_Conn(), _Conn()):
+        _viewer(daemon, conn)
+    return _first_is_slow(daemon.ws_server.viewer_connections())
+
+
+def _two_attached(daemon: Daemon) -> tuple[_Conn, _Conn]:
+    daemon.desktop_driver = MockDesktopDriver(permission_denied=True)
+    daemon._attached_clients["sess-1"] = {_Conn(), _Conn()}  # type: ignore[arg-type]
+    return _first_is_slow(list(daemon._attached_clients["sess-1"]))
+
+
+def _two_of_a_device(daemon: Daemon) -> tuple[_Conn, _Conn]:
+    for conn in (_Conn(), _Conn()):
+        daemon.ws_server._device_of[conn] = "dev-1"  # type: ignore[index]
+    return _first_is_slow(daemon.ws_server.connections_of("dev-1"))
+
+
+FAN_OUTS = {
+    "session list": (_two_viewers, lambda daemon: daemon.hub._on_rows(True, None)),
+    "machine list": (_two_viewers, lambda daemon: daemon.hub._on_machines()),
+    "cu_permissions": (
+        _two_attached,
+        lambda daemon: daemon._emit_cu_permissions("sess-1", first_run=True),
+    ),
+    "send_to_device": (
+        _two_of_a_device,
+        lambda daemon: daemon.ws_server.send_to_device("dev-1", lambda conn: "FRAME"),
+    ),
+}
+
+
+@pytest.mark.parametrize("path", list(FAN_OUTS))
+async def test_a_slow_reader_never_holds_up_the_next_connection(daemon: Daemon, path: str) -> None:
+    make, send = FAN_OUTS[path]
+    slow, fast = make(daemon)
+    sending = asyncio.create_task(send(daemon))
+    await asyncio.sleep(0.1)
+    assert len(fast.sent) == 1  # on main: only once the slow reader's 1 s drain ended
+    assert len(slow.sent) == 1
+    await sending
+
+
+async def test_a_delivery_keeps_its_place_behind_older_frames(daemon: Daemon) -> None:
+    slow, fast = _Conn(drain=0.3), _Conn()
+    older = asyncio.create_task(daemon.ws_server.push(slow, "OLDER"))
+    await asyncio.sleep(0)
+    delivering = asyncio.create_task(daemon.ws_server.deliver([(slow, "NEW"), (fast, "NEW")]))
+    newer = asyncio.create_task(daemon.ws_server.push(slow, "NEWER"))
+    await asyncio.sleep(0.05)
+    assert fast.sent == ["NEW"]
+    await asyncio.gather(older, delivering, newer)
+    assert slow.sent == ["OLDER", "NEW", "NEWER"]
+    assert delivering.result() == 2
+
+
+async def test_a_cancelled_delivery_leaves_no_place_behind(daemon: Daemon) -> None:
+    slow, fast = _Conn(drain=5.0), _Conn()
+    delivering = asyncio.create_task(daemon.ws_server.deliver([(slow, "A"), (fast, "A")]))
+    await asyncio.sleep(0.05)
+    delivering.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delivering
+    await asyncio.wait_for(daemon.ws_server.push(fast, "LATER"), 1)
+    assert fast.sent == ["A", "LATER"]
+    assert not daemon.ws_server._send_lines
+
+
+async def test_send_to_device_skips_a_connection_that_closed(daemon: Daemon) -> None:
+    class _Closed(_Conn):
+        async def send(self, payload: str) -> None:
+            raise websockets.exceptions.ConnectionClosedOK(None, None)
+
+    open_conn, closed = _Conn(), _Closed()
+    for conn in (open_conn, closed):
+        daemon.ws_server._device_of[conn] = "dev-1"  # type: ignore[index]
+    assert await daemon.ws_server.send_to_device("dev-1", lambda conn: "FRAME") == 1
+    assert open_conn.sent == ["FRAME"]
+
+
+async def test_a_delivery_waits_behind_a_reply_being_scrubbed(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _record_scrubs(monkeypatch, delay=0.2)
+    busy, other = _Conn(), _Conn()
+    big = _frame("old " + "x" * SCRUB_OFF_LOOP_CHARS)
+
+    async def answer() -> None:
+        await busy.send(await daemon._scrub_reply(big, busy))
+
+    replying = asyncio.create_task(answer())
+    await asyncio.sleep(0.05)  # the scrub is under way
+    delivering = asyncio.create_task(daemon.ws_server.deliver([(busy, "NEW"), (other, "NEW")]))
+    await asyncio.sleep(0.05)
+    assert other.sent == ["NEW"]  # not held up by the other connection's reply
+    await asyncio.gather(replying, delivering)
+    assert [frame[:20] for frame in busy.sent] == [big[:20], "NEW"]
+
+
+async def test_a_frame_that_cannot_be_built_leaves_no_place_behind(daemon: Daemon) -> None:
+    # Review: places were taken while the frames were built, so one that
+    # raised left the connections before it a place never sent from.
+    first, second = _Conn(), _Conn()
+    for conn in (first, second):
+        daemon.ws_server._device_of[conn] = "dev-1"  # type: ignore[index]
+
+    def frame_for(conn: Any) -> str:
+        if conn is daemon.ws_server.connections_of("dev-1")[1]:
+            raise ValueError("no frame")
+        return "FRAME"
+
+    with pytest.raises(ValueError, match="no frame"):
+        await daemon.ws_server.send_to_device("dev-1", frame_for)
+    assert not daemon.ws_server._send_lines
+    await asyncio.wait_for(daemon.ws_server.push(first, "LATER"), 1)
+    assert first.sent == ["LATER"]
+
+
+@pytest.mark.parametrize("conns", [1, 2])
+async def test_a_delivery_cancelled_before_it_sends_leaves_no_place(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch, conns: int
+) -> None:
+    # Cancelled while every frame still waits behind a reply being scrubbed:
+    # on one connection the frame is sent in place, on more from tasks.
+    _record_scrubs(monkeypatch, delay=0.2)
+    targets = [_Conn() for _ in range(conns)]
+    big = _frame("x" * SCRUB_OFF_LOOP_CHARS)
+
+    async def answer(conn: _Conn) -> None:
+        await conn.send(await daemon._scrub_reply(big, conn))
+
+    replying = [asyncio.create_task(answer(conn)) for conn in targets]
+    await asyncio.sleep(0.05)
+    delivering = asyncio.create_task(daemon.ws_server.deliver([(c, "NEW") for c in targets]))
+    await asyncio.sleep(0.01)
+    delivering.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delivering
+    await asyncio.gather(*replying)
+    for conn in targets:
+        await asyncio.wait_for(daemon.ws_server.push(conn, "LATER"), 1)
+        assert [frame[:5] for frame in conn.sent] == [big[:5], "LATER"]
+    assert not daemon.ws_server._send_lines
+
+
+async def test_a_delivery_cancelled_before_its_tasks_start_leaves_no_place(
+    daemon: Daemon,
+) -> None:
+    # Re-review: cancelled before the gather's tasks ran, the places they
+    # would have left stayed in the lines.
+    first, second = _Conn(), _Conn()
+    delivering = asyncio.create_task(daemon.ws_server.deliver([(first, "X"), (second, "X")]))
+    await asyncio.sleep(0)  # the delivery took its places and made its tasks
+    delivering.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await delivering
+    assert not daemon.ws_server._send_lines
+    assert first.sent == second.sent == []
+
+
+async def test_a_reader_that_stopped_reading_never_holds_up_anothers_pings(
+    daemon: Daemon,
+) -> None:
+    # Review: the ping loop sent to one client after another, so a stuck
+    # reader held every other client's ping up by its drain.
+    slow, fast = _Conn(drain=1.0), _Conn()
+    for conn in (slow, fast):
+        daemon.ws_server._handshaken.add(conn)  # type: ignore[arg-type]
+    daemon.ws_server._ping_interval = 0.05
+    pinging = asyncio.create_task(daemon.ws_server._ping_loop())
+    try:
+        await asyncio.sleep(0.4)
+    finally:
+        pinging.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pinging
+    assert len(fast.sent) >= 4  # on main: 1 (the next only after the slow drain)
+    assert len(slow.sent) == 1  # no pings piled up behind its drain

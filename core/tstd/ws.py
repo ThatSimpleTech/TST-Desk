@@ -33,7 +33,7 @@ import contextlib
 import json
 import secrets
 from collections import deque
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -393,14 +393,50 @@ class WebSocketServer:
 
         A connection that closed meanwhile is skipped. Returns how many got it.
         """
-        sent = 0
-        for conn in self.connections_of(device_id):
+        return await self.deliver(
+            (conn, frame_for(conn)) for conn in self.connections_of(device_id)
+        )
+
+    async def deliver(self, frames: Iterable[tuple[Any, str]]) -> int:
+        """Send each connection its own frame, every connection at once (TD-5452).
+
+        Sent one after another, a connection waited on each before it: on a
+        reader that stopped reading, the next one waited out its drain. Every
+        place is taken in one pass before any send, as a broadcast's are, and
+        each connection is sent to in its own task. A connection that closed
+        meanwhile is skipped. Returns how many got theirs.
+        """
+        # Every frame first: a frame that can't be built leaves no place
+        # behind to hold up that connection's later frames.
+        built = list(frames)
+        return await self._send_all(
+            [(conn, self._take_place(conn), frame) for conn, frame in built]
+        )
+
+    async def _send_all(self, places: list[tuple[Any, _Place, str]]) -> int:
+        """Send each frame from its place, each connection in its own task."""
+
+        async def send_one(conn: Any, place: _Place, frame: str) -> bool:
+            place.sent = True
             try:
-                await self.push(conn, frame_for(conn))
+                await self._await_turn(conn, place)
+                await conn.send(frame)
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
-                continue
-            sent += 1
-        return sent
+                return False
+            return True
+
+        if len(places) == 1:
+            # One connection: sent in place, as a push is, with nothing to
+            # wait on but its own line.
+            return int(await send_one(*places[0]))
+        try:
+            results = await asyncio.gather(*(send_one(*entry) for entry in places))
+        finally:
+            # A task cancelled before it started never left its place.
+            for conn, place, _frame in places:
+                if not place.sent:
+                    self._leave(conn, place)
+        return sum(results)
 
     def device_kind_of(self, websocket: ServerConnection) -> DeviceKind | None:
         """The kind of the device record this connection authenticated with, if any.
@@ -550,11 +586,33 @@ class WebSocketServer:
         resume.
         """
         frame = build_ping()
-        while True:
-            await asyncio.sleep(self._ping_interval)
-            for conn in list(self._handshaken):
-                with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                    await conn.send(frame)
+        # Each client is pinged in its own task (TD-5452): sent one after
+        # another, a reader that stopped reading held every later client's
+        # ping up by its drain, long enough for those clients to call the
+        # silence a zombie. A client still draining its last ping is skipped,
+        # so pings never pile up behind it.
+        pinging: dict[Any, asyncio.Task[None]] = {}
+        try:
+            while True:
+                await asyncio.sleep(self._ping_interval)
+                pinging = {conn: task for conn, task in pinging.items() if not task.done()}
+                for conn in list(self._handshaken):
+                    if conn not in pinging:
+                        pinging[conn] = asyncio.create_task(self._ping(conn, frame))
+        finally:
+            for task in pinging.values():
+                task.cancel()
+
+    @staticmethod
+    async def _ping(conn: Any, frame: str) -> None:
+        try:
+            await conn.send(frame)
+        except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
+            pass  # closed meanwhile: it re-reads its state when it reconnects
+        except Exception:
+            # One client's failed ping never stops the others' (it ended the
+            # loop on main).
+            log.exception("app ping failed")
 
     async def broadcast(
         self,
@@ -604,24 +662,7 @@ class WebSocketServer:
                 if remote_payload is not None:
                     frame = remote_payload
             places.append((conn, self._take_place(conn), frame))
-
-        async def send_one(conn: ServerConnection, place: _Place, frame: str) -> bool:
-            place.sent = True
-            try:
-                await self._await_turn(conn, place)
-                await conn.send(frame)
-            except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
-                return False
-            return True
-
-        try:
-            results = await asyncio.gather(*(send_one(*entry) for entry in places))
-        finally:
-            # A task cancelled before it started never left its place.
-            for conn, place, _frame in places:
-                if not place.sent:
-                    self._leave(conn, place)
-        return sum(results)
+        return await self._send_all(places)
 
     async def stop(self) -> None:
         """Stop the WebSocket server and close all connections.

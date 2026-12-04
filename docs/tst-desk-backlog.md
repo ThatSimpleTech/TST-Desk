@@ -16231,6 +16231,14 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 **Size:** 1 · **Status:** Done
 
+### TD-5452 — Server: one slow reader never holds up the next connection
+
+- [x] Session list and machine list updates, `cu_permissions` and a device's own frames (`send_to_device`) went to one connection after another, so each waited out the drain of the one before it: a viewer whose phone stopped reading held the next viewer's session list up by its whole drain (1.005 s behind a 1.0 s drain). They now go through `deliver`, which builds every frame, then takes every connection's place in its line in one pass, before any send, as a broadcast does (TD-5446), and sends to each connection in its own task. One connection is sent to in place, as a push is.
+- [x] The app-level ping (TD-1716) went to one client after another too, so a reader that stopped reading held every other client's ping up by its drain, long enough for them to call the silence a zombie. Each client is now pinged in its own task, and one still draining its last ping is skipped, so pings never pile up behind it.
+- [ ] A broadcast or delivery still returns once its slowest connection has its frame, so a producer that sends two in a row (two broadcasts, two session-list updates) waits out a slow reader between them, and the second reaches the other connections that much later. Returning sooner takes away the only thing that slows a producer to its slowest reader, so a reader that is alive but slow would collect frames without a bound. Open question (below in the pull request).
+
+**Size:** 1 · **Status:** In progress
+
 ### TD-5451 — Scrubber: a private key streamed in chunks, and the last PEM shapes
 
 - [x] A reply, its thinking and a command's output reach the event log a chunk at a time, and each chunk was scrubbed alone: a key whose BEGIN line came in one chunk showed every body line in the chunks after it. Now, once a key's BEGIN line has come in a stream (a model response's text, its thinking, a command's stdout or stderr), the stream holds what follows until the key's END line, the stream's end (the turn's end; the command's result; the reply's own tool call) or 16 KB, and scrubs what it held in one piece, exactly as the whole text would be scrubbed (`KeyStreams`). Before that, each chunk is scrubbed as it comes, but for a line's end that may start a BEGIN line. A chunk held back whole adds no event; a stream's held text and the event that ends it go in together; a withdrawn response loses what it held. Text after a BEGIN line shows when its key ends, its stream ends or 16 KB pass.
