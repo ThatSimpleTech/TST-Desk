@@ -2596,9 +2596,10 @@ class Daemon:
         """Push ``cu_permissions`` to clients attached to *session_id*."""
         event = await self._cu_permissions_event(first_run=first_run)
         payload = event.model_dump_json()
-        for conn in list(self._attached_clients.get(session_id, set())):
-            with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                await self.ws_server.push(conn, payload)
+        # Every attached client at once (TD-5452): one that stopped reading
+        # never holds up the next.
+        attached = list(self._attached_clients.get(session_id, set()))
+        await self.ws_server.deliver((conn, payload) for conn in attached)
 
     async def _provider_probe(
         self,
