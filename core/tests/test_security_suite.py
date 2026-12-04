@@ -47,6 +47,8 @@ from tstd.autonomy import (
 )
 from tstd.autonomy.classifier import RULE_TABLE, is_steering_write
 from tstd.logging import (
+    _ESCAPED_SECRET_ASSIGNMENT,
+    _SECRET_ASSIGNMENT,
     REDACTED,
     SECRET_PATTERNS,
     JSONFormatter,
@@ -840,6 +842,61 @@ def test_a_long_run_of_sk_words_is_read_once(unit: str) -> None:
     assert redact_secrets(text) == text
     assert secret_spans(text) == []
     assert time.perf_counter() - started < 5
+
+
+# TD-5454: the upper-case secret-name rule reads a name once. The regex it
+# replaces is kept here, and the two must agree on every text, after "\b" and
+# after an escaped line break alike.
+_UPPER_NAME_BEFORE = re.compile(
+    r"\b([A-Z][A-Z0-9_]*(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY)"
+    r"[A-Z0-9_]*\s*[=:]\s*[\"']?)(?![$({\[<])([^\s\"'(){}\[\],;&]{4,})"
+)
+_UPPER_NAME_PIECES = [
+    "A", "B", "_", "0", "T", "OKEN", "TOKEN", "PASS", "WORD", "PASSWD", "SECRET", "API_KEY",
+    "APIKEY", "ACCESS_KEY", "PRIVATE_KEY", "=", ":", " ", "\t", "\n", "\\n", "\\r", "\\t", '"', "'",
+    "$", "(", "{", "[", "<", "a", "x", "-", ".", "/", ",", ";", "&", "é", "Ä", "İ", "1", "hunter2",
+]  # fmt: skip
+
+
+def test_the_upper_name_rule_finds_exactly_what_its_regex_found() -> None:
+    before_escaped = re.compile(r"(?<=\\[nrt])" + _UPPER_NAME_BEFORE.pattern[2:])
+    pairs = [
+        (_SECRET_ASSIGNMENT, _UPPER_NAME_BEFORE),
+        (_ESCAPED_SECRET_ASSIGNMENT, before_escaped),
+    ]
+    rng = random.Random(5454)
+    for _ in range(20_000):
+        text = "".join(rng.choice(_UPPER_NAME_PIECES) for _ in range(rng.randint(1, 30)))
+        for ours, theirs in pairs:
+            assert [(m.span(1), m.span(2)) for m in ours.finditer(text)] == [
+                (m.span(1), m.span(2)) for m in theirs.finditer(text)
+            ], text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "TOKEN" * 128_000,
+        "PASSWORD" * 80_000,
+        "SECRET_" * 90_000,
+        "API_KEY" * 90_000,
+        "\\n" + "TOKEN" * 128_000,
+        "A_" + "TOKEN" * 128_000 + " ",
+    ],
+    ids=["TOKEN", "PASSWORD", "SECRET_", "API_KEY", "escaped TOKEN", "TOKEN then a space"],
+)
+def test_a_long_upper_name_is_read_once(text: str) -> None:
+    # The regex took about 5 s for 8,000 "TOKEN"; 128,000 would take minutes.
+    started = time.perf_counter()
+    assert redact_secrets(text) == text
+    assert secret_spans(text) == []
+    assert time.perf_counter() - started < 5
+
+
+def test_a_long_upper_name_with_a_value_still_goes() -> None:
+    name = "TOKEN" * 64_000
+    assert redact_secrets(f"A{name}=hunter2 next") == f"A{name}={REDACTED} next"
+    assert redact_secrets(f"x\\nA{name}: 'hunter2'") == f"x\\nA{name}: '{REDACTED}'"
 
 
 def _random_sk_keys() -> list[str]:

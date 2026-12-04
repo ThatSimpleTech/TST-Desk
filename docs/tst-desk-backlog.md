@@ -16224,6 +16224,13 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 **Size:** 1 · **Status:** Done
 
+### TD-5454 — Scrubber: the upper-case secret-name rule reads a name once
+
+- [x] The rule for env-style names (`DB_PASSWORD=…`, `API_TOKEN: "…"`) tried every credential word in a long upper-case name against every place the name could end, so a run with many such words and no `=` was quadratic: 5 s for 8,000 `TOKEN`, minutes for 128,000. Every reply's scrub runs this rule, and since TD-5450 so does its copy for names after an escaped line break. A lookahead now finds a credential word after the name's first letter and the name is read once; a name is always the whole run, since `=`, `:` and spaces can't be in it. 128,000 `TOKEN` take a third of a second.
+- [x] It finds exactly what the regex before it found, after a word boundary and after an escaped line break alike: kept in the tests and checked there on 20,000 seeded texts; a longer fuzz outside the repo (1,000,000 texts) and the review's (200,000, with Unicode word characters and spaces) found no difference either.
+
+**Size:** 1 · **Status:** Done
+
 ### TD-5452 — Server: one slow reader never holds up the next connection
 
 - [x] Session list and machine list updates, `cu_permissions` and a device's own frames (`send_to_device`) went to one connection after another, so each waited out the drain of the one before it: a viewer whose phone stopped reading held the next viewer's session list up by its whole drain (1.005 s behind a 1.0 s drain). They now go through `deliver`, which builds every frame, then takes every connection's place in its line in one pass, before any send, as a broadcast does (TD-5446), and sends to each connection in its own task. One connection is sent to in place, as a push is.
