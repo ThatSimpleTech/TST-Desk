@@ -489,6 +489,224 @@ def test_code_that_names_a_secret_is_left_alone(text: str) -> None:
     assert secret_spans(text) == []
 
 
+# ── Real tokens after a secret name; code that names a type (TD-5450) ────────
+
+
+@pytest.mark.parametrize(
+    ("text", "kept", "after"),
+    [
+        # Values that read as a snake_case, dotted or type name, or as arithmetic.
+        # The provider-shaped ones are put together here, so the repository holds
+        # no text a secret scanner takes for a real token.
+        ("npm_token=" + "npm_" + "aBcDeFgHiJkLmNoPqRsTuVwXyZ" + "0123456789", "npm_token=", ""),
+        (
+            "shopify_access_token=" + "shpat_" + "0123456789abcdef" * 2,
+            "shopify_access_token=",
+            "",
+        ),
+        (
+            "sendgrid_api_key=" + "SG." + "aBcDeFgHiJkLmNoPqRsTuV" + "." + "wXyZ0123456789" * 3,
+            "sendgrid_api_key=",
+            "",
+        ),
+        ("jwt_secret=MySuperSecretKey2024", "jwt_secret=", ""),
+        ("smtp_password=Abc123Def456", "smtp_password=", ""),
+        ("db_password=Summer2024!", "db_password=", ""),
+        # The name alone, in any case.
+        ("password=AbC123/xyz+9Q=", "password=", ""),
+        ("PASSWORD=AbC123/xyz+9Q=", "PASSWORD=", ""),
+        ("Token: abc123/xyz", "Token: ", ""),
+        # A quoted key, as JSON and Python dicts write one.
+        (
+            '{"client_secret": "x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH"}',
+            '{"client_secret": "',
+            '"}',  # the mask ends at the closing quote
+        ),
+        (
+            "{'api_token': 'x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH'}",
+            "{'api_token': '",
+            "'}",
+        ),
+        ('{"password":"Summer2024!"}', '{"password":"', '"}'),
+        # A key's "==" padding is not a comparison.
+        ("db_secret=dGhpcyBpcyBhIHNlY3JldDEy==", "db_secret=", ""),
+        ("password=AbC123/xyz+9Q==", "password=", ""),
+        # A quoted type name is a value, not an annotation.
+        ('{"smtp_password": "Abc123Def456"}', '{"smtp_password": "', '"}'),
+        # Found by the review: escaped JSON, PHP and Go, a header, a quoted value
+        # with "&" in it, and a key whose parts read as names but mix case.
+        (
+            '{\\"client_secret\\":\\"x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH\\"}',
+            '{\\"client_secret\\":\\"',
+            '\\"}',
+        ),
+        ('"{\\"password\\": \\"Summer2024!\\"}"', '"{\\"password\\": \\"', '\\"}"'),
+        ("'password' => 'Summer2024!'", "'password' => '", "'"),
+        ("TOKEN := x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH", "TOKEN := ", ""),
+        ("X-API-Key: 9f8e7d6c5b4a39281706f5e4d3c2b1a0", "X-API-Key: ", ""),
+        ("secret_key = 'django-insecure-h7#q!x2v@k9$z&3m'", "secret_key = '", "'"),
+        ("api_token=tok_xK9MqVbNlPrT", "api_token=", ""),
+        ("password=Passw0rd!", "password=", ""),
+        # Found by the re-review: a random key after an unquoted name reads as a
+        # type when its cases fall into words; a type has one acronym at most.
+        ("  client_secret: RVdD53X83RZJzzzzgEOzdmenCkhvMdga", "  client_secret: ", ""),
+        ("password: QXVOC06GR67YxrEBgneO", "password: ", ""),
+        ("X-Auth-Token: ITclorXwIS8HGNWkz2YS", "X-Auth-Token: ", ""),
+        ("x-api-key: AbCdEf0123456789XyZ", "x-api-key: ", ""),
+        ("token: IyGaiTcEhIlKc6UbjPcX", "token: ", ""),
+        ("client_secret: MgmY0T5s1U7P4V2O6Zfd", "client_secret: ", ""),  # 4 digit groups
+        (
+            "client_secret: JleFjhneu1UMSCnRmtlD",
+            "client_secret: ",
+            "",
+        ),  # "SCn": acronym, one letter
+        # Backticks and Make.
+        ("token=`x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH`", "token=`", "`"),
+        ("TOKEN ?= x9K2mQ7vB4nL8pR3tY6wZ1aS5dF0gH", "TOKEN ?= ", ""),
+        ("secret_key = `django-insecure-h7#q!x2v@k9$z&3m`", "secret_key = `", "`"),
+        # An upper-case name after an escaped line break.
+        ('"text": "a\\nDB_PASSWORD=hunter22"', '"text": "a\\nDB_PASSWORD=', '"'),
+        # Masked on main, and so still masked (TD-5450 review): "$" inside a
+        # word, an upper-case word with digits after ":", "=" in a quoted or
+        # long value, a trailing "." or "$", a JSON-escaped "/" or a "\\".
+        ("db_password=Pa$$w0rd", "db_password=", ""),
+        ("jwt_secret=k3y$tore9", "jwt_secret=", ""),
+        ("db_password=Secret$2024", "db_password=", ""),
+        ("db_password: ORACLE2024", "db_password: ", ""),
+        ("client_secret: X14CVQFX8D", "client_secret: ", ""),
+        ('db_password="Pa55=word"', 'db_password="', '"'),
+        ("db_password=Tr0ub4dor=3", "db_password=", ""),
+        ("db_password=summer2024.", "db_password=", ""),
+        ("client_secret=COMPANY66.", "client_secret=", ""),
+        ("api_token=monkey2010$", "api_token=", ""),
+        (
+            "aws_secret_access_key=wJalrXUtnFEMI\\/K7MDENG\\/bPxRfiCYEXAMPLEKEY",
+            "aws_secret_access_key=",
+            "",
+        ),
+        ("db_password=Xy\\9kQ2mvB4nL8pR3", "db_password=", ""),
+        # Missed on main too, found by the review: an index, a flag and its
+        # value, a quoted value that reads as a path, string prefixes and
+        # triple quotes, YAML's unquoted value.
+        ('os.environ["DB_PASSWORD"] = "Hx7kQ2mvB4nL8pR3"', 'os.environ["DB_PASSWORD"] = "', '"'),
+        ("run --password Hx7kQ2mvB4nL8pR3 --x", "run --password ", " --x"),
+        ("run --token Hx7kQ2mvB4nL8pR3", "run --token ", ""),
+        (
+            '{"access_token": "' + "ya29" + "." + "a0AfH6SMBxQ2mvB4nL8pR3" + '"}',
+            '{"access_token": "',
+            '"}',
+        ),
+        ("db_password=b'Hx7kQ2mvB4nL8pR3'", "db_password=b'", "'"),
+        ("db_password=r'Hx7kQ2mvB4nL8pR3'", "db_password=r'", "'"),
+        ("db_password='''Hx7kQ2mvB4nL8pR3'''", "db_password='''", "'''"),
+        ("db_password: Summer2024!", "db_password: ", ""),
+    ],
+)
+def test_a_real_token_after_a_secret_name_goes(text: str, kept: str, after: str) -> None:
+    # The whole value goes, and only the value: the mask starts after *kept*
+    # and *after* follows it as it was.
+    assert redact_secrets(text) == kept + REDACTED + after
+    assert secret_spans(text) == [(len(kept), len(text) - len(after))]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Found in real code by the corpus check (TD-5450): types in annotations.
+        "private_key: Ed25519PrivateKey | Ed448PrivateKey",
+        "        private_key: PKCS7PrivateKeyTypes,",
+        "    private_key: x25519.X25519PrivateKey",
+        "MLKEM768X25519PrivateKey = rust_openssl.hpke.MLKEM768X25519PrivateKey",
+        "self, private_key: ed25519.Ed25519PrivateKey, f_priv: _FragList",
+        "authToken: Int32Array;",
+        # Colours, version ranges, minified code.
+        'Token: "#ddd0c0",',
+        "Token:              '#d0d0d0',",
+        '"@esfx/canceltoken": "^1.0.0",',
+        '"next-token": "~2.1",',
+        'case"Token":i=e.value;break',
+        # Quoted keys whose values are code, references or settings.
+        '{"password": password}',
+        '{"token": None, "max_tokens": 4096}',
+        '"secret": "${SECRET}"',
+        '"api_key": "<YOUR_API_KEY>"',
+        '"access_token": {"type": "string"}',
+        '"token": "token_v2"',
+        "password: str = field(default='')",
+        "Password: Optional[str]",
+        # The name alone, with code after it.
+        "token = pos+1",
+        "secret: cfg.secret_v2",
+        # Found by the review in real Rust: paths, generics, algorithm names.
+        "use winnow::token::take_till1;",
+        "            [::]          => { $crate::token::Colon2 };",
+        "    secret: Zeroizing<PayloadU8>,",
+        "    generate_private_key: x25519_generate_private_key,",
+        "    let raw_private_key: Curve25519SeedBin<'_> = private_key",
+        "    pub Token: super::super::super::Win32::Foundation::HANDLE,",
+        "    pub Token: D3DKMT_PRESENTHISTORYTOKEN_0,",
+        # Names in code, joined or typed, outside an annotation.
+        "my_token = Http2Client",
+        "api_token = Config.TOKEN_V2",
+        "private_key = x25519_private_key",
+        # Numeronyms (found by the re-review), addresses, paths, exponents.
+        "db_secret = k8s_secret",
+        "api_token = i18n_token",
+        "next_token = e2e_token",
+        "my_password = p2p_password",
+        "api_key = a11y_key",
+        "x_token = l10n_key",
+        "token = e2e-0001",
+        "token: x2-ab3c",
+        "    secret_key: SecretKey<Secp256k1>,",
+        "{token:1e3*r}",
+        "token: 127.0.0.1:8080",
+        "secret: /run/secrets/db.pem",
+        # Minified and plain JavaScript, package specs, selectors, escapes.
+        "{token:e?1:0}",
+        'throw new Error("at state: "+Br+", token: "+Ot);switch(Tt[0]){case 1:jt.push(Ot)',
+        '"input:p|input:password": "inp[type=password]",',
+        "const token = /--ease-out:\\s*cubic-bezier\\(([^)]*)\\)/.exec(css)",
+        '"jsonwebtoken": "npm:jsonwebtoken@9.0.0",',
+        '"@x/token": "^1.0.0-beta.2",',
+        'parse_document("token: 12345\\nx")',
+        "token => token.trim()",
+        "x_token := pos+1",
+        # Prose and resource names (TD-5450 review): a docstring, a file path,
+        # a secret's name inside an ARN.
+        "@param password: Password/secret this value",
+        ":param token: Token/key pair",
+        "token: docs/auth/v2.md",
+        "arn:aws:secretsmanager:us-east-1:123456789012:secret:prod/app-token-AbCdEf",
+        '"SecretId": "arn:aws:secretsmanager:us-east-2:1:secret:prod/db-secret:AbCdEf1"',
+        # A version, a home path, a digest (re-review).
+        "token: v1.2.3-rc.1+build.5",
+        "api_key: ~/.keys/openai.txt",
+        "token=sha256:abcd1234ef",
+    ],
+)
+def test_code_that_names_a_type_or_setting_is_left_alone(text: str) -> None:
+    assert redact_secrets(text) == text
+    assert secret_spans(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("        pub frag_token: crate::__u32,", f"        pub frag_token: {REDACTED},"),
+        (
+            "pub const InheritPrivateKey: X509RequestInheritOptions = 3i32;",
+            f"pub const InheritPrivateKey: {REDACTED} = 3i32;",
+        ),
+        ("api_token = Config::TOKEN_V2", f"api_token = {REDACTED}"),
+    ],
+)
+def test_code_main_masked_stays_masked(text: str, masked: str) -> None:
+    # Nothing main masked may show (the TD-5450 bar), so main's rule still
+    # runs beside the new one, and the code it masked stays masked.
+    assert redact_secrets(text) == masked
+
+
 @pytest.mark.parametrize(
     ("text", "kept"),
     [
@@ -496,8 +714,17 @@ def test_code_that_names_a_secret_is_left_alone(text: str) -> None:
         ("q_token=" * 64000 + "(", None),
         ("my_token = " * 64000 + "x(y)", None),
         ("x_token=" + "a_" * 64000 + "/", f"x_token={REDACTED}"),
+        ("x_token=" + "a=" * 64000 + "b.c", f"x_token={REDACTED}"),
+        ('"token": ' * 64000 + "x", None),
     ],
-    ids=["one long name", "names in one value", "names in a chain", "a long snake_case value"],
+    ids=[
+        "one long name",
+        "names in one value",
+        "names in a chain",
+        "a long snake_case value",
+        "an assignment chain",
+        "quoted keys",
+    ],
 )
 def test_many_secret_words_in_a_row_are_read_once(text: str, kept: str | None) -> None:
     # Each word was read to the end of the run: 24 s for 80 KB; a snake_case
@@ -514,6 +741,51 @@ def test_many_lower_case_assignments_are_masked_in_one_pass() -> None:
     out = redact_secrets(text)
     assert time.perf_counter() - started < 10
     assert out.count(REDACTED) == 20000 and "abc12345" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        # Found by the re-review: the upper-case rule's mask ran over the next
+        # name, and a mask cut the "scheme://" off a URL's user info.
+        (
+            '{"env": "FOO=1\\nDB_PASSWORD=Abc123xyz\\napi_token = Zry9LRJRYFu3NuMkv"}',
+            f'{{"env": "FOO=1\\nDB_PASSWORD={REDACTED} = {REDACTED}"}}',
+        ),
+        (
+            '"\\tDB_TOKEN=abc12345\\ttoken = Zry9LRJRYFu3NuMkv"',
+            f'"\\tDB_TOKEN={REDACTED} = {REDACTED}"',
+        ),
+        ("secret: https://admin:Abc\\\\def123@db.local", f"secret: {REDACTED}@db.local"),
+        ('"password": "postgres://admin:p4ss\\\\word@db"', f'"password": "{REDACTED}@db"'),
+        # Main's rules still run as main ran them (the second re-review): an
+        # upper-case name after an escaped line break doesn't take the next
+        # line's key, or its own value's end, from main's any-case rule.
+        (
+            '"\\nDB_TOKEN=abc123\\n' + "AKIA" + 'IOSFODNN7EXAMPLEwJalrXUtnFEMI"',
+            f'"\\nDB_TOKEN={REDACTED}"',
+        ),
+        ('"\\nDB_TOKEN=abc123\\n' + "ghp_" + "a" * 36 + '-rest"', f'"\\nDB_TOKEN={REDACTED}"'),
+        (
+            '"\\nX_TOKEN=abc12\\naws_secret_access_key = 1fCKuL/9\\"}"',
+            f'"\\nX_TOKEN={REDACTED} = {REDACTED}"}}"',
+        ),
+        # A quoted value doesn't run into the next key.
+        ('password="ab1cd2;user="bob"', f'password="{REDACTED};user="bob"'),
+    ],
+)
+def test_one_mask_never_hides_the_next_secret(text: str, masked: str) -> None:
+    assert redact_secrets(text) == masked
+    # secret_spans says what redact_secrets hides.
+    shown = "".join(
+        text[a:b]
+        for a, b in zip(
+            [0] + [e for _, e in secret_spans(text)],
+            [s for s, _ in secret_spans(text)] + [len(text)],
+            strict=True,
+        )
+    )
+    assert shown == masked.replace(REDACTED, "")
 
 
 def test_a_closing_backtick_stays() -> None:
