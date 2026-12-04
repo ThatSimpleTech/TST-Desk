@@ -16231,6 +16231,14 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 **Size:** 1 · **Status:** Done
 
+### TD-5452 — Server: one slow reader never holds up the next connection
+
+- [x] Session list and machine list updates, `cu_permissions` and a device's own frames (`send_to_device`) went to one connection after another, so each waited out the drain of the one before it: a viewer whose phone stopped reading held the next viewer's session list up by its whole drain (1.005 s behind a 1.0 s drain). They now go through `deliver`, which builds every frame, then takes every connection's place in its line in one pass, before any send, as a broadcast does (TD-5446), and sends to each connection in its own task. One connection is sent to in place, as a push is.
+- [x] The app-level ping (TD-1716) went to one client after another too, so a reader that stopped reading held every other client's ping up by its drain, long enough for them to call the silence a zombie. Each client is now pinged in its own task, and one still draining its last ping is skipped, so pings never pile up behind it.
+- [ ] A broadcast or delivery still returns once its slowest connection has its frame, so a producer that sends two in a row (two broadcasts, two session-list updates) waits out a slow reader between them, and the second reaches the other connections that much later. Returning sooner takes away the only thing that slows a producer to its slowest reader, so a reader that is alive but slow would collect frames without a bound. Open question (below in the pull request).
+
+**Size:** 1 · **Status:** In progress
+
 ### TD-5453 — Shell: cookie 0.18.3 (GHSA-8wcq-xq25-7fhm)
 
 - [x] `cookie` moves from 0.18.2 to 0.18.3 in `shell/Cargo.lock`, which closes the Dependabot alert. Only Tauri uses the crate, and Tauri builds it without the `private` feature, so private cookie jars, which the advisory is about, were never compiled into the app.
