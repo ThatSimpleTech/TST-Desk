@@ -7,8 +7,11 @@
 		cancelSupportBundle,
 		planSupportBundle,
 		saveSupportBundle,
+		startSupportBundle,
 		supportBundle,
 	} from '../support-bundle.svelte';
+
+	startSupportBundle();
 
 	let plan = $derived(supportBundle.plan);
 	let saved = $derived(supportBundle.saved);

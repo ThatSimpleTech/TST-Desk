@@ -27,14 +27,15 @@ import yaml
 
 from tests.audit_chain_helpers import fill
 from tests.machine_helpers import Fleet, ask, window
-from tstd import managed_policy
+from tstd import managed_policy, support_bundle
 from tstd.audit import AuditStore, audit_db_path
 from tstd.cli import CliError, parse_args
 from tstd.cli_pairing import _with_daemon
 from tstd.cli_support import NO_TTY, _support_bundle
 from tstd.config import ensure_user_config
 from tstd.daemon import Daemon
-from tstd.support_bundle import LOG_TAIL_LINES, log_tail
+from tstd.protocol import HandshakeError, parse_daemon_event
+from tstd.support_bundle import LOG_TAIL_LINES, hide_input_values, log_tail
 
 ENTRY_NAMES = [
     "doctor.json",
@@ -64,12 +65,38 @@ CHAT = _canary("chat")
 AUDIT = _canary("audit")
 MEMORY = _canary("memory")
 SESSION_KEY = _canary("sessionkey")
+# Short: pydantic keeps about 25 characters from each end of the value it quotes.
+CHAT_PHRASE = _canary("rc")
+ARTIFACT_NAME = _canary("Dana-Levi-divorce-settlement-draft") + ".docx"
+WORKTREE_FILE = _canary("worktreefile") + ".py"
+DEVICE_NAME = _canary("devicename")
+WORKSPACE_NAME = _canary("workspacefolder")
 
 LOG_LINES = LOG_TAIL_LINES + 500
 
 
 def _log_line(n: int) -> str:
     return json.dumps({"level": "INFO", "message": f"entry-{n:05d}"})
+
+
+def _rejected_chat_line() -> str:
+    """The warning tstd.log keeps for a session line that does not validate, from a real error."""
+    line = json.dumps({"type": "user_turn", "seq": 7, "turn_id": "t1", "content": CHAT_PHRASE})
+    try:
+        parse_daemon_event(line)
+    except (HandshakeError, ValueError) as e:
+        error = str(e)
+    else:
+        raise AssertionError("the line was meant not to validate")
+    assert CHAT_PHRASE in error and "input_value=" in error
+    return json.dumps(
+        {
+            "level": "WARNING",
+            "message": "unreadable session event kept as a placeholder",
+            "line": 1,
+            "error": error,
+        }
+    )
 
 
 def _plant_config(data: Path) -> None:
@@ -125,10 +152,19 @@ async def daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
         json.dumps({"type": "user_message", "text": f"{CHAT} {API_KEY}"}) + "\n", encoding="utf-8"
     )
     (data / "sessions" / "planted-chat.key").write_text(SESSION_KEY, encoding="utf-8")
+    artifacts = chats / "artifacts" / "a1"
+    artifacts.mkdir(parents=True)
+    (artifacts / ARTIFACT_NAME).write_bytes(b"x" * 300)
+    (artifacts / "notes.txt").write_bytes(b"y" * 20)
+    tree = data / "worktrees" / "wt-1" / "src"
+    tree.mkdir(parents=True)
+    (tree / WORKTREE_FILE).write_bytes(b"z" * 1000)
+    (tree.parent / "README.md").write_bytes(b"r" * 24)
     logs = data / "logs"
     logs.mkdir()
     lines = [_log_line(n) for n in range(LOG_LINES)]
     lines[-3] = json.dumps({"level": "INFO", "message": f"leaked Authorization: {API_KEY}"})
+    lines[-5] = _rejected_chat_line()
     (logs / "tstd.log").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (logs / "tstd.stderr.log").write_text("started\n", encoding="utf-8")
     fleet = Fleet(monkeypatch)
@@ -140,7 +176,7 @@ async def daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
 
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
-    folder = tmp_path / "ws"
+    folder = tmp_path / WORKSPACE_NAME
     memory = folder / ".tst" / "memory"
     memory.mkdir(parents=True)
     (memory / "MEMORY.md").write_text(f"- {MEMORY} {API_KEY}\n", encoding="utf-8")
@@ -235,7 +271,7 @@ async def test_the_zip_holds_doctor_versions_stamp_chain_and_listing(daemon: Dae
     assert listing["audit.db"]["size_bytes"] == (daemon.data_dir / "audit.db").stat().st_size
     assert "config.yaml" in listing and "logs/tstd.log" in listing
     assert listing["sessions/planted-chat/events.jsonl"]["size_bytes"] > 0
-    assert all(set(e) <= {"name", "size_bytes", "link"} for e in listing.values())
+    assert all(set(e) <= {"name", "size_bytes", "link", "files"} for e in listing.values())
 
 
 async def test_the_logs_are_their_end_scrubbed_again(daemon: Daemon) -> None:
@@ -436,3 +472,122 @@ def test_log_tail_reads_across_chunks(tmp_path: Path) -> None:
     short = tmp_path / "short.log"
     short.write_text("one\ntwo", encoding="utf-8")
     assert log_tail(short, 1000) == "one\ntwo"
+
+
+# ── review round 1 ────────────────────────────────────────────────────────
+
+
+async def test_a_file_name_that_is_not_utf8_is_listed_escaped(daemon: Daemon) -> None:
+    if sys.platform != "linux":
+        pytest.skip("only Linux keeps a file name that is not UTF-8 as its bytes")
+    _write_bytes_name(daemon.data_dir, b"caf\xe9.txt", b"12345")
+    _, saved = await _plan_and_save(daemon)
+    listing = {e["name"]: e for e in _json(_members(Path(saved["path"])), "data_folder.json")}
+    assert listing["caf\\xe9.txt"]["size_bytes"] == 5
+
+
+def _write_bytes_name(folder: Path, name: bytes, data: bytes) -> None:
+    fd = os.open(os.path.join(os.fsencode(folder), name), os.O_CREAT | os.O_WRONLY, 0o600)
+    try:
+        os.write(fd, data)
+    finally:
+        os.close(fd)
+
+
+async def test_an_unexpected_failure_is_a_plain_refusal(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def broken(**_kwargs: object) -> None:
+        raise UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates not allowed")
+
+    monkeypatch.setattr(support_bundle, "build", broken)
+    async with window(daemon) as ws:
+        reply = await ask(ws, {"type": "plan_support_bundle"}, "support_bundle_plan")
+    assert reply["type"] == "error" and reply["code"] == "support_bundle_failed", reply
+    assert reply["in_reply_to"] == "plan_support_bundle"
+    assert "could not be put together (UnicodeEncodeError)" in reply["message"]
+
+
+async def test_a_rejected_chat_line_in_the_log_shows_no_chat_text(daemon: Daemon) -> None:
+    _, saved = await _plan_and_save(daemon)
+    members = _members(Path(saved["path"]))
+    tail = members["logs/tstd.log"].decode("utf-8")
+    assert "unreadable session event kept as a placeholder" in tail
+    assert "input_value=[hidden], input_type=dict" in tail
+    assert CHAT_PHRASE not in b"".join(members.values()).decode("utf-8")
+    # tstd.log itself is not changed.
+    assert CHAT_PHRASE in _text(daemon.data_dir / "logs" / "tstd.log")
+
+
+def _text(path: Path) -> str:
+    return path.read_text(encoding="utf-8")
+
+
+def test_input_values_are_hidden_to_their_input_type_or_the_line_end() -> None:
+    text = (
+        "a [type=missing, input_value={'content': 'hi, there'}, input_type=dict]\nb input_value='x"
+    )
+    assert hide_input_values(text) == (
+        "a [type=missing, input_value=[hidden], input_type=dict]\nb input_value=[hidden]"
+    )
+
+
+async def test_artifacts_and_worktrees_are_a_count_and_a_size(daemon: Daemon) -> None:
+    _, saved = await _plan_and_save(daemon)
+    members = _members(Path(saved["path"]))
+    listing = {e["name"]: e for e in _json(members, "data_folder.json")}
+    assert listing["sessions/planted-chat/artifacts"] == {
+        "name": "sessions/planted-chat/artifacts",
+        "files": 2,
+        "size_bytes": 320,
+    }
+    assert listing["worktrees/wt-1"] == {"name": "worktrees/wt-1", "files": 2, "size_bytes": 1024}
+    inside = ("sessions/planted-chat/artifacts/", "worktrees/wt-1/")
+    assert not any(name.startswith(inside) for name in listing)
+    every = b"".join(members.values()).decode("utf-8")
+    assert ARTIFACT_NAME not in every and WORKTREE_FILE not in every
+    assert "Dana-Levi" not in every
+
+
+async def test_doctor_names_no_device_and_no_workspace(daemon: Daemon, workspace: Path) -> None:
+    summary, _key = daemon.remote_devices.add(DEVICE_NAME)
+    daemon.device_trust.grant(summary.id)
+    async with window(daemon) as ws:
+        opened = await ask(ws, {"type": "open_workspace", "path": str(workspace)}, "session_state")
+        assert opened["type"] == "session_state", opened
+        # The window's own Doctor still names both.
+        report = await ask(ws, {"type": "run_diagnostics"}, "diagnostics_report")
+    assert DEVICE_NAME in json.dumps(report) and WORKSPACE_NAME in json.dumps(report)
+    _, saved = await _plan_and_save(daemon)
+    members = _members(Path(saved["path"]))
+    rows = {row["name"]: row for row in _json(members, "doctor.json")}
+    assert rows["workspace"] == {
+        "name": "workspace",
+        "status": "ok",
+        "detail": "a workspace is open and writable",
+        "fix": None,
+    }
+    assert "device_full_trust" not in rows
+    every = b"".join(members.values()).decode("utf-8")
+    assert DEVICE_NAME not in every and WORKSPACE_NAME not in every
+
+
+async def test_tst_support_bundle_names_the_saved_zip_when_the_copy_fails(
+    daemon: Daemon, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "no-such-folder" / "bundle.zip"
+    args = _cli_args(daemon.data_dir, "--yes", "-o", str(out))
+
+    async def body(ws: Any) -> int:
+        return await _support_bundle(ws, args)
+
+    assert await _with_daemon(daemon.data_dir, body) == 1
+    printed = capsys.readouterr()
+    saved = _listdir(daemon.data_dir / "exports")
+    assert len(saved) == 1
+    assert "Support bundle saved" in printed.out and str(saved[0]) in printed.out
+    assert "could not copy" in printed.err and str(out) in printed.err
+
+
+def _listdir(folder: Path) -> list[Path]:
+    return list(folder.iterdir())

@@ -9,7 +9,8 @@ exactly those bytes.
 What it holds, each entry scrubbed as it is built (the file never passes
 the wire's scrub):
 
-- ``doctor.json``: the Doctor report.
+- ``doctor.json``: the Doctor report, with no device named and the open
+  workspace in plain words, never its path or name.
 - ``versions.json``: TST Desk's version, the protocol and data format, Python and the OS.
 - ``config.json``: config.yaml as Settings → Configuration shows it (a
   ``secrets`` map's values become where they live, URL user info masked),
@@ -17,11 +18,15 @@ the wire's scrub):
   live in the keychain and never in config.yaml.
 - ``policy.json``: the organisation's policy file, as this daemon read it,
   and its text, scrubbed.
-- ``logs/<name>``: the end of each log file, scrubbed again.
+- ``logs/<name>``: the end of each log file, scrubbed again; what a
+  pydantic error quotes of a value it refused (a chat line that did not
+  validate) is hidden.
 - ``data_version.json``: the data folder's version stamp.
 - ``audit_chain.json``: the audit log's chain check: its status, never a row.
 - ``data_folder.json``: every file name in the data folder with its size;
-  never a file's contents. The names are scrubbed too.
+  never a file's contents. The names are scrubbed too. A session's
+  artifacts (named in its chat) and each worktree are one line: a file
+  count and a total size, no names inside.
 
 What it never holds: chats, the audit log, keys (the keychain, key files,
 tokens, the port file's token) or memory. Nothing is copied from the data
@@ -36,6 +41,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import secrets
 import sys
 import zipfile
@@ -94,12 +100,41 @@ def _clean(value: Any) -> Any:
     return value
 
 
+def _readable(text: str) -> str:
+    """*text* as UTF-8 can hold it: a byte no encoding decoded (a surrogate escape) as ``\\xNN``."""
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "backslashreplace")
+
+
 def _json(value: Any) -> bytes:
-    return (json.dumps(_clean(value), indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    text = json.dumps(_clean(value), indent=2, ensure_ascii=False) + "\n"
+    # Anything still unencodable (a lone surrogate from elsewhere) is escaped, not raised.
+    return text.encode("utf-8", "backslashreplace")
 
 
-def doctor_entry(report: DiagnosticsReport) -> BundleEntry:
-    checks = [check.model_dump(mode="json") for check in report.checks]
+#: The words a Doctor row gets in place of the open workspace's path or name.
+WORKSPACE_WORDS = "the open workspace"
+
+
+def _without_workspace(text: str | None, workspace: Path | None) -> str | None:
+    if text is None or workspace is None:
+        return text
+    text = text.replace(str(workspace), WORKSPACE_WORDS)
+    if workspace.name:
+        name = re.escape(workspace.name)
+        text = re.sub(rf"(?<![\w.-]){name}(?![\w.-])", WORKSPACE_WORDS, text)
+    return text
+
+
+def doctor_entry(report: DiagnosticsReport, workspace: Path | None = None) -> BundleEntry:
+    """The Doctor rows, with the open workspace named in plain words, never by its path."""
+    checks = []
+    for check in report.checks:
+        row = check.model_dump(mode="json")
+        if check.name == "workspace" and workspace is not None and check.status == "ok":
+            row["detail"] = "a workspace is open and writable"
+        row["detail"] = _without_workspace(row["detail"], workspace)
+        row["fix"] = _without_workspace(row.get("fix"), workspace)
+        checks.append(row)
     return BundleEntry(
         "doctor.json", "The Doctor report: every check and its result.", _json(checks)
     )
@@ -210,6 +245,17 @@ def log_tail(path: Path, lines: int = LOG_TAIL_LINES) -> str:
     return b"".join(kept).decode("utf-8", errors="replace")
 
 
+#: What a pydantic error quotes of the value it refused, up to its ``input_type``
+#: (or the end of the line): a session line that did not validate is a chat's
+#: text, and the log keeps both ends of it.
+_INPUT_VALUE = re.compile(r"input_value=(?:(?!, input_type=)[^\n])*")
+
+
+def hide_input_values(text: str) -> str:
+    """*text* with every pydantic ``input_value=...`` shown as ``input_value=[hidden]``."""
+    return _INPUT_VALUE.sub("input_value=[hidden]", text)
+
+
 def log_entries(data_dir: Path) -> list[BundleEntry]:
     """The end of each log there is, scrubbed again; a log not written yet is left out."""
     found: list[BundleEntry] = []
@@ -225,8 +271,9 @@ def log_entries(data_dir: Path) -> list[BundleEntry]:
         found.append(
             BundleEntry(
                 f"logs/{name}",
-                f"The end of {name} (its last {LOG_TAIL_LINES} lines at most), scrubbed again.",
-                scrub(tail).encode("utf-8"),
+                f"The end of {name} (its last {LOG_TAIL_LINES} lines at most), scrubbed again "
+                "and with the values of rejected chat lines hidden.",
+                hide_input_values(scrub(tail)).encode("utf-8", "backslashreplace"),
             )
         )
     return found
@@ -269,15 +316,52 @@ def chain_entry(check: AuditChainCheck | Exception) -> BundleEntry:
     )
 
 
+def _summary(folder: Path) -> tuple[int, int]:
+    """How many files *folder* holds and their total size. A link counts as a file, not followed."""
+    files = size = 0
+    for dirpath, dirs, names in os.walk(folder, followlinks=False):
+        here = Path(dirpath)
+        for name in [*(d for d in dirs if (here / d).is_symlink()), *names]:
+            try:
+                info = (here / name).lstat()
+            except OSError:
+                continue
+            files += 1
+            size += info.st_size
+    return files, size
+
+
+def _summarized(rel: tuple[str, ...]) -> bool:
+    """Folders listed as one line, a count and a size, never their file names.
+
+    A session's artifacts are named in its chat; a worktree holds a project's
+    own files.
+    """
+    return (len(rel) == 3 and rel[0] == "sessions" and rel[2] == "artifacts") or (
+        len(rel) == 2 and rel[0] == "worktrees"
+    )
+
+
 def folder_listing(data_dir: Path) -> list[dict[str, Any]]:
-    """Every file under *data_dir*: its name there and its size. Links are named, not followed."""
+    """Every file under *data_dir*: its name there and its size. Links are named, not followed.
+
+    A session's artifacts and each worktree are one line each: how many
+    files and their total size (:func:`_summarized`).
+    """
     found: list[dict[str, Any]] = []
     for dirpath, dirs, names in os.walk(data_dir, followlinks=False):
         here = Path(dirpath)
         dirs.sort()
+        for d in list(dirs):
+            parts = (here / d).relative_to(data_dir).parts
+            if _summarized(parts) and not (here / d).is_symlink():
+                dirs.remove(d)
+                files, size = _summary(here / d)
+                rel = _readable((here / d).relative_to(data_dir).as_posix())
+                found.append({"name": rel, "files": files, "size_bytes": size})
         for name in [*(d for d in dirs if (here / d).is_symlink()), *sorted(names)]:
             path = here / name
-            rel = path.relative_to(data_dir).as_posix()
+            rel = _readable(path.relative_to(data_dir).as_posix())
             try:
                 info = path.lstat()
             except OSError:
@@ -292,7 +376,8 @@ def folder_listing(data_dir: Path) -> list[dict[str, Any]]:
 def listing_entry(data_dir: Path) -> BundleEntry:
     return BundleEntry(
         "data_folder.json",
-        "The data folder's file names and sizes; no file's contents.",
+        "The data folder's file names and sizes; no file's contents. A chat's "
+        "artifacts and each worktree are a file count and a size only.",
         _json(folder_listing(data_dir)),
     )
 
@@ -303,12 +388,13 @@ def build(
     config_path: Path,
     version: str,
     report: DiagnosticsReport,
+    workspace: Path | None,
     policy: ManagedPolicy,
     chain: AuditChainCheck | Exception,
 ) -> BundlePlan:
     """Every entry, built and scrubbed now. Blocking: run it on a worker thread."""
     entries = [
-        doctor_entry(report),
+        doctor_entry(report, workspace),
         versions_entry(version),
         config_entry(config_path),
         policy_entry(policy),

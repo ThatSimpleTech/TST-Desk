@@ -3505,26 +3505,21 @@ class Daemon:
 
     async def _plan_support_bundle(self) -> str:
         """Build the support bundle now and keep it; answer with what it holds (TD-5425)."""
-        report = await self._diagnostics_report(devices_named=True)
-        chain: AuditChainCheck | Exception
         try:
-            chain = await chain_status(self._read_audit, self.data_dir, self._audit_in_memory())
-        except (sqlite3.Error, OSError, RuntimeError) as e:
-            chain = e
-        try:
-            plan = await asyncio.to_thread(
-                support_bundle.build,
-                data_dir=self.data_dir,
-                config_path=self.config_path,
-                version=self._version(),
-                report=report,
-                policy=self.config.managed,
-                chain=chain,
-            )
+            plan = await self._build_support_bundle()
         except OSError as e:
             return build_error(
                 "support_bundle_failed",
                 f"The support bundle could not be put together: {e}",
+                in_reply_to="plan_support_bundle",
+            )
+        except Exception as e:
+            # Not a generic internal error: the person is told what failed.
+            log.exception("support bundle could not be built")
+            return build_error(
+                "support_bundle_failed",
+                f"The support bundle could not be put together ({type(e).__name__}); "
+                "the log has the details.",
                 in_reply_to="plan_support_bundle",
             )
         # Saving writes exactly this: the entries the person saw.
@@ -3536,6 +3531,25 @@ class Daemon:
                 for e in plan.entries
             ],
         ).model_dump_json()
+
+    async def _build_support_bundle(self) -> support_bundle.BundlePlan:
+        # TD-5425 review: no device named, and the workspace in plain words.
+        report = await self._diagnostics_report(devices_named=False)
+        chain: AuditChainCheck | Exception
+        try:
+            chain = await chain_status(self._read_audit, self.data_dir, self._audit_in_memory())
+        except (sqlite3.Error, OSError, RuntimeError) as e:
+            chain = e
+        return await asyncio.to_thread(
+            support_bundle.build,
+            data_dir=self.data_dir,
+            config_path=self.config_path,
+            version=self._version(),
+            report=report,
+            workspace=self._current_workspace(),
+            policy=self.config.managed,
+            chain=chain,
+        )
 
     async def _save_support_bundle(self, msg: SaveSupportBundle) -> str:
         """Write the bundle a plan showed, owner-only, to the exports folder (TD-5425)."""
@@ -3553,6 +3567,14 @@ class Daemon:
             return build_error(
                 "support_bundle_failed",
                 f"Could not write the support bundle: {e}",
+                in_reply_to=msg.type,
+            )
+        except Exception as e:
+            log.exception("support bundle could not be written")
+            return build_error(
+                "support_bundle_failed",
+                f"Could not write the support bundle ({type(e).__name__}); "
+                "the log has the details.",
                 in_reply_to=msg.type,
             )
         self._support_plan = None

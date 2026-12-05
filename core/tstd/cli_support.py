@@ -109,11 +109,17 @@ async def _support_bundle(ws: Any, args: argparse.Namespace) -> int:
     if saved is None:
         return 1
     path = Path(str(saved.get("path")))
+    size = _size(int(saved.get("size_bytes", 0)))
     if args.output is not None:
-        _copy(path, args.output)
+        try:
+            _copy(path, args.output)
+        except CliError as e:
+            # The zip is saved all the same: say where, then that the copy failed.
+            print(redact_secrets(f"Support bundle saved ({size}) to {path}"))
+            print(redact_secrets(f"{e} to {args.output}"), file=sys.stderr)
+            return 1
     where = f"{path} and {args.output}" if args.output is not None else str(path)
-    line = f"Support bundle saved ({_size(int(saved.get('size_bytes', 0)))}) to {where}"
-    print(redact_secrets(line))
+    print(redact_secrets(f"Support bundle saved ({size}) to {where}"))
     return 0
 
 

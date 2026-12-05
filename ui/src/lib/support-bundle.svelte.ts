@@ -6,10 +6,13 @@
 // verbs are loopback-only: a window attached from elsewhere is told to use
 // the computer itself.
 
-import { sendToDaemon } from "./connection-status.svelte.js";
+import { onConnectionState, sendToDaemon } from "./connection-status.svelte.js";
 import type { DaemonEventUnion, SupportBundlePlan, SupportBundleSaved } from "./protocol";
 
 export const COMPUTER_ONLY = "A support bundle can be saved only on the computer itself.";
+export const NEWER_LIST =
+	"Another window made a newer bundle list since this one, so this list can no longer be saved. Show it again.";
+export const CONNECTION_DROPPED = "The connection to the daemon dropped. Try again.";
 
 export const supportBundle = $state<{
 	planning: boolean;
@@ -36,8 +39,36 @@ export function reduceSupportBundle(event: DaemonEventUnion): void {
 	if (event.in_reply_to === "plan_support_bundle" || event.in_reply_to === "save_support_bundle") {
 		supportBundle.planning = false;
 		supportBundle.saving = false;
+		if (event.code === "support_bundle_not_planned") {
+			// The daemon holds another list now: this one can never be saved.
+			supportBundle.plan = null;
+			supportBundle.error = NEWER_LIST;
+			return;
+		}
 		supportBundle.error = event.code === "loopback_only" ? COMPUTER_ONLY : event.message;
 	}
+}
+
+/** A request lost with the connection is never answered: nothing may stay waiting on it. */
+export function supportBundleConnection(state: string): void {
+	if (state === "connected") return;
+	if (!supportBundle.planning && !supportBundle.saving) return;
+	supportBundle.planning = false;
+	supportBundle.saving = false;
+	supportBundle.error = CONNECTION_DROPPED;
+}
+
+let started = false;
+
+/** Follow the connection once, for as long as the window runs. Unsubscribe for tests. */
+export function startSupportBundle(): () => void {
+	if (started) return () => {};
+	started = true;
+	const off = onConnectionState(supportBundleConnection);
+	return () => {
+		started = false;
+		off();
+	};
 }
 
 /** Ask what the bundle will hold: Doctor runs, then the list comes back. */

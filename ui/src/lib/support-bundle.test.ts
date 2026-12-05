@@ -13,11 +13,17 @@ const mocks = vi.hoisted(() => ({
 	sent: [] as ClientMessageUnion[],
 	connected: true,
 	opened: [] as string[],
+	state: null as ((s: string) => void) | null,
 }));
 
 vi.mock("./connection-status.svelte.js", () => ({
 	onEvent: () => () => {},
-	onConnectionState: () => () => {},
+	onConnectionState: (handler: (s: string) => void) => {
+		mocks.state = handler;
+		return () => {
+			mocks.state = null;
+		};
+	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
 		if (!mocks.connected) return false;
 		mocks.sent.push(msg);
@@ -36,6 +42,8 @@ import SettingsAbout from "./components/SettingsAbout.svelte";
 import SupportBundlePanel from "./components/SupportBundlePanel.svelte";
 import {
 	COMPUTER_ONLY,
+	CONNECTION_DROPPED,
+	NEWER_LIST,
 	reduceSupportBundle,
 	resetSupportBundle,
 	supportBundle,
@@ -187,5 +195,47 @@ describe("Settings → About → Save a support bundle", () => {
 		click("Save a support bundle…");
 		expect(target.querySelector('[role="alert"]')?.textContent).toBe("No connection to the daemon.");
 		expect(button("Save a support bundle…")?.disabled).toBe(false);
+	});
+
+	it("asks for a fresh list when another window made a newer one", () => {
+		app = mount(SupportBundlePanel, { target });
+		click("Save a support bundle…");
+		event(PLAN);
+		click("Save this bundle");
+		event({
+			type: "error",
+			code: "support_bundle_not_planned",
+			message: "Ask what the support bundle will hold first, then save that one.",
+			in_reply_to: "save_support_bundle",
+		});
+		expect(target.querySelectorAll("li")).toHaveLength(0);
+		expect(button("Save this bundle")).toBeUndefined();
+		expect(target.querySelector('[role="alert"]')?.textContent).toBe(NEWER_LIST);
+		click("Save a support bundle…");
+		expect(mocks.sent.at(-1)).toEqual({ type: "plan_support_bundle" });
+	});
+
+	it("stops waiting when the connection drops", () => {
+		app = mount(SupportBundlePanel, { target });
+		click("Save a support bundle…");
+		expect(button("Running Doctor…")?.disabled).toBe(true);
+		mocks.state?.("connected");
+		flushSync();
+		expect(button("Running Doctor…")).toBeDefined();
+		mocks.state?.("reconnecting");
+		flushSync();
+		expect(button("Save a support bundle…")?.disabled).toBe(false);
+		expect(target.querySelector('[role="alert"]')?.textContent).toBe(CONNECTION_DROPPED);
+	});
+
+	it("stops a save waiting when the connection drops", () => {
+		app = mount(SupportBundlePanel, { target });
+		click("Save a support bundle…");
+		event(PLAN);
+		click("Save this bundle");
+		mocks.state?.("disconnected");
+		flushSync();
+		expect(button("Save this bundle")?.disabled).toBe(false);
+		expect(supportBundle.saving).toBe(false);
 	});
 });
