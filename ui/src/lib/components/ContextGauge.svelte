@@ -9,6 +9,7 @@
 	import { chat, requestCompact } from '../chat-store.svelte.js';
 	import { showCancel } from '../chat-store';
 	import { formatTokens, gaugeLabel, gaugeLevel, gaugePercent, gaugeTierLine } from '../context-gauge';
+	import { narrowMediaQuery } from '../layout-mode';
 
 	let reading = $derived(session.context);
 	let level = $derived(reading === null ? 'ok' : gaugeLevel(reading));
@@ -47,6 +48,30 @@
 		const next = event.relatedTarget;
 		if (!(next instanceof Node) || !(event.currentTarget as Node).contains(next)) dismissed = false;
 	}
+	// On a phone the gauge can land anywhere in the header's wrapped second
+	// row, so the popover is placed against the screen, not the gauge: a margin
+	// in from each side, just below the gauge, measured as it opens.
+	let popTop: number | null = $state(null);
+	function place(): void {
+		if (root === null || typeof window.matchMedia !== 'function' || !window.matchMedia(narrowMediaQuery()).matches) {
+			popTop = null;
+			return;
+		}
+		popTop = Math.round(root.getBoundingClientRect().bottom);
+	}
+	// Measured again when the window crosses the phone width or is resized,
+	// so a popover left open (a rotated phone, a narrowed window) never keeps
+	// a stale top or none at all.
+	$effect(() => {
+		if (typeof window.matchMedia !== 'function') return;
+		const narrow = window.matchMedia(narrowMediaQuery());
+		narrow.addEventListener('change', place);
+		window.addEventListener('resize', place);
+		return () => {
+			narrow.removeEventListener('change', place);
+			window.removeEventListener('resize', place);
+		};
+	});
 </script>
 
 <!-- On document, so it runs before the shell's window listener sees Escape (TD-5406). -->
@@ -54,14 +79,14 @@
 
 {#if reading !== null}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<div class="gauge gauge--{level}" class:gauge--backup={onBackup} bind:this={root} class:gauge--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
+	<div class="gauge gauge--{level}" class:gauge--backup={onBackup} bind:this={root} class:gauge--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)} onpointerenter={place} onfocusin={place}>
 		<button class="label" type="button" title="Context window" aria-haspopup="true">
 			<span class="bar" aria-hidden="true">
 				<span class="fill" style={`width: ${percent}%`}></span>
 			</span>
 			{gaugeLabel(reading)}
 		</button>
-		<div class="popover" role="group" aria-label="Context window">
+		<div class="popover" role="group" aria-label="Context window" style={popTop === null ? undefined : `top: ${popTop}px`}>
 			<p class="hero">
 				<span class="hero-num">{percent}%</span>
 				<span class="hero-sub">of the {formatTokens(reading.context_window)} window</span>
@@ -181,14 +206,16 @@
 		animation: rise var(--dur-enter) var(--ease-out);
 	}
 
-	/* On a phone the gauge starts the header's second row (AppShell), so the
-	   popover opens rightwards and never past the screen (TD-5109). Keep in
+	/* On a phone the header's second row wraps (AppShell, TD-5109), so the
+	   gauge is not always at its start: the popover is fixed to the screen, a
+	   margin in from each side, below the gauge (top set by place()). Keep in
 	   sync with NARROW_VIEWPORT_PX. */
 	@media (max-width: 639px) {
 		.popover {
-			left: 0;
-			right: auto;
-			max-width: calc(100vw - 2 * var(--space-4));
+			position: fixed;
+			left: var(--space-4);
+			right: var(--space-4);
+			min-width: 0;
 			white-space: normal;
 		}
 	}
