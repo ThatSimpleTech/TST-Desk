@@ -68,6 +68,7 @@ from typing import Any, Literal, NamedTuple, get_args
 
 from .config import ModelConfig, TierConfig
 from .data_version import read_only
+from .data_writes import write_off_loop
 from .logging import get_logger
 from .protocol import EndpointModel, VisionSource
 
@@ -271,7 +272,7 @@ class VisionStore:
 
     async def _write(self, path: Path, text: str) -> None:
         try:
-            await asyncio.to_thread(_atomic_write, path, text)
+            await write_off_loop(_atomic_write, path, text)
         except Exception as e:
             # A cache that cannot be written must not fail a refresh or a
             # turn. One line per store, not one per listing.

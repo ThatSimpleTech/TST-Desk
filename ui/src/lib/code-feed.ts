@@ -15,6 +15,29 @@ export function feedKey(feed: Pick<CodeFeed, "machine">): string {
   return feed.machine ?? THIS_COMPUTER;
 }
 
+/** The whole feed after `delta` (TD-5442), from `held`, the feed at `delta.base`; null when
+ *  `held` is not that version (a push was missed), so the caller asks for the whole feed. A
+ *  feed without `base` is whole already. */
+export function applyDelta(held: CodeFeed | undefined, delta: CodeFeed): CodeFeed | null {
+  if (delta.base == null) return delta;
+  if (held === undefined || held.rev == null || held.rev !== delta.base) return null;
+  const byId = new Map<string, CodeFeedCard>();
+  for (const card of held.cards ?? []) byId.set(card.id, card);
+  // Two cards alike (both redacted the same) can't be named apart: take the whole feed again.
+  if (byId.size !== (held.cards ?? []).length) return null;
+  for (const card of delta.cards ?? []) byId.set(card.id, card);
+  const ids = delta.card_ids ?? (held.cards ?? []).map((c) => c.id);
+  const cards: CodeFeedCard[] = [];
+  for (const id of ids) {
+    const card = byId.get(id);
+    if (card === undefined) return null;
+    cards.push(card);
+  }
+  const fresh = delta.events ?? [];
+  const events = delta.events_total == null ? fresh : [...fresh, ...(held.events ?? [])].slice(0, delta.events_total);
+  return { ...delta, base: null, card_ids: null, events_total: null, cards, events };
+}
+
 export interface FeedGroup {
   key: string;
   /** Null for this computer: its heading shows only when other groups exist. */

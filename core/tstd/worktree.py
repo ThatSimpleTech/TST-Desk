@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
+from .data_writes import write_off_loop
 from .git_raw import GitRawError, checked_git, filter_pins, run_git
 from .git_stage import commit_on_head
 from .proc_lifecycle import finish_subprocess
@@ -232,7 +233,7 @@ async def add_worktree(
     """
     if await asyncio.to_thread(path.exists):
         raise WorktreeError(f"{path} already exists")
-    await asyncio.to_thread(path.parent.mkdir, parents=True, exist_ok=True)
+    await write_off_loop(path.parent.mkdir, parents=True, exist_ok=True)
     pins = await filter_pins(spot.top, env)
     rc, _out, err = await run_git(
         spot.top,
@@ -333,7 +334,7 @@ async def copy_included(main_top: Path, include: Path, wt_top: Path, env: Mappin
     if rc not in (0, 1):
         raise WorktreeError(f"git check-ignore failed: {err.decode('utf-8', 'replace').strip()}")
     ignored = [os.fsdecode(n) for n in out.split(b"\0") if n]
-    return await asyncio.to_thread(_copy_files, main_top, wt_top, ignored)
+    return await write_off_loop(_copy_files, main_top, wt_top, ignored)
 
 
 def _copy_files(src_top: Path, dst_top: Path, rels: list[str]) -> int:

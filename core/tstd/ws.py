@@ -87,11 +87,16 @@ log = get_logger("tstd.ws")
 class _Place:
     """One frame's place in its connection's send line (TD-5446)."""
 
-    __slots__ = ("ready", "sent", "turn")
+    __slots__ = ("counted", "held", "ready", "sent", "size", "turn")
 
-    def __init__(self, ready: bool) -> None:
+    def __init__(self, ready: bool, size: int = 0, held: bool = False) -> None:
         self.ready = ready  # a reply is ready once scrubbed; a push at once
         self.sent = False
+        self.size = size  # the frame's length in characters, 0 for a reply
+        # In its connection's backlog until its send has drained, or until it
+        # leaves the line when the caller sends it itself (TD-5455).
+        self.held = held
+        self.counted = True
         self.turn: asyncio.Future[None] = asyncio.get_running_loop().create_future()
 
 
@@ -110,6 +115,21 @@ PING_INTERVAL_SECONDS = 15.0
 # one peer that never acks used to be killed with the port file still
 # on disk. One second fits two clients inside that grace.
 _SHUTDOWN_CLOSE_SECONDS = 1.0
+
+# A broadcast or delivery returns once every connection has its place in
+# line; the frames go out behind it (TD-5455). Nothing then slows a
+# producer down to its slowest reader, so a connection whose line grows past
+# either of these is closed instead: its client reconnects and reads its
+# state again. Measured on a busy computer (a session streaming, the Code
+# feed changing every poll): a window and phones on links from 20 down to
+# 0.3 Mbit/s never had more than 2 frames (103,664 characters) waiting, and
+# a phone whose link went silent at most 6 (505,565) before the keepalive
+# dropped it. A frame waits from its place in line until its send drains.
+# The characters allow four Code feed frames at their 4 MiB cap.
+MAX_QUEUED_FRAMES = 256
+MAX_QUEUED_CHARS = 16 * 1024 * 1024
+QUEUE_FULL_CLOSE_CODE = 1013  # "try again later"
+QUEUE_FULL_CLOSE_REASON = "too far behind"
 
 
 def generate_token() -> str:
@@ -131,14 +151,25 @@ def _is_token(value: str) -> bool:
 async def _close_client(
     conn: ServerConnection, code: int = 1001, reason: str = "Server shutting down"
 ) -> None:
-    """Close one client without waiting out a peer that never acks."""
+    """Close one client without waiting out a peer that never acks.
+
+    The library's close first waits for the write buffer to drain, with no
+    limit, and only then starts its close timeout: a reader that stopped
+    reading kept it waiting for good (TD-5455 review). Past the same second,
+    the connection is dropped.
+    """
     conn.close_timeout = _SHUTDOWN_CLOSE_SECONDS
     with contextlib.suppress(
         websockets.exceptions.ConnectionClosed,
         websockets.exceptions.ConcurrencyError,
         OSError,
     ):
-        await conn.close(code, reason)
+        try:
+            await asyncio.wait_for(conn.close(code, reason), _SHUTDOWN_CLOSE_SECONDS)
+        except TimeoutError:
+            transport = getattr(conn, "transport", None)
+            if transport is not None:
+                transport.abort()
 
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -223,6 +254,15 @@ class WebSocketServer:
         # and on disconnect. A plain dict, not a weak one: a caller's
         # connection may be any object, such as a bare object().
         self._send_lines: dict[Any, deque[_Place]] = {}
+        # Each connection's backlog (TD-5455): [frames, characters] from the
+        # moment a frame takes its place until its send has drained. A frame
+        # leaves the line when its write starts; until the drain ends it sits
+        # in the connection's write buffer, so the line alone is not the backlog.
+        self._backlog: dict[Any, list[int]] = {}
+        # Sends a broadcast or delivery left running, and the connections
+        # being closed for falling too far behind (TD-5455).
+        self._sending: set[asyncio.Future[Any]] = set()
+        self._closing_behind: set[Any] = set()
         self._handshake_timeout = handshake_timeout
         self._message_handler = message_handler
         self._on_disconnect = on_disconnect
@@ -319,14 +359,62 @@ class WebSocketServer:
     # holds up another frame. With no line, a sender takes and leaves its
     # place without yielding, as before.
 
-    def _take_place(self, websocket: Any, *, ready: bool = True) -> _Place:
+    def _take_place(
+        self, websocket: Any, *, ready: bool = True, size: int = 0, held: bool = False
+    ) -> _Place:
         line = self._send_lines.get(websocket)
         if line is None:
             line = self._send_lines[websocket] = deque()
-        place = _Place(ready)
+        place = _Place(ready, size, held)
         line.append(place)
+        backlog = self._backlog.setdefault(websocket, [0, 0])
+        backlog[0] += 1
+        backlog[1] += size
         self._wake_head(websocket)
+        if backlog[0] > MAX_QUEUED_FRAMES or backlog[1] > MAX_QUEUED_CHARS:
+            self._close_behind(websocket, backlog[0], backlog[1])
         return place
+
+    def _settle(self, websocket: Any, place: _Place) -> None:
+        """Take a frame out of its connection's backlog, once (TD-5455)."""
+        if not place.counted:
+            return
+        place.counted = False
+        backlog = self._backlog.get(websocket)
+        if backlog is None:
+            return
+        backlog[0] -= 1
+        backlog[1] -= place.size
+        if backlog[0] <= 0:
+            del self._backlog[websocket]
+
+    def _close_behind(self, websocket: Any, frames: int, chars: int) -> None:
+        """Close a connection whose line passed the limit (TD-5455), once.
+
+        Its frames waiting in line then find it closed and are dropped; its
+        client reconnects and reads its state again.
+        """
+        if websocket in self._closing_behind:
+            return
+        self._closing_behind.add(websocket)
+        log.warning(
+            "closing a connection too far behind",
+            extra={"extra_fields": {"frames_waiting": frames, "chars_waiting": chars}},
+        )
+
+        async def close() -> None:
+            try:
+                await _close_client(websocket, QUEUE_FULL_CLOSE_CODE, QUEUE_FULL_CLOSE_REASON)
+            except Exception:
+                log.exception("could not close a connection too far behind")
+            finally:
+                self._closing_behind.discard(websocket)
+
+        self._track(asyncio.ensure_future(close()))
+
+    def _track(self, task: asyncio.Future[Any]) -> None:
+        self._sending.add(task)
+        task.add_done_callback(self._sending.discard)
 
     def _wake_head(self, websocket: Any) -> None:
         line = self._send_lines.get(websocket)
@@ -337,8 +425,12 @@ class WebSocketServer:
         line = self._send_lines.get(websocket)
         if line is None:
             return
-        with contextlib.suppress(ValueError):
+        try:
             line.remove(place)
+        except ValueError:
+            return
+        if not place.held:
+            self._settle(websocket, place)
         if line:
             self._wake_head(websocket)
         else:
@@ -375,8 +467,12 @@ class WebSocketServer:
 
     async def push(self, websocket: Any, frame: str) -> None:
         """A frame this server pushes: in line behind any reply being scrubbed."""
-        await self._await_turn(websocket, self._take_place(websocket))
-        await websocket.send(frame)
+        place = self._take_place(websocket, size=len(frame), held=True)
+        try:
+            await self._await_turn(websocket, place)
+            await websocket.send(frame)
+        finally:
+            self._settle(websocket, place)
 
     async def send_to(self, websocket: ServerConnection, payload: str) -> bool:
         """One frame to one connection; False when it closed meanwhile."""
@@ -391,30 +487,42 @@ class WebSocketServer:
     ) -> int:
         """Send each live connection of one device its own frame (TD-5441).
 
-        A connection that closed meanwhile is skipped. Returns how many got it.
+        A connection that closed meanwhile is skipped. Returns how many got a
+        place in line; the sends finish on their own (TD-5455).
         """
         return await self.deliver(
             (conn, frame_for(conn)) for conn in self.connections_of(device_id)
         )
 
     async def deliver(self, frames: Iterable[tuple[Any, str]]) -> int:
-        """Send each connection its own frame, every connection at once (TD-5452).
+        """Give each connection its own frame; return once each has its place (TD-5455).
 
-        Sent one after another, a connection waited on each before it: on a
-        reader that stopped reading, the next one waited out its drain. Every
-        place is taken in one pass before any send, as a broadcast's are, and
-        each connection is sent to in its own task. A connection that closed
-        meanwhile is skipped. Returns how many got theirs.
+        Every place is taken in one pass before any send, as a broadcast's
+        are, and each connection is sent to in its own task (TD-5452). The
+        call no longer waits for those sends: a producer that delivers twice
+        in a row never waits out a slow reader in between. A connection being
+        closed for falling behind is skipped. Returns how many got a place.
         """
         # Every frame first: a frame that can't be built leaves no place
         # behind to hold up that connection's later frames.
-        built = list(frames)
+        built = [(conn, frame) for conn, frame in frames if conn not in self._closing_behind]
         return await self._send_all(
-            [(conn, self._take_place(conn), frame) for conn, frame in built]
+            [
+                (conn, self._take_place(conn, size=len(frame), held=True), frame)
+                for conn, frame in built
+            ]
         )
 
     async def _send_all(self, places: list[tuple[Any, _Place, str]]) -> int:
-        """Send each frame from its place, each connection in its own task."""
+        """Send each frame from its place in its own task, left running (TD-5455).
+
+        Frames still reach each connection in the order their places were
+        taken: each task sends only from the head of its line. A connection
+        that closed meanwhile is skipped. Before returning, the call yields
+        once: the tasks run first, and each one whose turn has come writes its
+        frame then (a write happens when a send starts, before its drain), as
+        main's in-call sends did. Only the drains are left running.
+        """
 
         async def send_one(conn: Any, place: _Place, frame: str) -> bool:
             place.sent = True
@@ -423,20 +531,29 @@ class WebSocketServer:
                 await conn.send(frame)
             except (websockets.exceptions.ConnectionClosed, OSError, RuntimeError):
                 return False
+            except Exception:
+                log.exception("send failed")
+                return False
+            finally:
+                self._settle(conn, place)
             return True
 
-        if len(places) == 1:
-            # One connection: sent in place, as a push is, with nothing to
-            # wait on but its own line.
-            return int(await send_one(*places[0]))
-        try:
-            results = await asyncio.gather(*(send_one(*entry) for entry in places))
-        finally:
+        def unstarted_leaves(conn: Any, place: _Place) -> Callable[[object], None]:
             # A task cancelled before it started never left its place.
-            for conn, place, _frame in places:
+            def done(_task: object) -> None:
                 if not place.sent:
                     self._leave(conn, place)
-        return sum(results)
+                    self._settle(conn, place)
+
+            return done
+
+        for conn, place, frame in places:
+            task = asyncio.ensure_future(send_one(conn, place, frame))
+            self._track(task)
+            task.add_done_callback(unstarted_leaves(conn, place))
+        if places:
+            await asyncio.sleep(0)  # the tasks made above run before this resumes
+        return len(places)
 
     def device_kind_of(self, websocket: ServerConnection) -> DeviceKind | None:
         """The kind of the device record this connection authenticated with, if any.
@@ -623,7 +740,7 @@ class WebSocketServer:
         exclude: object | None = None,
         remote_payload: str | None = None,
     ) -> int:
-        """Send one frame to every handshaken client. Returns how many got it.
+        """Send one frame to every handshaken client. Returns how many got a place.
 
         Unlike a session event, which goes to the connections attached to
         that session, this reaches every client that finished the handshake
@@ -639,7 +756,10 @@ class WebSocketServer:
         what a remote viewer (a phone) gets in place of *payload* (TD-5440).
 
         A client that closed between the snapshot and the send is skipped,
-        not an error: it will re-read the state when it reconnects.
+        not an error: it will re-read the state when it reconnects. The call
+        returns once every client has its place in line, without waiting for
+        the sends (TD-5455); a client being closed for falling behind is
+        skipped.
         """
         if loopback_only:
             audience = "loopback"
@@ -650,7 +770,7 @@ class WebSocketServer:
         # never holds up another connection's frames.
         places: list[tuple[ServerConnection, _Place, str]] = []
         for conn in list(self._handshaken):
-            if conn is exclude:
+            if conn is exclude or conn in self._closing_behind:
                 continue
             peer = self.peer_view(conn)
             if peer.machine or (audience == "viewers" and not peer.viewer):
@@ -661,7 +781,7 @@ class WebSocketServer:
                     continue
                 if remote_payload is not None:
                     frame = remote_payload
-            places.append((conn, self._take_place(conn), frame))
+            places.append((conn, self._take_place(conn, size=len(frame), held=True), frame))
         return await self._send_all(places)
 
     async def stop(self) -> None:
@@ -703,6 +823,15 @@ class WebSocketServer:
         connections = list(self._connections)
         if connections:
             await asyncio.gather(*(_close_client(conn) for conn in connections))
+        # Sends a broadcast left running end with their connections (TD-5455).
+        pending = list(self._sending)
+        for task in pending:
+            task.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        # A close task cancelled before it ran never left this set.
+        self._closing_behind.clear()
+        self._backlog.clear()
         self._connections.clear()
         self._handshaken.clear()
         self._device_of.clear()
@@ -887,6 +1016,7 @@ class WebSocketServer:
             for place in self._send_lines.pop(websocket, ()):
                 if not place.turn.done():
                     place.turn.set_result(None)
+            self._backlog.pop(websocket, None)
             if self._on_disconnect is not None:
                 await self._on_disconnect(websocket)
             # The id from the handshake, not the map: close_device() untracks

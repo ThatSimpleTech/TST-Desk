@@ -463,6 +463,8 @@ def _own_frames() -> dict[str, Any]:
     frames.update(
         {
             "plan_data_backup": _msg("plan_data_backup"),
+            "plan_support_bundle": _msg("plan_support_bundle"),
+            "save_support_bundle": _msg("save_support_bundle", plan_id="p1"),
             "continue_with_backup": _msg("continue_with_backup"),
             "restore_last_good_config": _msg("restore_last_good_config"),
             "revoke_folder_trust": _msg("revoke_folder_trust", folder="/work/project"),
