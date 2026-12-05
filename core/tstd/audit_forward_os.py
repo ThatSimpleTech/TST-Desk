@@ -13,7 +13,12 @@ An entry is one row's JSON (:func:`tstd.audit_forward.line`); on the syslog
 socket it is sent as ``<14>tst-desk-audit[pid]: <json>`` (facility user,
 severity info), so ``journalctl -t tst-desk-audit`` lists them. An entry longer
 than the OS log takes is cut or refused by it; a refusal counts as a failed
-forward. Only ``AF_UNIX`` sockets are made here: no address, no UDP, no TCP.
+forward. A send never waits (the socket is non-blocking): a full queue fails
+that entry. Only ``AF_UNIX`` sockets are made here: no address, no UDP, no TCP.
+
+The OS log is wider-read than the data folder: on Linux the system journal is
+readable by the ``adm`` and ``systemd-journal`` groups, and on Windows the
+Application event log normally by any local user.
 """
 
 from __future__ import annotations
@@ -52,6 +57,9 @@ class SyslogSocket:
 
     def __init__(self, path: Path) -> None:
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        # Never wait: a log daemon that stops reading must not hold up an
+        # audit write. A full queue (EAGAIN, ENOBUFS) fails that one entry.
+        sock.setblocking(False)
         try:
             sock.connect(str(path))
         except BaseException:

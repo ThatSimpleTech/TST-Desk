@@ -569,3 +569,131 @@ async def test_the_daemon_forwards_as_config_says_and_follows_a_reload(tmp_path:
         assert whats == ["after jsonl"]
     finally:
         await daemon._shutdown()
+
+
+# ── Review of TD-5422, round 1 ─────────────────────────────────────────
+
+
+def _rows(n: int, size: int) -> list[Committed]:
+    return [
+        Committed("decisions", i, {"what": "x" * size, "prev_hash": "p", "row_hash": f"h{i}"})
+        for i in range(1, n + 1)
+    ]
+
+
+def _promptly(work: Any, seconds: float = 20) -> None:
+    import threading
+
+    done = threading.Event()
+
+    def run() -> None:
+        work()
+        done.set()
+
+    threading.Thread(target=run, daemon=True).start()
+    assert done.wait(seconds), "it blocked"
+
+
+@posix_only
+def test_a_log_reader_that_stops_reading_never_blocks_an_audit_write(
+    folder: Path, monkeypatch: pytest.MonkeyPatch, log_socket: tuple[Path, socket.socket]
+) -> None:
+    path, _server = log_socket  # bound, never read: its queue fills
+    monkeypatch.setattr(audit_forward_os, "syslog_socket_path", lambda: path)
+    store, forward = _store(folder, "oslog")
+    store.append_session("s1", "/ws", started_at=1000)
+
+    def flood() -> None:
+        forward.send(_rows(3000, 1000))
+        store.append_decision("s1", "B", "after the queue filled", "w", None, ts=1001)
+        forward.set_mode("off")
+
+    _promptly(flood)
+    assert forward.failed > 0, "a full queue fails those rows"
+    assert ("decisions", 1) in _stored(store), "the audit write went through"
+    store.close()
+
+
+@posix_only
+def test_a_fifo_at_audit_jsonl_is_refused_without_blocking(folder: Path) -> None:
+    os.mkfifo(folder / JSONL_NAME)
+    store, forward = _store(folder, "jsonl")
+    _promptly(lambda: store.append_session("s1", "/ws", started_at=1000))
+    assert forward.failed == 1
+    assert stat.S_ISFIFO((folder / JSONL_NAME).lstat().st_mode)
+    store.close()
+
+
+def test_a_line_cut_short_is_ended_before_the_next_one(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, forward = _store(folder, "jsonl")
+    store.append_session("s1", "/ws", started_at=1000)
+    real = os.write
+    calls = {"n": 0}
+
+    def disk_fills(fd: int, data: Any) -> int:
+        if not bytes(data[:9]).startswith(b'{"table"') and calls["n"] == 0:
+            return real(fd, data)
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return real(fd, bytes(data[: len(data) // 2]))
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "write", disk_fills)
+    store.append_decision("s1", "B", "cut short", "w", None, ts=1001)
+    monkeypatch.setattr(os, "write", real)
+    assert forward.failed == 1
+    store.append_decision("s1", "B", "whole", "w", None, ts=1002)
+    lines = (folder / JSONL_NAME).read_text(encoding="utf-8").split("\n")
+    assert lines[-1] == ""
+    whole = json.loads(lines[-2])
+    assert whole["row"]["what"] == "whole", "the next row is a line of its own"
+    with pytest.raises(ValueError):
+        json.loads(lines[-3])  # the cut line stays as it was, on its own line
+    store.close()
+
+
+def test_one_row_the_os_log_refuses_fails_alone(
+    folder: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class TooLong:
+        def __init__(self) -> None:
+            self.entries: list[str] = []
+
+        def put(self, text: str) -> None:
+            if len(text) > 5000:
+                raise OSError(90, "Message too long")
+            self.entries.append(text)
+
+        def close(self) -> None:
+            pass
+
+    log = TooLong()
+    monkeypatch.setattr(audit_forward, "open_os_log", lambda: log)
+    forward = AuditForward(folder, "oslog")
+    rows = [*_rows(1, 10), *_rows(1, 10000), *_rows(1, 10)]
+    forward.send(rows)
+    assert forward.failed == 1
+    assert len(log.entries) == 2, "the rows after the long one still went"
+
+
+@posix_only
+def test_a_link_at_audit_jsonl_is_never_followed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    folder = tmp_path / "data"
+    folder.mkdir()
+    target = tmp_path / "elsewhere.txt"
+    target.write_text("theirs\n")
+    os.chmod(target, 0o644)
+    (folder / JSONL_NAME).symlink_to(target)
+    store, forward = _store(folder, "jsonl")
+    with caplog.at_level(logging.WARNING, logger="tstd.audit_forward"):
+        store.append_session("s1", "/ws", started_at=1000)
+    assert forward.failed == 1
+    assert target.read_text() == "theirs\n"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+    assert (folder / JSONL_NAME).is_symlink()
+    assert any(r.name == "tstd.audit_forward" for r in caplog.records)
+    store.close()

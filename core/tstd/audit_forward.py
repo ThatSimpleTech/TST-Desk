@@ -22,7 +22,11 @@ SHA-256 of ``prev_hash``, a newline and the canonical JSON of ``rowid`` and
 ``row`` (:func:`tstd.audit_hash.row_hash`).
 
 - ``jsonl``: appended to ``audit.jsonl`` in the data folder, beside audit.db.
-  It is created owner-only (0600) and made 0600 again whenever it is opened.
+  It is created owner-only (0600) and made 0600 again whenever it is opened
+  (on Windows it takes the data folder's permissions instead). It is never
+  opened through a link, and anything at that name that is not a regular file
+  (a link, a FIFO) is never written: each row counts as a failed forward. A
+  line a full disk cut short is ended with a newline before the next one.
   A line that would take it past :data:`ROTATE_BYTES` first moves it to
   ``audit.jsonl.1`` (renamed, so its mode stays), and the file kept before
   that is removed (:data:`KEEP_ROTATED`). A data folder written by a newer
@@ -30,7 +34,12 @@ SHA-256 of ``prev_hash``, a newline and the canonical JSON of ``rowid`` and
   appended there: each row counts as a failed forward.
 - ``oslog``: one entry per row in this computer's own log
   (:mod:`tstd.audit_forward_os`): the local syslog socket on Linux and macOS,
-  the Event Log on Windows.
+  the Event Log on Windows. A send never waits: a row the OS log refuses
+  (too long, its queue full) fails alone, and the batch's other rows go on.
+  The OS log is read by more people than the data folder (on Linux the
+  system journal: the ``adm`` and ``systemd-journal`` groups; on Windows the
+  Application event log: normally any local user), so this copies the
+  audit's tool arguments, commands and paths, redacted, somewhere wider.
 
 Nothing is sent over the network: the file is local, and the OS log is reached
 through a UNIX socket or the Windows API, never an address.
@@ -41,6 +50,12 @@ counted (:attr:`AuditForward.failed`) and a warning is logged naming the mode,
 the error's type and how many failed, never a row's content. While forwards
 keep failing, only the first failure is logged; the first success after them
 logs how many failed in between.
+
+What a forward does not cover: a crash between the audit commit and the
+forward loses those rows from the forward (never from audit.db), which a
+reader sees as a ``prev_hash`` that is not the last ``row_hash`` it has for
+that table; and when audit.db is set aside and a new database started, its
+rowids start again from 1.
 """
 
 from __future__ import annotations
@@ -48,6 +63,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import stat
 import threading
 from collections.abc import Sequence
 from pathlib import Path
@@ -69,11 +85,37 @@ ROTATE_BYTES = 10 * 1024 * 1024
 #: My choice: one rotated file, so a shipper still reading the old file when
 #: it turns over can finish it; audit.db keeps every row anyway.
 KEEP_ROTATED = 1
-_FLAGS = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+# Read and write, to see whether the file ends in a newline. O_NONBLOCK: a FIFO
+# put there never blocks the open (it is then refused as not a regular file).
+# O_NOFOLLOW: a link put there is never followed.
+_FLAGS = (
+    os.O_RDWR
+    | os.O_APPEND
+    | os.O_CREAT
+    | getattr(os, "O_BINARY", 0)
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_NOFOLLOW", 0)
+)
 
 
 class ReadOnlyFolder(OSError):
     """The data folder was written by a newer TST Desk: this build changes nothing in it."""
+
+
+class NotRegularFile(OSError):
+    """``audit.jsonl`` is a link, a FIFO or anything but a regular file: never written."""
+
+
+def _write_all(fd: int, data: bytes) -> int:
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view) :]
+    return len(data)
+
+
+def _last_byte(fd: int, size: int) -> bytes:
+    os.lseek(fd, size - 1, os.SEEK_SET)  # O_APPEND writes still go to the end
+    return os.read(fd, 1)
 
 
 def _value(value: Any) -> Any:
@@ -110,15 +152,26 @@ class _Jsonl:
         self._size = 0
 
     def _open(self) -> int:
+        """The file, owner-only, ending in a newline; a link or anything not a file is refused.
+
+        The tail is checked so a line a full disk cut short is ended before
+        the next one, which would otherwise be lost on the same line.
+        """
+        if self._path.is_symlink():  # where there is no O_NOFOLLOW (Windows)
+            raise NotRegularFile(f"{JSONL_NAME} is a link; it is not followed")
         fd = os.open(self._path, _FLAGS, 0o600)
         try:
             st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode):
+                raise NotRegularFile(f"{JSONL_NAME} is not a regular file")
             if os.name != "nt" and st.st_mode & 0o777 != 0o600:
                 os.fchmod(fd, 0o600)
+            self._size = st.st_size
+            if self._size and _last_byte(fd, self._size) != b"\n":
+                self._size += _write_all(fd, b"\n")
         except BaseException:
             os.close(fd)
             raise
-        self._size = st.st_size
         return fd
 
     def _rotate(self) -> None:
@@ -142,11 +195,7 @@ class _Jsonl:
         if self._size and self._size + len(data) > ROTATE_BYTES:
             self._rotate()
             self._fd = self._open()
-        view = memoryview(data)
-        while view:
-            written = os.write(self._fd, view)
-            self._size += written
-            view = view[written:]
+        self._size += _write_all(self._fd, data)
 
     def close(self) -> None:
         if self._fd is not None:
@@ -191,11 +240,11 @@ class AuditForward:
             mode = self._mode
             if mode not in ("jsonl", "oslog") or not rows:
                 return
+            if mode == "oslog":
+                self._to_os_log(rows)
+                return
             try:
-                if mode == "jsonl":
-                    self._to_jsonl(rows)
-                else:
-                    self._to_os_log(rows)
+                self._to_jsonl(rows)
             except _Partial as stopped:
                 cause = stopped.__cause__
                 why = cause if isinstance(cause, Exception) else stopped
@@ -223,18 +272,28 @@ class AuditForward:
             sink.close()
 
     def _to_os_log(self, rows: Sequence[Committed]) -> None:
-        done = 0
+        """One entry per row; a row the OS log refuses (too long, its queue full) fails alone."""
         try:
             if self._os_log is None:
                 self._os_log = open_os_log()
-            for row in rows:
-                self._os_log.put(line(row))
-                done += 1
+            os_log = self._os_log
         except Exception as exc:
-            if self._os_log is not None:
-                self._os_log.close()
-                self._os_log = None  # opened again for the next rows
-            raise _Partial(done) from exc
+            self._failed("oslog", len(rows), exc)
+            return
+        failed = 0
+        why: Exception | None = None
+        for row in rows:
+            try:
+                os_log.put(line(row))
+            except Exception as exc:
+                failed += 1
+                why = exc
+        if why is None:
+            self._sent("oslog")
+            return
+        self._failed("oslog", failed, why)
+        os_log.close()
+        self._os_log = None  # opened again for the next rows
 
     def _failed(self, mode: str, count: int, exc: Exception) -> None:
         self.failed += count

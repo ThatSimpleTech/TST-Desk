@@ -1702,7 +1702,7 @@ audit:
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `forward` | `off`, `jsonl` or `oslog` | `off` | `off` forwards nothing: no file, no OS log entry. `jsonl` appends every row written to `audit.db` to `audit.jsonl` in the data folder, beside `audit.db`, one JSON object per line. The file is created owner-only (0600) and made 0600 again whenever it is opened; when a line would take it past 10 MiB it is renamed `audit.jsonl.1` (the one kept before is removed) and a new one is started. `oslog` writes each row as one entry in this computer's own log: the local syslog socket on Linux (`/dev/log`, read by the journal: `journalctl -t tst-desk-audit`) and macOS (`/var/run/syslog`, the system log), and the Application event log on Windows (source `TST Desk`; the source is not registered, so Event Viewer says the event's description was not found and shows the row after that). |
+| `forward` | `off`, `jsonl` or `oslog` | `off` | `off` forwards nothing: no file, no OS log entry. `jsonl` appends every row written to `audit.db` to `audit.jsonl` in the data folder, beside `audit.db`, one JSON object per line. The file is created owner-only (0600) and made 0600 again whenever it is opened (on Windows it takes the data folder's permissions; there is no 0600 there); it is never opened through a link, and a link, FIFO or anything else that is not a regular file at that name is never written (each row counts as a failed forward); a line a full disk cut short is ended with a newline before the next one; when a line would take it past 10 MiB it is renamed `audit.jsonl.1` (the one kept before is removed) and a new one is started. `oslog` writes each row as one entry in this computer's own log: the local syslog socket on Linux (`/dev/log`, read by the journal: `journalctl -t tst-desk-audit`) and macOS (`/var/run/syslog`, the system log), and the Application event log on Windows (source `TST Desk`; the source is not registered, so Event Viewer says the event's description was not found and shows the row after that). |
 
 Each row is forwarded right after it is committed to `audit.db`, never before,
 and only if it was: a write that fails forwards nothing. One forwarded row:
@@ -1720,7 +1720,20 @@ same table, and when `redacted` is false, `row_hash` is SHA-256 of `prev_hash`,
 a newline and the canonical JSON of `rowid` and `row` (NULL columns left out),
 so a line can be checked on its own. On the syslog socket an entry is
 `<14>tst-desk-audit[<pid>]: ` followed by the same JSON. An entry longer than
-the OS log takes is cut or refused by it; `jsonl` carries every row whole.
+the OS log takes is cut or refused by it; `jsonl` carries every row whole. A
+send to the OS log never waits: a row it refuses (too long, or its queue full
+because nothing is reading it) fails on its own, and the other rows go on.
+
+The OS log is read by more people than the data folder: on Linux the system
+journal is readable by members of the `adm` and `systemd-journal` groups, and
+on Windows the Application event log normally by any local user. `oslog`
+therefore copies the audit's tool arguments, commands and paths (redacted)
+to a place wider-read than `audit.db`.
+
+A crash between the audit commit and the forward loses those rows from the
+forward (never from `audit.db`); a reader sees it as a `prev_hash` that is not
+the last `row_hash` it has for that table. When `audit.db` is set aside and a
+new database is started, its row numbers start again from 1.
 
 A forward that fails (a full disk, no log socket, a data folder written by a
 newer TST Desk, which this version does not change) never stops or undoes the
