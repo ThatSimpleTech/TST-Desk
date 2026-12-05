@@ -1924,6 +1924,26 @@ class NetworkConfig(BaseModel):
         return value
 
 
+class AuditConfig(BaseModel):
+    """Where the audit log is forwarded besides audit.db (TD-5422, ENTERPRISE-02).
+
+    ``forward``: ``off`` (the default) forwards nothing; ``jsonl`` appends each
+    row, redacted, with its row hash, to a rotating owner-only ``audit.jsonl``
+    in the data folder; ``oslog`` writes it to this computer's own log
+    (:mod:`tstd.audit_forward`). Nothing is sent over the network.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    forward: Literal["off", "jsonl", "oslog"] = "off"
+
+    @field_validator("forward", mode="before")
+    @classmethod
+    def _yaml_off(cls, v: Any) -> Any:
+        # YAML reads a bare ``off`` as a boolean.
+        return "off" if v is False else v
+
+
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
@@ -2036,6 +2056,8 @@ class ModelConfig(BaseModel):
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)
     network: NetworkConfig = Field(default_factory=NetworkConfig)
+    # TD-5422: the audit log forwarded to a file or the OS log; off by default.
+    audit: AuditConfig = Field(default_factory=AuditConfig)
     # Language servers (TD-5139). User config only; none by default.
     lsp: LspConfig = Field(default_factory=LspConfig)
 

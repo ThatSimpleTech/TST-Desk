@@ -49,7 +49,7 @@ import threading
 from dataclasses import replace
 from pathlib import Path
 
-from .audit_chain import Chain, ChainReport
+from .audit_chain import Chain, ChainReport, Forward
 from .audit_conn import (
     RUNNING_WAIT_MS,
     cannot_write,
@@ -113,8 +113,15 @@ class GuardedStore:
         # migrating, when not sqlite3's 5 s: shorter once closing
         # (tstd.audit_keep, review round 8). Once open, RUNNING_WAIT_MS.
         self._busy_ms: int | None = None
+        # Where committed rows are forwarded (TD-5422); every new connection's chain too.
+        self._forward: Forward | None = None
         self._open()
         self._ensure_structure(force=True)
+
+    def set_forward(self, forward: Forward | None) -> None:
+        """Forward every row committed from now on to *forward* (TD-5422); None: stop."""
+        self._forward = forward
+        self._chain.forward = forward
 
     def _apply_migrations(self, conn: sqlite3.Connection) -> None:
         raise NotImplementedError
@@ -173,6 +180,7 @@ class GuardedStore:
     def _adopt(self, conn: sqlite3.Connection, identity: tuple[int, int] | None) -> None:
         self._conn = conn
         self._chain = Chain(conn, None if is_memory(self._live) else self._db_path.parent)
+        self._chain.forward = self._forward
         self._identity = identity
         self._cookie = None
 
