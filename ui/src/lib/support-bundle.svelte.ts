@@ -10,8 +10,7 @@ import { onConnectionState, sendToDaemon } from "./connection-status.svelte.js";
 import type { DaemonEventUnion, SupportBundlePlan, SupportBundleSaved } from "./protocol";
 
 export const COMPUTER_ONLY = "A support bundle can be saved only on the computer itself.";
-export const NEWER_LIST =
-	"Another window made a newer bundle list since this one, so this list can no longer be saved. Show it again.";
+export const NOT_CURRENT = "This bundle list is no longer current, so it can't be saved. Show it again.";
 export const CONNECTION_DROPPED = "The connection to the daemon dropped. Try again.";
 
 export const supportBundle = $state<{
@@ -40,9 +39,9 @@ export function reduceSupportBundle(event: DaemonEventUnion): void {
 		supportBundle.planning = false;
 		supportBundle.saving = false;
 		if (event.code === "support_bundle_not_planned") {
-			// The daemon holds another list now: this one can never be saved.
+			// The daemon holds another list now, or none (a newer list, a restart): this one cannot be saved.
 			supportBundle.plan = null;
-			supportBundle.error = NEWER_LIST;
+			supportBundle.error = NOT_CURRENT;
 			return;
 		}
 		supportBundle.error = event.code === "loopback_only" ? COMPUTER_ONLY : event.message;

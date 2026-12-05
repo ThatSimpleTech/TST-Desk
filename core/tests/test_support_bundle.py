@@ -34,8 +34,8 @@ from tstd.cli_pairing import _with_daemon
 from tstd.cli_support import NO_TTY, _support_bundle
 from tstd.config import ensure_user_config
 from tstd.daemon import Daemon
-from tstd.protocol import HandshakeError, parse_daemon_event
-from tstd.support_bundle import LOG_TAIL_LINES, hide_input_values, log_tail
+from tstd.protocol import DiagnosticCheck, DiagnosticsReport, HandshakeError, parse_daemon_event
+from tstd.support_bundle import LOG_TAIL_LINES, doctor_entry, hide_input_values, log_tail
 
 ENTRY_NAMES = [
     "doctor.json",
@@ -70,6 +70,7 @@ CHAT_PHRASE = _canary("rc")
 ARTIFACT_NAME = _canary("Dana-Levi-divorce-settlement-draft") + ".docx"
 WORKTREE_FILE = _canary("worktreefile") + ".py"
 WORKTREE_FOLDER = _canary("AcmeCorp-merger")
+SITE = _canary("visitedsite")
 DEVICE_NAME = _canary("devicename")
 WORKSPACE_NAME = _canary("workspacefolder")
 
@@ -157,6 +158,11 @@ async def daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
     artifacts.mkdir(parents=True)
     (artifacts / ARTIFACT_NAME).write_bytes(b"x" * 300)
     (artifacts / "notes.txt").write_bytes(b"y" * 20)
+    site = data / "browser-profile" / "Default" / "IndexedDB"
+    site = site / f"https_www.{SITE}.example_0.indexeddb.leveldb"
+    site.mkdir(parents=True)
+    (site / "000003.log").write_bytes(b"s" * 40)
+    (data / "browser-profile" / "Local State").write_bytes(b"l" * 2)
     (data / "worktrees" / "aaa-first").mkdir(parents=True)
     (data / "worktrees" / "aaa-first" / "one.txt").write_bytes(b"o" * 7)
     tree = data / "worktrees" / WORKTREE_FOLDER / "src"
@@ -597,3 +603,50 @@ async def test_tst_support_bundle_names_the_saved_zip_when_the_copy_fails(
 
 def _listdir(folder: Path) -> list[Path]:
     return list(folder.iterdir())
+
+
+# ── review round 2 ────────────────────────────────────────────────────────
+
+
+async def test_the_browser_profile_is_a_count_and_a_size(daemon: Daemon) -> None:
+    _, saved = await _plan_and_save(daemon)
+    members = _members(Path(saved["path"]))
+    listing = {e["name"]: e for e in _json(members, "data_folder.json")}
+    assert listing["browser-profile"] == {"name": "browser-profile", "files": 2, "size_bytes": 42}
+    assert not any(name.startswith("browser-profile/") for name in listing)
+    every = b"".join(members.values()).decode("utf-8")
+    assert SITE not in every and "IndexedDB" not in every
+
+
+def _doctor(workspace: Path, *rows: tuple[str, str, str]) -> list[dict[str, Any]]:
+    checks = [DiagnosticCheck(name=n, status=st, detail=d) for n, st, d in rows]  # type: ignore[arg-type]
+    entry = doctor_entry(DiagnosticsReport(checks=checks), workspace)
+    return [row["detail"] for row in json.loads(entry.data.decode("utf-8"))]
+
+
+def test_the_workspace_path_is_replaced_only_where_it_ends() -> None:
+    details = _doctor(
+        Path("/x/proj"),
+        ("steering", "ok", "read /x/proj/AGENTS.md; /x/project2 is another folder"),
+        ("skills", "warn", "nothing in '/x/proj'"),
+        ("git", "ok", "found in /x/proj."),
+    )
+    assert details == [
+        "read the open workspace/AGENTS.md; /x/project2 is another folder",
+        "nothing in 'the open workspace'",
+        "found in the open workspace.",
+    ]
+
+
+def test_a_common_word_folder_name_changes_no_other_wording() -> None:
+    details = _doctor(
+        Path("/x/skills"),
+        ("workspace", "fail", "skills is not writable: Permission denied"),
+        ("skills", "ok", "3 skills loaded from .tst/skills; skills are on"),
+        ("steering", "warn", "skills/AGENTS.md is long; see 'skills'"),
+    )
+    assert details == [
+        "the open workspace is not writable: Permission denied",
+        "3 skills loaded from .tst/skills; skills are on",
+        "the open workspace/AGENTS.md is long; see 'the open workspace'",
+    ]

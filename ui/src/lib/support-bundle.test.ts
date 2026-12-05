@@ -43,7 +43,7 @@ import SupportBundlePanel from "./components/SupportBundlePanel.svelte";
 import {
 	COMPUTER_ONLY,
 	CONNECTION_DROPPED,
-	NEWER_LIST,
+	NOT_CURRENT,
 	reduceSupportBundle,
 	resetSupportBundle,
 	supportBundle,
@@ -197,7 +197,7 @@ describe("Settings → About → Save a support bundle", () => {
 		expect(button("Save a support bundle…")?.disabled).toBe(false);
 	});
 
-	it("asks for a fresh list when another window made a newer one", () => {
+	it("asks for a fresh list when the one shown is no longer current", () => {
 		app = mount(SupportBundlePanel, { target });
 		click("Save a support bundle…");
 		event(PLAN);
@@ -210,7 +210,10 @@ describe("Settings → About → Save a support bundle", () => {
 		});
 		expect(target.querySelectorAll("li")).toHaveLength(0);
 		expect(button("Save this bundle")).toBeUndefined();
-		expect(target.querySelector('[role="alert"]')?.textContent).toBe(NEWER_LIST);
+		expect(target.querySelector('[role="alert"]')?.textContent).toBe(
+			"This bundle list is no longer current, so it can't be saved. Show it again.",
+		);
+		expect(NOT_CURRENT).toContain("no longer current");
 		click("Save a support bundle…");
 		expect(mocks.sent.at(-1)).toEqual({ type: "plan_support_bundle" });
 	});

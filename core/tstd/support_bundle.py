@@ -26,7 +26,9 @@ the wire's scrub):
 - ``data_folder.json``: every file name in the data folder with its size;
   never a file's contents. The names are scrubbed too. A session's
   artifacts (named in its chat) and each worktree are one line: a file
-  count and a total size, no names inside; worktrees are numbered, not named.
+  count and a total size, no names inside; worktrees are numbered, not
+  named. The browser's profile is one such line too: it names its storage
+  after each site visited.
 
 What it never holds: chats, the audit log, keys (the keychain, key files,
 tokens, the port file's token) or memory. Nothing is copied from the data
@@ -38,6 +40,7 @@ a name no other file has, never over one already there.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import platform
@@ -115,13 +118,29 @@ def _json(value: Any) -> bytes:
 WORKSPACE_WORDS = "the open workspace"
 
 
+#: What may follow the workspace's full path for it to be that path: a
+#: separator, a quote, a space, punctuation, or the end ("/x/proj" is not
+#: "/x/project2"). A full stop counts only before a space or the end.
+_PATH_END = r"(?=[/\\\s\"'`,;:!?)\]}]|\.(?:\s|$)|$)"
+#: The bare folder name counts only as the first part of a relative path or
+#: a quoted name: after the start, a space, a quote or "(", and before a
+#: separator or a quote. Never inside a word, nor inside another path.
+_NAME_START = r"(?<![^\s\"'`(])"
+_NAME_END = r"(?=[/\\\"'`])"
+
+
 def _without_workspace(text: str | None, workspace: Path | None) -> str | None:
     if text is None or workspace is None:
         return text
-    text = text.replace(str(workspace), WORKSPACE_WORDS)
+    spellings = {str(workspace)}
+    with contextlib.suppress(OSError):
+        spellings.add(str(workspace.resolve()))
+    # The longer spelling first, so one that holds the other is replaced whole.
+    for path in sorted(spellings, key=len, reverse=True):
+        text = re.sub(re.escape(path) + _PATH_END, WORKSPACE_WORDS, text)
     if workspace.name:
         name = re.escape(workspace.name)
-        text = re.sub(rf"(?<![\w.-]){name}(?![\w.-])", WORKSPACE_WORDS, text)
+        text = re.sub(_NAME_START + name + _NAME_END, WORKSPACE_WORDS, text)
     return text
 
 
@@ -130,8 +149,12 @@ def doctor_entry(report: DiagnosticsReport, workspace: Path | None = None) -> Bu
     checks = []
     for check in report.checks:
         row = check.model_dump(mode="json")
-        if check.name == "workspace" and workspace is not None and check.status == "ok":
-            row["detail"] = "a workspace is open and writable"
+        if check.name == "workspace" and workspace is not None:
+            if check.status == "ok":
+                row["detail"] = "a workspace is open and writable"
+            elif row["detail"].startswith(f"{workspace.name} "):
+                # The row names the folder first: "<name> is not writable: ...".
+                row["detail"] = WORKSPACE_WORDS + row["detail"][len(workspace.name) :]
         row["detail"] = _without_workspace(row["detail"], workspace)
         row["fix"] = _without_workspace(row.get("fix"), workspace)
         checks.append(row)
@@ -360,11 +383,17 @@ def _worktrees(data_dir: Path) -> list[dict[str, Any]]:
     return found
 
 
+#: Top-level folders listed as one line, a file count and a size: the
+#: browser's profile names its storage after each site the agent visited.
+FOLDED = ("browser-profile",)
+
+
 def folder_listing(data_dir: Path) -> list[dict[str, Any]]:
     """Every file under *data_dir*: its name there and its size. Links are named, not followed.
 
     A session's artifacts are one line, a file count and a total size, no
-    names inside. Each worktree is one line too, numbered ``worktrees/1``,
+    names inside, and so is the browser's profile (:data:`FOLDED`). Each
+    worktree is one line too, numbered ``worktrees/1``,
     ``worktrees/2``, ... in sorted order: no name, not even the folder's.
     """
     found: list[dict[str, Any]] = []
@@ -374,6 +403,11 @@ def folder_listing(data_dir: Path) -> list[dict[str, Any]]:
         if here == data_dir and "worktrees" in dirs and not (here / "worktrees").is_symlink():
             dirs.remove("worktrees")
             found.extend(_worktrees(data_dir))
+        for folded in FOLDED:
+            if here == data_dir and folded in dirs and not (here / folded).is_symlink():
+                dirs.remove(folded)
+                files, size = _summary(here / folded)
+                found.append({"name": folded, "files": files, "size_bytes": size})
         for d in list(dirs):
             parts = (here / d).relative_to(data_dir).parts
             if _artifacts(parts) and not (here / d).is_symlink():
