@@ -8,11 +8,11 @@ the id, so an open pane hears the receipt.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
 from pathlib import Path
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .email_delivery import deliver_job
 from .grace import past_grace, skip_line
@@ -53,12 +53,12 @@ async def skip_if_late(
         summary=line,
         session_id=None,
     )
-    await asyncio.to_thread(save_job, data_dir, stamped)
+    await write_off_loop(save_job, data_dir, stamped)
     log.info(
         "scheduled slot skipped, past grace",
         extra={"extra_fields": {"job_id": job.id}},
     )
-    recorded = await asyncio.to_thread(
+    recorded = await write_off_loop(
         append_run,
         data_dir,
         job.id,

@@ -8,6 +8,7 @@ process is up.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -17,15 +18,17 @@ import sys
 import threading
 from collections.abc import Awaitable, Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.machine_helpers import ask, eventually, window
+from tstd import session_store
 from tstd.cli import daemon_argv
 from tstd.daemon import Daemon
 from tstd.logging import LOG_FILE_NAME, log_directory, user_data_dir
 from tstd.mock import MockProvider, Script
-from tstd.protocol import SessionState
+from tstd.protocol import SessionState, TurnComplete
 from tstd.provider import ChatMessage
 from tstd.session_persist import SessionPersist
 from tstd.session_store import SessionStore
@@ -381,3 +384,197 @@ class TestShutdownReason:
         states = [e for e in loaded.events if isinstance(e, SessionState)]
         assert states[-1].state == "cancelled"
         assert states[-1].reason == "daemon shutdown"
+
+
+class TestNothingOutlivesTheStop:
+    async def test_a_loop_start_waiting_for_its_write_is_written_before_run_returns(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A chat's loop starting is written a moment later, with others (PERF-02).
+
+        A stop inside that moment left the write pending on the caller's loop:
+        it landed after ``run`` had returned, in a data folder the caller may
+        already be removing (``Directory not empty`` in a test's temporary
+        folder), or never, if the process exited first. The moment is made
+        long here so the stop always falls inside it.
+        """
+        monkeypatch.setattr(session_store, "_SOON_SECONDS", 60.0)
+        data_dir = tmp_path / "d"
+        workspace = tmp_path / "ws"
+        workspace.mkdir()
+        daemon = Daemon(data_dir=data_dir, shutdown_budget=_quiet_budget())
+        runner = asyncio.create_task(daemon.run())
+        await eventually(lambda: daemon.ws_server.port > 0 or runner.done(), within=10)
+        async with window(daemon) as ws:
+            opened = await ask(ws, {"type": "open_workspace", "path": str(workspace)})
+        sid = opened["session_id"]
+        daemon._shutdown_event.set()
+        await asyncio.wait_for(runner, timeout=10)
+
+        left = [t for t in asyncio.all_tasks() if t is not asyncio.current_task() and not t.done()]
+        assert [t.get_coro() for t in left] == []
+        rows = json.loads((data_dir / "sessions.json").read_text(encoding="utf-8"))
+        assert {row["session_id"]: row["state"] for row in rows}[sid] == "cancelled"
+
+    async def test_an_event_write_left_by_a_cancelled_loop_lands_before_the_stop_ends(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The stop cancels every chat's loop, maybe mid-write of its last event.
+
+        The loop's turn count drops as ``turn_complete`` is handed out, before
+        the write to the chat's log has finished, so the stop does not wait
+        for it. The thread used to carry on alone: into a data folder the
+        caller may be removing, and beside the search index being closed.
+        Here the write is held in its thread until the stop has had time to
+        finish without it.
+        """
+        data_dir = tmp_path / "d"
+        workspace = tmp_path / "ws"
+        data_dir.mkdir()
+        workspace.mkdir()
+        await SessionStore(data_dir).upsert("sid-1", str(workspace), "running")
+        persist = SessionPersist(data_dir)
+        persist.prepare("sid-1")
+        persist.save_conversation("sid-1", [ChatMessage(role="user", content="hi")])
+        daemon = Daemon(
+            data_dir=data_dir,
+            provider=MockProvider(default=Script(kind="stream")),
+            shutdown_budget=_quiet_budget(),
+        )
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get("sid-1")
+        assert sess is not None and sess.state == "running"
+
+        held, release, written = threading.Event(), threading.Event(), threading.Event()
+        real_append = daemon._session_persist.append_event
+
+        def append(session_id: str, event: Any) -> Any:
+            if not isinstance(event, TurnComplete):
+                return real_append(session_id, event)
+            held.set()
+            release.wait(10)
+            result = real_append(session_id, event)
+            written.set()
+            return result
+
+        index_closed_after_write: list[bool] = []
+        real_close = daemon._close_session_index
+
+        def close_index() -> None:
+            index_closed_after_write.append(written.is_set())
+            real_close()
+
+        monkeypatch.setattr(daemon._session_persist, "append_event", append)
+        monkeypatch.setattr(daemon, "_close_session_index", close_index)
+        done = TurnComplete(
+            session_id="sid-1", tokens=0, cost=0.0, tier="brain", duration=0.0, seq=1
+        )
+        loop_step = asyncio.create_task(sess.event_log.add(done))
+        assert await asyncio.to_thread(held.wait, 10)
+        loop_step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await loop_step
+
+        stop = asyncio.create_task(daemon._shutdown())
+        await asyncio.wait({stop}, timeout=0.5)
+        release.set()
+        await asyncio.wait_for(stop, 10)
+        assert index_closed_after_write == [True]
+        assert written.is_set()
+        loaded = SessionPersist(data_dir).load("sid-1")
+        assert loaded is not None
+        assert any(isinstance(e, TurnComplete) for e in loaded.events)
+
+    async def test_an_event_logged_late_in_the_stop_does_not_reopen_the_search_index(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The index is closed after the stop's last event write, not before it.
+
+        An event logged after the close went to ``SessionIndex.observe``, which
+        opened the sqlite file again and left it open after the stop.
+        """
+        data_dir = tmp_path / "d"
+        workspace = tmp_path / "ws"
+        data_dir.mkdir()
+        workspace.mkdir()
+        await SessionStore(data_dir).upsert("sid-1", str(workspace), "running")
+        persist = SessionPersist(data_dir)
+        persist.prepare("sid-1")
+        persist.save_conversation("sid-1", [ChatMessage(role="user", content="hi")])
+        daemon = Daemon(
+            data_dir=data_dir,
+            provider=MockProvider(default=Script(kind="stream")),
+            shutdown_budget=_quiet_budget(),
+        )
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get("sid-1")
+        assert sess is not None
+        real_close_clients = daemon._close_provider_clients
+
+        async def close_clients() -> None:
+            # One of the stop's last steps; an event logged here is late.
+            await sess.event_log.add(
+                TurnComplete(
+                    session_id="sid-1", tokens=0, cost=0.0, tier="brain", duration=0.0, seq=1
+                )
+            )
+            await real_close_clients()
+
+        monkeypatch.setattr(daemon, "_close_provider_clients", close_clients)
+        await daemon._shutdown()
+        assert daemon._session_index._conn is None
+        loaded = SessionPersist(data_dir).load("sid-1")
+        assert loaded is not None
+        assert any(isinstance(e, TurnComplete) for e in loaded.events)
+
+    @pytest.mark.parametrize("write", ["save_conversation", "save_queue"])
+    async def test_a_chat_write_left_by_a_cancelled_loop_lands_before_the_stop_ends(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+    ) -> None:
+        """The loop saves its conversation and its queue from a thread, too.
+
+        Held in its thread while its loop is cancelled, the write must land
+        before the stop returns.
+        """
+        data_dir = tmp_path / "d"
+        workspace = tmp_path / "ws"
+        data_dir.mkdir()
+        workspace.mkdir()
+        await SessionStore(data_dir).upsert("sid-1", str(workspace), "running")
+        persist = SessionPersist(data_dir)
+        persist.prepare("sid-1")
+        persist.save_conversation("sid-1", [ChatMessage(role="user", content="hi")])
+        daemon = Daemon(
+            data_dir=data_dir,
+            provider=MockProvider(default=Script(kind="stream")),
+            shutdown_budget=_quiet_budget(),
+        )
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get("sid-1")
+        assert sess is not None
+        held, release, written = threading.Event(), threading.Event(), threading.Event()
+        real = getattr(daemon._session_persist, write)
+
+        def hold(*args: Any) -> Any:
+            held.set()
+            release.wait(10)
+            result = real(*args)
+            written.set()
+            return result
+
+        monkeypatch.setattr(daemon._session_persist, write, hold)
+        conversation, queue = sess._conversation_hook, sess._queue_hook
+        assert conversation is not None and queue is not None
+        step = asyncio.create_task(conversation() if write == "save_conversation" else queue([]))
+        assert await asyncio.to_thread(held.wait, 10)
+        step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await step
+
+        stop = asyncio.create_task(daemon._shutdown())
+        await asyncio.wait({stop}, timeout=0.5)
+        returned_first = stop.done()
+        release.set()
+        await asyncio.wait_for(stop, 10)
+        assert not returned_first, f"the stop returned while {write} was still in its thread"
+        assert written.is_set()
