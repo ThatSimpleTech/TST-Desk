@@ -542,6 +542,26 @@ class SessionStore:
         await asyncio.sleep(_SOON_SECONDS)
         await self._persist()
 
+    async def flush(self) -> None:
+        """Make a change still waiting to be written, and wait out every write.
+
+        The daemon's stop ends with this. A loop start waits up to
+        ``_SOON_SECONDS`` for its write (PERF-02), and a write whose caller
+        was cancelled has no one waiting on it: either could otherwise land
+        after the daemon stopped, in a data folder that may be gone by then,
+        or be lost when the process exits first.
+        """
+        soon = self._soon
+        if soon is not None and not soon.done():
+            soon.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await soon
+            # Cancelled in its wait or in its write; either way a write that
+            # takes its snapshot now carries the change.
+            await self._persist()
+        while pending := [write for write in self._writes if not write.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
+
     async def _persist(self) -> None:
         """Write records atomically off the event loop, one write at a time.
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -97,3 +98,57 @@ async def test_concurrent_changes_join_a_write_still_waiting(
     assert len(writes) <= 2
     rows = {r["session_id"]: r for r in json.loads((tmp_path / "sessions.json").read_text())}
     assert all(rows[f"s{n}"]["title"] == f"chat {n}" for n in range(20))
+
+
+def _left_running() -> list[object]:
+    return [
+        t.get_coro()
+        for t in asyncio.all_tasks()
+        if t is not asyncio.current_task() and not t.done()
+    ]
+
+
+@pytest.mark.asyncio
+async def test_flush_writes_a_waiting_loop_start_at_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The daemon's stop flushes: a loop start is not left to land after it."""
+    store = SessionStore(tmp_path)
+    await store.upsert("a", str(tmp_path), "idle")
+    writes = _count_writes(store, monkeypatch)
+    await store.update_state("a", "running", touch=False)
+    assert writes == []
+    await store.flush()
+    assert writes == [1]
+    assert _states(tmp_path) == {"a": "running"}
+    assert _left_running() == []
+
+
+@pytest.mark.asyncio
+async def test_flush_waits_out_a_write_whose_caller_was_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = SessionStore(tmp_path)
+    await store.upsert("a", str(tmp_path), "idle")
+    started, release = threading.Event(), threading.Event()
+    real = store._persist_sync
+
+    def held(payload: list[dict[str, object]]) -> None:
+        started.set()
+        release.wait(10)
+        real(payload)
+
+    monkeypatch.setattr(store, "_persist_sync", held)
+    caller = asyncio.create_task(store.set_title("a", "kept"))
+    assert await asyncio.to_thread(started.wait, 10)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    flush = asyncio.create_task(store.flush())
+    await asyncio.sleep(0)
+    assert not flush.done()
+    release.set()
+    await asyncio.wait_for(flush, 10)
+    rows = json.loads((tmp_path / "sessions.json").read_text())
+    assert rows[0]["title"] == "kept"
+    assert _left_running() == []

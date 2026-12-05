@@ -678,7 +678,7 @@ from .session_lifecycle import (
     reload_session_policy,
     rename_session,
 )
-from .session_persist import LoadedSession, LogTail, SessionPersist
+from .session_persist import AppendResult, LoadedSession, LogTail, SessionPersist
 from .session_search_handler import search_sessions_reply
 from .session_stars import load_session_stars, save_session_stars
 from .session_store import SessionRecord, SessionStore
@@ -1465,6 +1465,8 @@ class Daemon:
         # (Windows CI). One asyncio lock per session keeps jsonl in seq
         # order.
         self._event_persist_locks: dict[str, asyncio.Lock] = {}
+        # Event writes in flight; the stop waits them out (see _on_session_event).
+        self._event_writes: set[asyncio.Task[AppendResult]] = set()
         # TD-5129: the full-text index the rail and session_search read,
         # fed from the same redacted events events.jsonl gets.
         self._session_index = SessionIndex(self.data_dir)
@@ -3644,6 +3646,10 @@ class Daemon:
         finally:
             await reap_shutdown_distill(distill, flight)
             await phases.run("provider", self._close_provider_clients())
+            # Last: every step above may still log an event or change a chat's
+            # row, and no write of either may land after run() returns.
+            await phases.run("event_writes", self._settle_event_writes())
+            await phases.run("session_store", self._session_store.flush())
             phases.log_if_slow()
         log.info("shutdown complete")
 
@@ -3702,6 +3708,9 @@ class Daemon:
             await phases.run("audit", self._audit_writer.close())
             self._audit_writer = None
 
+        # A loop cancelled above may have left its last event in a write's
+        # thread; the index is closed only once that write is done.
+        await phases.run("event_writes", self._settle_event_writes())
         # TD-5129: write any reply text still buffered, then let go of the file.
         await phases.run("session_index", asyncio.to_thread(self._close_session_index))
 
@@ -4316,17 +4325,32 @@ class Daemon:
                 return
             await asyncio.sleep(self._parent_poll_interval)
 
+    async def _persist_event(self, session_id: str, event: DaemonEvent) -> AppendResult:
+        """Append *event* to its chat's log and the search index, in seq order."""
+        persist_lock = self._event_persist_locks.setdefault(session_id, asyncio.Lock())
+        async with persist_lock:
+            result = await asyncio.to_thread(self._session_persist.append_event, session_id, event)
+            # Under the same lock, so the index sees seq order too.
+            await asyncio.to_thread(self._session_index.observe, event)
+        return result
+
+    async def _settle_event_writes(self) -> None:
+        """Wait out every event write still in its thread."""
+        while pending := [write for write in self._event_writes if not write.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
+
     async def _on_session_event(self, event: DaemonEvent, event_log: SessionEventLog) -> None:
         """Write the event to disk and refresh the registry row."""
         session_id = getattr(event, "session_id", None)
         if isinstance(session_id, str) and session_id:
-            persist_lock = self._event_persist_locks.setdefault(session_id, asyncio.Lock())
-            async with persist_lock:
-                result = await asyncio.to_thread(
-                    self._session_persist.append_event, session_id, event
-                )
-                # Under the same lock, so the index sees seq order too.
-                await asyncio.to_thread(self._session_index.observe, event)
+            # Its own task, waited on through a shield: a loop cancelled while
+            # this write is in its thread (the stop cancels every chat's loop)
+            # must not let the lock go, or the stop return, before the thread
+            # has finished writing into the data folder.
+            write = asyncio.create_task(self._persist_event(session_id, event))
+            self._event_writes.add(write)
+            write.add_done_callback(self._event_writes.discard)
+            result = await asyncio.shield(write)
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
