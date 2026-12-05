@@ -15949,9 +15949,9 @@ Approvals are recorded in a chained `approvals` table (schema v10, the manager's
 
 ### TD-5425 — A support bundle (DOCS-13)
 
-- [ ] Settings → About → "Save a support bundle…" and `tst support-bundle` write a zip: Doctor report, versions, redacted config and policy, the end of the scrubbed logs, the data stamp, the audit chain status, and the data folder's file names and sizes; no chats, audit db, keys or memory. It shows what it will include first.
+- [x] Settings → About → "Save a support bundle…" and `tst support-bundle` write a zip: Doctor report, versions, redacted config and policy, the end of the scrubbed logs, the data stamp, the audit chain status, and the data folder's file names and sizes; no chats, audit db, keys or memory. It shows what it will include first. Built: `plan_support_bundle` builds and scrubs every entry and lists each one's name, what it is and its size; `save_support_bundle` writes exactly that plan as an owner-only zip in the exports folder (both loopback-only). The window lists the entries in Settings → About before Save; `tst support-bundle` prints them and asks, or takes `--yes`, and refuses to ask with no terminal.
 
-**Size:** 3 · **Status:** Ready
+**Size:** 3 · **Status:** Done
 
 ### TD-5426 — An admin and security guide (DOCS-18)
 

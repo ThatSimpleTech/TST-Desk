@@ -194,6 +194,10 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         # another computer.
         "get_audit_rows",
         "export_audit",
+        # TD-5425: a support bundle holds this computer's Doctor report,
+        # settings and logs; it is planned and saved there, as the audit export.
+        "plan_support_bundle",
+        "save_support_bundle",
     }
 )
 
