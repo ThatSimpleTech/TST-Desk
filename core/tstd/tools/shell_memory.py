@@ -420,6 +420,9 @@ def _cgroup_oom_events(cgroup: str) -> tuple[int, int] | None:
 #: was not reached, so it was another killer's doing.
 ScopeVerdict = Literal["cap", "likely", "other", ""]
 
+# A scope in one of these states is over; "" is one systemd has collected.
+_ENDED = ("failed", "inactive", "")
+
 
 async def _scope_oom_killed(cap: ShellMemoryCap) -> ScopeVerdict:
     """Whether the command's own cap killed something in its scope.
@@ -431,12 +434,27 @@ async def _scope_oom_killed(cap: ShellMemoryCap) -> ScopeVerdict:
     is all that is left, and it counts those other killers too, so it is
     only ``likely`` (TD-5160). A kill leaves a failed unit, which is
     cleared so it does not pile up in ``--failed``.
+
+    The state and the counters are two reads. systemd can answer while the
+    scope is still ``active`` (it has not handled the kill yet, so
+    ``Result`` is still ``success``) and then remove the cgroup before its
+    counters are read. That answer is not the scope's last word, so it is
+    asked again until it has ended; a cgroup still there is read instead.
     """
     tools = cap.tools
     if tools is None:
         return ""
     state = await _unit_state(cap, tools)
     events = await asyncio.to_thread(_cgroup_oom_events, state.get("ControlGroup", ""))
+    for attempt in range(_SETTLE_POLLS):
+        # No ActiveState at all is systemctl itself failing: asking it again
+        # would only wait out its timeout once more.
+        if events is not None or state.get("ActiveState", "") in _ENDED:
+            break
+        if attempt:
+            await asyncio.sleep(_SETTLE_SECS)
+        state = await _unit_state(cap, tools)
+        events = await asyncio.to_thread(_cgroup_oom_events, state.get("ControlGroup", ""))
     verdict: ScopeVerdict = ""
     if events is not None and events[1] > 0:
         verdict = "cap" if events[0] > 0 else "other"
@@ -447,7 +465,7 @@ async def _scope_oom_killed(cap: ShellMemoryCap) -> ScopeVerdict:
     if not killed:
         return ""
     for _ in range(_SETTLE_POLLS):
-        if state.get("ActiveState") in ("failed", "inactive", ""):
+        if state.get("ActiveState") in _ENDED:
             break
         await asyncio.sleep(_SETTLE_SECS)
         state = await _unit_state(cap, tools)

@@ -17,6 +17,7 @@ from typing import Literal, Protocol
 
 from .. import folder_trust
 from ..config import ModelConfig
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..protocol import TurnComplete
 from ..reply_retry import shown_deltas
@@ -202,7 +203,7 @@ async def run_due_jobs(
     for job in jobs:
         if job.paused or job.next_run is not None or job.cadence is None:
             continue
-        await asyncio.to_thread(save_job, data_dir, arm_cadence_job(job, now_utc))
+        await write_off_loop(save_job, data_dir, arm_cadence_job(job, now_utc))
     jobs = await asyncio.to_thread(list_jobs, data_dir)
     ran: list[str] = []
     for job in due_jobs(jobs, now_utc):
@@ -285,7 +286,7 @@ async def run_manual_job(
             summary=result.summary,
             session_id=result.session_id,
         )
-        await asyncio.to_thread(save_job, data_dir, stamped)
+        await write_off_loop(save_job, data_dir, stamped)
         # A job deleted during the turn is not written back, and neither is
         # a history line for it — delete already removed the file.
         remembered = await _remember_run(
@@ -396,7 +397,7 @@ async def _run_one(
         summary=settled.receipt,
         session_id=result.session_id,
     )
-    await asyncio.to_thread(save_job, data_dir, stamped)
+    await write_off_loop(save_job, data_dir, stamped)
     remembered = await _remember_run(
         data_dir,
         job.id,
@@ -508,7 +509,7 @@ async def _remember_run(
 ) -> JobRun:
     """Append the fire off the event loop. ``last_*`` stays the row summary."""
     status: Literal["ok", "failed"] = "ok" if result.ok else "failed"
-    return await asyncio.to_thread(
+    return await write_off_loop(
         append_run,
         data_dir,
         job_id,

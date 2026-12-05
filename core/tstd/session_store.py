@@ -407,10 +407,19 @@ class SessionStore:
         if self._meta.get(record.session_id) == meta:
             return
         sessions = self._path.parent / "sessions"
-        # Cached only once it landed: a chat is created before its folder,
-        # so the next touch or state change writes it (review of TD-5387).
-        if await asyncio.to_thread(write_meta, sessions, record.session_id, meta):
-            self._meta[record.session_id] = meta
+
+        async def write() -> None:
+            # Cached only once it landed: a chat is created before its folder,
+            # so the next touch or state change writes it (review of TD-5387).
+            if await asyncio.to_thread(write_meta, sessions, record.session_id, meta):
+                self._meta[record.session_id] = meta
+
+        # Tracked like a store write, so flush() waits out one whose caller
+        # was cancelled while its thread was writing.
+        task = asyncio.create_task(write())
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        await asyncio.shield(task)
 
     def records(self) -> list[SessionRecord]:
         """Return the current in-memory records (read-mostly cheap)."""
@@ -541,6 +550,27 @@ class SessionStore:
     async def _write_soon(self) -> None:
         await asyncio.sleep(_SOON_SECONDS)
         await self._persist()
+
+    async def flush(self) -> None:
+        """Make a change still waiting to be written, and wait out every write.
+
+        The daemon's stop ends with this. A loop start waits up to
+        ``_SOON_SECONDS`` for its write (PERF-02), and a write whose caller
+        was cancelled has no one waiting on it: either could otherwise land
+        after the daemon stopped, in a data folder that may be gone by then,
+        or be lost when the process exits first.
+        """
+        soon = self._soon
+        if soon is not None and not soon.done():
+            soon.cancel()
+            # wait() never raises the cancel just sent to *soon*; a cancel of
+            # the caller still reaches it.
+            await asyncio.wait({soon})
+            # Cancelled in its wait or in its write; either way a write that
+            # takes its snapshot now carries the change.
+            await self._persist()
+        while pending := [write for write in self._writes if not write.done()]:
+            await asyncio.gather(*pending, return_exceptions=True)
 
     async def _persist(self) -> None:
         """Write records atomically off the event loop, one write at a time.

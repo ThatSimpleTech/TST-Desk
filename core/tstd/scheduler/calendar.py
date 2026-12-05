@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Literal
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .history import append_run
 from .ics import CalendarFile, parse_ics, slot_blocked
@@ -134,12 +135,12 @@ async def skip_for_calendar(data_dir: Path, job: Job, now: datetime) -> None:
         summary=SKIP_REASON,
         session_id=None,
     )
-    await asyncio.to_thread(save_job, data_dir, stamped)
+    await write_off_loop(save_job, data_dir, stamped)
     log.info(
         "scheduled slot skipped, calendar",
         extra={"extra_fields": {"job_id": job.id}},
     )
-    await asyncio.to_thread(
+    await write_off_loop(
         append_run,
         data_dir,
         job.id,
