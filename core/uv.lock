@@ -1648,7 +1648,7 @@ wheels = [
 
 [[package]]
 name = "tstd"
-version = "0.5.13"
+version = "0.5.14"
 source = { editable = "." }
 dependencies = [
     { name = "httpx" },
