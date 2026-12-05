@@ -2078,6 +2078,10 @@ class GetCodeFeed(ClientMessage):
     """
 
     type: Literal["get_code_feed"] = "get_code_feed"
+    # TD-5442: the feed version (``rev``) the client already holds. The reply is then
+    # only what changed since it (``base`` set), or the whole feed when that version is
+    # no longer known. A daemon that predates versions ignores it and sends the whole feed.
+    since: str | None = None
 
 
 class SaveJob(ClientMessage):
@@ -5839,6 +5843,8 @@ class CodeFeedCard(BaseModel):
     next: str = ""
     needs_you: str = ""
     updated: str | None = None
+    # TD-5442: the feed version this card last changed at (the counter in its ``rev``).
+    rev: int | None = None
 
 
 class CodeFeedEntry(BaseModel):
@@ -5869,6 +5875,18 @@ class CodeFeed(DaemonEvent):
     copied it from, named by ``machine_name``. ``unsupported`` says that
     computer's TST Desk has no Code feed. ``available`` is false when the
     folder does not exist yet.
+
+    Versions (TD-5442): ``rev`` names this feed (``<epoch>.<n>``, a new epoch
+    each time the daemon starts); ``events_rev`` and each card's ``rev`` are the
+    counter at which the milestone list and that card last changed. With
+    ``base`` set the frame is only what changed since the feed ``base``:
+    ``cards`` holds the new and changed cards, ``card_ids`` every card's id in
+    order (a card not named is gone), and ``events`` the new events, newest
+    first, to put before the ones held, keeping the first ``events_total``;
+    with ``events_total`` null, ``events`` is the whole list. The other fields
+    are whole. Only a client that asked for these with the hello feature
+    ``code_feed_delta`` gets one pushed; a client holding a different version
+    than ``base`` asks ``get_code_feed`` again.
     """
 
     type: Literal["code_feed"] = "code_feed"
@@ -5882,6 +5900,11 @@ class CodeFeed(DaemonEvent):
     machine: str | None = None
     machine_name: str | None = None
     unsupported: bool = False
+    rev: str | None = None
+    events_rev: int | None = None
+    base: str | None = None
+    card_ids: list[str] | None = None
+    events_total: int | None = None
 
 
 # ── Discriminated unions ───────────────────────────────────────────────

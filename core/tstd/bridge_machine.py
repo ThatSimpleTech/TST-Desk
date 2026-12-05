@@ -25,6 +25,7 @@ from pydantic import ValidationError
 
 from .bridge_link import UpstreamLink
 from .bridge_wire import rewrite_from_remote
+from .code_feed import DeltaGap, apply_delta, make_delta
 from .logging import get_logger
 from .machines import MachineRecord
 from .protocol import CodeFeed, MachineStatus, MachineSummary, scrub_wire_json
@@ -85,7 +86,7 @@ class MachineHost(Protocol):
         self, machine: MachineState, rows: list[dict[str, Any]], requester: Any
     ) -> None: ...
 
-    def set_feed(self, machine: MachineState, payload: str) -> None: ...
+    def set_feed(self, machine: MachineState, payload: str, delta: str | None = None) -> None: ...
 
     def machines_changed(self) -> None: ...
 
@@ -104,6 +105,8 @@ class MachineState:
         # and whether a request for it is unanswered on the control link.
         self.feed: str | None = None
         self._feed_asked = False
+        # TD-5442: the whole feed held (for the next delta), when the computer's feed has versions.
+        self.feed_held: CodeFeed | None = None
         self.status: MachineStatus = "connecting"
         self.detail: str | None = None
         self.routes: deque[Route] = deque()
@@ -185,7 +188,11 @@ class MachineState:
         link = self.link
         if link is None or not link.is_open or self._feed_asked:
             return
-        self._feed_asked = link.send(_GET_CODE_FEED)
+        ask: dict[str, Any] = {"type": _GET_CODE_FEED_TYPE}
+        if self.feed_held is not None and self.feed_held.rev:
+            # Only what changed since the copy held (TD-5442). An older computer ignores it.
+            ask["since"] = self.feed_held.rev
+        self._feed_asked = link.send(json.dumps(ask))
 
     def debounce_refresh(self) -> None:
         if self._refresh is not None:
@@ -229,9 +236,23 @@ class MachineState:
         if kind == "code_feed":
             self._feed_asked = False
             # Validating and scrubbing a large feed runs off the loop (review 2).
-            payload = await asyncio.to_thread(self._take_feed, frame)
-            if payload is not None:
-                self._host.set_feed(self, payload)
+            taken = await asyncio.to_thread(self._take_feed, frame, self.feed_held)
+            if taken is None:
+                return
+            whole, payload, delta = taken
+            if whole is None:
+                # A delta from a version this hub doesn't hold: ask for the whole feed.
+                self.feed_held = None
+                self.refresh_feed()
+                return
+            unchanged = (
+                self.feed_held is not None
+                and whole.rev is not None
+                and whole.rev == self.feed_held.rev
+            )
+            self.feed_held = whole if whole.rev else None
+            if not unchanged:
+                self._host.set_feed(self, payload, delta)
             return
         if kind != "error":
             return
@@ -258,8 +279,12 @@ class MachineState:
             out["session_id"] = head.session_id
         await self._host.deliver(head.viewer, scrub_wire_json(json.dumps(out)))
 
-    def _take_feed(self, frame: dict[str, Any]) -> str | None:
-        """The frame as this hub's viewers get it, or None. Blocking."""
+    def _take_feed(
+        self, frame: dict[str, Any], held: CodeFeed | None
+    ) -> tuple[CodeFeed | None, str, str | None] | None:
+        """(whole feed, its frame for viewers, a delta frame for viewers that apply them), or None
+        when the frame can't be read; whole None when it is a delta from a version not held.
+        Blocking."""
         try:
             feed = CodeFeed.model_validate(frame)
         except ValidationError:
@@ -269,7 +294,19 @@ class MachineState:
             )
             return None
         # Even an older build's absolute path stays on that computer (review 4).
-        return self._stamp(feed.model_copy(update={"folder": ""}))
+        feed = feed.model_copy(update={"folder": ""})
+        if feed.base is not None:
+            if held is None:
+                return None, "", None
+            try:
+                whole = apply_delta(held, feed)
+            except DeltaGap:
+                return None, "", None
+            delta: CodeFeed | None = feed
+        else:
+            whole = feed
+            delta = make_delta(held, whole) if held is not None and held.rev and whole.rev else None
+        return whole, self._stamp(whole), self._stamp(delta) if delta is not None else None
 
     def _stamp(self, feed: CodeFeed) -> str:
         """The feed as this hub's viewers see it: under the computer's name."""

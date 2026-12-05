@@ -30,8 +30,11 @@ import fnmatch
 import json
 import os
 import re
+import secrets
 import stat
+from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -615,6 +618,155 @@ def wire_frame(feed: CodeFeed) -> str:
     return scrub_wire_json(feed.model_dump_json())
 
 
+# ── Versions and deltas (TD-5442) ─────────────────────────────────────────
+#
+# A push used to carry the whole feed: at a 2 s write cadence and a 138 KB feed, about 250 MB
+# an hour per phone. Each feed now has a version, and a client that holds one gets only what
+# changed since it.
+
+#: How many recent versions a delta can start from (a client further behind gets the whole feed).
+DELTA_HISTORY = 16
+
+
+@dataclass(frozen=True)
+class _Version:
+    feed: CodeFeed  # the whole feed at this version, stamped
+    cards: dict[str, str]  # card id -> its content, as compared
+    events: tuple[str, ...]  # the milestone list, as compared
+
+
+def _card_key(card: CodeFeedCard) -> str:
+    return json.dumps(
+        card.model_dump(mode="json", exclude={"rev"}), sort_keys=True, ensure_ascii=False
+    )
+
+
+def _event_key(entry: CodeFeedEntry) -> str:
+    return json.dumps(entry.model_dump(mode="json"), sort_keys=True, ensure_ascii=False)
+
+
+def _rest_key(feed: CodeFeed) -> str:
+    """What else a feed says besides its cards and events (not read_at: every read changes it)."""
+    rest = feed.model_dump(mode="json", include={"folder", "available", "problems", "unsupported"})
+    return json.dumps(rest, sort_keys=True, ensure_ascii=False)
+
+
+class FeedVersions:
+    """Stamps each feed read with a version and makes deltas between recent ones."""
+
+    def __init__(self) -> None:
+        self.epoch = secrets.token_hex(4)  # a restarted daemon's versions never match an old one's
+        self._n = 0
+        self._history: deque[_Version] = deque(maxlen=DELTA_HISTORY)
+        self._rest = ""
+
+    @property
+    def current(self) -> CodeFeed | None:
+        return self._history[-1].feed if self._history else None
+
+    def stamp(self, feed: CodeFeed) -> CodeFeed:
+        """*feed* with its versions. Unchanged content keeps the last version (and its feed)."""
+        cards = {card.id: _card_key(card) for card in feed.cards}
+        events = tuple(_event_key(e) for e in feed.events)
+        rest = _rest_key(feed)
+        last = self._history[-1] if self._history else None
+        order = [card.id for card in feed.cards]
+        if (
+            last is not None
+            and cards == last.cards
+            and events == last.events
+            and rest == self._rest
+            and order == [c.id for c in last.feed.cards]
+        ):
+            return last.feed
+        self._n += 1
+        n = self._n
+        old_revs = {c.id: c.rev for c in last.feed.cards} if last is not None else {}
+        stamped_cards = [
+            card.model_copy(
+                update={
+                    "rev": old_revs.get(card.id)
+                    if last is not None and last.cards.get(card.id) == key
+                    else n
+                }
+            )
+            for card, key in zip(feed.cards, cards.values(), strict=True)
+        ]
+        events_rev = last.feed.events_rev if last is not None and events == last.events else n
+        stamped = feed.model_copy(
+            update={"rev": f"{self.epoch}.{n}", "events_rev": events_rev, "cards": stamped_cards}
+        )
+        self._history.append(_Version(stamped, cards, events))
+        self._rest = rest
+        return stamped
+
+    def delta(self, since: str | None) -> CodeFeed | None:
+        """What changed since version *since*; None when *since* is not a recent version."""
+        if not since or not self._history:
+            return None
+        old = next((v for v in self._history if v.feed.rev == since), None)
+        if old is None:
+            return None
+        return make_delta(old.feed, self._history[-1].feed)
+
+
+def make_delta(old: CodeFeed, new: CodeFeed) -> CodeFeed:
+    """*new* as only what changed since *old* (both stamped)."""
+    old_cards = {c.id: _card_key(c) for c in old.cards}
+    changed = [c for c in new.cards if old_cards.get(c.id) != _card_key(c)]
+    old_events = [_event_key(e) for e in old.events]
+    new_events = [_event_key(e) for e in new.events]
+    events: list[CodeFeedEntry] = list(new.events)
+    total: int | None = None
+    # The usual change: new lines on top, the oldest falling off the end. Then only the new
+    # lines go, with how many to keep; anything else sends the whole list.
+    for fresh in range(len(new_events) + 1):
+        kept = new_events[fresh:]
+        if kept == old_events[: len(kept)]:
+            events, total = list(new.events[:fresh]), len(new_events)
+            break
+    return new.model_copy(
+        update={
+            "base": old.rev,
+            "cards": changed,
+            "card_ids": [c.id for c in new.cards],
+            "events": events,
+            "events_total": total,
+        }
+    )
+
+
+class DeltaGap(ValueError):
+    """A delta that does not start from the feed held."""
+
+
+def apply_delta(held: CodeFeed, delta: CodeFeed) -> CodeFeed:
+    """The whole feed after *delta*, from *held* (the feed at ``delta.base``). Raises DeltaGap."""
+    if delta.base is None:
+        return delta
+    if held.rev != delta.base:
+        raise DeltaGap(f"delta from {delta.base}, held {held.rev}")
+    by_id = {c.id: c for c in held.cards}
+    by_id.update({c.id: c for c in delta.cards})
+    ids = delta.card_ids if delta.card_ids is not None else [c.id for c in held.cards]
+    try:
+        cards = [by_id[card_id] for card_id in ids]
+    except KeyError as missing:
+        raise DeltaGap(f"delta names card {missing} it does not carry") from None
+    events = list(delta.events)
+    if delta.events_total is not None:
+        events = (events + list(held.events))[: delta.events_total]
+    return delta.model_copy(
+        update={
+            "base": None,
+            "card_ids": None,
+            "events_total": None,
+            "cards": cards,
+            "events": events,
+        }
+    )
+
+
 def fingerprint(folder: Path) -> Fingerprint:
     """Name, mtime and size of every file the feed reads. Blocking."""
     marks: list[tuple[str, int, int]] = []
@@ -670,8 +822,17 @@ class FeedWatcher:
         # registered at run time (register_secret_value): a frame scrubbed before
         # that would still hold it, and the push sends frames as they are (TD-5444).
         # A get_code_feed reply still goes through the reply funnel's own scrub.
-        self._frames: dict[bool, str] = {}
+        # Keyed by (peer, base): base None is the whole feed, else a delta from that
+        # version (TD-5442).
+        self._frames: dict[tuple[bool, str | None], str] = {}
         self._frames_secrets = known_secrets_count()
+        # TD-5442: each read gets a version; a push goes out only when it changes, as a
+        # delta from the version last pushed to clients that apply deltas.
+        self._versions = FeedVersions()
+        self._pushed_rev: str | None = None
+        #: During *on_change*: the version pushed before this one, which clients that
+        #: apply deltas hold (TD-5442).
+        self.push_base: str | None = None
 
     async def snapshot(self) -> CodeFeed:
         """The current feed, re-read only when the folder changed."""
@@ -685,8 +846,11 @@ class FeedWatcher:
         mark = (folder, await asyncio.to_thread(fingerprint, folder))
         if self._feed is not None and mark == self._mark:
             return False
-        self._feed = await asyncio.to_thread(read_feed, folder)
+        feed = self._versions.stamp(await asyncio.to_thread(read_feed, folder))
         self._mark = mark
+        if feed is self._feed:
+            return False  # the files were touched, the feed reads the same (TD-5442): same version
+        self._feed = feed
         self._frames = {}
         return True
 
@@ -694,18 +858,39 @@ class FeedWatcher:
         """*feed* as one scrubbed frame: for a window, or (*peer*) for a phone or another
         computer, which get no folder path. The cached feed's frames are made once per
         change; any other feed is scrubbed as it comes (TD-5444)."""
-        secrets = known_secrets_count()
-        if secrets != self._frames_secrets:
+        return await self._frame(feed, peer, None, feed)
+
+    async def wire_delta(self, base: str | None, *, peer: bool) -> str | None:
+        """The current feed as a delta from version *base*, scrubbed, or None when *base* is
+        not a recent version (send the whole feed then). Made once per change (TD-5442)."""
+        current = self._feed
+        if current is None or not base:
+            return None
+        delta = self._versions.delta(base)
+        if delta is None or self._feed is not current:
+            return None
+        return await self._frame(current, peer, base, delta)
+
+    async def reply(self, since: str | None, *, peer: bool) -> str:
+        """``get_code_feed``'s answer: a delta from *since* when that version is known, else
+        the whole current feed (TD-5442)."""
+        feed = await self.snapshot()
+        return await self.wire_delta(since, peer=peer) or await self.wire(feed, peer=peer)
+
+    async def _frame(self, feed: CodeFeed, peer: bool, base: str | None, body: CodeFeed) -> str:
+        secrets_now = known_secrets_count()
+        if secrets_now != self._frames_secrets:
             self._frames = {}
-            self._frames_secrets = secrets
+            self._frames_secrets = secrets_now
         cached = feed is self._feed
-        if cached and peer in self._frames:
-            return self._frames[peer]
-        frame = await asyncio.to_thread(wire_frame, for_peer(feed) if peer else feed)
+        key = (peer, base)
+        if cached and key in self._frames:
+            return self._frames[key]
+        frame = await asyncio.to_thread(wire_frame, for_peer(body) if peer else body)
         # Kept only if the feed is still the current one and no secret was registered
         # while it was being scrubbed.
         if cached and feed is self._feed and known_secrets_count() == self._frames_secrets:
-            self._frames[peer] = frame
+            self._frames[key] = frame
         return frame
 
     async def run(self, stop: asyncio.Event) -> None:
@@ -723,13 +908,15 @@ class FeedWatcher:
                 # the next tick must still see that it differs from what was
                 # pushed (TD-5440 review 2, item 1).
                 mark, feed = self._mark, self._feed
-                if mark != self._pushed and feed is not None:
-                    before, self._pushed = self._pushed, mark
+                if feed is not None and feed.rev != self._pushed_rev:
+                    before, self._pushed, self._pushed_rev = self._pushed_rev, mark, feed.rev
                     if primed:
                         try:
+                            # *before* is the version clients that apply deltas hold (TD-5442).
+                            self.push_base = before
                             await self._on_change(feed)
                         except BaseException:
-                            self._pushed = before  # not pushed: try again next tick
+                            self._pushed_rev = before  # not pushed: try again next tick
                             raise
                 primed = True
             except Exception:
