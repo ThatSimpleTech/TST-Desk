@@ -843,7 +843,7 @@ describe("machines (TD-5015)", () => {
       type: "hello",
       token: "t",
       version: 1,
-      features: ["machines", "history", "local_card", "replay_done"],
+      features: ["machines", "history", "local_card", "replay_done", "code_feed_delta"],
     });
     h.client.stop();
   });

@@ -48,6 +48,9 @@ class FakeRemote:
         self.feed_unsupported = False
         # Refuse get_code_feed with this code instead (a build that knows it).
         self.feed_error: str | None = None
+        # TD-5442: answer get_code_feed from this instead, given the request's "since"
+        # (a build with feed versions). Not set: the fixed ``feed`` above.
+        self.feed_for: Any = None
         self.rows: list[dict[str, Any]] = [row("s1", title="one")]
         self.log: dict[str, list[dict[str, Any]]] = {}
         self.received: list[tuple[int, dict[str, Any]]] = []
@@ -145,6 +148,10 @@ class FakeRemote:
                 "in_reply_to": "get_code_feed",
             }
             await ws.send(json.dumps(error))
+        elif kind == "get_code_feed" and self.feed_for is not None:
+            await ws.send(
+                json.dumps({"type": "code_feed", "seq": 1, **self.feed_for(frame.get("since"))})
+            )
         elif kind == "get_code_feed" and self.feed is not None:
             await ws.send(json.dumps({"type": "code_feed", "seq": 1, **self.feed}))
         elif kind in ("approve", "deny", "always_allow") and self.approve_error:
