@@ -129,7 +129,7 @@ from .progress_guard import (
     pause_reason_for,
     tool_note,
 )
-from .prompt_images import cap_prompt_images
+from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
     AssistantModel,
@@ -1774,6 +1774,15 @@ async def _fit_prompt(
     # The title-bar gauge (TD-5109): what this request sends.
     await session.report_context_usage(estimate_tokens(messages, counter, tool_definitions)[0])
 
+    # A tool result's image is shown once, in the request right after it,
+    # so the prompt's prefix holds for the host's cache. A cap below zero
+    # means no limit: images then stay until compaction, and nothing changes.
+    answered_images = drop_answered_tool_images(messages) if max_prompt_images >= 0 else 0
+    if answered_images:
+        log.info(
+            "answered tool images replaced",
+            extra={"extra_fields": {"session_id": session.id, "replaced": answered_images}},
+        )
     dropped_images = cap_prompt_images(messages, max_prompt_images)
     if dropped_images:
         log.info(
