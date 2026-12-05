@@ -495,6 +495,9 @@ documented in [`docs/configuration.md`](docs/configuration.md), and writing `AGE
 path-scoped rules is covered in [`docs/steering.md`](docs/steering.md). Where Windows behaves
 differently — path forms, 8.3 short names, file permissions, killing a command — is in
 [`docs/windows.md`](docs/windows.md), and where Linux does is in [`docs/linux.md`](docs/linux.md).
+Installing, managing and securing TST Desk on an organisation's computers (silent install, file
+locations, the policy file, proxy and TLS, a hardening checklist) is in
+[`docs/admin-guide.md`](docs/admin-guide.md).
 
 ## Development
 
