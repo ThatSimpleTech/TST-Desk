@@ -484,3 +484,45 @@ class TestNothingOutlivesTheStop:
         loaded = SessionPersist(data_dir).load("sid-1")
         assert loaded is not None
         assert any(isinstance(e, TurnComplete) for e in loaded.events)
+
+    async def test_an_event_logged_late_in_the_stop_does_not_reopen_the_search_index(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The index is closed after the stop's last event write, not before it.
+
+        An event logged after the close went to ``SessionIndex.observe``, which
+        opened the sqlite file again and left it open after the stop.
+        """
+        data_dir = tmp_path / "d"
+        workspace = tmp_path / "ws"
+        data_dir.mkdir()
+        workspace.mkdir()
+        await SessionStore(data_dir).upsert("sid-1", str(workspace), "running")
+        persist = SessionPersist(data_dir)
+        persist.prepare("sid-1")
+        persist.save_conversation("sid-1", [ChatMessage(role="user", content="hi")])
+        daemon = Daemon(
+            data_dir=data_dir,
+            provider=MockProvider(default=Script(kind="stream")),
+            shutdown_budget=_quiet_budget(),
+        )
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get("sid-1")
+        assert sess is not None
+        real_close_clients = daemon._close_provider_clients
+
+        async def close_clients() -> None:
+            # One of the stop's last steps; an event logged here is late.
+            await sess.event_log.add(
+                TurnComplete(
+                    session_id="sid-1", tokens=0, cost=0.0, tier="brain", duration=0.0, seq=1
+                )
+            )
+            await real_close_clients()
+
+        monkeypatch.setattr(daemon, "_close_provider_clients", close_clients)
+        await daemon._shutdown()
+        assert daemon._session_index._conn is None
+        loaded = SessionPersist(data_dir).load("sid-1")
+        assert loaded is not None
+        assert any(isinstance(e, TurnComplete) for e in loaded.events)

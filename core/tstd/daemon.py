@@ -3647,8 +3647,12 @@ class Daemon:
             await reap_shutdown_distill(distill, flight)
             await phases.run("provider", self._close_provider_clients())
             # Last: every step above may still log an event or change a chat's
-            # row, and no write of either may land after run() returns.
+            # row, and no write of either may land after run() returns. A loop
+            # cancelled above may have left its last event in a write's thread.
             await phases.run("event_writes", self._settle_event_writes())
+            # TD-5129: write any reply text still buffered, then let go of the
+            # file. After the last event write, so none opens it again.
+            await phases.run("session_index", asyncio.to_thread(self._close_session_index))
             await phases.run("session_store", self._session_store.flush())
             phases.log_if_slow()
         log.info("shutdown complete")
@@ -3707,12 +3711,6 @@ class Daemon:
         if self._audit_writer is not None:
             await phases.run("audit", self._audit_writer.close())
             self._audit_writer = None
-
-        # A loop cancelled above may have left its last event in a write's
-        # thread; the index is closed only once that write is done.
-        await phases.run("event_writes", self._settle_event_writes())
-        # TD-5129: write any reply text still buffered, then let go of the file.
-        await phases.run("session_index", asyncio.to_thread(self._close_session_index))
 
         await phases.run("desktop", self.desktop_driver.aclose())
         if self.ax_driver is not None:

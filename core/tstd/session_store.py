@@ -407,10 +407,19 @@ class SessionStore:
         if self._meta.get(record.session_id) == meta:
             return
         sessions = self._path.parent / "sessions"
-        # Cached only once it landed: a chat is created before its folder,
-        # so the next touch or state change writes it (review of TD-5387).
-        if await asyncio.to_thread(write_meta, sessions, record.session_id, meta):
-            self._meta[record.session_id] = meta
+
+        async def write() -> None:
+            # Cached only once it landed: a chat is created before its folder,
+            # so the next touch or state change writes it (review of TD-5387).
+            if await asyncio.to_thread(write_meta, sessions, record.session_id, meta):
+                self._meta[record.session_id] = meta
+
+        # Tracked like a store write, so flush() waits out one whose caller
+        # was cancelled while its thread was writing.
+        task = asyncio.create_task(write())
+        self._writes.add(task)
+        task.add_done_callback(self._writes.discard)
+        await asyncio.shield(task)
 
     def records(self) -> list[SessionRecord]:
         """Return the current in-memory records (read-mostly cheap)."""
@@ -554,8 +563,9 @@ class SessionStore:
         soon = self._soon
         if soon is not None and not soon.done():
             soon.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await soon
+            # wait() never raises the cancel just sent to *soon*; a cancel of
+            # the caller still reaches it.
+            await asyncio.wait({soon})
             # Cancelled in its wait or in its write; either way a write that
             # takes its snapshot now carries the change.
             await self._persist()

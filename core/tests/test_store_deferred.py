@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from tstd import session_store
 from tstd.session_store import SessionStore
 
 
@@ -151,4 +152,37 @@ async def test_flush_waits_out_a_write_whose_caller_was_cancelled(
     await asyncio.wait_for(flush, 10)
     rows = json.loads((tmp_path / "sessions.json").read_text())
     assert rows[0]["title"] == "kept"
+    assert _left_running() == []
+
+
+@pytest.mark.asyncio
+async def test_flush_waits_out_a_meta_write_whose_caller_was_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A chat folder's meta.json (ERR2B-04) is a store write too."""
+    store = SessionStore(tmp_path)
+    await store.upsert("a", str(tmp_path), "idle")
+    (tmp_path / "sessions" / "a").mkdir(parents=True, exist_ok=True)
+    started, release, written = threading.Event(), threading.Event(), threading.Event()
+    real = session_store.write_meta
+
+    def held(*args: object) -> bool:
+        started.set()
+        release.wait(10)
+        landed = real(*args)  # type: ignore[arg-type]
+        written.set()
+        return landed
+
+    monkeypatch.setattr(session_store, "write_meta", held)
+    caller = asyncio.create_task(store.set_title("a", "kept"))
+    assert await asyncio.to_thread(started.wait, 10)
+    caller.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await caller
+    flush = asyncio.create_task(store.flush())
+    await asyncio.sleep(0)
+    assert not flush.done()
+    release.set()
+    await asyncio.wait_for(flush, 10)
+    assert written.is_set()
     assert _left_running() == []
