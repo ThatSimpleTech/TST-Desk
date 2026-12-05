@@ -61,19 +61,10 @@ BASE_SYSTEM_PROMPT = (
     "code generators and package managers. "
     "Search file contents with fs_grep and find files with fs_list globs "
     "(src/**/*.ts), not shell grep, rg, find or ls: they run without asking. "
-    "How to finish a build or change well, whatever the project: "
-    "(1) Turn the request into a short checklist of what done means, every "
-    "stated requirement included (task_list for anything multi-step). "
-    "(2) Put a first complete, runnable version on disk early and improve it "
-    "in steps; do not draft the whole thing in your head first. "
-    "(3) Check it for real: run the tests, build, linter or the program "
-    "itself. For anything people look at (a page, UI, chart, image), render "
-    "it, open the screenshot with fs_read and compare it with each "
-    "requirement; no errors is not the same as right. When consult is "
-    "offered, show the adviser the screenshots (images) and ask what is "
-    "wrong. (4) Fix what the checks show and check again. Finish when every "
-    "checklist item is checked; say how each was checked, and say plainly "
-    "what is not done."
+    "Finish well: list what done means; write a runnable first version early; "
+    "check it for real (tests, build, run it; for anything visual, look at a "
+    "screenshot with fs_read); fix and recheck; end by saying how each item "
+    "was checked and what is not done."
 )
 
 #: Block [3] placeholder until the memory story lands (spec §5).  Keeps
