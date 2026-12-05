@@ -15955,9 +15955,9 @@ Approvals are recorded in a chained `approvals` table (schema v10, the manager's
 
 ### TD-5426 — An admin and security guide (DOCS-18)
 
-- [ ] `docs/admin-guide.md`: OS matrix and prerequisites, silent install per package, where everything lives per OS, backup, uninstall and full removal, update control and the policy file, proxy and TLS, logs and the support bundle, a hardening checklist, and what of DOCS-13 is planned.
+- [x] `docs/admin-guide.md`: OS matrix and prerequisites, silent install per package, where everything lives per OS, backup, uninstall and full removal, update control and the policy file, proxy and TLS, logs and the support bundle, a hardening checklist, and what of DOCS-13 is planned. Built: every section is taken from the packaging, the updater, the daemon and the existing docs, says plainly what is not documented yet (minimum macOS and Windows versions, a quiet MSI install and uninstall switches), and gives each of OTLP, mTLS, a key helper, safe mode and retention as not built and not scheduled, and release pinning as partly built (`updates.channel_pin`).
 
-**Size:** 3 · **Status:** Ready
+**Size:** 3 · **Status:** Done
 
 ## 0.5.14
 
