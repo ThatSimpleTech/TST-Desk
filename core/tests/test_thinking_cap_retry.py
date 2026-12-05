@@ -43,7 +43,8 @@ from tstd.session import Session, SessionRunner
 
 _CAP = 4_096
 _WINDOW = 262_144
-_RAISED = 16_384
+#: The retry asks for the window's room up to the ceiling (131,072).
+_RAISED = 131_072
 _ANSWER = "Use the second option."
 _NO_ANSWER = "No answer: the model ended its turn without writing anything. Resend to try again."
 _CONTEXT_NOTE = "The conversation is also close to its context limit, so a new chat may help."
@@ -175,7 +176,7 @@ async def test_both_attempts_at_the_cap_fail_naming_the_setting(tmp_path: Path) 
     text = _last_assistant(session)
     assert text == (
         "No answer: the model used its whole output limit thinking, including one retry at "
-        "16,384 tokens. Raise max_output_tokens for the brain tier (presets.test.brain), now "
+        "131,072 tokens. Raise max_output_tokens for the brain tier (presets.test.brain), now "
         "4,096, in Settings → Configuration. New chats use the new limit."
     )
     # The context is far from full, so starting over is not the advice.
@@ -373,11 +374,11 @@ async def test_a_backup_that_thought_to_its_cap_names_its_own_setting(tmp_path: 
     assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
     assert [(c.model, c.max_tokens) for c in mock.calls if c.model == "test-backup"] == [
         ("test-backup", 8_192),
-        ("test-backup", 32_768),
+        ("test-backup", 131_072),
     ]
     assert _last_assistant(session) == (
         "No answer: the model used its whole output limit thinking, including one retry at "
-        "32,768 tokens. Raise max_output_tokens for the brain tier's backup "
+        "131,072 tokens. Raise max_output_tokens for the brain tier's backup "
         "(presets.test.brain.fallbacks[0]), now 8,192, in Settings → Configuration. New chats "
         "use the new limit."
     )
@@ -652,11 +653,14 @@ def test_thinking_ate_cap(fields: dict[str, Any], expected: bool) -> None:
 @pytest.mark.parametrize(
     ("cap", "window", "prompt", "expected"),
     [
-        # The incident: 4096 at 28k of 256k.
-        (4_096, 262_144, 28_000, 16_384),
-        # The ceiling, below four times the cap.
-        (12_288, 262_144, 1_000, 32_768),
-        (16_384, 262_144, 1_000, 32_768),
+        # The incident: 4096 at 28k of 256k. The retry asks for the room, up
+        # to the ceiling: thinking starts over, so a small raise mostly fails again.
+        (4_096, 262_144, 28_000, 131_072),
+        # The ceiling, above four times the cap.
+        (12_288, 262_144, 1_000, 131_072),
+        (16_384, 262_144, 1_000, 131_072),
+        # A local server, 2026-12-04: 8192 at 9k of 128k got 32,768 and failed again.
+        (8_192, 131_072, 9_112, 115_407),
         # The room, after a 1024 margin on a small window...
         (4_096, 16_000, 2_000, 12_976),
         # ...and a twentieth of a large one.
@@ -666,10 +670,12 @@ def test_thinking_ate_cap(fields: dict[str, Any], expected: bool) -> None:
         # Less than double is not.
         (4_096, 11_000, 2_000, None),
         (4_096, 8_000, 9_000, None),
-        # A cap at or past the ceiling has nowhere to go.
-        (32_768, 1_000_000, 0, None),
-        (65_536, 1_000_000, 0, None),
-        (20_000, 1_000_000, 0, None),
+        # A large cap still gets a retry while the ceiling (or 4x) is double it.
+        (32_768, 1_000_000, 0, 131_072),
+        (65_536, 1_000_000, 0, 262_144),
+        (20_000, 1_000_000, 0, 131_072),
+        # A cap at the ceiling with a window no bigger has nowhere to go.
+        (131_072, 140_000, 0, None),
     ],
 )
 def test_raised_output_cap(cap: int, window: int, prompt: int, expected: int | None) -> None:
