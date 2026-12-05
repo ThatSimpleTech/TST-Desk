@@ -1723,6 +1723,9 @@ so a line can be checked on its own. On the syslog socket an entry is
 the OS log takes is cut or refused by it; `jsonl` carries every row whole. A
 send to the OS log never waits: a row it refuses (too long, or its queue full
 because nothing is reading it) fails on its own, and the other rows go on.
+On macOS a local datagram is at most 2 KiB by default
+(`net.local.dgram.maxdgram`), so the OS log there refuses most rows longer than
+that, and each is counted as not forwarded; use `jsonl` to keep every row.
 
 The OS log is read by more people than the data folder: on Linux the system
 journal is readable by members of the `adm` and `systemd-journal` groups, and
