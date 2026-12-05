@@ -3636,6 +3636,170 @@ Resume, on the banner, starts the counters over and continues the same turn. A r
 window only. A file write resets the 52-call budget too. Unattended autonomy runs keep the
 charter breakers and do not take this check.
 
+**A reply that says it will continue is followed through (TD-5428).** This is not a setting
+either. When an interactive turn's reply makes no tool call but announces a next step ("Next I'll
+extract the open actions", "Ahora voy a revisar las pruebas"), the model is asked one question
+with the tools removed: carry on with that step, or answer `DONE` or `BLOCKED`. `CONTINUE`, or a
+tool call, carries the same turn on with tools. `DONE` replaces the
+reply (a `DONE` that only says the reply again leaves it as it was; a text answer with no label
+never replaces it or sits under it: the reply stays, marked): the window takes the reply off its bubble and puts the answer there, so there is one reply
+and never a second copy of it. `BLOCKED` adds what the model needs under the reply (and replaces
+the reply if it says it all again). An answer that is empty, names no step, repeats the last one,
+fails, or was cut off at the token limit (`finish_reason` `length`) leaves the reply as it was and
+shows the marker. The turn ends marked "Stopped after saying it would continue",
+with a Continue button, when the reply stays or when the text that replaced it, or came under
+it, still announces a next step; any other answer ends the turn unmarked. Continue sends an
+ordinary "Continue" message. It stays on that reply while no turn runs and only notices (a
+hand-over line, a trimmed-history line) come after it.
+
+There is no per-turn limit: every stop that announces a step is nudged, and the nudge does not
+spend the progress guard's three auto-continues. A `CONTINUE` that repeats the last step pauses the
+turn, marked, and a cap already reached (the model-call budget, spend, time) stops it as usual. Each
+match is logged with the phrase that matched. Autonomy runs and delegated, workflow and checker
+workers are not checked, and neither is the Grok engine. Skip-all turns are checked: the nudge
+asks the model to keep its word, it is not a cap.
+
+What counts, exactly. Only the model's own prose is read, from the end of the reply, in English
+and Spanish. A reply is an announcement when any of these holds:
+
+- one of these phrases is in the last two sentences of the last paragraph: "I'm still working",
+  "still working on" (opening a sentence), "next I'll", "next I will", "next I'm going to", "now
+  I'll", "now I will", "now I'm going to" (each with or without the comma), "I'll now", "I will
+  now", "I'm now going to", "let me now", "let me next", "I'll keep working", "I'll keep going",
+  "I'll continue with the rest" or "with the remaining", "moving on to"; "a continuación voy a",
+  "ahora voy a", "ahora mismo voy a", "luego voy a", "después voy a", "ahora procedo a", "ahora
+  déjame", "sigo trabajando", "sigo en ello", "todavía estoy trabajando", "continuaré con el resto"
+  or "con los demás" (also "seguiré con", "continúo con"), and "lo siguiente es" followed by a verb
+  in the infinitive;
+- or the reply's last sentence is a "Next" line whose step is one read-only or diagnostic
+  action (TD-5437). The progress check writes its own notes as "Next: <step>", and models copy
+  the form; such a line does not say who takes the step, so it counts only when the step is a
+  look, which is harmless whoever takes it. The line opens with "Next", "Next step", "Next up"
+  or "Next action" ("Siguiente", "Siguiente paso", "Próximo paso") and a colon, a dash with a
+  space before it, or an em or en dash, or reads "The next step is", "The next work is", "The
+  remaining step is" or "The remaining work is" ("the" and "only" optional; "El siguiente paso
+  es", "El próximo paso es"). The step is one of:
+  - a look-up verb: analyse, analyze, audit, check, compare, diff, enumerate, examine, fetch,
+    find, grep, inspect, investigate, locate, look, measure, parse, probe, profile, query,
+    read, reproduce, scan, search, test, trace, verify (after "is", as "to <verb>" or its -ing
+    form); in Spanish: analizar, buscar, comparar, comprobar, examinar,
+    inspeccionar, investigar, leer, listar, localizar, medir, rastrear, reproducir, revisar,
+    verificar;
+  - running checks: "run" or "rerun" ("re-run", "running"), an optional "the", "all", "every",
+    "a" or "one", up to two words, then test or tests, suite, spec or specs, lint, linter or
+    linters, type check or typecheck (or -s), check or checks, benchmark or benchmarks, or build,
+    or "run" and pytest, vitest, jest, mypy, ruff, tsc, cargo test, go test or npm test ("run the
+    full suite", "rerun the failing test", "run pytest");
+  - inline code right after the lead (and its colon or dash) that is a read-only command as
+    below, not a name ("Next: `web_fetch …` to enumerate the models."; "Next: `bin/setup`."
+    does not count).
+
+  One action: wherever these come in the sentence — a comma, semicolon, colon, "&", "&&", "+",
+  a dash with spaces round it, an em or en dash, an arrow ("->" or the arrow sign), "and",
+  "then", "after that", "plus", "as well as", "or", "to", "by", "with", "via", "using",
+  "before", "so" (Spanish "y", "e", "o", "luego", "después", "para", "con"), with a "then" or
+  "luego" after it skipped — the next word is a look-up verb above, "run" with checks as above,
+  a number, inline code or quoted text, or one of a, all, an, any, at, both, determine,
+  distinguish, each, every, figure, for, from, how, identify, in, its, learn, list, my, narrow,
+  of, on, our, rule, running, see, separate, that, the, their, these, this, those, understand,
+  what, whether, which, why, el, la, las, los, qué, si, su, sus, un, una. "Next: inspect the VM and terminate it" and "Next: inspect the cert to renew
+  it" do not count. Every inline code span from the "Next" line's paragraph to the end of the
+  reply is a name (no spaces, with a dot, slash or "~", not starting with "./", "../", "/usr/",
+  "/bin/", "/sbin/", "bin/" or "scripts/", and not ending in .sh, .ps1, .bat, .cmd or .command)
+  or read-only commands: no <, >, $(, backtick, "--output" or " -o ", and
+  every command it
+  chains or pipes (|, ||, &, &&, ;) opens with web_fetch, web_search, fs_read, fs_list, grep, rg
+  (not with --pre), cat, ls, head, tail, wc, stat, du, df, jq, git log/status/diff/show/blame,
+  or gh pr/run/issue view/list/checks/diff. A bare word such as `make` is a command. A fenced or
+  indented block after the "Next" line does not count, nor does that line when a quote
+  (straight, curly or «) comes right after a colon, " -", an em or en dash anywhere on it.
+
+  Nor does it count when the raw text from the start of the paragraph above the "Next" line's
+  own paragraph to the end of the reply (inline code, quotes and fenced blocks included, with
+  "_" and "." read as spaces so `prod_deploy.sh` is read) holds anything a person owns: a word
+  starting merg, deploy, releas, publi, approv, decid, decision, choos, choice, purchas, submit,
+  review, production, credential, password, passcode, registrar, invoice, account, login, log
+  in, sign in, sign-in, signoff, sign-off, 2fa, mfa, api key, secret, checkout, check out,
+  refund, upload, payout, transfer, charg, countersign, stripe, credit card, real card, webhook,
+  pagerduty or opsgenie; the words ship, push, pick, pay, buy, sign, send, sent, email, e-mail,
+  mail, post, prod, click, tap, cart, wire, sms, text or paid (alone or with -s, -es, -d, -ed,
+  -ped, -ing, -ping, -ting, -ment or -ments, so "payload" and "postgres" do not block); you,
+  your, yours, yourself, yourselves; in Spanish a word starting fusión, fusion, desplieg,
+  despleg, publi, lanza, lanzo, lanzó, aprob, aprueb, decid, decisi, elig, eleg, escog, firm,
+  producci, contraseñ or cuenta, or pag followed by a, o or u (accented or not, or ü; "pagué"),
+  compr followed by a, o or e (accented or not, never "comprob"), envi or enví followed by a, o
+  or e (accented or not), or mand followed by a, o or e (accented or not); or tu, tus, usted,
+  ustedes, vos.
+
+  From the "Next" line's own paragraph to the end (what a paragraph above says was done, such
+  as "Installed `pytest-xdist`.", does not count) it also does not count for a change that runs
+  or rewrites things: a word starting delet, remov, restart, reboot, shutdown, migrat,
+  uninstall, rollback, roll back, rollout, installer, kubectl, terminat, destroy, purg, prun,
+  wipe, truncat, revok, kill, flush, overwrit, replac, borr, elimin, reinici or migra; install,
+  installs, installing, installer, installers; apply, applies, applying; check-in, check-ins,
+  checkin, checkins; "check in" (or "checked in", "checking in") and optionally the, this, that,
+  my, our, then fix, fixes, change, changes, code, commit, work, patch, flight, hotel, file or
+  files; drop, reset or force (with -s, -es, -d, -ed, -ped, -ing, -ping or -ting); "rm -";
+  --fix, --write, --update, --snapshot-update; ruff format, black or prettier. Nor when it reaches
+  someone: "with" or "con", optionally the, a, an, my, our, your, their, his, her, el, la, los,
+  las, un, una, mi, mis, tu, su, nuestro or nuestra, then up to three words none of which is a
+  tool or data word (query, queries, request, requests, tool, tools, debugger, profiler, flag,
+  flags, option, options, filter, regex, pattern, test, tests, sample, samples, fixture,
+  fixtures, copy, dry-run, verbose, breakpoint, breakpoints, log, logs, trace, traces, timeout,
+  value, values, file, files, path, url, page, browser, devtools, inspector, sql, http, https,
+  curl, grep, jq, python, json, yaml, metrics, dashboard, schema, data, dataset, input, inputs,
+  payload, x, strace, gdb, tcpdump, wireshark, consulta, petición, registro, registros,
+  archivo, archivos, datos, prueba, pruebas, herramienta, previous, last, earlier, baseline,
+  run, runs, version, versions, build, builds, output, outputs, result, results, commit, branch,
+  main, snapshot, reference, expected, original, anterior, versión, resultado, resultados), a
+  flag starting "-", a number or inline code, and none of which names people (team, teams,
+  owner, owners, maintainer, maintainers, officer, officers, group, folks, people, staff,
+  department, committee, crew, squad, lead, leads, manager, managers, admin, admins, author,
+  authors, reviewer, reviewers, user, users, vendor, supplier, client, customer, customers,
+  support, lawyer, attorney, accountant, doctor, dentist, nurse, airline, agent, broker,
+  contractor, landlord, bank, seller, buyer, boss, hr, equipo, responsable, dueño, cliente,
+  proveedor), which counts whatever else comes with it ("check with my lawyer", "check with the
+  data team", "verify the dates with the hotel" and "verificar con el fontanero" do not count;
+  "verify with a SQL query" and "compare with the previous run" do); "on" or "en" eBay, Amazon,
+  Craigslist, Etsy or Facebook Marketplace; paged or paging; on-call or "on call"; "alert page"
+  or "alert pages"; "page" or "pages" with sre, rotation, engineer, duty, team, secondary or
+  primary within the next 40 characters of the sentence; "page" and (optionally the, a, an, our)
+  engineer, team, someone, somebody, him, her, them or ops (a page to read does not count);
+  order or orders (not "order to"); a live store, site, server, system, database, db,
+  environment or api; "on a" or "on an" and one or more of new, fresh, spot, gpu, cloud,
+  bigger, larger, then vm, instance, server, machine, box, node, cluster or pod ("check the logs on a node"
+  still counts); or an instance named with a digit ("a p4d instance"). Nor when the
+  "Next" line is a list item ("- Next: release notes"). The "Next" line is the last prose line
+  with such a lead at the start or after ".", "!", "?", ")" or an ellipsis; fenced blocks,
+  quotes, headings, tables and indented code are not read for it. The nudge it sends also tells
+  the model to answer `BLOCKED` when the step is the person's to take or needs their go-ahead;
+- or the last sentence is first person and future ("I'll", "I will", "I'm going to", "I'm about
+  to", "let me"; "voy a", "vamos a", "procedo a", "déjame", or a future in -aré/-eré/-iré), with
+  or without a time cue ("The test hangs. I'll fix the call that is waiting on the lock.",
+  "Encontré el error. Voy a corregirlo en el paginador."), or says the work is under way
+  ("Running the tests now.", "Ejecutando las pruebas ahora."). After an acknowledgement opener
+  ("Understood", "Got it", "Sure", "Noted", "Perfecto", "Entendido", "Claro") a habit or
+  preference does not count ("Understood, I'll use tabs.", "Noted. I will avoid force pushes.",
+  "Perfecto, así lo haré."); real work still does ("Understood. I'll fix the paginator."). A
+  heading line is not a sentence: "Moving on to the parser." followed by "## Next steps" still
+  counts, and a heading alone does not.
+
+None of these count, whatever else the reply says: a question, a request, a permission ask or a
+condition on you in the last four sentences ("Reply yes and I'll run it", "after your go-ahead",
+"with your permission", "once you confirm", "if you approve", "pick an option and I'll…", "tell
+me", "let me know", "please", "pásame el archivo y…", "dime", "avísame", "cuando me confirmes",
+"si me das permiso"; "when you're offline" is not a condition); a bare acknowledgement ("Understood.
+I'll…", "Perfecto, así lo haré"); an offer of availability ("I'll be here", "I'll answer any
+questions", "aquí estaré"); a standing habit or another day ("from now on", "next time", "next
+week", "de ahora en adelante"); talk the reply delivers itself ("let me explain", "let me add one
+caveat:", "I'll need your API key", "ahora voy a explicarte"); a first-person future that is a
+condition ("if needed", "unless", "si quieres"); text in quotes, in inline code or in a code
+block; and a drafted message (a "Subject:" line, a greeting line such as "Hi Sam,", the text
+under "Here's a draft:", or a reply that closes with "Best," and a name). A trailing "and let you
+know the results" or "y te aviso del resultado" does not cancel a step. A
+missed announcement ends the turn as it always did, and a false match costs one model call, so the
+rules lean to missing.
+
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with
 the parent's, and the cap, spend and wall clock are checked before each of its calls the same

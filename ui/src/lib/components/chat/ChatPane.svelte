@@ -220,6 +220,7 @@
 				messages={chat.messages}
 				turnLive={showCancel(chat.turnState)}
 				onretry={retryLastUserMessage}
+				oncontinue={sendable ? continueTurn : undefined}
 			/>
 		{/if}
 		<WakeupCard />

@@ -126,8 +126,10 @@ export interface ChatStore {
    *  one fails its caps or its text test (TD-1709). */
   sendUserMessage(text: string, attachments?: readonly NewAttachment[]): boolean;
   retryLastUserMessage(): boolean;
-  /** Pick up a turn a restart cut off (TD-5019): an ordinary "Continue"
-   *  message the user clicked, through the same path as any other send. */
+  /** Pick up a turn a restart cut off (TD-5019), one the user stopped
+   *  (TD-5417) or one that stopped after saying it would continue (TD-5428):
+   *  an ordinary "Continue" message the user clicked, through the same path
+   *  as any other send. */
   continueTurn(): boolean;
   /** The draft or the queue changed: save them once typing settles. */
   keepDraft(): void;

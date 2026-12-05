@@ -1597,7 +1597,8 @@
     "tier": "worker",
     "duration": 2.5,
     "failed": false,
-    "error_code": null
+    "error_code": null,
+    "stopped_after_continue": true
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1608,7 +1609,8 @@
     "tier": "brain",
     "duration": 0.4,
     "failed": true,
-    "error_code": "auth_failed"
+    "error_code": "auth_failed",
+    "stopped_after_continue": false
   },
   "tier_state": {
     "type": "tier_state",
