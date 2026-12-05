@@ -53,12 +53,25 @@
 	// in from each side, just below the gauge, measured as it opens.
 	let popTop: number | null = $state(null);
 	function place(): void {
-		if (root === null || !window.matchMedia(narrowMediaQuery()).matches) {
+		if (root === null || typeof window.matchMedia !== 'function' || !window.matchMedia(narrowMediaQuery()).matches) {
 			popTop = null;
 			return;
 		}
 		popTop = Math.round(root.getBoundingClientRect().bottom);
 	}
+	// Measured again when the window crosses the phone width or is resized,
+	// so a popover left open (a rotated phone, a narrowed window) never keeps
+	// a stale top or none at all.
+	$effect(() => {
+		if (typeof window.matchMedia !== 'function') return;
+		const narrow = window.matchMedia(narrowMediaQuery());
+		narrow.addEventListener('change', place);
+		window.addEventListener('resize', place);
+		return () => {
+			narrow.removeEventListener('change', place);
+			window.removeEventListener('resize', place);
+		};
+	});
 </script>
 
 <!-- On document, so it runs before the shell's window listener sees Escape (TD-5406). -->
