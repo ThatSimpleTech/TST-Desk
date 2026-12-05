@@ -934,6 +934,24 @@ describe("machines (TD-5015)", () => {
     h.client.stop();
   });
 
+  it("passes a session_list pushed ahead of the list_machines reply, then the reply (TD-5455)", async () => {
+    // A producer no longer waits for a slow reader, so a pushed session_list can
+    // reach the window before the reply to its own list_machines.
+    const h = buildClient();
+    await h.client.start();
+    h.servers[0].handshake();
+    const rows = { type: "session_list", seq: 0, sessions: [{ session_id: "s1:mch_0123456789ab" }] };
+    const reply = { type: "machine_list", seq: 0, machines: [{ id: "mch_0123456789ab" }] };
+    h.servers[0].push(JSON.stringify(rows));
+    h.servers[0].push(JSON.stringify(reply));
+    const types = h.onEvent.mock.calls.map((c: unknown[]) => (c[0] as { type: string }).type);
+    expect(types.slice(-2)).toEqual(["session_list", "machine_list"]);
+    expect(h.onEvent).toHaveBeenCalledWith(rows);
+    expect(h.onEvent).toHaveBeenCalledWith(reply);
+    expect(h.client.unknownEventCount).toBe(0);
+    h.client.stop();
+  });
+
   it("knows machine_list", async () => {
     const h = buildClient();
     await h.client.start();
