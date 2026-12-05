@@ -187,17 +187,19 @@ def _sk_last_non_word(text: str, start: int, end: int) -> int:
 # URL- or JSON-encoded ("BEGIN%20PRIVATE%20KEY", "BEGIN+PRIVATE+KEY"), and
 # there may be more than one ("BEGIN RSA  PRIVATE KEY", as main allowed).
 _PEM_SP = r"(?: |%20|\+|\\+u0020)+"
+# In any case ("-----Begin RSA Private Key-----", TD-5451), and with spaces
+# before the closing dashes ("…PRIVATE KEY  -----").
 _PEM_BEGIN = (
-    rf"-----(?:BEGIN{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?"
-    rf"|begin{_PEM_SP}(?:[a-z0-9]+{_PEM_SP})*?private{_PEM_SP}key(?:{_PEM_SP}block)?)-----"
+    rf"-----(?i:BEGIN{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?)"
+    rf"(?:{_PEM_SP})?-----"
 )
 _PEM_END = (
-    rf"-----(?:END{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?"
-    rf"|end{_PEM_SP}(?:[a-z0-9]+{_PEM_SP})*?private{_PEM_SP}key(?:{_PEM_SP}block)?)-----"
+    rf"-----(?i:END{_PEM_SP}(?:[A-Z0-9]+{_PEM_SP})*?PRIVATE{_PEM_SP}KEY(?:{_PEM_SP}BLOCK)?)"
+    rf"(?:{_PEM_SP})?-----"
 )
 _SSH2_BEGIN = r"---- BEGIN SSH2 ENCRYPTED PRIVATE KEY ----"
 _SSH2_END = r"---- END SSH2 ENCRYPTED PRIVATE KEY ----"
-_PEM_NEXT_BEGIN = rf"(?:-----(?:BEGIN|begin){_PEM_SP}|---- BEGIN )"
+_PEM_NEXT_BEGIN = rf"(?:-----(?i:BEGIN){_PEM_SP}|---- BEGIN )"
 _PEM_BREAKS = r"\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 _PEM_VBREAK = rf"[{_PEM_BREAKS}]"
 _PEM_HSPACE = rf"[^\S{_PEM_BREAKS}]"
@@ -208,9 +210,9 @@ _PEM_ESCAPED_BREAK = (
 _PEM_BREAK_ENTITY = r"(?:(?:amp;)*+#(?:0*1[03]|[xX]0*[aAdD]);|NewLine;)"
 _PEM_QUOTE = r"\\*[\"'`]"
 # An HTML line: <br>, or a block or cell tag (<p>, </div>, <td class="x">).
-_PEM_TAG = r"<(?:br\s*/?|/?(?:p|div|li|tr|td|pre|code|span)(?![A-Za-z0-9])[^<>]{0,64})>"
+_PEM_TAG = r"<(?:br\s*/?|/?(?:p|div|li|line|tr|td|pre|code|span)(?![A-Za-z0-9])[^<>]{0,64})>"
 _PEM_NEWLINE = (
-    rf"(?:\r\n|{_PEM_VBREAK}|\\+r\\+n|\\+{_PEM_ESCAPED_BREAK}|%0[dD]%0[aA]|%0[aAdD]|&{_PEM_BREAK_ENTITY}"
+    rf"(?:\r\n|{_PEM_VBREAK}|\\+r\\+n|`r`n|`[nr]|\\+{_PEM_ESCAPED_BREAK}|%0[dD]%0[aA]|%0[aAdD]|&{_PEM_BREAK_ENTITY}"
     rf"|{_PEM_TAG}|\\+N\{{(?:LINE FEED|LF|NEW LINE|CARRIAGE RETURN|CR)\}}"
     # SQL: '…' || chr(10) || '…'
     rf"|{_PEM_QUOTE}{_PEM_HSPACE}*+\|\|{_PEM_HSPACE}*+(?i:chr|char)\(1[03]\)"
@@ -224,34 +226,110 @@ _PEM_DECOR = (
 # A line's prefix: a log line's time and source (syslog, journalctl, an ISO
 # time, "[INFO]"), a line number (cat -n, less -N, grep, bat), a comment, quote
 # or diff mark, or the Python prompt. Several may stack ("> > ").
-_PEM_PREFIX = (
+# A key line as a log line holds it (TD-5451). Its run of key text (base64
+# or base64url) has an upper-case letter, a lower-case one and a digit, "+",
+# "/", "_" or "-", and reads as random: a whole line has 48 characters or more,
+# three digits or more (about 7 in a random 48), and changes between lower
+# case and upper case or digits at least 12 times (about 21 in a random 48; a
+# path or a hash 2 to 8, a CamelCase name of six words or more 12 or more,
+# but with fewer digits). The
+# line ends with it; or with a closing quote and the rest of the line's
+# fields (logfmt's msg="…" caller=…, a JSON line's "…", "level": 30}), up to
+# 256 characters with no backslash. A key's shorter last line counts only
+# right after a whole one (_PEM_SEP).
+_PEM_LINE_END = rf"(?:\r?\n|[{_PEM_BREAKS}]|\\+[nr]|\Z)"
+# Key text: base64 or base64url, with "=" only as padding at its end.
+_PEM_LOGGED = r"A-Za-z0-9+/_-"
+_PEM_LOGGED_MIXED = r"(?=[a-z0-9+/_-]*+[A-Z])(?=[A-Z0-9+/_-]*+[a-z])(?=[A-Za-z]*+[0-9+/_-])"
+_PEM_LOGGED_TAIL = (
+    rf"={{0,3}}(?:[ \t]*+|\\*+[\"'`](?:[^{_PEM_BREAKS}\\]|\\++[\"']){{0,256}}?){_PEM_LINE_END}"
+)
+_PEM_LOGGED_LINE = (
+    rf"(?=[{_PEM_LOGGED}]{{48}}){_PEM_LOGGED_MIXED}"
+    # each step atomic: the next switch, found once (no subsets of them tried)
+    rf"(?=(?:(?>[{_PEM_LOGGED}]*?(?=[a-z][A-Z0-9]|[A-Z0-9][a-z]))[{_PEM_LOGGED}]){{12}})"
+    # not a long name: fewer than three digits and three CamelCase words in a
+    # row ("…MembersWithRolesV2"); a random line is both about 1 in 37,000
+    r"(?!(?=[A-Za-z+/_-]*+(?:[0-9][A-Za-z+/_-]*+){0,2}(?![0-9]))"
+    r"(?>[A-Za-z0-9+/_-]*?(?:[A-Z][a-z]{2,}){3}))"
+    rf"[{_PEM_LOGGED}]++{_PEM_LOGGED_TAIL}"
+)
+_PEM_LOGGED_LAST = (
+    rf"(?=[{_PEM_LOGGED}]{{16}}){_PEM_LOGGED_MIXED}[{_PEM_LOGGED}]++{_PEM_LOGGED_TAIL}"
+)
+
+
+def _pem_any_prefix(line: str) -> str:
+    """Any other line prefix, before a logged key line: a logger's own
+    ("INFO:root:", "2026/12/03 10:00:00 ", "[main] INFO  c.e.App - ",
+    "web.1    | ", "E   ", 'level=info msg="', '{"level": 30, "msg": "'), up to
+    256 characters with no backslash, ending in a space, ":", "|", "]", ">" or
+    "=", and the line's opening quote if it has one. Never indentation alone
+    before a quote, which a source string's rule reads (_PEM_NEXT_STRING)."""
+    return (
+        rf"(?![ \t]*+\\*+[\"'`])(?:[^{_PEM_BREAKS}\\`]|\\++[\"']){{1,256}}?(?<=[ \t:|\]>=])"
+        rf"(?:\\*+[\"'`])?(?={line})"
+    )
+
+
+_PEM_ANY_PREFIX = _pem_any_prefix(_PEM_LOGGED_LINE)
+_PEM_ANY_PREFIX_LAST = _pem_any_prefix(_PEM_LOGGED_LAST)
+_PEM_KNOWN_PREFIX = (
     r"(?:[A-Z][a-z]{2}[ \t]++\d{1,2}[ \t]++\d\d:\d\d:\d\d[ \t]++[^\s:]++[ \t]++[^\s:]++:"
     r"|\d{4}-\d\d-\d\d[T ][\d:.,]++(?:Z|[-+]\d\d:?\d\d)?"
     r"(?:[ \t]++(?:stdout|stderr)[ \t]++[FP])?"  # a container log line
     rf"|\[[^\]{_PEM_BREAKS}]{{1,64}}\]"
-    r"|(?:[\w./-]+?[:-])?\d{1,7}"
+    r"|(?:[\w./-]+?[:_-])?\d{1,7}"
     r"(?:\t|\\+t|→|\\+u2192|[ \t]*+(?:│|\\+u2502|\||-(?!-))|:|\.(?=[ \t])|[ \t]++)"
+    # a level, and a logger's name after it ("… INFO app: ", Python's padded
+    # "INFO     app: ")
     r"|(?:TRACE|DEBUG|INFO|WARN(?:ING)?|ERROR|FATAL|CRITICAL)(?![A-Za-z0-9]):?"
+    r"(?:[ \t]++[a-z_][\w.]{0,63}:(?=[ \t]))?"
     r"|[^\s\"'`]{1,32}\t"  # a column before a tab
-    r"|//+|#+|>+|<+(?=[ \t])|;+|%++(?!0[aAdD])|\*+|\|+|--?(?!-)|\.\.\.)"
+    r"|//+|#+|>+|<+(?=[ \t])|;+|%++(?!0[aAdD])|\*+|\|+|--?(?!-)|\.\.\."
 )
+_PEM_PREFIX = rf"{_PEM_KNOWN_PREFIX}|{_PEM_ANY_PREFIX})"
+_PEM_PREFIX_LAST = rf"{_PEM_KNOWN_PREFIX}|{_PEM_ANY_PREFIX_LAST})"
 # The rest of a line, to its line break, real or escaped; read once.
 _PEM_REST_OF_LINE = (
     rf"(?:[^\\%&<{_PEM_BREAKS}]++|\\++(?!{_PEM_ESCAPED_BREAK})|%(?!0[aAdD])"
     rf"|&(?!{_PEM_BREAK_ENTITY})|(?!{_PEM_TAG})<)*+"
 )
+
+
 # A string ends and the next one starts: one per line in source code
 # ('"…\n" +' then '"…'), or one after another on one line ('"…", "…"'). A
 # quote is crossed only so: a closing quote alone ends the key, and so does a
 # run of quotes ('"""').
-_PEM_NEXT_STRING = (
-    rf"{_PEM_QUOTE}{_PEM_DECOR}*+(?:(?:#|//){_PEM_REST_OF_LINE})?"  # a comment after it
-    rf"(?:{_PEM_NEWLINE}{_PEM_DECOR}*+(?:{_PEM_PREFIX}{_PEM_DECOR}*+)*+)*+{_PEM_QUOTE}(?![\"'`])"
-)
+def _pem_next_string(prefix: str) -> str:
+    return (
+        rf"{_PEM_QUOTE}{_PEM_DECOR}*+(?:\.{_PEM_DECOR}*+)?"  # PHP joins strings with "."
+        rf"(?:(?:#|//){_PEM_REST_OF_LINE})?"  # a comment after it
+        rf"(?:{_PEM_NEWLINE}{_PEM_DECOR}*+(?:{prefix}{_PEM_DECOR}*+)*+)*+{_PEM_QUOTE}(?![\"'`])"
+        # not a JSON object's key ('"…", "level": 30}'): a key line never is one
+        r"(?![^\"'`\n]{0,64}?\\*[\"'`][ \t]*+:)"
+    )
+
+
+def _pem_sep(prefix: str, any_prefix: str) -> str:
+    next_string = _pem_next_string(prefix)
+    return (
+        rf"(?:(?:{next_string}|{_PEM_DECOR}*+{_PEM_NEWLINE}"
+        # A logged line's closing quote and its other fields, before a next
+        # logged line.
+        rf"|\\*+[\"'`](?:[^{_PEM_BREAKS}\\]|\\++[\"']){{0,256}}?{_PEM_NEWLINE}"
+        rf"(?={_PEM_DECOR}*+{any_prefix}))"
+        rf"(?:{_PEM_DECOR}*+{prefix})*+{_PEM_DECOR}*+"
+        rf"(?:{next_string}(?:{_PEM_DECOR}*+{prefix})*+{_PEM_DECOR}*+)?)++"
+    )
+
+
+_PEM_NEXT_STRING = _pem_next_string(_PEM_PREFIX)
+# Right after a whole key line (48 characters or more of key text), a logged
+# line may be the key's shorter last one.
 _PEM_SEP = (
-    rf"(?:(?:{_PEM_NEXT_STRING}|{_PEM_DECOR}*+{_PEM_NEWLINE})"
-    rf"(?:{_PEM_DECOR}*+{_PEM_PREFIX})*+{_PEM_DECOR}*+"
-    rf"(?:{_PEM_NEXT_STRING}(?:{_PEM_DECOR}*+{_PEM_PREFIX})*+{_PEM_DECOR}*+)?)++"
+    rf"(?:(?<=[={_PEM_LOGGED}]{{48}}){_pem_sep(_PEM_PREFIX_LAST, _PEM_ANY_PREFIX_LAST)}"
+    rf"|{_pem_sep(_PEM_PREFIX, _PEM_ANY_PREFIX)})"
 )
 _PEM_CHARS = r"A-Za-z0-9+/=_-"
 # One key character, plain or escaped ("\\/", "\\u002b", "%2F", "&#x2F;", "&sol;").
@@ -290,7 +368,11 @@ _PEM_CUT = r"(?=\Z|[\"'…\]}]|\\+u2026)"
 _PEM_BODY_CUT_SHORT = (
     rf"(?:(?:{_PEM_SEP}(?:{_PEM_INFO}|{_PEM_FIRST})|{_PEM_HSPACE}*+{_PEM_FIRST})"
     rf"(?:{_PEM_SEP}(?:{_PEM_INFO}|{_PEM_NOT_A_WORD}{_PEM_RUN}(?!{_PEM_CODE_NEXT}))"
-    rf"|{_PEM_HSPACE}++(?:{_PEM_LONG}|{_PEM_KEYISH}|{_PEM_RUN}{_PEM_CUT}))*+)?"
+    rf"|{_PEM_HSPACE}++(?:{_PEM_LONG}|{_PEM_KEYISH}|{_PEM_RUN}{_PEM_CUT}"
+    # a one-line key cut mid-run, then a line break, a cut, an escaped quote or
+    # a note ("(truncated)"): the last run, unless a word
+    rf"|{_PEM_NOT_A_WORD}{_PEM_RUN}"
+    rf"(?={_PEM_HSPACE}*+(?:{_PEM_NEWLINE}|\(|\\+[\"']|{_PEM_CUT}))))*+)?"
 )
 
 # Patterns that must be redacted in log output (from tst-cua policy.py).
@@ -1019,6 +1101,126 @@ def redact_secrets(text: str) -> str:
     for pattern in SECRET_PATTERNS:
         text = pattern.sub(REDACTED, text)
     return _masked(text, _assignment_spans(text))
+
+
+# ── A key streamed in chunks (TD-5451) ─────────────────────────────────
+# A chat reply or a command's output arrives in chunks, and each chunk was
+# scrubbed alone: a key whose BEGIN line came in one chunk showed its body in
+# the chunks after it. Once a key's BEGIN line has come, a stream now holds
+# what follows until the key's END line, the stream's end or _STREAM_OPEN
+# characters, and scrubs what it held in one piece, exactly as the whole text
+# would be scrubbed. Before that, each chunk is scrubbed as it comes, as
+# before, but for a line's end that may be the start of a BEGIN line
+# ("-----BEG"), read with the next chunk. Nothing is guessed about what is
+# key text and what is not: that is the whole-text scrub's to say.
+_STREAM_KEY_BEGIN = re.compile(rf"{_PEM_BEGIN}|{_SSH2_BEGIN}")
+_STREAM_KEY_END = re.compile(rf"{_PEM_END}|{_SSH2_END}")
+# The most a stream holds after a BEGIN line. An RSA-16384 key is about
+# 12.6 KB. Past this much, what was held is scrubbed and goes out, and the
+# stream reads on as before.
+_STREAM_OPEN = 16384
+_STREAM_LINE_BREAK = re.compile(rf"{_PEM_NEWLINE}|\\+[nr]")
+# The start of a BEGIN line at the end of the text: dashes, "-----BEG", or a
+# BEGIN line not yet closed ("-----BEGIN RSA PRI", spaces and all).
+_STREAM_HEADER_START = re.compile(
+    r"(?i)(?:-{4,5} ?B(?:E(?:G(?:I(?:N[^\n]{0,1000})?)?)?)?|-{1,5} ?)\Z"
+)
+# How far back an END line may have started in what was held.
+_STREAM_END_OVERLAP = 2048
+
+
+class KeyStreams:
+    """Scrub streams of chunks so a key split across chunks never shows.
+
+    ``scrub(stream, chunk)`` returns what of *chunk* can go out now, scrubbed:
+    while a key is open (its BEGIN line came, its END line not yet) nothing,
+    until its END line comes. ``flush(stream)`` returns what *stream* holds,
+    scrubbed as the end of its text. ``end(stream)`` forgets it.
+    """
+
+    def __init__(self) -> None:
+        self._held: dict[object, str] = {}
+        self._open: set[object] = set()
+
+    def __len__(self) -> int:
+        return len(self._held.keys() | self._open)
+
+    def holding(self) -> list[object]:
+        """The streams that hold text back."""
+        return list(self._held)
+
+    def end(self, stream: object) -> None:
+        self._held.pop(stream, None)
+        self._open.discard(stream)
+
+    def end_where(self, done: Callable[[object], bool]) -> None:
+        """Forget every stream *done* says is over."""
+        for stream in [s for s in self._held.keys() | self._open if done(s)]:
+            self.end(stream)
+
+    def scrub(self, stream: object, chunk: str) -> str:
+        held = self._held.pop(stream, "")
+        if stream in self._open:
+            return self._read_key(stream, held, chunk)
+        return self._read(stream, held + chunk)
+
+    def flush(self, stream: object) -> str:
+        """What *stream* holds, scrubbed as the end of its text."""
+        self._open.discard(stream)
+        held = self._held.pop(stream, "")
+        return redact_secrets(held) if held else ""
+
+    def _read(self, stream: object, text: str) -> str:
+        """*text* with no key open before it."""
+        begin = None
+        for match in _STREAM_KEY_BEGIN.finditer(text):
+            begin = match
+        if begin is not None and not _STREAM_KEY_END.search(text, begin.end()):
+            # A key opens: what comes before it goes out, the rest is held.
+            self._open.add(stream)
+            return redact_secrets(text[: begin.start()]) + self._read_key(
+                stream, text[begin.start() :], ""
+            )
+        return self._let_go(stream, text)
+
+    def _let_go(self, stream: object, text: str) -> str:
+        """*text* scrubbed, but for a line's end that may start a BEGIN line
+        (held, to be read with the next chunk)."""
+        header = _STREAM_HEADER_START.search(_line_end(text))
+        hold = len(header.group()) if header is not None else 0
+        if hold:
+            self._held[stream] = text[len(text) - hold :]
+        return redact_secrets(text[: len(text) - hold])
+
+    def _read_key(self, stream: object, held: str, chunk: str) -> str:
+        """*held* (from an open key's BEGIN line on) and *chunk* after it."""
+        text = held + chunk
+        end = _STREAM_KEY_END.search(text, max(0, len(held) - _STREAM_END_OVERLAP))
+        if end is not None:
+            self._open.discard(stream)
+            return redact_secrets(text[: end.end()]) + self._read(stream, text[end.end() :])
+        if len(text) > _STREAM_OPEN:
+            # Past the most it holds: what comes before the last BEGIN line in
+            # it goes out, and it holds on from that line (a grep hit's header
+            # opened it, and a whole key came later). With no later BEGIN
+            # line, one key over 16 KB: all of it goes.
+            self._open.discard(stream)
+            later = None
+            for match in _STREAM_KEY_BEGIN.finditer(text, 1):
+                later = match
+            if later is None:
+                return self._let_go(stream, text)
+            return redact_secrets(text[: later.start()]) + self._read(stream, text[later.start() :])
+        self._held[stream] = text
+        return ""
+
+
+def _line_end(text: str) -> str:
+    """The end of *text*'s last line, real or escaped: at most 1024 characters
+    (a BEGIN line may hold a long run of spaces)."""
+    tail = text[-1024:]
+    breaks = list(_STREAM_LINE_BREAK.finditer(tail))
+    return tail[breaks[-1].end() :] if breaks else tail
 
 
 def secret_spans(text: str) -> list[tuple[int, int]]:

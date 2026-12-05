@@ -16239,6 +16239,14 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 **Size:** 1 · **Status:** In progress
 
+### TD-5451 — Scrubber: a private key streamed in chunks, and the last PEM shapes
+
+- [x] A reply, its thinking and a command's output reach the event log a chunk at a time, and each chunk was scrubbed alone: a key whose BEGIN line came in one chunk showed every body line in the chunks after it. Now, once a key's BEGIN line has come in a stream (a model response's text, its thinking, a command's stdout or stderr), the stream holds what follows until the key's END line, the stream's end (the turn's end; the command's result; the reply's own tool call) or 16 KB, and scrubs what it held in one piece, exactly as the whole text would be scrubbed (`KeyStreams`). Before that, each chunk is scrubbed as it comes, but for a line's end that may start a BEGIN line. A chunk held back whole adds no event; a stream's held text and the event that ends it go in together; a withdrawn response loses what it held. Text after a BEGIN line shows when its key ends, its stream ends or 16 KB pass.
+- [x] Body lines behind any log line's prefix, up to 256 characters, when the line reads as a random key line (48 characters or more of base64 or base64url, mixed case with a digit or symbol, changing case or class at least 12 times; a key's shorter last line right after one), quoted or not, with fields after the quote (Python logging, Go, logback, Rust tracing, Procfile runners, glog, logfmt, slog, JSON lines); PHP string joins, PowerShell's `` `n `` and `` `r`n ``, `<line>` elements and Compose v1's `app_1  | `; a header in any case and with spaces before its closing dashes; a one-line key whose last run is all letters, cut short. Log lines that end in a path, a hash or a long name stay as main kept them.
+- [x] Tested in 12 new shapes (each cut at every point and ended five ways, as text, on the wire and JSON-escaped on the wire, and in chat, tool-result and shell-output events), 10 log prefixes with three kinds of body and 7 quoted log formats; every shape streamed through the event log in chunks of 5 and 64 (and 12 shapes in chunks of 1); and each of four reviews' cases.
+
+**Size:** 2 · **Status:** Done
+
 ### TD-5453 — Shell: cookie 0.18.3 (GHSA-8wcq-xq25-7fhm)
 
 - [x] `cookie` moves from 0.18.2 to 0.18.3 in `shell/Cargo.lock`, which closes the Dependabot alert. Only Tauri uses the crate, and Tauri builds it without the `private` feature, so private cookie jars, which the advisory is about, were never compiled into the app.
