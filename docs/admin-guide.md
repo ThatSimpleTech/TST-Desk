@@ -34,7 +34,7 @@ Gatekeeper and Windows SmartScreen warn on first launch; the README's
 [Installing an unsigned build](../README.md#installing-an-unsigned-build) has the one-time
 click-through. Check each download against `SHA256SUMS.txt` before you deploy it.
 
-**Which release has what.** The newest release is `tstdesk-v0.5.13`. These features came after
+**Which release has what.** When this guide was written, the newest release was `tstdesk-v0.5.13`. These features came after
 it, so they need the first release after 0.5.13:
 
 - the machine policy file (§6),
@@ -100,7 +100,7 @@ keychain.
 | Machine policy file | `/etc/tst-desk/policy.yaml` | `/Library/Application Support/TST Desk/policy.yaml` | `%ProgramData%\TST Desk\policy.yaml` (the known ProgramData folder; the variable is not read) |
 | API keys and audit key | Secret Service, attribute `service` = `com.thatsimpletech.tstdesk` | Keychain, service `com.thatsimpletech.tstdesk` | Credential Manager, target `com.thatsimpletech.tstdesk:<account>` |
 | Bundle made from `network.ca_file` | `$XDG_CACHE_HOME/tst-desk`, else `~/.cache/tst-desk` | `~/Library/Caches/TST Desk` | `%LOCALAPPDATA%\TST Desk\Cache` |
-| The app's cache, with files received from a phone (`received/`) | `$XDG_CACHE_HOME/com.thatsimpletech.tstdesk`, else `~/.cache/com.thatsimpletech.tstdesk` | `~/Library/Caches/com.thatsimpletech.tstdesk` | `%LOCALAPPDATA%\com.thatsimpletech.tstdesk` |
+| The app's cache, with files the agent sent from a chat on another computer (`received/`) | `$XDG_CACHE_HOME/com.thatsimpletech.tstdesk`, else `~/.cache/com.thatsimpletech.tstdesk` | `~/Library/Caches/com.thatsimpletech.tstdesk` | `%LOCALAPPDATA%\com.thatsimpletech.tstdesk` |
 | The window's web storage | `$XDG_DATA_HOME/com.thatsimpletech.tstdesk`, else `~/.local/share/com.thatsimpletech.tstdesk` | Kept by macOS for the app; its path is not documented here | `%LOCALAPPDATA%\com.thatsimpletech.tstdesk` |
 | Named workers | `~/.tstdesk/agents/*.md` | same | same |
 | Computer-use stop file | `~/.tst-cu-mcp/STOP` unless `killswitch.stop_file` or `TST_CU_MCP_STOP_FILE` says otherwise | same | same |
@@ -109,7 +109,8 @@ On Linux the data folder's leaf is `tst-desk`, not the app identifier. A data fo
 build left in `~/.local/share/com.thatsimpletech.tstdesk` is renamed once; if both exist,
 `tst-desk` is used and the leftover is left alone ([linux.md §1](linux.md#1-data-directory)).
 The cache and web storage rows come from the app framework (Tauri 2), which names them after
-the app identifier.
+the app identifier. On Linux the web storage folder is created again each time the app opens a
+window, so finding `~/.local/share/com.thatsimpletech.tstdesk` doesn't mean an older build left it.
 
 All of these are per user: each person who used TST Desk on the computer has their own.
 
