@@ -238,6 +238,9 @@ class MachineState:
         if kind == "code_feed":
             self._feed_asked = False
             # Validating and scrubbing a large feed runs off the loop (review 2).
+            # The count the frames are scrubbed under, read before the scrub: a secret
+            # registered during it shows as a change at the next answer (review N1).
+            secrets_now = known_secrets_count()
             taken = await asyncio.to_thread(self._take_feed, frame, self.feed_held)
             if taken is None:
                 return
@@ -248,7 +251,6 @@ class MachineState:
                 self.refresh_feed()
                 return
             self.feed_held = whole if whole.rev else None
-            secrets_now = known_secrets_count()
             if secrets_now != self._feed_secrets:
                 # A secret was registered since viewers got their copy: their unchanged cards
                 # were scrubbed without it, so everyone gets the whole feed scrubbed again.
