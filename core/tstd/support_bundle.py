@@ -26,7 +26,7 @@ the wire's scrub):
 - ``data_folder.json``: every file name in the data folder with its size;
   never a file's contents. The names are scrubbed too. A session's
   artifacts (named in its chat) and each worktree are one line: a file
-  count and a total size, no names inside.
+  count and a total size, no names inside; worktrees are numbered, not named.
 
 What it never holds: chats, the audit log, keys (the keychain, key files,
 tokens, the port file's token) or memory. Nothing is copied from the data
@@ -331,30 +331,52 @@ def _summary(folder: Path) -> tuple[int, int]:
     return files, size
 
 
-def _summarized(rel: tuple[str, ...]) -> bool:
-    """Folders listed as one line, a count and a size, never their file names.
+def _artifacts(rel: tuple[str, ...]) -> bool:
+    """A session's artifacts folder: its files are named in the chat. The session id is random."""
+    return len(rel) == 3 and rel[0] == "sessions" and rel[2] == "artifacts"
 
-    A session's artifacts are named in its chat; a worktree holds a project's
-    own files.
-    """
-    return (len(rel) == 3 and rel[0] == "sessions" and rel[2] == "artifacts") or (
-        len(rel) == 2 and rel[0] == "worktrees"
-    )
+
+def _worktrees(data_dir: Path) -> list[dict[str, Any]]:
+    """Each entry of ``worktrees/`` by number, in sorted order: its own name can name a project."""
+    found: list[dict[str, Any]] = []
+    folder = data_dir / "worktrees"
+    try:
+        entries = sorted(os.listdir(folder))
+    except OSError:
+        return found
+    for n, name in enumerate(entries, start=1):
+        path = folder / name
+        try:
+            info = path.lstat()
+        except OSError:
+            continue
+        if path.is_symlink():
+            found.append({"name": f"worktrees/{n}", "link": True})
+        elif path.is_dir():
+            files, size = _summary(path)
+            found.append({"name": f"worktrees/{n}", "files": files, "size_bytes": size})
+        else:
+            found.append({"name": f"worktrees/{n}", "size_bytes": info.st_size})
+    return found
 
 
 def folder_listing(data_dir: Path) -> list[dict[str, Any]]:
     """Every file under *data_dir*: its name there and its size. Links are named, not followed.
 
-    A session's artifacts and each worktree are one line each: how many
-    files and their total size (:func:`_summarized`).
+    A session's artifacts are one line, a file count and a total size, no
+    names inside. Each worktree is one line too, numbered ``worktrees/1``,
+    ``worktrees/2``, ... in sorted order: no name, not even the folder's.
     """
     found: list[dict[str, Any]] = []
     for dirpath, dirs, names in os.walk(data_dir, followlinks=False):
         here = Path(dirpath)
         dirs.sort()
+        if here == data_dir and "worktrees" in dirs and not (here / "worktrees").is_symlink():
+            dirs.remove("worktrees")
+            found.extend(_worktrees(data_dir))
         for d in list(dirs):
             parts = (here / d).relative_to(data_dir).parts
-            if _summarized(parts) and not (here / d).is_symlink():
+            if _artifacts(parts) and not (here / d).is_symlink():
                 dirs.remove(d)
                 files, size = _summary(here / d)
                 rel = _readable((here / d).relative_to(data_dir).as_posix())

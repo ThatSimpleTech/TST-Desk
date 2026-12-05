@@ -69,6 +69,7 @@ SESSION_KEY = _canary("sessionkey")
 CHAT_PHRASE = _canary("rc")
 ARTIFACT_NAME = _canary("Dana-Levi-divorce-settlement-draft") + ".docx"
 WORKTREE_FILE = _canary("worktreefile") + ".py"
+WORKTREE_FOLDER = _canary("AcmeCorp-merger")
 DEVICE_NAME = _canary("devicename")
 WORKSPACE_NAME = _canary("workspacefolder")
 
@@ -156,7 +157,9 @@ async def daemon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterat
     artifacts.mkdir(parents=True)
     (artifacts / ARTIFACT_NAME).write_bytes(b"x" * 300)
     (artifacts / "notes.txt").write_bytes(b"y" * 20)
-    tree = data / "worktrees" / "wt-1" / "src"
+    (data / "worktrees" / "aaa-first").mkdir(parents=True)
+    (data / "worktrees" / "aaa-first" / "one.txt").write_bytes(b"o" * 7)
+    tree = data / "worktrees" / WORKTREE_FOLDER / "src"
     tree.mkdir(parents=True)
     (tree / WORKTREE_FILE).write_bytes(b"z" * 1000)
     (tree.parent / "README.md").write_bytes(b"r" * 24)
@@ -541,11 +544,14 @@ async def test_artifacts_and_worktrees_are_a_count_and_a_size(daemon: Daemon) ->
         "files": 2,
         "size_bytes": 320,
     }
-    assert listing["worktrees/wt-1"] == {"name": "worktrees/wt-1", "files": 2, "size_bytes": 1024}
-    inside = ("sessions/planted-chat/artifacts/", "worktrees/wt-1/")
-    assert not any(name.startswith(inside) for name in listing)
+    # Numbered in sorted order, never named: "aaa-first" is 1, the planted folder 2.
+    assert listing["worktrees/1"] == {"name": "worktrees/1", "files": 1, "size_bytes": 7}
+    assert listing["worktrees/2"] == {"name": "worktrees/2", "files": 2, "size_bytes": 1024}
+    assert [n for n in listing if n.startswith("worktrees/")] == ["worktrees/1", "worktrees/2"]
+    assert not any(name.startswith("sessions/planted-chat/artifacts/") for name in listing)
     every = b"".join(members.values()).decode("utf-8")
     assert ARTIFACT_NAME not in every and WORKTREE_FILE not in every
+    assert WORKTREE_FOLDER not in every and "aaa-first" not in every
     assert "Dana-Levi" not in every
 
 
