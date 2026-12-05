@@ -25,10 +25,7 @@ def dropped_image_note(max_images: int) -> str:
 
 def answered_image_note() -> str:
     """What stands where a tool result's image was, once the model has replied to it."""
-    return (
-        "[Image shown once, in the request right after this result, and not "
-        "repeated. Read or attach it again to see it again.]"
-    )
+    return "[Image not repeated after this point. Read or attach it again to see it.]"
 
 
 def drop_answered_tool_images(messages: list[ChatMessage]) -> int:
