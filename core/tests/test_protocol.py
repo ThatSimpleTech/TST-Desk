@@ -950,6 +950,11 @@ class TestDaemonEvents:
         assert back.tokens == 1500
         assert back.tier == "worker"
         assert back.duration == 2.5
+        # TD-5428, additive: a turn is not marked unless the loop says so.
+        assert back.stopped_after_continue is False
+        marked = _roundtrip(evt.model_copy(update={"stopped_after_continue": True}))
+        assert isinstance(marked, TurnComplete)
+        assert marked.stopped_after_continue is True
 
     def test_error(self) -> None:
         evt = Error(code="test", message="something went wrong", seq=9)

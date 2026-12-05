@@ -2765,6 +2765,11 @@ class AssistantReasoning(DaemonEvent):
     response_id: str | None = None
 
 
+#: The ``assistant_retract`` reason for a reply the follow-through check's
+#: answer takes the place of (TD-5428).
+FOLLOW_THROUGH_REPLACED = "follow_through_replaced"
+
+
 class AssistantRetract(DaemonEvent):
     """Withdraw one model response's shown text and thinking (TD-5159).
 
@@ -2781,6 +2786,10 @@ class AssistantRetract(DaemonEvent):
     turn, stay. The partial text never entered the model's conversation.
     A client that does not know this event drops it and keeps showing the
     withdrawn text above the retry.
+
+    With ``reason`` ``follow_through_replaced`` (TD-5428) nothing is asked
+    again: the reply's new text follows at once, in the next
+    ``assistant_delta``, and the window keeps the thinking that led to it.
     """
 
     type: Literal["assistant_retract"] = "assistant_retract"
@@ -3434,6 +3443,11 @@ class TurnComplete(DaemonEvent):
     thinking, after one retry with a larger cap where there was room
     (TD-5233), and ``empty_completion`` when it ended without writing
     anything and did not stop at the cap.
+
+    ``stopped_after_continue`` (TD-5428, additive) marks a turn whose reply
+    announced a next step and ended there: the follow-through check could
+    not get the model to take it. The window shows "Stopped after saying it
+    would continue" on that reply, with Continue.
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -3444,6 +3458,7 @@ class TurnComplete(DaemonEvent):
     duration: float = Field(ge=0)
     failed: bool = False
     error_code: str | None = None
+    stopped_after_continue: bool = False
 
 
 class ContextCompacted(DaemonEvent):
