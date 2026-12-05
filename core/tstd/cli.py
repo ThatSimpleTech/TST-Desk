@@ -38,7 +38,7 @@ from .cli_approvals import prompt_approval
 from .cli_questions import prompt_questions
 from .config import DEFAULT_MAX_RUN_SECONDS
 from .logging import user_data_dir
-from .protocol import PROTOCOL_VERSION
+from .protocol import FOLLOW_THROUGH_REPLACED, PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
 from .ws import read_port_file
 
@@ -241,6 +241,14 @@ def _print_error(event: dict[str, Any]) -> None:
 # Streamed text cannot be taken back off a terminal, so this says why the
 # reply starts over below it.
 RETRACT_NOTICE = "(the provider went quiet; the reply above was withdrawn and is being asked again)"
+# The follow-through check's answer takes the reply's place (TD-5428).
+REPLACED_NOTICE = "(the reply above was replaced by the one that follows)"
+
+
+def retract_notice(event: dict[str, Any]) -> str:
+    """One line for a response the daemon withdrew."""
+    replaced = event.get("reason") == FOLLOW_THROUGH_REPLACED
+    return REPLACED_NOTICE if replaced else RETRACT_NOTICE
 
 
 def fallback_notice(event: dict[str, Any]) -> str:
@@ -280,7 +288,7 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
     """One-line TTY form of a user-visible event. Not a JSON dump."""
     typ = event.get("type")
     if typ == "assistant_retract":
-        return RETRACT_NOTICE
+        return retract_notice(event)
     if typ == "model_fallback":
         return fallback_notice(event)
     if typ == "stop_check":

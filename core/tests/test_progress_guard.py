@@ -16,8 +16,7 @@ from tstd.mock import MockProvider, Script
 from tstd.progress_guard import (
     CONTINUE_INSTRUCTION,
     IDENTICAL_ROUNDS,
-    MAX_AUTO_CONTINUES,
-    MODEL_CALL_BUDGET,
+    MODEL_CALL_WINDOW,
     TOOL_WINDOW,
     ProgressGuard,
     has_label,
@@ -32,8 +31,7 @@ from tstd.session import Session
 
 def test_thresholds_match_the_interactive_contract() -> None:
     assert TOOL_WINDOW == 12
-    assert MAX_AUTO_CONTINUES == 3
-    assert MODEL_CALL_BUDGET == 52
+    assert MODEL_CALL_WINDOW == 52
     assert IDENTICAL_ROUNDS == 3
 
 
@@ -92,30 +90,47 @@ class TestGuardRules:
         assert guard.identical_streak == 1
         assert guard.before_model_call() == "proceed"
 
-    def test_fifty_two_model_calls_without_a_write_pause(self) -> None:
+    def test_fifty_two_model_calls_without_a_write_ask_not_pause(self) -> None:
+        # TD-5438: no limit on how long a turn runs; a long stretch asks.
         guard = ProgressGuard()
-        for _ in range(MODEL_CALL_BUDGET):
+        for _ in range(MODEL_CALL_WINDOW):
             assert guard.before_model_call() == "proceed"
             guard.note_model_call()
             guard.note_reply()
-        assert guard.before_model_call() == "pause"
-        assert "52 model calls" in guard.pause_reason
+        assert guard.before_model_call() == "check"
+        assert guard.pause_reason == ""
 
-    def test_three_continues_then_the_next_window_pauses(self) -> None:
+    def test_a_continue_opens_fresh_windows_with_no_limit(self) -> None:
+        # TD-5438: CONTINUE with a new step is taken as often as it comes.
         guard = ProgressGuard()
-        for n in range(MAX_AUTO_CONTINUES):
+        for n in range(20):
             guard.note_tools(_reads(TOOL_WINDOW, key=str(n)))
             assert guard.before_model_call() == "check"
             guard.note_auto_continue(f"edit file {n}")
-        guard.note_tools(_reads(TOOL_WINDOW, key="last"))
-        assert guard.before_model_call() == "pause"
-        assert "three checks" in guard.pause_reason
+            assert guard.before_model_call() == "proceed"
+        for n in range(20):
+            for _ in range(MODEL_CALL_WINDOW):
+                guard.note_model_call()
+            assert guard.before_model_call() == "check"
+            guard.note_auto_continue(f"write part {n}")
+            assert guard.before_model_call() == "proceed"
+        assert guard.auto_continues == 40
 
-    def test_resume_clears_the_budget(self) -> None:
+    def test_the_same_tool_call_still_pauses_after_many_continues(self) -> None:
         guard = ProgressGuard()
-        for _ in range(MODEL_CALL_BUDGET):
-            guard.note_model_call()
+        for n in range(10):
+            guard.note_tools(_reads(TOOL_WINDOW, key=str(n)))
+            guard.note_auto_continue(f"step {n}")
+        for _ in range(IDENTICAL_ROUNDS):
+            guard.note_tools([("shell", '{"command":"ls"}', False)])
         assert guard.before_model_call() == "pause"
+        assert "repeated" in guard.pause_reason
+
+    def test_resume_clears_the_windows(self) -> None:
+        guard = ProgressGuard()
+        for _ in range(MODEL_CALL_WINDOW):
+            guard.note_model_call()
+        assert guard.before_model_call() == "check"
         guard.on_resume()
         assert guard.before_model_call() == "proceed"
         assert guard.model_calls_since_progress == 0
