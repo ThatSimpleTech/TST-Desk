@@ -488,6 +488,67 @@ class TestScopeVerdict:
         assert note.startswith("memory cap: killed (exit 137) under its 64 MB memory cap")
         assert "usual cause" in note
 
+    async def test_a_scope_that_ends_between_its_state_and_its_counters_is_read_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """systemd answered before it had handled the kill, then removed the cgroup.
+
+        The first answer still says ``active``, ``Result=success`` with a
+        control group; by the time ``memory.events`` is read the group is
+        gone. That answer is not the scope's last word: asked again, systemd
+        says ``failed`` with ``Result=oom-kill``. Reading only the first
+        answer left the hog's result without its memory cap line.
+        """
+        answers = [
+            {"ControlGroup": "/u.scope", "ActiveState": "active", "Result": "success"},
+            {"ActiveState": "failed", "Result": "oom-kill"},
+        ]
+        asked: list[dict[str, str]] = []
+
+        async def _unit(_cap: ShellMemoryCap, _tools: Any) -> dict[str, str]:
+            asked.append(answers[min(len(asked), len(answers) - 1)])
+            return asked[-1]
+
+        async def _quiet(*_args: Any) -> str:
+            return ""
+
+        monkeypatch.setattr(shell_memory, "_unit_state", _unit)
+        monkeypatch.setattr(shell_memory, "_systemctl", _quiet)
+        monkeypatch.setattr(shell_memory, "_cgroup_oom_events", lambda _cg: None)
+        note = await cap_note(self._cap(), 137, "Killed")
+        assert note.startswith("memory cap: killed (exit 137) under its 64 MB memory cap")
+
+    async def test_a_running_scope_whose_counters_show_no_kill_is_not_asked_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Counters that can still be read are the answer: an ordinary command
+        does not wait for systemd to collect its scope."""
+        asked: list[int] = []
+
+        async def _unit(_cap: ShellMemoryCap, _tools: Any) -> dict[str, str]:
+            asked.append(1)
+            return {"ControlGroup": "/u.scope", "ActiveState": "active", "Result": "success"}
+
+        monkeypatch.setattr(shell_memory, "_unit_state", _unit)
+        monkeypatch.setattr(shell_memory, "_cgroup_oom_events", lambda _cg: (0, 0))
+        assert await cap_note(self._cap(), 2, "") == ""
+        assert asked == [1]
+
+    async def test_a_systemctl_that_gave_no_answer_is_not_asked_again(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """No state at all is systemctl failing; each ask could wait out its timeout."""
+        asked: list[int] = []
+
+        async def _unit(_cap: ShellMemoryCap, _tools: Any) -> dict[str, str]:
+            asked.append(1)
+            return {}
+
+        monkeypatch.setattr(shell_memory, "_unit_state", _unit)
+        monkeypatch.setattr(shell_memory, "_cgroup_oom_events", lambda _cg: None)
+        assert await cap_note(self._cap(), 137, "Killed") == ""
+        assert asked == [1]
+
     @pytest.mark.parametrize(
         "stderr",
         [
