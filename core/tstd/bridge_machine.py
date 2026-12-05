@@ -26,7 +26,7 @@ from pydantic import ValidationError
 from .bridge_link import UpstreamLink
 from .bridge_wire import rewrite_from_remote
 from .code_feed import DeltaGap, apply_delta, make_delta
-from .logging import get_logger
+from .logging import get_logger, known_secrets_count
 from .machines import MachineRecord
 from .protocol import CodeFeed, MachineStatus, MachineSummary, scrub_wire_json
 
@@ -105,8 +105,10 @@ class MachineState:
         # and whether a request for it is unanswered on the control link.
         self.feed: str | None = None
         self._feed_asked = False
-        # TD-5442: the whole feed held (for the next delta), when the computer's feed has versions.
+        # TD-5442: the whole feed held (for the next delta), when the computer's feed has versions,
+        # and how many secrets the scrubber knew when viewers were last sent this computer's feed.
         self.feed_held: CodeFeed | None = None
+        self._feed_secrets = known_secrets_count()
         self.status: MachineStatus = "connecting"
         self.detail: str | None = None
         self.routes: deque[Route] = deque()
@@ -245,14 +247,16 @@ class MachineState:
                 self.feed_held = None
                 self.refresh_feed()
                 return
-            unchanged = (
-                self.feed_held is not None
-                and whole.rev is not None
-                and whole.rev == self.feed_held.rev
-            )
             self.feed_held = whole if whole.rev else None
-            if not unchanged:
-                self._host.set_feed(self, payload, delta)
+            secrets_now = known_secrets_count()
+            if secrets_now != self._feed_secrets:
+                # A secret was registered since viewers got their copy: their unchanged cards
+                # were scrubbed without it, so everyone gets the whole feed scrubbed again.
+                delta = None
+                self._feed_secrets = secrets_now
+            # Every answer is stamped and scrubbed again (a new name, a new secret), and
+            # set_feed skips a frame identical to the last one.
+            self._host.set_feed(self, payload, delta)
             return
         if kind != "error":
             return

@@ -23,6 +23,8 @@ export function applyDelta(held: CodeFeed | undefined, delta: CodeFeed): CodeFee
   if (held === undefined || held.rev == null || held.rev !== delta.base) return null;
   const byId = new Map<string, CodeFeedCard>();
   for (const card of held.cards ?? []) byId.set(card.id, card);
+  // Two cards alike (both redacted the same) can't be named apart: take the whole feed again.
+  if (byId.size !== (held.cards ?? []).length) return null;
   for (const card of delta.cards ?? []) byId.set(card.id, card);
   const ids = delta.card_ids ?? (held.cards ?? []).map((c) => c.id);
   const cards: CodeFeedCard[] = [];

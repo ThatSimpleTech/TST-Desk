@@ -246,6 +246,8 @@ describe("deltas (TD-5442)", () => {
     expect(applyDelta(held, feed({ rev: "e1.4", base: "e1.3", card_ids: ["zz"] }))).toBeNull();
     const plain = feed({ cards: [card("z")] });
     expect(applyDelta(held, plain)).toBe(plain);
+    const alike = feed({ rev: "e1.3", cards: [card("[REDACTED]"), card("[REDACTED]")] });
+    expect(applyDelta(alike, feed({ rev: "e1.4", base: "e1.3", card_ids: ["[REDACTED]"] }))).toBeNull();
   });
 
   it("applies a pushed delta to the feed held", () => {

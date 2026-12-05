@@ -108,9 +108,21 @@ def _random_feeds(seed: int, steps: int = 40) -> list[CodeFeed]:
     events: list[dict[str, Any]] = [_ev(i) for i in range(10)][::-1]
     n = 100
     out = []
+    seen: list[dict[str, Any]] = []  # cards as they were, to come back to (review F3)
     for _ in range(steps):
         move = rnd.choice(
-            ["event", "event", "edit", "add", "remove", "order", "rewrite", "none", "trim"]
+            [
+                "event",
+                "event",
+                "edit",
+                "add",
+                "remove",
+                "order",
+                "rewrite",
+                "none",
+                "trim",
+                "revert",
+            ]
         )
         if move == "event":
             for _ in range(rnd.randint(1, 3)):
@@ -132,6 +144,12 @@ def _random_feeds(seed: int, steps: int = 40) -> list[CodeFeed]:
             events = [_ev(n - i) | {"text": f"rewritten {i}"} for i in range(rnd.randint(0, 8))]
         elif move == "trim":
             events = events[: max(0, len(events) - rnd.randint(1, 4))]
+        elif move == "revert" and seen:
+            back = dict(
+                rnd.choice(seen)
+            )  # a card as it once was: A -> B -> A, or back after a removal
+            cards[back["id"]] = back
+        seen.extend(dict(c) for c in cards.values())
         events = events[:30]  # the feed carries the newest only
         out.append(_feed(list(cards.values()), list(events)))
     return out
@@ -144,7 +162,7 @@ def test_a_delta_from_any_recent_version_rebuilds_the_newer_feed(seed: int) -> N
     for i, old in enumerate(stamped):
         for new in stamped[i + 1 : i + 6]:
             delta = make_delta(old, new)
-            assert _same(apply_delta(old, delta), new)
+            assert delta is not None and _same(apply_delta(old, delta), new)
     # And through the history the watcher keeps:
     latest = stamped[-1]
     for old in stamped[-DELTA_HISTORY:]:
@@ -166,13 +184,13 @@ def test_new_events_on_top_go_alone_with_how_many_to_keep() -> None:
 def test_a_delta_that_does_not_start_from_the_feed_held_is_refused() -> None:
     v = FeedVersions()
     one = v.stamp(_feed([{"id": "a", "title": "A"}], []))
-    v.stamp(_feed([{"id": "a", "title": "B"}], []))
+    two = v.stamp(_feed([{"id": "a", "title": "B"}], []))
     three = v.stamp(_feed([{"id": "a", "title": "C"}], []))
-    delta = v.delta(v._history[1].feed.rev)
-    assert delta is not None and delta.base != one.rev
+    delta = v.delta(two.rev)
+    assert delta is not None and delta.base == two.rev
     with pytest.raises(DeltaGap):
         apply_delta(one, delta)
-    assert _same(apply_delta(v._history[1].feed, delta), three)
+    assert _same(apply_delta(two, delta), three)
 
 
 # ------------------------------------------------------------------ the wire
@@ -480,3 +498,70 @@ async def test_bytes_per_hour_at_a_two_second_cadence(tmp_path: Path) -> None:
     )
     assert whole_bytes / writes > 130_000  # the ticket's feed size
     assert delta_mb < whole_mb / 10
+
+
+# ------------------------------------------------------------------ review fixes
+
+
+def test_two_cards_that_read_alike_after_redaction_still_show_and_go_whole(tmp_path: Path) -> None:
+    # Review F1: two card files named like secrets are both read as "[REDACTED]"; the feed shows
+    # both, as before, and a client gets the whole feed instead of a delta naming cards by id.
+    v = FeedVersions()
+    one = v.stamp(
+        _feed([{"id": "[REDACTED]", "title": "A"}, {"id": "[REDACTED]", "title": "B"}], [])
+    )
+    assert [c.title for c in one.cards] == ["A", "B"]
+    two = v.stamp(
+        _feed([{"id": "[REDACTED]", "title": "A2"}, {"id": "[REDACTED]", "title": "B"}], [])
+    )
+    assert two.rev != one.rev and v.delta(one.rev) is None and make_delta(one, two) is None
+    with pytest.raises(DeltaGap):
+        apply_delta(one, two.model_copy(update={"base": one.rev, "card_ids": ["[REDACTED]"]}))
+
+
+async def test_a_secret_registered_after_a_version_sends_the_whole_feed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review F2 (the daemon's side): a client holding cards scrubbed before a secret was known
+    # never gets a delta that keeps them; it gets the whole feed, scrubbed again.
+    from tstd import code_feed
+
+    count = {"n": 5}
+    monkeypatch.setattr(code_feed, "known_secrets_count", lambda: count["n"])
+    folder = tmp_path / "feed"
+    write_card(folder, {"format": 1, "id": "a", "title": "A"})
+    watcher = FeedWatcher(lambda: folder, _ignore)
+    first = await watcher.snapshot()
+    append_event(folder, ts="2026-12-05T06:00:01Z", card="a", text="one")
+    await watcher.snapshot()
+    assert await watcher.wire_delta(first.rev, peer=False) is not None
+    count["n"] = 6
+    assert await watcher.wire_delta(first.rev, peer=False) is None
+    assert json.loads(await watcher.reply(first.rev, peer=False))["base"] is None
+
+
+async def test_the_hub_heals_its_cached_copy_after_a_rename_or_a_secret(
+    bridge: Bridge, remote: FakeRemote, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review F2: an answer whose version didn't change is still stamped and scrubbed again, and
+    # after a secret is registered a viewer gets the whole feed (its unchanged cards were
+    # scrubbed without it).
+    from tstd import logging as tstd_logging
+
+    monkeypatch.setattr(tstd_logging, "_KNOWN_SECRETS", tstd_logging._KNOWN_SECRETS)
+    secret = "hubonlysecretvalue-zq81"
+    other = _VersionedRemote()
+    other.cards[0]["now"] = f"token {secret}"
+    other.restamp()
+    remote.feed_for = other.answer
+    viewer = _Viewer(delta=True)
+    bridge.viewer_connected(viewer)
+    await eventually(lambda: bool(viewer.feeds()))
+    assert secret in json.dumps(viewer.feeds()[0])  # not a secret yet
+    tstd_logging.register_secret_value(secret)
+    await eventually(lambda: len(viewer.feeds()) >= 2)
+    after = viewer.feeds()[-1]
+    assert after["base"] is None and len(after["cards"]) == 4  # the whole feed, scrubbed again
+    assert secret not in json.dumps(after)
+    (cached,) = bridge.cached_feeds()
+    assert secret not in cached

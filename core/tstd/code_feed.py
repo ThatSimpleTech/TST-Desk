@@ -624,15 +624,21 @@ def wire_frame(feed: CodeFeed) -> str:
 # an hour per phone. Each feed now has a version, and a client that holds one gets only what
 # changed since it.
 
-#: How many recent versions a delta can start from (a client further behind gets the whole feed).
-DELTA_HISTORY = 16
+#: How many recent versions a delta can start from (a client further behind gets the whole
+#: feed). A hub asks every 30 s and the folder may change every 2 s: 15 versions between two
+#: asks, plus the reads windows and phones cause. Only comparison keys are kept per version,
+#: and a key unchanged between versions is the same string, so this costs about one feed.
+DELTA_HISTORY = 64
 
 
 @dataclass(frozen=True)
 class _Version:
-    feed: CodeFeed  # the whole feed at this version, stamped
-    cards: dict[str, str]  # card id -> its content, as compared
-    events: tuple[str, ...]  # the milestone list, as compared
+    rev: str
+    card_ids: tuple[str, ...]
+    cards: tuple[str, ...]  # each card's content as compared, by position
+    card_revs: tuple[int | None, ...]
+    events: tuple[str, ...]  # the milestone list as compared
+    secrets: int  # how many secrets the scrubber knew when this version was made
 
 
 def _card_key(card: CodeFeedCard) -> str:
@@ -651,70 +657,115 @@ def _rest_key(feed: CodeFeed) -> str:
     return json.dumps(rest, sort_keys=True, ensure_ascii=False)
 
 
+def _unique(ids: tuple[str, ...] | list[str]) -> bool:
+    return len(set(ids)) == len(ids)
+
+
+def _version_of(feed: CodeFeed, secrets: int = 0) -> _Version:
+    return _Version(
+        rev=feed.rev or "",
+        card_ids=tuple(c.id for c in feed.cards),
+        cards=tuple(_card_key(c) for c in feed.cards),
+        card_revs=tuple(c.rev for c in feed.cards),
+        events=tuple(_event_key(e) for e in feed.events),
+        secrets=secrets,
+    )
+
+
 class FeedVersions:
-    """Stamps each feed read with a version and makes deltas between recent ones."""
+    """Stamps each feed read with a version and makes deltas from recent ones."""
 
     def __init__(self) -> None:
         self.epoch = secrets.token_hex(4)  # a restarted daemon's versions never match an old one's
         self._n = 0
         self._history: deque[_Version] = deque(maxlen=DELTA_HISTORY)
+        self._current: CodeFeed | None = None
         self._rest = ""
 
     @property
     def current(self) -> CodeFeed | None:
-        return self._history[-1].feed if self._history else None
+        return self._current
 
     def stamp(self, feed: CodeFeed) -> CodeFeed:
         """*feed* with its versions. Unchanged content keeps the last version (and its feed)."""
-        cards = {card.id: _card_key(card) for card in feed.cards}
-        events = tuple(_event_key(e) for e in feed.events)
-        rest = _rest_key(feed)
         last = self._history[-1] if self._history else None
-        order = [card.id for card in feed.cards]
+        shared: dict[str, str] = {}
+        if last is not None:
+            shared = {k: k for k in last.cards}
+            shared.update({k: k for k in last.events})
+        cards = tuple(shared.get(k, k) for k in (_card_key(c) for c in feed.cards))
+        events = tuple(shared.get(k, k) for k in (_event_key(e) for e in feed.events))
+        ids = tuple(c.id for c in feed.cards)
+        rest = _rest_key(feed)
         if (
             last is not None
+            and self._current is not None
             and cards == last.cards
+            and ids == last.card_ids
             and events == last.events
             and rest == self._rest
-            and order == [c.id for c in last.feed.cards]
         ):
-            return last.feed
+            return self._current
         self._n += 1
         n = self._n
-        old_revs = {c.id: c.rev for c in last.feed.cards} if last is not None else {}
-        stamped_cards = [
-            card.model_copy(
-                update={
-                    "rev": old_revs.get(card.id)
-                    if last is not None and last.cards.get(card.id) == key
-                    else n
-                }
+        # A card keeps its version while its content is unchanged. Ids are matched only when they
+        # are unique: two cards can read the same after redaction, and each still shows (TD-5448).
+        old: dict[str, tuple[str, int | None]] = {}
+        if last is not None and _unique(last.card_ids):
+            old = {
+                cid: (key, rev)
+                for cid, key, rev in zip(last.card_ids, last.cards, last.card_revs, strict=True)
+            }
+        revs = []
+        for cid, key in zip(ids, cards, strict=True):
+            kept = old.get(cid)
+            revs.append(
+                kept[1] if kept is not None and kept[0] == key and kept[1] is not None else n
             )
-            for card, key in zip(feed.cards, cards.values(), strict=True)
-        ]
-        events_rev = last.feed.events_rev if last is not None and events == last.events else n
-        stamped = feed.model_copy(
-            update={"rev": f"{self.epoch}.{n}", "events_rev": events_rev, "cards": stamped_cards}
+        events_rev = (
+            self._current.events_rev
+            if self._current is not None and last is not None and events == last.events
+            else n
         )
-        self._history.append(_Version(stamped, cards, events))
+        stamped = feed.model_copy(
+            update={
+                "rev": f"{self.epoch}.{n}",
+                "events_rev": events_rev,
+                "cards": [
+                    c.model_copy(update={"rev": r}) for c, r in zip(feed.cards, revs, strict=True)
+                ],
+            }
+        )
+        self._history.append(
+            _Version(stamped.rev or "", ids, cards, tuple(revs), events, known_secrets_count())
+        )
+        self._current = stamped
         self._rest = rest
         return stamped
 
     def delta(self, since: str | None) -> CodeFeed | None:
-        """What changed since version *since*; None when *since* is not a recent version."""
-        if not since or not self._history:
+        """What changed since version *since*; None when *since* is not a recent version, or a
+        secret was registered since it was made (a client may hold text scrubbed without it: it
+        gets the whole feed, scrubbed again)."""
+        if not since or self._current is None:
             return None
-        old = next((v for v in self._history if v.feed.rev == since), None)
-        if old is None:
+        old = next((v for v in self._history if v.rev == since), None)
+        if old is None or old.secrets != known_secrets_count():
             return None
-        return make_delta(old.feed, self._history[-1].feed)
+        return _delta_from(old, self._current)
 
 
-def make_delta(old: CodeFeed, new: CodeFeed) -> CodeFeed:
-    """*new* as only what changed since *old* (both stamped)."""
-    old_cards = {c.id: _card_key(c) for c in old.cards}
-    changed = [c for c in new.cards if old_cards.get(c.id) != _card_key(c)]
-    old_events = [_event_key(e) for e in old.events]
+def _delta_from(old: _Version, new: CodeFeed) -> CodeFeed | None:
+    ids = [c.id for c in new.cards]
+    if not _unique(old.card_ids) or not _unique(ids):
+        return None  # a delta names cards by id: with two alike, send the whole feed
+    held = {
+        cid: (key, rev)
+        for cid, key, rev in zip(old.card_ids, old.cards, old.card_revs, strict=True)
+    }
+    # A card goes when its content or its version differs (A -> B -> A comes back with a new version).
+    changed = [c for c in new.cards if held.get(c.id) != (_card_key(c), c.rev)]
+    old_events = list(old.events)
     new_events = [_event_key(e) for e in new.events]
     events: list[CodeFeedEntry] = list(new.events)
     total: int | None = None
@@ -729,11 +780,16 @@ def make_delta(old: CodeFeed, new: CodeFeed) -> CodeFeed:
         update={
             "base": old.rev,
             "cards": changed,
-            "card_ids": [c.id for c in new.cards],
+            "card_ids": ids,
             "events": events,
             "events_total": total,
         }
     )
+
+
+def make_delta(old: CodeFeed, new: CodeFeed) -> CodeFeed | None:
+    """*new* as only what changed since *old* (both stamped); None when cards can't be named apart."""
+    return _delta_from(_version_of(old), new)
 
 
 class DeltaGap(ValueError):
@@ -746,6 +802,8 @@ def apply_delta(held: CodeFeed, delta: CodeFeed) -> CodeFeed:
         return delta
     if held.rev != delta.base:
         raise DeltaGap(f"delta from {delta.base}, held {held.rev}")
+    if not _unique([c.id for c in held.cards]):
+        raise DeltaGap("the feed held names two cards alike")
     by_id = {c.id: c for c in held.cards}
     by_id.update({c.id: c for c in delta.cards})
     ids = delta.card_ids if delta.card_ids is not None else [c.id for c in held.cards]
