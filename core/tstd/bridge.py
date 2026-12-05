@@ -65,12 +65,14 @@ class Bridge:
         timings: Timings = DEFAULT_TIMINGS,
         wants_history: Callable[[Any], bool] | None = None,
         wants_replay_done: Callable[[Any], bool] | None = None,
+        wants_feed_delta: Callable[[Any], bool] | None = None,
     ) -> None:
         self.registry = registry
         self._machine_id = machine_id
         self._deliver = deliver
         self._wants_history = wants_history
         self._wants_replay_done = wants_replay_done
+        self._wants_feed_delta = wants_feed_delta
         self._on_rows = on_rows
         self._on_machines = on_machines
         self.policy = policy
@@ -181,13 +183,22 @@ class Bridge:
         if changed or requester is not None:
             self.spawn(self._on_rows(changed, requester))
 
-    def set_feed(self, machine: MachineState, payload: str) -> None:
-        """A computer's Code feed (TD-5440); viewers hear only when it changed."""
+    def set_feed(self, machine: MachineState, payload: str, delta: str | None = None) -> None:
+        """A computer's Code feed (TD-5440); viewers hear only when it changed.
+
+        *delta*, when the computer's feed has versions, is only what changed since the copy
+        viewers were last sent: a viewer that applies deltas gets it, any other the whole
+        feed (TD-5442)."""
         if payload == machine.feed:
             return
         machine.feed = payload
         for viewer in list(self._viewers):
-            self.spawn(self.deliver(viewer, payload))
+            wants = (
+                delta is not None
+                and self._wants_feed_delta is not None
+                and self._wants_feed_delta(viewer)
+            )
+            self.spawn(self.deliver(viewer, delta if wants and delta is not None else payload))
 
     def cached_feeds(self) -> list[str]:
         """Every paired computer's last Code feed, for a viewer that asks."""

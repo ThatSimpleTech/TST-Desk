@@ -16141,12 +16141,12 @@ A11Y-07. White on the dark theme's accent was 2.42:1, and 2.02:1 on hover.
 
 Follow-up from TD-5440's review. Each change to the feed folder pushes the whole feed to every window and phone: at a 2 s write cadence and a 138 KB feed, about 250 MB an hour per phone.
 
-- [ ] Each card and the milestone list carry a version; `code_feed` can carry only the cards and milestones that changed since a version the client names.
-- [ ] `get_code_feed` takes an optional "since"; a client that missed a push (reconnect, a version gap) asks for the whole feed again.
-- [ ] A hub keeps per-computer versions and asks a paired computer only for what changed.
-- [ ] A test measures bytes per hour at a 2 s write cadence before and after.
+- [x] Each card and the milestone list carry a version; `code_feed` can carry only the cards and milestones that changed since a version the client names. A feed's `rev` is `<epoch>.<n>` (a new epoch each start), each card's and the list's `rev`/`events_rev` the counter they last changed at, and a read that reads the same keeps its version and is not pushed. A delta (`base` set) carries the new and changed cards, every card's id in order, and the new events with how many to keep.
+- [x] `get_code_feed` takes an optional "since"; a client that missed a push (reconnect, a version gap) asks for the whole feed again. The daemon keeps the last 16 versions; an older or unknown one gets the whole feed. Deltas are pushed only to clients that ask with the hello feature `code_feed_delta` (the window and phone do now); an older app gets the whole feed, as before.
+- [x] A hub keeps per-computer versions and asks a paired computer only for what changed: it sends `since` once that computer's feed has a version (an older computer never sees it), applies the delta to its copy, passes it on to viewers that take deltas, and asks for the whole feed after a gap.
+- [x] A test measures bytes per hour at a 2 s write cadence before and after: a 147 KB feed with a changed card on every write, 264.2 MB/h whole against 22.0 MB/h in deltas.
 
-**Size:** 3 · **Status:** Open
+**Size:** 3 · **Status:** Done
 
 ### TD-5443 — Code feed: three small fixes from TD-5440's review
 

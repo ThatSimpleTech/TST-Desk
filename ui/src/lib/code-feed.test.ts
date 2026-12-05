@@ -32,6 +32,7 @@ import CodePane from "./components/CodePane.svelte";
 import {
   EVENTS_SHOWN,
   THIS_COMPUTER,
+  applyDelta,
   emptyCopy,
   eventsFor,
   feedGroups,
@@ -199,6 +200,80 @@ describe("the store", () => {
 });
 
 // ── the pane ────────────────────────────────────────────────────────────
+
+describe("deltas (TD-5442)", () => {
+  let stop: () => void = () => {};
+
+  beforeEach(() => {
+    resetCodeFeed();
+    connection.sent.length = 0;
+    connection.up = true;
+    stop = startCodeFeed();
+  });
+
+  afterEach(() => stop());
+
+  const held = feed({
+    rev: "e1.3",
+    cards: [card("a", { rev: 1 }), card("b", { rev: 3, now: "old" }), card("c", { rev: 2 })],
+    events: [{ ts: "t2", card: "a", text: "two" }, { ts: "t1", card: "a", text: "one" }],
+  });
+
+  it("rebuilds the whole feed: changed cards replaced, others kept, order and removals from card_ids", () => {
+    const delta = feed({
+      rev: "e1.4",
+      base: "e1.3",
+      cards: [card("b", { rev: 4, now: "new" }), card("d", { rev: 4 })],
+      card_ids: ["d", "b", "a"],
+      events: [{ ts: "t3", card: "b", text: "three" }],
+      events_total: 2,
+    });
+    const whole = applyDelta(held, delta);
+    expect(whole?.cards?.map((c) => [c.id, c.now ?? ""])).toEqual([["d", ""], ["b", "new"], ["a", ""]]);
+    expect(whole?.events?.map((e) => e.text)).toEqual(["three", "two"]);
+    expect(whole?.rev).toBe("e1.4");
+    expect(whole?.base).toBeNull();
+  });
+
+  it("takes events as the whole list when events_total is null", () => {
+    const whole = applyDelta(held, feed({ rev: "e1.4", base: "e1.3", card_ids: ["a", "b", "c"], events: [{ ts: "x", card: "a", text: "only" }] }));
+    expect(whole?.events?.map((e) => e.text)).toEqual(["only"]);
+  });
+
+  it("refuses a delta from a version not held, and passes a whole feed through", () => {
+    expect(applyDelta(held, feed({ rev: "e1.9", base: "e1.8", card_ids: ["a"] }))).toBeNull();
+    expect(applyDelta(undefined, feed({ rev: "e1.4", base: "e1.3", card_ids: [] }))).toBeNull();
+    expect(applyDelta(held, feed({ rev: "e1.4", base: "e1.3", card_ids: ["zz"] }))).toBeNull();
+    const plain = feed({ cards: [card("z")] });
+    expect(applyDelta(held, plain)).toBe(plain);
+    const alike = feed({ rev: "e1.3", cards: [card("[REDACTED]"), card("[REDACTED]")] });
+    expect(applyDelta(alike, feed({ rev: "e1.4", base: "e1.3", card_ids: ["[REDACTED]"] }))).toBeNull();
+  });
+
+  it("applies a pushed delta to the feed held", () => {
+    refreshCodeFeed();
+    emit(held);
+    emit(feed({ rev: "e1.4", base: "e1.3", cards: [card("b", { now: "pushed" })], card_ids: ["a", "b", "c"], events: [], events_total: 2 }));
+    expect(codeFeed.feeds[THIS_COMPUTER].cards?.map((c) => c.now ?? "")).toEqual(["", "pushed", ""]);
+    expect(codeFeed.feeds[THIS_COMPUTER].rev).toBe("e1.4");
+    expect(connection.sent).toEqual([{ type: "get_code_feed" }]);
+  });
+
+  it("asks again, naming the version held, when a push was missed", () => {
+    refreshCodeFeed();
+    emit(held);
+    emit(feed({ rev: "e1.6", base: "e1.5", cards: [], card_ids: ["a"], events: [], events_total: 0 }));
+    expect(codeFeed.feeds[THIS_COMPUTER].rev).toBe("e1.3"); // the gap is not applied
+    expect(connection.sent.at(-1)).toEqual({ type: "get_code_feed", since: "e1.3" });
+  });
+
+  it("asks for the whole set again when a paired computer's delta does not fit", () => {
+    refreshCodeFeed();
+    emit(feed({ machine: "mch_a", rev: "r.1", cards: [card("a")] }));
+    emit(feed({ machine: "mch_a", rev: "r.3", base: "r.2", card_ids: ["a"], events: [], events_total: 0 }));
+    expect(connection.sent.at(-1)).toEqual({ type: "get_code_feed" });
+  });
+});
 
 describe("the pane", () => {
   let app: ReturnType<typeof mount> | null = null;
