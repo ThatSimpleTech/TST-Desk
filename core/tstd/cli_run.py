@@ -333,6 +333,10 @@ async def _turn(
     else:
         assert workspace is not None
         sid = await _open_new(ws, workspace)
+    if workspace is not None:
+        notice = await asyncio.to_thread(withheld_notice, data_dir, workspace)
+        if notice is not None:
+            print(notice, file=sys.stderr)
     sent: dict[str, Any] = {"type": "user_message", "session_id": sid, "content": message}
     if permissions is not None:
         sent["run_permissions"] = permissions
@@ -447,4 +451,26 @@ def run_command(args: argparse.Namespace, data_dir: Path) -> int:
             output=args.output,
             permissions=run_permissions(args.allow, args.deny, args.on_ask),
         )
+    )
+
+
+def withheld_notice(data_dir: Path, workspace: Path) -> str | None:
+    """One line when the project's own files are held back, else None.
+
+    An untrusted folder's AGENTS.md, rules and skills never reach the
+    model, and a headless run has no trust card to show, so without this
+    the run silently loses the project's guidance (SECUX2-01 says so on a
+    scheduled run's receipt; this is the same note for ``tst run``).
+    """
+    from .folder_trust import FolderTrustStore, kinds_label
+
+    try:
+        view = FolderTrustStore(data_dir).view(workspace)
+    except OSError:
+        return None
+    if view.state not in ("pending", "declined") or not view.files:
+        return None
+    return (
+        f"tst run: project instructions not loaded ({kinds_label(view.files)}): "
+        "folder not trusted. Trust it in TST Desk to use them."
     )
