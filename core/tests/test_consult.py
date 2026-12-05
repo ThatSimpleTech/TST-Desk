@@ -357,6 +357,95 @@ def test_a_policy_rule_can_still_make_consult_ask(tmp_path: Path) -> None:
     assert resolve(policy, CONSULT_TOOL, args, DecisionClass.A, tmp_path) == "ask"
 
 
+# ── Images: the adviser looks at what the worker made ──────────────────
+
+#: The smallest valid PNG: 1x1, one grey pixel.
+PNG_1PX = bytes.fromhex(
+    "89504e470d0a1a0a0000000d4948445200000001000000010800000000"
+    "3a7e9b550000000a49444154789c636000000002000148afa4710000000049454e44ae426082"
+)
+
+
+def _with_vision(config: ModelConfig, tier: str, vision: bool) -> ModelConfig:
+    preset = config.presets[config.active_preset]
+    setattr(preset, tier, getattr(preset, tier).model_copy(update={"vision": vision}))
+    return config
+
+
+async def test_images_go_to_a_vision_adviser_as_image_parts(tmp_path: Path) -> None:
+    mock = MockProvider(
+        sequences={"test-validator": [Script(kind="text", content="The roof floats; attach it.")]}
+    )
+    session = _worker_session(tmp_path, mock, _with_vision(_config(), "validator", True))
+    shot = Path(session.workspace_path) / "shot.png"
+    shot.write_bytes(PNG_1PX)
+
+    out = await handle_consult(
+        session=session, question="Does it match the brief?", to="validator", images=[str(shot)]
+    )
+
+    assert "The roof floats" in out
+    [call] = mock.calls
+    user = call.messages[1].content
+    assert isinstance(user, list)
+    assert user[0]["type"] == "text" and "1 image(s) follow." in user[0]["text"]
+    assert user[1]["type"] == "image_url"
+    assert user[1]["image_url"]["url"].startswith("data:image/png;base64,")
+
+
+async def test_images_to_a_tier_without_vision_are_refused_and_spend_nothing(
+    tmp_path: Path,
+) -> None:
+    mock = MockProvider(sequences={"test-validator": [Script(kind="text", content="unused")]})
+    session = _worker_session(tmp_path, mock, _with_vision(_config(), "validator", False))
+    shot = Path(session.workspace_path) / "shot.png"
+    shot.write_bytes(PNG_1PX)
+
+    with pytest.raises(HandlerRefusal) as err:
+        await handle_consult(session=session, question="Look?", to="validator", images=[str(shot)])
+
+    assert err.value.code == "consult_no_vision"
+    assert mock.calls == []
+    assert session.consult_tally.used == 0
+
+
+@pytest.mark.parametrize("make", ["missing", "not_image", "too_many"])
+async def test_bad_image_lists_are_refused_before_any_call(tmp_path: Path, make: str) -> None:
+    mock = MockProvider(sequences={"test-validator": [Script(kind="text", content="unused")]})
+    session = _worker_session(tmp_path, mock, _with_vision(_config(), "validator", True))
+    ws = Path(session.workspace_path)
+    (ws / "shot.png").write_bytes(PNG_1PX)
+    # The type comes from the bytes, not the name.
+    (ws / "notes.png").write_text("# notes, not a picture\n")
+    paths, says = {
+        "missing": ([str(ws / "nope.png")], "is not a file"),
+        "not_image": ([str(ws / "notes.png")], "is not a PNG, JPEG, GIF or WebP image"),
+        "too_many": ([str(ws / "shot.png")] * 5, "at most 4 images"),
+    }[make]
+
+    with pytest.raises(HandlerRefusal) as err:
+        await handle_consult(session=session, question="Look?", to="validator", images=paths)
+
+    assert err.value.code == "consult_images"
+    assert says in str(err.value)
+    assert mock.calls == []
+    assert session.consult_tally.used == 0
+
+
+def test_consult_images_are_read_paths_checked_by_dispatch(tmp_path: Path) -> None:
+    assert CONSULT_TOOL.path_fields == ("images",)
+    assert CONSULT_TOOL.mutates is False
+    static = DecisionClassifier(Boundary(workspace_root=tmp_path))
+    inside = build_decision_request(
+        CONSULT_TOOL, {"question": QUESTION, "images": [str(tmp_path / "shot.png")]}
+    )
+    assert static.classify(inside).decision_class is DecisionClass.A
+    outside = build_decision_request(
+        CONSULT_TOOL, {"question": QUESTION, "images": ["/etc/hostname"]}
+    )
+    assert static.classify(outside).decision_class is not DecisionClass.A
+
+
 # ── The loop: offered per tier, capped per turn ─────────────────────────
 
 

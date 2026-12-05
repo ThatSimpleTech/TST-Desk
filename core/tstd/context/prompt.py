@@ -60,7 +60,11 @@ BASE_SYSTEM_PROMPT = (
     "The shell is fine for deleting, moving or renaming files, formatters, "
     "code generators and package managers. "
     "Search file contents with fs_grep and find files with fs_list globs "
-    "(src/**/*.ts), not shell grep, rg, find or ls: they run without asking."
+    "(src/**/*.ts), not shell grep, rg, find or ls: they run without asking. "
+    "Finish well: list what done means; write a runnable first version early; "
+    "check it for real (tests, build, run it; for anything visual, look at a "
+    "screenshot with fs_read); fix and recheck; end by saying how each item "
+    "was checked and what is not done."
 )
 
 #: Block [3] placeholder until the memory story lands (spec §5).  Keeps

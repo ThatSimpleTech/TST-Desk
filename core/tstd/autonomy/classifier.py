@@ -1145,15 +1145,16 @@ def _rule_tool_search(req: DecisionRequest, _boundary: Boundary) -> bool:
     )
 
 
-def _rule_consult(req: DecisionRequest, _boundary: Boundary) -> bool:
+def _rule_consult(req: DecisionRequest, boundary: Boundary) -> bool:
     """``consult`` asks the brain or validator one question (TD-5119).
 
     It writes nothing, runs nothing and reaches only the session's own
     model endpoints, and config caps it per turn on top of the spend
     cap. Asking on each one would defeat a worker run that consults
-    mid-task. Only the builtin matches, with no path or host on the
-    request: an MCP or plugin tool of that name carries provenance and
-    gets no grant. A policy rule can still make it ask.
+    mid-task. Only the builtin matches, with no host on the request and
+    any images it shows the adviser inside the workspace (read paths, as
+    for ``builtin-read``): an MCP or plugin tool of that name carries
+    provenance and gets no grant. A policy rule can still make it ask.
     """
     return (
         req.tool_name == "consult"
@@ -1161,7 +1162,7 @@ def _rule_consult(req: DecisionRequest, _boundary: Boundary) -> bool:
         and req.side_effect_class == "auto"
         and req.actuates is None
         and not req.is_mutation
-        and not req.reads
+        and all(is_in_workspace(boundary, p) for p in req.reads)
         and not req.writes
         and not req.hosts
     )

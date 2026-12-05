@@ -291,3 +291,30 @@ def test_main_dispatches_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     )
     assert code == 0
     assert seen[-1] == (tmp_path.resolve(), "bounded", data.resolve(), 45.0)
+
+
+class TestWithheldNotice:
+    """A headless run says when the project's own files are held back."""
+
+    def test_untrusted_rules_are_named(self, tmp_path: Path) -> None:
+        ws = tmp_path / "ws"
+        (ws / ".tst" / "rules").mkdir(parents=True)
+        (ws / ".tst" / "rules" / "style.md").write_text("Use tabs.\n", encoding="utf-8")
+        note = cli_run.withheld_notice(tmp_path / "data", ws)
+        assert note is not None
+        assert "project instructions not loaded (rules)" in note
+        assert "not trusted" in note
+
+    def test_trusted_folder_has_no_notice(self, tmp_path: Path) -> None:
+        from tstd.folder_trust import FolderTrustStore
+
+        ws = tmp_path / "ws"
+        (ws / ".tst" / "rules").mkdir(parents=True)
+        (ws / ".tst" / "rules" / "style.md").write_text("Use tabs.\n", encoding="utf-8")
+        FolderTrustStore(tmp_path / "data").decide(ws, True)
+        assert cli_run.withheld_notice(tmp_path / "data", ws) is None
+
+    def test_a_folder_with_no_project_files_has_no_notice(self, tmp_path: Path) -> None:
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        assert cli_run.withheld_notice(tmp_path / "data", ws) is None

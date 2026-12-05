@@ -34,11 +34,14 @@ LENGTH_FINISH = "length"
 OUTPUT_CAP_THINKING = "output_cap_thinking"
 # A reply with no answer that did not end at the cap.
 EMPTY_COMPLETION = "empty_completion"
-# The retry's cap: this many times the tier's, up to the ceiling (or the
-# tier's own cap when that is larger), and never more than the window has
-# room for. A raise to less than double is not worth a second call.
+# The retry's cap: what the window has room for, up to the ceiling (or
+# four times the tier's cap when that is larger). The retry starts the
+# thinking over, so a half-way raise mostly buys a second failure: a
+# reasoning model that thought past 8,192 on a hard build also thought past
+# 32,768 when asked again (a local 35B reasoning model, 2026-12-04, no answer
+# after two calls). A raise to less than double is not worth a second call.
 THINKING_RETRY_FACTOR = 4
-THINKING_RETRY_CEILING = 32_768
+THINKING_RETRY_CEILING = 131_072
 THINKING_RETRY_MIN_GAIN = 2
 # Kept free in the window on top of the prompt estimate, which can be low.
 THINKING_RETRY_MARGIN = 1024
@@ -126,7 +129,7 @@ def raised_output_cap(cap: int, context_window: int, prompt_tokens: int) -> int 
     """
     margin = max(THINKING_RETRY_MARGIN, context_window // THINKING_RETRY_MARGIN_FRACTION)
     room = context_window - prompt_tokens - margin
-    raised = min(cap * THINKING_RETRY_FACTOR, max(THINKING_RETRY_CEILING, cap), room)
+    raised = min(max(cap * THINKING_RETRY_FACTOR, THINKING_RETRY_CEILING), room)
     return raised if raised >= THINKING_RETRY_MIN_GAIN * cap else None
 
 
