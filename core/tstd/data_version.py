@@ -53,6 +53,9 @@ READ_ONLY_MESSAGES = frozenset(
         "export_usage",
         "get_audit_rows",
         "export_audit",
+        # TD-5425: writes only its zip to the exports folder, as the exports do.
+        "plan_support_bundle",
+        "save_support_bundle",
         "get_charter",
         "get_code_feed",
         "get_config_editor",

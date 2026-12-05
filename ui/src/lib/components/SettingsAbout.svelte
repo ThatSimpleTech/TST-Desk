@@ -1,10 +1,11 @@
 <script lang="ts">
 	// Settings → About (TD-4704, TD-4837). The version and the update
 	// snapshot come from the host. Automatic checks are on until this
-	// switch says otherwise.
+	// switch says otherwise. TD-5425: "Save a support bundle…" lives here.
 	import pkg from '../../../package.json';
 	import DataBackupPanel from './DataBackupPanel.svelte';
 	import ManagedNote from './ManagedNote.svelte';
+	import SupportBundlePanel from './SupportBundlePanel.svelte';
 	import { managedNote, updatesManaged } from '../managed';
 	import { settings } from '../settings.svelte.js';
 	import {
@@ -97,6 +98,8 @@
 {#if status?.release_url && status.phase !== 'up_to_date' && status.phase !== 'idle'}
 	<button class="choice" type="button" onclick={openReleasePage}>Open releases page</button>
 {/if}
+
+<SupportBundlePanel />
 
 <DataBackupPanel />
 

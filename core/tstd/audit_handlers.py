@@ -1,5 +1,7 @@
 """The daemon's answers to ``get_audit_rows`` and ``export_audit`` (TD-5421).
 
+``chain_status`` is the check alone, for a support bundle (TD-5425).
+
 Both are loopback-only (``peer_policy.LOOPBACK_VERBS``): a phone or another
 computer never gets them, and they answer only the connection that asked.
 The rows and the chain check are read in one turn of the audit writer, from
@@ -79,6 +81,14 @@ async def get_audit_rows(msg: GetAuditRows, read: StoreRead, folder: Path, in_me
         sources=page.sources,
         cursor=msg.cursor,
     ).model_dump_json()
+
+
+async def chain_status(read: StoreRead, folder: Path, in_memory: bool) -> AuditChainCheck:
+    """The chain check of audit.db alone, no rows (TD-5425: a support bundle's status).
+
+    Raises what the read raises: the caller says the log could not be checked.
+    """
+    return await read(lambda store: _check(store, folder, in_memory, ["audit.db"]))
 
 
 async def export_audit(msg: ExportAudit, read: StoreRead, folder: Path, in_memory: bool) -> str:

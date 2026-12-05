@@ -142,6 +142,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "usage_exported", // TD-1706
   "audit_rows", // TD-5421
   "audit_exported", // TD-5421
+  "support_bundle_plan", // TD-5425
+  "support_bundle_saved", // TD-5425
   "log_trimmed", // TD-2901: attach from a rotated seq
   "conversation_history", // TD-5201: what that rotated prefix held
   "artifact_ready", // TD-3201
