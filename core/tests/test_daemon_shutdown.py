@@ -526,3 +526,55 @@ class TestNothingOutlivesTheStop:
         loaded = SessionPersist(data_dir).load("sid-1")
         assert loaded is not None
         assert any(isinstance(e, TurnComplete) for e in loaded.events)
+
+    @pytest.mark.parametrize("write", ["save_conversation", "save_queue"])
+    async def test_a_chat_write_left_by_a_cancelled_loop_lands_before_the_stop_ends(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, write: str
+    ) -> None:
+        """The loop saves its conversation and its queue from a thread, too.
+
+        Held in its thread while its loop is cancelled, the write must land
+        before the stop returns.
+        """
+        data_dir = tmp_path / "d"
+        workspace = tmp_path / "ws"
+        data_dir.mkdir()
+        workspace.mkdir()
+        await SessionStore(data_dir).upsert("sid-1", str(workspace), "running")
+        persist = SessionPersist(data_dir)
+        persist.prepare("sid-1")
+        persist.save_conversation("sid-1", [ChatMessage(role="user", content="hi")])
+        daemon = Daemon(
+            data_dir=data_dir,
+            provider=MockProvider(default=Script(kind="stream")),
+            shutdown_budget=_quiet_budget(),
+        )
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get("sid-1")
+        assert sess is not None
+        held, release, written = threading.Event(), threading.Event(), threading.Event()
+        real = getattr(daemon._session_persist, write)
+
+        def hold(*args: Any) -> Any:
+            held.set()
+            release.wait(10)
+            result = real(*args)
+            written.set()
+            return result
+
+        monkeypatch.setattr(daemon._session_persist, write, hold)
+        conversation, queue = sess._conversation_hook, sess._queue_hook
+        assert conversation is not None and queue is not None
+        step = asyncio.create_task(conversation() if write == "save_conversation" else queue([]))
+        assert await asyncio.to_thread(held.wait, 10)
+        step.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await step
+
+        stop = asyncio.create_task(daemon._shutdown())
+        await asyncio.wait({stop}, timeout=0.5)
+        returned_first = stop.done()
+        release.set()
+        await asyncio.wait_for(stop, 10)
+        assert not returned_first, f"the stop returned while {write} was still in its thread"
+        assert written.is_set()

@@ -23,6 +23,7 @@ from collections.abc import Mapping
 from datetime import datetime
 from pathlib import Path
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .email_delivery import deliver_job
 from .history import append_run
@@ -167,8 +168,8 @@ async def _run_linked(
         summary=result.summary,
         session_id=result.session_id,
     )
-    await asyncio.to_thread(save_job, data_dir, stamped)
-    recorded = await asyncio.to_thread(
+    await write_off_loop(save_job, data_dir, stamped)
+    recorded = await write_off_loop(
         append_run,
         data_dir,
         fresh.id,
@@ -220,8 +221,8 @@ async def _record_miss(
     if fresh is None:
         return
     stamped = record_run(fresh, now, status="missed", summary=reason, session_id=None)
-    await asyncio.to_thread(save_job, data_dir, stamped)
-    recorded = await asyncio.to_thread(
+    await write_off_loop(save_job, data_dir, stamped)
+    recorded = await write_off_loop(
         append_run,
         data_dir,
         fresh.id,

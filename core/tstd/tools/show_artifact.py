@@ -13,6 +13,7 @@ import asyncio
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
@@ -114,7 +115,7 @@ async def show_artifact(
     async def record_and_announce() -> ArtifactRecord:
         from ..artifacts import artifact_ready_for
 
-        record = await asyncio.to_thread(
+        record = await write_off_loop(
             service.show,
             session_id,
             Path(workspace),

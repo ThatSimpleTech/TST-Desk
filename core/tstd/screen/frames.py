@@ -8,13 +8,13 @@ honours for artifacts.
 
 from __future__ import annotations
 
-import asyncio
 import base64
 import struct
 import uuid
 from pathlib import Path
 from typing import Any
 
+from ..data_writes import write_off_loop
 from ..protocol import ScreenFrame
 
 _SCREENS = "screens"
@@ -57,7 +57,7 @@ async def persist_screen_frame(
     persist = persist_dir_of(session)
     path = ""
     if persist is not None:
-        path = await asyncio.to_thread(_write_pair, persist / _SCREENS, png)
+        path = await write_off_loop(_write_pair, persist / _SCREENS, png)
         log = getattr(session, "event_log", None)
         add = getattr(log, "add", None) if log is not None else None
         session_id = getattr(session, "id", None)

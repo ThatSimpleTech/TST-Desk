@@ -163,6 +163,7 @@ from .data_version import (
     set_read_only,
     stamped_format,
 )
+from .data_writes import settle_data_writes, tracked, write_off_loop
 from .desktop import (
     AccessibilityDriver,
     DesktopDriver,
@@ -1465,8 +1466,6 @@ class Daemon:
         # (Windows CI). One asyncio lock per session keeps jsonl in seq
         # order.
         self._event_persist_locks: dict[str, asyncio.Lock] = {}
-        # Event writes in flight; the stop waits them out (see _on_session_event).
-        self._event_writes: set[asyncio.Task[AppendResult]] = set()
         # TD-5129: the full-text index the rail and session_search read,
         # fed from the same redacted events events.jsonl gets.
         self._session_index = SessionIndex(self.data_dir)
@@ -3647,9 +3646,10 @@ class Daemon:
             await reap_shutdown_distill(distill, flight)
             await phases.run("provider", self._close_provider_clients())
             # Last: every step above may still log an event or change a chat's
-            # row, and no write of either may land after run() returns. A loop
-            # cancelled above may have left its last event in a write's thread.
-            await phases.run("event_writes", self._settle_event_writes())
+            # row, and no write into the data folder may land after run()
+            # returns. A loop or task cancelled above may have left one in its
+            # thread (see data_writes).
+            await phases.run("data_writes", settle_data_writes())
             # TD-5129: write any reply text still buffered, then let go of the
             # file. After the last event write, so none opens it again.
             await phases.run("session_index", asyncio.to_thread(self._close_session_index))
@@ -3933,7 +3933,7 @@ class Daemon:
                     # Re-checked after the read: a chat used meanwhile is
                     # indexed by its own revive and live log (review).
                     if sid in self._restore_pending and loaded is not None and loaded.events:
-                        await asyncio.to_thread(self._session_index.catch_up, sid, loaded.events)
+                        await write_off_loop(self._session_index.catch_up, sid, loaded.events)
                         caught += 1
             except Exception:
                 # One chat that cannot be read must not stop the rest.
@@ -4020,7 +4020,7 @@ class Daemon:
         if loaded is not None and loaded.events:
             # TD-5129: index what the last process logged but never
             # indexed (a crash mid-reply, or a log older than the index).
-            await asyncio.to_thread(self._session_index.catch_up, record.session_id, loaded.events)
+            await write_off_loop(self._session_index.catch_up, record.session_id, loaded.events)
             self._start_step("indexed a chat")
         root, worktree = record_root(record.workspace_path, record.worktree)
         if worktree is not None and not worktree.filled:
@@ -4332,11 +4332,6 @@ class Daemon:
             await asyncio.to_thread(self._session_index.observe, event)
         return result
 
-    async def _settle_event_writes(self) -> None:
-        """Wait out every event write still in its thread."""
-        while pending := [write for write in self._event_writes if not write.done()]:
-            await asyncio.gather(*pending, return_exceptions=True)
-
     async def _on_session_event(self, event: DaemonEvent, event_log: SessionEventLog) -> None:
         """Write the event to disk and refresh the registry row."""
         session_id = getattr(event, "session_id", None)
@@ -4345,10 +4340,7 @@ class Daemon:
             # this write is in its thread (the stop cancels every chat's loop)
             # must not let the lock go, or the stop return, before the thread
             # has finished writing into the data folder.
-            write = asyncio.create_task(self._persist_event(session_id, event))
-            self._event_writes.add(write)
-            write.add_done_callback(self._event_writes.discard)
-            result = await asyncio.shield(write)
+            result = await tracked(self._persist_event(session_id, event))
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
@@ -6682,7 +6674,7 @@ class Daemon:
         saved_tools = list(sess.loaded_mcp_tools)
 
         async def _snap() -> None:
-            await asyncio.to_thread(
+            await write_off_loop(
                 self._session_persist.save_conversation,
                 sess.id,
                 list(sess.conversation),
@@ -6691,13 +6683,13 @@ class Daemon:
             # once compaction has folded away the calls that used them.
             if sess.loaded_mcp_tools != saved_tools:
                 names = list(sess.loaded_mcp_tools)
-                await asyncio.to_thread(self._session_persist.save_loaded_tools, sess.id, names)
+                await write_off_loop(self._session_persist.save_loaded_tools, sess.id, names)
                 saved_tools[:] = names
 
         sess._conversation_hook = _snap
 
         async def _save_queue(messages: list[QueuedUserMessage]) -> None:
-            await asyncio.to_thread(self._session_persist.save_queue, sess.id, queue_rows(messages))
+            await write_off_loop(self._session_persist.save_queue, sess.id, queue_rows(messages))
 
         sess._queue_hook = _save_queue
         sess._overlay_session = self.desktop_driver.set_overlay_session
@@ -7825,7 +7817,7 @@ class Daemon:
         """Bring a worktree's copy of an untracked config up to the project's file."""
         wt = sess.worktree
         if wt is not None and not wt.config_tracked:
-            await asyncio.to_thread(refresh_config, wt, self.workspace_trust)
+            await write_off_loop(refresh_config, wt, self.workspace_trust)
 
     async def _run_held_setup(self, sess: Session) -> None:
         """Run the ``worktree.setup`` that waited for the trust just given (TD-5126).
@@ -8157,7 +8149,7 @@ class Daemon:
                 "session_not_found",
                 f"Session {session_id!r} not found",
             )
-        record = await asyncio.to_thread(
+        record = await write_off_loop(
             self._artifacts.record,
             session_id,
             title,
