@@ -282,6 +282,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "NetworkConfig.proxy": "A proxy for requests that leave this computer: an http or "
     "https address with its host and port, and no password. A model on this computer "
     "never uses it.",
+    "AuditConfig.forward": "off forwards nothing; jsonl appends each audit row, redacted, "
+    "with its row hash, to audit.jsonl in the data folder (owner-only, rotated by size); "
+    "oslog writes it to this computer's own log. Nothing is sent over the network.",
     "McpToolSearchConfig.mode": "auto holds schemas back past threshold_percent of a tier's "
     "window; always holds them back; off sends them all.",
     "McpToolSearchConfig.threshold_percent": (

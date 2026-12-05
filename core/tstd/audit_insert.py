@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import sqlite3
 from collections.abc import Mapping
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .audit_hash import SCHEMA_CHANGED, row_hash, sign
@@ -14,6 +15,19 @@ from .audit_structure import StructureMismatch, readback_problem
 
 if TYPE_CHECKING:
     from .audit_chain import Chain
+
+
+@dataclass(frozen=True)
+class Committed:
+    """One row a :class:`ChainTx` inserted: its table, rowid and every value stored.
+
+    ``row`` holds the data columns and the chain columns as written. Handed to
+    the audit forward (TD-5422) only once the transaction has committed.
+    """
+
+    table: str
+    rowid: int
+    row: Mapping[str, Any]
 
 
 def _undo_probe(conn: sqlite3.Connection) -> None:
@@ -27,6 +41,8 @@ class ChainTx:
     def __init__(self, chain: Chain, key: IntegrityKey | None) -> None:
         self._chain = chain
         self._key = key
+        #: The rows inserted so far, in order: forwarded after the commit (TD-5422).
+        self.committed: list[Committed] = []
 
     def insert(self, table: str, values: Mapping[str, Any]) -> int:
         """Insert one row, chained; returns its rowid.
@@ -87,6 +103,7 @@ class ChainTx:
         problem = readback_problem(conn, table, rowid, row)
         if problem is not None:
             raise StructureMismatch(problem)
+        self.committed.append(Committed(table, rowid, row))
         return rowid
 
     def _chain_values(
@@ -112,4 +129,6 @@ class ChainTx:
             f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))})",
             tuple(row.values()),
         )
-        return int(cur.lastrowid or rowid)
+        stored = int(cur.lastrowid or rowid)
+        self.committed.append(Committed(table, stored, row))
+        return stored

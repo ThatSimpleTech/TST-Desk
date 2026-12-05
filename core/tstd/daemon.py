@@ -53,6 +53,7 @@ from .attachments import (
 from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
+from .audit_forward import AuditForward
 from .audit_handlers import export_audit, get_audit_rows
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
@@ -1456,6 +1457,8 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        # TD-5422: audit.forward, handed to the audit store when it opens.
+        self._audit_forward = AuditForward(self.data_dir, self.config.audit.forward)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -2143,6 +2146,8 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        # TD-5422: rows committed from now on are forwarded as the file says.
+        self._audit_forward.set_mode(self.config.audit.forward)
         if reconnect_mcp and self.config.network != network_before:
             # MCP clients and stdio children took the old settings when they
             # started: start them again (review of TD-5424). Provider
@@ -3137,10 +3142,12 @@ class Daemon:
         # UPGRADE-02: a newer version's folder keeps the log in memory, so no
         # migration or write ever reaches its audit.db.
         if read_only() is not None:
-            return AuditStore(MEMORY)
-        store, self._audit_recovery = open_audit_store(
-            self.data_dir, earlier_version=self._earlier_format
-        )
+            store = AuditStore(MEMORY)
+        else:
+            store, self._audit_recovery = open_audit_store(
+                self.data_dir, earlier_version=self._earlier_format
+            )
+        store.set_forward(self._audit_forward)  # TD-5422
         return store
 
     async def _check_audit_chain(self) -> DiagnosticCheck:
@@ -3701,6 +3708,7 @@ class Daemon:
         if self._audit_writer is not None:
             await phases.run("audit", self._audit_writer.close())
             self._audit_writer = None
+        self._audit_forward.close()
 
         # TD-5129: write any reply text still buffered, then let go of the file.
         await phases.run("session_index", asyncio.to_thread(self._close_session_index))

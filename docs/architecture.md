@@ -117,6 +117,20 @@ not checked and records in memory as before; Doctor's in-memory row, the view's 
 usage export's gate still fail while the note names a set-aside. A log at a known version whose
 structure differs is still set aside as tampered.
 
+**Forwarding with no server (TD-5422).** `audit.forward` in config.yaml (`off`, the default;
+`jsonl`; `oslog`) sends every committed row on as well (`core/tstd/audit_forward.py`).
+`ChainTx` collects each row it inserted, chain columns included (`audit_insert.Committed`), and
+`Chain.transaction` hands them to the store's forward only after `COMMIT` returns, still under
+the chain lock, so they leave in chain order and a rolled-back write forwards nothing. A row
+goes out as one JSON object: its table, rowid, data columns passed through `redact_structure`
+(as the export), `redacted`, and its stored `prev_hash`, `row_hash`, `mac` and `key_id`. `jsonl`
+appends it to `audit.jsonl` beside `audit.db` (0600, rotated at 10 MiB to `audit.jsonl.1`);
+`oslog` writes it to the local syslog UNIX socket on Linux and macOS, or the Application event
+log through advapi32 on Windows (`core/tstd/audit_forward_os.py`): no address, UDP or TCP. A
+forward that fails is counted and logged without row content; it never raises into the write.
+The daemon makes one `AuditForward`, hands it to every store it opens (`set_forward`, kept
+across a set-aside's new connection) and applies the key at start and on every config reload.
+
 **The host (`shell/`)** manages the window and the daemon process lifecycle: it resolves the
 `tstd` binary, attaches when `port.json` names a live listener, and otherwise spawns with
 `--data-dir` and `--parent-pid`. It probes the handshake and
