@@ -68,6 +68,9 @@ NEVER_FOR_MACHINES = frozenset(
         "get_config_editor",
         "set_config_value",
         "reset_config_value",
+        # TD-5425: a support bundle is this computer's Doctor report, settings and logs.
+        "plan_support_bundle",
+        "save_support_bundle",
     }
 )
 
@@ -358,6 +361,16 @@ GRANTED = frozenset({"mcp_servers"})
 
 def _code(refusal: str | None) -> str | None:
     return None if refusal is None else json.loads(refusal)["code"]
+
+
+def test_a_support_bundle_is_planned_and_saved_on_the_computer_only() -> None:
+    """TD-5425: loopback-only, like the audit export: a phone or another computer is refused."""
+    for frame in (_msg("plan_support_bundle"), _msg("save_support_bundle", plan_id="p1")):
+        assert frame.type in LOOPBACK_VERBS
+        for peer in (PHONE_VIEWER, PHONE_PLAIN, MACHINE, PLAIN_REMOTE):
+            refusal = check(frame, peer, bridged=False, grants=GRANTED)
+            assert _code(refusal) == "loopback_only", (frame.type, peer)
+        assert check(frame, LOOPBACK_PLAIN, bridged=False) is None
 
 
 def test_mcp_verbs_need_the_phone_permission() -> None:

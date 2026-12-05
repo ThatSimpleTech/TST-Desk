@@ -1366,6 +1366,17 @@ export interface ExportAudit extends ClientMessage {
   filters?: AuditFilters;
 }
 
+/** TD-5425: ask what a support bundle will hold; loopback-only. */
+export interface PlanSupportBundle extends ClientMessage {
+  type: "plan_support_bundle";
+}
+
+/** TD-5425: save the bundle that plan showed, to the daemon's exports folder; loopback-only. */
+export interface SaveSupportBundle extends ClientMessage {
+  type: "save_support_bundle";
+  plan_id: string;
+}
+
 /** List artifacts persisted with a session (TD-3201). */
 export interface ListArtifacts extends ClientMessage {
   type: "list_artifacts";
@@ -1422,6 +1433,8 @@ export interface ListJobs extends ClientMessage {
  *  also gets one `code_feed` per paired computer the hub has a copy of. */
 export interface GetCodeFeed extends ClientMessage {
   type: "get_code_feed";
+  /** TD-5442: the feed `rev` already held; the reply is then only what changed. */
+  since?: string | null;
 }
 
 /** Create or replace a scheduled job from draft fields (TD-3805, TD-3810).
@@ -1673,6 +1686,8 @@ export type ClientMessageUnion =
   | ExportUsage
   | GetAuditRows
   | ExportAudit
+  | PlanSupportBundle
+  | SaveSupportBundle
   | ListArtifacts
   | OpenArtifact
   | ReadArtifactChunk
@@ -3328,6 +3343,29 @@ export interface AuditExported extends DaemonEvent {
   chain: AuditChainCheck;
 }
 
+/** TD-5425: one file of a support bundle. */
+export interface SupportBundleEntry {
+  name: string;
+  what: string;
+  size_bytes: number;
+}
+
+/** TD-5425: what the support bundle will hold, before it is saved. */
+export interface SupportBundlePlan extends DaemonEvent {
+  type: "support_bundle_plan";
+  seq: number;
+  plan_id: string;
+  entries: SupportBundleEntry[];
+}
+
+/** TD-5425: where the support bundle landed, and its size. */
+export interface SupportBundleSaved extends DaemonEvent {
+  type: "support_bundle_saved";
+  seq: number;
+  path: string;
+  size_bytes: number;
+}
+
 /** Attach asked for a seq the on-disk window dropped (TD-2901).
  *  Connection-scoped: seq is fixed at 1 and does not belong to the
  *  session log. The client jumps lastSeq to earliest_seq-1 so replay
@@ -4061,6 +4099,8 @@ export interface CodeFeedCard {
   next?: string;
   needs_you?: string;
   updated?: string | null;
+  /** TD-5442: the feed version this card last changed at. */
+  rev?: number | null;
 }
 
 /** One line of `events.jsonl` (TD-5440). */
@@ -4092,6 +4132,15 @@ export interface CodeFeed extends DaemonEvent {
   machine?: string | null;
   machine_name?: string | null;
   unsupported?: boolean;
+  /** TD-5442: this feed's version (`<epoch>.<n>`). */
+  rev?: string | null;
+  events_rev?: number | null;
+  /** TD-5442: set on a delta: only what changed since the feed `base`. */
+  base?: string | null;
+  /** On a delta: every card's id in order; a card not named is gone. */
+  card_ids?: string[] | null;
+  /** On a delta: keep the first `events_total` of (new events + held events); null: `events` is whole. */
+  events_total?: number | null;
 }
 
 export interface GoogleStatus extends DaemonEvent {
@@ -4193,6 +4242,8 @@ export type DaemonEventUnion =
   | UsageExported
   | AuditRows
   | AuditExported
+  | SupportBundlePlan
+  | SupportBundleSaved
   | LogTrimmed
   | ConversationHistory
   | ArtifactReady

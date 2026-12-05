@@ -122,7 +122,8 @@ def test_store_exposes_no_update_methods(store: AuditStore) -> None:
     """TD-5420 adds ``verify_chain``: it reads the log (and may insert the
     chain's genesis rows); it changes no row. ``begin_closing`` (round 8) only
     makes the store wait briefly on a lock from then on. ``was_kept`` (round
-    10) only says whether a failed write was kept for retry."""
+    10) only says whether a failed write was kept for retry. ``set_forward``
+    (TD-5422) only says where committed rows are copied besides audit.db."""
     public = [m for m in dir(store) if not m.startswith("_")]
     assert public == [
         "append_approval",
@@ -142,6 +143,7 @@ def test_store_exposes_no_update_methods(store: AuditStore) -> None:
         "open_default",
         "record_session_attach",
         "schema_version",
+        "set_forward",
         "verify_chain",
         "was_kept",
     ]

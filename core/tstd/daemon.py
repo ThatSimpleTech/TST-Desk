@@ -39,6 +39,7 @@ from . import (
     keychain_mcp,
     managed_guard,
     network_trust,
+    support_bundle,
 )
 from .abortable import TurnAborted, call_until_abort
 from .approval_record import TST_DESK, Approver, Via, approver_of
@@ -53,7 +54,8 @@ from .attachments import (
 from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
-from .audit_handlers import export_audit, get_audit_rows
+from .audit_forward import AuditForward
+from .audit_handlers import chain_status, export_audit, get_audit_rows
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -65,6 +67,7 @@ from .audit_queries import (
 )
 from .audit_spend import unreadable_files
 from .audit_tamper import read_lost_at_quit, read_notes
+from .audit_wire import AuditChainCheck
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -163,6 +166,7 @@ from .data_version import (
     set_read_only,
     stamped_format,
 )
+from .data_writes import settle_data_writes, tracked, write_off_loop
 from .desktop import (
     AccessibilityDriver,
     DesktopDriver,
@@ -462,6 +466,7 @@ from .protocol import (
     PhonePermissionLapsed,
     PhonePermissionState,
     PlanDataBackup,
+    PlanSupportBundle,
     PolicyRules,
     PresetReadiness,
     PresetRoles,
@@ -492,6 +497,7 @@ from .protocol import (
     SaveJob,
     SaveJobTemplate,
     SaveMemory,
+    SaveSupportBundle,
     ScanLocalServers,
     SearchSessions,
     SendQueued,
@@ -544,6 +550,9 @@ from .protocol import (
     StopTurn,
     StoreRecovered,
     SubmitLineComments,
+    SupportBundleEntry,
+    SupportBundlePlan,
+    SupportBundleSaved,
     SwitchPreset,
     TestEmail,
     TestModel,
@@ -678,7 +687,7 @@ from .session_lifecycle import (
     reload_session_policy,
     rename_session,
 )
-from .session_persist import LoadedSession, LogTail, SessionPersist
+from .session_persist import AppendResult, LoadedSession, LogTail, SessionPersist
 from .session_search_handler import search_sessions_reply
 from .session_stars import load_session_stars, save_session_stars
 from .session_store import SessionRecord, SessionStore
@@ -1456,6 +1465,8 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        # TD-5422: audit.forward, handed to the audit store when it opens.
+        self._audit_forward = AuditForward(self.data_dir, self.config.audit.forward)
         self._session_persist = SessionPersist(
             self.data_dir,
             log_max_events=self.config.session.log_max_events,
@@ -1491,6 +1502,8 @@ class Daemon:
         self._audit_writer: AuditWriter | None = None
         # TD-5399: the backup the person was shown, which continue copies.
         self._backup_plan: data_backup.BackupPlan | None = None
+        # TD-5425: the support bundle the person was shown, which saving writes.
+        self._support_plan: support_bundle.BundlePlan | None = None
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
         # PERF-02: (state, event_count) a revive would give each waiting chat,
@@ -2143,6 +2156,8 @@ class Daemon:
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
         network_trust.apply(self.config.network.ca_file, self.config.network.proxy)
+        # TD-5422: rows committed from now on are forwarded as the file says.
+        self._audit_forward.set_mode(self.config.audit.forward)
         if reconnect_mcp and self.config.network != network_before:
             # MCP clients and stdio children took the old settings when they
             # started: start them again (review of TD-5424). Provider
@@ -3137,10 +3152,12 @@ class Daemon:
         # UPGRADE-02: a newer version's folder keeps the log in memory, so no
         # migration or write ever reaches its audit.db.
         if read_only() is not None:
-            return AuditStore(MEMORY)
-        store, self._audit_recovery = open_audit_store(
-            self.data_dir, earlier_version=self._earlier_format
-        )
+            store = AuditStore(MEMORY)
+        else:
+            store, self._audit_recovery = open_audit_store(
+                self.data_dir, earlier_version=self._earlier_format
+            )
+        store.set_forward(self._audit_forward)  # TD-5422
         return store
 
     async def _check_audit_chain(self) -> DiagnosticCheck:
@@ -3494,6 +3511,87 @@ class Daemon:
     def skip_all_approvals(self, enabled: bool) -> None:
         self._skip_all_saved = enabled
 
+    async def _plan_support_bundle(self) -> str:
+        """Build the support bundle now and keep it; answer with what it holds (TD-5425)."""
+        try:
+            plan = await self._build_support_bundle()
+        except OSError as e:
+            return build_error(
+                "support_bundle_failed",
+                f"The support bundle could not be put together: {e}",
+                in_reply_to="plan_support_bundle",
+            )
+        except Exception as e:
+            # Not a generic internal error: the person is told what failed.
+            log.exception("support bundle could not be built")
+            return build_error(
+                "support_bundle_failed",
+                f"The support bundle could not be put together ({type(e).__name__}); "
+                "the log has the details.",
+                in_reply_to="plan_support_bundle",
+            )
+        # Saving writes exactly this: the entries the person saw.
+        self._support_plan = plan
+        return SupportBundlePlan(
+            plan_id=plan.plan_id,
+            entries=[
+                SupportBundleEntry(name=e.name, what=e.what, size_bytes=len(e.data))
+                for e in plan.entries
+            ],
+        ).model_dump_json()
+
+    async def _build_support_bundle(self) -> support_bundle.BundlePlan:
+        # TD-5425 review: no device named, and the workspace in plain words.
+        report = await self._diagnostics_report(devices_named=False)
+        chain: AuditChainCheck | Exception
+        try:
+            chain = await chain_status(self._read_audit, self.data_dir, self._audit_in_memory())
+        except (sqlite3.Error, OSError, RuntimeError) as e:
+            chain = e
+        return await asyncio.to_thread(
+            support_bundle.build,
+            data_dir=self.data_dir,
+            config_path=self.config_path,
+            version=self._version(),
+            report=report,
+            workspace=self._current_workspace(),
+            policy=self.config.managed,
+            chain=chain,
+        )
+
+    async def _save_support_bundle(self, msg: SaveSupportBundle) -> str:
+        """Write the bundle a plan showed, owner-only, to the exports folder (TD-5425)."""
+        plan = self._support_plan
+        if plan is None or plan.plan_id != msg.plan_id:
+            return build_error(
+                "support_bundle_not_planned",
+                "Ask what the support bundle will hold first, then save that one.",
+                in_reply_to=msg.type,
+            )
+        path = support_bundle.bundle_path(self.data_dir / "exports")
+        try:
+            size = await asyncio.to_thread(support_bundle.write_bundle, plan, path)
+        except OSError as e:
+            return build_error(
+                "support_bundle_failed",
+                f"Could not write the support bundle: {e}",
+                in_reply_to=msg.type,
+            )
+        except Exception as e:
+            log.exception("support bundle could not be written")
+            return build_error(
+                "support_bundle_failed",
+                f"Could not write the support bundle ({type(e).__name__}); "
+                "the log has the details.",
+                in_reply_to=msg.type,
+            )
+        self._support_plan = None
+        log.info(
+            "support bundle saved",
+            extra={"extra_fields": {"entries": len(plan.entries), "size_bytes": size}},
+        )
+        return SupportBundleSaved(path=str(path), size_bytes=size).model_dump_json()
+
     async def _handle_data_backup(self, msg: PlanDataBackup | ContinueWithBackup) -> str:
         """Plan, or make, the backup that lets this version carry on (TD-5399)."""
         newer = read_only()
@@ -3644,6 +3742,15 @@ class Daemon:
         finally:
             await reap_shutdown_distill(distill, flight)
             await phases.run("provider", self._close_provider_clients())
+            # Last: every step above may still log an event or change a chat's
+            # row, and no write into the data folder may land after run()
+            # returns. A loop or task cancelled above may have left one in its
+            # thread (see data_writes).
+            await phases.run("data_writes", settle_data_writes())
+            # TD-5129: write any reply text still buffered, then let go of the
+            # file. After the last event write, so none opens it again.
+            await phases.run("session_index", asyncio.to_thread(self._close_session_index))
+            await phases.run("session_store", self._session_store.flush())
             phases.log_if_slow()
         log.info("shutdown complete")
 
@@ -3701,9 +3808,7 @@ class Daemon:
         if self._audit_writer is not None:
             await phases.run("audit", self._audit_writer.close())
             self._audit_writer = None
-
-        # TD-5129: write any reply text still buffered, then let go of the file.
-        await phases.run("session_index", asyncio.to_thread(self._close_session_index))
+        self._audit_forward.close()
 
         await phases.run("desktop", self.desktop_driver.aclose())
         if self.ax_driver is not None:
@@ -3926,7 +4031,7 @@ class Daemon:
                     # Re-checked after the read: a chat used meanwhile is
                     # indexed by its own revive and live log (review).
                     if sid in self._restore_pending and loaded is not None and loaded.events:
-                        await asyncio.to_thread(self._session_index.catch_up, sid, loaded.events)
+                        await write_off_loop(self._session_index.catch_up, sid, loaded.events)
                         caught += 1
             except Exception:
                 # One chat that cannot be read must not stop the rest.
@@ -4013,7 +4118,7 @@ class Daemon:
         if loaded is not None and loaded.events:
             # TD-5129: index what the last process logged but never
             # indexed (a crash mid-reply, or a log older than the index).
-            await asyncio.to_thread(self._session_index.catch_up, record.session_id, loaded.events)
+            await write_off_loop(self._session_index.catch_up, record.session_id, loaded.events)
             self._start_step("indexed a chat")
         root, worktree = record_root(record.workspace_path, record.worktree)
         if worktree is not None and not worktree.filled:
@@ -4216,13 +4321,36 @@ class Daemon:
         its reply still goes through the reply funnel's scrub.
         """
         try:
-            local = await self._code_feed.wire(feed, peer=False)
-            remote = await self._code_feed.wire(feed, peer=True)
-            await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
+            targets = []
+            for conn in self.ws_server.viewer_connections():
+                peer = self.ws_server.peer_view(conn)
+                targets.append((conn, (peer.remote, peer.feed_delta)))
+            if not any(wants_delta for _conn, (_remote, wants_delta) in targets):
+                # No viewer applies deltas: the whole feed to every viewer, as before.
+                local = await self._code_feed.wire(feed, peer=False)
+                remote = await self._code_feed.wire(feed, peer=True)
+                await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
+                return
+            # A viewer that applies deltas (hello feature code_feed_delta) gets only what
+            # changed since the version last pushed; any other the whole feed (TD-5442).
+            # A window gets the folder's path, a phone not.
+            base = self._code_feed.push_base
+            frames: dict[tuple[bool, bool], str] = {}
+            for _conn, (remote_peer, wants_delta) in targets:
+                if (remote_peer, wants_delta) not in frames:
+                    delta = (
+                        await self._code_feed.wire_delta(base, peer=remote_peer)
+                        if wants_delta
+                        else None
+                    )
+                    frames[(remote_peer, wants_delta)] = delta or await self._code_feed.wire(
+                        feed, peer=remote_peer
+                    )
+            await self.ws_server.deliver((conn, frames[key]) for conn, key in targets)
         except Exception:
             log.exception("failed to push the code feed")
 
-    async def _handle_get_code_feed(self, connection: Any) -> str:
+    async def _handle_get_code_feed(self, connection: Any, since: str | None = None) -> str:
         """This computer's feed; a viewer also gets each paired computer's copy.
 
         A phone or another computer gets it without the folder's path.
@@ -4232,9 +4360,9 @@ class Daemon:
             for payload in self.hub.bridge.cached_feeds():
                 with contextlib.suppress(websockets.exceptions.ConnectionClosed):
                     await self.ws_server.push(connection, payload)
-        feed = await self._code_feed.snapshot()
-        return await self._code_feed.wire(
-            feed, peer=peer is not None and (peer.remote or peer.machine)
+        # TD-5442: a client that names the version it holds gets only what changed since.
+        return await self._code_feed.reply(
+            since, peer=peer is not None and (peer.remote or peer.machine)
         )
 
     async def _push_job_list(self) -> None:
@@ -4293,17 +4421,24 @@ class Daemon:
                 return
             await asyncio.sleep(self._parent_poll_interval)
 
+    async def _persist_event(self, session_id: str, event: DaemonEvent) -> AppendResult:
+        """Append *event* to its chat's log and the search index, in seq order."""
+        persist_lock = self._event_persist_locks.setdefault(session_id, asyncio.Lock())
+        async with persist_lock:
+            result = await asyncio.to_thread(self._session_persist.append_event, session_id, event)
+            # Under the same lock, so the index sees seq order too.
+            await asyncio.to_thread(self._session_index.observe, event)
+        return result
+
     async def _on_session_event(self, event: DaemonEvent, event_log: SessionEventLog) -> None:
         """Write the event to disk and refresh the registry row."""
         session_id = getattr(event, "session_id", None)
         if isinstance(session_id, str) and session_id:
-            persist_lock = self._event_persist_locks.setdefault(session_id, asyncio.Lock())
-            async with persist_lock:
-                result = await asyncio.to_thread(
-                    self._session_persist.append_event, session_id, event
-                )
-                # Under the same lock, so the index sees seq order too.
-                await asyncio.to_thread(self._session_index.observe, event)
+            # Its own task, waited on through a shield: a loop cancelled while
+            # this write is in its thread (the stop cancels every chat's loop)
+            # must not let the lock go, or the stop return, before the thread
+            # has finished writing into the data folder.
+            result = await tracked(self._persist_event(session_id, event))
             if result.trimmed:
                 await event_log.drop_before(result.earliest_seq)
                 await self._keep_task_list_on_disk(session_id, event_log)
@@ -5683,7 +5818,7 @@ class Daemon:
             return await self._handle_list_jobs()
 
         if isinstance(msg, GetCodeFeed):
-            return await self._handle_get_code_feed(_connection)
+            return await self._handle_get_code_feed(_connection, msg.since)
 
         if isinstance(msg, SaveJob):
             return await self._handle_save_job(msg)
@@ -6183,6 +6318,13 @@ class Daemon:
         if isinstance(msg, ExportAudit):
             return await export_audit(msg, self._read_audit, self.data_dir, self._audit_in_memory())
 
+        # ── A support bundle (TD-5425); loopback-only in peer_policy ──
+        if isinstance(msg, PlanSupportBundle):
+            return await self._plan_support_bundle()
+
+        if isinstance(msg, SaveSupportBundle):
+            return await self._save_support_bundle(msg)
+
         if isinstance(msg, CheckCuPermissions):
             return (await self._cu_permissions_event(first_run=False)).model_dump_json()
 
@@ -6637,7 +6779,7 @@ class Daemon:
         saved_tools = list(sess.loaded_mcp_tools)
 
         async def _snap() -> None:
-            await asyncio.to_thread(
+            await write_off_loop(
                 self._session_persist.save_conversation,
                 sess.id,
                 list(sess.conversation),
@@ -6646,13 +6788,13 @@ class Daemon:
             # once compaction has folded away the calls that used them.
             if sess.loaded_mcp_tools != saved_tools:
                 names = list(sess.loaded_mcp_tools)
-                await asyncio.to_thread(self._session_persist.save_loaded_tools, sess.id, names)
+                await write_off_loop(self._session_persist.save_loaded_tools, sess.id, names)
                 saved_tools[:] = names
 
         sess._conversation_hook = _snap
 
         async def _save_queue(messages: list[QueuedUserMessage]) -> None:
-            await asyncio.to_thread(self._session_persist.save_queue, sess.id, queue_rows(messages))
+            await write_off_loop(self._session_persist.save_queue, sess.id, queue_rows(messages))
 
         sess._queue_hook = _save_queue
         sess._overlay_session = self.desktop_driver.set_overlay_session
@@ -7780,7 +7922,7 @@ class Daemon:
         """Bring a worktree's copy of an untracked config up to the project's file."""
         wt = sess.worktree
         if wt is not None and not wt.config_tracked:
-            await asyncio.to_thread(refresh_config, wt, self.workspace_trust)
+            await write_off_loop(refresh_config, wt, self.workspace_trust)
 
     async def _run_held_setup(self, sess: Session) -> None:
         """Run the ``worktree.setup`` that waited for the trust just given (TD-5126).
@@ -8112,7 +8254,7 @@ class Daemon:
                 "session_not_found",
                 f"Session {session_id!r} not found",
             )
-        record = await asyncio.to_thread(
+        record = await write_off_loop(
             self._artifacts.record,
             session_id,
             title,

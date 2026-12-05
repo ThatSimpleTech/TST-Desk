@@ -20,6 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Protocol
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..notify.email import EmailNotifyError
 from ..protocol import DaemonEvent, ToolCall
@@ -105,7 +106,7 @@ async def deliver_job(
     status, error = await _send_email(deliver, current, text, when)
     stamp_id = current.id
     if started_at is not None:
-        await asyncio.to_thread(_stamp, data_dir, stamp_id, started_at, status, error)
+        await write_off_loop(_stamp, data_dir, stamp_id, started_at, status, error)
 
 
 async def _send_email(

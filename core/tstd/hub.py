@@ -129,6 +129,7 @@ class Hub:
             timings=timings,
             wants_history=lambda connection: ws_server.peer_view(connection).history,
             wants_replay_done=lambda connection: ws_server.peer_view(connection).replay_done,
+            wants_feed_delta=lambda connection: ws_server.peer_view(connection).feed_delta,
         )
 
     # ── connection lifecycle (ws callbacks) ───────────────────────────

@@ -7,7 +7,7 @@
 // because a push missed while disconnected is not replayed.
 
 import { onConnectionState, onEvent, sendToDaemon } from "./connection-status.svelte.js";
-import { feedKey } from "./code-feed";
+import { THIS_COMPUTER, applyDelta, feedKey } from "./code-feed";
 import { hub } from "./hub.svelte.js";
 import type { CodeFeed, DaemonEventUnion } from "./protocol";
 
@@ -59,15 +59,24 @@ export function refreshCodeFeed(): boolean {
   return askForFeed();
 }
 
-function askForFeed(): boolean {
-  const sent = sendToDaemon({ type: "get_code_feed" });
+function askForFeed(since?: string | null): boolean {
+  const sent = sendToDaemon(since ? { type: "get_code_feed", since } : { type: "get_code_feed" });
   codeFeed.loading = sent;
   return sent;
 }
 
 export function reduceCodeFeed(event: DaemonEventUnion): void {
   if (event.type === "code_feed") {
-    codeFeed.feeds = { ...codeFeed.feeds, [feedKey(event)]: event };
+    const key = feedKey(event);
+    // TD-5442: a push may carry only what changed since the version held. One that does not
+    // start from it (a push was missed) asks again: this computer's from the version held,
+    // a paired computer's whole (the hub sends every copy it has).
+    const whole = applyDelta(codeFeed.feeds[key], event);
+    if (whole === null) {
+      askForFeed(key === THIS_COMPUTER ? codeFeed.feeds[key]?.rev : null);
+      return;
+    }
+    codeFeed.feeds = { ...codeFeed.feeds, [key]: whole };
     if ((event.machine ?? null) === null) {
       codeFeed.loading = false;
       codeFeed.outdated = false;

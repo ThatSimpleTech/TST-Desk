@@ -32,6 +32,7 @@ from pydantic import ValidationError
 
 from .boundary_config import WorktreeSection
 from .config import ConfigError, WorktreeConfig
+from .data_writes import write_off_loop
 from .git_raw import GitRawError
 from .logging import get_logger
 from .protocol import SessionWorktreeInfo, WorktreeState
@@ -210,7 +211,7 @@ async def open_worktree(
     )
     notes = [f"Working in a new worktree on {wt.branch}."]
     try:
-        wt.config_tracked = await asyncio.to_thread(carry_config, project, wt.root, trust)
+        wt.config_tracked = await write_off_loop(carry_config, project, wt.root, trust)
         copied = await copy_included(spot.top, Path(project) / INCLUDE_FILE, path, env)
         if copied:
             notes.append(
@@ -379,7 +380,7 @@ async def open_child(parent: Session, child_id: str) -> SessionWorktree:
         prefix=spot.prefix,
         base=spot.head,
     )
-    wt.config_tracked = await asyncio.to_thread(
+    wt.config_tracked = await write_off_loop(
         carry_config, parent.workspace_path, wt.root, parent.trust_store
     )
     return wt

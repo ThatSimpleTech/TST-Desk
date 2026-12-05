@@ -32,9 +32,10 @@ import hashlib
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Protocol
 
 from .audit_hash import (
     HEX64,
@@ -45,7 +46,7 @@ from .audit_hash import (
     lenient_text,
     sign,
 )
-from .audit_insert import ChainTx
+from .audit_insert import ChainTx, Committed
 from .audit_key import Answer, IntegrityKey, known_keys, resolve_key
 from .audit_marker import (
     chain_begun_state,
@@ -106,6 +107,12 @@ SCHEMA_V9 = "\n".join(
 )
 
 
+class Forward(Protocol):
+    """Where committed rows go besides audit.db (TD-5422): ``audit_forward.AuditForward``."""
+
+    def send(self, rows: Sequence[Committed]) -> None: ...
+
+
 class Chain:
     """Chained inserts and verification for one connection. Thread-safe."""
 
@@ -129,6 +136,8 @@ class Chain:
         # Set when a genesis was made for a log never chained: the "chain
         # begun" record is written once that genesis is committed (round 17).
         self._begun_to_record = False
+        #: Where each committed transaction's rows are forwarded (TD-5422); None: nowhere.
+        self.forward: Forward | None = None
 
     # ── Key ────────────────────────────────────────────────────────────
 
@@ -150,19 +159,38 @@ class Chain:
 
     @contextmanager
     def transaction(self) -> Iterator[ChainTx]:
-        """One write transaction; every insert inside it is chained."""
+        """One write transaction; every insert inside it is chained.
+
+        Once it has committed, and only then, its rows are forwarded
+        (TD-5422), still under the lock so they go in the order they were
+        chained. A forward never raises into the write: it is done.
+        """
         key = self._signing_key()
         with self._lock:
             self._begin(key)
             self._conn.execute("BEGIN IMMEDIATE")
+            tx = ChainTx(self, key)
             try:
-                yield ChainTx(self, key)
+                yield tx
                 self._conn.commit()
             except BaseException:
                 # A rollback that fails too must not hide why the write failed.
                 with contextlib.suppress(sqlite3.Error):
                     self._conn.rollback()
                 raise
+            self._forward(tx.committed)
+
+    def _forward(self, rows: Sequence[Committed]) -> None:
+        forward = self.forward
+        if forward is None or not rows:
+            return
+        try:
+            forward.send(rows)
+        except Exception as exc:  # the audit write stands whatever the forward does
+            log.warning(
+                "audit forward failed; the audit log itself is unaffected",
+                extra={"extra_fields": {"rows": len(rows), "error": type(exc).__name__}},
+            )
 
     def data_columns(self, table: str) -> tuple[str, ...]:
         """The columns hashed besides the rowid: fixed in code, never read from the file."""

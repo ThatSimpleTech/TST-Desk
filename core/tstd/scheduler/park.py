@@ -24,6 +24,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from ..protocol import ApprovalRequest, QuestionRequest, ToolResult, TurnComplete
 from ..questions import question_text
@@ -162,8 +163,8 @@ async def park_run(
             "parked_started_at": stamp,
         }
     )
-    await asyncio.to_thread(save_job, data_dir, stamped)
-    await asyncio.to_thread(
+    await write_off_loop(save_job, data_dir, stamped)
+    await write_off_loop(
         append_run,
         data_dir,
         job.id,
@@ -213,11 +214,11 @@ async def skip_if_parked(
         found.append((current.next_run, current.deliver_to))
         return current.model_copy(update=finish_slot(current, now))
 
-    saved = await asyncio.to_thread(transform_job, data_dir, job.id, mutate)
+    saved = await write_off_loop(transform_job, data_dir, job.id, mutate)
     if saved is None or not found:
         return False
     slot, channel = found[-1]
-    recorded = await asyncio.to_thread(
+    recorded = await write_off_loop(
         append_run,
         data_dir,
         job.id,
@@ -399,7 +400,7 @@ async def _settle(
     Delivery happens only when that line was still waiting, so a crash
     between the history rewrite and this save does not send the line twice.
     """
-    disk = await asyncio.to_thread(
+    disk = await write_off_loop(
         _close_and_save,
         data_dir,
         job_id,

@@ -16,6 +16,7 @@ import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
 import { reduceDataBackup } from "./data-backup.svelte.js";
+import { reduceSupportBundle } from "./support-bundle.svelte.js";
 import type {
 	DaemonEventUnion,
 	GithubPhase,
@@ -457,6 +458,7 @@ function applyGoogle(google: {
 function reduce(event: DaemonEventUnion): void {
 	reducePairing(event);
 	reduceDataBackup(event);
+	reduceSupportBundle(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {
 		settings.refreshingCards = false;

@@ -142,6 +142,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "usage_exported", // TD-1706
   "audit_rows", // TD-5421
   "audit_exported", // TD-5421
+  "support_bundle_plan", // TD-5425
+  "support_bundle_saved", // TD-5425
   "log_trimmed", // TD-2901: attach from a rotated seq
   "conversation_history", // TD-5201: what that rotated prefix held
   "artifact_ready", // TD-3201
@@ -237,7 +239,7 @@ export interface ClientOptions {
  *  session_list and sends machine_list. `"history"` (TD-5201) asks attach for
  *  an older chat's earlier messages when its log no longer reaches them. An
  *  older daemon ignores both. */
-export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done"];
+export const HELLO_FEATURES: readonly string[] = ["machines", "history", "local_card", "replay_done", "code_feed_delta"];
 
 /** Sink for all events including connection-state transitions. */
 export interface ClientSink {

@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..data_writes import write_off_loop
 from .protocol import DesktopError
 
 #: The release these tools are built and tested against.
@@ -287,7 +288,7 @@ class AgentDesktopCli:
                 f"(release {PINNED_RELEASE}). It was not run.",
             )
         if self._state_dir is not None:
-            await asyncio.to_thread(self._state_dir.mkdir, mode=0o700, parents=True, exist_ok=True)
+            await write_off_loop(self._state_dir.mkdir, mode=0o700, parents=True, exist_ok=True)
         self._verified = identity
         return binary
 

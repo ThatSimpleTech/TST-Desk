@@ -117,6 +117,20 @@ not checked and records in memory as before; Doctor's in-memory row, the view's 
 usage export's gate still fail while the note names a set-aside. A log at a known version whose
 structure differs is still set aside as tampered.
 
+**Forwarding with no server (TD-5422).** `audit.forward` in config.yaml (`off`, the default;
+`jsonl`; `oslog`) sends every committed row on as well (`core/tstd/audit_forward.py`).
+`ChainTx` collects each row it inserted, chain columns included (`audit_insert.Committed`), and
+`Chain.transaction` hands them to the store's forward only after `COMMIT` returns, still under
+the chain lock, so they leave in chain order and a rolled-back write forwards nothing. A row
+goes out as one JSON object: its table, rowid, data columns passed through `redact_structure`
+(as the export), `redacted`, and its stored `prev_hash`, `row_hash`, `mac` and `key_id`. `jsonl`
+appends it to `audit.jsonl` beside `audit.db` (0600, rotated at 10 MiB to `audit.jsonl.1`);
+`oslog` writes it to the local syslog UNIX socket on Linux and macOS, or the Application event
+log through advapi32 on Windows (`core/tstd/audit_forward_os.py`): no address, UDP or TCP. A
+forward that fails is counted and logged without row content; it never raises into the write.
+The daemon makes one `AuditForward`, hands it to every store it opens (`set_forward`, kept
+across a set-aside's new connection) and applies the key at start and on every config reload.
+
 **The host (`shell/`)** manages the window and the daemon process lifecycle: it resolves the
 `tstd` binary, attaches when `port.json` names a live listener, and otherwise spawns with
 `--data-dir` and `--parent-pid`. It probes the handshake and
@@ -860,6 +874,8 @@ of them except `set_device_trust`, `set_phone_permission`, `add_machine` and `st
 | `export_usage` | — | Write a usage export; the daemon chooses the path and reports it back, so the verb cannot write anywhere the client names (TD-1706). Each row is one model call; a `delegate`, `workflow` task or checker child's names its `worker_id` and `parent_call_id` (TD-5423), empty for the session's own, and for a classifier or judgment call made while classifying a child's call (recorded as the session's own). |
 | `get_audit_rows` | — | One page of the audit log for Settings → Audit (TD-5421): `filters` (`kinds`, among them `approval`; `session_id`, `tool`, `decision_class`, `decision`; `approver`, part of an approver's device kind or name; `allowed_by`, part of the shell allow list entry that let a call run; `since` inclusive and `until` exclusive in Unix seconds), `cursor` (the last page's `next_cursor`, none for the first) and `page_size` (at most 200). Read-only, from `audit.db`, the writes kept in memory and every kept (set-aside) file, each row naming its file. Answered with `audit_rows`; `audit_unreadable` names a file that cannot be read; `bad_request` for a cursor the daemon did not make. Loopback-only (`peer_policy.LOOPBACK_VERBS`): a phone or another computer gets `loopback_only`. Works in read-only mode. |
 | `export_audit` | — | Write every row the `filters` match, headed by the chain check, as `jsonl` or `csv` to the daemon's exports folder (0600), never a path the client names (TD-5421). A broken chain still exports, marked in the header. Answered with `audit_exported`; `export_failed` names a file that cannot be read. Loopback-only, like `get_audit_rows`; `tst audit export` uses it and copies the file out. |
+| `plan_support_bundle` | — | Build a support bundle and say what it holds before anything is saved (TD-5425): the Doctor report, versions, config.yaml as Settings → Configuration shows it, the policy file, the end of each log, the data stamp, the audit chain check and the data folder's file names and sizes, each scrubbed; no chats, audit rows, keys or memory. Doctor names no device and not the open workspace; the logs' pydantic `input_value=` quotes are hidden; a chat's artifacts, the browser profile and each worktree are a file count and a size, no names (worktrees numbered `worktrees/1`, `worktrees/2`, … in sorted order). The daemon keeps the bundle it built. Answered with `support_bundle_plan`. Loopback-only; works in read-only mode. |
+| `save_support_bundle` | — | Write the bundle `plan_id` names, exactly as planned, as a zip to the daemon's exports folder (0600), never a path the client names (TD-5425). Answered with `support_bundle_saved`; `support_bundle_not_planned` when that plan is not the one the daemon holds (none yet, or already saved). Loopback-only; `tst support-bundle` uses both verbs. |
 | `list_artifacts` | yes | List artifacts persisted with the session (TD-3201). Acked with `artifact_list`. |
 | `open_artifact` | yes | Open one artifact by id. Acked with `artifact` (metadata and path, not bytes). Unknown id is a typed error. |
 | `read_artifact_chunk` | yes | Read up to 512 KiB of a file the agent sent (TD-5143), by artifact id and byte offset. Answered with `artifact_chunk`. Only `send_file` artifacts can be read. Forwarded for bridged ids. |
@@ -997,6 +1013,8 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `usage_exported` | connection | Where `export_usage` wrote, and how many rows (TD-1706). |
 | `audit_rows` | connection | One page of `get_audit_rows`, newest first by (time, file, kind, id): `rows`, `next_cursor` (none on the last page), the request's `cursor` echoed, the files read (`sources`) and, on the first page only, `chain`: the hash chain check (`ok`, `broken` with `first_bad`, `unsigned`, `unchecked`) in Doctor's words, with `checked_sources` (audit.db) and `unchecked_sources` (every other file the rows came from; with any, never `ok`) (TD-5421). Each row: `source`, `kind` (`tool_call`, `approval`, `decision`, `judgment`, `hook_run`, `network_egress`, `model_call`), `id`, `ts`, `session_id`, `tool`, `decision_class`, `decision` (the outcome), `allowed_by` (the shell allow list entries that let a tool call run), `approval_outcome`, `approver_kind`, `approver` and `approval_ts` (a tool call's approval, the newest in its file written with that call and naming its row, or an approval row's own), `tool_call_id`, `summary` and `detail` (the table's other columns). Long text is cut at 2,000 characters, saying how much more there is; the export holds it whole. |
 | `audit_exported` | connection | Where `export_audit` wrote, how many rows, and the chain check its header carries (TD-5421). |
+| `support_bundle_plan` | connection | What `plan_support_bundle` built: `plan_id` and each entry's `name` in the zip, `what` it is, and `size_bytes` (TD-5425). |
+| `support_bundle_saved` | connection | Where `save_support_bundle` wrote the zip, and its size (TD-5425). |
 | `log_trimmed` | connection | Attach asked for a seq the on-disk window dropped. Replay continues from `earliest_seq` (TD-2901). |
 | `conversation_history` | connection | After `log_trimmed`, to a hello with `"history"`: the saved conversation's messages from before the window (user, assistant with its tool calls but not their results, compaction summaries), each string redacted and then capped, image bytes never sent; `user_turns` numbers the window's turns from the session's start, `null` with no messages when the two could not be lined up (TD-5201). |
 | `artifact_ready` | session | An artifact was recorded for this session (TD-3201; `kind: "sent_file"` with name, size, sha256, caption and tool call id for a sent file, TD-5143). |

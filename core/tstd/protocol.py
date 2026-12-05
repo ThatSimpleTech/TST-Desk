@@ -1965,6 +1965,28 @@ class ExportAudit(ClientMessage):
     filters: AuditFilters = Field(default_factory=AuditFilters)
 
 
+class PlanSupportBundle(ClientMessage):
+    """Ask what a support bundle will hold before it is saved (TD-5425).
+
+    Loopback-only, like ``export_audit``. The daemon builds every entry now
+    and keeps them; the answer is ``support_bundle_plan``.
+    """
+
+    type: Literal["plan_support_bundle"] = "plan_support_bundle"
+
+
+class SaveSupportBundle(ClientMessage):
+    """Save the support bundle a ``support_bundle_plan`` showed (TD-5425).
+
+    ``plan_id`` names that plan: the zip holds exactly what it listed. As
+    ``export_audit``: written to the daemon's own exports folder, never a
+    path the client names. Loopback-only. The answer is ``support_bundle_saved``.
+    """
+
+    type: Literal["save_support_bundle"] = "save_support_bundle"
+    plan_id: str = Field(min_length=1, max_length=64)
+
+
 class ListArtifacts(ClientMessage):
     """List artifacts persisted with a session (TD-3201).
 
@@ -2078,6 +2100,10 @@ class GetCodeFeed(ClientMessage):
     """
 
     type: Literal["get_code_feed"] = "get_code_feed"
+    # TD-5442: the feed version (``rev``) the client already holds. The reply is then
+    # only what changed since it (``base`` set), or the whole feed when that version is
+    # no longer known. A daemon that predates versions ignores it and sends the whole feed.
+    since: str | None = None
 
 
 class SaveJob(ClientMessage):
@@ -5186,6 +5212,32 @@ class AuditExported(DaemonEvent):
     chain: AuditChainCheck
 
 
+class SupportBundleEntry(BaseModel):
+    """One file of a support bundle: its name in the zip, what it is, and its size (TD-5425)."""
+
+    name: str
+    what: str
+    size_bytes: int = Field(ge=0)
+
+
+class SupportBundlePlan(DaemonEvent):
+    """Response to ``plan_support_bundle`` (TD-5425): what the zip will hold."""
+
+    type: Literal["support_bundle_plan"] = "support_bundle_plan"
+    seq: int = 1
+    plan_id: str
+    entries: list[SupportBundleEntry] = Field(default_factory=list)
+
+
+class SupportBundleSaved(DaemonEvent):
+    """Response to ``save_support_bundle`` (TD-5425): where the zip landed and its size."""
+
+    type: Literal["support_bundle_saved"] = "support_bundle_saved"
+    seq: int = 1
+    path: str
+    size_bytes: int = Field(ge=0)
+
+
 class LogTrimmed(DaemonEvent):
     """Attach asked for a seq the on-disk window has dropped (TD-2901).
 
@@ -5839,6 +5891,8 @@ class CodeFeedCard(BaseModel):
     next: str = ""
     needs_you: str = ""
     updated: str | None = None
+    # TD-5442: the feed version this card last changed at (the counter in its ``rev``).
+    rev: int | None = None
 
 
 class CodeFeedEntry(BaseModel):
@@ -5869,6 +5923,18 @@ class CodeFeed(DaemonEvent):
     copied it from, named by ``machine_name``. ``unsupported`` says that
     computer's TST Desk has no Code feed. ``available`` is false when the
     folder does not exist yet.
+
+    Versions (TD-5442): ``rev`` names this feed (``<epoch>.<n>``, a new epoch
+    each time the daemon starts); ``events_rev`` and each card's ``rev`` are the
+    counter at which the milestone list and that card last changed. With
+    ``base`` set the frame is only what changed since the feed ``base``:
+    ``cards`` holds the new and changed cards, ``card_ids`` every card's id in
+    order (a card not named is gone), and ``events`` the new events, newest
+    first, to put before the ones held, keeping the first ``events_total``;
+    with ``events_total`` null, ``events`` is the whole list. The other fields
+    are whole. Only a client that asked for these with the hello feature
+    ``code_feed_delta`` gets one pushed; a client holding a different version
+    than ``base`` asks ``get_code_feed`` again.
     """
 
     type: Literal["code_feed"] = "code_feed"
@@ -5882,6 +5948,11 @@ class CodeFeed(DaemonEvent):
     machine: str | None = None
     machine_name: str | None = None
     unsupported: bool = False
+    rev: str | None = None
+    events_rev: int | None = None
+    base: str | None = None
+    card_ids: list[str] | None = None
+    events_total: int | None = None
 
 
 # ── Discriminated unions ───────────────────────────────────────────────
@@ -6005,6 +6076,8 @@ ClientMessageT = Annotated[
     | ExportUsage
     | GetAuditRows
     | ExportAudit
+    | PlanSupportBundle
+    | SaveSupportBundle
     | DeleteApiKey
     | ListArtifacts
     | OpenArtifact
@@ -6144,6 +6217,8 @@ DaemonEventT = Annotated[
     | UsageExported
     | AuditRows
     | AuditExported
+    | SupportBundlePlan
+    | SupportBundleSaved
     | LogTrimmed
     | ConversationHistory
     | ArtifactReady
@@ -6303,6 +6378,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "export_usage",
         "get_audit_rows",
         "export_audit",
+        "plan_support_bundle",
+        "save_support_bundle",
         "list_artifacts",
         "open_artifact",
         "read_artifact_chunk",
@@ -6441,6 +6518,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "usage_exported",
         "audit_rows",
         "audit_exported",
+        "support_bundle_plan",
+        "support_bundle_saved",
         "log_trimmed",
         "conversation_history",
         "artifact_ready",

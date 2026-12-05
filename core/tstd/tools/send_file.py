@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..data_writes import write_off_loop
 from ..logging import get_logger
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
@@ -142,7 +143,7 @@ async def _copy_and_announce(
     from ..artifacts import artifact_ready_for
 
     try:
-        records = await asyncio.to_thread(copy)
+        records = await write_off_loop(copy)
     except asyncio.CancelledError:
         gate.cancel()  # the event loop is going away; undo unless indexing began
         raise
