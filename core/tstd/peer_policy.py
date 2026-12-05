@@ -48,6 +48,8 @@ LOCAL_CARD_FEATURE = "local_card"
 # TD-5411: a window that announces finished replies wants ``replay_done``
 # after an attach's replay; a CLI or a script never asks for it.
 REPLAY_DONE_FEATURE = "replay_done"
+# A client that applies Code feed deltas (TD-5442): its pushes carry only what changed.
+CODE_FEED_DELTA_FEATURE = "code_feed_delta"
 
 # What another computer's hub may ask of this one. Each was checked for a
 # way to turn approvals off (DECISIONS TD-5015): presets carry only tier
@@ -236,6 +238,8 @@ class PeerView:
     local_card_asked: bool = False
     # A client that wants ``replay_done`` after each attach's replay (TD-5411).
     replay_done: bool = False
+    # A viewer that applies Code feed deltas (TD-5442).
+    feed_delta: bool = False
 
     @property
     def loopback(self) -> bool:
@@ -267,6 +271,7 @@ def classify(remote: bool, device_kind: DeviceKind | None, features: Iterable[st
         local_card=local_card,
         local_card_asked=local_card_asked,
         replay_done=REPLAY_DONE_FEATURE in wanted,
+        feed_delta=CODE_FEED_DELTA_FEATURE in wanted,
     )
 
 

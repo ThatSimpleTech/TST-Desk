@@ -4306,13 +4306,36 @@ class Daemon:
         its reply still goes through the reply funnel's scrub.
         """
         try:
-            local = await self._code_feed.wire(feed, peer=False)
-            remote = await self._code_feed.wire(feed, peer=True)
-            await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
+            targets = []
+            for conn in self.ws_server.viewer_connections():
+                peer = self.ws_server.peer_view(conn)
+                targets.append((conn, (peer.remote, peer.feed_delta)))
+            if not any(wants_delta for _conn, (_remote, wants_delta) in targets):
+                # No viewer applies deltas: the whole feed to every viewer, as before.
+                local = await self._code_feed.wire(feed, peer=False)
+                remote = await self._code_feed.wire(feed, peer=True)
+                await self.ws_server.broadcast(local, audience="viewers", remote_payload=remote)
+                return
+            # A viewer that applies deltas (hello feature code_feed_delta) gets only what
+            # changed since the version last pushed; any other the whole feed (TD-5442).
+            # A window gets the folder's path, a phone not.
+            base = self._code_feed.push_base
+            frames: dict[tuple[bool, bool], str] = {}
+            for _conn, (remote_peer, wants_delta) in targets:
+                if (remote_peer, wants_delta) not in frames:
+                    delta = (
+                        await self._code_feed.wire_delta(base, peer=remote_peer)
+                        if wants_delta
+                        else None
+                    )
+                    frames[(remote_peer, wants_delta)] = delta or await self._code_feed.wire(
+                        feed, peer=remote_peer
+                    )
+            await self.ws_server.deliver((conn, frames[key]) for conn, key in targets)
         except Exception:
             log.exception("failed to push the code feed")
 
-    async def _handle_get_code_feed(self, connection: Any) -> str:
+    async def _handle_get_code_feed(self, connection: Any, since: str | None = None) -> str:
         """This computer's feed; a viewer also gets each paired computer's copy.
 
         A phone or another computer gets it without the folder's path.
@@ -4322,9 +4345,9 @@ class Daemon:
             for payload in self.hub.bridge.cached_feeds():
                 with contextlib.suppress(websockets.exceptions.ConnectionClosed):
                     await self.ws_server.push(connection, payload)
-        feed = await self._code_feed.snapshot()
-        return await self._code_feed.wire(
-            feed, peer=peer is not None and (peer.remote or peer.machine)
+        # TD-5442: a client that names the version it holds gets only what changed since.
+        return await self._code_feed.reply(
+            since, peer=peer is not None and (peer.remote or peer.machine)
         )
 
     async def _push_job_list(self) -> None:
@@ -5773,7 +5796,7 @@ class Daemon:
             return await self._handle_list_jobs()
 
         if isinstance(msg, GetCodeFeed):
-            return await self._handle_get_code_feed(_connection)
+            return await self._handle_get_code_feed(_connection, msg.since)
 
         if isinstance(msg, SaveJob):
             return await self._handle_save_job(msg)

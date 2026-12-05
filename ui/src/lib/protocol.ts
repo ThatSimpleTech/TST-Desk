@@ -1433,6 +1433,8 @@ export interface ListJobs extends ClientMessage {
  *  also gets one `code_feed` per paired computer the hub has a copy of. */
 export interface GetCodeFeed extends ClientMessage {
   type: "get_code_feed";
+  /** TD-5442: the feed `rev` already held; the reply is then only what changed. */
+  since?: string | null;
 }
 
 /** Create or replace a scheduled job from draft fields (TD-3805, TD-3810).
@@ -4097,6 +4099,8 @@ export interface CodeFeedCard {
   next?: string;
   needs_you?: string;
   updated?: string | null;
+  /** TD-5442: the feed version this card last changed at. */
+  rev?: number | null;
 }
 
 /** One line of `events.jsonl` (TD-5440). */
@@ -4128,6 +4132,15 @@ export interface CodeFeed extends DaemonEvent {
   machine?: string | null;
   machine_name?: string | null;
   unsupported?: boolean;
+  /** TD-5442: this feed's version (`<epoch>.<n>`). */
+  rev?: string | null;
+  events_rev?: number | null;
+  /** TD-5442: set on a delta: only what changed since the feed `base`. */
+  base?: string | null;
+  /** On a delta: every card's id in order; a card not named is gone. */
+  card_ids?: string[] | null;
+  /** On a delta: keep the first `events_total` of (new events + held events); null: `events` is whole. */
+  events_total?: number | null;
 }
 
 export interface GoogleStatus extends DaemonEvent {
