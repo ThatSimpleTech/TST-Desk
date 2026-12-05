@@ -763,7 +763,7 @@ def _delta_from(old: _Version, new: CodeFeed) -> CodeFeed | None:
         cid: (key, rev)
         for cid, key, rev in zip(old.card_ids, old.cards, old.card_revs, strict=True)
     }
-    # A card goes when its content or its version differs (A -> B -> A comes back with a new version).
+    # A card goes when its content or its version differs (A -> B -> A: back with a new version).
     changed = [c for c in new.cards if held.get(c.id) != (_card_key(c), c.rev)]
     old_events = list(old.events)
     new_events = [_event_key(e) for e in new.events]
@@ -788,7 +788,7 @@ def _delta_from(old: _Version, new: CodeFeed) -> CodeFeed | None:
 
 
 def make_delta(old: CodeFeed, new: CodeFeed) -> CodeFeed | None:
-    """*new* as only what changed since *old* (both stamped); None when cards can't be named apart."""
+    """*new* as only what changed since *old* (both stamped); None when two cards are alike."""
     return _delta_from(_version_of(old), new)
 
 
