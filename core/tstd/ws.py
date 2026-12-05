@@ -740,7 +740,7 @@ class WebSocketServer:
         exclude: object | None = None,
         remote_payload: str | None = None,
     ) -> int:
-        """Send one frame to every handshaken client. Returns how many got it.
+        """Send one frame to every handshaken client. Returns how many got a place.
 
         Unlike a session event, which goes to the connections attached to
         that session, this reaches every client that finished the handshake
