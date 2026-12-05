@@ -151,14 +151,25 @@ def _is_token(value: str) -> bool:
 async def _close_client(
     conn: ServerConnection, code: int = 1001, reason: str = "Server shutting down"
 ) -> None:
-    """Close one client without waiting out a peer that never acks."""
+    """Close one client without waiting out a peer that never acks.
+
+    The library's close first waits for the write buffer to drain, with no
+    limit, and only then starts its close timeout: a reader that stopped
+    reading kept it waiting for good (TD-5455 review). Past the same second,
+    the connection is dropped.
+    """
     conn.close_timeout = _SHUTDOWN_CLOSE_SECONDS
     with contextlib.suppress(
         websockets.exceptions.ConnectionClosed,
         websockets.exceptions.ConcurrencyError,
         OSError,
     ):
-        await conn.close(code, reason)
+        try:
+            await asyncio.wait_for(conn.close(code, reason), _SHUTDOWN_CLOSE_SECONDS)
+        except TimeoutError:
+            transport = getattr(conn, "transport", None)
+            if transport is not None:
+                transport.abort()
 
 
 _LOOPBACK_HOSTS = frozenset({"127.0.0.1", "::1", "localhost"})
@@ -476,7 +487,8 @@ class WebSocketServer:
     ) -> int:
         """Send each live connection of one device its own frame (TD-5441).
 
-        A connection that closed meanwhile is skipped. Returns how many got it.
+        A connection that closed meanwhile is skipped. Returns how many got a
+        place in line; the sends finish on their own (TD-5455).
         """
         return await self.deliver(
             (conn, frame_for(conn)) for conn in self.connections_of(device_id)
@@ -817,6 +829,9 @@ class WebSocketServer:
             task.cancel()
         if pending:
             await asyncio.gather(*pending, return_exceptions=True)
+        # A close task cancelled before it ran never left this set.
+        self._closing_behind.clear()
+        self._backlog.clear()
         self._connections.clear()
         self._handshaken.clear()
         self._device_of.clear()

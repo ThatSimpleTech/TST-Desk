@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
+import os
+import socket
 import threading
 import time
 from collections.abc import AsyncIterator
@@ -13,6 +16,7 @@ from typing import Any
 
 import pytest
 import websockets
+import websockets.asyncio.server
 
 from tstd import daemon as daemon_module
 from tstd import ws as ws_module
@@ -654,8 +658,10 @@ async def test_a_reader_too_many_frames_behind_is_closed(
         await asyncio.sleep(0.01)  # the fast reader drains each
     await _sends_done(daemon)
     assert stuck.closed_with == [(1013, "too far behind")]  # once
-    # Each frame is written at once and never drains: past 3, it is closed.
-    assert stuck.sent == ["F0", "F1", "F2"]
+    # Each frame is written at once and never drains: past 3 it is closed. The
+    # one that passed the limit may still be written before the close lands.
+    assert stuck.sent[:3] == ["F0", "F1", "F2"]
+    assert "F4" not in stuck.sent
     assert fast.sent == [f"F{n}" for n in range(5)]
     assert stuck not in daemon.ws_server._send_lines
     assert stuck not in daemon.ws_server._backlog
@@ -720,7 +726,12 @@ async def test_a_reader_within_the_limits_is_never_closed(daemon: Daemon) -> Non
     # The limits as shipped: a slow but reading connection with 200 frames
     # waiting is far past anything measured, and still under them.
     slow = _Conn(drain=0.05)
-    slow.close = None  # type: ignore[attr-defined]  # would raise if called
+    closes: list[tuple[int, str]] = []
+
+    async def close(code: int = 1000, reason: str = "") -> None:
+        closes.append((code, reason))
+
+    slow.close = close  # type: ignore[attr-defined]
     _viewer(daemon, slow)
     deepest = 0
     for n in range(200):
@@ -729,7 +740,7 @@ async def test_a_reader_within_the_limits_is_never_closed(daemon: Daemon) -> Non
     assert deepest > 100  # far behind, and still under the limit
     await _sends_done(daemon)
     assert slow.sent == [f"F{n}" for n in range(200)]
-    assert not daemon.ws_server._closing_behind
+    assert closes == []
 
 
 async def test_the_backlog_counts_each_frame_until_its_send_drains(daemon: Daemon) -> None:
@@ -757,3 +768,52 @@ async def test_stop_ends_the_sends_left_running(tmp_path: Path) -> None:
     await asyncio.sleep(0.02)
     await asyncio.wait_for(server.stop(), 5)
     assert not server._sending
+
+
+async def test_a_push_that_passes_the_limit_closes_a_real_reader_that_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Review: the library's close waits for the write buffer to drain before
+    # its own timeout starts, so a reader that stopped reading kept a
+    # connection closing for good when the frame past the limit was a push
+    # (nothing sent after it to time the close out).
+    monkeypatch.setattr(ws_module, "MAX_QUEUED_FRAMES", 5)
+    server = WebSocketServer(data_dir=tmp_path, ping_interval=0)
+    conns: list[Any] = []
+
+    async def handler(conn: Any) -> None:
+        server._handshaken.add(conn)
+        server._peers[conn] = PeerView(remote=False, machine=False, viewer=True)
+        conn.transport.get_extra_info("socket").setsockopt(
+            socket.SOL_SOCKET, socket.SO_SNDBUF, 4096
+        )
+        conns.append(conn)
+        await conn.wait_closed()
+
+    async with websockets.asyncio.server.serve(handler, "127.0.0.1", 0) as listener:
+        port = listener.sockets[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        key = base64.b64encode(os.urandom(16)).decode()
+        writer.write(
+            (
+                "GET / HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            ).encode()
+        )
+        assert (await reader.readuntil(b"\r\n\r\n")).startswith(b"HTTP/1.1 101")
+        # From here the client never reads again.
+        for _ in range(100):
+            if conns:
+                break
+            await asyncio.sleep(0.01)
+        conn = conns[0]
+        for _ in range(5):
+            await server.broadcast("x" * 100_000)
+        assert server._backlog[conn][0] == 5
+        pushing = asyncio.create_task(server.push(conn, "y" * 100_000))
+        await asyncio.wait_for(conn.wait_closed(), 5)  # on the first fix: never
+        assert not server._closing_behind
+        with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+            await pushing
+        await asyncio.wait_for(asyncio.gather(*server._sending, return_exceptions=True), 5)
+        writer.close()
