@@ -16235,9 +16235,9 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 - [x] Session list and machine list updates, `cu_permissions` and a device's own frames (`send_to_device`) went to one connection after another, so each waited out the drain of the one before it: a viewer whose phone stopped reading held the next viewer's session list up by its whole drain (1.005 s behind a 1.0 s drain). They now go through `deliver`, which builds every frame, then takes every connection's place in its line in one pass, before any send, as a broadcast does (TD-5446), and sends to each connection in its own task. One connection is sent to in place, as a push is.
 - [x] The app-level ping (TD-1716) went to one client after another too, so a reader that stopped reading held every other client's ping up by its drain, long enough for them to call the silence a zombie. Each client is now pinged in its own task, and one still draining its last ping is skipped, so pings never pile up behind it.
-- [ ] A broadcast or delivery still returns once its slowest connection has its frame, so a producer that sends two in a row (two broadcasts, two session-list updates) waits out a slow reader between them, and the second reaches the other connections that much later. Returning sooner takes away the only thing that slows a producer to its slowest reader, so a reader that is alive but slow would collect frames without a bound. Open question (below in the pull request).
+- [x] A broadcast or delivery still returns once its slowest connection has its frame, so a producer that sends two in a row (two broadcasts, two session-list updates) waits out a slow reader between them, and the second reaches the other connections that much later. Returning sooner takes away the only thing that slows a producer to its slowest reader, so a reader that is alive but slow would collect frames without a bound. Open question (below in the pull request). Done in TD-5455.
 
-**Size:** 1 · **Status:** In progress
+**Size:** 1 · **Status:** Done
 
 ### TD-5451 — Scrubber: a private key streamed in chunks, and the last PEM shapes
 
@@ -16251,5 +16251,14 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 
 - [x] `cookie` moves from 0.18.2 to 0.18.3 in `shell/Cargo.lock`, which closes the Dependabot alert. Only Tauri uses the crate, and Tauri builds it without the `private` feature, so private cookie jars, which the advisory is about, were never compiled into the app.
 - [ ] `glib` 0.18.5 (GHSA-wrw7-89jp-8q8g, fixed in 0.20) stays: the fix needs the GTK bindings Tauri 2 builds on to move to 0.20. The shell never uses `VariantStrIter`.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5455 — Server: a producer never waits for its slowest reader
+
+- [x] A broadcast or delivery returned only once its slowest connection had its frame, so a producer sending two in a row waited out a slow reader between them, and the second reached every other connection that much later (2.010 s for two broadcasts behind a reader draining 1.0 s each; the fast reader got the second at 1.005 s). A reader that stopped reading held its producer forever. Each connection's frame is now sent from its own task: the call yields once, so every frame whose turn has come is written before it returns, and only the drains are left running (0.000 s).
+- [x] Nothing then slows a producer to its slowest reader, so each connection's backlog is counted, from a frame's place in line until its send has drained, and a connection more than 256 frames or 16,777,216 characters behind is closed with 1013 ("too far behind"). Its client reconnects and reads its state again. Measured on a busy computer (a session streaming, the Code feed changing every poll): windows and phones on links from 20 down to 0.3 Mbit/s never had more than 2 frames (103,664 characters) waiting, and a phone whose link went silent at most 6 (505,565) before the keepalive dropped it. The characters allow four Code feed frames at their 4 MiB cap.
+- [x] A connection being closed gets no more broadcasts or deliveries (a push to it fails once the close lands); stop() ends the sends left running. The limit counts characters as the frames hold them; a frame with non-ASCII text is up to four times that many bytes on the wire.
+- [x] A pushed list can now reach a window before the reply to a request it sent after that push was made, as the send line already allows (a reply never goes ahead of an older push). The window, phone and CLI take these frames in any order; tests in `client.test.ts` and `machines.test.ts`.
 
 **Size:** 1 · **Status:** Done

@@ -144,6 +144,24 @@ async def _rows_with(hub: ClientConnection, sid: str) -> dict[str, Any]:
     return await _until(hub, lambda f: f["type"] == "session_list" and sid in _ids(f))
 
 
+async def _reply_and_rows(
+    hub: ClientConnection, reply: str, sid: str
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The *reply* frame and a session_list naming *sid*, in whichever order they come."""
+    got: dict[str, dict[str, Any]] = {}
+
+    def both(f: dict[str, Any]) -> bool:
+        assert f["type"] != "error", f
+        if f["type"] == reply:
+            got.setdefault("reply", f)
+        elif f["type"] == "session_list" and sid in _ids(f):
+            got.setdefault("rows", f)
+        return len(got) == 2
+
+    await _until(hub, both)
+    return got["reply"], got["rows"]
+
+
 def _for(sid: str, kind: str) -> Callable[[dict[str, Any]], bool]:
     return lambda f: f.get("session_id") == sid and f["type"] in (kind, "error")
 
@@ -237,9 +255,11 @@ async def test_self_pairing_shows_every_row_twice_and_the_remote_copy_survives(
         sid = await _open(hub, tmp_path / "ws")
         mch = await _pair(hub, a)
         remote = f"{sid}:{mch}"
-        listing = await ask(hub, {"type": "list_machines"}, "machine_list")
+        # The pushed rows may come before the reply or after it (TD-5455).
+        await hub.send(json.dumps({"type": "list_machines"}))
+        listing, rows = await _reply_and_rows(hub, "machine_list", remote)
         assert listing["machines"][0]["same_computer"] is True
-        await _rows_with(hub, remote)
+        assert remote in _ids(rows)
 
         await hub.send(json.dumps({"type": "attach", "session_id": remote, "from_seq": 1}))
         await _until(hub, _for(remote, "session_state"))
