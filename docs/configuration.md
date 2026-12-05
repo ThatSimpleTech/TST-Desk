@@ -1687,6 +1687,50 @@ are not contacted. The
 `SSL_CERT_FILE` environment variable still works when the daemon is started
 from a shell; `network.ca_file` is the way that also reaches the desktop app.
 
+### `audit`
+
+Where the audit log is forwarded besides `audit.db` (TD-5422), for an
+organisation that collects logs with an agent already on the computer. There
+is no server: TST Desk writes a file or this computer's own log, and nothing
+is sent over the network.
+
+<!-- verify: model -->
+```yaml
+audit:
+  forward: jsonl   # off | jsonl | oslog
+```
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `forward` | `off`, `jsonl` or `oslog` | `off` | `off` forwards nothing: no file, no OS log entry. `jsonl` appends every row written to `audit.db` to `audit.jsonl` in the data folder, beside `audit.db`, one JSON object per line. The file is created owner-only (0600) and made 0600 again whenever it is opened; when a line would take it past 10 MiB it is renamed `audit.jsonl.1` (the one kept before is removed) and a new one is started. `oslog` writes each row as one entry in this computer's own log: the local syslog socket on Linux (`/dev/log`, read by the journal: `journalctl -t tst-desk-audit`) and macOS (`/var/run/syslog`, the system log), and the Application event log on Windows (source `TST Desk`; the source is not registered, so Event Viewer says the event's description was not found and shows the row after that). |
+
+Each row is forwarded right after it is committed to `audit.db`, never before,
+and only if it was: a write that fails forwards nothing. One forwarded row:
+
+```json
+{"table": "tool_calls", "rowid": 7, "row": {"session_id": "…", "name": "shell", "arguments": "…", "ts": 1764000000.0, "…": "…"}, "prev_hash": "…", "row_hash": "…", "mac": "…", "key_id": "…", "redacted": false}
+```
+
+`row` is the row's columns as stored, every text passed through the credential
+redactor (as the audit export does), and `redacted` says whether that changed
+any of them. `prev_hash`, `row_hash`, `mac` and `key_id` are the row's hash
+chain columns as stored: `row_hash` is the one `audit.db` holds for that table
+and row, each row's `prev_hash` is the `row_hash` of the row before it in the
+same table, and when `redacted` is false, `row_hash` is SHA-256 of `prev_hash`,
+a newline and the canonical JSON of `rowid` and `row` (NULL columns left out),
+so a line can be checked on its own. On the syslog socket an entry is
+`<14>tst-desk-audit[<pid>]: ` followed by the same JSON. An entry longer than
+the OS log takes is cut or refused by it; `jsonl` carries every row whole.
+
+A forward that fails (a full disk, no log socket, a data folder written by a
+newer TST Desk, which this version does not change) never stops or undoes the
+audit write: the row stays in `audit.db`, the rows not forwarded are counted,
+and the daemon's log gets a warning naming the mode and the error, never a
+row's content (once while it keeps failing, and a line when it works again).
+A change from Settings applies to the next row; a hand edit takes effect at
+the next start, or sooner when a Settings change re-reads the file. A managed
+policy can pin it (`lock: {audit.forward: jsonl}`).
+
 ### The audit log's integrity key (no setting)
 
 Nothing in `config.yaml` turns the audit log's hash chain off or moves its key

@@ -329,6 +329,10 @@ _OUTBOUND_CAPABLE = {
         "the cu-agent.sock AF_UNIX server in the data dir, plus a liveness "
         "connect to that same path; no network address is involved"
     ),
+    "audit_forward_os.py": (
+        "TD-5422: audit.forward oslog writes each row to this computer's syslog "
+        "socket (AF_UNIX /dev/log or /var/run/syslog); no network address is involved"
+    ),
     "desktop/host_probe.py": (
         "dials only cu-agent.sock (AF_UNIX) in the data dir or TST_CU_AGENT_SOCK; "
         "no network address is involved"

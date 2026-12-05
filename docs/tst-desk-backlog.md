@@ -15942,10 +15942,10 @@ Approvals are recorded in a chained `approvals` table (schema v10, the manager's
 
 ### TD-5422 — The audit log forwarded with no server (ENTERPRISE-02)
 
-- [ ] `audit.forward: off | jsonl | oslog`, off by default: a rotating 0600 `audit.jsonl` of redacted rows with their row hashes, or the OS log.
-- [ ] Nothing is sent over the network.
+- [x] `audit.forward: off | jsonl | oslog`, off by default: a rotating 0600 `audit.jsonl` of redacted rows with their row hashes, or the OS log. Every row committed to audit.db is forwarded right after the commit as one JSON object (its columns redacted as the export does, with its stored `prev_hash`, `row_hash`, `mac` and `key_id`), appended to `audit.jsonl` beside audit.db (0600, rotated at 10 MiB to `audit.jsonl.1`) or written to the OS log (the local syslog socket on Linux and macOS, the Application event log on Windows); a failed forward is counted and logged and never stops the audit write.
+- [x] Nothing is sent over the network. The OS log is reached through a UNIX socket or the Windows API only; tests fail any IPv4 or IPv6 connect or send while both modes forward.
 
-**Size:** 3 · **Status:** Ready
+**Size:** 3 · **Status:** Done
 
 ### TD-5425 — A support bundle (DOCS-13)
 
