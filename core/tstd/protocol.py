@@ -1965,6 +1965,28 @@ class ExportAudit(ClientMessage):
     filters: AuditFilters = Field(default_factory=AuditFilters)
 
 
+class PlanSupportBundle(ClientMessage):
+    """Ask what a support bundle will hold before it is saved (TD-5425).
+
+    Loopback-only, like ``export_audit``. The daemon builds every entry now
+    and keeps them; the answer is ``support_bundle_plan``.
+    """
+
+    type: Literal["plan_support_bundle"] = "plan_support_bundle"
+
+
+class SaveSupportBundle(ClientMessage):
+    """Save the support bundle a ``support_bundle_plan`` showed (TD-5425).
+
+    ``plan_id`` names that plan: the zip holds exactly what it listed. As
+    ``export_audit``: written to the daemon's own exports folder, never a
+    path the client names. Loopback-only. The answer is ``support_bundle_saved``.
+    """
+
+    type: Literal["save_support_bundle"] = "save_support_bundle"
+    plan_id: str = Field(min_length=1, max_length=64)
+
+
 class ListArtifacts(ClientMessage):
     """List artifacts persisted with a session (TD-3201).
 
@@ -5190,6 +5212,32 @@ class AuditExported(DaemonEvent):
     chain: AuditChainCheck
 
 
+class SupportBundleEntry(BaseModel):
+    """One file of a support bundle: its name in the zip, what it is, and its size (TD-5425)."""
+
+    name: str
+    what: str
+    size_bytes: int = Field(ge=0)
+
+
+class SupportBundlePlan(DaemonEvent):
+    """Response to ``plan_support_bundle`` (TD-5425): what the zip will hold."""
+
+    type: Literal["support_bundle_plan"] = "support_bundle_plan"
+    seq: int = 1
+    plan_id: str
+    entries: list[SupportBundleEntry] = Field(default_factory=list)
+
+
+class SupportBundleSaved(DaemonEvent):
+    """Response to ``save_support_bundle`` (TD-5425): where the zip landed and its size."""
+
+    type: Literal["support_bundle_saved"] = "support_bundle_saved"
+    seq: int = 1
+    path: str
+    size_bytes: int = Field(ge=0)
+
+
 class LogTrimmed(DaemonEvent):
     """Attach asked for a seq the on-disk window has dropped (TD-2901).
 
@@ -6028,6 +6076,8 @@ ClientMessageT = Annotated[
     | ExportUsage
     | GetAuditRows
     | ExportAudit
+    | PlanSupportBundle
+    | SaveSupportBundle
     | DeleteApiKey
     | ListArtifacts
     | OpenArtifact
@@ -6167,6 +6217,8 @@ DaemonEventT = Annotated[
     | UsageExported
     | AuditRows
     | AuditExported
+    | SupportBundlePlan
+    | SupportBundleSaved
     | LogTrimmed
     | ConversationHistory
     | ArtifactReady
@@ -6326,6 +6378,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "export_usage",
         "get_audit_rows",
         "export_audit",
+        "plan_support_bundle",
+        "save_support_bundle",
         "list_artifacts",
         "open_artifact",
         "read_artifact_chunk",
@@ -6464,6 +6518,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "usage_exported",
         "audit_rows",
         "audit_exported",
+        "support_bundle_plan",
+        "support_bundle_saved",
         "log_trimmed",
         "conversation_history",
         "artifact_ready",

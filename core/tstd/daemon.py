@@ -39,6 +39,7 @@ from . import (
     keychain_mcp,
     managed_guard,
     network_trust,
+    support_bundle,
 )
 from .abortable import TurnAborted, call_until_abort
 from .approval_record import TST_DESK, Approver, Via, approver_of
@@ -53,7 +54,7 @@ from .attachments import (
 from .audit import AuditStore, audit_db_path
 from .audit_chain import ChainBroken, ChainReport
 from .audit_doctor import audit_doctor_row, audit_in_memory_row, audit_unreadable_row
-from .audit_handlers import export_audit, get_audit_rows
+from .audit_handlers import chain_status, export_audit, get_audit_rows
 from .audit_open import MEMORY, open_audit_store
 from .audit_queries import (
     UsageBucket,
@@ -65,6 +66,7 @@ from .audit_queries import (
 )
 from .audit_spend import unreadable_files
 from .audit_tamper import read_lost_at_quit, read_notes
+from .audit_wire import AuditChainCheck
 from .audit_writer import AuditWriter
 from .autonomy.charter import Charter, CharterError
 from .autonomy.charter_io import read_charter_document, write_charter_document
@@ -463,6 +465,7 @@ from .protocol import (
     PhonePermissionLapsed,
     PhonePermissionState,
     PlanDataBackup,
+    PlanSupportBundle,
     PolicyRules,
     PresetReadiness,
     PresetRoles,
@@ -493,6 +496,7 @@ from .protocol import (
     SaveJob,
     SaveJobTemplate,
     SaveMemory,
+    SaveSupportBundle,
     ScanLocalServers,
     SearchSessions,
     SendQueued,
@@ -545,6 +549,9 @@ from .protocol import (
     StopTurn,
     StoreRecovered,
     SubmitLineComments,
+    SupportBundleEntry,
+    SupportBundlePlan,
+    SupportBundleSaved,
     SwitchPreset,
     TestEmail,
     TestModel,
@@ -1492,6 +1499,8 @@ class Daemon:
         self._audit_writer: AuditWriter | None = None
         # TD-5399: the backup the person was shown, which continue copies.
         self._backup_plan: data_backup.BackupPlan | None = None
+        # TD-5425: the support bundle the person was shown, which saving writes.
+        self._support_plan: support_bundle.BundlePlan | None = None
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
         # PERF-02: (state, event_count) a revive would give each waiting chat,
@@ -3494,6 +3503,87 @@ class Daemon:
     @skip_all_approvals.setter
     def skip_all_approvals(self, enabled: bool) -> None:
         self._skip_all_saved = enabled
+
+    async def _plan_support_bundle(self) -> str:
+        """Build the support bundle now and keep it; answer with what it holds (TD-5425)."""
+        try:
+            plan = await self._build_support_bundle()
+        except OSError as e:
+            return build_error(
+                "support_bundle_failed",
+                f"The support bundle could not be put together: {e}",
+                in_reply_to="plan_support_bundle",
+            )
+        except Exception as e:
+            # Not a generic internal error: the person is told what failed.
+            log.exception("support bundle could not be built")
+            return build_error(
+                "support_bundle_failed",
+                f"The support bundle could not be put together ({type(e).__name__}); "
+                "the log has the details.",
+                in_reply_to="plan_support_bundle",
+            )
+        # Saving writes exactly this: the entries the person saw.
+        self._support_plan = plan
+        return SupportBundlePlan(
+            plan_id=plan.plan_id,
+            entries=[
+                SupportBundleEntry(name=e.name, what=e.what, size_bytes=len(e.data))
+                for e in plan.entries
+            ],
+        ).model_dump_json()
+
+    async def _build_support_bundle(self) -> support_bundle.BundlePlan:
+        # TD-5425 review: no device named, and the workspace in plain words.
+        report = await self._diagnostics_report(devices_named=False)
+        chain: AuditChainCheck | Exception
+        try:
+            chain = await chain_status(self._read_audit, self.data_dir, self._audit_in_memory())
+        except (sqlite3.Error, OSError, RuntimeError) as e:
+            chain = e
+        return await asyncio.to_thread(
+            support_bundle.build,
+            data_dir=self.data_dir,
+            config_path=self.config_path,
+            version=self._version(),
+            report=report,
+            workspace=self._current_workspace(),
+            policy=self.config.managed,
+            chain=chain,
+        )
+
+    async def _save_support_bundle(self, msg: SaveSupportBundle) -> str:
+        """Write the bundle a plan showed, owner-only, to the exports folder (TD-5425)."""
+        plan = self._support_plan
+        if plan is None or plan.plan_id != msg.plan_id:
+            return build_error(
+                "support_bundle_not_planned",
+                "Ask what the support bundle will hold first, then save that one.",
+                in_reply_to=msg.type,
+            )
+        path = support_bundle.bundle_path(self.data_dir / "exports")
+        try:
+            size = await asyncio.to_thread(support_bundle.write_bundle, plan, path)
+        except OSError as e:
+            return build_error(
+                "support_bundle_failed",
+                f"Could not write the support bundle: {e}",
+                in_reply_to=msg.type,
+            )
+        except Exception as e:
+            log.exception("support bundle could not be written")
+            return build_error(
+                "support_bundle_failed",
+                f"Could not write the support bundle ({type(e).__name__}); "
+                "the log has the details.",
+                in_reply_to=msg.type,
+            )
+        self._support_plan = None
+        log.info(
+            "support bundle saved",
+            extra={"extra_fields": {"entries": len(plan.entries), "size_bytes": size}},
+        )
+        return SupportBundleSaved(path=str(path), size_bytes=size).model_dump_json()
 
     async def _handle_data_backup(self, msg: PlanDataBackup | ContinueWithBackup) -> str:
         """Plan, or make, the backup that lets this version carry on (TD-5399)."""
@@ -6219,6 +6309,13 @@ class Daemon:
 
         if isinstance(msg, ExportAudit):
             return await export_audit(msg, self._read_audit, self.data_dir, self._audit_in_memory())
+
+        # ── A support bundle (TD-5425); loopback-only in peer_policy ──
+        if isinstance(msg, PlanSupportBundle):
+            return await self._plan_support_bundle()
+
+        if isinstance(msg, SaveSupportBundle):
+            return await self._save_support_bundle(msg)
 
         if isinstance(msg, CheckCuPermissions):
             return (await self._cu_permissions_event(first_run=False)).model_dump_json()
