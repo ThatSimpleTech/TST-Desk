@@ -23,6 +23,51 @@ def dropped_image_note(max_images: int) -> str:
     )
 
 
+def answered_image_note() -> str:
+    """What stands where a tool result's image was, once the model has replied to it."""
+    return "[Image not repeated after this point. Read or attach it again to see it.]"
+
+
+def drop_answered_tool_images(messages: list[ChatMessage]) -> int:
+    """Replace images in tool results the model has already replied to.
+
+    A tool result's image (``fs_read`` of a screenshot, ``desktop_screenshot``)
+    is shown in the request right after it. Once an assistant message follows
+    it, every later request carries a fixed note in its place. The image cap
+    alone kept the newest image until the next one arrived and then swapped
+    it for a note far back in the history, so each new screenshot changed the
+    prompt from the previous screenshot onwards and the host read all of that
+    again (its prompt cache matches a prefix). Here the change happens once,
+    at the tail, and the prefix holds after it. The note is the same on every
+    later request, so each request is built the same way.
+
+    Images the person attached (user messages) are left alone. Returns how
+    many image parts were replaced.
+    """
+    last_assistant = max(
+        (i for i, message in enumerate(messages) if message.role == "assistant"),
+        default=-1,
+    )
+    replaced = 0
+    for index in range(last_assistant):
+        message = messages[index]
+        content = message.content
+        if message.role != "tool" or not isinstance(content, list):
+            continue
+        images = [p for p in content if isinstance(p, dict) and p.get("type") == "image_url"]
+        if not images:
+            continue
+        texts: list[str] = []
+        for part in content:
+            if isinstance(part, dict) and part.get("type") == "text":
+                text = part.get("text")
+                if isinstance(text, str):
+                    texts.append(text)
+        message.content = "\n".join([*texts, answered_image_note()])
+        replaced += len(images)
+    return replaced
+
+
 def cap_prompt_images(messages: list[ChatMessage], max_images: int) -> int:
     """Drop oldest ``image_url`` parts so at most *max_images* remain.
 

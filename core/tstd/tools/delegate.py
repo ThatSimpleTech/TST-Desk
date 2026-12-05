@@ -55,7 +55,7 @@ from ..output_cap import (
     stub_call,
 )
 from ..policy import ApprovalOutcome
-from ..prompt_images import cap_prompt_images
+from ..prompt_images import cap_prompt_images, drop_answered_tool_images
 from ..protocol import ApprovalWorker, WorkerStep
 from ..provider import ChatCompletionRequest, ChatMessage, ProviderError, ToolCall
 from ..session import Session
@@ -692,6 +692,9 @@ async def _child_loop(
         runtime.child_calls += 1
         child_runtime.iterations = used + 1
 
+        # As in the main loop: a tool image is shown once, so the prefix holds.
+        if max_images >= 0:
+            drop_answered_tool_images(messages)
         cap_prompt_images(messages, max_images)
         request = ChatCompletionRequest(
             model=worker_cfg.require_slug(),
