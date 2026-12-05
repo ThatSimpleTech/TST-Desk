@@ -15,11 +15,13 @@ import pytest
 import websockets
 
 from tstd import daemon as daemon_module
+from tstd import ws as ws_module
 from tstd.code_feed import FeedWatcher
 from tstd.daemon import SCRUB_OFF_LOOP_CHARS, Daemon
 from tstd.desktop.mock import MockDesktopDriver
 from tstd.logging import REDACTED
 from tstd.peer_policy import PeerView
+from tstd.ws import WebSocketServer
 
 # A GitHub-style token: a shape the scrubber always knows.
 TOKEN = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
@@ -40,6 +42,19 @@ class _Conn:
 def _viewer(daemon: Daemon, conn: _Conn) -> None:
     daemon.ws_server._handshaken.add(conn)  # type: ignore[arg-type]
     daemon.ws_server._peers[conn] = PeerView(remote=False, machine=False, viewer=True)  # type: ignore[index]
+
+
+async def _sends_done(daemon: Daemon) -> list[Any]:
+    """Wait for the sends broadcasts and deliveries left running (TD-5455)."""
+    return await asyncio.gather(*daemon.ws_server._sending, return_exceptions=True)
+
+
+async def _cancel_sends(daemon: Daemon) -> None:
+    """Cancel the sends broadcasts and deliveries left running, as stop() does."""
+    pending = list(daemon.ws_server._sending)
+    for task in pending:
+        task.cancel()
+    await asyncio.gather(*pending, return_exceptions=True)
 
 
 @pytest.fixture
@@ -264,14 +279,16 @@ async def test_a_reply_cancelled_mid_scrub_lets_the_pushes_behind_it_go(
 async def test_a_cancelled_broadcast_leaves_no_place_behind(
     daemon: Daemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A broadcast returns once its places are taken (TD-5455); what can be
+    # cancelled is the send it left running, as stop() does.
     _record_scrubs(monkeypatch, delay=0.3)
     busy = _Conn()
     _viewer(daemon, busy)
     replying = asyncio.create_task(daemon._scrub_reply(_frame("x" * SCRUB_OFF_LOOP_CHARS), busy))
     await asyncio.sleep(0.05)
-    broadcast = asyncio.create_task(daemon.ws_server.broadcast("EVENT"))
+    assert await daemon.ws_server.broadcast("EVENT") == 1
     await asyncio.sleep(0.02)
-    broadcast.cancel()
+    await _cancel_sends(daemon)
     reply = await replying
     await busy.send(reply)
     await asyncio.wait_for(daemon.ws_server.push(busy, "LATER"), 1)
@@ -449,11 +466,9 @@ async def test_a_delivery_keeps_its_place_behind_older_frames(daemon: Daemon) ->
 
 async def test_a_cancelled_delivery_leaves_no_place_behind(daemon: Daemon) -> None:
     slow, fast = _Conn(drain=5.0), _Conn()
-    delivering = asyncio.create_task(daemon.ws_server.deliver([(slow, "A"), (fast, "A")]))
+    assert await daemon.ws_server.deliver([(slow, "A"), (fast, "A")]) == 2  # TD-5455
     await asyncio.sleep(0.05)
-    delivering.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await delivering
+    await _cancel_sends(daemon)
     await asyncio.wait_for(daemon.ws_server.push(fast, "LATER"), 1)
     assert fast.sent == ["A", "LATER"]
     assert not daemon.ws_server._send_lines
@@ -467,7 +482,9 @@ async def test_send_to_device_skips_a_connection_that_closed(daemon: Daemon) -> 
     open_conn, closed = _Conn(), _Closed()
     for conn in (open_conn, closed):
         daemon.ws_server._device_of[conn] = "dev-1"  # type: ignore[index]
-    assert await daemon.ws_server.send_to_device("dev-1", lambda conn: "FRAME") == 1
+    # It returns once both have a place (TD-5455); the closed one's send fails quietly.
+    assert await daemon.ws_server.send_to_device("dev-1", lambda conn: "FRAME") == 2
+    assert sorted(await _sends_done(daemon)) == [False, True]
     assert open_conn.sent == ["FRAME"]
 
 
@@ -513,8 +530,8 @@ async def test_a_frame_that_cannot_be_built_leaves_no_place_behind(daemon: Daemo
 async def test_a_delivery_cancelled_before_it_sends_leaves_no_place(
     daemon: Daemon, monkeypatch: pytest.MonkeyPatch, conns: int
 ) -> None:
-    # Cancelled while every frame still waits behind a reply being scrubbed:
-    # on one connection the frame is sent in place, on more from tasks.
+    # Cancelled while every frame still waits behind a reply being scrubbed;
+    # each connection's frame is sent from its own task (TD-5455).
     _record_scrubs(monkeypatch, delay=0.2)
     targets = [_Conn() for _ in range(conns)]
     big = _frame("x" * SCRUB_OFF_LOOP_CHARS)
@@ -524,11 +541,9 @@ async def test_a_delivery_cancelled_before_it_sends_leaves_no_place(
 
     replying = [asyncio.create_task(answer(conn)) for conn in targets]
     await asyncio.sleep(0.05)
-    delivering = asyncio.create_task(daemon.ws_server.deliver([(c, "NEW") for c in targets]))
+    assert await daemon.ws_server.deliver([(c, "NEW") for c in targets]) == conns  # TD-5455
     await asyncio.sleep(0.01)
-    delivering.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await delivering
+    await _cancel_sends(daemon)
     await asyncio.gather(*replying)
     for conn in targets:
         await asyncio.wait_for(daemon.ws_server.push(conn, "LATER"), 1)
@@ -543,10 +558,9 @@ async def test_a_delivery_cancelled_before_its_tasks_start_leaves_no_place(
     # would have left stayed in the lines.
     first, second = _Conn(), _Conn()
     delivering = asyncio.create_task(daemon.ws_server.deliver([(first, "X"), (second, "X")]))
-    await asyncio.sleep(0)  # the delivery took its places and made its tasks
-    delivering.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await delivering
+    await asyncio.sleep(0)  # the delivery took its places and made its tasks (TD-5455)
+    await _cancel_sends(daemon)  # before any of them started
+    assert await delivering == 2
     assert not daemon.ws_server._send_lines
     assert first.sent == second.sent == []
 
@@ -569,3 +583,177 @@ async def test_a_reader_that_stopped_reading_never_holds_up_anothers_pings(
             await pinging
     assert len(fast.sent) >= 4  # on main: 1 (the next only after the slow drain)
     assert len(slow.sent) == 1  # no pings piled up behind its drain
+
+
+# ── A producer never waits for its slowest reader (TD-5455) ─────────────
+# A broadcast or delivery returned only once its slowest connection had its
+# frame, so a producer sending two in a row waited out a slow reader between
+# them and the second reached every other connection that much later. It now
+# returns once every place is taken; a connection whose line passes the limit
+# is closed, and its client reconnects and reads its state again.
+
+
+class _Stuck(_Conn):
+    """A reader that stopped reading: a send never drains until it is closed."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.closed_with: list[tuple[int, str]] = []
+        self._gone = asyncio.Event()
+
+    async def send(self, payload: str) -> None:
+        if self._gone.is_set():
+            raise websockets.exceptions.ConnectionClosedError(None, None)
+        self.sent.append(payload)
+        await self._gone.wait()
+        raise websockets.exceptions.ConnectionClosedError(None, None)
+
+    async def close(self, code: int = 1000, reason: str = "") -> None:
+        self.closed_with.append((code, reason))
+        self._gone.set()
+
+
+@pytest.mark.parametrize("path", list(FAN_OUTS))
+async def test_a_producer_never_waits_for_a_slow_reader(daemon: Daemon, path: str) -> None:
+    make, send = FAN_OUTS[path]
+    slow, fast = make(daemon)
+    started = time.perf_counter()
+    await send(daemon)
+    await send(daemon)
+    took = time.perf_counter() - started
+    assert took < 0.5  # on main: past the slow reader's 1 s drain
+    await asyncio.sleep(0.05)
+    assert len(fast.sent) == 2  # the second did not wait for the slow reader either
+    await _sends_done(daemon)
+    assert len(slow.sent) == 2
+
+
+async def test_two_broadcasts_in_a_row_reach_a_fast_reader_at_once(daemon: Daemon) -> None:
+    slow, fast = _Conn(drain=1.0), _Conn()
+    for conn in (slow, fast):
+        _viewer(daemon, conn)
+    started = time.perf_counter()
+    assert await daemon.ws_server.broadcast("ONE") == 2
+    assert await daemon.ws_server.broadcast("TWO") == 2
+    assert time.perf_counter() - started < 0.5  # on main: about 1 s
+    await asyncio.sleep(0.05)
+    assert fast.sent == ["ONE", "TWO"]
+    await _sends_done(daemon)
+    assert slow.sent == ["ONE", "TWO"]  # in order, after its drains
+
+
+async def test_a_reader_too_many_frames_behind_is_closed(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ws_module, "MAX_QUEUED_FRAMES", 3)
+    stuck, fast = _Stuck(), _Conn(drain=0)
+    for conn in (stuck, fast):
+        _viewer(daemon, conn)
+    for n in range(5):
+        await daemon.ws_server.broadcast(f"F{n}")
+        await asyncio.sleep(0.01)  # the fast reader drains each
+    await _sends_done(daemon)
+    assert stuck.closed_with == [(1013, "too far behind")]  # once
+    # Each frame is written at once and never drains: past 3, it is closed.
+    assert stuck.sent == ["F0", "F1", "F2"]
+    assert fast.sent == [f"F{n}" for n in range(5)]
+    assert stuck not in daemon.ws_server._send_lines
+    assert stuck not in daemon.ws_server._backlog
+    assert not daemon.ws_server._closing_behind
+
+
+async def test_a_frame_draining_into_a_stuck_reader_still_counts(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A frame leaves the line when its write starts and then waits in the
+    # write buffer until it drains: the backlog counts it until then.
+    monkeypatch.setattr(ws_module, "MAX_QUEUED_FRAMES", 3)
+    stuck = _Stuck()
+    _viewer(daemon, stuck)
+    for n in range(3):
+        await daemon.ws_server.broadcast(f"F{n}")
+        await asyncio.sleep(0.02)  # each written, none drained
+    assert stuck.sent == ["F0", "F1", "F2"]
+    assert stuck not in daemon.ws_server._send_lines  # the line alone is empty
+    assert daemon.ws_server._backlog[stuck] == [3, 6]
+    assert stuck.closed_with == []
+    await daemon.ws_server.broadcast("F3")
+    await _sends_done(daemon)
+    assert stuck.closed_with == [(1013, "too far behind")]
+
+
+async def test_a_reader_too_many_characters_behind_is_closed(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ws_module, "MAX_QUEUED_CHARS", 1000)
+    stuck = _Stuck()
+    _viewer(daemon, stuck)
+    await daemon.ws_server.broadcast("x" * 600)
+    assert stuck.closed_with == []  # 600 waiting: under the limit
+    await daemon.ws_server.broadcast("y" * 600)
+    await _sends_done(daemon)
+    assert stuck.closed_with == [(1013, "too far behind")]
+
+
+async def test_a_reader_being_closed_gets_no_more_frames(
+    daemon: Daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ws_module, "MAX_QUEUED_FRAMES", 1)
+    stuck = _Stuck()
+
+    async def slow_close(code: int = 1000, reason: str = "") -> None:
+        await asyncio.sleep(0.2)  # a close handshake still under way
+        await _Stuck.close(stuck, code, reason)
+
+    stuck.close = slow_close  # type: ignore[method-assign]
+    _viewer(daemon, stuck)
+    await daemon.ws_server.broadcast("A")
+    await daemon.ws_server.broadcast("B")  # passes the limit: closing starts
+    assert await daemon.ws_server.broadcast("C") == 0
+    assert await daemon.ws_server.deliver([(stuck, "D")]) == 0
+    await _sends_done(daemon)
+    assert stuck.sent == ["A", "B"]  # B was in line before the close began
+    assert stuck.closed_with == [(1013, "too far behind")]
+
+
+async def test_a_reader_within_the_limits_is_never_closed(daemon: Daemon) -> None:
+    # The limits as shipped: a slow but reading connection with 200 frames
+    # waiting is far past anything measured, and still under them.
+    slow = _Conn(drain=0.05)
+    slow.close = None  # type: ignore[attr-defined]  # would raise if called
+    _viewer(daemon, slow)
+    deepest = 0
+    for n in range(200):
+        await daemon.ws_server.broadcast(f"F{n}")
+        deepest = max(deepest, daemon.ws_server._backlog.get(slow, [0])[0])
+    assert deepest > 100  # far behind, and still under the limit
+    await _sends_done(daemon)
+    assert slow.sent == [f"F{n}" for n in range(200)]
+    assert not daemon.ws_server._closing_behind
+
+
+async def test_the_backlog_counts_each_frame_until_its_send_drains(daemon: Daemon) -> None:
+    slow = _Conn(drain=0.2)
+    _viewer(daemon, slow)
+    await daemon.ws_server.broadcast("a" * 10)
+    await daemon.ws_server.deliver([(slow, "b" * 20)])
+    assert daemon.ws_server._backlog[slow] == [2, 30]
+    await asyncio.sleep(0.05)  # both written, both still draining
+    assert slow.sent == ["a" * 10, "b" * 20]
+    assert slow not in daemon.ws_server._send_lines
+    assert daemon.ws_server._backlog[slow] == [2, 30]
+    await _sends_done(daemon)
+    assert slow not in daemon.ws_server._backlog
+
+
+async def test_stop_ends_the_sends_left_running(tmp_path: Path) -> None:
+    server = WebSocketServer(data_dir=tmp_path, ping_interval=0)
+    await server.start()
+    stuck = _Stuck()
+    server._handshaken.add(stuck)  # type: ignore[arg-type]
+    server._peers[stuck] = PeerView(remote=False, machine=False, viewer=True)  # type: ignore[index]
+    assert await server.broadcast("A") == 1
+    assert await server.broadcast("B") == 1
+    await asyncio.sleep(0.02)
+    await asyncio.wait_for(server.stop(), 5)
+    assert not server._sending

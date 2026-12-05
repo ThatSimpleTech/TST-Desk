@@ -250,6 +250,17 @@ describe("machines store", () => {
     expect(machines.loaded).toBe(true);
   });
 
+  it("takes the list_machines reply after a session_list pushed ahead of it (TD-5455)", () => {
+    noteHandshake(ack());
+    mocks.stateHandler?.("connected");
+    expect(mocks.sent).toEqual([{ type: "list_machines" }]);
+    emit({ type: "session_list", seq: 0, sessions: [] } as unknown as DaemonEventUnion);
+    expect(machines.loaded).toBe(false);
+    emit(list(machine()));
+    expect(machines.list.map((m) => m.id)).toEqual([MCH_A]);
+    expect(machines.loaded).toBe(true);
+  });
+
   it("drops the list when the window reaches another hub or an old daemon", () => {
     noteHandshake(ack());
     mocks.stateHandler?.("connected");
