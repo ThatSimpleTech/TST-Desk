@@ -362,7 +362,7 @@ def test_a_policy_rule_can_still_make_consult_ask(tmp_path: Path) -> None:
 #: The smallest valid PNG: 1x1, one grey pixel.
 PNG_1PX = bytes.fromhex(
     "89504e470d0a1a0a0000000d4948445200000001000000010800000000"
-    "3a7e9b550000000a49444154789c63600000000200015e2a32b20000000049454e44ae426082"
+    "3a7e9b550000000a49444154789c636000000002000148afa4710000000049454e44ae426082"
 )
 
 
@@ -415,16 +415,19 @@ async def test_bad_image_lists_are_refused_before_any_call(tmp_path: Path, make:
     session = _worker_session(tmp_path, mock, _with_vision(_config(), "validator", True))
     ws = Path(session.workspace_path)
     (ws / "shot.png").write_bytes(PNG_1PX)
-    paths = {
-        "missing": [str(ws / "nope.png")],
-        "not_image": [str(ws / "notes.md")],  # a text file named like anything
-        "too_many": [str(ws / "shot.png")] * 5,
+    # The type comes from the bytes, not the name.
+    (ws / "notes.png").write_text("# notes, not a picture\n")
+    paths, says = {
+        "missing": ([str(ws / "nope.png")], "is not a file"),
+        "not_image": ([str(ws / "notes.png")], "is not a PNG, JPEG, GIF or WebP image"),
+        "too_many": ([str(ws / "shot.png")] * 5, "at most 4 images"),
     }[make]
 
     with pytest.raises(HandlerRefusal) as err:
         await handle_consult(session=session, question="Look?", to="validator", images=paths)
 
     assert err.value.code == "consult_images"
+    assert says in str(err.value)
     assert mock.calls == []
     assert session.consult_tally.used == 0
 
