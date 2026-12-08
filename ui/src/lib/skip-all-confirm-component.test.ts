@@ -62,14 +62,11 @@ describe("turning approvals off", () => {
     expect(mocks.sent).toEqual([]);
   });
 
-  it("a press before the confirm arms does nothing; one after turns it on", () => {
+  it("confirms immediately on click without artificial arming delay", () => {
+    expect(ARM_MS).toBe(0);
     press(skipSwitch());
     const confirm = target.querySelector<HTMLButtonElement>('[role="alertdialog"] button')!;
     press(confirm);
-    expect(mocks.sent).toEqual([]);
-    vi.advanceTimersByTime(ARM_MS);
-    flushSync();
-    press(target.querySelector('[role="alertdialog"] button')!);
     expect(mocks.sent).toEqual([{ type: "set_skip_all_approvals", enabled: true }]);
   });
 

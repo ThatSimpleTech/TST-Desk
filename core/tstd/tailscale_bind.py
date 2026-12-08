@@ -22,6 +22,12 @@ InterfaceEnumerator = Callable[[], InterfaceTable]
 
 TAILSCALE_CGNAT = ip_network("100.64.0.0/10")
 TAILSCALE_ULA = ip_network("fd7a:115c:a1e0::/48")
+PRIVATE_IPV4_NETS = (
+    ip_network("10.0.0.0/8"),
+    ip_network("172.16.0.0/12"),
+    ip_network("192.168.0.0/16"),
+)
+PRIVATE_IPV6_ULA = ip_network("fc00::/7")
 
 _UNSPECIFIED = frozenset({"0.0.0.0", "::", "*"})
 _AF_INET = 2
@@ -54,6 +60,16 @@ def is_tailscale_address(host: str) -> bool:
     if addr is None or addr.is_unspecified or addr.is_loopback:
         return False
     return addr in TAILSCALE_CGNAT or addr in TAILSCALE_ULA
+
+
+def is_private_lan_address(host: str) -> bool:
+    """True when *host* is an RFC1918 LAN IPv4 or IPv6 ULA (WireGuard/LAN) address."""
+    addr = _as_ip(host)
+    if addr is None or addr.is_unspecified or addr.is_loopback:
+        return False
+    if addr.version == 4:
+        return any(addr in net for net in PRIVATE_IPV4_NETS)
+    return addr in PRIVATE_IPV6_ULA
 
 
 def interface_looks_like_tailscale(name: str, addresses: Sequence[str]) -> bool:
@@ -123,17 +139,17 @@ def resolve_remote_bind(
         if addr.is_unspecified:
             raise ValueError(
                 f"Refusing to bind to {spec!r}: never 0.0.0.0 / :: "
-                f"(prime directive §2.1; Tailscale is the only non-loopback bind)"
+                f"(prime directive §2.1; specify a loopback, LAN, WireGuard, or Tailscale address)"
             )
-        if is_tailscale_address(spec):
+        if is_tailscale_address(spec) or is_private_lan_address(spec):
             return str(addr)
         table = (interfaces or list_interfaces)()
         if _ip_on_tailscale_interface(spec, table):
             return str(addr)
         raise ValueError(
-            f"Refusing to bind to {spec!r}: not a Tailscale address "
-            f"(need 100.64.0.0/10, fd7a:115c:a1e0::/48, or an address "
-            f"on a Tailscale interface)"
+            f"Refusing to bind to {spec!r}: not a Tailscale or private LAN/WireGuard address "
+            f"(need 100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, "
+            f"or an address on a Tailscale interface)"
         )
 
     table = (interfaces or list_interfaces)()
@@ -141,8 +157,12 @@ def resolve_remote_bind(
     if match is None:
         raise ValueError(f"Refusing to bind to interface {spec!r}: not found")
     addresses = table[match]
-    if not interface_looks_like_tailscale(match, addresses):
-        raise ValueError(f"Refusing to bind to interface {spec!r}: not a Tailscale interface")
+    if not interface_looks_like_tailscale(match, addresses) and not any(
+        is_private_lan_address(a) for a in addresses
+    ):
+        raise ValueError(
+            f"Refusing to bind to interface {spec!r}: not a Tailscale or private LAN interface"
+        )
     chosen = _usable_bind_address(addresses)
     if chosen is None:
         raise ValueError(f"Refusing to bind to interface {spec!r}: no usable address")

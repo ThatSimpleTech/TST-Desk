@@ -95,18 +95,22 @@ describe("preview kinds", () => {
 });
 
 describe("html sandbox", () => {
-	it("uses an empty sandbox — no scripts, no same-origin, no network tokens", () => {
-		expect(HTML_PREVIEW_SANDBOX).toBe("");
-		expect(HTML_PREVIEW_SANDBOX).not.toMatch(/allow-/);
+	it("uses an origin-isolated interactive sandbox — scripts/forms allowed, never same-origin or top-nav", () => {
+		const tokens = HTML_PREVIEW_SANDBOX.split(/\s+/).filter(Boolean);
+		expect(tokens).toContain("allow-scripts");
+		expect(tokens).toContain("allow-forms");
+		expect(tokens).not.toContain("allow-same-origin");
+		expect(tokens).not.toContain("allow-top-navigation");
 	});
 
-	it("puts a default-src none CSP first in srcdoc so tags cannot fetch", () => {
+	it("puts a default-src none / connect-src none CSP first in srcdoc so scripts run offline", () => {
 		const srcdoc = htmlPreviewSrcdoc('<img src="https://example.com/x.png">');
 		expect(srcdoc).toContain(HTML_PREVIEW_CSP);
 		expect(srcdoc.indexOf("Content-Security-Policy")).toBeLessThan(srcdoc.indexOf("<img"));
 		expect(HTML_PREVIEW_CSP).toContain("default-src 'none'");
 		expect(HTML_PREVIEW_CSP).toContain("connect-src 'none'");
-		expect(HTML_PREVIEW_CSP).not.toMatch(/allow-scripts|allow-same-origin/);
+		expect(HTML_PREVIEW_CSP).toContain("script-src 'unsafe-inline'");
+		expect(HTML_PREVIEW_CSP).not.toMatch(/allow-same-origin/);
 	});
 });
 

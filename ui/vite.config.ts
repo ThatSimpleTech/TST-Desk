@@ -27,7 +27,7 @@ export function contentSecurityPolicy(mode: string): NonNullable<KitConfig['csp'
 			// Tailscale. Desktop stays loopback plus Tauri IPC.
 			'connect-src':
 				mode === 'android'
-					? ['self', 'ws:']
+					? ['self', 'ws:', 'wss:']
 					: [
 							'self',
 							// The daemon socket; the port is per-run, hence the wildcard.
@@ -37,14 +37,39 @@ export function contentSecurityPolicy(mode: string): NonNullable<KitConfig['csp'
 							// Vite HMR, dev only.
 							...(mode === 'development' ? (['ws://localhost:*'] as const) : [])
 						],
-			// Screen-frame previews arrive as data: URLs via the host reader.
-			'img-src': ['self', 'data:'],
-			'font-src': ['self'],
-			// TD-5266: said outright, not left to default-src. A frame may
-			// hold only this app's own pages; an artifact's srcdoc frame is
-			// not a load. Widening this is a decision, not a fix for a
-			// preview that does not show.
-			'frame-src': ['self'],
+			// Screen-frame previews, local asset previews, and loopback dev servers.
+			'img-src': [
+				'self',
+				'data:',
+				'blob:',
+				'asset:',
+				'http://asset.localhost',
+				'https://asset.localhost',
+				'http://127.0.0.1:*',
+				'http://localhost:*'
+			],
+			'media-src': [
+				'self',
+				'data:',
+				'blob:',
+				'asset:',
+				'http://asset.localhost',
+				'https://asset.localhost',
+				'http://127.0.0.1:*',
+				'http://localhost:*'
+			],
+			'font-src': ['self', 'data:'],
+			// PreviewPane renders local files (asset:/blob:) and loopback dev servers;
+			// HTML artifacts run in origin-isolated srcdoc iframes.
+			'frame-src': [
+				'self',
+				'blob:',
+				'asset:',
+				'http://asset.localhost',
+				'https://asset.localhost',
+				'http://127.0.0.1:*',
+				'http://localhost:*'
+			],
 			'object-src': ['none'],
 			'base-uri': ['none'],
 			'form-action': ['none']

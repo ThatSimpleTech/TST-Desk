@@ -89,7 +89,17 @@ class MainActivity : Activity(), PairingHost {
         shellPort = port
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-                return !isShellPage(request.url.toString(), port)
+                val url = request.url
+                if (isShellPage(url.toString(), port)) return false
+                val scheme = url.scheme?.lowercase()
+                if (scheme == "http" || scheme == "https") {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, url))
+                    } catch (_: ActivityNotFoundException) {
+                        // No browser installed to handle the link.
+                    }
+                }
+                return true
             }
         }
         // TD-5026: a `<input type=file>` is inert on Android WebView unless the

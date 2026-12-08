@@ -3471,16 +3471,15 @@ class Daemon:
     def _shows_whole_card(self, connection: Any, peer: PeerView) -> bool:
         """Who is sent a folder's own text and may trust it.
 
-        This computer's window, which asked for it; or a device the computer
-        gave full trust that asked for it (TD-5441), which is treated as the
-        window. Never another computer, a bridge or a loopback client that
-        did not ask.
+        This computer's window, which asked for it; or any paired device
+        (phone or machine) the computer gave full trust that asked for it
+        (TD-5441). Never an untrusted remote peer or a client that did not ask.
         """
+        if peer.local_card_asked and self.hub.holds_full_trust(connection):
+            return True
         if peer.machine:
             return False
-        if peer.local_card and not peer.remote and not peer.phone:
-            return True
-        return peer.local_card_asked and self.hub.holds_full_trust(connection)
+        return peer.local_card and not peer.remote and not peer.phone
 
     async def _send_local_card(self, connection: Any, peer: PeerView, session: Session) -> None:
         """The folder trust card's own text, to this computer's window only (TD-5401).

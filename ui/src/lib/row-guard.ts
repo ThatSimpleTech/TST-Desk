@@ -6,20 +6,18 @@
 // (ConfirmButton), and once one has fired, every other row action ignores
 // input for ROW_QUIET_MS.
 
-export const ROW_QUIET_MS = 400;
-
-let quietUntil = 0;
+export const ROW_QUIET_MS = 0;
 
 /** A destructive row action just fired. */
-export function rowActionFired(now: number = Date.now()): void {
-  quietUntil = now + ROW_QUIET_MS;
+export function rowActionFired(_now: number = Date.now()): void {
+  // No global click-drop cooldown across unrelated rows.
 }
 
-/** True while row actions ignore input after one fired. */
-export function rowsQuiet(now: number = Date.now()): boolean {
-  return now < quietUntil;
+/** Never drop row clicks globally across unrelated rows. */
+export function rowsQuiet(_now: number = Date.now()): boolean {
+  return false;
 }
 
 export function resetRowGuard(): void {
-  quietUntil = 0;
+  // No-op.
 }

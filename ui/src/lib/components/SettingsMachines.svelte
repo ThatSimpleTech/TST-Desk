@@ -29,9 +29,11 @@
 	} from '../machines.svelte.js';
 	import { isTauri } from '../open-file';
 	import { remoteAttach } from '../remote-attach.svelte.js';
+	import { settings } from '../settings.svelte.js';
 	import type { MachineSummary } from '../protocol';
 
 	const onComputer = isTauri();
+	let canManage = $derived(onComputer || settings.thisDeviceFullTrust);
 	let mode = $state<'link' | 'typed'>('link');
 	let link = $state('');
 	let address = $state('');
@@ -105,7 +107,7 @@
 							<span class="seen">{machine.detail}</span>
 						{/if}
 					</span>
-					{#if onComputer}
+					{#if canManage}
 						{#if machines.confirmRemoveFor === machine.id}
 							<span class="confirm" role="alertdialog" aria-label={`Remove ${machine.name}`}>
 								<span class="confirm-text">{removeConfirmCopy(machine)}</span>

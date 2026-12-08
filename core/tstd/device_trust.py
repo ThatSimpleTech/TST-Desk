@@ -274,12 +274,12 @@ class DeviceTrustStore:
         return saved
 
     def holds(self, device_id: str | None) -> bool:
-        """Whether *device_id* is a paired phone-kind device given full trust."""
+        """Whether *device_id* is a paired device (phone or machine) given full trust."""
         if device_id is None:
             return False
         self._refresh()
         record = self._records.get(device_id)
-        if record is None or self._devices.kind_of(device_id) != "phone":
+        if record is None or self._devices.kind_of(device_id) not in ("phone", "machine"):
             return False
         return self._devices.paired_at_of(device_id) == record.paired_at
 
@@ -301,7 +301,7 @@ class DeviceTrustStore:
         paired_at = self._devices.paired_at_of(device_id)
         if kind is None or paired_at is None:
             raise ValueError(NOT_PAIRED.format(device_id=device_id))
-        if kind != "phone":
+        if kind not in ("phone", "machine"):
             raise ValueError(NOT_A_PHONE)
         if read_only() is not None:
             raise ReadOnlyFolder(READ_ONLY_GRANT)

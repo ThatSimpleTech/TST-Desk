@@ -13,8 +13,10 @@
 		backStep,
 		closeWizard,
 		setModelUrl,
+		useModelKeyStep,
 		listModels,
 		pickModel,
+		pickManualModel,
 		addModel,
 		testModel,
 		backModelStep,
@@ -27,6 +29,7 @@
 
 	let urlInput = $state('');
 	let filter = $state('');
+	let manualSlug = $state('');
 	let labelInput = $state('');
 	let descriptionInput = $state('');
 
@@ -49,7 +52,7 @@
 	});
 	const form = $derived(onboarding.model);
 	const shown = $derived(
-		form.models.filter((m) => m.id.toLowerCase().includes(filter.trim().toLowerCase())).slice(0, 200)
+		form.models.filter((m) => m.id.toLowerCase().includes(filter.trim().toLowerCase()))
 	);
 
 	// The label fields start from the store's guess each time a model is picked.
@@ -135,10 +138,38 @@
 							disabled={urlInput.trim().length === 0 || form.listing}
 							onclick={() => setModelUrl(urlInput)}>Continue</button
 						>
+						{#if isLocalUrl(urlInput)}
+							<button
+								class="btn btn--ghost"
+								type="button"
+								disabled={form.listing}
+								onclick={() => useModelKeyStep(urlInput)}>Use API key</button
+							>
+						{/if}
 						<button class="btn btn--ghost" type="button" onclick={nextStep}>
 							Skip — chats fail until a model is added
 						</button>
 					</div>
+					{#if form.listError && form.baseUrl}
+						<label class="field">
+							<span class="field-label">Or enter model ID manually</span>
+							<input
+								class="field-input"
+								type="text"
+								autocomplete="off"
+								placeholder="provider/model-name"
+								bind:value={manualSlug}
+							/>
+						</label>
+						<div class="actions">
+							<button
+								class="btn btn--ghost"
+								type="button"
+								disabled={manualSlug.trim().length === 0}
+								onclick={() => pickManualModel(manualSlug)}>Use model ID</button
+							>
+						</div>
+					{/if}
 				{:else if form.sub === 'key'}
 					<p class="step-body">
 						Paste the API key from your provider's account page. It goes into the OS keychain, never
@@ -168,6 +199,26 @@
 							onclick={() => listModels(form.apiKey)}>List models</button
 						>
 					</div>
+					{#if form.listError}
+						<label class="field">
+							<span class="field-label">Or enter model ID manually</span>
+							<input
+								class="field-input"
+								type="text"
+								autocomplete="off"
+								placeholder="provider/model-name"
+								bind:value={manualSlug}
+							/>
+						</label>
+						<div class="actions">
+							<button
+								class="btn btn--ghost"
+								type="button"
+								disabled={manualSlug.trim().length === 0}
+								onclick={() => pickManualModel(manualSlug)}>Use model ID</button
+							>
+						</div>
+					{/if}
 				{:else if form.sub === 'pick'}
 					<p class="step-body">
 						{form.models.length} model{form.models.length === 1 ? '' : 's'} at
@@ -203,6 +254,20 @@
 					</div>
 					<div class="actions">
 						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
+						<input
+							class="field-input"
+							type="text"
+							autocomplete="off"
+							placeholder="Or type model ID…"
+							aria-label="Manual model ID"
+							bind:value={manualSlug}
+						/>
+						<button
+							class="btn btn--ghost"
+							type="button"
+							disabled={manualSlug.trim().length === 0}
+							onclick={() => pickManualModel(manualSlug)}>Use ID</button
+						>
 					</div>
 				{:else if form.sub === 'label'}
 					<p class="step-body">

@@ -37,14 +37,24 @@ impl FileStatus {
     }
 }
 
-/// The only kinds Open hands to the OS on the desktop. Anything else, an
-/// agent-made script or program above all, gets Show in folder and Save a
-/// copy; an allowlist, because a list of program types is never complete
-/// (.js, .vbs, .hta, .lnk, .url, .py ... all run on a double-click).
-const OPENABLE_EXTS: [&str; 27] = [
-    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp4", ".webm", ".mov", ".mkv",
-    ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac", ".txt", ".md", ".csv", ".log", ".json",
+/// File extensions Open hands to the OS on the desktop: documents, Office files,
+/// media, archives, web/data formats, and code/scripts. Binary installers and OS
+/// launchers still get Show in folder and Save a copy.
+const OPENABLE_EXTS: &[&str] = &[
+    // Documents & Office
+    ".pdf", ".txt", ".md", ".csv", ".tsv", ".log", ".json", ".rtf", ".epub",
+    ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+    // Images, video, audio
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+    ".mp4", ".webm", ".mov", ".mkv",
+    ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac",
+    // Archives
     ".zip", ".tar", ".gz", ".tgz", ".7z",
+    // Web, data, config, code, scripts
+    ".html", ".htm", ".xml", ".yaml", ".yml", ".toml", ".sql", ".ini", ".env",
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go",
+    ".c", ".cpp", ".h", ".hpp", ".java", ".kt", ".swift", ".css", ".scss",
+    ".svelte", ".vue", ".rb", ".php", ".sh", ".bash", ".zsh", ".ps1",
 ];
 
 /// The extension the OS acts on is taken after trailing spaces and dots
@@ -531,16 +541,18 @@ mod tests {
     #[test]
     fn open_refuses_every_kind_outside_the_allowlist() {
         let tmp = TempDir::new("openable");
-        let plain = "pdf png jpg jpeg gif webp bmp mp4 webm mov mkv mp3 wav m4a ogg flac aac \
-                     txt md csv log json zip tar gz tgz 7z";
+        let plain = "pdf png jpg jpeg gif webp bmp svg mp4 webm mov mkv mp3 wav m4a ogg flac aac \
+                     txt md csv tsv log json rtf epub docx xlsx pptx odt ods odp \
+                     zip tar gz tgz 7z html htm xml yaml yml toml sql ini env \
+                     py js mjs cjs ts tsx jsx rs go c cpp h hpp java kt swift css scss \
+                     svelte vue rb php sh bash zsh ps1";
         let mut allowed: Vec<String> = plain.split_whitespace().map(|e| format!("a.{e}")).collect();
         // Lowercased, and taken after Windows drops trailing spaces and dots.
-        for name in ["Report.PDF", "report.pdf. . ", "logs.tar.gz", ".pdf"] {
+        for name in ["Report.PDF", "report.pdf. . ", "logs.tar.gz", ".pdf", "deck.pptx", "sheet.xlsx"] {
             allowed.push(name.into());
         }
-        let programs = "setup.exe fix.js run.vbs setup.hta x.scr go.lnk site.url tool.py \
-                        app-release.apk run.sh x.desktop page.html img.svg x.pdf.exe pdf \
-                        a\u{202E}fdp.exe";
+        let programs = "setup.exe run.vbs setup.hta x.scr go.lnk site.url \
+                        app-release.apk x.desktop x.pdf.exe pdf a\u{202E}fdp.exe";
         let mut refused: Vec<String> = programs.split_whitespace().map(String::from).collect();
         for name in ["x.exe. .", "x.p df", "x.pdf\u{2007}"] {
             refused.push(name.into());

@@ -77,8 +77,12 @@ describe("parsePairLink (TD-5014)", () => {
     expect(parsed.ok && parsed.link.host).toBe("fd7a:115c:a1e0::1");
   });
 
-  it("refuses a host that is not on Tailscale", () => {
-    for (const host of ["192.168.1.10", "127.0.0.1", "0.0.0.0", "example.com", "ts.net", "100.128.0.1"]) {
+  it("accepts private LAN hosts and refuses unspecified or public internet hosts", () => {
+    for (const host of ["192.168.1.10", "10.0.0.5", "127.0.0.1"]) {
+      const parsed = parsePairLink(`tstdesk://pair?h=${host}&p=39079&c=ABCD2345`);
+      expect(parsed.ok, host).toBe(true);
+    }
+    for (const host of ["0.0.0.0", "8.8.8.8", "example.com", "ts.net", "100.128.0.1"]) {
       const parsed = parsePairLink(`tstdesk://pair?h=${host}&p=39079&c=ABCD2345`);
       expect(parsed.ok, host).toBe(false);
     }
@@ -106,7 +110,8 @@ describe("parsePairLink (TD-5014)", () => {
       link: { host: "100.64.7.7", port: 39079, code: "ABCD2345", desktopName: null },
     });
     expect(pairLinkFromTyped("ws://100.64.7.7:39079", "ABCD-2345").ok).toBe(true);
-    expect(pairLinkFromTyped("192.168.1.10:39079", "ABCD2345").ok).toBe(false);
+    expect(pairLinkFromTyped("192.168.1.10:39079", "ABCD2345").ok).toBe(true);
+    expect(pairLinkFromTyped("8.8.8.8:39079", "ABCD2345").ok).toBe(false);
     expect(pairLinkFromTyped("100.64.7.7", "ABCD2345").ok).toBe(false);
     expect(pairLinkFromTyped("100.64.7.7:39079", "nope").ok).toBe(false);
     expect(pairLinkFromTyped("", "ABCD2345").ok).toBe(false);

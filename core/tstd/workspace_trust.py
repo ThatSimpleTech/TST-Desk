@@ -124,8 +124,12 @@ def _summary(value: Any) -> str:
     return yaml.safe_dump(value, default_flow_style=True, sort_keys=True).strip()
 
 
-def _raised(key: str, value: float, default: float) -> list[Loosened]:
-    if value > default:
+def _raised(key: str, value: float | None, default: float | None) -> list[Loosened]:
+    if value is None:
+        if default is None:
+            return []
+        return [Loosened(key, "unlimited", f"{default:g}")]
+    if default is not None and value > default:
         return [Loosened(key, f"{value:g}", f"{default:g}")]
     return []
 

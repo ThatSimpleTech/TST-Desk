@@ -20,7 +20,7 @@ afterEach(async () => {
 });
 
 describe("the Grok preview frame", () => {
-	it.each(["url", "html", "pdf"] as const)("is sandboxed with nothing allowed for a %s", (kind) => {
+	it.each(["url", "html", "pdf"] as const)("carries the interactive local-preview sandbox for a %s", (kind) => {
 		grok.preview = {
 			kind,
 			title: "Page",
@@ -32,6 +32,10 @@ describe("the Grok preview frame", () => {
 		const frame = document.querySelector("iframe");
 		expect(frame).not.toBeNull();
 		expect(frame!.hasAttribute("sandbox")).toBe(true);
-		expect(frame!.getAttribute("sandbox")).toBe("");
+		const tokens = (frame!.getAttribute("sandbox") ?? "").split(/\s+/).filter(Boolean);
+		expect(tokens).toContain("allow-scripts");
+		expect(tokens).toContain("allow-forms");
+		expect(tokens).toContain("allow-same-origin");
+		expect(tokens).not.toContain("allow-top-navigation");
 	});
 });

@@ -282,6 +282,32 @@ export function listModels(apiKey?: string): void {
 	}
 }
 
+/** Move to the API key step manually (e.g. for a loopback proxy requiring --api-key). */
+export function useModelKeyStep(url?: string): void {
+	const form = onboarding.model;
+	if (url !== undefined) {
+		const trimmed = url.trim();
+		if (trimmed !== form.baseUrl) form.apiKey = "";
+		form.baseUrl = trimmed;
+	}
+	form.listError = "";
+	form.sub = "key";
+}
+
+/** Pick a model manually by slug (when /v1/models is unavailable or the desired model is not listed). */
+export function pickManualModel(slug: string): void {
+	const trimmed = slug.trim();
+	if (trimmed === "") return;
+	const form = onboarding.model;
+	form.slug = trimmed;
+	form.contextWindow = null;
+	form.inputPrice = null;
+	form.outputPrice = null;
+	if (form.label === "") form.label = labelFromSlug(trimmed);
+	form.listError = "";
+	form.sub = "label";
+}
+
 /** Step 3: pick one model from the list. */
 export function pickModel(row: EndpointModel): void {
 	const form = onboarding.model;

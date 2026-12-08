@@ -8,15 +8,16 @@
 
 export type ArtifactPreviewKind = "markdown" | "html" | "code";
 
-/** Empty `sandbox` is the locked-down iframe: no scripts, no same-origin,
- *  no popups, no forms. Any `allow-*` token here is a defect. */
-export const HTML_PREVIEW_SANDBOX = "";
+/** Origin-isolated interactive sandbox (no `allow-same-origin`, so artifacts
+ *  cannot access Tauri IPC, the parent DOM, or the daemon WebSocket). */
+export const HTML_PREVIEW_SANDBOX = "allow-scripts allow-forms allow-popups";
 
-/** Blocks network fetches from preview HTML (`<img src=https://…>` etc.). */
+/** Allows inline scripts/styles, Canvas, SVG, and data/blob media while
+ *  blocking outbound network fetches (`connect-src 'none'`). */
 export const HTML_PREVIEW_CSP =
-	"default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; " +
-	"base-uri 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; " +
-	"connect-src 'none'; media-src 'none'";
+	"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+	"img-src data: blob:; font-src data:; media-src data: blob:; " +
+	"base-uri 'none'; frame-src 'none'; object-src 'none'; connect-src 'none'";
 
 export function artifactsEmptyCopy(hasSession: boolean): string {
 	if (!hasSession) return "Bind a session to see its artifacts.";

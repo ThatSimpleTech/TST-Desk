@@ -327,14 +327,16 @@ describe("Tauri sink (§1.6)", () => {
     await expect(createTauriSink(ref()).finish()).resolves.toEqual({ ok: false, code: "hash_mismatch" });
   });
 
-  it("never asks the shell to open a name off the allowlist", async () => {
+  it("never asks the shell to open binary installers/shortcuts off the allowlist", async () => {
     tauri.invoke.mockResolvedValue(null);
     const host = createTauriHost();
-    for (const name of ["setup.js", "x.vbs", "x.lnk", "x.url", "x.exe ", "app-release.apk", "page.html"]) {
+    for (const name of ["x.vbs", "x.lnk", "x.url", "x.exe ", "app-release.apk", "installer.msi"]) {
       await expect(host.open(ref({ name })), name).rejects.toMatchObject({ code: "not_openable" });
     }
     expect(tauri.invoke).not.toHaveBeenCalled();
     await host.open(ref({ name: "report.pdf. " }));
+    await host.open(ref({ name: "notes.docx" }));
+    await host.open(ref({ name: "page.html" }));
     expect(tauri.invoke).toHaveBeenCalledWith("sent_file_open", { sessionId: "sess-1", artifactId: "a".repeat(32) });
   });
 

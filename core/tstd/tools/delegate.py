@@ -818,7 +818,7 @@ def _child_cap_violation(
 
     if skip_all and not parent.autonomy:
         spend_cap = parent.boundary_config.caps.spend_usd
-        if tracker.session_cost() >= spend_cap:
+        if spend_cap is not None and tracker.session_cost() >= spend_cap:
             return f"spend cap exceeded: ${tracker.session_cost():.4f} >= ${spend_cap:.2f}"
         return None
     return _cap_violation(parent, tracker, session_start, used, skip_all=False)

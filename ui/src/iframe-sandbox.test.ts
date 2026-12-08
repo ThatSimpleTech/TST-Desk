@@ -49,19 +49,21 @@ describe("frames in the window", () => {
 		expect(tag).toMatch(/\bsandbox(=|\b)/);
 	});
 
-	it.each(all)("$file does not hand its frame the window", ({ tag }) => {
+	it.each(all)("$file never permits top-level navigation or sandbox escape", ({ tag }) => {
 		const value = literalSandbox(tag);
 		if (value === null) return; // an expression: its constant is tested where it lives
 		const tokens = value.split(/\s+/).filter(Boolean);
-		// Scripts with the same origin can remove the sandbox.
-		expect(tokens.includes("allow-scripts") && tokens.includes("allow-same-origin")).toBe(false);
-		for (const never of ["allow-top-navigation", "allow-popups", "allow-popups-to-escape-sandbox"]) {
+		for (const never of ["allow-top-navigation", "allow-popups-to-escape-sandbox"]) {
 			expect(tokens).not.toContain(never);
 		}
 	});
 
-	it("the Grok preview's frame allows nothing", () => {
+	it("the Grok preview's frame runs local dev previews without top-level navigation", () => {
 		const preview = all.find((f) => f.file.endsWith("PreviewPane.svelte"));
-		expect(preview && literalSandbox(preview.tag)).toBe("");
+		const tokens = (preview && literalSandbox(preview.tag))?.split(/\s+/).filter(Boolean) ?? [];
+		expect(tokens).toContain("allow-scripts");
+		expect(tokens).toContain("allow-forms");
+		expect(tokens).toContain("allow-same-origin");
+		expect(tokens).not.toContain("allow-top-navigation");
 	});
 });

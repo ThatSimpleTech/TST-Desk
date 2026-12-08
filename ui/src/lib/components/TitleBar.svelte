@@ -53,7 +53,7 @@
 		session.boundary === null
 			? null
 			: [
-					`spend cap: ${formatUsd(session.boundary.spend_usd)}`,
+					`spend cap: ${session.boundary.spend_usd !== null ? formatUsd(session.boundary.spend_usd) : 'unlimited'}`,
 					`wall clock: ${session.boundary.wall_clock_hours}h`,
 					`iterations: ${session.boundary.max_iterations}`,
 					`source: ${session.boundary.source}`,
@@ -89,7 +89,7 @@
 		<CostMeter />
 
 		<!-- Spend against the boundary's cap (the "wall") -->
-		{#if session.boundary !== null && session.spendConfigured}
+		{#if session.boundary !== null && session.spendConfigured && session.boundary.spend_usd !== null}
 			<span class="cap cap--{capTone}" title={boundaryTip ?? undefined}>
 				<span class="cap-bar" aria-hidden="true">
 					<span class="cap-fill" style={`width: ${Math.round(capRatio * 100)}%`}></span>

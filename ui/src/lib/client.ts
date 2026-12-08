@@ -212,7 +212,7 @@ export const ZOMBIE_SILENCE_MS = 30_000;
 export type EventHandler = (event: DaemonEventUnion) => void;
 
 /** Live daemon address. `host` is set for a browser attach (TD-3701); omitted is loopback. */
-export type DaemonInfo = { port: number; token: string; host?: string };
+export type DaemonInfo = { port: number; token: string; host?: string; scheme?: "ws" | "wss" };
 
 /** Gets the live daemon {port, token, host?}. Injected so tests supply a stub. */
 export type DaemonInfoProvider = () => Promise<DaemonInfo | null>;
@@ -534,7 +534,8 @@ export class ProtocolClient {
       return;
     }
 
-    const url = this.opts.buildUrl?.(info.port) ?? daemonWsUrl(info.host ?? "127.0.0.1", info.port);
+    const url =
+      this.opts.buildUrl?.(info.port) ?? daemonWsUrl(info.host ?? "127.0.0.1", info.port, info.scheme);
     const socket = this.opts.socketFactory(url);
     const previous = this.socket;
     this.socket = socket;
