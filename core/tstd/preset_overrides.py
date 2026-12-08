@@ -91,9 +91,9 @@ class SessionOverride(_Partial):
 
 
 class ComputerUseOverride(_Partial):
-    """How many images this model's requests may keep. The rest stays global."""
+    """How many images this model's requests may keep (-1 = unlimited). The rest stays global."""
 
-    max_prompt_images: int | None = Field(default=None, ge=0)
+    max_prompt_images: int | None = Field(default=None, ge=-1)
 
 
 #: The global sections an entry may override, in config.yaml's order.

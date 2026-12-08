@@ -82,7 +82,7 @@ class TestDiscovery:
         assert skills[0].source == "claude_workspace"
         assert skills[0].body == "claude body\n"
 
-    def test_fallback_not_used_when_ours_has_skill_md(self, tmp_path: Path) -> None:
+    def test_claude_skills_merge_with_tst_skills_tst_wins_collision(self, tmp_path: Path) -> None:
         home = tmp_path / "home"
         ws = tmp_path / "ws"
         _write(
@@ -90,10 +90,19 @@ class TestDiscovery:
             _skill_md(description="ours", when="now", body="ours\n"),
         )
         _write(
-            ws / ".claude" / "skills" / "review" / "SKILL.md",
-            _skill_md(description="claude", when="never", body="claude\n"),
+            ws / ".claude" / "skills" / "ship" / "SKILL.md",
+            _skill_md(description="claude-ship", when="fallback", body="claude-ship\n"),
         )
-        assert _discover(ws, home) == ["ship"]
+        _write(
+            ws / ".claude" / "skills" / "review" / "SKILL.md",
+            _skill_md(description="claude", when="also", body="claude\n"),
+        )
+        skills = SkillDiscoverer(home_dir=home).discover(ws)
+        assert [s.name for s in skills] == ["review", "ship"]
+        by_name = {s.name: s for s in skills}
+        assert by_name["ship"].source == "workspace"
+        assert by_name["ship"].body == "ours\n"
+        assert by_name["review"].source == "claude_workspace"
 
     def test_extra_frontmatter_key_loads_and_is_listed(self, tmp_path: Path) -> None:
         # TD-4502 and TD-5011 skipped this skill; TD-5107 loads it and lists the key.

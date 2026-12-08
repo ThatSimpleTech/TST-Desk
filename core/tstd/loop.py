@@ -241,7 +241,8 @@ _GUARD_REASON_LIMIT = 400
 
 # The worker's one-word verdict calls (classifier, DoD polls, judgment
 # calls) cap their own reply; the tier's max_output_tokens is for turns.
-_VERDICT_MAX_TOKENS = 8
+# Give reasoning models room to think before emitting the verdict token.
+_VERDICT_MAX_TOKENS = 256
 
 #: (base_url, model) already warned about an empty verdict at the cap
 #: (TD-5012). Verdicts run on every ambiguous tool call and every DoD
@@ -2500,6 +2501,20 @@ async def agent_loop(
                 break
             # 2a. Determine active tier via router
             tier = router.record_turn_start()
+            cu_heavy = session_is_cu_heavy(session)
+            # On single-model presets where brain and worker resolve to the
+            # same endpoint, model, and credential, keep using brain so the
+            # prompt prefix, memory, workspace map, and skills stay intact
+            # instead of dropping them after lead_turns calls.
+            if tier == "worker" and not router.has_override:
+                brain_cfg = effective_tier(config, "brain", cu_heavy=cu_heavy)
+                worker_cfg = effective_tier(config, "worker", cu_heavy=cu_heavy)
+                if (
+                    brain_cfg.base_url == worker_cfg.base_url
+                    and brain_cfg.slug == worker_cfg.slug
+                    and brain_cfg.credential == worker_cfg.credential
+                ):
+                    tier = "brain"
             session.acting_tier = tier
             # JOURNEY1-10: keep the chat's count while it still decides the
             # tier, so a restart does not hand the chat back to brain.
@@ -2510,7 +2525,6 @@ async def agent_loop(
             _read_tool_definitions()
             turn_tool_definitions = with_named_workers(_cu_offered(all_tool_definitions), workers)
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
-            cu_heavy = session_is_cu_heavy(session)
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (
                 tier == "worker"
@@ -2594,7 +2608,7 @@ async def agent_loop(
                     project_context = ctx.block
                 assembled = await assembler.assemble(
                     tier,
-                    task=queued.display if tier == "worker" else None,
+                    task=None,
                     matched_paths=set(session.touched_paths),
                     memory=memory_block,
                     project_context=project_context if tier == "brain" else None,
@@ -2930,7 +2944,7 @@ async def agent_loop(
                     # steer must get the skill too (TD-5160).
                     assembled = await assembler.assemble(
                         tier,
-                        task=queued.display if tier == "worker" else None,
+                        task=None,
                         matched_paths=set(session.touched_paths),
                         memory=memory_block,
                         project_context=project_context if tier == "brain" else None,
@@ -3208,7 +3222,7 @@ async def agent_loop(
                 messages.append(
                     ChatMessage(
                         role="assistant",
-                        content=None,
+                        content=collected_content or None,
                         tool_calls=provider_tool_calls,
                         reasoning_details=reasoning_details,
                         reasoning_content=(

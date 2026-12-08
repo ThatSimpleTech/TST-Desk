@@ -355,7 +355,7 @@ class TierConfig(BaseModel):
     # ``provider_retry``; one partway through a turn's reply is withdrawn
     # and asked once more (TD-5159). null turns either off.
     connect_timeout: float = Field(default=30.0, gt=0)
-    read_timeout: float = Field(default=120.0, gt=0)
+    read_timeout: float = Field(default=300.0, gt=0)
     total_timeout: float | None = Field(default=None, gt=0)
     stream_idle_timeout: float | None = Field(default=300.0, gt=0)
     # Backup endpoints, tried in order when this tier's own endpoint is
@@ -783,7 +783,7 @@ class ProviderRetryConfig(BaseModel):
     is roughly three minutes of persistence, not eight seconds.
     """
 
-    max_retries: int = Field(default=3, ge=0, le=20)
+    max_retries: int = Field(default=5, ge=0, le=20)
     initial_delay: float = Field(default=1.0, gt=0)
     max_delay: float = Field(default=60.0, gt=0)
 
@@ -804,13 +804,13 @@ class SchedulerConfig(BaseModel):
 class WorktreeConfig(BaseModel):
     """A git worktree per session (TD-5126), machine-wide.
 
-    ``enabled`` is the default for every git workspace; a workspace's own
-    ``worktree.enabled: false`` turns it off there. ``folder`` holds the
-    worktrees; empty is ``worktrees/`` in the data dir, outside every
+    ``enabled`` defaults to False so sessions work directly in the checkout
+    unless the user opts into per-session git worktrees. ``folder`` holds
+    the worktrees; empty is ``worktrees/`` in the data dir, outside every
     repository. ``setup_timeout_s`` bounds a workspace's ``worktree.setup``.
     """
 
-    enabled: bool = True
+    enabled: bool = False
     folder: str = ""
     setup_timeout_s: int = Field(default=600, ge=10, le=3600)
 
@@ -968,12 +968,9 @@ class CompactionConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    # The shipped config.yaml turns the worker on; a config built in code
-    # (or a file that names this block without the key) spends no model
-    # call it did not ask for.
-    summary: Literal["model", "extractive"] = "extractive"
+    summary: Literal["model", "extractive"] = "model"
     summary_prompt: str = ""
-    summary_max_tokens: int = Field(default=1_200, ge=64)
+    summary_max_tokens: int = Field(default=4_096, ge=64)
     summary_timeout_seconds: float = Field(default=120.0, gt=0)
     background_percent: int = Field(default=75, ge=0, le=99)
     reinject_files: int = Field(default=5, ge=0)
@@ -1567,8 +1564,9 @@ class ComputerUseConfig(BaseModel):
     accessibility: AccessibilityConfig = Field(default_factory=AccessibilityConfig)
     stop_shortcut: str = "Ctrl+Alt+Super+Period"
     local_worker_preset: str = ""
-    # Hosted vLLM forge is --limit-mm-per-prompt image:1 (TD-1730).
-    max_prompt_images: int = Field(default=1, ge=0)
+    # -1 is unlimited (modern VLMs accept multi-image prompts); 0 strips all
+    # images; >=1 keeps only the newest N images for constrained local VLMs.
+    max_prompt_images: int = Field(default=-1, ge=-1)
 
     @field_validator("local_worker_preset", mode="before")
     @classmethod
@@ -1686,8 +1684,15 @@ class AutonomyConfig(BaseModel):
     runtime: str = Field(default="podman", min_length=1)
     image: str = Field(default="docker.io/library/alpine:3.21", min_length=1)
     check_every: int = Field(default=5, ge=1)
-    verify: Literal["off", "after_write", "ask"] = "after_write"
+    verify: Literal["off", "after_write", "ask"] = "off"
     verify_max_prompt_tokens: int | None = Field(default=None, ge=1024)
+
+    @field_validator("verify", mode="before")
+    @classmethod
+    def _yaml_off(cls, v: Any) -> Any:
+        if v is False:
+            return "off"
+        return v
 
     @field_validator("runtime", "image")
     @classmethod

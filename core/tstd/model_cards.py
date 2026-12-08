@@ -125,10 +125,16 @@ def card_values(tier: TierConfig, card: EndpointModel, *, loopback: bool) -> Car
         and card.context_window is not None
         and cap < card.context_window
         and cap < window
-        and cap < tier.max_output_tokens
     ):
-        values["max_output_tokens"] = cap
-        reply = cap
+        # Allow refresh to raise stale low caps up to a sensible 64k ceiling
+        # (still keeping room for context), while always enforcing a lower cap.
+        bounded = min(cap, 65536)
+        if cap < tier.max_output_tokens:
+            values["max_output_tokens"] = cap
+            reply = cap
+        elif bounded * 2 < window and bounded > tier.max_output_tokens:
+            values["max_output_tokens"] = bounded
+            reply = bounded
     # TD-5189: a small served window (llama.cpp started with a short -c) must
     # still leave room past the reply reservation, as Settings requires.
     if reply * 2 >= window:

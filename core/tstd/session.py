@@ -692,7 +692,7 @@ class Session:
         # it just called, before the batch runs; a delegate child gets the
         # worker tier's. ``fs_read`` reads both. False until set.
         self.tool_vision = False
-        self.tool_max_images = 1
+        self.tool_max_images = -1
         # Catalog preset this loop is using (TD-1721). Name on the
         # session record; ``config`` is a snapshot of that catalog
         # entry, not a fork written back to Settings.

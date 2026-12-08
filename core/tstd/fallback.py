@@ -75,7 +75,10 @@ def backup_wanted(result: StreamResult) -> bool:
         return False
     if result.began:
         return result.error_code in MID_REPLY_CODES or result.endpoint_failed
-    return result.retryable
+    # Also fail over to backups when the primary endpoint asks to wait longer
+    # than max_delay (Retry-After > max_delay sets retryable=False on primary
+    # so we don't stall waiting, while a backup endpoint can serve immediately).
+    return result.retryable or result.error_code == "asked_to_wait"
 
 
 def _identity(tier: TierConfig) -> tuple[str, str | None, str | None]:

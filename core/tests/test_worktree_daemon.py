@@ -28,6 +28,12 @@ from tstd.tools.results import HandlerRefusal
 from tstd.worktree import WorktreeError, check_out
 
 
+def _wt_daemon(data_dir: Path, **kwargs: Any) -> Daemon:
+    daemon = Daemon(data_dir=data_dir, **kwargs)
+    daemon.config = daemon.config.model_copy(update={"worktree": WorktreeConfig(enabled=True)})
+    return daemon
+
+
 async def _send(daemon: Daemon, payload: dict[str, Any]) -> dict[str, Any]:
     raw = await daemon._handle_message(json.dumps(payload), None)
     assert raw is not None
@@ -66,7 +72,7 @@ async def _turn(daemon: Daemon, sess: Session, text: str) -> None:
 
 async def test_a_session_in_a_repo_works_in_its_own_worktree(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data", provider=_writer("out.txt"))
+    daemon = _wt_daemon(tmp_path / "data", provider=_writer("out.txt"))
     daemon.skip_all_approvals = True
     sid = await _open(daemon, repo)
     try:
@@ -94,7 +100,7 @@ async def test_a_session_in_a_repo_works_in_its_own_worktree(tmp_path: Path) -> 
 
 async def test_two_sessions_in_one_repo_do_not_share_a_tree(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     first = await _open(daemon, repo)
     try:
         second = (await _send(daemon, {"type": "new_session", "session_id": first}))["session_id"]
@@ -112,7 +118,7 @@ async def test_two_sessions_in_one_repo_do_not_share_a_tree(tmp_path: Path) -> N
 
 async def test_settings_and_the_workspace_key_turn_it_off(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     daemon.config = daemon.config.model_copy(update={"worktree": WorktreeConfig(enabled=False)})
     sid = await _open(daemon, repo)
     try:
@@ -127,7 +133,7 @@ async def test_settings_and_the_workspace_key_turn_it_off(tmp_path: Path) -> Non
 async def test_the_start_screen_learns_the_main_checkout_is_dirty(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
     (repo / "README.md").write_text("edited\n", encoding="utf-8")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         row = (await _rows(daemon))[sid]
@@ -146,7 +152,7 @@ async def test_the_start_screen_learns_the_main_checkout_is_dirty(tmp_path: Path
 
 async def test_close_asks_when_there_are_changes_then_merges_back(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data", provider=_writer("feature.txt"))
+    daemon = _wt_daemon(tmp_path / "data", provider=_writer("feature.txt"))
     daemon.skip_all_approvals = True
     sid = await _open(daemon, repo)
     try:
@@ -175,7 +181,7 @@ async def test_close_asks_when_there_are_changes_then_merges_back(tmp_path: Path
 
 async def test_deleting_a_session_removes_its_unchanged_worktree(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     sess = daemon.session_registry.get(sid)
     assert sess is not None
@@ -191,14 +197,14 @@ async def test_deleting_a_session_removes_its_unchanged_worktree(tmp_path: Path)
 
 async def test_a_restart_keeps_the_session_in_its_worktree(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     sess = daemon.session_registry.get(sid)
     assert sess is not None
     root = sess.workspace_path
     await _shutdown(daemon, sid)
 
-    again = Daemon(data_dir=tmp_path / "data")
+    again = _wt_daemon(tmp_path / "data")
     await again._restore_sessions()
     try:
         back = again.session_registry.get(sid)
@@ -214,8 +220,8 @@ async def test_a_restart_keeps_the_session_in_its_worktree(tmp_path: Path) -> No
 
 async def test_a_scheduled_run_that_changes_nothing_leaves_no_worktree(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(
-        data_dir=tmp_path / "data",
+    daemon = _wt_daemon(
+        tmp_path / "data",
         provider=MockProvider(default=Script(kind="stream", content="Nothing to do.")),
     )
     try:
@@ -232,7 +238,7 @@ async def test_a_scheduled_run_that_changes_nothing_leaves_no_worktree(tmp_path:
 
 async def test_a_scheduled_run_that_writes_keeps_its_worktree(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data", provider=_writer("report.md"))
+    daemon = _wt_daemon(tmp_path / "data", provider=_writer("report.md"))
     daemon.skip_all_approvals = True
     try:
         result = await daemon._scheduled_run_turn(repo, "write the report")
@@ -364,7 +370,7 @@ async def test_a_worktree_session_moves_only_once_its_worktree_is_closed(tmp_pat
     repo = make_repo(tmp_path / "repo")
     other = tmp_path / "other"
     other.mkdir()
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         move = {"type": "move_session", "session_id": sid, "workspace_path": str(other)}
@@ -389,7 +395,7 @@ async def test_a_failed_checkout_moves_the_session_back_to_its_folder(
         raise WorktreeError("disk full")
 
     monkeypatch.setattr(worktree_session, "check_out", broken)
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         sess = daemon.session_registry.get(sid)
@@ -413,7 +419,7 @@ async def test_a_restart_finishes_a_checkout_it_cut_off(
         await asyncio.Event().wait()
 
     monkeypatch.setattr(worktree_session, "check_out", stuck)
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     sess = daemon.session_registry.get(sid)
     assert sess is not None and sess.worktree is not None
@@ -422,7 +428,7 @@ async def test_a_restart_finishes_a_checkout_it_cut_off(
     await _shutdown(daemon, sid)
     monkeypatch.undo()
 
-    again = Daemon(data_dir=tmp_path / "data")
+    again = _wt_daemon(tmp_path / "data")
     await again._restore_sessions()
     try:
         back = again.session_registry.get(sid)
@@ -448,7 +454,7 @@ async def test_a_message_while_close_waits_for_the_checkout_is_refused(
         await check_out(top, env)
 
     monkeypatch.setattr(worktree_session, "check_out", slow)
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         closing = asyncio.create_task(_send(daemon, {"type": "close_worktree", "session_id": sid}))

@@ -209,7 +209,7 @@ clear_tool_results:
 compaction:
   summary: model
   summary_prompt: ""
-  summary_max_tokens: 1200
+  summary_max_tokens: 4096
   summary_timeout_seconds: 120
   background_percent: 75
   reinject_files: 5
@@ -251,7 +251,7 @@ delegate:
 #     - url: http://127.0.0.1:8080
 #       max_concurrent: 1
 model_concurrency:
-  loopback_default: 2
+  loopback_default: null
   remote_default: null
   endpoints: []
 
@@ -317,6 +317,8 @@ vision_models:
   - claude-opus-*
   - claude-sonnet-*
   - claude-haiku-*
+  - claude-4*
+  - claude-5*
   # Google: Gemini 1.5, 2.0 Flash, 2.5 and 3 (not the speech models), and
   # Gemma 3 from 4B up
   - gemini-1.5-pro*
@@ -340,6 +342,8 @@ vision_models:
   - gemini-3-flash
   - gemini-3-flash-preview
   - gemini-3-flash-preview-??-??
+  - gemini-3.*
+  - gemini-4*
   - gemma-3-4b*
   - gemma-3-12b*
   - gemma-3-27b*
@@ -348,17 +352,23 @@ vision_models:
   - gemma3:4b*
   - gemma3:12b*
   - gemma3:27b*
-  # xAI: Grok 4
+  # xAI: Grok 4 (Grok 3 base is text-only; Grok 2 Vision matches *-vision*)
   - grok-4*
   # Meta: Llama 4
   - llama-4-*
   - llama4
   - llama4:*
-  # Open vision models: any name with -vision (Llama 3.2 Vision, Phi-3.5
-  # Vision, Granite Vision, Grok 2 Vision), Qwen-VL, Pixtral, LLaVA,
-  # MiniCPM-V, Moondream
+  # Open & frontier multimodal families (Qwen-VL/Omni, Kimi-VL/K2.5, GLM-4V/4.5V/4.6V, Pixtral, Mistral 3.1+)
   - "*-vision*"
   - qwen*vl*
+  - qwen3-omni*
+  - kimi-vl*
+  - kimi-k2.5*
+  - glm-4v*
+  - glm-4.*v*
+  - mistral-small-3.*
+  - mistral-medium-3*
+  - mistral-large-3*
   - pixtral*
   - llava*
   - bakllava*
@@ -413,7 +423,7 @@ sandbox:
 # three minutes of patience. Raise it if your model is popular and free;
 # leave it if you would rather fail fast and resend by hand.
 provider_retry:
-  max_retries: 3
+  max_retries: 5
   initial_delay: 1.0
   max_delay: 60.0
 
@@ -432,7 +442,7 @@ scheduler:
 # this data dir. A workspace turns it off with `worktree: {enabled: false}`
 # in its .tst/config.yaml. setup_timeout_s bounds that file's worktree.setup.
 worktree:
-  enabled: true
+  enabled: false
   folder: ""
   setup_timeout_s: 600
 
@@ -505,7 +515,7 @@ computer_use:
   # System-wide stop (TD-5224): engage only; empty turns it off.
   stop_shortcut: Ctrl+Alt+Super+Period
   local_worker_preset: ""
-  max_prompt_images: 1
+  max_prompt_images: -1
 
 # Opt-in Tailscale bind (TD-3601). Empty is off: 127.0.0.1 only.
 # Settings → Allow remote attach (TD-3603) turns this on. The documented
@@ -526,7 +536,7 @@ autonomy:
   runtime: podman
   image: docker.io/library/alpine:3.21
   check_every: 5
-  verify: after_write
+  verify: "off"
   verify_max_prompt_tokens: null
 
 # User-listed MCP servers (TD-4401). Empty is none — no doctor rows,

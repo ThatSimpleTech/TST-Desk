@@ -341,19 +341,21 @@ class PromptAssembler:
             prefix_parts.append(steering_block)
         prefix = "\n\n".join(prefix_parts)
 
-        # Skills sit after the cache prefix (TD-4502).  Catalog + loaded
-        # bodies are brain-only and must not enter prefix_hash.
+        # Skills sit after the cache prefix (TD-4502) and must not enter
+        # prefix_hash. Brain gets the catalog + loaded bodies; worker gets
+        # already-loaded bodies so an active skill never vanishes after handoff.
         skill_parts: list[str] = []
-        if tier == "brain":
+        names = loaded_skills if loaded_skills is not None else []
+        if tier == "brain" or (tier == "worker" and names):
             discovered = list_workspace_skills(
                 self._workspace,
                 self._home_dir,
                 claude_global_fallback=self._claude_global_fallback,
             )
-            catalog = render_skill_catalog(discovered)
-            if catalog:
-                skill_parts.append(catalog)
-            names = loaded_skills if loaded_skills is not None else []
+            if tier == "brain":
+                catalog = render_skill_catalog(discovered)
+                if catalog:
+                    skill_parts.append(catalog)
             bodies = render_loaded_skills(discovered, names)
             if bodies:
                 skill_parts.append(bodies)

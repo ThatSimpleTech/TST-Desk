@@ -1168,6 +1168,23 @@ def _rule_consult(req: DecisionRequest, boundary: Boundary) -> bool:
     )
 
 
+def _rule_load_skill(req: DecisionRequest, _boundary: Boundary) -> bool:
+    """``load_skill`` attaches an already-discovered skill body to the prompt.
+
+    It writes nothing and reaches no host; leaving it unclassified sent it to
+    the worker LLM classifier (and could fail closed to an approval card).
+    """
+    return (
+        req.tool_name == "load_skill"
+        and req.provenance is None
+        and req.side_effect_class == "auto"
+        and not req.is_mutation
+        and not req.reads
+        and not req.writes
+        and not req.hosts
+    )
+
+
 def _rule_exit_plan_mode(req: DecisionRequest, _boundary: Boundary) -> bool:
     """``exit_plan_mode`` puts a plan in front of the user (TD-5123).
 
@@ -1482,6 +1499,12 @@ RULE_TABLE: tuple[Rule, ...] = (
         description="tool_search loads MCP tool definitions; touches no file, host or server",
         decision_class=DecisionClass.A,
         match=_rule_tool_search,
+    ),
+    Rule(
+        id="load-skill",
+        description="load_skill attaches a discovered skill's instructions; writes nothing",
+        decision_class=DecisionClass.A,
+        match=_rule_load_skill,
     ),
     # GitHub reads have no path or host metadata. A host on the request
     # would be Class C under the default network deny, and a path would

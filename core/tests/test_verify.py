@@ -303,7 +303,7 @@ class TestInteractiveVerify:
         assert skipped.summary == "Verify skipped."
 
 
-def test_autonomy_config_default_is_after_write() -> None:
-    assert AutonomyConfig().verify == "after_write"
-    assert AutonomyConfig(verify="off").verify == "off"
+def test_autonomy_config_default_is_off() -> None:
+    assert AutonomyConfig().verify == "off"
+    assert AutonomyConfig(verify="after_write").verify == "after_write"
     assert AutonomyConfig(verify="ask").verify == "ask"

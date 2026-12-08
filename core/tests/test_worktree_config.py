@@ -17,6 +17,7 @@ from tests.machine_helpers import eventually
 from tests.test_artifacts import _open, _shutdown
 from tests.test_worktree import git, make_repo, write_config
 from tstd.boundary_config import load_workspace_boundary
+from tstd.config import WorktreeConfig
 from tstd.daemon import Daemon
 from tstd.loop import _persist_import_approvals
 from tstd.policy import approved_imports_from_mapping
@@ -26,6 +27,12 @@ from tstd.worktree_session import open_worktree
 
 SETUP = 'worktree:\n  setup: "touch setup-ran"\n'
 AUTO_MAKE = "policy:\n  rules:\n    - {tool: shell, args: 'make *', effect: auto}\n"
+
+
+def _wt_daemon(data_dir: Path) -> Daemon:
+    daemon = Daemon(data_dir=data_dir)
+    daemon.config = daemon.config.model_copy(update={"worktree": WorktreeConfig(enabled=True)})
+    return daemon
 
 
 async def _reply(daemon: Daemon, payload: dict[str, Any]) -> dict[str, Any] | None:
@@ -42,7 +49,7 @@ def _live(daemon: Daemon, sid: str) -> Session:
 async def test_trust_on_the_card_reaches_the_project_and_its_setup_runs(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
     write_config(repo, SETUP)  # untracked: the worktree gets a copy
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         first = _live(daemon, sid)
@@ -76,7 +83,7 @@ async def test_trust_on_the_card_reaches_the_project_and_its_setup_runs(tmp_path
 async def test_trust_reaches_only_a_project_config_with_the_same_bytes(tmp_path: Path) -> None:
     repo = make_repo(tmp_path / "repo")
     write_config(repo, SETUP)
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         sess = _live(daemon, sid)
@@ -104,7 +111,7 @@ async def test_a_revoke_and_a_spend_cap_in_a_worktree_session_stay_with_the_proj
     sha = read_view(repo, trust).sha256
     assert sha is not None
     trust.record(repo, sha, "trusted")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         sess = _live(daemon, sid)
@@ -142,7 +149,7 @@ async def test_a_spend_cap_in_a_project_with_no_config_is_saved_in_the_project(
     tmp_path: Path,
 ) -> None:
     repo = make_repo(tmp_path / "repo")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         sess = _live(daemon, sid)
@@ -183,7 +190,7 @@ async def test_a_tracked_config_is_the_branchs_own_file(tmp_path: Path) -> None:
     write_config(repo, "# shared settings\n")
     git(repo, "add", ".tst/config.yaml")
     git(repo, "commit", "-qm", "config")
-    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon = _wt_daemon(tmp_path / "data")
     sid = await _open(daemon, repo)
     try:
         sess = _live(daemon, sid)
