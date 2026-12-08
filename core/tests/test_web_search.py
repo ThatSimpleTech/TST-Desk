@@ -109,11 +109,12 @@ async def test_fetch_empty_url() -> None:
     assert (await search_mod.web_fetch(None, "  ")).startswith("Error: url is empty")
 
 
-def test_loopback_and_schemes_are_blocked() -> None:
-    assert search_mod._blocked_reason("http://127.0.0.1/x") is not None
-    assert search_mod._blocked_reason("http://localhost/x") is not None
+def test_metadata_and_schemes_are_blocked_direct_loopback_allowed() -> None:
+    assert search_mod._blocked_reason("http://127.0.0.1/x") is None
+    assert search_mod._blocked_reason("http://localhost/x") is None
     assert search_mod._blocked_reason("file:///etc/passwd") is not None
     assert search_mod._blocked_reason("http://169.254.169.254/") is not None
+    assert search_mod._blocked_reason("http://metadata.google.internal/") is not None
 
 
 async def test_fetch_html_strips_script(monkeypatch: pytest.MonkeyPatch) -> None:

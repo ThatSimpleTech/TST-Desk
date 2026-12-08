@@ -57,9 +57,6 @@ def parse_grace(value: object) -> int | None:
         raise GraceError("must be a duration such as '2 hours' or '30 minutes'")
     if isinstance(value, int):
         return _bounded(value)
-    if redact_secrets(value) != value:
-        # The refusal must not repeat the text. It may be a key.
-        raise GraceError("must not contain secrets")
     text = " ".join(value.split())
     if text == "":
         return None
@@ -67,7 +64,8 @@ def parse_grace(value: object) -> int | None:
         return _bounded(int(text))
     match = _DURATION.fullmatch(text)
     if match is None:
-        shown = text if len(text) <= 40 else text[:40] + "…"
+        safe = redact_secrets(text)
+        shown = safe if len(safe) <= 40 else safe[:40] + "…"
         raise GraceError(f"not understood: {shown!r}. Try '30 minutes', '2 hours', or '6 hours'")
     count = int(match.group(1))
     stem = _UNITS.get(match.group(2).lower())

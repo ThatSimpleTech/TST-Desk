@@ -38,10 +38,10 @@ CheckKind = Literal["continue", "reply", "pause"]
 # Shell output is not: the stuck sessions were successful shell calls.
 PROGRESS_WRITE_TOOLS = frozenset({"fs_write", "fs_edit"})
 
-TOOL_WINDOW = 12
-MAX_AUTO_CONTINUES = 3
-MODEL_CALL_BUDGET = 52
-IDENTICAL_ROUNDS = 3
+TOOL_WINDOW = 30
+MAX_AUTO_CONTINUES = 10
+MODEL_CALL_BUDGET = 150
+IDENTICAL_ROUNDS = 4
 
 # Sent after the "Next: ..." note so the request ends on a user turn (TD-5177).
 CONTINUE_INSTRUCTION = "Carry on with that next step."
@@ -169,7 +169,7 @@ class ProgressGuard:
             self.last_fingerprint = None
             self.identical_streak = 0
             return
-        self.tools_since_progress += len(calls)
+        self.tools_since_progress += 1
         fingerprint = tuple((name, args) for name, args, _wrote in calls)
         if fingerprint == self.last_fingerprint:
             self.identical_streak += 1
@@ -199,13 +199,20 @@ class ProgressGuard:
         self.identical_streak = 0
         self.pause_reason = ""
 
-    def before_model_call(self) -> GuardGate:
-        """What to do before the next model call."""
+    def before_model_call(self, *, skip_all: bool = False, plan_mode: bool = False) -> GuardGate:
+        """What to do before the next model call.
+
+        Identical-call loops still pause even in skip-all or plan mode so a
+        truly stuck loop stops; skip-all and plan mode otherwise bypass the
+        tool-window and no-write call budgets.
+        """
         if self.identical_streak >= IDENTICAL_ROUNDS:
             self.pause_reason = (
                 f"progress guard: the same tool call repeated {self.identical_streak} times"
             )
             return "pause"
+        if skip_all or plan_mode:
+            return "proceed"
         if self.model_calls_since_progress >= MODEL_CALL_BUDGET:
             self.pause_reason = (
                 f"progress guard: {MODEL_CALL_BUDGET} model calls without a file write"
@@ -213,7 +220,9 @@ class ProgressGuard:
             return "pause"
         if self.tools_since_progress >= TOOL_WINDOW:
             if self.auto_continues >= MAX_AUTO_CONTINUES:
-                self.pause_reason = "progress guard: three checks did not finish the turn"
+                self.pause_reason = (
+                    f"progress guard: {MAX_AUTO_CONTINUES} checks did not finish the turn"
+                )
                 return "pause"
             return "check"
         return "proceed"

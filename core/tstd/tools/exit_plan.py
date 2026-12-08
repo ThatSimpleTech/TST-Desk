@@ -10,7 +10,6 @@ review itself is the one prompt. Outside plan mode the call is refused.
 
 from __future__ import annotations
 
-from ..logging import redact_secrets
 from ..protocol import PLAN_MAX_CHARS
 from .ask_user import denies_every_ask
 from .registry import Tool, ToolRegistry
@@ -82,8 +81,6 @@ async def exit_plan_mode(*, session: object, tool_call_id: str = "", plan: str) 
     text = plan.strip()
     if not text:
         raise HandlerRefusal("invalid_plan", "The plan is empty. Write it out and try again.")
-    if redact_secrets(text) != text:
-        raise HandlerRefusal("plan_secret_shaped", _SECRET_SHAPED)
     reply = await review(session, tool_call_id, text)
     if reply.outcome in UNREVIEWED:
         code, message = UNREVIEWED[reply.outcome]

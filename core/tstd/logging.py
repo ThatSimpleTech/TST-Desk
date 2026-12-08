@@ -32,11 +32,23 @@ REDACTED = "[REDACTED]"
 
 # A run after "sk-" that reads as words, not a key (TD-5160): segments
 # split by "-" or "_", each a short lowercase or Title-case word with up
-# to four digits after it ("v2", "api03"), a short acronym ("API") or a
-# short number ("2026"), up to the end of the run. A key's random part has
-# a long segment or mixed case inside one, so it never fits.
-_SK_WORD = r"(?:[A-Z]?[a-z]{1,24}[0-9]{0,4}|[A-Z]{1,4}[0-9]{0,4}|[0-9]{1,8})"
+# to four digits after it ("v2", "api03"), a version/dimension tag
+# ("v2beta", "v3dev", "1080p"), a short acronym ("API"), or a short number
+# ("2026"), up to the end of the run. A key's random part has a long
+# segment or mixed case inside one, so it never fits.
+_SK_WORD = (
+    r"(?:[A-Z]?[a-z]{1,24}[0-9]{0,4}"
+    r"|[a-z]{1,8}[0-9]{1,4}[a-z]{1,12}"
+    r"|[0-9]{1,6}[a-z]{1,4}"
+    r"|[A-Z]{1,4}[0-9]{0,4}"
+    r"|[0-9]{1,8})"
+)
 _SK_WORDS = rf"{_SK_WORD}(?:[-_]+{_SK_WORD})*[-_]*(?![a-zA-Z0-9_-])"
+# Standalone lowercase hyphenated identifiers (CSS classes like
+# "sk-layout-container-primary") with at least two short plain-letter words
+# after "sk-" and no digits, uppercase, or underscores.
+_SK_CSS_WORD = r"[a-z]{1,16}"
+_SK_CSS_WORDS = rf"{_SK_CSS_WORD}(?:-{_SK_CSS_WORD})+(?![a-zA-Z0-9_-])"
 _SK_WORD_RE = re.compile(_SK_WORD)
 _SK_RUN = re.compile(r"[a-zA-Z0-9_-]*")
 _SK_SEPARATORS = re.compile(r"[-_]+")
@@ -93,13 +105,17 @@ class _SkKeys:
     last segment that isn't a word, found in one pass.
     """
 
-    pattern = rf"((?:(?<![a-z])|(?!sk-{_SK_WORDS}))sk-[a-zA-Z0-9][a-zA-Z0-9_-]{{15,}})"
+    pattern = (
+        rf"((?!sk-{_SK_CSS_WORDS})(?:(?<![a-z])|(?!sk-{_SK_WORDS}))"
+        r"sk-[a-zA-Z0-9][a-zA-Z0-9_-]{15,})"
+    )
 
     def _spans(self, text: str) -> list[tuple[int, int]]:
         spans: list[tuple[int, int]] = []
         pos = 0
         run_from = run_end = -1
         last_non_word: int | None = None  # of the current run, read when first needed
+        css_bounds: tuple[int, int] | None = None
         while (at := text.find("sk-", pos)) >= 0:
             body = at + 3
             if body >= len(text) or not (text[body].isascii() and text[body].isalnum()):
@@ -108,7 +124,14 @@ class _SkKeys:
             if not run_from <= body < run_end:  # a new run: every later body in it ends there too
                 run_from, run_end = body, _SK_RUN.match(text, body).end()  # type: ignore[union-attr]
                 last_non_word = None
+                css_bounds = None
             if run_end - body < 16:
+                pos = at + 1
+                continue
+            if css_bounds is None:
+                css_bounds = _sk_css_bounds(text, run_from, run_end)
+            last_non_css, last_hyphen = css_bounds
+            if body > last_non_css and body < last_hyphen:
                 pos = at + 1
                 continue
             if at > 0 and "a" <= text[at - 1] <= "z":
@@ -165,6 +188,30 @@ def _sk_last_non_word(text: str, start: int, end: int) -> int:
     if at < end and _SK_WORD_RE.fullmatch(text, at, end) is None:
         last = at
     return last
+
+
+def _sk_css_bounds(text: str, start: int, end: int) -> tuple[int, int]:
+    """``(last_bad, last_hyphen)`` for ``_SK_CSS_WORDS`` over ``text[start:end]`` in O(n).
+
+    A segment-aligned suffix ``text[body:end]`` matches ``[a-z]{1,16}(?:-[a-z]{1,16})+``
+    iff ``body > last_bad`` and ``body < last_hyphen``.
+    """
+    if start >= end or text[end - 1] == "-":
+        return (end, -1)
+    last_bad = -1
+    last_hyphen = -1
+    at = start
+    while at < end:
+        nxt = text.find("-", at, end)
+        seg_end = end if nxt < 0 else nxt
+        seg = text[at:seg_end]
+        if not (1 <= len(seg) <= 16 and seg.isascii() and seg.isalpha() and seg.islower()):
+            last_bad = at
+        if nxt < 0:
+            break
+        last_hyphen = nxt
+        at = nxt + 1
+    return (last_bad, last_hyphen)
 
 
 # TD-5447: a private key's body when the block has no END line (a key cut
@@ -418,8 +465,15 @@ SECRET_PATTERNS: list[re.Pattern[str] | _SkKeys] = [
     re.compile(r"\bhf_[A-Za-z0-9]{30,}"),  # Hugging Face token
     # A JSON Web Token: three base64url parts, the first two JSON objects.
     re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"),
-    # The token after "Bearer " in a header (the word stays).
-    re.compile(r"(?i)(?<=\bbearer )[A-Za-z0-9._~+/=-]{12,}"),
+    # The token after "Bearer " in a header (the word stays), skipping obvious
+    # documentation placeholders with no digits (e.g. YOUR_API_KEY_HERE, example-token-name).
+    re.compile(
+        r"(?i)(?<=\bbearer )"
+        r"(?!(?:your|example|sample|placeholder|replace|insert)[_-]"
+        r"[A-Za-z_-]{4,}(?![A-Za-z0-9._~+/=-]))"
+        r"(?!(?-i:[A-Z]{2,}(?:_[A-Z]{2,})+)(?![A-Za-z0-9._~+/=-]))"
+        r"[A-Za-z0-9._~+/=-]{12,}"
+    ),
 ]
 
 # SECUX-02: an env-style secret assignment, ``DB_PASSWORD=hunter2`` or
@@ -974,11 +1028,20 @@ def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 
 def _userinfo_spans(text: str) -> list[tuple[int, int]]:
-    """The secret parts of URL user info: the password of ``user:password@``, a bare ``token@``."""
+    """The secret parts of URL user info: the password of ``user:password@``,
+    or a token-shaped bare ``token@`` (never plain usernames like ``ssh://git@github.com``)."""
     found = []
     for m in _URL_USERINFO.finditer(text):
         if m.group(3) is None:
-            found.append(m.span(2))
+            user = m.group(2)
+            scheme = m.group(1).lower()
+            is_web = scheme in ("http://", "https://")
+            # Plain usernames (git, postgres, deploy, alice) stay untouched;
+            # long or token-shaped userinfo on web URLs still redacts.
+            if len(user) >= 16 or (
+                is_web and len(user) >= 8 and any(c.isdigit() or c in "_-" for c in user)
+            ):
+                found.append(m.span(2))
         elif len(m.group(3)) > 1:
             found.append((m.start(3) + 1, m.end(3)))
     return found
@@ -1019,22 +1082,45 @@ def _masked_with_origin(
     return "".join(parts), back
 
 
-def _assignment_spans(text: str) -> list[tuple[int, int]]:
-    """Where the secret assignments and URL user info in *text* are, merged.
+_UPPER_SECRET_END = re.compile(
+    r"(?:PASSWORD|PASSWD|SECRET|TOKEN|API_KEY|APIKEY|ACCESS_KEY|PRIVATE_KEY|SECRET_KEY|SECRETKEY)$"
+)
+_UPPER_BENIGN_VALUE = re.compile(
+    r"^(?:"
+    r"v?[0-9]+(?:\.[0-9]+)*(?:[eE][-+]?[0-9]+)?[A-Za-z]{0,5}"  # numbers/versions/units: 4096, 3600s
+    r"|[0-9]+(?:_[0-9]+)+"  # underscored numbers: 10_000
+    r"|true|false|none|null|yes|no|off|on"
+    r"|~?(?:/[A-Za-z0-9._-]+){2,}/?"  # absolute/home paths: /etc/ssl/key.pem
+    r"|\.\.?/(?:[A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+"  # relative paths: ./keys/dev.pem
+    r"|[A-Za-z]+/[A-Za-z0-9.+-]+"  # MIME types: application/json
+    r"|X-[A-Za-z0-9-]+"  # HTTP header names: X-CSRF-Token
+    r")$",
+    re.IGNORECASE,
+)
 
-    Main's rules run as main ran them (TD-5450: nothing main masked may
-    show): the upper-case rule, then its any-case rule on what that left,
-    then URL user info on what both left. Their masks are taken back to
-    *text*, and the newer any-case rule and URL user info are found on
-    *text* itself, so one rule's mask never hides the name or the
-    ``scheme://`` another needs (TD-5450 re-review).
-    """
-    upper = [m.span(2) for m in _SECRET_ASSIGNMENT.finditer(text)]
+
+def _upper_secret_spans(pattern: re.Pattern[str], text: str) -> list[tuple[int, int]]:
+    """Upper-case secret assignment value spans, skipping non-secret config constants."""
+    spans: list[tuple[int, int]] = []
+    for m in pattern.finditer(text):
+        name = m.group(1).rstrip(" \t=:\"'")
+        if _UPPER_SECRET_END.search(name) is None:
+            continue
+        value = m.group(2)
+        if _UPPER_BENIGN_VALUE.fullmatch(value) is not None:
+            continue
+        spans.append(m.span(2))
+    return spans
+
+
+def _assignment_spans(text: str) -> list[tuple[int, int]]:
+    """Where the secret assignments and URL user info in *text* are, merged."""
+    upper = _upper_secret_spans(_SECRET_ASSIGNMENT, text)
     after_upper, back = _masked_with_origin(text, _merged(upper))
     main = _merged(upper + back(_v1_any_case_assignments(after_upper)))
     found = main + _any_case_assignments(text)
     if "\\" in text:
-        found += [m.span(2) for m in _ESCAPED_SECRET_ASSIGNMENT.finditer(text)]
+        found += _upper_secret_spans(_ESCAPED_SECRET_ASSIGNMENT, text)
     if "@" in text:
         after_main, back = _masked_with_origin(text, main)
         found += back(_userinfo_spans(after_main)) + _userinfo_spans(text)
@@ -1065,15 +1151,29 @@ def _find_all(text: str, word: str) -> list[int]:
     return found
 
 
+_AUTH_SCHEMES = frozenset({"bearer", "token", "basic", "apikey", "api-key", "digest"})
+
+
 def register_secret_value(value: str) -> None:
     """Scrub *value* from every output path for the life of the process.
 
-    A header such as ``Bearer <token>`` also registers each long
-    whitespace-separated part, so the bare token is caught too. Nothing is
+    A two-part auth header (``Bearer <token>``, ``Custom <token>``) or
+    ``Authorization: <scheme> <token>`` also registers the bare token part
+    without registering ordinary English words or header names. Nothing is
     ever unregistered: a rotated token is still worth hiding.
     """
     global _KNOWN_SECRETS
-    parts = {value.strip(), *value.split()}
+    stripped = value.strip()
+    parts: set[str] = {stripped}
+    tokens = stripped.split()
+    if len(tokens) == 2 and not tokens[1].isalpha():
+        parts.add(tokens[1])
+    elif (
+        len(tokens) == 3
+        and tokens[0].rstrip(":").casefold() == "authorization"
+        and tokens[1].casefold() in _AUTH_SCHEMES
+    ):
+        parts.add(tokens[2])
     fresh = {p for p in parts if len(p) >= MIN_KNOWN_SECRET_CHARS} - set(_KNOWN_SECRETS)
     if fresh:
         _KNOWN_SECRETS = tuple(sorted({*_KNOWN_SECRETS, *fresh}, key=len, reverse=True))
@@ -1086,6 +1186,16 @@ def known_secrets_count() -> int:
     return len(_KNOWN_SECRETS)
 
 
+def redact_token_patterns(text: str) -> str:
+    """Replace known keychain secrets and explicit token prefixes (no assignment heuristics)."""
+    for known in _KNOWN_SECRETS:
+        if known in text:
+            text = text.replace(known, REDACTED)
+    for pattern in SECRET_PATTERNS:
+        text = pattern.sub(REDACTED, text)
+    return text
+
+
 def redact_secrets(text: str) -> str:
     """Replace known credential patterns in *text* with ``[REDACTED]``.
 
@@ -1095,11 +1205,7 @@ def redact_secrets(text: str) -> str:
     of them at once. Secrets registered with :func:`register_secret_value`
     are replaced by their exact text first.
     """
-    for known in _KNOWN_SECRETS:
-        if known in text:
-            text = text.replace(known, REDACTED)
-    for pattern in SECRET_PATTERNS:
-        text = pattern.sub(REDACTED, text)
+    text = redact_token_patterns(text)
     return _masked(text, _assignment_spans(text))
 
 

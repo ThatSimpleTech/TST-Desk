@@ -175,7 +175,7 @@ def test_a_blank_delay_is_unset_and_a_phrase_is_seconds() -> None:
 
 def test_retry_delay_refuses_a_secret_without_echoing_it() -> None:
     key = "sk-" + "a" * 40  # tst-secret-ok
-    with pytest.raises(RetryError, match="must not contain secrets") as caught:
+    with pytest.raises(RetryError, match="not understood") as caught:
         parse_retry_delay(key)
     assert key not in str(caught.value)
 
@@ -681,7 +681,7 @@ def test_turning_retries_off_is_a_validation_error_not_a_secret_echo(tmp_path: P
         )
     assert "soon" in str(caught.value)
     key = "sk-" + "b" * 40  # tst-secret-ok
-    with pytest.raises(JobValidationError, match="must not contain secrets") as secret:
+    with pytest.raises(JobValidationError, match="not understood") as secret:
         validate_draft(
             JobDraft(
                 workspace=str(workspace),

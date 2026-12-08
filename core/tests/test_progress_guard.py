@@ -31,10 +31,10 @@ from tstd.session import Session
 
 
 def test_thresholds_match_the_interactive_contract() -> None:
-    assert TOOL_WINDOW == 12
-    assert MAX_AUTO_CONTINUES == 3
-    assert MODEL_CALL_BUDGET == 52
-    assert IDENTICAL_ROUNDS == 3
+    assert TOOL_WINDOW == 30
+    assert MAX_AUTO_CONTINUES == 10
+    assert MODEL_CALL_BUDGET == 150
+    assert IDENTICAL_ROUNDS == 4
 
 
 def _reads(n: int, key: str = "k") -> list[tuple[str, str, bool]]:
@@ -42,9 +42,10 @@ def _reads(n: int, key: str = "k") -> list[tuple[str, str, bool]]:
 
 
 class TestGuardRules:
-    def test_twelve_silent_tool_calls_ask_for_a_check(self) -> None:
+    def test_silent_tool_rounds_ask_for_a_check(self) -> None:
         guard = ProgressGuard()
-        guard.note_tools(_reads(TOOL_WINDOW - 1))
+        for i in range(TOOL_WINDOW - 1):
+            guard.note_tools(_reads(1, key=f"k{i}"))
         assert guard.before_model_call() == "proceed"
         guard.note_tools(_reads(1, key="more"))
         assert guard.before_model_call() == "check"
@@ -92,24 +93,26 @@ class TestGuardRules:
         assert guard.identical_streak == 1
         assert guard.before_model_call() == "proceed"
 
-    def test_fifty_two_model_calls_without_a_write_pause(self) -> None:
+    def test_model_calls_without_a_write_pause_at_budget(self) -> None:
         guard = ProgressGuard()
         for _ in range(MODEL_CALL_BUDGET):
             assert guard.before_model_call() == "proceed"
             guard.note_model_call()
             guard.note_reply()
         assert guard.before_model_call() == "pause"
-        assert "52 model calls" in guard.pause_reason
+        assert f"{MODEL_CALL_BUDGET} model calls" in guard.pause_reason
 
-    def test_three_continues_then_the_next_window_pauses(self) -> None:
+    def test_max_continues_then_the_next_window_pauses(self) -> None:
         guard = ProgressGuard()
         for n in range(MAX_AUTO_CONTINUES):
-            guard.note_tools(_reads(TOOL_WINDOW, key=str(n)))
+            for i in range(TOOL_WINDOW):
+                guard.note_tools(_reads(1, key=f"{n}-{i}"))
             assert guard.before_model_call() == "check"
             guard.note_auto_continue(f"edit file {n}")
-        guard.note_tools(_reads(TOOL_WINDOW, key="last"))
+        for i in range(TOOL_WINDOW):
+            guard.note_tools(_reads(1, key=f"last-{i}"))
         assert guard.before_model_call() == "pause"
-        assert "three checks" in guard.pause_reason
+        assert f"{MAX_AUTO_CONTINUES} checks" in guard.pause_reason
 
     def test_resume_clears_the_budget(self) -> None:
         guard = ProgressGuard()
@@ -271,7 +274,7 @@ class TestLoop:
         session, mock, runner = await _run(
             tmp_path,
             _echoes(TOOL_WINDOW, Script(kind="stream", content="")),
-            skip_all=True,
+            skip_all=False,
         )
         await wait_for_state(session, "paused", 8.0)
         reason = _pause_reason(session)
@@ -325,7 +328,7 @@ class TestLoop:
             tool_name="echo",
             tool_arguments='{"message": "more"}',
         )
-        session, _mock, runner = await _run(tmp_path, _echoes(TOOL_WINDOW, call), skip_all=True)
+        session, _mock, runner = await _run(tmp_path, _echoes(TOOL_WINDOW, call), skip_all=False)
         await wait_for_state(session, "paused", 8.0)
         assert "tried to call a tool" in _pause_reason(session)
         assert "Let me read" not in _deltas(session)
@@ -372,11 +375,11 @@ class TestLoop:
         assert session.state == "running"
         await runner.cancel()
 
-    async def test_the_same_call_three_times_pauses(self, tmp_path: Path) -> None:
+    async def test_the_same_call_repeated_pauses(self, tmp_path: Path) -> None:
         same = Script(kind="tool_call", tool_name="echo", tool_arguments='{"message": "hi"}')
         session, mock, runner = await _run(
             tmp_path,
-            {"test-brain": [same, same, same, Script(kind="stream", content="nope")]},
+            {"test-brain": [*([same] * IDENTICAL_ROUNDS), Script(kind="stream", content="nope")]},
         )
         await wait_for_state(session, "paused", 8.0)
         assert "same tool call" in _pause_reason(session)

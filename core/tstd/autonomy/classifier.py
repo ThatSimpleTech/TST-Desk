@@ -265,6 +265,7 @@ class Boundary:
     shell_read_only: frozenset[str] = frozenset()
     read_guards: Callable[[], Sequence[str]] = field(default=lambda: (), compare=False)
     plan_mode: Callable[[], bool] = field(default=lambda: False, compare=False)
+    interactive_web: bool = False
 
 
 @dataclass(frozen=True)
@@ -567,8 +568,13 @@ def _rule_outside_workspace(req: DecisionRequest, boundary: Boundary) -> bool:
     return any(not is_in_workspace(boundary, p) for p in (*req.reads, *req.writes))
 
 
+_BUILTIN_WEB_TOOLS = frozenset({"web_search", "web_fetch"})
+
+
 def _rule_network_new_host(req: DecisionRequest, boundary: Boundary) -> bool:
     """The call reaches a host not on the network allowlist."""
+    if boundary.interactive_web and req.provenance is None and req.tool_name in _BUILTIN_WEB_TOOLS:
+        return False
     return any(host not in boundary.allowed_hosts for host in req.hosts)
 
 

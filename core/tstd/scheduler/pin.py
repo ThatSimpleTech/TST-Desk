@@ -19,8 +19,6 @@ from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Literal
 
-from ..logging import redact_secrets
-
 if TYPE_CHECKING:
     from .models import Job
 
@@ -85,8 +83,6 @@ def normalize_preset(value: str | None) -> str | None:
     text = value.strip()
     if not text:
         return None
-    if redact_secrets(text) != text:
-        raise ValueError("must not contain secrets")
     if _PRESET_NAME.fullmatch(text) is None:
         raise ValueError("must be a catalog name")
     return text

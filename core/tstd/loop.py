@@ -497,6 +497,8 @@ async def _interactive_guard(
     router: TierRouter,
     calibration: CalibrationStore,
     stop_check: TurnStopCheck | None = None,
+    *,
+    skip_all: bool = False,
 ) -> bool:
     """True when the loop should call the model. False ends this turn.
 
@@ -505,7 +507,10 @@ async def _interactive_guard(
     """
     if session.autonomy or session.delegate_depth >= 1:
         return True
-    gate = guard.before_model_call()
+    gate = guard.before_model_call(
+        skip_all=skip_all,
+        plan_mode=bool(router is not None and router.plan_mode),
+    )
     if gate == "check":
         checked = await _progress_check_gate(
             guard,
@@ -1594,10 +1599,21 @@ def _persist_import_approvals(session: Session, approved: set[Path]) -> None:
 
 def session_boundary(session: Session) -> Boundary:
     """The wall the session's tools run inside: its root and its boundary config."""
+    allowed = session.boundary_config.allowed_hosts
+    interactive_web = False
+    if not session.autonomy:
+        from .tools.web_search import search_hosts
+
+        if session.config is not None:
+            allowed = allowed | frozenset(search_hosts(session.config.search))
+        # In interactive mode with the default ``network: deny`` (no explicit
+        # workspace allowlist), web_search/web_fetch should classify as Class B
+        # (ask once, Always allow works, skip-all works) instead of Class C.
+        interactive_web = session.boundary_config.boundary.network == "deny"
     return Boundary(
         workspace_root=Path(session.workspace_path),
         writable_patterns=tuple(session.boundary_config.boundary.writable_paths),
-        allowed_hosts=session.boundary_config.allowed_hosts,
+        allowed_hosts=allowed,
         shell_read_only=(
             session.config.shell.read_only.entries() if session.config is not None else frozenset()
         ),
@@ -1607,6 +1623,7 @@ def session_boundary(session: Session) -> Boundary:
         read_guards=lambda: read_guards(with_run_rules(session.policy, session.run_permissions)),
         # TD-5123: read per call, so plan mode turned on or off mid-turn counts.
         plan_mode=lambda: session.router is not None and session.router.plan_mode,
+        interactive_web=interactive_web,
     )
 
 
@@ -2915,6 +2932,7 @@ async def agent_loop(
                 router,
                 calibration,
                 stop_check,
+                skip_all=skip_all,
             ):
                 break
 

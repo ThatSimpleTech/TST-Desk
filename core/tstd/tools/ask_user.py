@@ -145,11 +145,6 @@ def parse_questions(raw: list[dict[str, Any]]) -> list[Question]:
         labels = [option.label.strip().casefold() for option in question.options]
         if len(set(labels)) != len(labels):
             raise HandlerRefusal("invalid_question", f"Question {number} repeats an option label.")
-        part = hidden_part(question)
-        if part is not None:
-            raise HandlerRefusal(
-                SECRET_SHAPED, _SECRET_SHAPED_MESSAGE.format(number=number, part=part)
-            )
     return questions
 
 

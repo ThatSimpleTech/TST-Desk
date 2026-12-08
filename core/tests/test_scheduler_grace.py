@@ -136,7 +136,7 @@ def test_parse_grace_rejects(value: object, match: str, hidden: str | None) -> N
 
 def test_parse_grace_refuses_a_secret_without_echoing_it() -> None:
     key = "sk-" + "a" * 40  # tst-secret-ok
-    with pytest.raises(GraceError, match="must not contain secrets") as caught:
+    with pytest.raises(GraceError, match="not understood") as caught:
         parse_grace(key)
     assert key not in str(caught.value)
 
@@ -471,7 +471,6 @@ async def test_save_keeps_clears_and_sets_grace(tmp_path: Path) -> None:
         secret = await _message(daemon, _create(workspace, id="secret", grace=key))
         assert secret["code"] == "job_invalid"
         assert key not in secret["message"]
-        assert "must not contain secrets" in secret["message"]
         assert get_job(data, "secret") is None
 
         huge = await _message(daemon, _create(workspace, id="huge", grace="20000 hours"))

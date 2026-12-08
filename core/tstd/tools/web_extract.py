@@ -126,12 +126,15 @@ def _over_cap(session: object, runtime: object) -> str | None:
 
     start = getattr(runtime, "session_start", None)
     iterations = getattr(runtime, "iterations", 0)
+    dispatcher = getattr(runtime, "dispatcher", None)
+    skip_all_fn = getattr(dispatcher, "skip_all_fn", None)
+    skip_all = bool(callable(skip_all_fn) and skip_all_fn())
     return _cap_violation(
         session,  # type: ignore[arg-type]
         tracker,
         start if isinstance(start, float) else time.time(),
         iterations if isinstance(iterations, int) else 0,
-        skip_all=False,
+        skip_all=skip_all,
     )
 
 
