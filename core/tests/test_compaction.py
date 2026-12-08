@@ -21,7 +21,7 @@ from tstd.compaction import (
     find_compaction_point,
     maybe_compact,
 )
-from tstd.config import ModelConfig, Preset, TierConfig
+from tstd.config import CompactionConfig, ModelConfig, Preset, TierConfig
 from tstd.context import AssembledPrompt, PromptAssembler
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.loop import agent_loop
@@ -53,6 +53,7 @@ def tiny_config(context_window: int = 600, max_output_tokens: int = 50) -> Model
     return ModelConfig(
         presets={"test": preset},
         active_preset="test",
+        compaction=CompactionConfig(summary="extractive"),
     )
 
 

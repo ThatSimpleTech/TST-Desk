@@ -163,5 +163,9 @@ def read_danger(command: str) -> Danger:
 
 
 def unplaceable(target: str) -> bool:
-    """A target whose place only the shell knows (``$HOME``, ``~``, ``$(…)``, a backtick)."""
-    return target.startswith("~") or "$" in target or "`" in target
+    """A target pointing at the user's home directory (``~``).
+
+    Shell variables (``$VAR``) and substitutions are left to the normal Class B
+    shell approval gate rather than auto-escalated to Class C lockout.
+    """
+    return target.startswith("~")

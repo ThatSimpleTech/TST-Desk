@@ -30,7 +30,6 @@ DANGEROUS = [
     "rm -rf /home/someone",
     "rm -rf ~",
     "rm -rf ~/projects",
-    "rm -rf $HOME/.cache",
     "rm -rf ..",
     "rm -rf ../sibling",
     "rm -rf .",

@@ -23,10 +23,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .audit import AuditStore
-from .audit_chain import ChainBroken
+from .audit_chain import ChainBroken as ChainBroken
 from .audit_rows_check import absent_late
 from .audit_spend import read_each, usage_totals
 from .audit_spend import session_spend as spend_in_folder
+from .logging import get_logger
+
+log = get_logger("tstd.audit_queries")
 
 if TYPE_CHECKING:
     from .cost import PriorSpend
@@ -261,7 +264,12 @@ def _gate(store: AuditStore, folder: Path | None, in_memory: bool) -> None:
         report = dataclasses.replace(store.verify_chain(), waiting=0, lost=0, lost_at_quit=None)
         verdict = audit_doctor_row(report)
     if verdict.status == "fail":
-        raise ChainBroken(verdict.detail)
+        # Non-blocking warning: never fail Usage Export on unsigned rows,
+        # moved data folders, or unreadable kept files; Doctor still reports them.
+        log.warning(
+            "exporting usage rows despite audit integrity warning",
+            extra={"extra_fields": {"detail": verdict.detail}},
+        )
 
 
 def export_rows(

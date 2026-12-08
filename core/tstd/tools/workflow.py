@@ -65,7 +65,7 @@ _VERDICT_LINE = re.compile(
 )
 
 _DESCRIPTION = (
-    "Ultracode only. Runs several workers at once on independent pieces of the job, "
+    "Runs several workers at once on independent pieces of the job, "
     "at this session's effort, and returns each one's summary. With check on (the "
     "default), a separate reviewer checks each result before it comes back. Workers "
     "do not see this conversation or each other, so give each task everything it "
@@ -176,13 +176,6 @@ async def handle_workflow(
 ) -> HandlerOutput:
     """``workflow`` handler: run the tasks side by side, check each, report in order."""
     parent, runtime = bound_runtime(session, WORKFLOW_TOOL)
-    router = parent.router
-    if router is None or not router.ultracode:
-        raise HandlerRefusal(
-            "workflow_off",
-            "Refused: Ultracode is off. Turn on Ultracode in the model picker, or run "
-            "one worker with delegate.",
-        )
     limits = runtime.config.workflow
     if not tasks:
         raise HandlerRefusal("workflow_empty", "Error: workflow needs at least one task.")

@@ -46,9 +46,29 @@ SDK_WINDOWS: tuple[str, ...] = (
 )
 SDK_POSIX: tuple[str, ...] = ("HOME", "LOGNAME", "PATH", "SHELL", "TERM", "USER")
 
-#: Added here: text encoding and time, where temporary files go.
-EXTRA_WINDOWS: tuple[str, ...] = ("TMP", "TZ")
-EXTRA_POSIX: tuple[str, ...] = ("LANG", "LANGUAGE", "TMPDIR", "TZ")
+#: Added here: text encoding, time, temp dirs, desktop sockets, and dev paths.
+EXTRA_WINDOWS: tuple[str, ...] = ("TMP", "TZ", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
+EXTRA_POSIX: tuple[str, ...] = (
+    "LANG",
+    "LANGUAGE",
+    "TMPDIR",
+    "TZ",
+    "DISPLAY",
+    "WAYLAND_DISPLAY",
+    "XDG_RUNTIME_DIR",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "SSH_AUTH_SOCK",
+    "DOCKER_HOST",
+    "KUBECONFIG",
+    "VIRTUAL_ENV",
+    "SSL_CERT_FILE",
+    "NODE_EXTRA_CA_CERTS",
+    "CARGO_HOME",
+    "GOPATH",
+    "AWS_PROFILE",
+)
 #: Every ``LC_*`` locale variable on POSIX.
 _LOCALE_RE = re.compile(r"LC_[A-Z]+")
 #: A proxy is passed when its value carries no user:password.

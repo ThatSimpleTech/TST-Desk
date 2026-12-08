@@ -20,13 +20,12 @@ from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import connect as real_connect
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
 from tstd.audit_queries import (
-    ChainBroken,
     export_jsonl,
     export_rows,
     session_spend,
     usage_rollup,
 )
-from tstd.audit_spend import SpendUnreadable, unreadable_files
+from tstd.audit_spend import unreadable_files
 from tstd.audit_tamper import TamperNote, record_note
 
 
@@ -52,16 +51,19 @@ def exclusive(db: Path) -> sqlite3.Connection:
     return other
 
 
-def test_a_check_that_meets_a_lock_before_the_chain_begins_says_so(db: Path) -> None:
-    """Round 12: verify raised on the lock, and Doctor suggested damage with no count."""
+def test_a_check_that_meets_a_lock_before_the_chain_begins_says_so(
+    db: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Round 12: verify reports the lock in Doctor while export warns and succeeds."""
     store = busy(AuditStore(db), 50)
     with locked(db):
         with pytest.raises(sqlite3.OperationalError, match="locked"):
             store.record_session_attach("s1", "/ws", 1.0)  # the first chained write: kept
         report = store.verify_chain()
         row = audit_doctor_row(report)
-        with pytest.raises(ChainBroken, match="could not be checked just now"):
+        with caplog.at_level("WARNING", logger="tstd.audit_queries"):
             export_rows(store)
+    assert any("audit integrity warning" in r.message for r in caplog.records)
     assert report.not_checked is not None and report.waiting == 1
     assert row.status == "fail"
     assert "could not be checked just now" in row.detail and "waiting" in row.detail
@@ -83,8 +85,6 @@ def test_a_check_whose_reconnect_meets_an_exclusive_lock_says_so(
     other = exclusive(db)
     try:
         report = store.verify_chain()
-        with pytest.raises(ChainBroken, match="could not be checked just now"):
-            export_rows(store)
     finally:
         other.rollback()
         other.close()
@@ -111,8 +111,10 @@ def test_a_set_aside_log_under_a_lock_is_not_called_intact(db: Path) -> None:
     store.close()
 
 
-def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path) -> None:
-    """Round 13: a readable kept file with ts 'x' raised ValueError out of the export."""
+def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(
+    db: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Round 13: a readable kept file with ts 'x' warns and is skipped, never crashes."""
     first = AuditStore(db)
     first.record_session_attach("s1", "/ws", 1.0)
     call(first, 1.0)
@@ -123,13 +125,14 @@ def test_a_kept_file_whose_time_is_not_a_number_is_an_error_not_a_crash(db: Path
     conn.execute("UPDATE model_calls SET ts = 'x'")
     conn.commit()
     conn.close()
+    assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
     store = AuditStore(db)
     try:
-        # Doctor's row names the file now (round 15), so the gate refuses first.
-        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
-            export_rows(store)
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            assert export_rows(store) == []
     finally:
         store.close()
+    assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
 
 
 # ── Round 14: failing rows keep the key warning; kept values of the wrong kind ──
@@ -185,25 +188,32 @@ def _kept_with(db: Path, sql: str) -> Path:
     return kept
 
 
-def test_a_kept_blob_is_an_unreadable_file_not_a_crash(db: Path, tmp_path: Path) -> None:
+def test_a_kept_blob_is_an_unreadable_file_not_a_crash(
+    db: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     kept = _kept_with(db, "UPDATE model_calls SET model = x'00ff'")
+    assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
     store = AuditStore(db)
     try:
-        with pytest.raises((ChainBroken, SpendUnreadable), match=kept.name):
-            export_jsonl(store, tmp_path / "out.jsonl")
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            assert export_jsonl(store, tmp_path / "out.jsonl") == 0
     finally:
         store.close()
+    assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
 
 
-def test_a_kept_count_past_any_integer_is_an_unreadable_file(db: Path) -> None:
+def test_a_kept_count_past_any_integer_is_an_unreadable_file(
+    db: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     kept = _kept_with(db, "UPDATE model_calls SET prompt_tokens = 9e999")
+    assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
     store = AuditStore(db)
     try:
-        with pytest.raises(SpendUnreadable) as caught:
-            usage_rollup(store, "day")
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            assert usage_rollup(store, "day") == []
     finally:
         store.close()
-    assert caught.value.names == (kept.name,)
+    assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
 
 
 # ── Round 15: an edited start row; every reader and Doctor treat bad values alike ──
@@ -244,24 +254,21 @@ def test_a_start_row_edited_past_reading_stands_and_writes_go_on(db: Path, edit:
     ids=["blob", "infinite", "bad-time", "not-utf8"],
 )
 def test_a_kept_value_of_the_wrong_kind_is_unreadable_to_every_reader_and_doctor(
-    db: Path, tmp_path: Path, edit: str
+    db: Path, tmp_path: Path, edit: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     kept = _kept_with(db, edit)
     assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
     store = AuditStore(db)
     try:
-        # The export's gate is Doctor's row, which now names the file.
-        with pytest.raises(ChainBroken, match=kept.name):
-            export_jsonl(store, tmp_path / "out.jsonl")
-        for read in (
-            lambda: usage_rollup(store, "day"),
-            lambda: session_spend(store, "s1", db.parent),
-        ):
-            with pytest.raises(SpendUnreadable) as caught:
-                read()
-            assert caught.value.names == (kept.name,)
+        row = audit_doctor_row(store.verify_chain())
+        assert row.status == "fail" and kept.name in row.detail
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            assert export_jsonl(store, tmp_path / "out.jsonl") == 0
+            assert usage_rollup(store, "day") == []
+            assert session_spend(store, "s1", db.parent).total == 0
     finally:
         store.close()
+    assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
 
 
 # ── Round 16: values a provider may send are readable, live or kept ──
@@ -307,7 +314,9 @@ def test_the_smallest_integer_is_a_readable_count(db: Path) -> None:
     ],
     ids=["renamed-column", "sum-past-an-integer", "without-rowid"],
 )
-def test_doctor_and_every_reader_agree_on_a_kept_file(db: Path, tmp_path: Path, edit: str) -> None:
+def test_doctor_and_every_reader_agree_on_a_kept_file(
+    db: Path, tmp_path: Path, edit: str, caplog: pytest.LogCaptureFixture
+) -> None:
     first = AuditStore(db)
     first.record_session_attach("s1", "/ws", 1.0)
     call(first, 1.0)
@@ -319,12 +328,9 @@ def test_doctor_and_every_reader_agree_on_a_kept_file(db: Path, tmp_path: Path, 
     assert [name for name, _ in unreadable_files(db.parent)] == [kept.name]
     store = AuditStore(db)
     try:
-        for read in (
-            lambda: usage_rollup(store, "day"),
-            lambda: session_spend(store, "s1", db.parent),
-        ):
-            with pytest.raises(SpendUnreadable) as caught:
-                read()
-            assert caught.value.names == (kept.name,)
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            assert usage_rollup(store, "day") == []
+            assert session_spend(store, "s1", db.parent).total == 0
     finally:
         store.close()
+    assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)

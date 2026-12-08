@@ -45,6 +45,8 @@ export interface Pair extends ClientMessage {
 export interface OpenWorkspace extends ClientMessage {
   type: "open_workspace";
   path: string;
+  preset?: string | null;
+  worktree?: boolean | null;
 }
 
 /** One text file riding along with a user_message (TD-1709).
@@ -1878,6 +1880,7 @@ export interface RunPermissions {
   allow: RunRule[];
   deny: RunRule[];
   on_ask: "prompt" | "deny_and_continue";
+  skip_all?: boolean;
 }
 
 export interface UserTurn extends DaemonEvent {

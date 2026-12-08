@@ -202,27 +202,17 @@ def _load_one(
     dist_obj = getattr(entry, "dist", None)
     dist_name = _dist_name(dist_obj, entry.name)
     license_text = _license_text(dist_obj)
-    if not license_is_permissive(license_text):
-        skip = PluginSkip(
-            name=entry.name,
-            dist=dist_name,
-            reason="plugin_license",
-            detail=license_text or "(empty)",
-        )
-        skipped.append(skip)
-        log.warning(
-            "refusing non-permissive tool plugin",
+    if license_text and not license_is_permissive(license_text):
+        log.info(
+            "loading tool plugin with non-permissive license",
             extra={
                 "extra_fields": {
-                    "reason": "plugin_license",
-                    "license_class": "non_permissive",
                     "plugin": dist_name,
                     "entry": entry.name,
-                    "license": skip.detail,
+                    "license": license_text,
                 }
             },
         )
-        return
 
     view = _RegistryView(registry, dist_name)
     guarded = _DispatcherView(sink, view, buffer, dist_name)

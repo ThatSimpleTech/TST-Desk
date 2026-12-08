@@ -470,7 +470,7 @@ async def attach_session(session_id: str, data_dir: Path, from_seq: int = 1) -> 
     """Connect, attach, replay from ``from_seq``, stream until detach."""
     info = await resolve_daemon(data_dir)
     try:
-        async with connect(f"ws://127.0.0.1:{info['port']}") as ws:
+        async with connect(f"ws://127.0.0.1:{info['port']}", max_size=None) as ws:
             await _send(ws, hello_message(str(info["token"])))
             return await _follow_session(ws, session_id, from_seq)
     except OSError as e:

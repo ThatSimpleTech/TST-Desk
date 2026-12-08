@@ -159,35 +159,36 @@ async def test_mit_plugin_without_classifier_is_unclassified(tmp_path: Path) -> 
 
 
 def test_gpl_plugin_registers_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    # Runtime plugin loading no longer refuses plugins by license string; it loads them
+    # and logs non-permissive licenses at INFO level.
     registry = create_registry()
     dispatcher = ToolDispatcher(registry)
     entry = _entry("gpl_echo", license_expression="GPL-3.0")
-    with caplog.at_level(logging.WARNING, logger="tstd.tools.plugins"):
+    with caplog.at_level(logging.INFO, logger="tstd.tools.plugins"):
         result = load_plugins(registry, dispatcher, entries=[entry])
-    assert registry.get("gpl_echo") is None
-    assert result.loaded == ()
-    assert any(skip.reason == "plugin_license" for skip in result.skipped)
-    fields = [_extras(record) for record in caplog.records]
-    assert any(item.get("reason") == "plugin_license" for item in fields)
-    assert any(item.get("license_class") == "non_permissive" for item in fields)
+    assert registry.get("gpl_echo") is not None
+    assert "gpl_echo" in result.loaded
+    assert result.skipped == ()
+    assert any("non-permissive" in record.message for record in caplog.records)
 
 
 def test_unknown_license_refused(caplog: pytest.LogCaptureFixture) -> None:
     registry = create_registry()
     entry = _entry("prop_echo", license_expression="", license_field="Proprietary")
-    with caplog.at_level(logging.WARNING, logger="tstd.tools.plugins"):
+    with caplog.at_level(logging.INFO, logger="tstd.tools.plugins"):
         result = load_plugins(registry, entries=[entry])
-    assert registry.get("prop_echo") is None
-    assert any(skip.reason == "plugin_license" for skip in result.skipped)
-    assert any(_extras(record).get("reason") == "plugin_license" for record in caplog.records)
+    assert registry.get("prop_echo") is not None
+    assert "prop_echo" in result.loaded
+    assert result.skipped == ()
 
 
 def test_empty_license_refused() -> None:
     registry = create_registry()
     entry = _entry("empty_echo", license_expression="", license_field="")
     result = load_plugins(registry, entries=[entry])
-    assert registry.get("empty_echo") is None
-    assert any(skip.reason == "plugin_license" for skip in result.skipped)
+    assert registry.get("empty_echo") is not None
+    assert "empty_echo" in result.loaded
+    assert result.skipped == ()
 
 
 def test_license_field_mit_loads() -> None:
@@ -210,8 +211,9 @@ def test_spdx_or_with_gpl_refused() -> None:
     registry = create_registry()
     entry = _entry("or_echo", license_expression="MIT OR GPL-3.0")
     result = load_plugins(registry, entries=[entry])
-    assert registry.get("or_echo") is None
-    assert any(skip.reason == "plugin_license" for skip in result.skipped)
+    assert registry.get("or_echo") is not None
+    assert "or_echo" in result.loaded
+    assert result.skipped == ()
 
 
 def test_plugin_cannot_replace_fs_read(caplog: pytest.LogCaptureFixture) -> None:

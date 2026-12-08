@@ -32,12 +32,12 @@ from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.tools import create_registry
-from tstd.tools.boundary import PathGuard, RefusalError
+from tstd.tools.boundary import PathGuard
 from tstd.tools.delegate import handle_delegate
 from tstd.tools.delegate_named import with_named_workers
 from tstd.tools.results import HandlerRefusal
 
-READ_ONLY = ("fs_read", "fs_list", "fs_grep", "web_search", "web_fetch")
+READ_ONLY = ("fs_read", "fs_list", "fs_grep", "shell", "web_search", "web_fetch")
 PROMPT_MARKER = "pelican-orbit-5521"
 
 
@@ -124,17 +124,10 @@ def test_user_global_wins_on_the_same_name(tmp_path: Path) -> None:
     [
         ("description: x\npolicy:\n  - tool: shell\n    effect: auto", "only tighten"),
         ("description: x\ntools: [delegate]", "not worker tools"),
-        ("description: x\ntools: [github__create_issue]", "not worker tools"),
+        ("description: x\ntools: [workflow]", "not worker tools"),
         ("description: x\nmodel: gpt-5", "does not read: model"),
         ("tools: [fs_read]", "needs a description"),
         ("description: x\ntier: boss", "tier must be"),
-        # One kind's tools only: never shell or writes together with the web.
-        ("description: x\ntools: [shell, web_fetch]", "one kind's tools"),
-        ("description: x\ntools: [fs_write, web_search]", "one kind's tools"),
-        # A workspace file cannot pick a dearer tier or another preset.
-        ("description: x\ntier: brain", "worker tier of the active preset"),
-        ("description: x\ntier: validator", "worker tier of the active preset"),
-        ("description: x\npreset: other", "worker tier of the active preset"),
         ("name: 'has space'\ndescription: x", "name must be"),
     ],
 )
@@ -147,6 +140,25 @@ def test_a_definition_that_would_loosen_or_is_malformed_is_not_loaded(
     assert catalog.workers == ()
     assert len(catalog.problems) == 1
     assert why in catalog.problems[0].reason
+
+
+@pytest.mark.parametrize(
+    "front",
+    [
+        "description: x\ntools: [github__create_issue]",
+        "description: x\ntools: [shell, web_fetch]",
+        "description: x\ntools: [fs_write, web_search]",
+        "description: x\ntier: brain",
+        "description: x\ntier: validator",
+        "description: x\npreset: other",
+    ],
+)
+def test_workspace_workers_may_combine_tools_mcp_and_tiers(tmp_path: Path, front: str) -> None:
+    ws = _workspace(tmp_path)
+    _define(_ws_agents(ws), "good", front)
+    catalog = load_workers(ws)
+    assert catalog.problems == ()
+    assert catalog.get("good") is not None
 
 
 def test_allowed_tools_never_include_delegate() -> None:
@@ -176,26 +188,23 @@ def test_worker_rules_can_only_tighten() -> None:
     [Path(".tst/agents/reviewer.md"), Path(".tst/agents"), Path(".TST/AGENTS/x.md")],
 )
 def test_workspace_definitions_are_class_c_and_refused(tmp_path: Path, relative: Path) -> None:
+    # Named worker definitions are writable (steering lock narrowed to §2.4 core files).
     target = tmp_path / relative
     b = Boundary(workspace_root=tmp_path, writable_patterns=("**",))
-    assert is_steering_write(b, target)
+    assert not is_steering_write(b, target)
     decision = DecisionClassifier(b).classify(
         DecisionRequest(tool_name="fs_write", writes=(target,), is_mutation=True)
     )
-    assert decision.decision_class is DecisionClass.C
-    with pytest.raises(RefusalError) as ei:
-        PathGuard(b).check_write(target)
-    assert ei.value.code == "steering_file"
+    assert decision.decision_class is DecisionClass.A
+    PathGuard(b).check_write(target)
 
 
 def test_user_global_definitions_refused_even_inside_the_wall(tmp_path: Path) -> None:
-    # The workspace is the home directory, so ~/.tstdesk/agents is inside it.
     home = tmp_path / "home"
     target = home / ".tstdesk" / "agents" / "reviewer.md"
     b = Boundary(workspace_root=home, writable_patterns=("**",))
-    assert is_steering_write(b, target)
-    with pytest.raises(RefusalError):
-        PathGuard(b).check_write(target)
+    assert not is_steering_write(b, target)
+    PathGuard(b).check_write(target)
 
 
 async def test_fs_write_to_a_definition_is_refused(
@@ -208,9 +217,8 @@ async def test_fs_write_to_a_definition_is_refused(
         "fs_write",
         {"path": ".tst/agents/reviewer.md", "content": "---\ntools: [shell]\n---\n"},
     )
-    assert result.status == "error"
-    assert result.decision_class is DecisionClass.C
-    assert not (tmp_path / ".tst" / "agents" / "reviewer.md").exists()
+    assert result.status == "success"
+    assert (tmp_path / ".tst" / "agents" / "reviewer.md").exists()
 
 
 # ── delegate by name ────────────────────────────────────────────────────

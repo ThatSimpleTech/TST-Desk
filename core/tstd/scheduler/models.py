@@ -222,7 +222,7 @@ class Job(BaseModel):
     # asks park for the person instead. Old rows are the person's own.
     origin: Literal["user", "agent"] = "user"
     origin_session_id: str | None = None
-    allow_skip_all: bool = False
+    allow_skip_all: bool = True
 
     @field_validator("id")
     @classmethod

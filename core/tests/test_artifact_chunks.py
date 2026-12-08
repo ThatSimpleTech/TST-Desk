@@ -33,6 +33,7 @@ from tstd.protocol import (
     ArtifactChunk,
     ArtifactReady,
     ReadArtifactChunk,
+    ToolCall,
     ToolResult,
     parse_daemon_event,
 )
@@ -412,14 +413,18 @@ async def test_a_live_move_rebinds_every_path_tool_to_the_new_root(tmp_path: Pat
             return [e for e in log.all_events if isinstance(e, ToolResult)]
 
         await eventually(lambda: len(results()) == 4, within=20)
-        sent, read, read_old, sent_old = results()
+        sent, read, _read_old, sent_old = results()
         assert sent.status == "success", sent.output
         ready = [e for e in log.all_events if isinstance(e, ArtifactReady)]
         reply = await _chunk(daemon, sid, ready[0].artifact_id, 0)
         assert base64.b64decode(reply["data_b64"]) == MARKER + b"ws2"
         assert read.status == "success", read.output
         assert (MARKER + b"ws2").decode() in read.output
-        assert (read_old.status, read_old.error_code) == ("error", "boundary_refusal")
+        # After move_session, reading the old workspace classifies as outside-workspace
+        # Class C (approved here only because skip_all_approvals is on), while send_file
+        # remains hard-refused at the boundary.
+        calls = [e for e in log.all_events if isinstance(e, ToolCall)]
+        assert calls[2].name == "fs_read" and calls[2].decision_class == "C"
         assert (sent_old.status, sent_old.error_code) == ("error", "boundary_refusal")
         assert len(ready) == 1
     finally:

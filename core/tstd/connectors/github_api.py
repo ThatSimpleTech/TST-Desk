@@ -27,7 +27,7 @@ from .github_tokens import TokenStore, ensure_access
 _MAX_TEXT = 100_000
 _PAGE = 100
 _MAX_REPOS = 100
-_MAX_TREE = 200
+_MAX_TREE = 2000
 _MAX_INSTALLATIONS = 20
 
 

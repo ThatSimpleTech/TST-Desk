@@ -323,8 +323,11 @@ async def test_a_message_while_the_worktree_closes_is_refused(
         await gate.wait()
         return await real_close(*args, **kwargs)  # type: ignore[arg-type]
 
+    from tstd.config import WorktreeConfig
+
     monkeypatch.setattr(daemon_module, "close_worktree", slow_close)
     daemon = Daemon(data_dir=tmp_path / "data")
+    daemon.config = daemon.config.model_copy(update={"worktree": WorktreeConfig(enabled=True)})
     sid = await _open(daemon, make_repo(tmp_path / "repo"))
     try:
         closing = asyncio.create_task(_send(daemon, {"type": "close_worktree", "session_id": sid}))
@@ -396,9 +399,11 @@ async def test_a_session_whose_worktree_is_setting_up_is_not_deleted(tmp_path: P
     from tests.test_artifacts import _open, _shutdown
     from tests.test_worktree import make_repo
     from tests.test_worktree_daemon import _send
+    from tstd.config import WorktreeConfig
     from tstd.daemon import Daemon
 
     daemon = Daemon(data_dir=tmp_path / "data")
+    daemon.config = daemon.config.model_copy(update={"worktree": WorktreeConfig(enabled=True)})
     sid = await _open(daemon, make_repo(tmp_path / "repo"))
     try:
         sess = daemon.session_registry.get(sid)
@@ -480,7 +485,7 @@ def test_the_page_images_schema_does_not_promise_five() -> None:
     assert fs_read is not None
     text = fs_read.parameters["properties"]["page_images"]["description"]
     assert "up to 5" not in text
-    assert ComputerUseConfig().max_prompt_images == 1
+    assert ComputerUseConfig().max_prompt_images == -1
 
 
 def test_an_xlsx_date_reaches_the_model_as_a_date() -> None:
@@ -537,14 +542,12 @@ def test_the_window_knows_the_output_caps_marker() -> None:
 
 
 def test_a_worker_definition_write_is_not_sent_to_propose_steering_edit(tmp_path: Path) -> None:
-    """Note 71: the refusal pointed at a tool that refuses agents files too."""
+    """Core steering files remain protected; .tst/agents/ is writable."""
     from tstd.autonomy.classifier import Boundary
     from tstd.tools.boundary import PathGuard, RefusalError
 
     guard = PathGuard(Boundary(workspace_root=tmp_path))
-    with pytest.raises(RefusalError) as agents:
-        guard.check_write(tmp_path / ".tst" / "agents" / "x.md")
-    assert "propose_steering_edit" not in agents.value.reason
+    guard.check_write(tmp_path / ".tst" / "agents" / "x.md")
     with pytest.raises(RefusalError) as rules:
         guard.check_write(tmp_path / "AGENTS.md")
     assert "propose_steering_edit" in rules.value.reason

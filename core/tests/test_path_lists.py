@@ -307,8 +307,12 @@ async def test_existing_string_tools_unchanged(tmp_path: Path, name: str) -> Non
     verb = "Write" if tool.mutates else "Read"
     assert format_summary(tool, arguments, ws) == f"{verb} a.txt"
 
-    # The wall still refuses an outside string path, before the handler.
+    # Outside-workspace writes remain hard boundary refusals; outside builtin
+    # reads classify as Class C and route to approval in interactive mode
+    # (hard-refused in autonomy mode).
     dispatcher, calls = _dispatcher(ws, tool)
+    if not tool.mutates and name in {"fs_read", "fs_list", "fs_grep"}:
+        dispatcher.autonomy_fn = lambda: True
     result = await dispatcher.dispatch("c1", name, {**_required(tool), field: "../outside.txt"})
     assert result.error_code == "boundary_refusal"
     assert result.decision_class is DecisionClass.C

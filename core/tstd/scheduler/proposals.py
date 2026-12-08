@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from ..session import Session
 
 MAX_OPEN = 3
-MIN_INTERVAL = timedelta(minutes=15)
+MIN_INTERVAL = timedelta(minutes=1)
 INSTRUCTION_CAP = 4000
 _TIME = "%Y-%m-%dT%H:%M:%SZ"
 

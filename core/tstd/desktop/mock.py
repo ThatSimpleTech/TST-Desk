@@ -187,6 +187,11 @@ class MockDesktopDriver:
         self._record("type", True, chars=len(text), expect_window=expect_window)
         return json.dumps({"typed_chars": len(text)})
 
+    async def press_keys(self, combo: str, expect_window: str | None = None) -> str:
+        self._guard(expect_window, actuating=True)
+        self._record("press_keys", True, combo=combo, expect_window=expect_window)
+        return json.dumps({"pressed": combo})
+
     async def scroll(
         self,
         dx: int = 0,

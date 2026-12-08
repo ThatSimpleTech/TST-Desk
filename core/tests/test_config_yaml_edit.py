@@ -250,8 +250,8 @@ def test_the_shipped_block_comes_with_its_comment() -> None:
     block = top_level_block(default_config_yaml(), "workflow")
     assert block is not None
     assert block.startswith("# The workflow tool (TD-5195)")
-    assert block.endswith("  max_tasks: 8")
-    assert yaml.safe_load(block) == {"workflow": {"max_parallel": 3, "max_tasks": 8}}
+    assert block.endswith("  max_tasks: 16")
+    assert yaml.safe_load(block) == {"workflow": {"max_parallel": 6, "max_tasks": 16}}
 
 
 def test_every_shipped_key_round_trips_in_the_shipped_file() -> None:

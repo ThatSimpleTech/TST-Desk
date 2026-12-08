@@ -196,6 +196,7 @@ class _TurnReader:
     # naming the folder the run was given.
     worktree_told: bool = False
     folder: str | None = None
+    deny_and_continue: bool = False
 
     def outcome(
         self, status: Status, code: str | None = None, message: str | None = None
@@ -401,9 +402,14 @@ class _TurnReader:
             # A user_prompt hook refused the message itself (TD-5134).
             self.refusals.append(_Refusal(tool="user_prompt", code="hook_blocked"))
             print("refused: user_prompt (hook_blocked)", file=sys.stderr)
-        if self.refusals:
-            listed = ", ".join(f"{r.tool} ({r.code})" for r in self.refusals)
-            return self.outcome("refused", self.refusals[0].code, f"refused: {listed}")
+        refusals = (
+            [r for r in self.refusals if r.code != "approval_denied"]
+            if self.deny_and_continue
+            else self.refusals
+        )
+        if refusals:
+            listed = ", ".join(f"{r.tool} ({r.code})" for r in refusals)
+            return self.outcome("refused", refusals[0].code, f"refused: {listed}")
         return self.outcome("success")
 
 
@@ -417,6 +423,7 @@ async def stream_turn(
     content: str | None = None,
     run_permissions: bool = False,
     folder: str | None = None,
+    deny_and_continue: bool = False,
 ) -> TurnOutcome:
     """Follow *session_id* until its turn completes, fails or needs approval.
 
@@ -435,6 +442,7 @@ async def stream_turn(
         content=content,
         permissions_sent=run_permissions,
         folder=folder,
+        deny_and_continue=deny_and_continue,
     )
     deadline = time.monotonic() + _turn_timeout_secs(data_dir, budget)
     while time.monotonic() < deadline:

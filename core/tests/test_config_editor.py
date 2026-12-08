@@ -105,13 +105,13 @@ def test_a_scalar_round_trips_and_nothing_else_moves(config: Path) -> None:
     written = apply_edit(config, "set", ["workflow", "max_parallel"], 5)
     assert written is not None and written.workflow.max_parallel == 5
     after = config.read_text(encoding="utf-8")
-    assert _changed(before, after) == ["-   max_parallel: 3", "+   max_parallel: 5"]
+    assert _changed(before, after) == ["-   max_parallel: 6", "+   max_parallel: 5"]
     assert load_config(config).workflow.max_parallel == 5
 
 
 def test_setting_what_the_file_already_says_writes_nothing(config: Path) -> None:
     before = config.read_bytes()
-    assert apply_edit(config, "set", ["workflow", "max_parallel"], 3) is None
+    assert apply_edit(config, "set", ["workflow", "max_parallel"], 6) is None
     assert config.read_bytes() == before
 
 
@@ -221,7 +221,8 @@ def test_a_server_never_takes_its_tokens_or_opt_in_to_another_address(config: Pa
         ("0.0.0.0", False),
         ("::", False),
         ("*", False),
-        ("192.168.1.5", False),
+        ("8.8.8.8", False),
+        ("192.168.1.5", True),
         ("100.100.1.2", True),
         ("tailscale0", True),
         ("", True),

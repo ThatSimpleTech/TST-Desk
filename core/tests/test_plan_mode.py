@@ -168,6 +168,7 @@ def test_every_builtin_is_decided_and_only_readers_run() -> None:
         {
             "ask_user",
             "browser_screenshot",
+            "browser_wait",
             "consult",
             # TD-5299: a background worker's record, and ending one.
             "delegate_output",

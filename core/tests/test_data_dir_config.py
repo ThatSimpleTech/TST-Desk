@@ -94,7 +94,7 @@ def _patch_default_dir(monkeypatch: pytest.MonkeyPatch, default: Path) -> None:
 def _config_text(*, preset: str, name: str, retries: int | None = None) -> str:
     text = catalog_config_yaml().replace("name: OpenRouter", f"name: {name}", 1)
     if retries is not None:
-        text = text.replace("\n  max_retries: 3\n", f"\n  max_retries: {retries}\n", 1)
+        text = re.sub(r"\n  max_retries: \d+\n", f"\n  max_retries: {retries}\n", text, count=1)
     return text.rstrip() + f"\n\nactive_preset: {preset}\n"
 
 

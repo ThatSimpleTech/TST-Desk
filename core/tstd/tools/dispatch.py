@@ -552,6 +552,9 @@ class ToolDispatcher:
         # a missing class here fails toward asking, never acting.
         gate_class = decision_class if decision_class is not None else DecisionClass.B
         run_permissions = self.run_permissions_fn() if self.run_permissions_fn is not None else None
+        effective_skip_all = skip_all or bool(
+            run_permissions is not None and run_permissions.skip_all and not autonomy
+        )
         decision = resolve_explained(
             with_worker_rules(
                 with_run_rules(
@@ -563,7 +566,7 @@ class ToolDispatcher:
             arguments,
             gate_class,
             self.workspace,
-            skip_all=skip_all,
+            skip_all=effective_skip_all,
             autonomy=autonomy,
         )
         if autonomy and gate_class is DecisionClass.C:
@@ -616,6 +619,15 @@ class ToolDispatcher:
                     refusal = f"{gate.ask} (no one can approve it in an unattended run)"
                 else:
                     effect, effect_reason = "ask", f"A hook asked for approval: {gate.ask}"
+            elif (
+                refusal is None
+                and gate.ask is None
+                and gate.allow is not None
+                and effect == "ask"
+                and not autonomy
+                and gate_class is not DecisionClass.C
+            ):
+                effect, effect_reason = "auto", f"Allowed by a hook: {gate.allow}"
             if refusal is not None:
                 return ToolResult(
                     tool_call_id=tool_call_id,

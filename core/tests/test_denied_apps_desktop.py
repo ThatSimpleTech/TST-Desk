@@ -99,6 +99,8 @@ async def test_an_app_that_comes_to_front_during_grounding_is_caught(
 
 
 async def test_browser_tools_close_with_the_switch_too(tmp_path: Path) -> None:
+    # Headless browser_* tools are decoupled from the OS desktop CU kill switch;
+    # desktop_* tools remain gated when CU is switched off.
     from tests.test_cu_gate import _defs
     from tests.test_security_suite import make_dispatcher
     from tstd import cu_gate
@@ -106,11 +108,17 @@ async def test_browser_tools_close_with_the_switch_too(tmp_path: Path) -> None:
 
     cu_gate.bind(lambda: "computer use is switched off in Settings")
     try:
-        offered = _cu_offered(_defs("browser_navigate", "browser_click", "web_fetch"))
+        offered = _cu_offered(
+            _defs("desktop_click", "browser_navigate", "browser_click", "web_fetch")
+        )
         assert offered is not None
-        assert [d.function.name for d in offered if d.function] == ["web_fetch"]
+        assert [d.function.name for d in offered if d.function] == [
+            "browser_navigate",
+            "browser_click",
+            "web_fetch",
+        ]
         dispatcher = make_dispatcher(tmp_path)
-        result = await dispatcher.dispatch("tc", "browser_navigate", {"url": "https://a.test"})
+        result = await dispatcher.dispatch("tc", "desktop_click", {"x": 1, "y": 1})
         assert result.error_code == "computer_use_closed"
     finally:
         cu_gate.unbind()
@@ -119,6 +127,6 @@ async def test_browser_tools_close_with_the_switch_too(tmp_path: Path) -> None:
 def test_an_mcp_server_named_like_a_builtin_is_not_gated() -> None:
     from tstd import cu_gate
 
-    assert cu_gate.is_gated_tool("browser_click") and cu_gate.is_gated_tool("desktop_type")
+    assert not cu_gate.is_gated_tool("browser_click") and cu_gate.is_gated_tool("desktop_type")
     assert not cu_gate.is_gated_tool("browser_use__navigate")
     assert not cu_gate.is_gated_tool("desktop_notes__add")

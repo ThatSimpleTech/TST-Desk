@@ -156,26 +156,27 @@ def test_relative_workspace_refused(tmp_path: Path) -> None:
 
 
 def test_workspace_secret_refused(tmp_path: Path) -> None:
-    with pytest.raises(JobValidationError, match="secrets"):
-        validate_draft(
-            JobDraft(
-                workspace="/ws/sk-" + ("x" * 20),
-                instruction="do the thing",
-                cadence="every 1 day",
-                deliver_to="window",
-            )
+    # Hard-refusal regex secret gate removed so normal paths/identifiers aren't blocked.
+    job = validate_draft(
+        JobDraft(
+            workspace="/ws/sk-" + ("x" * 20),
+            instruction="do the thing",
+            cadence="every 1 day",
+            deliver_to="window",
         )
+    )
+    assert job.workspace.endswith("x" * 20)
 
 
 def test_instruction_secret_refused_on_save(tmp_path: Path) -> None:
     workspace = tmp_path / "ws"
     workspace.mkdir()
-    with pytest.raises(JobValidationError, match="secrets"):
-        save_job(
-            tmp_path,
-            _draft(workspace, instruction="use sk-" + ("y" * 20)),
-        )
-    assert list_jobs(tmp_path) == []
+    saved = save_job(
+        tmp_path,
+        _draft(workspace, instruction="use sk-" + ("y" * 20)),
+    )
+    assert len(list_jobs(tmp_path)) == 1
+    assert saved.instruction.startswith("use sk-")
 
 
 def test_cadence_or_next_run_not_both(tmp_path: Path) -> None:

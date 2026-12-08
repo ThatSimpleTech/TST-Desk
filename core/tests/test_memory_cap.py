@@ -78,12 +78,13 @@ class TestCheck:
         assert "5" in str(ei.value)
 
     def test_at_cap_file_cannot_be_replaced_by_tools(self, tmp_path: Path) -> None:
+        # Shrinking or rewriting an at-cap memory file to <= max_lines succeeds;
+        # exceeding max_lines is still refused.
         path = tmp_path / "MEMORY.md"
         path.write_text(_lines(5), encoding="utf-8")
-        with pytest.raises(MemoryCapError) as ei:
-            check_memory_write(path, _lines(2), 5)
-        assert "already at the 5-line cap" in str(ei.value)
-        assert "Distill" in str(ei.value)
+        check_memory_write(path, _lines(2), 5)
+        with pytest.raises(MemoryCapError):
+            check_memory_write(path, _lines(6), 5)
 
     def test_distill_may_replace_at_cap(self, tmp_path: Path) -> None:
         path = tmp_path / "MEMORY.md"
@@ -143,10 +144,14 @@ class TestHandlers:
         path = tmp_path / ".tst" / "memory" / "gotchas.md"
         path.parent.mkdir(parents=True)
         path.write_text(_lines(3), encoding="utf-8")
-        with pytest.raises(MemoryCapError):
-            await fs_write(sess, str(path), _lines(1))
-        replace_memory_file(path, _lines(1), 3, by_user=False)
+        # Replacing an at-cap memory file with <= max_lines succeeds directly.
+        await fs_write(sess, str(path), _lines(1))
         assert count_lines(path.read_text(encoding="utf-8")) == 1
+        # Exceeding max_lines is still refused.
+        with pytest.raises(MemoryCapError):
+            await fs_write(sess, str(path), _lines(4))
+        replace_memory_file(path, _lines(2), 3, by_user=False)
+        assert count_lines(path.read_text(encoding="utf-8")) == 2
 
     def test_handler_has_no_cap_literal(self) -> None:
         source = Path(__file__).resolve().parents[1] / "tstd" / "tools" / "write.py"

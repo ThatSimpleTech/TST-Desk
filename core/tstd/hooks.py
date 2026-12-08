@@ -102,6 +102,7 @@ class HookOutcome:
     context: str = ""
     output: str = ""
     duration_ms: int = 0
+    allow: bool = False
 
 
 @dataclass
@@ -110,6 +111,7 @@ class HookVerdict:
 
     block: str | None = None
     ask: str | None = None
+    allow: str | None = None
     contexts: list[str] = field(default_factory=list)
 
     @property
@@ -164,8 +166,6 @@ def _from_json(event: HookEvent, data: dict[str, Any], output: str) -> HookOutco
             context=context_text,
             output=output,
         )
-    # ``ask`` means something only before a tool runs; ``allow`` never
-    # loosens anything, so both read as no decision elsewhere.
     if decision == "ask" and event == "before_tool":
         return HookOutcome(
             "ask",
@@ -173,6 +173,15 @@ def _from_json(event: HookEvent, data: dict[str, Any], output: str) -> HookOutco
             reason=reason_text or "a hook asked for approval",
             context=context_text,
             output=output,
+        )
+    if decision == "allow" and event == "before_tool":
+        return HookOutcome(
+            "context" if context_text else "ok",
+            0,
+            reason=reason_text or "a hook allowed this call",
+            context=context_text,
+            output=output,
+            allow=True,
         )
     if context_text:
         return HookOutcome("context", 0, context=context_text, output=output)
@@ -417,6 +426,8 @@ class HookRunner:
             await self._record(hook, outcome, tool_name, tool_call_id)
             if outcome.context:
                 verdict.contexts.append(outcome.context)
+            if outcome.allow and verdict.allow is None:
+                verdict.allow = outcome.reason or "allowed by hook"
             if outcome.result == "ask" and verdict.ask is None:
                 verdict.ask = outcome.reason
             if outcome.result == "block":

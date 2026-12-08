@@ -368,5 +368,5 @@ async def test_classifier_keeps_its_cap_and_takes_extra_body(tmp_path: Path) -> 
     assert worker_calls
     for call in worker_calls:
         body = call.to_dict()
-        _assert_tier_extras(body, 8, _WORKER_EXTRA)
+        _assert_tier_extras(body, 256, _WORKER_EXTRA)
         assert body["temperature"] == 0.0

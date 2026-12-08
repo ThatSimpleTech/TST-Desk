@@ -946,7 +946,7 @@ class TestRequestBuilding:
         """Test TimeoutConfig default values."""
         tc = TimeoutConfig()
         assert tc.connect == 30.0
-        assert tc.read == 120.0
+        assert tc.read == 300.0
         assert tc.write == 30.0
         assert tc.pool == 180.0
         assert tc.total is None
@@ -954,7 +954,7 @@ class TestRequestBuilding:
 
         timeout = tc.to_httpx_timeout()
         assert timeout.connect == 30.0
-        assert timeout.read == 120.0
+        assert timeout.read == 300.0
         assert timeout.pool == 180.0
 
     async def test_base_url_configurable(self) -> None:

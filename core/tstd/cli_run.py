@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 import time
 from collections.abc import Callable
@@ -84,16 +85,23 @@ def parse_rule(text: str) -> dict[str, str]:
 
 
 def run_permissions(
-    allow: list[dict[str, str]], deny: list[dict[str, str]], on_ask: str
+    allow: list[dict[str, str]],
+    deny: list[dict[str, str]],
+    on_ask: str,
+    *,
+    yolo: bool = False,
 ) -> dict[str, Any] | None:
     """The ``user_message``'s ``run_permissions``, or None when the run sets none.
 
     Left out entirely when nothing is set, so a plain ``tst run`` sends the
     message it always has.
     """
-    if not allow and not deny and on_ask == "prompt":
+    if not allow and not deny and on_ask == "prompt" and not yolo:
         return None
-    return {"allow": list(allow), "deny": list(deny), "on_ask": ON_ASK[on_ask]}
+    perms: dict[str, Any] = {"allow": list(allow), "deny": list(deny), "on_ask": ON_ASK[on_ask]}
+    if yolo:
+        perms["skip_all"] = True
+    return perms
 
 
 def add_run_command(
@@ -169,6 +177,40 @@ def add_run_command(
             "trust --workspace before running so its AGENTS.md, skills, rules, "
             "and .tst/config.yaml load"
         ),
+    )
+    run_p.add_argument(
+        "--yolo",
+        action="store_true",
+        help="skip approval prompts for this turn (equivalent to Skip All for one run)",
+    )
+    run_p.add_argument(
+        "--preset",
+        default=None,
+        metavar="NAME",
+        help="use this configured model preset for the session",
+    )
+    run_p.add_argument(
+        "--effort",
+        choices=("low", "medium", "high", "max"),
+        default=None,
+        help="set reasoning effort for the session",
+    )
+    run_p.add_argument(
+        "--no-worktree",
+        action="store_true",
+        help="open the session directly in the workspace without creating a git worktree",
+    )
+    run_p.add_argument(
+        "--host",
+        default=None,
+        metavar="URL",
+        help="remote daemon host:port or ws(s)://host:port instead of the local port file",
+    )
+    run_p.add_argument(
+        "--token",
+        default=None,
+        metavar="TOKEN",
+        help="auth token for --host (defaults to TST_REMOTE_TOKEN env or {data_dir}/remote-token)",
     )
     run_p.add_argument(
         "--timeout",
@@ -292,8 +334,19 @@ async def _reply_of(ws: Any, wanted: str) -> dict[str, Any]:
     raise TimeoutError
 
 
-async def _open_new(ws: Any, workspace: Path) -> str:
-    await _send(ws, {"type": "open_workspace", "path": str(workspace)})
+async def _open_new(
+    ws: Any,
+    workspace: Path,
+    *,
+    preset: str | None = None,
+    no_worktree: bool = False,
+) -> str:
+    msg: dict[str, Any] = {"type": "open_workspace", "path": str(workspace)}
+    if preset is not None:
+        msg["preset"] = preset
+    if no_worktree:
+        msg["worktree"] = False
+    await _send(ws, msg)
     opened = await _reply_of(ws, "session_state")
     if not opened.get("session_id"):
         raise RunError("no_session", "open_workspace did not return a session")
@@ -318,6 +371,22 @@ async def _open_existing(ws: Any, session_id: str | None, workspace: Path | None
     return chosen
 
 
+def _remote_endpoint(host: str, token: str | None, data_dir: Path) -> tuple[str, str]:
+    """Normalize ``--host`` to a ws(s):// URL and resolve its auth token."""
+    raw = host.strip()
+    ws_url = raw if raw.startswith(("ws://", "wss://")) else f"ws://{raw}"
+    resolved = token or os.environ.get("TST_REMOTE_TOKEN", "").strip()
+    if not resolved:
+        token_file = data_dir / "remote-token"
+        if token_file.is_file():
+            resolved = token_file.read_text(encoding="utf-8").strip()
+    if not resolved:
+        raise CliError(
+            "remote --host requires --token, TST_REMOTE_TOKEN, or {data_dir}/remote-token"
+        )
+    return ws_url, resolved
+
+
 async def _turn(
     ws: Any,
     workspace: Path | None,
@@ -328,6 +397,10 @@ async def _turn(
     continue_last: bool,
     output: Output,
     permissions: dict[str, Any] | None,
+    *,
+    preset: str | None = None,
+    effort: str | None = None,
+    no_worktree: bool = False,
 ) -> TurnOutcome:
     ack = await _recv_event(ws, 10.0)
     if ack.get("type") != "hello_ack":
@@ -338,9 +411,13 @@ async def _turn(
     existing = session_id is not None or continue_last
     if existing:
         sid = await _open_existing(ws, session_id, workspace)
+        if preset is not None:
+            await _send(ws, {"type": "set_session_preset", "session_id": sid, "name": preset})
     else:
         assert workspace is not None
-        sid = await _open_new(ws, workspace)
+        sid = await _open_new(ws, workspace, preset=preset, no_worktree=no_worktree)
+    if effort is not None:
+        await _send(ws, {"type": "set_effort", "session_id": sid, "effort": effort})
     if workspace is not None:
         notice = await asyncio.to_thread(withheld_notice, data_dir, workspace)
         if notice is not None:
@@ -353,6 +430,7 @@ async def _turn(
         # so a run started alongside this one cannot slip in behind it.
         sent["only_if_idle"] = True
     await _send(ws, sent)
+    deny_and_continue = permissions is not None and permissions.get("on_ask") == "deny_and_continue"
     return await stream_turn(
         ws,
         sid,
@@ -362,6 +440,7 @@ async def _turn(
         content=message if existing else None,
         run_permissions=permissions is not None,
         folder=None if workspace is None else str(workspace),
+        deny_and_continue=deny_and_continue,
     )
 
 
@@ -374,11 +453,22 @@ async def _outcome(
     continue_last: bool,
     output: Output,
     permissions: dict[str, Any] | None,
+    *,
+    preset: str | None = None,
+    effort: str | None = None,
+    no_worktree: bool = False,
+    host: str | None = None,
+    token: str | None = None,
 ) -> TurnOutcome:
-    info = await resolve_daemon(data_dir)
+    if host is not None:
+        ws_url, auth_token = _remote_endpoint(host, token, data_dir)
+    else:
+        info = await resolve_daemon(data_dir)
+        ws_url = f"ws://127.0.0.1:{info['port']}"
+        auth_token = str(info["token"])
     try:
-        async with connect(f"ws://127.0.0.1:{info['port']}") as ws:
-            await _send(ws, hello_message(str(info["token"])))
+        async with connect(ws_url, max_size=None) as ws:
+            await _send(ws, hello_message(auth_token))
             return await _turn(
                 ws,
                 workspace,
@@ -389,6 +479,9 @@ async def _outcome(
                 continue_last,
                 output,
                 permissions,
+                preset=preset,
+                effort=effort,
+                no_worktree=no_worktree,
             )
     except RunError as e:
         _print_error({"code": e.code, "message": e.message})
@@ -413,6 +506,11 @@ async def run_turn(
     continue_last: bool = False,
     output: Output = "text",
     permissions: dict[str, Any] | None = None,
+    preset: str | None = None,
+    effort: str | None = None,
+    no_worktree: bool = False,
+    host: str | None = None,
+    token: str | None = None,
 ) -> int:
     """Run one turn and print it in *output* form. Returns the exit code.
 
@@ -422,7 +520,19 @@ async def run_turn(
     """
     try:
         outcome = await _outcome(
-            workspace, message, data_dir, budget, session_id, continue_last, output, permissions
+            workspace,
+            message,
+            data_dir,
+            budget,
+            session_id,
+            continue_last,
+            output,
+            permissions,
+            preset=preset,
+            effort=effort,
+            no_worktree=no_worktree,
+            host=host,
+            token=token,
         )
     except CliError as e:
         if output != "json":
@@ -463,7 +573,14 @@ def run_command(args: argparse.Namespace, data_dir: Path) -> int:
             session_id=args.session,
             continue_last=args.continue_last,
             output=args.output,
-            permissions=run_permissions(args.allow, args.deny, args.on_ask),
+            permissions=run_permissions(
+                args.allow, args.deny, args.on_ask, yolo=getattr(args, "yolo", False)
+            ),
+            preset=getattr(args, "preset", None),
+            effort=getattr(args, "effort", None),
+            no_worktree=getattr(args, "no_worktree", False),
+            host=getattr(args, "host", None),
+            token=getattr(args, "token", None),
         )
     )
 

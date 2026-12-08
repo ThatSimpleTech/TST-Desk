@@ -31,8 +31,8 @@ TOOL_LOOP = "breaker:tool_loop"
 SEMANTIC_NO_PROGRESS = "breaker:no_semantic_progress"
 
 DEFAULT_TESTS_RED_N = 3
-DEFAULT_FILE_THRASH_N = 5
-DEFAULT_NO_DOD_PROGRESS_N = 3
+DEFAULT_FILE_THRASH_N = 15
+DEFAULT_NO_DOD_PROGRESS_N = 6
 DEFAULT_TOOL_LOOP_N = 3
 DEFAULT_SEMANTIC_NO_PROGRESS_N = 3
 
@@ -112,6 +112,7 @@ def record_autonomy_round(
         return
     record_tool_round(session, [(name, args) for _call_id, name, args in items])
     by_id = {item[0]: item for item in items}
+    written_this_round: set[str] = set()
     for result in results:
         if getattr(result, "status", None) != "success":
             continue
@@ -122,7 +123,10 @@ def record_autonomy_round(
         args: Mapping[str, Any] = item[2] if item is not None else {}
         path = args.get("path")
         if isinstance(path, str) and path.strip():
-            record_file_write(session, path)
+            rel = _relative_path(session, path)
+            if rel is not None and rel not in written_this_round:
+                written_this_round.add(rel)
+                record_file_write(session, path)
 
 
 def maybe_trip(session: Session) -> str | None:
@@ -165,8 +169,11 @@ def _ingest_dod_poll(session: Session) -> None:
         else:
             session.red_dod_streak = 0
         previous = session.last_dod_green_count
-        if previous is not None and greens > previous:
-            session.no_dod_progress_streak = 1
+        if previous is None:
+            # First turn establishes the baseline; don't penalize turn 1 as no-progress.
+            session.no_dod_progress_streak = 0
+        elif greens > previous:
+            session.no_dod_progress_streak = 0
             session.file_write_counts.clear()
         else:
             session.no_dod_progress_streak += 1

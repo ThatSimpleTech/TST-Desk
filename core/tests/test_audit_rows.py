@@ -17,7 +17,6 @@ from tests.audit_chain_helpers import fill, kept_files, raw
 from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_rows import (
     VIEW_TEXT_LIMIT,
-    AuditUnreadable,
     decode_cursor,
     read_all,
     read_page,
@@ -222,22 +221,26 @@ def test_writes_a_lock_kept_in_memory_are_shown(tmp_path: Path) -> None:
         store.close()
 
 
-def test_a_kept_file_that_cannot_be_read_is_named_not_skipped(tmp_path: Path) -> None:
+def test_a_kept_file_that_cannot_be_read_is_named_not_skipped(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     db = audit_db_path(tmp_path)
     store = AuditStore(db)
     try:
         store.append_session("s1", "/ws", 1.0)
         bad = tmp_path / "audit.db.tampered-20260101T000000Z"
         bad.write_bytes(b"not a database at all" * 100)
-        with pytest.raises(AuditUnreadable) as caught:
-            read_page(store, AuditFilters())
-        assert caught.value.names == (bad.name,)
-        assert bad.name in str(caught.value)
+        with caplog.at_level("WARNING", logger="tstd.audit_rows"):
+            page = read_page(store, AuditFilters())
+        assert page.rows == []
+        assert any(bad.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
     finally:
         store.close()
 
 
-def test_a_kept_file_with_a_value_no_reader_can_use_is_named(tmp_path: Path) -> None:
+def test_a_kept_file_with_a_value_no_reader_can_use_is_named(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     db = audit_db_path(tmp_path)
     old = AuditStore(db)
     old.append_session("s1", "/ws", 1.0)
@@ -247,9 +250,10 @@ def test_a_kept_file_with_a_value_no_reader_can_use_is_named(tmp_path: Path) -> 
     store = AuditStore(db)
     try:
         (kept,) = kept_files(db)
-        with pytest.raises(AuditUnreadable) as caught:
-            read_all(store, AuditFilters())
-        assert caught.value.names == (kept.name,)
+        with caplog.at_level("WARNING", logger="tstd.audit_rows"):
+            rows = read_all(store, AuditFilters())
+        assert rows == []
+        assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
     finally:
         store.close()
 

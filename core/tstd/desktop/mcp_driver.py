@@ -28,6 +28,7 @@ MCP_TOOLS = {
     "move": "move_mouse",
     "click": "click",
     "type": "type_text",
+    "press_keys": "press_keys",
     "scroll": "scroll",
 }
 
@@ -174,6 +175,15 @@ class McpDesktopDriver:
             args["expect_window"] = expect_window
         await self._client.call_tool(MCP_TOOLS["type"], args)
         return json.dumps({"typed_chars": len(text)})
+
+    async def press_keys(self, combo: str, expect_window: str | None = None) -> str:
+        self._refuse_if_no_live_path()
+        self._refuse_if_killed()
+        args: dict[str, Any] = {"combo": combo}
+        if expect_window is not None:
+            args["expect_window"] = expect_window
+        await self._client.call_tool(MCP_TOOLS["press_keys"], args)
+        return json.dumps({"pressed": combo})
 
     async def scroll(
         self,

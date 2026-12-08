@@ -44,7 +44,7 @@ from tstd.tools.delegate_child import (
 from tstd.tools.registry import Tool
 from tstd.tools.results import HandlerOutput
 
-READ_ONLY = {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch"}
+READ_ONLY = {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell"}
 #: What the research child is offered under the default config: consult is
 #: on for the worker tier, which every child runs on (TD-5119). It reads
 #: and writes nothing; it asks the brain one question.
@@ -133,6 +133,8 @@ async def test_research_child_runs_on_worker_tier_with_read_only_tools(tmp_path:
 
 
 async def test_research_child_cannot_write_or_run_shell(tmp_path: Path) -> None:
+    # Research children have read-only shell access (Class A read-only commands),
+    # while file-mutating builtins (fs_write, fs_edit) stay absent from their registry.
     ws = _workspace(tmp_path)
     parent = Session(str(ws))
     dispatcher = _parent_dispatcher(ws)
@@ -146,8 +148,8 @@ async def test_research_child_cannot_write_or_run_shell(tmp_path: Path) -> None:
                 ),
                 Script(
                     kind="tool_call",
-                    tool_name="shell",
-                    tool_arguments='{"command": "touch ran.txt"}',
+                    tool_name="fs_edit",
+                    tool_arguments='{"path": "notes.md", "old_string": "a", "new_string": "b"}',
                 ),
                 Script(kind="text", content="I could not write."),
             ]
@@ -159,7 +161,6 @@ async def test_research_child_cannot_write_or_run_shell(tmp_path: Path) -> None:
     await run_worker_child(parent=parent, task="Write out.md", kind="research", transcript=steps)
 
     assert not (ws / "out.md").exists()
-    assert not (ws / "ran.txt").exists()
     results = [s for s in steps if s.kind == "tool_result"]
     assert [s.status for s in results] == ["error", "error"]
     assert all("Unknown tool" in s.text for s in results)

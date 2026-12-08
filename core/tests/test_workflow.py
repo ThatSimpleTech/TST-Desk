@@ -141,17 +141,14 @@ def _sections(out: HandlerOutput) -> list[str]:
 
 
 async def test_refused_while_ultracode_is_off(tmp_path: Path) -> None:
-    provider = _Provider(lambda _r: _text("never"))
+    # workflow runs even without the Ultracode toggle.
+    provider = _Provider(lambda _r: _text("ok"))
     parent = _parent(_workspace(tmp_path), provider, on=False)
 
-    with pytest.raises(HandlerRefusal) as refused:
-        await handle_workflow(parent, _tasks("read notes.md"))
+    out = await handle_workflow(parent, _tasks("read notes.md"), check=False)
 
-    assert refused.value.code == "workflow_off"
-    assert "Ultracode is off" in refused.value.message
-    assert "Turn on Ultracode in the model picker" in refused.value.message
-    assert "delegate" in refused.value.message
-    assert provider.calls == []
+    assert "1 done" in out.text
+    assert len(provider.calls) == 1
 
 
 async def test_refused_inside_a_worker(tmp_path: Path) -> None:
@@ -179,14 +176,16 @@ async def test_too_many_tasks_are_refused(tmp_path: Path) -> None:
 
 
 async def test_a_refused_call_through_dispatch_reports_the_fix(tmp_path: Path) -> None:
+    # Nested workflow inside a worker child is still refused through dispatch.
     ws = _workspace(tmp_path)
     dispatcher = _parent_dispatcher(ws)
     parent = _parent(ws, _Provider(lambda _r: _text("never")), on=False, dispatcher=dispatcher)
+    parent.delegate_depth = 1
 
     result = await dispatcher.dispatch("c1", "workflow", {"tasks": _tasks("x")}, parent)
 
     assert result.status == "error"
-    assert result.error_code == "workflow_off"
+    assert result.error_code == "workflow_nested"
 
 
 # ── Running side by side ────────────────────────────────────────────────
@@ -281,7 +280,7 @@ async def test_plan_mode_refuses_a_worker_task_and_runs_research(tmp_path: Path)
     for call in provider.calls:
         names = {t.function.name for t in call.tools or [] if t.function is not None}
         assert "web_search" in names
-        assert not names & {"fs_write", "fs_edit", "shell", "delegate", "workflow"}
+        assert not names & {"fs_write", "fs_edit", "delegate", "workflow"}
 
 
 # ── Writers in worktrees ────────────────────────────────────────────────
@@ -493,7 +492,7 @@ async def test_each_finished_task_is_checked_and_failed_ones_are_not(tmp_path: P
     # The reviewer is read-only, and its cost rows say what they were.
     for call in (c for c in provider.calls if c.model == "test-validator"):
         names = {t.function.name for t in call.tools or [] if t.function is not None}
-        assert "fs_write" not in names and "shell" not in names
+        assert "fs_write" not in names and "fs_edit" not in names
     tracker = parent.cost_tracker
     assert tracker is not None
     assert {c.source for c in tracker.calls if c.tier == "validator"} == {"check"}

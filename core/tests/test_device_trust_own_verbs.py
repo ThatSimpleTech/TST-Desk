@@ -28,7 +28,7 @@ from tstd import peer_policy
 from tstd.peer_policy import FULL_TRUST_REFUSAL
 from tstd.workspace_trust import read_view
 
-CONFIG_EDIT = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 6}
+CONFIG_EDIT = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 8}
 DRAIN = {"type": "drain", "timeout_s": 0, "hold_s": 5}
 RELEASE = {"type": "drain", "timeout_s": 0, "hold_s": 0}
 AUDIT = {"type": "get_audit_rows", "filters": {}}
@@ -80,14 +80,14 @@ async def test_configuration_audit_log_and_drain_as_the_window(tmp_path: Path) -
         async with contextlib.AsyncExitStack() as stack:
             device = await _connect(stack, daemon, key)
             await _ordinary_is_refused(device, project)
-            assert daemon.config.workflow.max_parallel != 6
+            assert daemon.config.workflow.max_parallel != 8
 
             await _fresh(ws, _trust(summary.id, True))
             view = await _fresh(device, {"type": "get_config_editor"}, "config_editor")
             assert view["type"] == "config_editor", view
             edited = await _fresh(device, CONFIG_EDIT, "config_editor")
             assert edited["type"] == "config_editor", edited
-            assert daemon.config.workflow.max_parallel == 6
+            assert daemon.config.workflow.max_parallel == 8
             rows = await _fresh(device, AUDIT, "audit_rows")
             assert rows["type"] == "audit_rows", rows
             held = await _fresh(device, DRAIN, "drain_result")

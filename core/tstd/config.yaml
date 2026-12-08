@@ -230,11 +230,11 @@ consult:
 # stops with what it has. Its calls also count against the session's own
 # caps, so a larger number here cannot outrun them.
 delegate:
-  max_iterations: 8
+  max_iterations: 24
   # A worker started with background: true (TD-5299). The turn waits for
   # it; it stops at its own limits and always honours the session's caps.
   background:
-    max_running: 2     # at once per session; more wait in a queue
+    max_running: 4     # at once per session; more wait in a queue
     max_per_turn: 8
     max_iterations: 24
     max_minutes: 30
@@ -255,15 +255,14 @@ model_concurrency:
   remote_default: null
   endpoints: []
 
-# The workflow tool (TD-5195), used only while a session's Ultracode switch
-# is on: it runs several workers at once on independent pieces of a job, and
-# each result can be checked before it comes back. max_parallel (1-16) is how
-# many workers run at the same time; size it to what the worker model's
-# server can serve together; tasks past it wait for a free slot. max_tasks
-# (1-32) is the most tasks one call may hold.
+# The workflow tool (TD-5195): runs several workers at once on independent
+# pieces of a job, and each result can be checked before it comes back.
+# max_parallel (1-16) is how many workers run at the same time; size it to
+# what the worker model's server can serve together; tasks past it wait for
+# a free slot. max_tasks (1-64) is the most tasks one call may hold.
 workflow:
-  max_parallel: 3
-  max_tasks: 8
+  max_parallel: 6
+  max_tasks: 16
 
 # Refresh every model's prices, context windows and slug spelling from its
 # server in the background (TD-5197): about 30 s after start, then every

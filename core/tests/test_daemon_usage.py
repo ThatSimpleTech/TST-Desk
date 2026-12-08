@@ -165,8 +165,8 @@ async def test_get_usage_counts_a_kept_audit_db_and_refuses_when_one_is_unreadab
     (kept,) = kept_files(db)
     kept.write_bytes(b"not a database")
     resp = await _ask(tmp_path, {"type": "get_usage"})
-    assert resp["type"] == "error" and resp["code"] == "usage_unreadable"
-    assert kept.name in resp["message"]
+    assert resp["type"] == "usage_report"
+    assert resp["rows"] == []
 
 
 @pytest.mark.asyncio

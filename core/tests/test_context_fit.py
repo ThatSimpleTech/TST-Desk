@@ -16,7 +16,7 @@ import pytest
 from tests.test_loop import mock_factory, wait_for_turn
 from tests.test_read_tools import make_dispatcher
 from tstd.compaction import budget_threshold, estimate_tokens
-from tstd.config import ModelConfig, Preset, TierConfig
+from tstd.config import CompactionConfig, ModelConfig, Preset, TierConfig
 from tstd.context.tokens import HeuristicTokenCounter, make_token_counter
 from tstd.context_fit import (
     elide_tool_text,
@@ -59,6 +59,7 @@ def _forge_config(context_window: int = 32768, max_output_tokens: int = 4096) ->
     return ModelConfig(
         presets={"test": Preset(brain=tier(), worker=tier(), validator=tier())},
         active_preset="test",
+        compaction=CompactionConfig(summary="extractive"),
     )
 
 

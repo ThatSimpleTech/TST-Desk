@@ -68,7 +68,7 @@ class WorkflowOverride(_Partial):
     """``workflow`` for chats on this model: size it to this model's server."""
 
     max_parallel: int | None = Field(default=None, ge=1, le=16)
-    max_tasks: int | None = Field(default=None, ge=1, le=32)
+    max_tasks: int | None = Field(default=None, ge=1, le=64)
 
 
 class ConsultOverride(_Partial):

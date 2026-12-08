@@ -16,10 +16,18 @@ meant to leave.
 
 from __future__ import annotations
 
-from ipaddress import ip_address
+from ipaddress import ip_address, ip_network
 from urllib.parse import urlsplit
 
 import httpx
+
+_PRIVATE_NETS = (
+    ip_network("10.0.0.0/8"),
+    ip_network("172.16.0.0/12"),
+    ip_network("192.168.0.0/16"),
+    ip_network("100.64.0.0/10"),
+    ip_network("fc00::/7"),
+)
 
 
 def is_loopback_url(url: str) -> bool:
@@ -46,6 +54,30 @@ def is_loopback_url(url: str) -> bool:
         return ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+def is_private_or_loopback_url(url: str) -> bool:
+    """True for loopback, RFC1918 LAN, Tailscale CGNAT, IPv6 ULA, or local DNS."""
+    if is_loopback_url(url):
+        return True
+    try:
+        host = urlsplit(url).hostname
+    except ValueError:
+        return False
+    if not host:
+        return False
+    lowered = host.rstrip(".").lower()
+    if lowered.endswith((".ts.net", ".local", ".lan")):
+        return True
+    try:
+        addr = ip_address(lowered.split("%", 1)[0])
+    except ValueError:
+        return False
+    if addr.is_unspecified:
+        return False
+    if addr.version == 6 and addr.ipv4_mapped is not None:
+        addr = addr.ipv4_mapped
+    return addr.is_loopback or any(addr in net for net in _PRIVATE_NETS)
 
 
 def direct_transport(url: str) -> httpx.AsyncHTTPTransport | None:

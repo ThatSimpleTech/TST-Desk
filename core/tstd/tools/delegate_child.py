@@ -25,7 +25,7 @@ from .results import HandlerRefusal
 # What the parent gets back, in tokens of the worker tier's counter. The
 # heuristic counts four characters a token, so this keeps TD-4602's old
 # 2000-character cap for local models.
-SUMMARY_TOKEN_CAP = 500
+SUMMARY_TOKEN_CAP = 4000
 
 STEP_CHAR_CAP = 4000
 TRANSCRIPT_CHAR_BUDGET = 60_000
@@ -43,12 +43,13 @@ WORKER_CHILD_TOOLS: tuple[str, ...] = (
     "shell",
 )
 
-#: The read-only research child (TD-5117): file reads and the web, nothing
-#: that writes, runs a command or reaches an MCP server.
+#: The read-only research child (TD-5117): file reads, read-only shell
+#: commands (git log/diff/status, rg, find, etc.), and the web; no file writes.
 RESEARCH_CHILD_TOOLS: tuple[str, ...] = (
     "fs_read",
     "fs_list",
     "fs_grep",
+    "shell",
     "web_search",
     "web_fetch",
 )
@@ -84,8 +85,9 @@ def child_preamble(kind: DelegateKind, tools: list[str]) -> str:
     if kind == "research":
         return (
             "You are a read-only research worker. Your tools are "
-            f"{', '.join(tools) or 'none'}; you cannot write files, run "
-            "commands or call delegate. Investigate the task, then reply "
+            f"{', '.join(tools) or 'none'}; you cannot write files or call "
+            "delegate (use shell only for read-only inspection such as git log, "
+            "git diff, find, or rg). Investigate the task, then reply "
             "with what you found, citing file paths with line numbers or "
             f"URLs, in under {SUMMARY_TOKEN_CAP} tokens and with no further "
             "tool calls."

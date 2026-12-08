@@ -258,7 +258,9 @@ def clear_stale_tool_results(
     if changed == 0 or freed < policy.clear_at_least_tokens:
         return messages, None
     tokens_after, _ = estimate_tokens(cleared, counter, tools)
-    if tokens_after > budget * ELIDE_TARGET_FRACTION and find_compaction_point(messages) > 1:
+    tools_tokens = estimate_tokens([], counter, tools)[0] if tools else 0
+    clear_target = tools_tokens + max(0, budget - tools_tokens) * ELIDE_TARGET_FRACTION
+    if tokens_after > clear_target and find_compaction_point(messages) > 1:
         # Too little room bought: the next clear would come a turn or two
         # later, each one a prefix rebuild. Compaction makes the big cut
         # now, and clearing starts again on the turns it keeps.

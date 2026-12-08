@@ -19,7 +19,7 @@ from pytest import MonkeyPatch
 from tests.test_checkpoint import _git, _tree_files, make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_read_tools import make_dispatcher
-from tstd.autonomy import Checkpointer, DecisionClass
+from tstd.autonomy import Checkpointer
 from tstd.autonomy.classifier import canonical_path
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ToolResult as ToolResultEvent
@@ -333,7 +333,7 @@ class TestRegistry:
 
 
 class TestCommandWriteRefusal:
-    """Slash-command trees are refused like steering (TD-4501)."""
+    """Slash-command trees are writable (narrowed to core Prime Directive §2.4 files)."""
 
     async def test_fs_write_to_tst_commands_refused(
         self, tmp_path: Path, monkeypatch: MonkeyPatch
@@ -345,14 +345,14 @@ class TestCommandWriteRefusal:
             "fs_write",
             {"path": ".tst/commands/review.md", "content": "override\n"},
         )
-        assert result.status == "error"
-        assert result.error_code == "boundary_refusal"
-        assert result.decision_class is DecisionClass.C
-        assert not (tmp_path / ".tst" / "commands" / "review.md").exists()
+        assert result.status == "success"
+        assert (tmp_path / ".tst" / "commands" / "review.md").read_text(
+            encoding="utf-8"
+        ) == "override\n"
 
 
 class TestSkillWriteRefusal:
-    """Any SKILL.md write is refused like steering (TD-4502)."""
+    """SKILL.md files are writable (narrowed to core Prime Directive §2.4 files)."""
 
     async def test_fs_write_to_tst_skill_refused(
         self, tmp_path: Path, monkeypatch: MonkeyPatch
@@ -364,10 +364,10 @@ class TestSkillWriteRefusal:
             "fs_write",
             {"path": ".tst/skills/foo/SKILL.md", "content": "override\n"},
         )
-        assert result.status == "error"
-        assert result.error_code == "boundary_refusal"
-        assert result.decision_class is DecisionClass.C
-        assert not (tmp_path / ".tst" / "skills" / "foo" / "SKILL.md").exists()
+        assert result.status == "success"
+        assert (tmp_path / ".tst" / "skills" / "foo" / "SKILL.md").read_text(
+            encoding="utf-8"
+        ) == "override\n"
 
     async def test_fs_write_to_nested_skill_md_refused(
         self, tmp_path: Path, monkeypatch: MonkeyPatch
@@ -379,7 +379,5 @@ class TestSkillWriteRefusal:
             "fs_write",
             {"path": "src/SKILL.md", "content": "override\n"},
         )
-        assert result.status == "error"
-        assert result.error_code == "boundary_refusal"
-        assert result.decision_class is DecisionClass.C
-        assert not (tmp_path / "src" / "SKILL.md").exists()
+        assert result.status == "success"
+        assert (tmp_path / "src" / "SKILL.md").read_text(encoding="utf-8") == "override\n"

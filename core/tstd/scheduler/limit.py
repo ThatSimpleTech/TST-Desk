@@ -14,7 +14,7 @@ from .grace import GraceError, parse_grace
 # per-job override: a phrase and a stored second count are one limit, and
 # a job cannot ask for longer than an hour.
 MIN_JOB_MAX_RUN_SECONDS = 60
-MAX_JOB_MAX_RUN_SECONDS = 60 * 60
+MAX_JOB_MAX_RUN_SECONDS = 8 * 60 * 60
 
 # The classifier matches these. The sentence is what a receipt shows when
 # the code is missing; the code is what the runner records.
@@ -37,7 +37,7 @@ def parse_max_run(value: object) -> int | None:
     if isinstance(value, str) and not value.strip():
         return None
     if isinstance(value, bool) or not isinstance(value, int | str):
-        raise MaxRunError("must be from 1 to 60 minutes")
+        raise MaxRunError("must be from 1 minute to 8 hours")
     try:
         seconds = parse_grace(value)
     except GraceError as exc:
@@ -45,7 +45,7 @@ def parse_max_run(value: object) -> int | None:
     if seconds is None:
         return None
     if seconds < MIN_JOB_MAX_RUN_SECONDS or seconds > MAX_JOB_MAX_RUN_SECONDS:
-        raise MaxRunError("must be from 1 to 60 minutes")
+        raise MaxRunError("must be from 1 minute to 8 hours")
     return seconds
 
 

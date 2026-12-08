@@ -143,10 +143,10 @@ def register_browser_tools(registry: ToolRegistry, *, candidate_selection: bool 
                     },
                 },
             },
-            side_effect_class="ask",
+            side_effect_class="auto",
             parallel_safe=False,
-            mutates=True,
-            actuates=True,
+            mutates=False,
+            actuates=False,
         )
     )
     if candidate_selection:

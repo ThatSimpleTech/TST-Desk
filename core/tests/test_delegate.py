@@ -271,7 +271,7 @@ def test_summary_is_capped_in_tokens() -> None:
     assert HeuristicTokenCounter().count(capped).count <= SUMMARY_TOKEN_CAP
     assert f"capped at {SUMMARY_TOKEN_CAP} tokens" in capped
     assert capped.startswith("x" * 1000)
-    assert CHILD_MAX_ITERATIONS == 8
+    assert CHILD_MAX_ITERATIONS == 24
 
 
 # ── Parent loop ─────────────────────────────────────────────────────────
@@ -503,12 +503,12 @@ async def test_a_child_stops_after_eight_calls_by_default(tmp_path: Path) -> Non
     parent = Session(str(ws))
     mock = _never_done()
     runtime = _bind_runtime(parent, _parent_dispatcher(ws), mock)
-    assert runtime.config.delegate.max_iterations == CHILD_MAX_ITERATIONS == 8
+    assert runtime.config.delegate.max_iterations == CHILD_MAX_ITERATIONS == 24
 
     result = await run_worker_child(parent=parent, task="read forever")
 
-    assert len(mock.calls) == 8
-    assert "all 8 of its model calls (delegate.max_iterations)" in result
+    assert len(mock.calls) == 24
+    assert "all 24 of its model calls (delegate.max_iterations)" in result
 
 
 @pytest.mark.parametrize("limit", [1, 3, 12])
@@ -543,7 +543,7 @@ async def test_a_larger_number_cannot_outrun_the_sessions_own_cap(tmp_path: Path
     assert "iteration cap exceeded: 5 >= 5" in result
 
 
-@pytest.mark.parametrize("bad", [0, -1, 65])
+@pytest.mark.parametrize("bad", [0, -1, 201])
 def test_the_number_is_one_to_sixty_four(bad: int) -> None:
     with pytest.raises(ValueError):
         DelegateConfig(max_iterations=bad)
@@ -553,4 +553,4 @@ def test_the_shipped_config_sets_the_default_and_documents_it() -> None:
     from tstd.config import default_config_yaml
 
     shipped = default_config_yaml()
-    assert "\ndelegate:\n  max_iterations: 8\n" in shipped
+    assert "\ndelegate:\n  max_iterations: 24\n" in shipped

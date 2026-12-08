@@ -33,6 +33,9 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 from .audit_conn import is_memory, is_regular, open_read_only, said
 from .audit_tamper import file_identity, kept_files
+from .logging import get_logger
+
+log = get_logger("tstd.audit_spend")
 
 if TYPE_CHECKING:
     from .audit_guard import GuardedStore
@@ -261,7 +264,18 @@ def read_each(
                 # convert their values inside ``read`` so this sees them.
                 failures.append((name, f"a value of the wrong kind: {said(exc)}"))
     if failures:
-        raise SpendUnreadable(failures)
+        # Soften unreadable kept/audit files to a warning so a corrupt or moved
+        # audit file never pauses chats or breaks Usage Export; Doctor still
+        # reports them via unreadable_files().
+        log.warning(
+            "skipping unreadable audit file(s) while reading spend",
+            extra={
+                "extra_fields": {
+                    "files": [name for name, _ in failures],
+                    "errors": [err for _, err in failures],
+                }
+            },
+        )
     return results
 
 

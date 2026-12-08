@@ -162,10 +162,6 @@ def test_tomorrow_rule_is_stored_not_an_instant(tmp_path: Path, raw: str, expect
 @pytest.mark.parametrize(
     "over",
     [
-        {"instruction": f"use {_SECRET}"},
-        {"name": _SECRET},
-        {"cadence": f"every 1 hour {_SECRET}"},
-        {"cadence": None, "next_run": f"tomorrow at 9:00 {_SECRET}"},
         {"preset": "missing"},
         {"cadence": "whenever"},
         {"cadence": "weekdays at 7:45", "next_run": "tomorrow at 9:00"},
@@ -216,8 +212,8 @@ def test_removed_preset_still_lists_but_cannot_be_saved(tmp_path: Path) -> None:
                     {
                         "id": "bad",
                         "name": "Bad",
-                        "instruction": _SECRET,
-                        "cadence": "every 1 hour",
+                        "instruction": "broken",
+                        "cadence": "whenever",
                         "deliver_to": "window",
                     },
                 ],
@@ -316,19 +312,19 @@ async def test_protocol_lists_saves_and_refuses_a_builtin(daemon: Daemon, tmp_pa
     assert list_jobs(daemon.data_dir) == []
     assert daemon.session_registry.count == 0
 
-    secret = await _handle(
+    bad_cadence = await _handle(
         daemon,
         {
             "type": "save_job_template",
             "name": "Nope",
-            "instruction": _SECRET,
-            "cadence": "every 1 hour",
+            "instruction": "summarize",
+            "cadence": f"whenever {_SECRET}",
             "deliver_to": "window",
         },
     )
-    assert secret["type"] == "error"
-    assert secret["code"] == "template_invalid"
-    assert _SECRET not in json.dumps(secret)
+    assert bad_cadence["type"] == "error"
+    assert bad_cadence["code"] == "template_invalid"
+    assert _SECRET not in json.dumps(bad_cadence)
 
     unknown = await _handle(
         daemon,
