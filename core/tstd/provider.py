@@ -1194,7 +1194,7 @@ class TimeoutConfig:
     connect: float = 30.0
     """Timeout for establishing the connection."""
 
-    read: float = 120.0
+    read: float = 300.0
     """Longest wait for any bytes from the socket, headers included."""
 
     write: float = 30.0

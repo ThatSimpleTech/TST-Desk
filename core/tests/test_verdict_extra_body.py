@@ -334,7 +334,7 @@ def test_tier_verdict_extras_none_cases() -> None:
 
 def _assert_verdict_body(call: ChatCompletionRequest) -> None:
     body = call.to_dict()
-    assert body["max_tokens"] == 8
+    assert body["max_tokens"] == 256
     assert body["temperature"] == 0.0
     assert body["chat_template_kwargs"] == _MERGED["chat_template_kwargs"]
     assert body["top_k"] == 20
@@ -460,7 +460,7 @@ async def test_without_verdict_extra_body_the_request_is_unchanged(tmp_path: Pat
         before = ChatCompletionRequest(
             model="test-worker",
             messages=[ChatMessage(role="user", content=_last_user_text(call))],
-            max_tokens=8,
+            max_tokens=256,
             temperature=0.0,
             extra_body=config.tier("worker").extra_body,
         )
@@ -500,7 +500,7 @@ async def test_an_empty_verdict_at_the_cap_warns_once(
     assert fields["tier"] == "worker"
     assert fields["base_url"] == _URL
     assert fields["model"] == "test-worker"
-    assert fields["max_tokens"] == 8
+    assert fields["max_tokens"] == 256
     assert fields["verdict_extra_body_set"] is (verdict is not None)
 
 

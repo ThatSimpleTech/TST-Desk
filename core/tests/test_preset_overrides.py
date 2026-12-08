@@ -163,7 +163,7 @@ class TestTheWhitelist:
             "compaction: {summary: clever}",
             "session: {default_effort: enormous}",
             "consult: {tiers: [manager]}",
-            "computer_use: {max_prompt_images: -1}",
+            "computer_use: {max_prompt_images: -2}",
         ],
     )
     def test_a_value_outside_the_global_keys_limits_is_an_error_at_load(

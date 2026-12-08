@@ -150,25 +150,40 @@ def _fingerprint(dropped: Sequence[ChatMessage], guidance: str) -> str:
     return digest.hexdigest()
 
 
+_HEADING_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
+    re.compile(
+        rf"(?im)^[ \t]*(?:#{{1,6}}[ \t]+|\*\*)"
+        rf"{re.escape(h.removeprefix('## '))}"
+        rf"(?::?\*\*|\*\*:?|:)?[ \t]*$"
+    )
+    for h in SUMMARY_HEADINGS
+)
+
+
 def usable_summary(text: str, *, custom_prompt: bool) -> str | None:
     """The worker's answer as a summary body, or None if it is not one.
 
     Thinking a model left inline is dropped. The built-in prompt's answer
-    must carry its four headings, in order; a custom prompt's must only
-    be non-empty, since the user chose its shape.
+    must carry its four headings, in order (tolerating minor markdown
+    heading level, bold, case, or trailing colon variations); a custom
+    prompt's must only be non-empty, since the user chose its shape.
     """
     body = _THINK.sub("", text).strip()
     if not body:
         return None
     if custom_prompt:
         return body
-    at = -1
-    for heading in SUMMARY_HEADINGS:
-        found = body.find(heading, at + 1)
-        if found < 0:
+    at = 0
+    first_start: int | None = None
+    for pattern in _HEADING_PATTERNS:
+        found = pattern.search(body, at)
+        if found is None:
             return None
-        at = found
-    return body[body.find(SUMMARY_HEADINGS[0]) :]
+        if first_start is None:
+            first_start = found.start()
+        at = found.end()
+    assert first_start is not None
+    return body[first_start:]
 
 
 @dataclass

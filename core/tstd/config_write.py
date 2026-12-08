@@ -715,6 +715,7 @@ def save_model_preset(
     max_output_tokens: int,
     input_price: float = 0.0,
     output_price: float = 0.0,
+    reasoning_effort: bool = True,
     path: Path | None = None,
 ) -> Path:
     """Append a single-model preset to the user config (TD-5172).
@@ -736,8 +737,6 @@ def save_model_preset(
         raise ConfigError("The endpoint URL must start with http:// or https://")
     if not slug.strip():
         raise ConfigError("Pick a model first")
-    if credential is None and not is_loopback_url(cleaned_url):
-        raise ConfigError("A server off this machine needs an API key")
 
     config_path = ensure_user_config(path)
     config = load_config(config_path)
@@ -763,6 +762,8 @@ def save_model_preset(
         f"      context_window: {int(context_window)}",
         f"      max_output_tokens: {int(max_output_tokens)}",
     ]
+    if reasoning_effort:
+        tier_lines.append("      reasoning_effort: true")
     block = [
         f"  {name}:",
         f"    label: {json.dumps(label.strip())}",

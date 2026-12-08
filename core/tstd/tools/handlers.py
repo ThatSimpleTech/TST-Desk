@@ -420,7 +420,7 @@ async def _fs_read(
     *,
     max_chars: int,
 ) -> str | HandlerOutput:
-    max_images = getattr(session, "tool_max_images", 1)
+    max_images = getattr(session, "tool_max_images", -1)
     # A negative cap is unlimited; 0 keeps no image, so nothing can be shown.
     slots = max_images if isinstance(max_images, int) and max_images >= 0 else PDF_MAX_PAGE_IMAGES
     vision = bool(getattr(session, "tool_vision", False)) and slots > 0

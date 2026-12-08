@@ -86,10 +86,12 @@ class TestSaveModelPreset:
         assert cfg.presets["my-model"].label == 'Odd: "x"\nactive_preset: evil'
         assert cfg.presets["my-model"].description == "a # b"
 
-    def test_off_box_needs_a_key(self, tmp_path: Path) -> None:
+    def test_off_box_allows_keyless_lan_or_tailscale(self, tmp_path: Path) -> None:
         path = _write(tmp_path, default_config_yaml())
-        with pytest.raises(ConfigError, match="needs an API key"):
-            _add(path, credential=None)
+        _add(path, credential=None, base_url="http://192.168.1.50:8000/v1")
+        cfg = load_config(path)
+        assert cfg.presets["my-model"].brain.credential is None
+        assert cfg.presets["my-model"].brain.reasoning_effort is True
 
     def test_loopback_needs_none(self, tmp_path: Path) -> None:
         path = _write(tmp_path, default_config_yaml())
@@ -260,20 +262,20 @@ class TestFirstRun:
         finally:
             await _stop(task, ws)
 
-    async def test_add_model_off_box_without_a_key_is_refused(self, tmp_path: Path) -> None:
+    async def test_add_model_off_box_without_a_key_succeeds(self, tmp_path: Path) -> None:
         _daemon, task, ws = await _start(tmp_path, MockProvider(default=Script(kind="text")))
         try:
             reply = await _ask(
                 ws,
                 {
                     "type": "add_model",
-                    "label": "Hosted",
-                    "base_url": "https://api.example.com/v1",
+                    "label": "LAN Box",
+                    "base_url": "http://192.168.1.50:8000/v1",
                     "slug": "vendor/model",
                 },
                 "setup_state",
             )
-            assert reply["type"] == "error"
-            assert "needs an API key" in reply["message"]
+            assert reply["type"] == "setup_state"
+            assert reply["active_preset"] == "lan-box"
         finally:
             await _stop(task, ws)

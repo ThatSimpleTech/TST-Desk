@@ -25,10 +25,10 @@ LIST_TIMEOUT = 15.0
 # local presets used. Hosted models below 128k are rare.
 LOOPBACK_CONTEXT_WINDOW = 32768
 HOSTED_CONTEXT_WINDOW = 128000
-MAX_OUTPUT_TOKENS = 8192
+MAX_OUTPUT_TOKENS = 32768
 
 TEST_PROMPT = "Reply with one short sentence to say you are working."
-TEST_MAX_TOKENS = 64
+TEST_MAX_TOKENS = 512
 
 
 def _positive_int(value: Any) -> int | None:

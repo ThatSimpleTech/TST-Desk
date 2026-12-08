@@ -16,6 +16,7 @@ from tests.test_tst_run_scripts import _Echo, _json_line, _start, _stop
 from tests.test_worktree import make_repo
 from tstd import cli_run
 from tstd.cli_turn import EXIT_OK
+from tstd.config import WorktreeConfig
 
 
 async def test_a_run_in_a_repo_names_its_worktree_on_stderr(
@@ -24,6 +25,7 @@ async def test_a_run_in_a_repo_names_its_worktree_on_stderr(
     data_dir = tmp_path / "data"
     repo = make_repo(tmp_path / "repo").resolve()
     daemon, task = await _start(data_dir, _Echo())
+    daemon.config = daemon.config.model_copy(update={"worktree": WorktreeConfig(enabled=True)})
     try:
         code = await cli_run.run_turn(repo, "hi", data_dir, output="json")
         first = capsys.readouterr()

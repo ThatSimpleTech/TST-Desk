@@ -36,8 +36,8 @@ log = get_logger("tstd.skills")
 
 SkillSource = Literal["workspace", "user", "claude_workspace", "claude_user"]
 
-# Fixed body cap. Recorded in DECISIONS.md (TD-4502).
-SKILL_BODY_TOKEN_CAP = 4000
+# Generous skill body cap so detailed skills load cleanly.
+SKILL_BODY_TOKEN_CAP = 32_000
 
 #: Keys a skill reads (TD-4502, TD-5011, TD-5107).  ``description`` is the
 #: one required key.
@@ -125,12 +125,9 @@ class SkillDiscoverer:
             else []
         )
         ours_user = self._skill_files(self._home / ".tstdesk" / "skills")
-        if ours_ws or ours_user:
-            return self._merge(
-                self._parse_tree(ours_ws, "workspace", workspace),
-                self._parse_tree(ours_user, "user", self._home),
-            )
-        # On the home folder, `.claude/skills` is the workspace's own tree.
+        # Merge Claude skill trees underneath TST trees (user > workspace,
+        # .tst/.tstdesk winning over .claude on name collisions) instead of
+        # hiding all .claude/skills as soon as a single .tst skill exists.
         claude_ws = (
             self._trusted(workspace, self._skill_files(workspace / ".claude" / "skills"))
             if project
@@ -141,10 +138,15 @@ class SkillDiscoverer:
             if self._claude_global_fallback
             else []
         )
-        return self._merge(
+        merged: dict[str, Skill] = {}
+        for tree in (
             self._parse_tree(claude_ws, "claude_workspace", workspace),
             self._parse_tree(claude_user, "claude_user", self._home),
-        )
+            self._parse_tree(ours_ws, "workspace", workspace),
+            self._parse_tree(ours_user, "user", self._home),
+        ):
+            merged.update(tree)
+        return [merged[name] for name in sorted(merged)]
 
     @staticmethod
     def _trusted(workspace: Path, files: list[Path]) -> list[Path]:
