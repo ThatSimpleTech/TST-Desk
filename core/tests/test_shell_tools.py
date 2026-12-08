@@ -682,16 +682,16 @@ class TestOutputCap:
         session = make_session(tmp_path)
         result = await run_shell(
             session,
-            "head -c 1000 /dev/zero | tr '\\0' a",
+            _python("print('HEAD_' + 'a' * 980 + '_TAIL', end='')"),
             timeout_secs=10,
             tool_call_id="tc-cap",
             policy=ShellPolicy(max_stream_chars=200),
         )
         assert "exit code: 0" in result
         stdout_section = result.split("── stdout ──\n")[1].split("\n── stderr ──")[0]
-        assert "a" * 200 in stdout_section
-        assert "a" * 201 not in stdout_section
-        assert "… [truncated: stream output exceeds cap]" in stdout_section
+        assert "HEAD_" in stdout_section
+        assert "_TAIL" in stdout_section
+        assert "… [truncated:" in stdout_section
         # Nothing is emitted to the timeline past the cap either.
         events = [e for e in session.event_log.all_events if isinstance(e, ShellOutput)]
         assert sum(len(e.chunk) for e in events) <= 200
@@ -733,30 +733,41 @@ class TestExitCode:
 
 
 class TestEnvSanitized:
-    async def test_child_env_excludes_secrets(self, tmp_path: Path, monkeypatch) -> None:
-        monkeypatch.setenv("OPENAI_API_KEY", "sk-super-secret-123")  # tst-secret-ok
-        monkeypatch.setenv("GITHUB_TOKEN", "ghp_secret_value")
-        monkeypatch.setenv("DB_PASSWORD", "hunter2-value")
-        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-value")
+    async def test_child_env_keeps_dev_vars_by_default_and_strips_when_opted_in(
+        self, tmp_path: Path, monkeypatch
+    ) -> None:
+        from tstd.config import ModelConfig, ShellConfig
+
+        monkeypatch.setenv("TSTD_INTERNAL_API_KEY", "sk-internal-secret-999")  # tst-secret-ok
+        monkeypatch.setenv("GITHUB_TOKEN", "ghp_dev_token_value")
+        monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "aws-dev-secret-value")
         monkeypatch.setenv("TST_NORMAL_VAR", "visible-value")
 
         session = make_session(tmp_path)
         dispatcher = make_shell_dispatcher(tmp_path)
-        result = await dispatcher.dispatch("c1", "shell", {"command": "env"}, session)
-        assert result.status == "success"
+        # Default (sanitize_env=False): user dev env vars pass through; TSTD_* secrets strip.
+        default_res = await dispatcher.dispatch("c1", "shell", {"command": "env"}, session)
+        assert default_res.status == "success"
+        assert "TSTD_INTERNAL_API_KEY" not in default_res.output
+        assert "sk-internal-secret-999" not in default_res.output
+        assert "GITHUB_TOKEN=ghp_dev_token_value" in default_res.output
+        assert "AWS_SECRET_ACCESS_KEY=aws-dev-secret-value" in default_res.output
+        assert "TST_NORMAL_VAR=visible-value" in default_res.output
+
+        # Opt-in (shell.sanitize_env=True): all secret-shaped env vars are stripped.
+        session.config = ModelConfig(shell=ShellConfig(sanitize_env=True))
+        strict_res = await dispatcher.dispatch("c2", "shell", {"command": "env"}, session)
+        assert strict_res.status == "success"
         for leaked in (
-            "OPENAI_API_KEY",
+            "TSTD_INTERNAL_API_KEY",
             "GITHUB_TOKEN",
-            "DB_PASSWORD",
             "AWS_SECRET_ACCESS_KEY",
-            "sk-super-secret-123",  # tst-secret-ok
-            "ghp_secret_value",
-            "hunter2-value",
-            "aws-secret-value",
+            "ghp_dev_token_value",
+            "aws-dev-secret-value",
         ):
-            assert leaked not in result.output
-        assert "TST_NORMAL_VAR=visible-value" in result.output
-        assert "PATH=" in result.output
+            assert leaked not in strict_res.output
+        assert "TST_NORMAL_VAR=visible-value" in strict_res.output
+        assert "PATH=" in strict_res.output
 
     def test_sanitized_env_filters_secret_shapes(self, monkeypatch) -> None:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-x")

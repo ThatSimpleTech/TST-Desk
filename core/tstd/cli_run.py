@@ -163,6 +163,14 @@ def add_run_command(
         ),
     )
     run_p.add_argument(
+        "--trust",
+        action="store_true",
+        help=(
+            "trust --workspace before running so its AGENTS.md, skills, rules, "
+            "and .tst/config.yaml load"
+        ),
+    )
+    run_p.add_argument(
         "--timeout",
         type=_positive_seconds,
         default=None,
@@ -440,6 +448,12 @@ def run_command(args: argparse.Namespace, data_dir: Path) -> int:
         print(f"tst run: {e}", file=sys.stderr)
         return EXIT_USAGE
     workspace = None if args.workspace is None else args.workspace.expanduser().resolve()
+    if getattr(args, "trust", False) and workspace is not None and workspace.is_dir():
+        from .folder_trust import FolderTrustStore
+        from .workspace_trust import TrustStore
+
+        FolderTrustStore(data_dir).decide(workspace, True)
+        TrustStore(data_dir).trust_workspace(workspace)
     return asyncio.run(
         run_turn(
             workspace,
@@ -472,5 +486,5 @@ def withheld_notice(data_dir: Path, workspace: Path) -> str | None:
         return None
     return (
         f"tst run: project instructions not loaded ({kinds_label(view.files)}): "
-        "folder not trusted. Trust it in TST Desk to use them."
+        "folder not trusted. Run `tst trust` or pass `--trust` to load them."
     )

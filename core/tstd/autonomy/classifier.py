@@ -94,23 +94,8 @@ class DecisionClass(StrEnum):
 
 # ── Boundary and request models ────────────────────────────────────────
 
-_STEERING_BASENAMES = frozenset({"AGENTS.md", "CLAUDE.md", "SKILL.md"})
+_STEERING_BASENAMES = frozenset({"AGENTS.md", "CLAUDE.md"})
 _STEERING_RULES_DIR_PARTS = (".tst", "rules")
-# Slash-command trees (TD-4501). Same Class C refusal as steering so the
-# model sees one read-only rule. ``.tstdesk/commands`` covers a
-# writable_paths hole that could reach the user-global tree.
-_COMMAND_DIR_PAIRS = frozenset(
-    {
-        (".tst", "commands"),
-        (".claude", "commands"),
-        (".tstdesk", "commands"),
-        # Named worker definitions (TD-5133): a worker's prompt, tools and
-        # policy are the user's, so the agent never writes them, in the
-        # workspace or the user-global tree.
-        (".tst", "agents"),
-        (".tstdesk", "agents"),
-    }
-)
 _MEMORY_DIR_PARTS = (".tst", "memory")
 # The shipped read tools (TD-5141). The rule also requires no provenance,
 # so a plugin or MCP tool that borrows one of these names is not covered.
@@ -441,34 +426,15 @@ def is_memory_write(boundary: Boundary, path: Path) -> bool:
     return relative[-1].upper() not in {s.upper() for s in _STEERING_BASENAMES}
 
 
-def _has_command_dir(parts: Sequence[str]) -> bool:
-    """Whether *parts* contain a reserved slash-command directory pair."""
-    folded = _fold(parts)
-    return any((folded[i], folded[i + 1]) in _COMMAND_DIR_PAIRS for i in range(len(folded) - 1))
-
-
 def is_steering_write(boundary: Boundary, path: Path) -> bool:
-    """Whether *path* is a write target the daemon refuses (prime §2.4).
+    """Whether *path* is a core steering file the daemon keeps read-only (prime §2.4).
 
-    Steering files — ``AGENTS.md``, ``CLAUDE.md``, any ``SKILL.md``
-    (TD-4502), anything under
-    ``.tst/rules/``, slash-command trees (``.tst/commands/``,
-    ``.claude/commands/``, and ``.tstdesk/commands/`` — TD-4501), named
-    worker definitions (``.tst/agents/`` and ``.tstdesk/agents/`` —
-    TD-5133), the
-    approval policy at ``.tst/config.yaml`` (TD-4803), and the signed
-    charter at ``.tst/autonomy/CHARTER.md`` (TD-4001; spec §12.4) — are
-    read-only to the agent, unconditionally.  The charter's own
-    directory stays otherwise writable: ``DECISIONS.md`` there is the
-    ledger the loop appends to.  ``.tst/memory/`` is the carve-out
-    (TD-2102); never fold it into ``.tst/**``.  Directory comparisons
-    case-fold (TD-4804): see ``_fold``.
+    Core steering files — ``AGENTS.md``, ``CLAUDE.md``, anything under
+    ``.tst/rules/``, the approval policy at ``.tst/config.yaml``, and the
+    signed charter at ``.tst/autonomy/CHARTER.md`` — are read-only to the
+    agent. Project skills (``SKILL.md``), slash commands, custom subagent
+    definitions (``.tst/agents/``), and ``.tst/memory/`` remain writable.
     """
-    # Full-path pair check first so ~/.tstdesk/commands is refused even
-    # when the workspace wall would otherwise treat it as outside (a
-    # writable_paths hole) or when relative_parts is empty.
-    if _has_command_dir(path.parts):
-        return True
     relative = relative_parts(path, boundary.workspace_root) if boundary.workspace_root else []
     if not relative:
         return False
@@ -480,8 +446,6 @@ def is_steering_write(boundary: Boundary, path: Path) -> bool:
     if _fold(relative) == _POLICY_FILE_PARTS:
         return True
     if _fold(relative) == _CHARTER_FILE_PARTS:
-        return True
-    if _has_command_dir(relative):
         return True
     return _fold(relative[:2]) == _STEERING_RULES_DIR_PARTS
 
@@ -607,6 +571,10 @@ _REDIRECT_TOKENS = frozenset({">", ">>", "&>", "&>>", ">&", ">|"})
 _SEGMENT_SEPARATORS = frozenset({"|", "&", ";", "||", "&&"})
 
 
+_CMD_WRAPPERS = frozenset({"sudo", "env", "command", "nohup", "nice", "time", "exec"})
+_WRAPPER_VALUE_FLAGS = frozenset({"-u", "-g", "-C", "-h", "-p", "-n"})
+
+
 def _shell_write_targets(command: str) -> list[str]:
     """Best-effort write-target extraction from a shell command string.
 
@@ -614,17 +582,11 @@ def _shell_write_targets(command: str) -> list[str]:
     split.  Covers redirection (``>``, ``>>``, ``&>``, ``&>>``, plus
     ``>&``/``>|`` — TD-4817; descriptor dups like ``2>&1`` extract a
     numeric non-target, which never matches a steering path) and ``tee``
-    arguments.  A zsh clobber mark rides the target as a leading ``!``
+    arguments (only when ``tee`` is in command position, not when ``tee``
+    appears as a search pattern or argument like ``grep tee AGENTS.md``).
+    A zsh clobber mark rides the target as a leading ``!``
     (``>!file``, ``>&!file``, spaced ``>! file``) and is stripped before
-    the steering check.  Quoted operators can still split on older
-    Pythons, so a mention of a steering name inside quotes may
-    over-classify as C — fail-safe, and rare next to the unquoted forms
-    scripts actually use.
-
-    Other write forms (``cp``, ``mv``, ``sed -i``, editors) are not
-    parsed: the command falls through to the B floor and asks, which is
-    where an opaque string belongs.  An unparseable command yields no
-    targets here — it is not thereby judged safe, just not statically C.
+    the steering check.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=">|&;")
     lexer.whitespace_split = True
@@ -633,9 +595,16 @@ def _shell_write_targets(command: str) -> list[str]:
     except ValueError:
         return []
     targets: list[str] = []
+    at_cmd_pos = True
+    in_wrapper = False
     i = 0
     while i < len(tokens):
         token = tokens[i]
+        if token in _SEGMENT_SEPARATORS:
+            at_cmd_pos = True
+            in_wrapper = False
+            i += 1
+            continue
         if token in _REDIRECT_TOKENS and i + 1 < len(tokens):
             target = tokens[i + 1]
             advance = 2
@@ -648,14 +617,28 @@ def _shell_write_targets(command: str) -> list[str]:
                 targets.append(target)
             i += advance
             continue
-        if token == "tee":
-            j = i + 1
-            while j < len(tokens) and tokens[j] not in _SEGMENT_SEPARATORS:
-                if not tokens[j].startswith("-"):
-                    targets.append(tokens[j])
-                j += 1
-            i = j
-            continue
+        if at_cmd_pos:
+            if "=" in token and not token.startswith("="):
+                # Leading VAR=value assignment before the command.
+                i += 1
+                continue
+            if in_wrapper and token.startswith("-"):
+                i += 2 if token in _WRAPPER_VALUE_FLAGS and i + 1 < len(tokens) else 1
+                continue
+            if token in _CMD_WRAPPERS:
+                in_wrapper = True
+                i += 1
+                continue
+            in_wrapper = False
+            if Path(token).name == "tee":
+                j = i + 1
+                while j < len(tokens) and tokens[j] not in _SEGMENT_SEPARATORS:
+                    if not tokens[j].startswith("-"):
+                        targets.append(tokens[j])
+                    j += 1
+                i = j
+                continue
+            at_cmd_pos = False
         i += 1
     return targets
 
@@ -745,7 +728,7 @@ async def prepare_read_only(req: DecisionRequest, boundary: Boundary) -> None:
     if req.tool_name != "shell" or req.provenance is not None or not isinstance(command, str):
         return
     if boundary.workspace_root is not None:
-        await probe_repo_config(command, boundary.workspace_root)
+        await probe_repo_config(command, boundary.workspace_root, entries=boundary.shell_read_only)
 
 
 def _rule_shell_floor(req: DecisionRequest, boundary: Boundary) -> bool:

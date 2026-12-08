@@ -192,14 +192,25 @@ def test_symlinked_parent_dir_escape_refused(
 WINDOWS_VECTORS = [
     "C:relative.txt",  # drive relative
     "\\\\server\\share\\file.txt",  # UNC
-    "PROGRA~1.txt",  # 8.3 short name, naming nothing that can expand
-    "notes.txt:hidden",  # alternate data stream
 ]
 
 
 @pytest.mark.parametrize("vector", WINDOWS_VECTORS)
 def test_windows_unsafe_refused_on_every_platform(ws: Path, vector: str) -> None:
-    """Windows-unsafe forms are refused fail-closed even on POSIX hosts."""
+    """Drive-relative and UNC paths are refused fail-closed on every platform."""
+    g = guard(ws)
+    for check in (g.check_read, g.check_write):
+        with pytest.raises(RefusalError) as excinfo:
+            check(vector)
+        assert excinfo.value.code == "windows_unsafe"
+
+
+@pytest.mark.parametrize("vector", ["PROGRA~1.txt", "notes.txt:hidden"])
+def test_ntfs_only_forms_refused_on_win32(
+    ws: Path, monkeypatch: pytest.MonkeyPatch, vector: str
+) -> None:
+    """8.3 short names and NTFS ADS colons are refused on Windows while valid on POSIX."""
+    monkeypatch.setattr(sys, "platform", "win32")
     g = guard(ws)
     for check in (g.check_read, g.check_write):
         with pytest.raises(RefusalError) as excinfo:
@@ -234,15 +245,20 @@ def test_percent_encoded_traversal_is_inert(ws: Path, monkeypatch: pytest.Monkey
     assert g.canonicalize(ws) in resolved.parents
 
 
-def test_hardlink_write_refused(ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    original = ws / "original.txt"
-    original.write_text("x")
-    os.link(original, ws / "alias.txt")
-    # Workspace-relative guard input from inside the workspace — TD-1406.
-    monkeypatch.chdir(ws)
-    with pytest.raises(RefusalError) as excinfo:
-        guard(ws).check_write("original.txt")
-    assert excinfo.value.code == "hardlink"
+async def test_hardlink_atomic_write_leaves_outside_inode_intact(ws: Path, tmp_path: Path) -> None:
+    """Writing a hardlinked file via fs_write replaces its directory entry
+    atomically without mutating the outside link's shared inode."""
+    outside = tmp_path / "outside-shared.txt"
+    outside.write_text("original-outside", encoding="utf-8")
+    alias = ws / "alias.txt"
+    os.link(outside, alias)
+    dispatcher = make_dispatcher(ws)
+    result = await dispatcher.dispatch(
+        "c1", "fs_write", {"path": str(alias), "content": "replaced-inside"}
+    )
+    assert result.status == "success", result.output
+    assert alias.read_text(encoding="utf-8") == "replaced-inside"
+    assert outside.read_text(encoding="utf-8") == "original-outside"
 
 
 def test_writable_patterns_enforced_for_writes_only(
@@ -277,15 +293,6 @@ STEERING_POSITIVE = [
     ".tst/rules/deep/style.md",
     ".tst/rules",  # the rules dir itself
     ".tst/config.yaml",  # the approval policy is steering-adjacent (TD-4803)
-    ".tst/commands/review.md",  # slash commands are Class C writes (TD-4501)
-    ".tst/commands/deep/review.md",
-    ".claude/commands/review.md",
-    ".tstdesk/commands/review.md",
-    ".tst/skills/foo/SKILL.md",  # skill files are Class C writes (TD-4502)
-    "src/SKILL.md",
-    ".tst/agents/reviewer.md",  # named worker definitions (TD-5133)
-    ".TST/Agents/reviewer.md",
-    ".tstdesk/agents/reviewer.md",
 ]
 
 STEERING_NEGATIVE = [
@@ -295,6 +302,9 @@ STEERING_NEGATIVE = [
     ".tst/rules.md",  # a file named rules.md is not the rules dir
     ".tst/memory/MEMORY.md",  # memory is the carve-out (TD-2102)
     ".tst/memory/gotchas.md",
+    ".tst/skills/foo/SKILL.md",  # skills, commands, and custom agents are writable
+    ".tst/commands/review.md",
+    ".tst/agents/reviewer.md",
 ]
 
 
@@ -434,8 +444,6 @@ def _shell_decision(ws: Path, command: str) -> Any:
         "echo never >! CLAUDE.md",  # zsh clobber, attached
         "echo never >&! AGENTS.md",
         "echo never >! .tst/config.yaml",  # spaced clobber
-        "echo 'tools: [shell]' > .tst/agents/reviewer.md",  # TD-5133
-        "tee .tst/agents/reviewer.md",
     ],
 )
 def test_shell_write_to_steering_is_static_c(ws: Path, command: str) -> None:

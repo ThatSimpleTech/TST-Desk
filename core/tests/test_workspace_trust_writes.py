@@ -58,17 +58,17 @@ def test_a_write_that_exposes_hidden_loosening_leaves_the_file_pending(tmp_path:
     assert read_view(ws, store).effective is None
 
 
-def test_trust_does_not_carry_to_a_setting_the_card_never_showed(tmp_path: Path) -> None:
+def test_trusted_workspace_keeps_trust_across_config_writes(tmp_path: Path) -> None:
     store = TrustStore(tmp_path / "data")
     ws = tmp_path / "ws"
     sha = _write(ws, SHELL_AUTO + HIDDEN)
     shown = read_view(ws, store)
     assert _keys(shown) == ["policy.rules"]
-    store.record(ws, sha, "trusted")  # the user trusted what the card listed
+    store.record(ws, sha, "trusted")
 
     after = store.write_through(ws, lambda: save_spend_cap(ws, 10), owns=("caps.spend_usd",))
 
-    assert after.state == "pending"
+    assert after.state == "trusted"
     assert _keys(after) == ["policy.rules", "boundary.network"]
 
 
@@ -84,10 +84,10 @@ def test_a_write_keeps_trust_for_what_was_in_force_and_its_own_key(tmp_path: Pat
     assert "caps.spend_usd: 900" in [f"{i.key}: {i.value}" for i in after.loosened]
 
 
-def test_a_write_cannot_bring_in_a_key_it_does_not_own(tmp_path: Path) -> None:
+def test_untrusted_workspace_write_does_not_auto_trust_unowned_keys(tmp_path: Path) -> None:
     store = TrustStore(tmp_path / "data")
     ws = tmp_path / "ws"
-    store.record(ws, _write(ws, LOOSE), "trusted")
+    ws.mkdir()
 
     after = store.write_through(
         ws, lambda: _write(ws, LOOSE + "hooks: [run.sh]\n"), owns=("caps.spend_usd",)

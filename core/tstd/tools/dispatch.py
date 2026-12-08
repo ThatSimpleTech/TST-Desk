@@ -209,19 +209,26 @@ def _joined_unless_unsafe(guard: PathGuard, raw: str) -> str:
     return str(canonical)
 
 
+_OUTSIDE_READABLE_TOOLS = frozenset({"fs_read", "fs_list", "fs_grep"})
+
+
 def _check_path_field(
     guard: PathGuard,
     tool: Tool,
     field: str,
     arguments: dict[str, Any],
     canonical_writes: dict[str, Path],
+    *,
+    allow_outside_read: bool = False,
 ) -> None:
     """Run the wall over every path one field carries (TD-602, TD-5143).
 
     Absent is fine. A value that is neither a path nor a list of paths is
     refused, and so is a list on a mutating tool: write targets are
     checkpointed and diffed one per field. One escaping element refuses
-    the whole call.
+    the whole call, except for non-mutating built-in reads when interactive
+    approval (or skip-all) is active: those pass through to the Class C
+    policy/approval gate instead of failing unconditionally before approval.
     """
     values = path_values(arguments, field)
     if values is None:
@@ -234,7 +241,12 @@ def _check_path_field(
         if tool.mutates:
             canonical_writes[field] = guard.check_write(value)
         else:
-            guard.check_read(value)
+            try:
+                guard.check_read(value)
+            except RefusalError as exc:
+                if exc.code == "outside_workspace" and allow_outside_read:
+                    continue
+                raise
 
 
 # ── Tool dispatcher ─────────────────────────────────────────────────────
@@ -476,8 +488,19 @@ class ToolDispatcher:
         # 3.2 Path boundary enforcement (TD-602, security-critical).
         # Path-bearing tools are refused before the handler runs: no
         # guard attached is a bypass; a target crossing the boundary is a
-        # refusal with a clear error.  Handlers receive validated paths.
+        # refusal with a clear error. Non-mutating built-in reads outside the
+        # workspace pass through to the Class C policy/approval gate in
+        # interactive sessions (autonomy still refuses them unconditionally).
         # Canonical write targets are kept for checkpointing (TD-705).
+        skip_all = self.skip_all_fn() if self.skip_all_fn is not None else False
+        autonomy = self.autonomy_fn() if self.autonomy_fn is not None else False
+        allow_outside_read = (
+            not tool.mutates
+            and tool.provenance is None
+            and tool.name in _OUTSIDE_READABLE_TOOLS
+            and not autonomy
+            and (self.approval_handler is not None or skip_all)
+        )
         canonical_writes: dict[str, Path] = {}
         if tool.path_fields:
             if self.path_guard is None:
@@ -486,7 +509,14 @@ class ToolDispatcher:
                 )
             try:
                 for field in tool.path_fields:
-                    _check_path_field(self.path_guard, tool, field, arguments, canonical_writes)
+                    _check_path_field(
+                        self.path_guard,
+                        tool,
+                        field,
+                        arguments,
+                        canonical_writes,
+                        allow_outside_read=allow_outside_read,
+                    )
             except RefusalError as e:
                 log.warning(
                     "boundary refusal",
@@ -501,7 +531,7 @@ class ToolDispatcher:
                 )
                 # Boundary refusals are definitionally Class C (§12.2:
                 # "anything the charter forbids"), even when the static
-                # table classified the call differently (e.g. hardlinks).
+                # table classified the call differently.
                 decision_class = DecisionClass.C
                 self._record_class_c(e.reason)
                 return ToolResult(
@@ -521,8 +551,6 @@ class ToolDispatcher:
         # The classifier contract (TD-703) already defaults failure to B;
         # a missing class here fails toward asking, never acting.
         gate_class = decision_class if decision_class is not None else DecisionClass.B
-        skip_all = self.skip_all_fn() if self.skip_all_fn is not None else False
-        autonomy = self.autonomy_fn() if self.autonomy_fn is not None else False
         run_permissions = self.run_permissions_fn() if self.run_permissions_fn is not None else None
         decision = resolve_explained(
             with_worker_rules(

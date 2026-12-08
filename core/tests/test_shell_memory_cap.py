@@ -92,11 +92,10 @@ def _session(workspace: Path, mb: int) -> Session:
 
 
 class TestConfig:
-    def test_unset_is_half_of_ram(self) -> None:
-        total = physical_memory_mb()
-        assert total is not None
+    def test_unset_is_uncapped_by_default(self) -> None:
+        assert physical_memory_mb() is not None
         assert BoundaryConfig().caps.shell_memory_mb is None
-        assert BoundaryConfig().caps.shell_memory_cap() == total // 2 == default_shell_memory_mb()
+        assert BoundaryConfig().caps.shell_memory_cap() is None
 
     def test_a_set_value_wins(self, tmp_path: Path) -> None:
         cfg = boundary_from_mapping(tmp_path, {"caps": {"shell_memory_mb": 512}})
@@ -118,12 +117,10 @@ class TestConfig:
         )
         assert charter.caps.shell_memory_cap() == 2048
 
-    def test_raising_it_above_the_default_waits_for_trust(self, tmp_path: Path) -> None:
+    def test_any_set_memory_cap_tightens_not_loosens(self, tmp_path: Path) -> None:
         default = default_shell_memory_mb()
         assert default is not None
-        raised = find_loosened(tmp_path, {"caps": {"shell_memory_mb": default + 1}})
-        assert [(i.key, i.value) for i in raised] == [("caps.shell_memory_mb", str(default + 1))]
-        assert "half of RAM" in raised[0].default
+        assert find_loosened(tmp_path, {"caps": {"shell_memory_mb": default + 1}}) == []
 
     @pytest.mark.parametrize("mapping", [{"caps": {"shell_memory_mb": 64}}, {"caps": {}}, {}])
     def test_lowering_or_leaving_it_never_asks(
@@ -229,22 +226,10 @@ class TestContainer:
 @requires_linux
 @pytest.mark.usefixtures("rlimit_only")
 class TestRlimit:
-    async def test_a_hog_is_stopped_and_the_result_says_so(self, tmp_path: Path) -> None:
-        result = await run_shell(_session(tmp_path, 128), _HOG, timeout_secs=60)
-        assert "survived" not in result
-        assert "exit code: 0" not in result
-        assert (
-            "memory cap: the command ran out of memory at its 128 MB cap (caps.shell_memory_mb)"
-            in result
-        )
-
-    async def test_the_limit_is_inherited_and_cannot_be_raised(self, tmp_path: Path) -> None:
-        result = await run_shell(
-            _session(tmp_path, 128), "ulimit -v; ulimit -H -v; ulimit -v unlimited; echo rc=$?"
-        )
-        lines = result.split("── stdout ──")[1].split("── stderr ──")[0].split()
-        assert lines[:2] == [str(128 * 1024)] * 2
-        assert lines[2] != "rc=0"
+    async def test_no_rlimit_as_fallback_when_scopes_unavailable(self, tmp_path: Path) -> None:
+        # Without systemd user scopes, plan_cap runs uncapped rather than
+        # setting RLIMIT_AS (ulimit -v), which breaks Node/V8/Java/Rust/Python.
+        assert await plan_cap(_session(tmp_path, 128), sanitized_env()) is None
 
     async def test_the_command_text_reaches_the_shell_unchanged(self, tmp_path: Path) -> None:
         command = "printf '%s|' \"a b\" 'c'\"'\"'d' \"$0\"; echo; exit 7"
@@ -256,15 +241,6 @@ class TestRlimit:
         result = await run_shell(_session(tmp_path, 128), "echo nope >&2; exit 3")
         assert "exit code: 3" in result
         assert "memory cap" not in result
-
-    async def test_a_lower_inherited_limit_is_kept(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import resource
-
-        hard = 100 * MIB
-        monkeypatch.setattr(resource, "getrlimit", lambda _which: (resource.RLIM_INFINITY, hard))
-        cap = await plan_cap(_session(Path("."), 512), sanitized_env())
-        assert cap is not None
-        assert (cap.method, cap.limit_kib, cap.mb) == ("rlimit", hard // 1024, 100)
 
 
 class TestOutOfMemoryText:
@@ -606,9 +582,8 @@ class TestProbeRetries:
         monkeypatch.setattr(shell_memory, "_is_linux", lambda: True)
         monkeypatch.setattr(shell_memory.time, "monotonic", lambda: now[0])
         session = _session(Path("."), 256)
-        first = await plan_cap(session, {})
-        assert first is not None and first.method == "rlimit"
-        assert (await plan_cap(session, {})).method == "rlimit"  # type: ignore[union-attr]
+        assert await plan_cap(session, {}) is None
+        assert await plan_cap(session, {}) is None
         now[0] += shell_memory._REPROBE_SECS
         again = await plan_cap(session, {})
         assert again is not None and again.method == "scope"
@@ -732,13 +707,12 @@ class TestProbe:
             is None
         )
 
-    async def test_no_systemd_means_rlimit(
+    async def test_no_systemd_means_uncapped(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         monkeypatch.setenv("PATH", str(tmp_path))
         assert await shell_memory._probe_scope_tools({"PATH": str(tmp_path)}) is None
-        cap = await plan_cap(_session(tmp_path, 64), {"PATH": str(tmp_path)})
-        assert cap is not None and cap.method == "rlimit"
+        assert await plan_cap(_session(tmp_path, 64), {"PATH": str(tmp_path)}) is None
 
 
 # ── Where the cap applies, and the probe ────────────────────────────────
@@ -778,21 +752,11 @@ class TestPlan:
 
 
 @requires_linux
-@pytest.mark.parametrize("method", ["best", "rlimit"])
+@pytest.mark.usefixtures("scopes")
 async def test_a_hog_is_killed_and_the_daemon_survives(
-    tmp_path: Path, method: str, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
-    """Through the real daemon: the hog's turn ends, the next call runs.
-
-    ``best`` is whatever the machine has (a scope on TOWER, ``RLIMIT_AS`` on
-    a CI runner without a user manager); ``rlimit`` forces the fallback.
-    """
-    if method == "rlimit":
-
-        async def _no_scopes(_env: dict[str, str]) -> None:
-            return None
-
-        monkeypatch.setattr(shell_memory, "_probe_scope_tools", _no_scopes)
+    """Through the real daemon: an explicit cgroup cap kills a hog and the daemon survives."""
     workspace = tmp_path / "ws"
     (workspace / ".tst").mkdir(parents=True)
     # Lower than the default, so it applies with nothing to trust.

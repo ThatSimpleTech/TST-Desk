@@ -262,7 +262,7 @@ async def _probe_scope_tools(env: dict[str, str]) -> _ScopeTools | None:
     systemd_run = shutil.which("systemd-run")
     systemctl = shutil.which("systemctl")
     if systemd_run is None or systemctl is None:
-        _log.info("shell memory cap: no systemd-run on PATH; using RLIMIT_AS")
+        _log.info("shell memory cap: no systemd-run on PATH; running uncapped")
         return None
     why = ""
     for no_expand, oom_policy in _PROBE_VARIANTS:
@@ -270,7 +270,7 @@ async def _probe_scope_tools(env: dict[str, str]) -> _ScopeTools | None:
         if failure is None:
             return _ScopeTools(systemd_run, systemctl, no_expand, oom_policy)
         why = failure
-    _log.info("shell memory cap: systemd user scope unusable (%s); using RLIMIT_AS", why)
+    _log.info("shell memory cap: systemd user scope unusable (%s); running uncapped", why)
     return None
 
 
@@ -301,7 +301,11 @@ def _rlimit_kib(mb: int) -> int:
 
 
 async def plan_cap(session: Session, env: dict[str, str]) -> ShellMemoryCap | None:
-    """The cap *session*'s next command runs under, or None when there is none."""
+    """The cap *session*'s next command runs under, or None when uncapped.
+
+    Never falls back to ``RLIMIT_AS`` (``ulimit -v``), which caps virtual
+    address space and breaks Node/V8, Java, Rust, and Python runtimes.
+    """
     mb = session.boundary_config.caps.shell_memory_cap()
     if mb is None:
         return None
@@ -312,8 +316,7 @@ async def plan_cap(session: Session, env: dict[str, str]) -> ShellMemoryCap | No
     tools = await _scope_tools(env)
     if tools is not None:
         return ShellMemoryCap(mb=mb, method="scope", unit=_unit_name("shell"), tools=tools)
-    kib = _rlimit_kib(mb)
-    return ShellMemoryCap(mb=min(mb, kib // 1024) or 1, method="rlimit", limit_kib=kib)
+    return None
 
 
 def host_command(cap: ShellMemoryCap | None, command: str) -> str:

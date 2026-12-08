@@ -49,7 +49,6 @@ from .autonomy.classifier import (
     Boundary,
     canonical_path,
     is_exec_later_write,
-    is_steering_write,
     relative_parts,
 )
 from .logging import get_logger, redact_secrets
@@ -193,7 +192,7 @@ def proposable_relative(workspace_root: Path, target: Path) -> str:
         raise SteeringRefusal("outside_workspace", f"path outside the workspace: {canonical}")
     if tuple(p.casefold() for p in parts) in _PROTECTED:
         raise SteeringRefusal("steering_protected", _PROTECTED_MESSAGE)
-    if is_exec_later_write(boundary, canonical) or not is_steering_write(boundary, canonical):
+    if is_exec_later_write(boundary, canonical):
         raise SteeringRefusal("not_steering", _NOT_PROPOSABLE)
     if not _is_proposable_kind(parts):
         raise SteeringRefusal("not_steering", _NOT_PROPOSABLE)

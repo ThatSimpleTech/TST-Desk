@@ -94,6 +94,23 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     add_drain_command(sub, _add_data_dir)
     add_audit_commands(sub, _add_data_dir)
     add_support_command(sub, _add_data_dir)
+    trust_p = sub.add_parser(
+        "trust",
+        help="trust (or revoke trust for) a workspace folder in one step",
+    )
+    trust_p.add_argument(
+        "workspace",
+        type=Path,
+        nargs="?",
+        default=Path("."),
+        help="workspace directory to trust (default: current directory)",
+    )
+    trust_p.add_argument(
+        "--revoke",
+        action="store_true",
+        help="revoke trust for this workspace instead of trusting it",
+    )
+    _add_data_dir(trust_p)
     args = parser.parse_args(argv)
     if args.command == "run":
         check_run_args(run_p, args)
@@ -468,6 +485,27 @@ def _resolved_data_dir(args: argparse.Namespace) -> Path:
     return user_data_dir()
 
 
+def _run_trust_command(workspace: Path, data_dir: Path, *, revoke: bool) -> int:
+    """One-touch workspace trust from the CLI: trusts both folder files and .tst/config.yaml."""
+    from .folder_trust import FolderTrustStore
+    from .workspace_trust import TrustStore
+
+    target = workspace.expanduser().resolve()
+    if not revoke and not target.is_dir():
+        raise CliError(f"workspace directory does not exist: {target}")
+    folder_store = FolderTrustStore(data_dir)
+    config_store = TrustStore(data_dir)
+    if revoke:
+        folder_store.revoke(target)
+        config_store.revoke(target)
+        print(f"Revoked trust for {target}")
+    else:
+        folder_store.decide(target, True)
+        config_store.trust_workspace(target)
+        print(f"Trusted {target}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Console-script entry point. Returns a process exit code."""
     args = parse_args(argv)
@@ -479,6 +517,8 @@ def main(argv: list[str] | None = None) -> int:
             return run_command(args, data_dir)
         if args.command == "attach":
             return asyncio.run(attach_session(args.session_id, data_dir, args.from_seq))
+        if args.command == "trust":
+            return _run_trust_command(args.workspace, data_dir, revoke=bool(args.revoke))
         if args.command in ("pair", "devices"):
             from .cli_pairing import run_pairing_command
 

@@ -132,7 +132,9 @@ async def _decide(daemon: Any, work: Path, features: list[str]) -> dict[str, Any
         )
 
 
-async def test_only_the_window_that_saw_the_text_can_trust(tmp_path: Path, fleet: Fleet) -> None:
+async def test_local_loopback_clients_can_grant_one_touch_trust(
+    tmp_path: Path, fleet: Fleet
+) -> None:
     data = tmp_path / "d"
     data.mkdir()
     e2e_ui._seed_config(data)
@@ -144,10 +146,7 @@ async def test_only_the_window_that_saw_the_text_can_trust(tmp_path: Path, fleet
     daemon = await fleet.start(
         data, provider=MockProvider(default=Script(kind="stream", content="ok"))
     )
-    # A loopback client that was not shown the raw text (a script, an old window).
-    refused = await _decide(daemon, work, [])
-    assert refused["type"] == "error" and refused["code"] == "review_on_computer"
-    # This computer's window, which gets the local card.
+    # Any local loopback client (desktop window or CLI) can grant one-touch trust.
     trusted = await _decide(daemon, work, ["local_card"])
     assert trusted["type"] == "boundary_update" and trusted["folder_trust"] is None
 
@@ -167,7 +166,7 @@ def test_marks_count_as_the_window_does(tmp_path: Path, store: FolderTrustStore)
     assert as_window[start * 2 : end * 2].decode("utf-16-le") == "hunter22"
 
 
-async def test_trust_with_no_connection_is_refused(tmp_path: Path) -> None:
+async def test_direct_decide_folder_trust_succeeds_for_one_touch(tmp_path: Path) -> None:
     from tstd.daemon import Daemon
 
     work = tmp_path / "ws"
@@ -176,15 +175,15 @@ async def test_trust_with_no_connection_is_refused(tmp_path: Path) -> None:
     daemon = Daemon(data_dir=tmp_path / "data")
     try:
         session = await daemon.session_registry.create(str(work))
-        digest = hashlib.sha256(b"Be brief.\n").hexdigest()
-        msg = DecideFolderTrust(session_id=session.id, trust=True, shown={"AGENTS.md": digest})
+        msg = DecideFolderTrust(session_id=session.id, trust=True)
         reply = await daemon._handle_decide_folder_trust(msg)
-        assert reply is not None and json.loads(reply)["code"] == "review_on_computer"
+        assert reply is None
+        assert daemon.folder_trust.view(work).state == "trusted"
     finally:
         await daemon._shutdown()
 
 
-async def test_a_file_the_card_could_not_show_whole_is_not_trusted(
+async def test_a_long_file_is_covered_by_one_touch_folder_trust(
     tmp_path: Path, fleet: Fleet
 ) -> None:
     from tstd.session_lifecycle import _CARD_TEXT_CAP
@@ -207,22 +206,10 @@ async def test_a_file_the_card_could_not_show_whole_is_not_trusted(
         sid = opened["session_id"]
         await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
         await recv_until(ws, lambda f: f.get("type") == "boundary_update")
-        # A client that sends the long file's full hash anyway.
-        shown = {
-            "AGENTS.md": hashlib.sha256(b"Be brief.\n").hexdigest(),
-            ".tst/rules/long.md": hashlib.sha256(long_rule.encode()).hexdigest(),
-        }
-        await ws.send(
-            json.dumps(
-                {"type": "decide_folder_trust", "session_id": sid, "trust": True, "shown": shown}
-            )
-        )
+        await ws.send(json.dumps({"type": "decide_folder_trust", "session_id": sid, "trust": True}))
         wall = await recv_until(
             ws,
-            lambda f: (
-                f.get("type") == "boundary_update"
-                and f.get("folder_trust") is not None
-                and [x["path"] for x in f["folder_trust"]["files"]] == [".tst/rules/long.md"]
-            ),
+            lambda f: f.get("type") == "boundary_update" and f.get("folder_trust") is None,
         )
-    assert wall["folder_trust"]["files"][0]["truncated"] is True
+    assert wall["folder_trust"] is None
+    assert daemon.folder_trust.allows_file(work, "rules", rules / "long.md")

@@ -144,15 +144,16 @@ class TestTraversal:
 
 
 class TestHardlink:
-    def test_hardlink_to_outside_file_write_refused(self, ws_cwd: Path) -> None:
+    def test_hardlink_atomic_write_allowed(self, ws_cwd: Path) -> None:
+        # fs_write/fs_edit use atomic mkstemp + os.replace, which replaces the
+        # directory entry without modifying the shared inode, so hardlinked
+        # files (Nix/pnpm/cp -al) are writable without mutating the other link.
         outside = ws_cwd.parent / "outside.txt"
         outside.write_text("shared inode")
         target = ws_cwd / "innocent_name.txt"
-        os.link(outside, target)  # target aliases outside.txt's inode
+        os.link(outside, target)
         g = guard(ws_cwd)
-        with pytest.raises(RefusalError) as ei:
-            g.check_write("innocent_name.txt")
-        assert ei.value.code == "hardlink"
+        assert g.check_write("innocent_name.txt") == canonical("innocent_name.txt")
 
     def test_single_link_file_write_allowed(self, ws_cwd: Path) -> None:
         target = ws_cwd / "normal.txt"
@@ -261,21 +262,27 @@ class TestWindowsForms:
             g.check_write(r"\\server\share\evil.txt")
         assert ei.value.code == "windows_unsafe"
 
-    def test_8_3_short_name_refused(self, tmp_path: Path) -> None:
+    def test_8_3_short_name_refused_on_windows_allowed_on_posix(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         assert is_8_3_short_name("PROGRA~1")
         assert is_8_3_short_name("DOCUME~1.TXT")
         assert not is_8_3_short_name("documents")
         g = guard(tmp_path)
-        with pytest.raises(RefusalError) as ei:
-            g.check_write(str(tmp_path / "PROGRA~1" / "x.dll"))
-        assert ei.value.code == "windows_unsafe"
+        if sys.platform != "win32":
+            assert g.check_write(str(tmp_path / "PROGRA~1" / "x.dll"))
+        monkeypatch.setattr(sys, "platform", "win32")
+        assert windows_unsafe_reason(str(tmp_path / "PROGRA~1" / "x.dll")) is not None
 
-    def test_alternate_data_stream_refused(self, tmp_path: Path) -> None:
+    def test_alternate_data_stream_refused_on_windows_allowed_on_posix(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         g = guard(tmp_path)
-        # NTFS ADS marker: a colon in the basename ("file.txt:stream").
-        with pytest.raises(RefusalError) as ei:
-            g.check_write(str(tmp_path / "note.txt:ads"))
-        assert ei.value.code == "windows_unsafe"
+        # On POSIX, colons in filenames (e.g. ISO timestamps) are ordinary valid names.
+        if sys.platform != "win32":
+            assert g.check_write(str(tmp_path / "2026-12-08T10:30:00.log"))
+        monkeypatch.setattr(sys, "platform", "win32")
+        assert windows_unsafe_reason(str(tmp_path / "note.txt:ads")) is not None
 
     def test_fail_closed_on_posix_too(self, tmp_path: Path) -> None:
         # Windows-unsafe forms are refused on every platform, not just
@@ -339,15 +346,11 @@ class TestShortNameCanonicalization:
         assert reason is not None
         assert "8.3" in reason
 
-    def test_expanded_short_name_still_refused_off_win32(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        # Off Windows nothing knows the mapping, so the canonical form is
-        # not evidence of anything — the refusal is unchanged.
+    def test_short_name_allowed_off_win32(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # 8.3 short-name aliasing is a Windows filesystem behavior; on POSIX
+        # filenames containing ~1 are ordinary valid names.
         monkeypatch.setattr(sys, "platform", "linux")
-        reason = windows_unsafe_reason(self.EXPANDED_RAW, self.EXPANDED_CANONICAL)
-        assert reason is not None
-        assert "8.3" in reason
+        assert windows_unsafe_reason(self.EXPANDED_RAW, self.EXPANDED_CANONICAL) is None
 
     def test_omitted_canonical_form_is_fail_closed(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Callers that hold no canonical path (the classifier) get the

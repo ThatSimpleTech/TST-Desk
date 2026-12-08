@@ -201,16 +201,20 @@ def _git_files(root: Path) -> list[str] | None:
     return sorted({n for n in names if n})
 
 
-def _walk_files(root: Path) -> Iterator[str]:
+def _walk_files(root: Path, *, include_ignored: bool = False) -> Iterator[str]:
+    skip = frozenset({".git"}) if include_ignored else _FALLBACK_IGNORE
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in _FALLBACK_IGNORE)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
         base = Path(dirpath)
         for name in sorted(filenames):
             yield (base / name).relative_to(root).as_posix()
 
 
-def iter_files(root: Path) -> Iterator[str]:
-    """Relative POSIX paths of the files under *root*, gitignore honoured."""
+def iter_files(root: Path, *, include_ignored: bool = False) -> Iterator[str]:
+    """Relative POSIX paths under *root*, honouring gitignore unless *include_ignored*."""
+    if include_ignored:
+        yield from _walk_files(root, include_ignored=True)
+        return
     listed = _git_files(root)
     if listed is None:
         yield from _walk_files(root)
@@ -304,6 +308,7 @@ def grep(
     context: int = 0,
     output_mode: str = "files",
     max_results: int = DEFAULT_MAX_RESULTS,
+    include_ignored: bool = False,
     stop: threading.Event | None = None,
 ) -> str:
     """Search files under *root* (a directory or one file) for *pattern*.
@@ -330,7 +335,7 @@ def grep(
         matches_glob: Callable[[str], bool] = lambda _rel: True  # noqa: E731
     else:
         base = root
-        candidates = iter_files(root)
+        candidates = iter_files(root, include_ignored=include_ignored)
         matches_glob = glob_matcher(glob) if glob else (lambda _rel: True)
 
     lines: list[str] = []

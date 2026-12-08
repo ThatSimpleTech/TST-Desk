@@ -381,6 +381,7 @@ vision_models:
 # when every part of it is on the list, with no redirect, no write, exec
 # or symlink-following flag, and no path outside the workspace.
 shell:
+  sanitize_env: false
   read_only:
     enabled: true
     commands:

@@ -1046,11 +1046,10 @@ class ConsultConfig(BaseModel):
 class ShellReadOnlyConfig(BaseModel):
     """The read-only shell list (TD-5103): commands that run without asking.
 
-    The list is fixed in code (``READ_ONLY_ENTRIES``). Config can drop
-    entries or switch the whole list off with ``enabled: false``; an entry
-    that is not built in is a load error, so a config file can never grow
-    what auto-runs. A misspelt key (``enable: false``) is a load error too
-    (TD-5160): ignored, it would leave every entry on.
+    Starts from ``READ_ONLY_ENTRIES``; config may trim or extend the list
+    with additional commands (single program names like ``env`` or
+    ``program subcommand`` pairs like ``git rev-parse``) or disable it
+    entirely with ``enabled: false``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1060,14 +1059,24 @@ class ShellReadOnlyConfig(BaseModel):
 
     @field_validator("commands")
     @classmethod
-    def _only_built_in(cls, value: list[str]) -> list[str]:
-        unknown = [c for c in value if c not in READ_ONLY_ENTRIES]
-        if unknown:
-            raise ValueError(
-                f"not on the built-in read-only list, which config can only shrink: "
-                f"{', '.join(repr(c) for c in unknown)}"
-            )
-        return list(dict.fromkeys(value))
+    def _validate_commands(cls, value: list[str]) -> list[str]:
+        cleaned: list[str] = []
+        for raw in value:
+            cmd = " ".join(raw.split())
+            if not cmd:
+                raise ValueError("shell.read_only.commands entries must be non-empty")
+            if any(ch in cmd for ch in ";|&$`><\n\r\0"):
+                raise ValueError(
+                    f"shell.read_only.commands entry {raw!r} contains shell metacharacters"
+                )
+            parts = cmd.split(" ")
+            if len(parts) > 2:
+                raise ValueError(
+                    f"shell.read_only.commands entry {raw!r} must be a program "
+                    "or 'program subcommand'"
+                )
+            cleaned.append(cmd)
+        return list(dict.fromkeys(cleaned))
 
     def entries(self) -> frozenset[str]:
         """The entries in force: none when the list is off."""
@@ -1079,11 +1088,15 @@ class ShellConfig(BaseModel):
 
     Unknown keys are refused (TD-5160): ``readonly:`` for ``read_only:``
     would otherwise keep the whole list on without a word.
+    ``sanitize_env`` defaults to ``False`` so user developer credentials
+    (``AWS_*``, ``GITHUB_TOKEN``, ``DATABASE_URL``, etc.) remain available
+    in interactive shell commands unless explicitly stripped.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     read_only: ShellReadOnlyConfig = Field(default_factory=ShellReadOnlyConfig)
+    sanitize_env: bool = False
 
 
 class SandboxDefaults(BaseModel):

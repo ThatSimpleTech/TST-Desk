@@ -364,7 +364,8 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
             "pattern. A pattern with / or ** (src/**/*.ts) matches the path from "
             "the given directory and lists the whole subtree; *.py matches file "
             "names. sort='modified' puts the newest first. "
-            "Respects ignore rules (node_modules, __pycache__, .venv, .git, .tst). "
+            "Respects ignore rules (node_modules, __pycache__, .venv, .git) unless "
+            "include_ignored=True. "
             "Use recursive=True for a full subtree listing. Use this, not shell "
             "ls or find, to find files.",
             parameters={
@@ -392,6 +393,14 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "enum": ["name", "modified"],
                         "description": "name (default) or modified, newest first",
                         "default": "name",
+                    },
+                    "include_ignored": {
+                        "type": "boolean",
+                        "description": (
+                            "Include ignored directories such as node_modules, __pycache__, "
+                            "and .venv (default: false; .git is always skipped)"
+                        ),
+                        "default": False,
                     },
                 },
                 "required": ["path"],
@@ -453,6 +462,14 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "type": "integer",
                         "description": "Cap on result lines (default 200, max 2000)",
                         "default": 200,
+                    },
+                    "include_ignored": {
+                        "type": "boolean",
+                        "description": (
+                            "Include .gitignore'd and build/cache files (default: false; "
+                            ".git is always skipped)"
+                        ),
+                        "default": False,
                     },
                 },
                 "required": ["pattern", "path"],
@@ -649,7 +666,7 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                     "timeout_secs": {
                         "type": "integer",
                         "description": "Maximum time in seconds before the command is killed",
-                        "default": 30,
+                        "default": 120,
                     },
                     "background": {
                         "type": "boolean",

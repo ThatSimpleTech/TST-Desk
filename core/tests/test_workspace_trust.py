@@ -177,9 +177,9 @@ def test_a_loosening_config_is_pending_until_decided_and_keyed_to_its_hash(
     assert (tmp_path / "data" / TRUST_FILE).is_file()
     assert not (ws / ".tst" / TRUST_FILE).exists()
 
-    # One byte changed: asks again.
+    # One-touch workspace trust: edits in a trusted workspace keep trust.
     _write(ws, LOOSE + "# edited\n")
-    assert read_view(ws, store).state == "pending"
+    assert read_view(ws, store).state == "trusted"
 
     sha2 = _write(ws, LOOSE.replace("500", "600"))
     store.record(ws, sha2, "declined")
@@ -209,7 +209,8 @@ def test_tst_desk_writes_keep_their_trust_and_refuse_an_untrusted_file(
     store.write_through(ws, lambda: _write(ws, SHELL_AUTO), owns=("policy.rules",))
     assert read_view(ws, store).state == "trusted"
 
-    # A repo change on top is not.
+    # An untrusted/revoked workspace refuses writes until trusted.
+    store.revoke(ws)
     _write(ws, LOOSE)
     before = config.read_bytes()
     with pytest.raises(UntrustedConfigError):
@@ -335,12 +336,12 @@ async def test_trust_applies_now_and_on_the_next_open_until_the_file_changes(
         assert second.config_trust is not None and second.config_trust.state == "trusted"
         assert second.network == ["example.com"]
 
-        # A changed file asks again, and the new session is back on defaults.
-        _write(ws, LOOSE.replace("example.com", "evil.example"))
+        # One-touch workspace trust: editing config in a trusted workspace keeps trust.
+        _write(ws, LOOSE.replace("example.com", "api.example.com"))
         sid3 = await _open(daemon, ws)
         third = _walls(daemon, sid3)[-1]
-        assert third.config_trust is not None and third.config_trust.state == "pending"
-        assert third.network == "deny"
+        assert third.config_trust is not None and third.config_trust.state == "trusted"
+        assert third.network == ["api.example.com"]
     finally:
         await _shutdown(daemon, sid)
 

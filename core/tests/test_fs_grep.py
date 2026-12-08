@@ -334,7 +334,7 @@ class TestFsGrepGate:
         assert result.status == "success", result.output
         assert result.output == "docs/a.md:1: needle"
 
-    async def test_refused_outside_workspace(
+    async def test_outside_workspace_grep_gated_and_refused_in_autonomy(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         ws = tmp_path / "ws"
@@ -342,7 +342,14 @@ class TestFsGrepGate:
         (tmp_path / "secret.txt").write_text("needle\n")
         dispatcher = make_dispatcher(ws)
         monkeypatch.chdir(ws)
-        result = await dispatcher.dispatch("c1", "fs_grep", {"pattern": "needle", "path": ".."})
+        # Interactive approval allows outside-workspace grep (Class C).
+        approved = await dispatcher.dispatch("c1", "fs_grep", {"pattern": "needle", "path": ".."})
+        assert approved.status == "success"
+        assert approved.decision_class is DecisionClass.C
+        assert "secret.txt" in approved.output
+        # Autonomy still refuses outside-workspace grep unconditionally.
+        dispatcher.autonomy_fn = lambda: True
+        result = await dispatcher.dispatch("c2", "fs_grep", {"pattern": "needle", "path": ".."})
         assert result.status == "error"
         assert result.error_code == "boundary_refusal"
 
