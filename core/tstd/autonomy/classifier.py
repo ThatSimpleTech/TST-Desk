@@ -1093,6 +1093,16 @@ def _rule_delegate_job(req: DecisionRequest, _boundary: Boundary) -> bool:
     )
 
 
+def _rule_delegate_research(req: DecisionRequest, boundary: Boundary) -> bool:
+    """Read-only ``delegate(kind="research")`` runs as Class A; child tool calls still gate."""
+    if req.tool_name != "delegate" or req.provenance is not None:
+        return False
+    if req.arguments.get("agent") is not None:
+        return False
+    kind = req.arguments.get("kind")
+    return kind == "research" or (kind is None and boundary.plan_mode())
+
+
 def _rule_shell_job(req: DecisionRequest, _boundary: Boundary) -> bool:
     """``shell_job_output`` / ``shell_job_stop`` on the session's own jobs (TD-5137).
 
@@ -1476,6 +1486,12 @@ RULE_TABLE: tuple[Rule, ...] = (
         description="delegate_output and delegate_stop touch only this session's own workers",
         decision_class=DecisionClass.A,
         match=_rule_delegate_job,
+    ),
+    Rule(
+        id="delegate-research",
+        description="read-only delegate(kind='research') spawns an inspection worker",
+        decision_class=DecisionClass.A,
+        match=_rule_delegate_research,
     ),
     Rule(
         id="shell-job",

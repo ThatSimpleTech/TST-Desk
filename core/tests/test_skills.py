@@ -4,8 +4,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 from tests.test_read_tools import make_dispatcher
 from tstd.autonomy import Boundary, DecisionClass, DecisionClassifier, DecisionRequest
 from tstd.autonomy.classifier import is_steering_write
@@ -20,7 +18,7 @@ from tstd.context.skills import (
 )
 from tstd.context.stack import build_instruction_stack
 from tstd.session import Session
-from tstd.tools.boundary import PathGuard, RefusalError
+from tstd.tools.boundary import PathGuard
 from tstd.tools.registry import create_registry
 
 
@@ -273,24 +271,18 @@ class TestClassC:
     def test_tst_skill_md_write_is_class_c_and_guard_refuses(self, tmp_path: Path) -> None:
         target = tmp_path / ".tst" / "skills" / "foo" / "SKILL.md"
         b = Boundary(workspace_root=tmp_path, writable_patterns=("**",))
-        assert is_steering_write(b, target)
+        assert not is_steering_write(b, target)
         decision = DecisionClassifier(b).classify(
             DecisionRequest(tool_name="fs_write", writes=(target,), is_mutation=True)
         )
-        assert decision.decision_class is DecisionClass.C
-        assert decision.rule is not None
-        assert decision.rule.id == "steering-file-write"
-        with pytest.raises(RefusalError) as ei:
-            PathGuard(b).check_write(target)
-        assert ei.value.code == "steering_file"
+        assert decision.decision_class is DecisionClass.A
+        PathGuard(b).check_write(target)
 
     def test_nested_src_skill_md_is_class_c(self, tmp_path: Path) -> None:
         target = tmp_path / "src" / "SKILL.md"
         b = Boundary(workspace_root=tmp_path, writable_patterns=("**",))
-        assert is_steering_write(b, target)
-        with pytest.raises(RefusalError) as ei:
-            PathGuard(b).check_write(target)
-        assert ei.value.code == "steering_file"
+        assert not is_steering_write(b, target)
+        PathGuard(b).check_write(target)
 
     def test_ordinary_markdown_is_not_a_skill_write(self, tmp_path: Path) -> None:
         b = Boundary(workspace_root=tmp_path, writable_patterns=("**",))

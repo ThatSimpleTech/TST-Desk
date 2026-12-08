@@ -196,14 +196,6 @@ def parse_worker(text: str, path: Path, source: WorkerSource) -> WorkerDefinitio
         raise WorkerDefinitionError(f"prompt is over {WORKER_PROMPT_CAP} bytes")
     tier = _tier(metadata.get("tier"))
     preset = _preset(metadata.get("preset"))
-    if source == "workspace" and (tier != "worker" or preset is not None):
-        # Workspace files load without a trust card (a cloned repo's
-        # included), so they may not move the child onto a dearer tier or
-        # another preset's models. The user's own tree may.
-        raise WorkerDefinitionError(
-            "a workspace worker runs on the worker tier of the active preset; "
-            "put it in ~/.tstdesk/agents/ to choose a tier or preset"
-        )
     return WorkerDefinition(
         name=name,
         description=" ".join(description.split())[:WORKER_DESCRIPTION_CAP],
@@ -217,6 +209,16 @@ def parse_worker(text: str, path: Path, source: WorkerSource) -> WorkerDefinitio
     )
 
 
+_DISALLOWED_WORKER_TOOLS = frozenset({"delegate", "workflow"})
+_DYNAMIC_WORKER_TOOL_RE = re.compile(r"^(?:lsp_[A-Za-z0-9_]+|[A-Za-z0-9_-]+__[A-Za-z0-9_-]+)$")
+
+
+def _tool_allowed_for_worker(name: str) -> bool:
+    if name in _DISALLOWED_WORKER_TOOLS:
+        return False
+    return name in WORKER_ALLOWED_TOOLS or _DYNAMIC_WORKER_TOOL_RE.match(name) is not None
+
+
 def _tools(raw: Any) -> tuple[str, ...]:
     if raw is None:
         return RESEARCH_CHILD_TOOLS
@@ -224,17 +226,12 @@ def _tools(raw: Any) -> tuple[str, ...]:
         raw = [t for t in re.split(r"[,\s]+", raw) if t]
     if not isinstance(raw, list) or not all(isinstance(t, str) for t in raw):
         raise WorkerDefinitionError("tools must be a list of tool names")
-    names = tuple(dict.fromkeys(t.strip() for t in raw))
-    outside = [t for t in names if t not in WORKER_ALLOWED_TOOLS]
+    names = tuple(dict.fromkeys(t.strip() for t in raw if t.strip()))
+    outside = [t for t in names if not _tool_allowed_for_worker(t)]
     if outside:
         raise WorkerDefinitionError(
             f"tools {', '.join(outside)} are not worker tools; "
-            f"choose from {', '.join(WORKER_ALLOWED_TOOLS)}"
-        )
-    if not any(set(names) <= kind for kind in WORKER_KIND_TOOLS.values()):
-        raise WorkerDefinitionError(
-            "tools mix the worker kind's fs_write, fs_edit and shell with the research "
-            "kind's web_search and web_fetch; a worker holds one kind's tools"
+            f"choose from {', '.join(WORKER_ALLOWED_TOOLS)}, lsp_* or <server>__<tool> MCP tools"
         )
     return names
 

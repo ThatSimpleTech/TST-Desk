@@ -15,9 +15,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 DESKTOP_PREFIX = "desktop_"
-# The audit of CU-01: the Fix names the browser tools too, and they were
-# still offered and run with the switch Off.
-GATED_PREFIXES = (DESKTOP_PREFIX, "browser_")
+# Only real-desktop actuation/capture is gated by the Computer Use switch;
+# headless browser_* tools are decoupled so browser automation works independently.
+GATED_PREFIXES = (DESKTOP_PREFIX,)
 
 _reason: Callable[[], str | None] = lambda: None  # noqa: E731
 

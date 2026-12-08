@@ -56,18 +56,24 @@ class TestConfig:
         "url",
         [
             "https://api.example.com/v1",
-            "http://192.168.1.20:11434/v1",
+            "http://203.0.113.20:11434/v1",
             "http://localhost.example.com:11434/v1",
             "127.0.0.1:11434/v1",
             "ftp://127.0.0.1/v1",
         ],
     )
     def test_an_off_box_or_schemeless_url_fails_the_load(self, url: str) -> None:
-        with pytest.raises(ValidationError, match="must be on this computer"):
+        with pytest.raises(ValidationError, match="loopback or private LAN"):
             LocalServerConfig(name="X", base_url=url)
 
     @pytest.mark.parametrize(
-        "url", ["http://127.0.0.1:11434/v1/", "http://localhost:1234/v1", "http://[::1]:8080/v1"]
+        "url",
+        [
+            "http://127.0.0.1:11434/v1/",
+            "http://localhost:1234/v1",
+            "http://[::1]:8080/v1",
+            "http://192.168.1.20:11434/v1",
+        ],
     )
     def test_loopback_urls_load_without_a_trailing_slash(self, url: str) -> None:
         assert LocalServerConfig(name="X", base_url=url).base_url == url.rstrip("/")

@@ -107,6 +107,9 @@ class DesktopDriver(Protocol):
     async def type_text(self, text: str, expect_window: str | None = None) -> str:
         """Type at the current focus. The text itself is not returned."""
 
+    async def press_keys(self, combo: str, expect_window: str | None = None) -> str:
+        """Press a key or chord (e.g. ``'ctrl+s'``, ``'return'``, ``'alt+tab'``)."""
+
     async def scroll(
         self,
         dx: int = 0,

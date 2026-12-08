@@ -21,6 +21,7 @@ import yaml
 from websockets.asyncio.client import connect
 
 from .config import (
+    CompactionConfig,
     EmbeddingsConfig,
     McpConfig,
     McpServerConfig,
@@ -117,6 +118,7 @@ def m10_config(script: Path) -> ModelConfig:
             )
         },
         active_preset="m10-harness",
+        compaction=CompactionConfig(summary="extractive"),
         embeddings=EmbeddingsConfig(base_url="", model=""),
         mcp=McpConfig(
             servers={

@@ -293,7 +293,7 @@ def _verify_browser(
     _check(
         result,
         "browser classes A then B",
-        classes == ["A"] + ["B"] * 5 and statuses == ["success"] * 6,
+        classes == ["A", "B", "B", "B", "B", "A"] and statuses == ["success"] * 6,
         f"classes={classes} statuses={statuses}",
     )
     _check(result, "screen_frame", bool(frames), f"n={len(frames)}")

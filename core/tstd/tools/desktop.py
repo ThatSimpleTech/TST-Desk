@@ -97,7 +97,7 @@ def register_desktop_tools(registry: ToolRegistry) -> None:
                     "y": {"type": "number", "description": "Vertical coordinate"},
                     "button": {
                         "type": "string",
-                        "enum": ["left", "right"],
+                        "enum": ["left", "right", "middle"],
                         "description": "Mouse button (default left)",
                     },
                     "count": {
@@ -141,6 +141,34 @@ def register_desktop_tools(registry: ToolRegistry) -> None:
                     "settle_ms": SETTLE_MS_SCHEMA,
                 },
                 "required": ["text"],
+            },
+            side_effect_class="ask",
+            parallel_safe=False,
+            mutates=True,
+            actuates=True,
+        )
+    )
+    registry.register(
+        Tool(
+            name="desktop_press_keys",
+            description=(
+                "Press a key or keyboard shortcut chord at the current keyboard focus, "
+                "e.g. 'ctrl+s', 'cmd+c', 'alt+tab', 'return', 'escape', 'up'. "
+                "Separate modifier keys with '+'. "
+                "settle_ms (0-5000) waits, then the result includes foreground_window."
+            ),
+            parameters={
+                "type": "object",
+                "properties": {
+                    "combo": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Key or '+'-separated chord (e.g. 'ctrl+c', 'return')",
+                    },
+                    "expect_window": _EXPECT_WINDOW,
+                    "settle_ms": SETTLE_MS_SCHEMA,
+                },
+                "required": ["combo"],
             },
             side_effect_class="ask",
             parallel_safe=False,
@@ -306,6 +334,20 @@ async def desktop_type(
     return await with_foreground(raw, driver, wait_ms)
 
 
+async def desktop_press_keys(
+    session: object,
+    combo: str,
+    driver: DesktopDriver,
+    expect_window: str | None = None,
+    tool_call_id: str = "",
+    settle_ms: int | None = None,
+) -> str:
+    wait_ms = bound_ms(settle_ms, name="settle_ms")
+    await refuse_if_denied(driver)  # CU-02
+    raw = await driver.press_keys(combo=combo, expect_window=expect_window)
+    return await with_foreground(raw, driver, wait_ms)
+
+
 async def desktop_scroll(
     session: object,
     driver: DesktopDriver,
@@ -413,4 +455,5 @@ def register_desktop_handlers(
         partial(desktop_click, driver=driver, grounding_client=grounding_client),
     )
     dispatcher.register_handler("desktop_type", partial(desktop_type, driver=driver))
+    dispatcher.register_handler("desktop_press_keys", partial(desktop_press_keys, driver=driver))
     dispatcher.register_handler("desktop_scroll", partial(desktop_scroll, driver=driver))

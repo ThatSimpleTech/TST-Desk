@@ -321,8 +321,9 @@ class TestDenyAndContinue:
             requests = provider.calls
         finally:
             await _stop(daemon, task)
-        # The turn ran to its end, and the refusal counts as one.
-        assert code == EXIT_REFUSED
+        # Under --on-ask deny-and-continue, a turn that completes cleanly after
+        # an approval denial succeeds (exit 0) while still denying the tool call.
+        assert code == EXIT_OK
         assert state != "awaiting_approval"
         assert asked == []
         assert not (workspace / "made.txt").exists()
@@ -334,8 +335,7 @@ class TestDenyAndContinue:
         out = capsys.readouterr().out
         if output == "json":
             result = _json_line(out)
-            assert result["status"] == "refused"
-            assert result["error"]["code"] == "approval_denied"
+            assert result["status"] == "success"
             assert result["reply"] == "tool turn done"
         elif output == "ndjson":
             kinds = [json.loads(line)["type"] for line in out.splitlines()]
@@ -361,7 +361,7 @@ class TestDenyAndContinue:
             results = _events(daemon, sid, ToolResult)
         finally:
             await _stop(daemon, task)
-        assert code == EXIT_REFUSED
+        assert code == EXIT_OK
         assert calls[0].decision_class == "C"
         assert results[0].error_code == "approval_denied"
         assert not (workspace / ".envrc").exists()
@@ -393,7 +393,7 @@ class TestDenyAndContinue:
             asked = _events(daemon, sid, ApprovalRequest)
         finally:
             await _stop(daemon, task)
-        assert first == EXIT_REFUSED
+        assert first == EXIT_OK
         assert asked_in_run == []
         assert "refused: external_import (approval_denied)" in err
         # The Denied row names the file, since no card did.

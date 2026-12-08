@@ -216,8 +216,12 @@ async def test_devices_trust_and_untrust(
         assert "FULL TRUST since " in listed[phone.id]
         assert "FULL TRUST" not in listed[tower.id]
 
-        assert await set_device_trust(data_dir, tower.id, True) == 1
-        assert "Another computer cannot be given it" in capsys.readouterr().err
+        # Paired machines may also be granted and revoked full trust (TD-5441).
+        assert await set_device_trust(data_dir, tower.id, True) == 0
+        assert daemon.device_trust.holds(tower.id)
+        assert await set_device_trust(data_dir, tower.id, False) == 0
+        assert not daemon.device_trust.holds(tower.id)
+        capsys.readouterr()
 
         assert await set_device_trust(data_dir, phone.id, False) == 0
         assert "Pixel no longer has full trust." in capsys.readouterr().out

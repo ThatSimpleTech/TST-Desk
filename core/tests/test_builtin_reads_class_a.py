@@ -315,11 +315,19 @@ async def test_outside_the_wall_is_still_refused(tmp_path: Path) -> None:
     ws.mkdir()
     (tmp_path / "secret.txt").write_text("x\n")
     h = _Harness(ws)
+    # In interactive mode, outside-workspace builtin reads classify as Class C
+    # and park on the approval gate rather than auto-running as Class A.
     result = await h.dispatcher.dispatch("c1", "fs_read", {"path": "../secret.txt"})
-    assert result.status == "error"
-    assert result.error_code == "boundary_refusal"
+    assert result.status == "success"
     assert result.decision_class is DecisionClass.C
+    assert len(h.asked) == 1 and h.asked[0][0] == "fs_read"
     assert h.worker.calls == []
+    # In autonomy mode, outside-workspace reads are still hard-refused.
+    h.dispatcher.autonomy_fn = lambda: True
+    auto_res = await h.dispatcher.dispatch("c2", "fs_read", {"path": "../secret.txt"})
+    assert auto_res.status == "error"
+    assert auto_res.error_code == "boundary_refusal"
+    assert auto_res.decision_class is DecisionClass.C
 
 
 def test_ask_and_never_rules_ignore_case(tmp_path: Path) -> None:

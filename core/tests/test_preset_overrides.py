@@ -302,7 +302,7 @@ class TestAChatGetsThem:
             assert sess.config.clear_tool_results.keep_recent_tool_results == 1
             assert sess.router.effort == "low"
             # The daemon's own config is still the global one.
-            assert daemon.config.workflow.max_parallel == 3
+            assert daemon.config.workflow.max_parallel == 6
             assert daemon.config.session.default_effort == "medium"
         finally:
             await _stop(task, ws)

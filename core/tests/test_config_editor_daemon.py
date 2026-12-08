@@ -38,17 +38,17 @@ async def test_get_then_set_reaches_the_file_and_the_live_config(daemon: Daemon)
     async with window(daemon) as ws:
         view = await _editor(ws)
         assert view["root"] == "ModelConfig" and "TierConfig" in view["defs"]
-        assert view["defaults"]['["workflow","max_parallel"]'] == 3
-        assert view["values"]["workflow"]["max_parallel"] == 3
+        assert view["defaults"]['["workflow","max_parallel"]'] == 6
+        assert view["values"]["workflow"]["max_parallel"] == 6
         assert view["locked_paths"] == []  # no anchor in the packaged file
-        edit = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 6}
+        edit = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 8}
         ack = await ask(ws, edit, "config_editor")
     assert ack["edit"] == {"action": "set", "path": ["workflow", "max_parallel"]}
-    assert ack["values"]["workflow"]["max_parallel"] == 6
+    assert ack["values"]["workflow"]["max_parallel"] == 8
     assert ack["defs"] == {} and ack["defaults"] == {}  # fixed; the first reply had them
     assert ack["version"] != view["version"]
-    assert daemon.config.workflow.max_parallel == 6
-    assert "  max_parallel: 6\n" in daemon.config_path.read_text(encoding="utf-8")
+    assert daemon.config.workflow.max_parallel == 8
+    assert "  max_parallel: 8\n" in daemon.config_path.read_text(encoding="utf-8")
 
 
 async def test_a_refused_edit_changes_neither_the_file_nor_the_daemon(daemon: Daemon) -> None:
@@ -59,7 +59,7 @@ async def test_a_refused_edit_changes_neither_the_file_nor_the_daemon(daemon: Da
     assert refused["code"] == "invalid" and refused["path"] == ["workflow", "max_parallel"]
     assert "16" in refused["message"]
     assert daemon.config_path.read_bytes() == before
-    assert daemon.config.workflow.max_parallel == 3
+    assert daemon.config.workflow.max_parallel == 6
 
 
 async def test_reset_and_the_active_model(daemon: Daemon) -> None:

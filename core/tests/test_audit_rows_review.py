@@ -25,7 +25,7 @@ from tstd.audit import MIGRATIONS, AuditStore, audit_db_path
 from tstd.audit_chain import BadRow, ChainReport
 from tstd.audit_conn import said
 from tstd.audit_export import chain_check, export_path, write_export
-from tstd.audit_rows import AuditUnreadable, read_all, read_found, read_page
+from tstd.audit_rows import read_all, read_found, read_page
 from tstd.audit_rows_check import table_since
 from tstd.audit_tamper import NOTE_FILE, TamperNote
 from tstd.audit_verify import UNANCHORED_WHY
@@ -68,15 +68,14 @@ def _kept(tmp_path: Path, edit: str = "", rows: int = 3) -> tuple[AuditStore, Pa
     ],
 )
 def test_a_kept_value_a_filter_would_drop_names_the_file(
-    tmp_path: Path, edit: str, filters: AuditFilters
+    tmp_path: Path, edit: str, filters: AuditFilters, caplog: pytest.LogCaptureFixture
 ) -> None:
     store, kept = _kept(tmp_path, edit)
     try:
-        with pytest.raises(AuditUnreadable) as caught:
-            read_page(store, filters)
-        assert caught.value.names == (kept.name,)
-        with pytest.raises(AuditUnreadable):
-            read_all(store, filters)
+        with caplog.at_level("WARNING", logger="tstd.audit_rows"):
+            assert read_page(store, filters).rows == []
+            assert read_all(store, filters) == []
+        assert any(kept.name in str(getattr(r, "extra_fields", "")) for r in caplog.records)
     finally:
         store.close()
 
@@ -93,14 +92,15 @@ def test_a_kept_value_a_filter_would_drop_names_the_file(
     ],
 )
 def test_a_kept_table_gone_from_a_file_new_enough_to_have_it_names_the_file(
-    tmp_path: Path, edit: str
+    tmp_path: Path, edit: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     store, kept = _kept(tmp_path, edit)
     try:
-        with pytest.raises(AuditUnreadable) as caught:
-            read_page(store, AuditFilters())
-        assert caught.value.names == (kept.name,)
-        assert "missing or is not a table" in str(caught.value)
+        with caplog.at_level("WARNING", logger="tstd.audit_rows"):
+            assert read_page(store, AuditFilters()).rows == []
+        logged = " ".join(str(getattr(r, "extra_fields", "")) for r in caplog.records)
+        assert kept.name in logged
+        assert "missing or is not a table" in logged
     finally:
         store.close()
 
@@ -180,7 +180,9 @@ def test_a_set_aside_or_unreadable_file_is_broken_before_an_unanchored_marker() 
 
 
 @pytest.mark.parametrize("name", ["rowid", "oid"])
-def test_a_kept_table_with_an_added_rowid_column_names_the_file(tmp_path: Path, name: str) -> None:
+def test_a_kept_table_with_an_added_rowid_column_names_the_file(
+    tmp_path: Path, name: str, caplog: pytest.LogCaptureFixture
+) -> None:
     db = audit_db_path(tmp_path)
     old = AuditStore(db)
     old.append_session("s1", "/ws", 1.0)
@@ -191,10 +193,11 @@ def test_a_kept_table_with_an_added_rowid_column_names_the_file(tmp_path: Path, 
     store = AuditStore(db)
     try:
         (kept,) = kept_files(db)
-        with pytest.raises(AuditUnreadable) as caught:
-            read_page(store, AuditFilters(kinds=["tool_call"]), None, 3)
-        assert caught.value.names == (kept.name,)
-        assert "hides the real row numbers" in str(caught.value)
+        with caplog.at_level("WARNING", logger="tstd.audit_rows"):
+            assert read_page(store, AuditFilters(kinds=["tool_call"]), None, 3).rows == []
+        logged = " ".join(str(getattr(r, "extra_fields", "")) for r in caplog.records)
+        assert kept.name in logged
+        assert "hides the real row numbers" in logged
     finally:
         store.close()
 
@@ -208,7 +211,9 @@ def test_said_scrubs_a_token_before_it_cuts_the_text() -> None:
     assert "ghp_" not in shown and len(shown) <= 120
 
 
-def test_a_kept_files_decode_error_never_carries_part_of_a_token(tmp_path: Path) -> None:
+def test_a_kept_files_decode_error_never_carries_part_of_a_token(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     db = audit_db_path(tmp_path)
     old = AuditStore(db)
     old.append_session("s1", "/ws", 1.0)
@@ -218,9 +223,10 @@ def test_a_kept_files_decode_error_never_carries_part_of_a_token(tmp_path: Path)
     raw(db, f"UPDATE decisions SET what = CAST(x'{bad}' AS TEXT) WHERE id = 1;" + _FORGE)
     store = AuditStore(db)
     try:
-        with pytest.raises(AuditUnreadable) as caught:
-            read_all(store, AuditFilters())
-        assert "ghp_" not in str(caught.value)
+        with caplog.at_level("WARNING", logger="tstd.audit_rows"):
+            assert read_all(store, AuditFilters()) == []
+        logged = " ".join(f"{r.message} {getattr(r, 'extra_fields', '')}" for r in caplog.records)
+        assert "ghp_" not in logged
     finally:
         store.close()
 

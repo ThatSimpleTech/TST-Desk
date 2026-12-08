@@ -169,6 +169,8 @@ class OpenWorkspace(ClientMessage):
 
     type: Literal["open_workspace"] = "open_workspace"
     path: str
+    preset: str | None = None
+    worktree: bool | None = None
 
 
 class Attachment(BaseModel):
@@ -215,6 +217,7 @@ class RunPermissions(BaseModel):
     allow: list[RunRule] = Field(default_factory=list, max_length=100)
     deny: list[RunRule] = Field(default_factory=list, max_length=100)
     on_ask: OnAsk = "prompt"
+    skip_all: bool = False
 
 
 class UserMessage(ClientMessage):

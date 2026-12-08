@@ -488,8 +488,9 @@ def test_update_text_keeps_only_prose() -> None:
 
 
 def test_leaked_tool_json_is_not_prose() -> None:
-    assert _is_leaked_tool_json('"is_background": false')
-    assert _is_leaked_tool_json("}")
+    assert _is_leaked_tool_json('{"tool_name": "shell", "tool_input": {"command": "ls"}}')
+    assert _is_leaked_tool_json('{"command": "ls", "is_background": false}')
+    assert not _is_leaked_tool_json("}")
     assert not _is_leaked_tool_json("Hello there")
 
 
@@ -588,7 +589,7 @@ def test_visible_delta_separates_sentences_not_tokens() -> None:
     assert _visible_delta("today? ", "I'll load", after_tool=False) == "I'll load"
     assert _visible_delta("Hel", "lo", after_tool=False) == "lo"
     assert _visible_delta("done.", "Next", after_tool=True) == "\n\nNext"
-    assert _visible_delta("hi", '"is_background": false', after_tool=False) == ""
+    assert _visible_delta("hi", '{"command": "ls", "is_background": false}', after_tool=False) == ""
 
 
 @pytest.mark.asyncio

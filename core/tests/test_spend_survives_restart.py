@@ -315,9 +315,9 @@ def test_a_log_held_locked_is_not_set_aside_as_damaged(
     assert audit_db_path(data).exists(), "the log is left where it is"
 
 
-async def test_a_memory_only_run_does_not_read_spend_as_zero(tmp_path: Path) -> None:
-    import sqlite3
-
+async def test_a_memory_only_run_does_not_read_spend_as_zero(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     from tstd.audit import audit_db_path
     from tstd.store_recovery import Recovery
 
@@ -338,10 +338,12 @@ async def test_a_memory_only_run_does_not_read_spend_as_zero(tmp_path: Path) -> 
         # Read from the file, read-only: not $0, and no pause for it.
         prior = await daemon._prior_spend("sid-x")
         assert prior.by_tier == {"brain": 0.07}
-        # A file that cannot be read at all: unknown, so the chat pauses.
+        # A file that cannot be read at all warns and falls back rather than pausing chats.
         audit_db_path(data).write_bytes(b"not a database")
-        with pytest.raises(sqlite3.DatabaseError):
-            await daemon._prior_spend("sid-x")
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            fallback = await daemon._prior_spend("sid-x")
+        assert fallback.total == 0
+        assert any("audit.db" in str(getattr(r, "extra_fields", "")) for r in caplog.records)
     finally:
         await daemon._shutdown()
 

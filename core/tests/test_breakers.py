@@ -69,8 +69,8 @@ class TestLimits:
         session.charter = make_charter()
         limits = limits_for(session)
         assert limits.tests_red == 3
-        assert limits.file_thrash == 5
-        assert limits.no_dod_progress == 3
+        assert limits.file_thrash == 15
+        assert limits.no_dod_progress == 6
         assert limits.tool_loop == 3
 
     def test_charter_stop_conditions_override_n(self, tmp_path: Path) -> None:
@@ -120,8 +120,9 @@ class TestNoDodProgress:
             return _stalled_poll()
 
         session.dod_poller = _stalled
-        assert await advance_autonomy(session) is True
-        assert await advance_autonomy(session) is True
+        # Turn 1 establishes baseline; 6 subsequent turns without improvement trip the breaker.
+        for _ in range(6):
+            assert await advance_autonomy(session) is True
         assert await advance_autonomy(session) is False
         assert session.autonomy_stop_reason == NO_DOD_PROGRESS
         assert any(NO_DOD_PROGRESS in n for n in notified)
@@ -131,7 +132,7 @@ class TestNoDodProgress:
 class TestFileThrash:
     async def test_trips_after_n_writes_without_improvement(self, tmp_path: Path) -> None:
         session, notified = _autonomy_session(tmp_path)
-        for _ in range(5):
+        for _ in range(15):
             record_file_write(session, "src/main.py")
         reason = maybe_trip(session)
         assert reason == FILE_THRASH

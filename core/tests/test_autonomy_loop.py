@@ -152,6 +152,7 @@ class TestScheduler:
         assert session.last_drift_check.serves_objective is True
 
     async def test_advance_hooks_supervisor_on_class_b(self, tmp_path: Path) -> None:
+        # Cadence-only: Class B alone on turn 1 waits until check_every turns.
         session = Session(str(tmp_path))
         session.autonomy = True
         session.charter = make_charter(max_iterations=20)
@@ -166,6 +167,10 @@ class TestScheduler:
         session.validator_call = _validator
         assert await advance_autonomy(session) is True
         assert session.autonomy_turns == 1
+        assert calls == 0
+        for _ in range(4):
+            assert await advance_autonomy(session) is True
+        assert session.autonomy_turns == 5
         assert calls == 1
         assert session.autonomy_class_b is False
         assert session.last_drift_check is not None

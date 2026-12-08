@@ -38,13 +38,15 @@ _PARSE: list[tuple[object, int | type[Exception] | None]] = [
     ("1 minute", 60),
     ("60 minutes", 3600),
     ("1 hour", 3600),
+    ("61 minutes", 3660),
+    ("2 hours", 7200),
+    ("8 hours", 28800),
     (1200, 1200),
     ("1200", 1200),
     (30, ValueError),
     ("30", ValueError),
     ("30 seconds", ValueError),
-    ("61 minutes", ValueError),
-    ("2 hours", ValueError),
+    ("9 hours", ValueError),
     ("1 day", ValueError),
     (True, ValueError),
     (1.5, ValueError),
@@ -93,7 +95,7 @@ def test_parse_max_run(raw: object, expected: int | type[Exception] | None) -> N
     if isinstance(expected, type):
         with pytest.raises(
             ValueError,
-            match=r"1 to 60 minutes|must not contain secrets|not understood",
+            match=r"1 minute to 8 hours|1 to 60 minutes|must not contain secrets|not understood",
         ):
             parse_max_run(raw)
         if isinstance(raw, str) and raw == _SECRET:
@@ -120,7 +122,7 @@ def test_shipped_config_is_fifteen_minutes(tmp_path: Path) -> None:
     assert loaded.scheduler.max_run_seconds == 900
 
 
-@pytest.mark.parametrize("bad", [0, 3601])
+@pytest.mark.parametrize("bad", [0, 28801])
 def test_config_outside_an_hour_is_refused(tmp_path: Path, bad: int) -> None:
     text = default_config_yaml().replace("max_run_seconds: 900", f"max_run_seconds: {bad}", 1)
     path = tmp_path / "config.yaml"
@@ -146,10 +148,10 @@ def test_validate_draft_labels_a_bad_limit() -> None:
                 instruction="summarize",
                 cadence="every 1 hour",
                 deliver_to="window",
-                max_run="2 hours",
+                max_run="9 hours",
             )
         )
-    assert "2 hours" not in str(caught.value)
+    assert "9 hours" not in str(caught.value)
 
 
 def test_edit_keeps_an_omitted_limit_and_clears_a_blank() -> None:
@@ -196,7 +198,7 @@ def test_a_template_may_carry_the_limit(tmp_path: Path) -> None:
                 instruction="search",
                 cadence="weekdays at 9:00",
                 deliver_to="window",
-                max_run="2 hours",
+                max_run="9 hours",
             ),
             {},
         )

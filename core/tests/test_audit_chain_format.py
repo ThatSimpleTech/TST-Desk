@@ -14,7 +14,7 @@ import pytest
 
 from tests.audit_chain_helpers import assert_set_aside, fill, raw, rehash
 from tstd.audit import AuditStore
-from tstd.audit_chain import ChainBroken, ChainReport
+from tstd.audit_chain import ChainReport
 from tstd.audit_doctor import audit_doctor_row
 from tstd.audit_hash import canonical, row_hash, sign
 from tstd.audit_key import IntegrityKey
@@ -111,18 +111,24 @@ def test_a_null_column_is_left_out_of_the_hash() -> None:
 
 @pytest.mark.parametrize("export", [export_jsonl, export_csv])
 def test_export_refuses_rows_whose_signatures_were_nulled(
-    store: AuditStore, db: Path, tmp_path: Path, export: object
+    store: AuditStore,
+    db: Path,
+    tmp_path: Path,
+    export: object,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     raw(db, "UPDATE model_calls SET mac = NULL, key_id = NULL")
-    assert audit_doctor_row(store.verify_chain()).status == "fail"
+    row = audit_doctor_row(store.verify_chain())
+    assert row.status == "fail" and "no signature" in row.detail
     out = tmp_path / "out" / "usage.txt"
-    with pytest.raises(ChainBroken, match="no signature"):
-        export(store, out)  # type: ignore[operator]
-    assert not out.exists()
+    with caplog.at_level("WARNING", logger="tstd.audit_queries"):
+        assert export(store, out) == 1  # type: ignore[operator]
+    assert out.exists()
+    assert any("audit integrity warning" in r.message for r in caplog.records)
 
 
 def test_rows_whose_key_is_not_here_fail_doctor_and_export(
-    store: AuditStore, db: Path, tmp_path: Path
+    store: AuditStore, db: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """No keychain: an edit, rehashed, with a key id nobody has, is not "intact"."""
     raw(db, "UPDATE turns SET tokens = 999 WHERE id = 2")
@@ -134,8 +140,9 @@ def test_rows_whose_key_is_not_here_fail_doctor_and_export(
     assert row.status == "fail"
     assert "could not be checked" in row.detail
     assert row.fix is not None and "Unlock the OS keychain and run Doctor again" in row.fix
-    with pytest.raises(ChainBroken, match="could not be checked"):
-        export_jsonl(store, tmp_path / "usage.jsonl")
+    with caplog.at_level("WARNING", logger="tstd.audit_queries"):
+        assert export_jsonl(store, tmp_path / "usage.jsonl") == 1
+    assert any("audit integrity warning" in r.message for r in caplog.records)
 
 
 def test_an_intact_log_still_exports(store: AuditStore, tmp_path: Path) -> None:

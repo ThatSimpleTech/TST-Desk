@@ -204,22 +204,27 @@ async def create_issue(
     return f"opened issue #{number} {title}"
 
 
+_MERGE_METHODS = frozenset({"merge", "squash", "rebase"})
+
+
 async def merge_pull(
     cfg: GithubConnectorConfig,
     store: TokenStore,
     owner: str,
     repo: str,
     number: int,
+    merge_method: str = "merge",
     *,
     transport: Any = None,
 ) -> str:
     num = require_number(number)
+    method = merge_method if merge_method in _MERGE_METHODS else "merge"
     payload = await github_call(
         cfg,
         store,
         "PUT",
         f"{_repo(owner, repo)}/pulls/{num}/merge",
-        body={"merge_method": "merge"},
+        body={"merge_method": method},
         transport=transport,
     )
     sha = payload.get("sha") if isinstance(payload, dict) else ""

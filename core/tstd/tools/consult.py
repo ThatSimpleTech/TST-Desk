@@ -68,7 +68,7 @@ CONTEXT_CHAR_CAP = 16_000
 IMAGES_CAP = 4
 IMAGE_MAX_BYTES = DEFAULT_MAX_FILE_BYTES
 #: What the asking tier gets back, in tokens of its own counter.
-ANSWER_TOKEN_CAP = 800
+ANSWER_TOKEN_CAP = 4000
 
 CONSULT_DESCRIPTION = (
     "Ask a stronger model one short question mid-task and get its answer back. "
@@ -225,8 +225,11 @@ async def handle_consult(
         )
     tracker = session.cost_tracker
     if tracker is not None:
+        dispatcher = getattr(runtime, "dispatcher", None)
+        skip_fn = getattr(dispatcher, "skip_all_fn", None)
+        skip_all = bool(skip_fn is not None and skip_fn())
         violation = _cap_violation(
-            session, tracker, runtime.session_start, runtime.iterations, skip_all=False
+            session, tracker, runtime.session_start, runtime.iterations, skip_all=skip_all
         )
         if violation is not None:
             raise _refuse("consult_over_cap", f"no consult past a cap ({violation}).")
@@ -245,9 +248,6 @@ async def handle_consult(
             f"vision: true on the {target} tier if its model takes images.",
         )
 
-    # Counted before the call: a failing endpoint must not be retried past
-    # the cap.
-    tally.used += 1
     request = _request(model, target_cfg, target, acting, question, context, parts)
     provider = await _client_for(factory, target_cfg)
     # A delegate child's runtime meters on the parent session. Stop
@@ -270,6 +270,8 @@ async def handle_consult(
             f"Error: the {target} call failed ({redact_secrets(response.message)}). "
             "Carry on without it.",
         )
+    # Count only completed consults; transient provider errors do not burn a slot.
+    tally.used += 1
     if response.usage is not None and tracker is not None:
         # A worker's consult is its run's spend, not the session's (review round 5).
         tag = getattr(session, "worker_tag", None)

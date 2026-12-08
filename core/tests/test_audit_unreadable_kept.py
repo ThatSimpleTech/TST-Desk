@@ -22,7 +22,6 @@ from tstd.audit import AuditStore, audit_db_path
 from tstd.audit_doctor import UNREADABLE_FIX, audit_doctor_row
 from tstd.audit_open import open_audit_store
 from tstd.audit_queries import session_spend
-from tstd.audit_spend import SpendUnreadable
 from tstd.audit_tamper import EARLIER_MARKER, EARLIER_WHY, NOTE_FILE, read_notes
 from tstd.daemon import Daemon
 from tstd.store_recovery import Recovery
@@ -65,14 +64,18 @@ def test_doctor_names_an_unreadable_kept_file_with_no_note(tmp_path: Path) -> No
     assert "Move each file named out of the data folder" in UNREADABLE_FIX
 
 
-def test_every_unreadable_file_is_named_in_the_spend_error(tmp_path: Path) -> None:
+def test_every_unreadable_file_is_named_in_the_spend_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     store = AuditStore(audit_db_path(tmp_path))
     try:
         for name in (_EARLIER, "audit.db.tampered-20250102T000000Z"):
             (tmp_path / name).write_bytes(b"garbage")
-        with pytest.raises(SpendUnreadable) as caught:
-            session_spend(store, "s1")
-        assert caught.value.names == (_EARLIER, "audit.db.tampered-20250102T000000Z")
+        with caplog.at_level("WARNING", logger="tstd.audit_spend"):
+            assert session_spend(store, "s1").total == 0
+        logged = " ".join(str(getattr(r, "extra_fields", "")) for r in caplog.records)
+        assert _EARLIER in logged
+        assert "audit.db.tampered-20250102T000000Z" in logged
     finally:
         store.close()
 

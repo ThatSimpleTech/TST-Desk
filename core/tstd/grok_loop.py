@@ -161,16 +161,12 @@ def _update_text(update: dict[str, Any]) -> str:
 
 
 def _is_leaked_tool_json(text: str) -> bool:
-    """True when a chunk is tool-argument JSON, not prose for the user."""
+    """True when a chunk is a leaked Grok tool-call wrapper payload, not prose or code."""
     stripped = text.strip()
-    if not stripped:
+    if not stripped.startswith("{") or not stripped.endswith("}"):
         return False
-    if stripped in {"}", "]", "},", "],"}:
-        return True
-    if stripped.startswith('"') and '":' in stripped[:48]:
-        return True
-    return stripped.startswith("{") and any(
-        key in stripped[:120] for key in ('"is_background"', '"command"', '"path"', '"target_file"')
+    return ('"tool_name"' in stripped[:160] and '"tool_input"' in stripped[:240]) or (
+        '"is_background"' in stripped[:160] and '"command"' in stripped[:240]
     )
 
 

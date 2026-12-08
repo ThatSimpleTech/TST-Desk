@@ -1029,7 +1029,7 @@ def _merged(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
 
 def _userinfo_spans(text: str) -> list[tuple[int, int]]:
     """The secret parts of URL user info: the password of ``user:password@``,
-    or a token-shaped bare ``token@`` (never plain usernames like ``ssh://git@github.com``)."""
+    or a token-shaped bare ``token@`` (never plain SSH usernames like ``git@<host>``)."""
     found = []
     for m in _URL_USERINFO.finditer(text):
         if m.group(3) is None:
@@ -1039,7 +1039,7 @@ def _userinfo_spans(text: str) -> list[tuple[int, int]]:
             # Plain usernames (git, postgres, deploy, alice) stay untouched;
             # long or token-shaped userinfo on web URLs still redacts.
             if len(user) >= 16 or (
-                is_web and len(user) >= 8 and any(c.isdigit() or c in "_-" for c in user)
+                is_web and len(user) >= 6 and any(c.isdigit() or c in "_-" for c in user)
             ):
                 found.append(m.span(2))
         elif len(m.group(3)) > 1:

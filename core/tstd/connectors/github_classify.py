@@ -30,14 +30,14 @@ GITHUB_ASK_TOOLS = frozenset(
         "github_comment",
         "github_create_issue",
         "github_git",
+        "github_merge",
+        "github_delete_branch",
     }
 )
 
 # Class C via side_effect_class "never". Settings still refuses in the handler.
 GITHUB_NEVER_TOOLS = frozenset(
     {
-        "github_merge",
-        "github_delete_branch",
         "github_update_settings",
     }
 )

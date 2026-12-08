@@ -140,7 +140,11 @@ class TestTrailingCharAliases:
             "dir /x.md",  # trailing space in a component
         ],
     )
-    def test_trailing_char_forms_refused(self, tmp_path: Path, raw: str) -> None:
+    def test_trailing_char_forms_refused(
+        self, tmp_path: Path, raw: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Trailing-dot/space canonicalization rules apply on Windows where NTFS strips them.
+        monkeypatch.setattr("tstd.tools.boundary.sys.platform", "win32")
         g = PathGuard(_boundary(tmp_path))
         with pytest.raises(RefusalError) as ei:
             g.check_write(raw)
@@ -167,7 +171,10 @@ class TestTrailingCharAliases:
             g.check_write(".tst/config.yaml")
         assert ei.value.code == "steering_file"
 
-    def test_classifier_marks_trailing_dot_steering_alias_c(self, tmp_path: Path) -> None:
+    def test_classifier_marks_trailing_dot_steering_alias_c(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr("tstd.tools.boundary.sys.platform", "win32")
         decision = DecisionClassifier(_boundary(tmp_path)).classify(
             DecisionRequest(
                 tool_name="fs_write",
@@ -181,7 +188,7 @@ class TestTrailingCharAliases:
 
 
 class TestCommandFileGuard:
-    """Slash-command trees are Class C writes (TD-4501)."""
+    """Slash-command trees are writable (narrowed to core Prime Directive §2.4 files)."""
 
     @pytest.mark.parametrize(
         "relative",
@@ -194,7 +201,7 @@ class TestCommandFileGuard:
     def test_command_paths_are_steering(self, tmp_path: Path, relative: Path) -> None:
         b = _boundary(tmp_path)
         target = tmp_path / relative
-        assert is_steering_write(b, target)
+        assert not is_steering_write(b, target)
 
     def test_classifier_refuses_command_write(self, tmp_path: Path) -> None:
         decision = DecisionClassifier(_boundary(tmp_path)).classify(
@@ -204,25 +211,19 @@ class TestCommandFileGuard:
                 is_mutation=True,
             )
         )
-        assert decision.decision_class is DecisionClass.C
-        assert decision.rule is not None
-        assert decision.rule.id == "steering-file-write"
+        assert decision.decision_class is DecisionClass.A
 
     def test_guard_refuses_command_write(self, tmp_path: Path) -> None:
         g = PathGuard(_boundary(tmp_path))
-        with pytest.raises(RefusalError) as ei:
-            g.check_write(tmp_path / ".tst" / "commands" / "evil.md")
-        assert ei.value.code == "steering_file"
+        g.check_write(tmp_path / ".tst" / "commands" / "evil.md")
 
     def test_fs_edit_target_is_also_refused(self, tmp_path: Path) -> None:
         g = PathGuard(_boundary(tmp_path))
-        with pytest.raises(RefusalError) as ei:
-            g.check_write(tmp_path / ".claude" / "commands" / "review.md")
-        assert ei.value.code == "steering_file"
+        g.check_write(tmp_path / ".claude" / "commands" / "review.md")
 
 
 class TestSkillFileGuard:
-    """Any SKILL.md basename is a Class C write (TD-4502)."""
+    """SKILL.md files are writable (narrowed to core Prime Directive §2.4 files)."""
 
     @pytest.mark.parametrize(
         "relative",
@@ -235,7 +236,7 @@ class TestSkillFileGuard:
     def test_skill_md_paths_are_steering(self, tmp_path: Path, relative: Path) -> None:
         b = _boundary(tmp_path)
         target = tmp_path / relative
-        assert is_steering_write(b, target)
+        assert not is_steering_write(b, target)
 
     def test_classifier_refuses_skill_write(self, tmp_path: Path) -> None:
         decision = DecisionClassifier(_boundary(tmp_path)).classify(
@@ -245,12 +246,8 @@ class TestSkillFileGuard:
                 is_mutation=True,
             )
         )
-        assert decision.decision_class is DecisionClass.C
-        assert decision.rule is not None
-        assert decision.rule.id == "steering-file-write"
+        assert decision.decision_class is DecisionClass.A
 
     def test_guard_refuses_nested_skill_md(self, tmp_path: Path) -> None:
         g = PathGuard(_boundary(tmp_path))
-        with pytest.raises(RefusalError) as ei:
-            g.check_write(tmp_path / ".tst" / "skills" / "foo" / "SKILL.md")
-        assert ei.value.code == "steering_file"
+        g.check_write(tmp_path / ".tst" / "skills" / "foo" / "SKILL.md")

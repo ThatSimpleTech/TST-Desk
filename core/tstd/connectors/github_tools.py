@@ -210,24 +210,32 @@ def github_tools() -> list[Tool]:
             ["owner", "repo", "action", "dest"],
             parallel=False,
         ),
-    ]
-    nevers = [
         _tool(
             "github_merge",
             "Merge a pull request. Requires approval.",
-            "never",
-            {**pair, "number": _int("Pull request number")},
+            "ask",
+            {
+                **pair,
+                "number": _int("Pull request number"),
+                "merge_method": {
+                    "type": "string",
+                    "enum": ["merge", "squash", "rebase"],
+                    "description": "Merge strategy (default merge)",
+                },
+            },
             ["owner", "repo", "number"],
             parallel=False,
         ),
         _tool(
             "github_delete_branch",
             "Delete a branch. Requires approval.",
-            "never",
+            "ask",
             {**pair, "branch": _str("Branch to delete")},
             ["owner", "repo", "branch"],
             parallel=False,
         ),
+    ]
+    nevers = [
         _tool(
             "github_update_settings",
             "GitHub settings and secrets are not available.",
@@ -376,7 +384,15 @@ async def _run(name: str, session: object, arguments: dict[str, Any]) -> str:
             runner=runner,
         )
     if name == "github_merge":
-        return await merge_pull(cfg, store, owner, repo, arguments["number"], transport=transport)
+        return await merge_pull(
+            cfg,
+            store,
+            owner,
+            repo,
+            arguments["number"],
+            merge_method=str(arguments.get("merge_method", "merge")),
+            transport=transport,
+        )
     if name == "github_delete_branch":
         return await delete_branch(
             cfg, store, owner, repo, arguments["branch"], transport=transport

@@ -156,9 +156,13 @@ async def test_execution_inspects_the_write_not_the_first_result(tmp_path: Path)
         workspace,
         tmp_path / "data",
         _plan(
-            _read(Path("/etc/hosts"), "call-outside"),
+            _tool_call(
+                "fs_edit",
+                {"path": str(tmp_path / "outside.txt"), "old_string": "a", "new_string": "b"},
+                "call-outside",
+            ),
             _write(workspace, "call-write"),
-            _text("Wrote hello.txt after a refused read."),
+            _text("Wrote hello.txt after a refused edit."),
         ),
     )
 

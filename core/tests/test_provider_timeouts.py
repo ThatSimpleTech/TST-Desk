@@ -398,7 +398,7 @@ class TestTierKeys:
     def test_defaults_are_the_old_fixed_values(self) -> None:
         timeouts = _tier().timeouts()
         old = TimeoutConfig()
-        assert (timeouts.connect, timeouts.read) == (old.connect, old.read) == (30.0, 120.0)
+        assert (timeouts.connect, timeouts.read) == (old.connect, old.read) == (30.0, 300.0)
         assert timeouts.total is None
         assert timeouts.stream_idle == 300.0
         httpx_timeout = timeouts.to_httpx_timeout()

@@ -114,9 +114,12 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "ModelRefreshConfig.auto": "Refresh in the background. Off leaves it to Settings → Model.",
     "ModelRefreshConfig.every_hours": ("Time between background passes after the first.", "hours"),
     "ShellConfig.read_only": "The read-only list.",
+    "ShellConfig.sanitize_env": "Off by default so interactive shells keep user developer "
+    "environment variables (daemon internal secrets are still stripped). Turn on to strip all "
+    "secret-shaped variables.",
     "ShellReadOnlyConfig.enabled": "Off: every shell command asks again.",
-    "ShellReadOnlyConfig.commands": "Built-in read-only entries in force. Config can only "
-    "shrink the list.",
+    "ShellReadOnlyConfig.commands": "Read-only entries (program or 'program subcommand') "
+    "allowed to auto-run without asking.",
     "ProviderRetryConfig.max_retries": "Retries after the first attempt. 0 turns retrying off.",
     "ProviderRetryConfig.initial_delay": (
         "Wait before the first retry; each later wait doubles.",

@@ -245,8 +245,9 @@ class TestClassAttached:
         assert result.decision_class is DecisionClass.C
 
     async def test_hardlink_write_refused_and_forced_c(self, tmp_path: Path) -> None:
-        # The classifier sees an in-workspace edit (A); the guard's
-        # hardlink refusal must still record Class C (criterion 6).
+        # Builtin writes use atomic temp-file + os.replace(), which breaks the
+        # hardlink without mutating outside inodes, so in-workspace hardlinks
+        # are allowed through PathGuard as normal in-workspace edits (Class A).
         import os
 
         outside = tmp_path.parent / "outside.txt"
@@ -259,9 +260,8 @@ class TestClassAttached:
         dispatcher = make_dispatcher(registry, tmp_path)
 
         result = await dispatcher.dispatch("c1", "fs_edit", {"path": str(target)})
-        assert result.status == "error"
-        assert result.error_code == "boundary_refusal"
-        assert result.decision_class is DecisionClass.C
+        assert result.status == "success"
+        assert result.decision_class is DecisionClass.A
 
     async def test_tool_call_event_carries_class(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

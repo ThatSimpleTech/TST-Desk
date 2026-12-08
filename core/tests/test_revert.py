@@ -272,7 +272,9 @@ async def test_verify_fail_does_not_revert(tmp_path: Path, monkeypatch: pytest.M
         async def assemble(self, _tier: str, **_kwargs: object) -> SimpleNamespace:
             return SimpleNamespace(text="review")
 
-    config = make_config()
+    from tstd.config import AutonomyConfig
+
+    config = make_config().model_copy(update={"autonomy": AutonomyConfig(verify="after_write")})
     await maybe_verify_after_turn(
         session,
         config,

@@ -233,14 +233,24 @@ async def test_per_turn_cap_refuses_without_calling(tmp_path: Path) -> None:
 
 
 async def test_a_failed_call_still_counts_toward_the_cap(tmp_path: Path) -> None:
+    # A transient provider error does not burn a consult slot; the retry succeeds
+    # and then consumes the single slot for the turn.
     mock = MockProvider(
-        sequences={"test-brain": [Script(kind="error", content="down", status_code=400)]}
+        sequences={
+            "test-brain": [
+                Script(kind="error", content="down", status_code=400),
+                Script(kind="text", content="recovered"),
+            ]
+        }
     )
     session = _worker_session(tmp_path, mock, _config(max_per_turn=1))
 
     with pytest.raises(HandlerRefusal) as failed:
         await handle_consult(session=session, question=QUESTION)
     assert failed.value.code == "consult_failed"
+    assert session.consult_tally.used == 0
+    assert "recovered" in await handle_consult(session=session, question=QUESTION)
+    assert session.consult_tally.used == 1
     with pytest.raises(HandlerRefusal) as capped:
         await handle_consult(session=session, question=QUESTION)
     assert capped.value.code == "consult_cap"
@@ -660,7 +670,7 @@ async def test_delegate_child_without_worker_consult_is_not_offered_it(tmp_path:
     await run_worker_child(parent=parent, task="x", kind="research")
 
     assert _offered(mock, "test-worker") == [
-        {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch"}
+        {"fs_read", "fs_list", "fs_grep", "web_search", "web_fetch", "shell"}
     ]
 
 

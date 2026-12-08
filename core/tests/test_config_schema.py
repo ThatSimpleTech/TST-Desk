@@ -137,7 +137,7 @@ def test_new_entry_forms_and_empty_models() -> None:
 
 def test_defaults_are_the_built_in_values() -> None:
     assert _node("SearchConfig", "max_results").default == 8
-    assert _node("CompactionConfig", "summary").default == "extractive"
+    assert _node("CompactionConfig", "summary").default == "model"
     assert _node("TierConfig", "base_url").has_default is False
 
 

@@ -204,8 +204,8 @@ async def test_event_and_audit_keep_the_arguments_the_model_sent(tmp_path: Path)
 @pytest.mark.parametrize(
     ("tool", "arguments"),
     [
-        ("fs_read", {"path": "../outside.txt"}),
         ("fs_write", {"path": "../outside.txt", "content": "x\n"}),
+        ("fs_edit", {"path": "../outside.txt", "old_string": "secret", "new_string": "x"}),
     ],
 )
 async def test_escape_still_class_c_and_refused(

@@ -87,8 +87,12 @@ def test_fast_needs_a_switch_or_request_fields() -> None:
 
 
 def test_the_switch_must_be_on_this_machine() -> None:
-    with pytest.raises(ValidationError, match="loopback"):
-        FastConfig(hook_url="http://10.0.0.5:8012/fast")
+    with pytest.raises(ValidationError, match="loopback or private LAN"):
+        FastConfig(hook_url="http://203.0.113.5:8012/fast")
+    assert (
+        FastConfig(hook_url="http://10.0.0.5:8012/fast", hook_model="lan-local").hook_model
+        == "lan-local"
+    )
     assert (
         FastConfig(hook_url="http://127.0.0.1:8012/fast", hook_model="big-local").hook_model
         == "big-local"

@@ -199,7 +199,7 @@ class TestClientCache:
         try:
             assert backup is not own
             assert backup.timeout.read == 900
-            assert own.timeout.read == 120
+            assert own.timeout.read == 300
             # Tiers that share endpoint, key and timeouts share a client.
             assert worker is own
         finally:

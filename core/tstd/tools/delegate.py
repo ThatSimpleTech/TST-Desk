@@ -57,7 +57,14 @@ from ..output_cap import (
 from ..policy import ApprovalOutcome
 from ..prompt_images import cap_prompt_images, drop_answered_tool_images
 from ..protocol import ApprovalWorker, WorkerStep
-from ..provider import ChatCompletionRequest, ChatMessage, ProviderError, ToolCall
+from ..provider import (
+    ChatCompletionRequest,
+    ChatMessage,
+    ProviderClient,
+    ProviderError,
+    ToolCall,
+    complete_streamed,
+)
 from ..session import Session
 from ..worktree import SessionWorktree
 from .consult import _unless_stopped as unless_stopped
@@ -289,7 +296,7 @@ def register_delegate_tools(registry: ToolRegistry) -> None:
                 "required": ["task"],
             },
             side_effect_class="ask",
-            parallel_safe=False,
+            parallel_safe=True,
             path_fields=(),
             host_fields=(),
         )
@@ -326,7 +333,7 @@ def worker_child_registry(
     if names is None:
         names = (*CHILD_TOOLS[kind], CONSULT_TOOL_NAME) if consult else CHILD_TOOLS[kind]
     for name in names:
-        if name == "delegate":
+        if name in ("delegate", "workflow"):
             continue
         tool = parent.get(name)
         if tool is not None:
@@ -684,8 +691,7 @@ async def _child_loop(
                 return stop(f"worker spend ceiling (${limits.max_usd:.2f})")
         # The count is every child's calls, not this child's alone (TD-5195).
         used = runtime.iterations + runtime.child_calls
-        # A background worker honours every session cap, skip-all or not.
-        skip_all = limits is None and _skip_all(parent_dispatcher)
+        skip_all = _skip_all(parent_dispatcher)
         violation = _child_cap_violation(parent, tracker, runtime.session_start, used, skip_all)
         if violation is not None:
             return stop(violation)
@@ -696,15 +702,21 @@ async def _child_loop(
         if max_images >= 0:
             drop_answered_tool_images(messages)
         cap_prompt_images(messages, max_images)
+        use_stream = isinstance(provider, ProviderClient)
         request = ChatCompletionRequest(
             model=worker_cfg.require_slug(),
             messages=list(messages),
             tools=tool_defs or None,
-            stream=False,
+            stream=use_stream,
             max_tokens=worker_cfg.max_output_tokens,
             extra_body=extra_body,
         )
-        resp = await unless_stopped(provider.chat_completion(request), [parent])
+        call = (
+            complete_streamed(provider, request)
+            if use_stream
+            else provider.chat_completion(request)
+        )
+        resp = await unless_stopped(call, [parent])
         if resp is None:
             return stop(
                 "parent cancelled" if parent.cancel_requested else "parent stopped the turn"

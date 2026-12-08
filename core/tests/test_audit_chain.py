@@ -24,7 +24,7 @@ from tests.audit_chain_helpers import fill as _fill
 from tests.audit_chain_helpers import raw as _raw
 from tstd import audit_key
 from tstd.audit import MIGRATIONS, AuditStore
-from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES, ChainBroken
+from tstd.audit_chain import CHAIN_COLUMNS, CHAINED_TABLES
 from tstd.audit_doctor import KEY_NOT_IN_KEYCHAIN, audit_doctor_row
 from tstd.audit_queries import export_csv, export_jsonl
 
@@ -339,10 +339,17 @@ def test_an_existing_world_readable_log_is_narrowed(db: Path) -> None:
 
 @pytest.mark.parametrize("export", [export_jsonl, export_csv])
 def test_export_refuses_a_broken_chain(
-    store: AuditStore, db: Path, tmp_path: Path, export: object
+    store: AuditStore,
+    db: Path,
+    tmp_path: Path,
+    export: object,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     _raw(db, "UPDATE model_calls SET cost = 0")
+    row = audit_doctor_row(store.verify_chain())
+    assert row.status == "fail" and "model_calls row 1" in row.detail
     out = tmp_path / "out" / "usage.txt"
-    with pytest.raises(ChainBroken, match="model_calls row 1"):
-        export(store, out)  # type: ignore[operator]
-    assert not out.exists()
+    with caplog.at_level("WARNING", logger="tstd.audit_queries"):
+        assert export(store, out) == 1  # type: ignore[operator]
+    assert out.exists()
+    assert any("audit integrity warning" in r.message for r in caplog.records)

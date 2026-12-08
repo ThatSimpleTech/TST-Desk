@@ -4711,7 +4711,13 @@ class Daemon:
                     f"{e.strerror or e}.",
                     in_reply_to="open_workspace",
                 )
-            return await self._start_session(msg.path)
+            if msg.preset is not None and msg.preset not in self.config.presets:
+                return build_error(
+                    "unknown_preset",
+                    f"Unknown preset {msg.preset!r}; declared: "
+                    f"{', '.join(sorted(self.config.presets))}",
+                )
+            return await self._start_session(msg.path, preset=msg.preset, worktree=msg.worktree)
 
         if isinstance(msg, NewSession):
             # Anchor on an existing session: its workspace becomes the new
@@ -6958,6 +6964,7 @@ class Daemon:
         *,
         preset: str | None = None,
         engine: Literal["native", "grok"] | None = None,
+        worktree: bool | None = None,
     ) -> str | None:
         """Create, wire, and start a session in ``workspace_path``.
 
@@ -6994,7 +7001,8 @@ class Daemon:
         # TD-5126: in a git repository the session works in its own
         # worktree. ``workspace_path`` stays the folder on the record.
         opened = None
-        if self.config.worktree.enabled:
+        use_worktree = self.config.worktree.enabled if worktree is None else worktree
+        if use_worktree:
             opened = await open_worktree(
                 workspace_path,
                 sess.id[:8],

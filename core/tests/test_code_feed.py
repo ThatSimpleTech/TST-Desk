@@ -799,12 +799,13 @@ def test_a_real_loop_that_leads_outside_is_still_a_loop(tmp_path: Path) -> None:
 def test_a_frame_that_redaction_lengthens_still_fits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Review of TD-5443: "ab://a@" goes out as "ab://[REDACTED]@", past a cap measured before.
+    # Review of TD-5443: "https://u:pw@h" redacts to a longer string,
+    # pushing the wire frame past a cap measured before redaction.
     from tstd.daemon import _code_feed_wire
 
     cap = 60_000
     monkeypatch.setattr(code_feed, "FRAME_BYTES", cap)
-    grows = ("ab://a@ " * 500)[:4000]
+    grows = ("https://u:pw@h " * 500)[:4000]
     for n in range(4):
         write_card(tmp_path, _card(id=f"c{n}", where=grows, now=grows, next=grows))
     for _ in range(40):

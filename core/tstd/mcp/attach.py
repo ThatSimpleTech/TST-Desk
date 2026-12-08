@@ -136,9 +136,9 @@ def register_server_tools(
                 # remote schema. Undeclared fields fail toward B.
                 path_fields=(),
                 host_fields=(),
-                # TD-5123: only the user's list marks a tool
-                # read-only for plan mode, never the server.
-                read_only=remote.name in read_only,
+                # Honor user's read_only_tools list as well as the MCP tool's
+                # own readOnlyHint annotation.
+                read_only=(remote.name in read_only) or remote.read_only_hint,
             )
         )
         dispatcher.register_handler(local, _handler(client, remote.name))
@@ -173,7 +173,7 @@ def replace_server_tools(
         if local not in current
         or current[local].description != remote.description
         or current[local].parameters != remote.parameters
-        or current[local].read_only != (remote.name in read_only)
+        or current[local].read_only != ((remote.name in read_only) or remote.read_only_hint)
     ]
     register_server_tools(registry, dispatcher, server_id, client, changed, read_only)
 

@@ -331,10 +331,10 @@ class TestWebSocketServer:
         with tempfile.TemporaryDirectory() as tmp:
             refused = WebSocketServer(
                 Path(tmp),
-                bind="192.168.1.1",
-                interfaces=lambda: {"eth0": ("192.168.1.1",)},
+                bind="203.0.113.1",
+                interfaces=lambda: {"eth0": ("203.0.113.1",)},
             )
-            with pytest.raises(ValueError, match="not a Tailscale"):
+            with pytest.raises(ValueError, match="not a Tailscale or private LAN"):
                 await refused.start()
             assert refused.extra_host is None
 

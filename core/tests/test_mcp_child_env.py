@@ -46,6 +46,7 @@ def test_posix_gets_the_ordinary_ones_only() -> None:
         "LANG": "en_US.UTF-8",
         "LC_TIME": "en_GB.UTF-8",
         "TMPDIR": "/tmp/me",
+        "DISPLAY": ":0",
         "https_proxy": "http://proxy.example:3128",
     }
 
@@ -60,7 +61,7 @@ def test_named_ones_pass_whatever_they_look_like_and_own_values_win() -> None:
     assert env["OPENAI_API_KEY"] == "sk-not-for-a-server"
     assert env["NODE_OPTIONS"] == "--own"
     assert env["TOKEN"] == "its-own"
-    assert "MISSING" not in env and "DISPLAY" not in env
+    assert "MISSING" not in env and "HTTP_PROXY" not in env
 
 
 def test_an_exported_function_is_never_passed() -> None:

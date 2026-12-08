@@ -72,16 +72,22 @@ class DriftCheckResult:
 
 def should_check(*, autonomy: bool, turns: int, class_b: bool, check_every: int) -> bool:
     """True when this finished turn is due a validator check."""
+    del class_b  # Check on cadence instead of every Class B shell command.
     if not autonomy or turns < 1 or check_every < 1:
         return False
-    return class_b or turns % check_every == 0
+    return turns % check_every == 0
 
 
 def parse_drift_answer(text: str) -> DriftCheckResult:
-    """Parse JSON or three YES/NO/DRIFT lines. Unparseable is drift."""
+    """Parse JSON or three YES/NO/DRIFT lines.
+
+    An empty or unparseable validator reply (e.g. a transient provider error)
+    is logged as ``unparseable=True`` without declaring drift, so an outage
+    never reverts good commits.
+    """
     parsed = _try_json(text) or _try_lines(text)
     if parsed is None or None in parsed:
-        return DriftCheckResult(None, None, None, True, text, unparseable=True)
+        return DriftCheckResult(None, None, None, False, text, unparseable=True)
     serves, drifted, progress = parsed
     assert serves is not None and drifted is not None and progress is not None
     return DriftCheckResult(serves, drifted, progress, not serves or drifted or not progress, text)
@@ -179,6 +185,7 @@ async def invoke_validator(
             messages=[ChatMessage(role="user", content=prompt)],
             max_tokens=tier_cfg.max_output_tokens,
             temperature=0.0,
+            extra_body=tier_cfg.extra_body,
         )
     )
     if isinstance(resp, ProviderError):

@@ -1154,14 +1154,15 @@ editing it.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `read_only` | mapping | see below | The list. |
+| `read_only` | mapping | see below | The read-only command list. |
+| `sanitize_env` | bool | `false` | When `false` (default), interactive shells keep user developer environment variables while stripping `TSTD_*`/`TST_DESK_*` daemon secrets. Set `true` to strip all secret-shaped environment variables from interactive shells. |
 
 #### `shell.read_only`
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enabled` | bool | `true` | The one key that turns the list off: `false` and every shell command asks again. |
-| `commands` | list of entries | all 16 | Which built-in entries are in force: `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `file`, `stat`, `git status`, `git log`, `git diff`, `git show`, `git branch`, `rg`, `grep`, `find`. Delete one to have it ask. Any other value refuses the load. |
+| `commands` | list of entries | all 16 | Read-only entries (`program` or `program subcommand`) allowed to auto-run as Class A without asking. Built-in defaults include `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, `file`, `stat`, `git status`, `git log`, `git diff`, `git show`, `git branch`, `rg`, `grep`, `find`; you may narrow or extend this list with additional safe commands. |
 
 <!-- verify: model -->
 ```yaml
@@ -1187,7 +1188,7 @@ presets:
 active_preset: local
 shell:
   read_only:
-    commands: [ls, npm test]
+    commands: [ls, "rm -rf /; bad"]
 ```
 
 **What qualifies.** A command runs without asking only when every command in

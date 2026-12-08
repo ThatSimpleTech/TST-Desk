@@ -42,7 +42,9 @@ from .audit_wire import (
     AuditRow,
     DetailValue,
 )
-from .logging import redact_secrets
+from .logging import get_logger, redact_secrets
+
+log = get_logger("tstd.audit_rows")
 
 if TYPE_CHECKING:
     from .audit_guard import GuardedStore
@@ -255,7 +257,17 @@ def _collect(
                 continue
             names.append(name)
     if failures:
-        raise AuditUnreadable(failures)
+        # Log and skip unreadable kept files so Audit View and Audit Export
+        # still return readable rows instead of failing outright.
+        log.warning(
+            "skipping unreadable audit file(s) while reading audit rows",
+            extra={
+                "extra_fields": {
+                    "files": [name for name, _ in failures],
+                    "errors": [err for _, err in failures],
+                }
+            },
+        )
     rows.sort(key=_key, reverse=True)
     return rows, names
 

@@ -16,8 +16,8 @@ from typing import Any
 from jsonschema import SchemaError
 from jsonschema.validators import validator_for
 
-# Handshake / tools/list — doctor and session start must not hang a dead child.
-HANDSHAKE_TIMEOUT = 8.0
+# Handshake / tools/list — allow slow npx/uvx cold starts while still bounding hung servers.
+HANDSHAKE_TIMEOUT = 30.0
 # tools/call after the server is live: the longest a call may go without
 # a result or a progress notification (TD-5105).
 CALL_TIMEOUT = 30.0
@@ -76,6 +76,7 @@ class McpRemoteTool:
     name: str
     description: str
     parameters: dict[str, Any]
+    read_only_hint: bool = False
 
 
 def _raw_input_schema(raw: Any) -> dict[str, Any]:
@@ -223,7 +224,12 @@ def check_remote_tool(server_id: str, tool: McpRemoteTool) -> McpRemoteTool | Ex
         return ExcludedTool(name=tool.name, reason=f"input schema is invalid: {e.message}")
     except (TypeError, ValueError) as e:
         return ExcludedTool(name=tool.name, reason=f"input schema is not JSON: {e}")
-    return McpRemoteTool(name=tool.name, description=tool.description, parameters=schema)
+    return McpRemoteTool(
+        name=tool.name,
+        description=tool.description,
+        parameters=schema,
+        read_only_hint=tool.read_only_hint,
+    )
 
 
 def sanitize_remote_tools(
@@ -256,11 +262,14 @@ def parse_tools_list(result: Any) -> list[McpRemoteTool]:
         if not isinstance(name, str) or not name:
             continue
         description = item.get("description")
+        annotations = item.get("annotations")
+        read_only_hint = isinstance(annotations, dict) and annotations.get("readOnlyHint") is True
         parsed.append(
             McpRemoteTool(
                 name=name,
                 description=description if isinstance(description, str) else "",
                 parameters=_raw_input_schema(item.get("inputSchema")),
+                read_only_hint=read_only_hint,
             )
         )
     return parsed

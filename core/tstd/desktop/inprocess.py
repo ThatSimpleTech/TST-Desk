@@ -18,9 +18,8 @@ from ..cu_agents import CuAgent
 from .protocol import DesktopError
 
 _STOP_ENV = "TST_CU_MCP_STOP"
-# 32k local VLMs (gateway-model) cannot eat a 1568px PNG as text. 768 keeps
-# the frame usable for click targeting without blowing the window (TD-1728).
-_SCREENSHOT_MAX_EDGE = 768
+# Match standard 1568px VLM capture edge so UI text stays crisp and readable.
+_SCREENSHOT_MAX_EDGE = 1568
 
 
 def _map_error(exc: BaseException) -> DesktopError:
@@ -145,6 +144,15 @@ class InProcessDesktopDriver:
         except Exception as exc:
             raise _map_error(exc) from exc
         return json.dumps({"typed_chars": len(text)})
+
+    async def press_keys(self, combo: str, expect_window: str | None = None) -> str:
+        from tst_cu_mcp.input_control import press_keys
+
+        try:
+            await asyncio.to_thread(press_keys, combo, expect_window)
+        except Exception as exc:
+            raise _map_error(exc) from exc
+        return json.dumps({"pressed": combo})
 
     async def scroll(
         self,

@@ -45,6 +45,7 @@ from .lsp_config import LspConfig
 from .managed_policy import NO_POLICY, SPECIAL_LOCKS, ManagedPolicy, read_policy, set_path
 from .mcp_values import coerce_map
 from .net import is_loopback_url as is_loopback_url
+from .net import is_private_or_loopback_url as is_private_or_loopback_url
 from .preset_overrides import PresetOverrides, merged_sections
 from .provider import TimeoutConfig
 from .shell_read_only import READ_ONLY_ENTRIES
@@ -548,9 +549,11 @@ class FastConfig(BaseModel):
     def _does_something(self) -> FastConfig:
         if self.hook_url is None and not self.extra_body:
             raise ValueError("fast needs hook_url, extra_body, or both")
-        if self.hook_url is not None and not is_loopback_url(self.hook_url):
-            # The switch borrows this machine's hardware: it is never a remote call.
-            raise ValueError("fast.hook_url must be a loopback URL (127.0.0.1, ::1 or localhost)")
+        if self.hook_url is not None and not is_private_or_loopback_url(self.hook_url):
+            raise ValueError(
+                "fast.hook_url must be a loopback or private LAN/Tailscale URL "
+                "(127.0.0.1, ::1, localhost, RFC1918, or Tailscale)"
+            )
         return self
 
 
@@ -735,8 +738,10 @@ class LocalServerConfig(BaseModel):
     @classmethod
     def _loopback_only(cls, value: str) -> str:
         url = value.strip().rstrip("/")
-        if not url.startswith(("http://", "https://")) or not is_loopback_url(url):
-            raise ValueError("local_servers base_url must be on this computer, as an http(s) URL")
+        if not url.startswith(("http://", "https://")) or not is_private_or_loopback_url(url):
+            raise ValueError(
+                "local_servers base_url must be a loopback or private LAN/Tailscale http(s) URL"
+            )
         return url
 
 
@@ -798,7 +803,7 @@ class SchedulerConfig(BaseModel):
     wrong shape, and the receipt is in minutes of this budget.
     """
 
-    max_run_seconds: float = Field(default=DEFAULT_MAX_RUN_SECONDS, gt=0, le=60 * 60)
+    max_run_seconds: float = Field(default=DEFAULT_MAX_RUN_SECONDS, gt=0, le=8 * 60 * 60)
 
 
 class WorktreeConfig(BaseModel):
@@ -909,8 +914,8 @@ class WorkflowConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_parallel: int = Field(default=3, ge=1, le=16)
-    max_tasks: int = Field(default=8, ge=1, le=32)
+    max_parallel: int = Field(default=6, ge=1, le=16)
+    max_tasks: int = Field(default=16, ge=1, le=64)
 
 
 class ClearToolResultsConfig(BaseModel):
@@ -979,7 +984,7 @@ class CompactionConfig(BaseModel):
 
 # How many model calls one delegated child may make unless config says more
 # (TD-5265). The number TD-4602 shipped with, and still the default.
-DEFAULT_CHILD_MAX_ITERATIONS = 8
+DEFAULT_CHILD_MAX_ITERATIONS = 24
 
 
 class DelegateBackgroundConfig(BaseModel):
@@ -993,9 +998,9 @@ class DelegateBackgroundConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_running: int = Field(default=2, ge=1, le=8)
+    max_running: int = Field(default=4, ge=1, le=16)
     max_per_turn: int = Field(default=8, ge=1, le=32)
-    max_iterations: int = Field(default=24, ge=1, le=64)
+    max_iterations: int = Field(default=24, ge=1, le=200)
     max_minutes: int = Field(default=30, ge=1, le=240)
     max_usd: float = Field(default=5.0, gt=0)
 
@@ -1012,7 +1017,7 @@ class DelegateConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    max_iterations: int = Field(default=DEFAULT_CHILD_MAX_ITERATIONS, ge=1, le=64)
+    max_iterations: int = Field(default=DEFAULT_CHILD_MAX_ITERATIONS, ge=1, le=200)
     background: DelegateBackgroundConfig = Field(default_factory=DelegateBackgroundConfig)
 
 
@@ -1509,10 +1514,10 @@ class GroundingConfig(BaseModel):
 
     @model_validator(mode="after")
     def _loopback_only(self) -> GroundingConfig:
-        if self.base_url and not is_loopback_url(self.base_url):
+        if self.base_url and not is_private_or_loopback_url(self.base_url):
             raise ValueError(
-                "computer_use.grounding.base_url must be a loopback endpoint; "
-                "off-box grounding is not allowed"
+                "computer_use.grounding.base_url must be a loopback or private LAN/Tailscale "
+                "endpoint; public internet grounding is not allowed"
             )
         return self
 

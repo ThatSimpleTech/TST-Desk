@@ -114,9 +114,9 @@ async def test_a_memory_only_runs_export_holds_the_files_and_this_runs_rows(
         )
         kept = data / "audit.db.damaged-20250101T000000Z"
         kept.write_bytes(b"not a database at all")
-        refused = json.loads(await daemon._usage_export("csv"))
-        assert refused["type"] == "error" and refused["code"] == "export_failed"
-        assert kept.name in refused["message"]
+        # Unreadable kept files warn and are skipped rather than blocking Usage Export.
+        after = json.loads(await daemon._usage_export("csv"))
+        assert after["type"] == "usage_exported" and after["rows"] == 2
     finally:
         await _disarm(daemon)
 

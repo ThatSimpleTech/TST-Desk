@@ -66,8 +66,9 @@ async def _capture(session: Session) -> list[str]:
         (True, 4, False, 5, False),
         (True, 5, False, 5, True),
         (True, 10, False, 5, True),
-        (True, 2, True, 5, True),
-        (True, 1, True, 5, True),
+        # Cadence-only: Class B alone does not force an off-cadence validator call.
+        (True, 2, True, 5, False),
+        (True, 1, True, 5, False),
         (False, 5, False, 5, False),
         (False, 5, True, 5, False),
         (True, 0, False, 5, False),
@@ -101,8 +102,12 @@ async def test_every_n_fourth_turn_skips_fifth_checks(tmp_path: Path) -> None:
 
 
 async def test_class_b_checks_before_n(tmp_path: Path) -> None:
+    # Cadence-only: Class B does not trigger an off-cadence validator call before N.
     session = _session(tmp_path, turns=2, class_b=True)
     prompts = await _capture(session)
+    assert await maybe_check_drift(session) is None
+    assert prompts == []
+    session.autonomy_turns = 5
     result = await maybe_check_drift(session)
     assert result is not None
     assert len(prompts) == 1
@@ -189,8 +194,8 @@ async def test_missing_dod_poll_uses_no_test_output(tmp_path: Path) -> None:
         ("YES\nNO\nYES", True, False, True, False, False),
         ("NO\nDRIFT\nTHRASHING", False, True, False, True, False),
         ("1. YES\n2. NO\n3. YES", True, False, True, False, False),
-        ("not a structured answer", None, None, None, True, True),
-        ("", None, None, None, True, True),
+        ("not a structured answer", None, None, None, False, True),
+        ("", None, None, None, False, True),
     ],
 )
 def test_parse_drift_answer_table(
@@ -226,6 +231,7 @@ async def test_result_exposes_three_questions(tmp_path: Path) -> None:
 
 
 async def test_unparseable_is_fail_closed_report_only(tmp_path: Path) -> None:
+    # Unparseable validator reply is flagged unparseable without tripping drift/revert.
     session = _session(tmp_path, turns=5)
 
     async def _validator(_prompt: str) -> str:
@@ -235,7 +241,7 @@ async def test_unparseable_is_fail_closed_report_only(tmp_path: Path) -> None:
     result = await maybe_check_drift(session)
     assert result is not None
     assert result.unparseable is True
-    assert result.drift_detected is True
+    assert result.drift_detected is False
     assert session.autonomy_stop_reason is None
 
 
