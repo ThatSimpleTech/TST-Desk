@@ -2666,6 +2666,15 @@ class Daemon:
             )
         else:
             client = await self._build_client(tier_cfg)
+        # Diagnostic / key-validation probes fail fast rather than burning
+        # turn-level exponential backoff against an unreachable endpoint.
+        existing = getattr(client, "retry_config", None)
+        if isinstance(existing, RetryConfig):
+            client.retry_config = RetryConfig(
+                max_retries=min(existing.max_retries, 1),
+                initial_delay=min(existing.initial_delay, 0.5),
+                max_delay=min(existing.max_delay, 2.0),
+            )
         response = await client.chat_completion(
             ChatCompletionRequest(
                 model=tier_cfg.require_slug(),

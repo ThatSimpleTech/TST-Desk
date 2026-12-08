@@ -172,8 +172,8 @@
 	],
 	"settings:Budget": [
 		"Clear",
-		"No budget",
-		"Save"
+		"Save",
+		"Unlimited"
 	],
 	"settings:Computer use": [
 		"Add app",
