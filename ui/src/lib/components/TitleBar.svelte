@@ -54,8 +54,8 @@
 			? null
 			: [
 					`spend cap: ${session.boundary.spend_usd !== null ? formatUsd(session.boundary.spend_usd) : 'unlimited'}`,
-					`wall clock: ${session.boundary.wall_clock_hours}h`,
-					`iterations: ${session.boundary.max_iterations}`,
+					`wall clock: ${session.boundary.wall_clock_hours !== null ? `${session.boundary.wall_clock_hours}h` : 'unlimited'}`,
+					`iterations: ${session.boundary.max_iterations !== null ? session.boundary.max_iterations : 'unlimited'}`,
 					`source: ${session.boundary.source}`,
 					`writable: ${session.boundary.writable_paths.join(', ')}`,
 					`commands: ${session.boundary.allowed_commands.join(', ')}`,

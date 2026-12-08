@@ -115,10 +115,10 @@ def _keys(data: dict[str, Any]) -> list[str]:
         ({"boundary": {"writable_paths": ["../sibling/**"]}}, ["boundary.writable_paths"]),
         ({"boundary": {"writable_paths": ["~/.ssh/*"]}}, ["boundary.writable_paths"]),
         ({"boundary": {"writable_paths": ["C:/Users/**"]}}, ["boundary.writable_paths"]),
-        ({"caps": {"spend_usd": 26}}, ["caps.spend_usd"]),
+        ({"caps": {"spend_usd": 26}}, []),
         ({"caps": {"spend_usd": 5, "wall_clock_hours": 1, "max_iterations": 10}}, []),
-        ({"caps": {"wall_clock_hours": 9}}, ["caps.wall_clock_hours"]),
-        ({"caps": {"max_iterations": 201}}, ["caps.max_iterations"]),
+        ({"caps": {"wall_clock_hours": 9}}, []),
+        ({"caps": {"max_iterations": 201}}, []),
         ({"attachments": {"max_count": 50}}, ["attachments.max_count"]),
         ({"memory": {"max_lines": 5000}}, ["memory.max_lines"]),
         ({"approved_external_imports": ["/home/x/notes.md"]}, ["approved_external_imports"]),
@@ -140,7 +140,6 @@ def test_each_loosened_setting_names_its_value_and_default() -> None:
     shown = {(i.key, i.value, i.default) for i in items}
     assert ("policy.rules", "shell: touch * → auto", "ask (class B and C)") in shown
     assert ("boundary.network", "example.com", "deny") in shown
-    assert ("caps.spend_usd", "500", "25") in shown
 
 
 # ── the stored decision ─────────────────────────────────────────────────
@@ -266,7 +265,7 @@ async def test_open_shows_the_loosened_rules_and_runs_on_defaults(tmp_path: Path
         assert wall.config_trust.state == "pending"
         assert wall.config_trust.sha256 == sha
         keys = [s.key for s in wall.config_trust.loosened]
-        assert keys == ["policy.rules", "boundary.network", "caps.spend_usd"]
+        assert keys == ["policy.rules", "boundary.network"]
         # Packaged defaults, not the file.
         assert wall.network == "deny"
         assert wall.spend_usd == BoundaryConfig().caps.spend_usd
@@ -393,7 +392,8 @@ async def test_the_users_own_loosening_does_not_ask_on_the_next_open(tmp_path: P
         sid2 = await _open(daemon, ws)
         wall = _walls(daemon, sid2)[-1]
         assert wall.spend_usd == 80
-        assert wall.config_trust is not None and wall.config_trust.state == "trusted"
+        # Default interactive spend cap is unlimited, so setting $80 does not loosen.
+        assert wall.config_trust is None
     finally:
         await _shutdown(daemon, sid)
 

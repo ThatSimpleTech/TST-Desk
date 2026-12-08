@@ -44,9 +44,10 @@ def first_prompt(charter: Charter) -> str:
 def continue_prompt(charter: Charter, finished_turns: int) -> str:
     """The next iteration after a turn completes without a stop."""
     cap = charter.caps.max_iterations
+    of_cap = f" of {cap}" if cap is not None else ""
     return (
         f"{CONTINUE_PREFIX} Objective: {charter.objective}. "
-        f"Finished {finished_turns} of {cap} iterations. "
+        f"Finished {finished_turns}{of_cap} iterations. "
         f"Keep working until a stop condition."
     )
 
@@ -65,8 +66,9 @@ def stop_reason(
     """
     if class_c:
         return CLASS_C_STOP
-    if finished_turns >= charter.caps.max_iterations:
-        return f"iteration cap exceeded: {finished_turns} >= {charter.caps.max_iterations}"
+    cap = charter.caps.max_iterations
+    if cap is not None and finished_turns >= cap:
+        return f"iteration cap exceeded: {finished_turns} >= {cap}"
     return None
 
 

@@ -33,7 +33,13 @@ from typing import Any
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ..boundary_config import BoundarySection, CapsSection
+from ..boundary_config import (
+    DEFAULT_MAX_ITERATIONS,
+    DEFAULT_SPEND_USD,
+    DEFAULT_WALL_CLOCK_HOURS,
+    BoundarySection,
+    CapsSection,
+)
 from ..config import ConfigError
 from ..git_raw import GitRawError
 from ..git_safe import git_command
@@ -91,6 +97,19 @@ class Charter(BaseModel):
     boundary: BoundarySection
     caps: CapsSection
     stop_conditions: list[str] = Field(default_factory=list)
+
+    @field_validator("caps", mode="before")
+    @classmethod
+    def _charter_cap_defaults(cls, v: Any) -> Any:
+        # Unattended autonomy charters keep explicit defaults for any cap key
+        # omitted from CHARTER.md (interactive sessions default to unlimited).
+        if isinstance(v, dict):
+            filled = dict(v)
+            filled.setdefault("spend_usd", DEFAULT_SPEND_USD)
+            filled.setdefault("wall_clock_hours", DEFAULT_WALL_CLOCK_HOURS)
+            filled.setdefault("max_iterations", DEFAULT_MAX_ITERATIONS)
+            return filled
+        return v
 
     @field_validator("objective")
     @classmethod

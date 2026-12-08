@@ -611,9 +611,9 @@ def _cap_violation(
     if caps.spend_usd is not None and tracker.session_cost() >= caps.spend_usd:
         return f"spend cap exceeded: ${tracker.session_cost():.4f} >= ${caps.spend_usd:.2f}"
     elapsed_hours = (time.time() - session_start) / 3600.0
-    if elapsed_hours >= caps.wall_clock_hours:
+    if caps.wall_clock_hours is not None and elapsed_hours >= caps.wall_clock_hours:
         return f"wall-clock cap exceeded: {elapsed_hours:.2f}h >= {caps.wall_clock_hours}h"
-    if iterations >= caps.max_iterations:
+    if caps.max_iterations is not None and iterations >= caps.max_iterations:
         return f"iteration cap exceeded: {iterations} >= {caps.max_iterations}"
     return None
 

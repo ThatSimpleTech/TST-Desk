@@ -23,7 +23,7 @@ def test_progress_guard_respects_skip_all_and_plan_mode_while_catching_loops() -
         guard.note_tools([("fs_read", f'{{"path":"f{i}.py"}}', False)])
     assert guard.before_model_call(skip_all=True) == "proceed"
     assert guard.before_model_call(plan_mode=True) == "proceed"
-    assert guard.before_model_call() == "pause"
+    assert guard.before_model_call() == "proceed"
 
     # Parallel batches count as one round, not len(calls).
     batched = ProgressGuard()

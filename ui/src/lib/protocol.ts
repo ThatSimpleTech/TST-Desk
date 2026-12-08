@@ -2327,8 +2327,8 @@ export interface BoundaryUpdate extends DaemonEvent {
   allowed_commands: string[];
   network: string | string[];
   spend_usd: number | null;
-  wall_clock_hours: number;
-  max_iterations: number;
+  wall_clock_hours: number | null;
+  max_iterations: number | null;
   source: string;
   /** True when this workspace set caps.spend_usd. Omitted means unset. */
   spend_configured?: boolean;
