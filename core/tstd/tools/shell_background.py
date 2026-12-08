@@ -33,7 +33,7 @@ from .shell import (
     _Route,
     _StreamCapture,
     sandbox_note,
-    sanitized_env,
+    shell_env,
     spawn_shell,
 )
 
@@ -96,7 +96,7 @@ async def start_job(
     if refusal is not None:
         raise HandlerRefusal("shell_job_refused", refusal)
     guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
-    cap = await shell_memory.plan_cap(session, sanitized_env())
+    cap = await shell_memory.plan_cap(session, shell_env(session))
     proc = await spawn_shell(
         session, command, cap, sandboxed=sandboxed, guard=guard, tool_call_id=tool_call_id
     )

@@ -72,5 +72,7 @@ def default_shell_memory_mb() -> int | None:
 
 
 def shell_memory_cap_mb(configured: int | None) -> int | None:
-    """The cap in force: the configured value, else the default."""
-    return configured if configured is not None else default_shell_memory_mb()
+    """The cap in force: opt-in only (uncapped unless explicitly configured > 0)."""
+    if configured is None or configured <= 0:
+        return None
+    return configured

@@ -56,7 +56,7 @@ from pathlib import Path
 from .git_safe import GIT_SAFE_CONFIG, git_command
 from .policy_shell import host_dialects, split_command
 from .proc_lifecycle import finish_subprocess
-from .shell_read_only_args import SPECS, find_args, git_args, option_args, segments
+from .shell_read_only_args import SPECS, Spec, find_args, git_args, option_args, segments
 
 __all__ = [
     "READ_ONLY_ENTRIES",
@@ -149,11 +149,12 @@ def _calls(
     segs = segments(command)
     if segs is None or not split_command(command, ("posix",)).complete:
         return None
+    extra_git = frozenset(e[4:] for e in entries if e.startswith("git "))
     calls: list[_Call] = []
     for argv in segs:
         program, args = argv[0], argv[1:]
         if program == "git":
-            parsed = git_args(args)
+            parsed = git_args(args, extra_subcommands=extra_git)
             if parsed is None:
                 return None
             word = _SIGNATURE_WORDS.get(parsed[0])
@@ -167,6 +168,18 @@ def _calls(
             read = found
         elif program in SPECS:
             entry, opts = program, option_args(SPECS[program], args)
+            if opts is None:
+                return None
+            read = opts
+        elif args and f"{program} {args[0]}" in entries:
+            entry = f"{program} {args[0]}"
+            opts = option_args(Spec(), args[1:])
+            if opts is None:
+                return None
+            read = opts
+        elif program in entries:
+            entry = program
+            opts = option_args(Spec(), args)
             if opts is None:
                 return None
             read = opts
@@ -290,19 +303,22 @@ def match(
     return tuple(dict.fromkeys(call.entry for call in calls))
 
 
-def run_env(command: str, env: Mapping[str, str], root: Path) -> dict[str, str]:
+def run_env(
+    command: str,
+    env: Mapping[str, str],
+    root: Path,
+    entries: frozenset[str] | None = None,
+) -> dict[str, str]:
     """Variables to add to *env* when *command* runs: git's pins, or nothing.
 
-    Applied to any command whose words the built-in list reads as a git
-    entry, whoever approved it, so the pins never hang on a path check made
-    before the command ran, nor on the user's ``shell.read_only`` (TD-5160:
-    the classifier's copy of that list can be older than the session's).
-    ``GIT_CONFIG_COUNT`` adds to the caller's own ``-c`` style pairs rather
-    than replacing them. The empty tree is the one for *root*'s object
-    format, as :func:`probe_repo_config` read it when the call was
-    classified; SHA-1's when it has not.
+    Applied only to read-only git entries (the built-in list plus any
+    user-added ``git <subcommand>`` entries passed in *entries*), never to
+    approved mutating git commands like ``git commit`` or explicit ``git -c``.
     """
-    calls = _calls(command, frozenset(READ_ONLY_ENTRIES), signatures=True)
+    active = (
+        frozenset(READ_ONLY_ENTRIES) if entries is None else entries | frozenset(READ_ONLY_ENTRIES)
+    )
+    calls = _calls(command, active, signatures=True)
     if calls is None or not any(c.entry.startswith("git ") for c in calls):
         return {}
     config = _repo_config.get(str(_real(str(root))))
@@ -384,15 +400,14 @@ def _repo_config_of(out: bytes) -> RepoConfig:
     )
 
 
-async def probe_repo_config(command: str, root: Path) -> None:
-    """Read the git config *root*'s git commands will see, if *command* has one.
-
-    Called as a shell call is classified (TD-5160). The read follows
-    includes, as the command's own git will, so an in-tree file a user's
-    ``include.path`` names counts. A failed read leaves the root unknown,
-    and an unknown root's git entries ask.
-    """
-    calls = _calls(command, frozenset(READ_ONLY_ENTRIES))
+async def probe_repo_config(
+    command: str, root: Path, entries: frozenset[str] | None = None
+) -> None:
+    """Read the git config *root*'s git commands will see, if *command* has one."""
+    active = (
+        frozenset(READ_ONLY_ENTRIES) if entries is None else entries | frozenset(READ_ONLY_ENTRIES)
+    )
+    calls = _calls(command, active)
     found = shutil.which("git")
     if calls is None or found is None or not any(c.entry.startswith("git ") for c in calls):
         return

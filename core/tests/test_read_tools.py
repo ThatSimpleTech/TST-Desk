@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_dispatch import attach_auto_approver
-from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
+from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClass, DecisionClassifier
 from tstd.tools import (
     Tool,
     ToolDispatcher,
@@ -201,19 +201,24 @@ class TestDispatchIntegration:
         assert result.status == "success", result.output
         assert result.output == "1: inside"
 
-    async def test_out_of_workspace_read_refused_by_guard(
+    async def test_out_of_workspace_read_uses_approval_gate_and_refuses_in_autonomy(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         outside = tmp_path.parent / "secret.txt"
         outside.write_text("secret")
         dispatcher = make_dispatcher(tmp_path)
-        # Relative escape from inside the workspace pins the specific
-        # outside-workspace refusal on every platform (TD-1406).
         monkeypatch.chdir(tmp_path)
-        result = await dispatcher.dispatch("c1", "fs_read", {"path": "../secret.txt"})
-        assert result.status == "error"
-        assert result.error_code == "boundary_refusal"
-        assert "outside the workspace" in result.output
+        # With an approving interactive handler, outside-workspace read succeeds after Class C gate.
+        approved = await dispatcher.dispatch("c1", "fs_read", {"path": "../secret.txt"})
+        assert approved.status == "success"
+        assert approved.decision_class is DecisionClass.C
+        assert "1: secret" in approved.output
+        # In autonomy mode, outside-workspace reads are still unconditionally refused.
+        dispatcher.autonomy_fn = lambda: True
+        refused = await dispatcher.dispatch("c2", "fs_read", {"path": "../secret.txt"})
+        assert refused.status == "error"
+        assert refused.error_code == "boundary_refusal"
+        assert "outside the workspace" in refused.output
 
     async def test_fs_list_registered_and_dispatched(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

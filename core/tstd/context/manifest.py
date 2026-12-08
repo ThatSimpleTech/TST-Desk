@@ -41,7 +41,6 @@ _FALLBACK_IGNORE = frozenset(
         "node_modules",
         "__pycache__",
         ".venv",
-        ".tst",
     }
 )
 

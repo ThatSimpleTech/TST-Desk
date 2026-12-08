@@ -91,8 +91,8 @@ OnTimeout = Literal["kill", "background"]
 
 # Read chunk size for draining stdout/stderr.
 _READ_CHUNK = 4096
-# How much of a stream's end is kept past the capture cap (TD-5116).
-_TAIL_CHARS = 4096
+# How much of a stream's end is kept past the capture cap (for OOM notes and tail preservation).
+_TAIL_CHARS = 16_000
 # How long to wait for drains to settle after killing the process group.
 _KILL_GRACE_SECS = 5.0
 # Cap on how long the Windows taskkill helper may stall the event loop.
@@ -202,7 +202,7 @@ class ShellPolicy:
     """
 
     allowed_commands: tuple[str, ...] | None = None
-    max_stream_chars: int = 20_000
+    max_stream_chars: int = 60_000
 
 
 def credential_in_url(value: str) -> bool:
@@ -230,6 +230,31 @@ def sanitized_env() -> dict[str, str]:
             continue
         env[name] = value
     return env
+
+
+def shell_env(session: Session | None = None) -> dict[str, str]:
+    """Environment for an interactive or autonomous shell command.
+
+    By default (``shell.sanitize_env: false``) interactive host commands keep
+    the user's own developer env vars (``AWS_*``, ``GITHUB_TOKEN``,
+    ``DATABASE_URL``, ``DOCKER_AUTH_CONFIG``, etc.), stripping only internal
+    ``TSTD_*`` secret-shaped variables. Autonomy runs and ``shell.sanitize_env: true``
+    still run through :func:`sanitized_env`.
+    """
+    if session is not None:
+        if session.autonomy:
+            return sanitized_env()
+        cfg = session.config
+        if cfg is not None and getattr(getattr(cfg, "shell", None), "sanitize_env", False):
+            return sanitized_env()
+    return {
+        name: value
+        for name, value in os.environ.items()
+        if not (
+            name.upper().startswith(("TSTD_", "TST_DESK_"))
+            and (_SECRET_NAME_RE.search(name) or _AUTH_NAME_RE.search(name))
+        )
+    }
 
 
 def _binaries(command: str) -> list[str]:
@@ -324,14 +349,15 @@ def check_allowed(command: str, policy: ShellPolicy) -> None:
 class _StreamCapture:
     """Bounded capture buffer for one output stream.
 
-    ``tail`` keeps the stream's last few KB even past the cap: a dying
-    command's out-of-memory error comes last, and the memory cap's note
-    reads it from there (TD-5116).
+    ``tail`` keeps the stream's last ``_TAIL_CHARS`` even past the cap so
+    build/test errors and out-of-memory notes at the end of long output are
+    preserved rather than dropped.
     """
 
     cap: int
     parts: list[str] = field(default_factory=list)
     total: int = 0
+    seen: int = 0
     truncated: bool = False
     tail: str = ""
 
@@ -341,11 +367,12 @@ class _StreamCapture:
         Reading continues past the cap (the pipe must drain or the child
         blocks); only buffering and event emission stop.
         """
+        self.seen += len(text)
         self.tail = (self.tail + text)[-_TAIL_CHARS:]
         if self.truncated:
             return None
         room = self.cap - self.total
-        if len(text) >= room:
+        if len(text) > room:
             self.truncated = True
             if room <= 0:
                 return None
@@ -552,7 +579,17 @@ def _format_result(
         lines.append(f"── {label} ──")
         text = capture.text
         if capture.truncated:
-            text += "\n… [truncated: stream output exceeds cap]"
+            tail_keep = min(_TAIL_CHARS, max(0, capture.cap // 3))
+            head_keep = max(0, capture.cap - tail_keep)
+            head = text[:head_keep]
+            tail = capture.tail[-tail_keep:] if tail_keep > 0 else ""
+            omitted = max(0, capture.seen - len(head) - len(tail))
+            if tail and omitted > 0:
+                text = (
+                    f"{head}\n… [truncated: {omitted} chars omitted; showing head and tail]\n{tail}"
+                )
+            else:
+                text += "\n… [truncated: stream output exceeds cap]"
         lines.append(text or "(empty)")
     return "\n".join(lines)
 
@@ -600,11 +637,14 @@ def _open_shell_process(
     *cap* is the memory cap the command runs under (TD-5116). *sandboxed*
     wraps the interactive command in bubblewrap (TD-5138).
     """
-    env = sanitized_env()
+    env = shell_env(session)
     if not session.autonomy:
         # A git command the read-only list reads runs with git's command
         # hooks pinned off (TD-5103). The container needs none of this.
-        env.update(run_env(command, env, Path(session.workspace_path)))
+        ro_entries = (
+            session.config.shell.read_only.entries() if session.config is not None else None
+        )
+        env.update(run_env(command, env, Path(session.workspace_path), entries=ro_entries))
         text = command
         channel: egress.Channel | None = None
         pass_fds: tuple[int, ...] = ()
@@ -698,7 +738,7 @@ async def _with_channel(
 async def run_shell(
     session: Session | None,
     command: str,
-    timeout_secs: int = 30,
+    timeout_secs: int = 120,
     tool_call_id: str = "",
     *,
     policy: ShellPolicy | None = None,
@@ -740,7 +780,7 @@ async def run_shell(
 
     # Guarded names a bind cannot pin (missing, symlinked) are checked after.
     guard = shell_sandbox.guard_snapshot(session.workspace_path) if sandboxed else None
-    cap = await shell_memory.plan_cap(session, sanitized_env())
+    cap = await shell_memory.plan_cap(session, shell_env(session))
     proc = await spawn_shell(
         session, command, cap, sandboxed=sandboxed, guard=guard, tool_call_id=tool_call_id
     )

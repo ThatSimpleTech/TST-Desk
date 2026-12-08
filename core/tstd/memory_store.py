@@ -99,18 +99,13 @@ def check_memory_write(
     *,
     replace_at_cap: bool = False,
 ) -> None:
-    """Refuse a tool write that exceeds the cap or replaces a file at cap.
+    """Refuse a memory write only when the proposed file exceeds *max_lines*.
 
-    Distill (E23) passes ``replace_at_cap=True`` so it may replace a file
-    that is already at the cap. It still cannot write more than *max_lines*.
+    Editing, trimming, or condensing a file already at ``max_lines`` succeeds
+    as long as ``count_lines(proposed) <= max_lines``. ``replace_at_cap`` is
+    retained for API compatibility.
     """
-    existing = 0
-    if path.exists() and path.is_file():
-        existing = count_lines(path.read_text(encoding="utf-8"))
-    if existing >= max_lines and not replace_at_cap:
-        raise MemoryCapError(
-            f"{path.name} is already at the {max_lines}-line cap. Distill it, do not append."
-        )
+    del replace_at_cap
     n = count_lines(proposed)
     if n > max_lines:
         raise MemoryCapError(

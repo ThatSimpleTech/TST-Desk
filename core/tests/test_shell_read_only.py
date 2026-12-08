@@ -444,15 +444,17 @@ def test_one_key_turns_it_off(ws: Path) -> None:
     assert_floor(classify(ws, "ls", entries))
 
 
-def test_config_cannot_grow_the_list(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError, match="'rm'"):
-        ShellReadOnlyConfig(commands=["ls", "rm"])
+def test_config_can_extend_list_and_rejects_metacharacters(tmp_path: Path) -> None:
+    extended = ShellReadOnlyConfig(commands=["ls", "env", "git rev-parse"])
+    assert {"ls", "env", "git rev-parse"} == extended.entries()
+    with pytest.raises(ValidationError, match="metacharacters"):
+        ShellReadOnlyConfig(commands=["ls; rm -rf /"])
     data = yaml.safe_load(default_config_yaml())
-    data["shell"] = {"read_only": {"commands": ["ls", "git push"]}}
+    data["shell"] = {"read_only": {"commands": ["ls", "env", "git rev-parse"]}}
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(data))
-    with pytest.raises(ConfigError, match="git push"):
-        load_config(path)
+    loaded = load_config(path)
+    assert "git rev-parse" in loaded.shell.read_only.entries()
 
 
 @pytest.mark.parametrize(

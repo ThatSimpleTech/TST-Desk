@@ -20,31 +20,11 @@
 	const trust = $derived(session.folderTrust);
 	const remote = $derived(followingRemoteSession());
 	const added = $derived((trust?.trusted_kinds?.length ?? 0) > 0);
-	// Trust is given only to text this window was shown in full: the
-	// computer's own window gets each file's raw text, in memory only. A
-	// phone or another viewer gets the redacted card and decides nothing here
-	// (audit of 0.5.12).
-	// The local text this window holds for *file*, when it is the bytes the
-	// card hashed.
+	// Use the local raw text for this computer's window when available.
 	function localFor(path: string, sha256: string | undefined) {
 		const found = session.folderTrustLocal?.[path];
-		return found && sha256 && found.sha256 === sha256 ? found : undefined;
+		return found && (!sha256 || found.sha256 === sha256) ? found : undefined;
 	}
-	const seenInFull = $derived(
-		trust !== null &&
-			trust.files.every((file) => !file.sha256 || localFor(file.path, file.sha256) !== undefined),
-	);
-	// Every line is on screen: no file waits behind "Show all" (review of
-	// TD-5414: collapsed lines were trusted unseen).
-	const allExpanded = $derived(
-		trust !== null &&
-			trust.files.every((file) => {
-				const local = localFor(file.path, file.sha256);
-				return !file.sha256 || previewOf(local?.text ?? '', expanded[file.path] === true).hidden === 0;
-			}),
-	);
-	// This window has the card's text, but a file changed between the reads.
-	const changedUnderneath = $derived(session.folderTrustLocal !== null && !seenInFull);
 	let reviewing = $state(false);
 	$effect(() => {
 		void session.folderTrust;
@@ -64,10 +44,8 @@
 					<span class="badge">{trust.files.length} file{trust.files.length === 1 ? '' : 's'}</span>
 				</header>
 				<p class="lede">
-					This folder has its own instructions for the agent. They go into every prompt and can
-					steer what it does, so they load only once you trust the folder. Until then this chat
-					runs without them. You trust the text shown here: if a file changes by anything but
-					your own edits in TST Desk, the agent's included, this asks again.
+					This folder has its own instructions or settings for the agent. Trusting this folder
+					loads them for all sessions here until you revoke trust in Settings.
 				</p>
 				<ul class="rules">
 					{#each trust.files as file (file.path)}
@@ -99,35 +77,17 @@
 										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
 									>
 								{/if}
-								{#if file.truncated && preview.hidden === 0}
-									<span class="lede"
-										>This file is too long to show here, so trusting the folder does not cover it; split it into smaller files to load it.</span
-									>
-								{/if}
 							</li>
 						{/if}
 					{/each}
 				</ul>
 				{#if (trust.more ?? 0) > 0}
 					<p class="lede">
-						{trust.more} more file{trust.more === 1 ? '' : 's'} not listed here; trusting covers only
-						those shown, and the rest ask again.
+						+{trust.more} more file{trust.more === 1 ? '' : 's'} in this folder.
 					</p>
 				{/if}
 				{#if remote}
 					<p class="lede">Decide on the computer this session runs on.</p>
-				{:else if changedUnderneath}
-					<p class="lede">A file changed while it was shown. Review it again when the card updates.</p>
-				{:else if !seenInFull}
-					<!-- Deciding is the computer's (decide_folder_trust is loopback-only). -->
-					<p class="lede">Review on the computer to trust. Values that look like keys are hidden here.</p>
-				{:else if !allExpanded}
-					<p class="lede">Show all of each file to trust it: you trust every line.</p>
-					<footer class="card-actions">
-						<button class="btn btn--reject" type="button" onclick={() => decideFolderTrust(false)}
-							>Run without them</button
-						>
-					</footer>
 				{:else}
 					<footer class="card-actions">
 						<button class="btn btn--accept" type="button" onclick={() => decideFolderTrust(true)}

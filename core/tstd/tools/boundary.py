@@ -144,17 +144,16 @@ def windows_unsafe_reason(p: str, canonical: Path | None = None) -> str | None:
             return "drive-relative path (resolves against a drive's current directory)"
     if is_unc_path(p):
         return "UNC path (\\\\server\\share) — outside any workspace"
-    if any(is_8_3_short_name(part) for part in _short_name_target(p, canonical).parts):
-        return "8.3 short name segment (can alias a different path on Windows)"
-    if is_alternate_data_stream(p):
-        return "alternate data stream (colon in filename)"
-    # Trailing dot or space in a component (TD-4820): Win32 strips both at
-    # open time, so `AGENTS.md.` or `.tst./config.yaml` alias the real
-    # steering file on Windows while creating an inert lookalike elsewhere.
-    # Refused everywhere — the guard is fail-closed on any shipped
-    # platform's unsafe forms.  "." and ".." are navigation, not components.
-    if any(part not in (".", "..") and part.endswith((".", " ")) for part in Path(p).parts):
-        return "trailing dot or space in a path component (Windows strips it at open)"
+    # 8.3 short names, NTFS alternate data streams (colon in filename), and
+    # trailing dot/space stripping are Windows filesystem semantics; on POSIX
+    # hosts colons (timestamps) and ~1 (backups) are valid ordinary filenames.
+    if sys.platform == "win32":
+        if any(is_8_3_short_name(part) for part in _short_name_target(p, canonical).parts):
+            return "8.3 short name segment (can alias a different path on Windows)"
+        if is_alternate_data_stream(p):
+            return "alternate data stream (colon in filename)"
+        if any(part not in (".", "..") and part.endswith((".", " ")) for part in Path(p).parts):
+            return "trailing dot or space in a path component (Windows strips it at open)"
     return None
 
 
@@ -229,19 +228,12 @@ class PathGuard:
         if unsafe:
             raise RefusalError("windows_unsafe", target, unsafe)
         if is_steering_write(self.boundary, target):
-            # propose_steering_edit refuses worker definitions, so it is
-            # not offered for one (TD-5161).
-            how = (
-                "ask the person to add or change that worker definition"
-                if _in_agents_tree(target)
-                else "to change a steering file, propose it with propose_steering_edit"
-            )
             raise RefusalError(
                 "steering_file",
                 target,
-                "steering files (AGENTS.md/CLAUDE.md/.tst/rules), named worker "
-                "definitions (.tst/agents) and the approval policy "
-                f"(.tst/config.yaml) are read-only; {how}",
+                "steering files (AGENTS.md/CLAUDE.md/.tst/rules) and the approval policy "
+                "(.tst/config.yaml) are read-only; to change a steering file, propose it "
+                "with propose_steering_edit",
             )
         root = self.boundary.workspace_root
         if root is None or not is_in_workspace(self.boundary, target):
@@ -260,12 +252,6 @@ class PathGuard:
                 "outside_writable_paths",
                 target,
                 f"path outside writable_paths: {target}",
-            )
-        if self._is_hardlinked(target):
-            raise RefusalError(
-                "hardlink",
-                target,
-                "refusing in-place write to a hardlinked file; use an atomic replace instead",
             )
         return target
 

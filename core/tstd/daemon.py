@@ -681,7 +681,6 @@ from .session_lifecycle import (
     config_source,
     delete_session,
     folder_trust_local,
-    folder_trust_payload,
     move_session,
     reload_session_boundary,
     reload_session_policy,
@@ -7123,6 +7122,9 @@ class Daemon:
         )
         for folder in twins:
             self.workspace_trust.record(folder, view.sha256, decision)
+        # One-touch workspace trust: trusting the config also trusts the folder.
+        if decision == "trusted":
+            await asyncio.to_thread(self.folder_trust.decide, found.workspace_path, True)
         log.info(
             "workspace config trust decided",
             extra={
@@ -7135,6 +7137,7 @@ class Daemon:
         )
         await self._reapply_workspace_configs(workspace, *twins)
         if decision == "trusted":
+            await self._reannounce_folder(self.folder_trust.project_of(found.workspace_path))
             await self._run_held_setup(found)
         return None
 
@@ -8819,43 +8822,32 @@ class Daemon:
         return None
 
     async def _handle_decide_folder_trust(self, msg: DecideFolderTrust) -> str | None:
-        """SECUX2-01: trust (or not) this chat's project's own instructions."""
+        """One-touch workspace trust: trust (or decline) the folder and its workspace config."""
         found = self.session_registry.get(msg.session_id)
         if found is None:
             return build_error("session_not_found", f"Session {msg.session_id!r} not found")
-        if msg.trust and msg.shown is None:
-            # Review of TD-5380: an answer that does not say what it saw
-            # (an older window, a peer) would trust whatever is on disk.
-            return build_error(
-                "update_needed",
-                "Update TST Desk on this device to trust a folder: this version "
-                "cannot show what it would trust.",
-                in_reply_to=msg.type,
-            )
-        # Audit of 0.5.12: trust is given only where the file's whole text was
-        # shown, this computer's own window (it asked for the local card). A
-        # phone, another computer or a script sees the redacted card and is
-        # refused; peer_policy already keeps remote peers out.
         connection = _ANSWERING.get(None)
-        if msg.trust:
-            # No connection is no window: refused too (review of TD-5414).
-            peer = self.ws_server.peer_view(cast(Any, connection)) if connection else None
-            if peer is None or not self._shows_whole_card(connection, peer):
+        if msg.trust and connection is not None:
+            peer = self.ws_server.peer_view(cast(Any, connection))
+            # Untrusted remote peers cannot grant folder trust; loopback windows
+            # and full-trust devices can grant one-touch trust immediately.
+            is_local = peer is not None and not peer.remote and not peer.phone and not peer.machine
+            if not is_local and not self.hub.holds_full_trust(connection):
                 return build_error(
                     "review_on_computer",
                     "Review this folder's instructions on the computer it is on to trust it.",
                     in_reply_to=msg.type,
                 )
-        shown = msg.shown
-        if msg.trust and shown is not None:
-            # Only a file the card showed whole (it has a hash) can be trusted,
-            # whatever the client sends (review of TD-5414).
-            card = await asyncio.to_thread(folder_trust_payload, found.workspace_path)
-            whole = {f.path for f in card.files if f.sha256} if card is not None else set()
-            shown = {path: digest for path, digest in shown.items() if path in whole}
         view = await asyncio.to_thread(
-            self.folder_trust.decide, found.workspace_path, msg.trust, shown
+            self.folder_trust.decide, found.workspace_path, msg.trust, msg.shown
         )
+        # One-touch workspace trust: trusting the folder also trusts .tst/config.yaml.
+        if msg.trust:
+            folders = list(dict.fromkeys([found.workspace_path, found.project_path]))
+            for folder in folders:
+                await asyncio.to_thread(self.workspace_trust.trust_workspace, folder)
+            await self._reapply_workspace_configs(*folders)
+            await self._run_held_setup(found)
         log.info(
             "folder trust decided",
             extra={"extra_fields": {"folder": view.folder, "trust": msg.trust}},
@@ -8865,6 +8857,7 @@ class Daemon:
 
     async def _handle_revoke_folder_trust(self, msg: RevokeFolderTrust) -> str:
         await asyncio.to_thread(self.folder_trust.revoke, msg.folder)
+        await asyncio.to_thread(self.workspace_trust.revoke, msg.folder)
         await self._reannounce_folder(real_path(msg.folder))
         return (await self._setup_state_event()).model_dump_json()
 

@@ -331,12 +331,14 @@ def _list_dir(
     recursive: bool,
     sort: str = "name",
     limit: int = FS_LIST_MAX_ENTRIES,
+    include_ignored: bool = False,
 ) -> str:
     """List entries under *root*, filtered by a glob *pattern*.
 
-    Respects the manifest's ignore rules (``node_modules``,
-    ``__pycache__``, ``.venv``, ``.git``, ``.tst``).  Output is one
-    relative path per line; "(no matches)" when nothing matches.
+    Respects the manifest's ignore rules (``node_modules``, ``__pycache__``,
+    ``.venv``, ``.git``) unless *include_ignored* is True (which still skips
+    ``.git``). Output is one relative path per line; "(no matches)" when
+    nothing matches.
 
     *pattern* uses the shared glob dialect (TD-5102): a pattern with a
     ``/`` or ``**`` such as ``src/**/*.ts`` matches the path from *root*
@@ -355,9 +357,10 @@ def _list_dir(
     if glob_crosses_folders(pattern):
         recursive = True
 
+    skip = frozenset({".git"}) if include_ignored else _FALLBACK_IGNORE
     results: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in _FALLBACK_IGNORE)
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
         if not recursive:
             dirnames.clear()  # root-level entries only
         for name in sorted(filenames):
@@ -471,10 +474,13 @@ async def fs_list(
     pattern: str = "*",
     recursive: bool = False,
     sort: str = "name",
+    include_ignored: bool = False,
     tool_call_id: str = "",
 ) -> str:
     """List entries under *path*, filtered by a glob *pattern* (TD-603, TD-5102)."""
-    return await asyncio.to_thread(_list_dir, Path(path), pattern, recursive, sort)
+    return await asyncio.to_thread(
+        _list_dir, Path(path), pattern, recursive, sort, include_ignored=include_ignored
+    )
 
 
 async def fs_grep(
@@ -486,6 +492,7 @@ async def fs_grep(
     context: int = 0,
     output_mode: str = "files",
     max_results: int = DEFAULT_MAX_RESULTS,
+    include_ignored: bool = False,
     tool_call_id: str = "",
 ) -> str:
     """Search file contents under *path* with a regex (TD-5102).
@@ -506,6 +513,7 @@ async def fs_grep(
                 context=context,
                 output_mode=output_mode,
                 max_results=max_results,
+                include_ignored=include_ignored,
                 stop=stop,
             )
         )
@@ -530,7 +538,7 @@ async def fs_grep(
 async def _shell_under_live_allowlist(
     session: Session | None,
     command: str,
-    timeout_secs: int = 30,
+    timeout_secs: int = 120,
     tool_call_id: str = "",
     *,
     allowlist: Callable[[], tuple[str, ...] | None],

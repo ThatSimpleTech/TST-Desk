@@ -123,6 +123,9 @@ class Spec:
     GNU ``getopt_long`` and git accept a unique abbreviation (``--deref``).
     ``walk_short`` and ``walk_long`` (a recursive search) are read the same
     way, and ``walks`` is set for a program that always may (rg).
+    ``pattern_first_operand`` marks search tools (``grep``, ``rg``) whose
+    first positional operand (or ``-e`` / ``--regexp`` argument) is a regex
+    pattern rather than a file path.
     """
 
     refused_short: str = ""
@@ -130,6 +133,9 @@ class Spec:
     walk_short: str = ""
     walk_long: frozenset[str] = frozenset()
     walks: bool = False
+    pattern_first_operand: bool = False
+    value_short: str = ""
+    value_long: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -162,9 +168,57 @@ SPECS: dict[str, Spec] = {
         frozenset({"dereference-recursive"}),
         walk_short="rRd",
         walk_long=frozenset({"recursive", "dereference-recursive", "directories"}),
+        pattern_first_operand=True,
+        value_short="ABCmdD",
+        value_long=frozenset(
+            {
+                "after-context",
+                "before-context",
+                "context",
+                "max-count",
+                "directories",
+                "devices",
+                "label",
+                "exclude",
+                "include",
+                "exclude-dir",
+                "color",
+                "binary-files",
+            }
+        ),
     ),
     "rg": Spec(
-        "Lz", frozenset({"follow", "pre", "pre-glob", "search-zip", "hostname-bin"}), walks=True
+        "Lz",
+        frozenset({"follow", "pre", "pre-glob", "search-zip", "hostname-bin"}),
+        walks=True,
+        pattern_first_operand=True,
+        value_short="ABCmgtTMEj",
+        value_long=frozenset(
+            {
+                "after-context",
+                "before-context",
+                "context",
+                "max-count",
+                "glob",
+                "iglob",
+                "type",
+                "type-not",
+                "type-add",
+                "max-columns",
+                "max-depth",
+                "max-filesize",
+                "encoding",
+                "threads",
+                "color",
+                "colors",
+                "context-separator",
+                "field-context-separator",
+                "field-match-separator",
+                "replace",
+                "sort",
+                "sortr",
+            }
+        ),
     ),
     "git": Spec("", frozenset({"output", "ext-diff", "show-signature"})),
 }
@@ -178,6 +232,96 @@ def _prefix_of(name: str, names: frozenset[str]) -> bool:
     return any(n.startswith(name) for n in names)
 
 
+def _pattern_option_args(spec: Spec, args: list[str]) -> Read | None:
+    """``option_args`` for search tools whose first operand or ``-e`` is a pattern.
+
+    Patterns (``rg "/api/v1"``, ``grep -e "/usr/local" src/app.py``) are not
+    path-checked; file operands and ``-f`` / ``--file`` arguments still are.
+    If ``-e``/``-f`` appears *after* a positional operand (GNU permutation,
+    e.g. ``grep /etc/passwd -e foo``), that earlier operand becomes a file
+    argument and IS path-checked.
+    """
+    checks: list[str] = []
+    walks = spec.walks
+    options = True
+    explicit_pattern = False
+    first_operand: str | None = None
+    expect_next = ""
+
+    def mark_explicit_pattern() -> None:
+        nonlocal explicit_pattern, first_operand
+        explicit_pattern = True
+        if first_operand is not None:
+            checks.append(first_operand)
+            first_operand = None
+
+    for word in args:
+        if expect_next == "pattern":
+            expect_next = ""
+            continue
+        if expect_next == "value":
+            checks.append(word)
+            expect_next = ""
+            continue
+        if not options or word == "-" or not word.startswith("-"):
+            if not explicit_pattern and first_operand is None:
+                first_operand = word
+            else:
+                checks.append(word)
+            continue
+        if word == "--":
+            options = False
+            continue
+        if word.startswith("--"):
+            name, eq, value = word[2:].partition("=")
+            if _prefix_of(name, spec.refused_long):
+                return None
+            walks = walks or _prefix_of(name, spec.walk_long)
+            if name == "regexp":
+                mark_explicit_pattern()
+                if not eq:
+                    expect_next = "pattern"
+                continue
+            if name == "file":
+                mark_explicit_pattern()
+                if eq:
+                    checks.append(value)
+                else:
+                    expect_next = "value"
+                continue
+            if eq:
+                checks.append(value)
+            elif name in spec.value_long:
+                expect_next = "value"
+            continue
+        letters = word[1:]
+        if len(word) > _MAX_CLUSTER:
+            return None
+        for idx, ch in enumerate(letters):
+            if ch in spec.refused_short:
+                return None
+            walks = walks or (ch in spec.walk_short)
+            if ch == "e":
+                mark_explicit_pattern()
+                if idx == len(letters) - 1:
+                    expect_next = "pattern"
+                break
+            if ch == "f":
+                mark_explicit_pattern()
+                if idx == len(letters) - 1:
+                    expect_next = "value"
+                else:
+                    checks.append(letters[idx + 1 :])
+                break
+            if ch in spec.value_short:
+                if idx == len(letters) - 1:
+                    expect_next = "value"
+                else:
+                    checks.append(letters[idx + 1 :])
+                break
+    return Read(tuple(checks), walks)
+
+
 def option_args(spec: Spec, args: list[str]) -> Read | None:
     """What *args* read, or None when a refused option is used.
 
@@ -189,12 +333,12 @@ def option_args(spec: Spec, args: list[str]) -> Read | None:
     program and between GNU and BSD: ``-bm/etc/x`` is ``-b``, then ``-m``
     with ``/etc/x``. So every tail of a cluster after its first letter is
     checked (``m/etc/x`` and ``/etc/x``), and a refused letter anywhere in
-    it refuses, even one that is really part of a value. A value given as
-    the next word is an operand here, so it is checked too: a pattern
-    that starts with ``/`` asks, which costs a prompt and nothing else.
+    it refuses, even one that is really part of a value.
     Options are read after operands as well, as GNU tools read them,
     until ``--``.
     """
+    if spec.pattern_first_operand:
+        return _pattern_option_args(spec, args)
     checks: list[str] = []
     walks = spec.walks
     options = True
@@ -309,7 +453,9 @@ _GIT_SPECS = {
 }
 
 
-def git_args(args: list[str]) -> tuple[str, Read] | None:
+def git_args(
+    args: list[str], extra_subcommands: frozenset[str] = frozenset()
+) -> tuple[str, Read] | None:
     """The subcommand and what it reads, or None.
 
     No global option but :data:`_GIT_GLOBAL` is taken: ``-c`` sets config
@@ -319,8 +465,13 @@ def git_args(args: list[str]) -> tuple[str, Read] | None:
     k = 0
     while k < len(args) and args[k] in _GIT_GLOBAL:
         k += 1
-    if k >= len(args) or args[k] not in GIT_SUBCOMMANDS:
+    if k >= len(args):
         return None
     sub, rest = args[k], args[k + 1 :]
-    read = branch_args(rest) if sub == "branch" else option_args(_GIT_SPECS[sub], rest)
+    if sub in GIT_SUBCOMMANDS:
+        read = branch_args(rest) if sub == "branch" else option_args(_GIT_SPECS[sub], rest)
+    elif sub in extra_subcommands and not sub.startswith("-"):
+        read = option_args(SPECS["git"], rest)
+    else:
+        return None
     return None if read is None else (sub, read)

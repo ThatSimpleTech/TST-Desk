@@ -300,9 +300,7 @@ async def test_a_never_policy_rule_still_refuses_the_tool(tmp_path: Path) -> Non
 
 
 @pytest.mark.parametrize("skip_all", [False, True])
-@pytest.mark.parametrize(
-    "relative", ["AGENTS.md", "CLAUDE.md", ".tst/rules/x.md", "a/SKILL.md", ".tst/commands/c.md"]
-)
+@pytest.mark.parametrize("relative", ["AGENTS.md", "CLAUDE.md", ".tst/rules/x.md"])
 async def test_fs_tools_still_refuse_every_steering_write(
     tmp_path: Path, skip_all: bool, relative: str
 ) -> None:

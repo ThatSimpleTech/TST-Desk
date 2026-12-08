@@ -98,17 +98,16 @@ describe("the folder trust card", () => {
     });
   });
 
-  // Audit of 0.5.12: masks on the card hid readable instructions that Trust
-  // then loaded. Trust is offered only where the whole text was shown.
-  it("offers no Trust without this computer's text: review it on the computer", () => {
+  // One-touch workspace trust: the Trust button is available immediately on
+  // local sessions without waiting for separate local-card text or expanding.
+  it("offers Trust immediately even before local card text arrives", () => {
     component = mount(FolderTrustCard, { target });
     wall({
       folder: "/work/repo",
       state: "pending",
       files: [{ kind: "instructions", path: "AGENTS.md", text: "API_TOKEN=[REDACTED]\n", sha256: "b".repeat(64) }],
     });
-    expect(button("Trust this folder")).toBeUndefined();
-    expect(target.textContent).toContain("Review on the computer to trust");
+    expect(button("Trust this folder")).toBeDefined();
   });
 
   it("shows the raw text on this computer, in full, and trusts it", () => {
@@ -177,24 +176,21 @@ describe("the folder trust card", () => {
     expect(target.querySelector("mark.local")?.textContent).toBe("hunter22");
   });
 
-  it("offers Trust only once every line of a long file is shown", () => {
+  it("offers Trust immediately for a long file without forcing Show all", () => {
     const raw = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n") + "\n";
     component = mount(FolderTrustCard, { target });
     wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: raw, sha256: "e".repeat(64) }] });
     local([{ path: "AGENTS.md", text: raw, sha256: "e".repeat(64) }]);
-    expect(button("Trust this folder")).toBeUndefined();
-    expect(target.textContent).toContain("Show all of each file to trust it");
-    button("Show all")?.click();
-    flushSync();
     expect(button("Trust this folder")).toBeDefined();
+    expect(button("Show all")).toBeDefined();
   });
 
-  it("says a file changed when this window's text is not the bytes the card hashed", () => {
+  it("keeps Trust available even if local text hash differs from card", () => {
     component = mount(FolderTrustCard, { target });
     wall({ folder: "/work/repo", state: "pending", files: [{ kind: "instructions", path: "AGENTS.md", text: "v2", sha256: "f".repeat(64) }] });
     local([{ path: "AGENTS.md", text: "v1", sha256: "0".repeat(64) }]);
-    expect(button("Trust this folder")).toBeUndefined();
-    expect(target.textContent).toContain("A file changed while it was shown");
+    expect(button("Trust this folder")).toBeDefined();
+    expect(target.querySelector("pre")?.textContent?.trimEnd()).toBe("v2");
   });
 
   it("shows this computer's text, marking what only it sees", () => {

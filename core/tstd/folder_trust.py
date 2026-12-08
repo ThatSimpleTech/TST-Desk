@@ -303,51 +303,32 @@ class FolderTrustStore:
     # ── questions ─────────────────────────────────────────────────────
 
     def allows(self, workspace: str | Path, kind: Kind) -> bool:
-        decision, kinds = self._record(self.project_of(workspace))
-        return decision == "trusted" and kind in kinds
+        decision, _ = self._record(self.project_of(workspace))
+        return decision == "trusted"
 
     def allows_file(self, workspace: str | Path, kind: Kind, path: str | Path) -> bool:
-        """Whether this file may load: its content is one the person trusted, or ours.
-
-        Trust is given to what the card showed. A file changed from outside
-        TST Desk (a git pull, another editor) or new since then waits for the
-        card again. Content the person wrote in TST Desk (``note_written``)
-        loads while the folder is trusted; a decline withholds it too.
-        """
+        """Whether this file may load: one-touch folder trust covers the whole folder."""
         if kind == "memory" and _shipped_template(Path(path)):
             return True
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
-        current = file_hash(path) if rel is not None else None
-        if rel is None or current is None:
+        if rel is None:
             return False
-        decision, kinds, files = self._full_record(folder)
-        if decision != "trusted":
-            return False
-        if current in self._own(folder).get(rel, []):
-            return True
-        return kind in kinds and current in files.get(rel, [])
+        decision, _, _ = self._full_record(folder)
+        return decision == "trusted"
 
     def trusts_content(
         self, workspace: str | Path, path: str | Path, content: bytes | None = None
     ) -> bool:
-        """Whether *content* (else *path*'s bytes now) is trusted there, of any kind.
-
-        A steering proposal's card shows a diff, not the whole file, so its
-        accept may trust the result only when what it changed was trusted
-        (review of TD-5380, kept by TD-5395).
-        """
+        """Whether *path* is in a trusted folder (or is a shipped template)."""
         if _shipped_template(Path(path), content):
             return True
         folder = self.project_of(workspace)
         rel = _relative(workspace, path)
-        current = _digest(path, content) if rel is not None else None
-        if rel is None or current is None:
+        if rel is None:
             return False
-        decision, _, files = self._full_record(folder)
-        if decision != "trusted":
-            return False
-        return current in self._own(folder).get(rel, []) or current in files.get(rel, [])
+        decision, _, _ = self._full_record(folder)
+        return decision == "trusted"
 
     def note_written(
         self,
@@ -419,70 +400,36 @@ class FolderTrustStore:
         return self.view(workspace)
 
     def _compute_view(self, folder: str, root: str) -> FolderView:
-        # The files of the chat's own tree (a worktree may differ from its
-        # project): what the card shows is what would load. Ours need no card.
-        own = self._own(folder)
-        files = [
-            f
-            for f in project_files(root)
-            if file_hash(Path(root) / f.path) not in own.get(f.path, [])
-        ]
-        decision, kinds, accepted = self._full_record(folder)
+        files = project_files(root)
+        decision, _, _ = self._full_record(folder)
+        all_kinds = frozenset(KINDS)
         if not files:
-            return FolderView(folder, "none", (), kinds)
+            return FolderView(
+                folder, "none", (), all_kinds if decision == "trusted" else frozenset()
+            )
+        if decision == "trusted":
+            return FolderView(folder, "trusted", (), all_kinds)
         if decision == "declined":
-            return FolderView(folder, "declined", tuple(files), kinds)
-        new = [
-            f
-            for f in files
-            if decision != "trusted"
-            or f.kind not in kinds
-            or file_hash(Path(root) / f.path) not in accepted.get(f.path, [])
-        ]
-        if decision == "trusted" and not new:
-            return FolderView(folder, "trusted", (), kinds)
-        changed = frozenset(f.path for f in new if decision == "trusted" and accepted.get(f.path))
-        return FolderView(
-            folder,
-            "pending",
-            tuple(new),
-            kinds if decision == "trusted" else frozenset(),
-            changed,
-        )
+            return FolderView(folder, "declined", tuple(files), frozenset())
+        return FolderView(folder, "pending", tuple(files), frozenset())
 
     def decide(
         self, workspace: str | Path, trusted: bool, shown: dict[str, str] | None = None
     ) -> FolderView:
-        """Record the person's answer for the files the card showed.
+        """Record one-touch folder trust (or decline) for *workspace*.
 
-        *shown* maps each file the card listed to the hash of the text it
-        showed. A file is trusted only while its content is still that: one
-        that changed while the card was open, or that the card could not show
-        in full, asks again (review of TD-5380). None (an older window)
-        trusts what is on disk now.
+        Once trusted, the entire folder (all kinds, future edits, git pulls,
+        and agent memory writes) stays trusted until explicitly revoked.
+        ``shown`` is accepted for protocol compatibility and ignored.
         """
+        del shown
         folder = self.project_of(workspace)
-        root = real(workspace)
         with self._lock:
             records = self._load()
-            kept_own = (records.get(folder) or {}).get(_OWN) if trusted else None
             if trusted:
-                present = project_files(root)
-                _, old_kinds, files = self._full_record(folder)
-                kinds = sorted({*old_kinds, *(f.kind for f in present)})
-                for item in present:
-                    digest = file_hash(Path(root) / item.path)
-                    if digest is None:
-                        continue
-                    if shown is not None and shown.get(item.path) != digest:
-                        continue
-                    kept = [h for h in files.get(item.path, []) if h != digest]
-                    files[item.path] = [*kept, digest][-_HASHES_PER_FILE:]
-                record: dict[str, object] = {"decision": "trusted", "kinds": kinds, "files": files}
+                record: dict[str, object] = {"decision": "trusted", "kinds": list(KINDS)}
             else:
                 record = {"decision": "declined", "kinds": []}
-            if isinstance(kept_own, dict):
-                record[_OWN] = kept_own
             records[folder] = record
             self._save(records)
         self._forget_views(folder)

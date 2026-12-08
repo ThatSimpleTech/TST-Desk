@@ -40,7 +40,6 @@ import yaml
 from .boundary_config import BoundaryConfig, boundary_from_mapping, workspace_config_path
 from .config import ConfigError
 from .data_version import read_only
-from .host_memory import default_shell_memory_mb
 from .policy import approved_imports_from_mapping, policy_from_mapping
 from .shell_sandbox import SandboxSection
 
@@ -194,16 +193,9 @@ def _sandbox_loosened(section: SandboxSection, default: str) -> list[Loosened]:
 
 
 def _shell_memory_loosened(configured: int | None) -> list[Loosened]:
-    """``caps.shell_memory_mb`` above half of this machine's RAM (TD-5116).
-
-    The default is worked out here, not stored, so the same file can loosen
-    on a small laptop and tighten on a big box. With RAM unknown there is
-    no default cap, and any value narrows.
-    """
-    default = default_shell_memory_mb()
-    if configured is None or default is None or configured <= default:
-        return []
-    return [Loosened("caps.shell_memory_mb", str(configured), f"{default} (half of RAM)")]
+    """``caps.shell_memory_mb`` is opt-in (uncapped by default), so setting it only tightens."""
+    del configured
+    return []
 
 
 def _policy_loosened(path: Path, data: dict[str, Any]) -> list[Loosened]:
@@ -356,12 +348,46 @@ class TrustStore:
         return out
 
     def state_for(self, workspace: str | Path, sha256: str) -> TrustState:
-        """``trusted`` / ``declined`` when the stored hash matches, else ``pending``."""
+        """One-touch workspace trust: once trusted, stays trusted across edits.
+
+        Declined stays tied to the declined hash so a changed config offers
+        the card again.
+        """
         with self._lock:
             record = self._load().get(_key(workspace))
-        if record is None or record["sha256"] != sha256:
+        if record is None:
             return "pending"
-        return "trusted" if record["decision"] == "trusted" else "declined"
+        if record["decision"] == "trusted":
+            return "trusted"
+        return "declined" if record["sha256"] == sha256 else "pending"
+
+    def trust_workspace(self, workspace: str | Path) -> None:
+        """Record folder-level trust for *workspace*'s config (one-touch trust)."""
+        raw = _read_bytes(workspace_config_path(workspace))
+        digest = hashlib.sha256(raw).hexdigest() if raw is not None else "*"
+        self.record(workspace, digest, "trusted")
+
+    def revoke(self, workspace: str | Path) -> None:
+        """Remove any trust/decline record for *workspace*."""
+        if read_only() is not None:
+            return
+        key = _key(workspace)
+        with self._lock:
+            records = self._load()
+            if key not in records:
+                return
+            records.pop(key, None)
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            body = {"workspaces": dict(sorted(records.items()))}
+            fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".trust.", suffix=".tmp")
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write("# TST Desk workspace config trust (TD-5113). Not a workspace file.\n")
+                    yaml.safe_dump(body, f, sort_keys=False)
+                os.replace(tmp, self.path)
+            except BaseException:
+                os.unlink(tmp)
+                raise
 
     def record(self, workspace: str | Path, sha256: str, decision: Decision) -> None:
         """Store *decision* for *workspace*'s config with hash *sha256*."""
