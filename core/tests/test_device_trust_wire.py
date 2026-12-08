@@ -24,7 +24,6 @@ from tests.test_models_on_phone import _phone as _legacy_token_client
 from tests.test_models_on_phone import _seeded
 from tstd import data_version
 from tstd.data_version import NewerData
-from tstd.device_trust import Trust
 from tstd.hub import OWN_TRUST_FIELD
 from tstd.phone_never import COMPUTER_ONLY, KEY_ELSEWHERE, MAIL_PASSWORD
 from tstd.protocol import PROTOCOL_VERSION
@@ -174,8 +173,12 @@ async def test_no_device_can_send_the_grant_message(tmp_path: Path) -> None:
         assert daemon.device_trust.holds(trusted_id)
         assert not daemon.device_trust.holds(other_id)
         assert not daemon.device_trust.holds(machine_id)
-        # The computer cannot give it to another computer either.
-        refused = await _fresh(window, _trust(machine_id, True))
+        # The local window CAN grant full trust to a paired machine (TD-5441),
+        # while unknown device ids remain refused.
+        granted = await _fresh(window, _trust(machine_id, True))
+        assert granted["type"] == "setup_state"
+        assert daemon.device_trust.holds(machine_id)
+        refused = await _fresh(window, _trust("dev_000000000000", True))
         assert (refused["type"], refused["code"]) == ("error", "bad_request")
     finally:
         for ws in (trusted, other, machine):
@@ -183,19 +186,21 @@ async def test_no_device_can_send_the_grant_message(tmp_path: Path) -> None:
         await _stop(task, window)
 
 
-async def test_a_machine_peer_is_unchanged(tmp_path: Path) -> None:
-    """Another computer is a machine peer, full-trust file entry or not."""
+async def test_a_machine_peer_can_be_granted_full_trust(tmp_path: Path) -> None:
+    """A paired machine peer is restricted until explicitly granted full trust."""
     daemon, task, window = await _seeded(tmp_path)
     machine, machine_id = await _pair(daemon, "tower", kind="machine")
     try:
-        # As if the file named it: still no full trust for a computer.
-        paired_at = daemon.remote_devices.paired_at_of(machine_id)
-        assert paired_at is not None
-        daemon.device_trust._records[machine_id] = Trust(paired_at=paired_at, granted_at="x")
         assert not daemon.device_trust.holds(machine_id)
         for msg in (RELEASE, SERVER, {"type": "shutdown"}):
             reply = await _refused(machine, msg)
             assert reply["code"] in ("loopback_only", "not_allowed"), reply
+        # Granting full trust from the local window lifts the restriction.
+        await _fresh(window, _trust(machine_id, True))
+        assert daemon.device_trust.holds(machine_id)
+        # Full-trust machine still cannot self-grant or grant others.
+        reply = await _refused(machine, _trust(machine_id, False))
+        assert reply["code"] == "loopback_only", reply
     finally:
         await machine.close()
         await _stop(task, window)

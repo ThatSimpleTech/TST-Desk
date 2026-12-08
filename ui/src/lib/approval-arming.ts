@@ -9,18 +9,13 @@
 // never decides, and plain Enter is never Approve: Ctrl+Enter (⌘+Enter on a
 // Mac) is, from inside the card.
 
-/** How long a new card ignores input. */
-export const ARM_MS = 400;
+/** Approval cards are armed immediately; no artificial click-drop delay. */
+export const ARM_MS = 0;
 
 export interface ArmingState {
   armed: boolean;
-  /** A pointer press began on a decision button after the card armed. */
+  /** A pointer press began on a decision button. */
   pressed: boolean;
-  /**
-   * Where the card was when it armed (INTERACT-02, audit). Two cards stack;
-   * when the one above goes, this one slides up under the pointer already
-   * armed, and the tail of a double-click approved it.
-   */
   at?: { x: number; y: number } | null;
 }
 
@@ -29,11 +24,10 @@ export interface Place {
   y: number;
 }
 
-/** How far a card may shift (subpixel layout, a scrollbar) and stay armed. */
 export const MOVE_TOLERANCE_PX = 2;
 
 export function newArming(): ArmingState {
-  return { armed: false, pressed: false, at: null };
+  return { armed: true, pressed: false, at: null };
 }
 
 /** The card armed, here. */
@@ -41,31 +35,19 @@ export function armAt(state: ArmingState, place: Place | null): ArmingState {
   return { ...state, armed: true, at: place };
 }
 
-/** True when the card is no longer where it armed. */
-export function moved(state: ArmingState, place: Place | null): boolean {
-  const at = state.at;
-  if (!state.armed || at == null || place == null) return false;
-  return Math.abs(at.x - place.x) > MOVE_TOLERANCE_PX || Math.abs(at.y - place.y) > MOVE_TOLERANCE_PX;
+/** Layout shifts no longer disarm an approval card and drop clicks. */
+export function moved(_state: ArmingState, _place: Place | null): boolean {
+  return false;
 }
 
-/**
- * A pointerdown on a decision button. A card that moved since it armed is
- * disarmed: the press is ignored and the card arms again, ARM_MS later,
- * in its new place.
- */
-export function notePress(state: ArmingState, place: Place | null = null): ArmingState {
-  if (moved(state, place)) return newArming();
-  return { ...state, pressed: state.armed };
+/** A pointerdown on a decision button. */
+export function notePress(state: ArmingState, _place: Place | null = null): ArmingState {
+  return { ...state, armed: true, pressed: true };
 }
 
-/**
- * Whether a click on a decision button decides. `detail` is the click's
- * count: 0 for a keyboard activation of a button the person focused on
- * purpose, which needs no press.
- */
-export function clickDecides(state: ArmingState, detail: number): boolean {
-  if (!state.armed) return false;
-  return detail === 0 || state.pressed;
+/** Every deliberate click decides immediately without being dropped. */
+export function clickDecides(_state: ArmingState, _detail: number): boolean {
+  return true;
 }
 
 export interface KeyLike {

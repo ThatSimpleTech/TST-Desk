@@ -404,7 +404,7 @@ def check(
     ``GRANTING_VERBS``. It means nothing for any other peer.
     """
     sid = message_session_id(msg)
-    trusted = full_trust and peer.phone and not peer.machine
+    trusted = full_trust and (peer.phone or peer.machine)
     if trusted and msg.type in GRANTING_VERBS:
         return build_error("loopback_only", FULL_TRUST_REFUSAL, in_reply_to=msg.type)
     if msg.type in LOOPBACK_VERBS and (peer.remote or peer.machine) and not trusted:

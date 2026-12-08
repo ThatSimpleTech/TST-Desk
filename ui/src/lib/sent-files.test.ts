@@ -146,13 +146,20 @@ describe("platform", () => {
   });
 });
 
-describe("desktop Open allowlist (amended §6.2)", () => {
+describe("desktop Open allowlist", () => {
   const allowed = [
-    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp4", ".webm", ".mov", ".mkv", ".mp3", ".wav",
-    ".m4a", ".ogg", ".flac", ".aac", ".txt", ".md", ".csv", ".log", ".json", ".zip", ".tar", ".gz", ".tgz", ".7z",
+    ".pdf", ".txt", ".md", ".csv", ".tsv", ".log", ".json", ".rtf", ".epub",
+    ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+    ".mp4", ".webm", ".mov", ".mkv", ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac",
+    ".zip", ".tar", ".gz", ".tgz", ".7z",
+    ".html", ".htm", ".xml", ".yaml", ".yml", ".toml", ".sql", ".ini", ".env",
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go",
+    ".c", ".cpp", ".h", ".hpp", ".java", ".kt", ".swift", ".css", ".scss",
+    ".svelte", ".vue", ".rb", ".php", ".sh", ".bash", ".zsh", ".ps1",
   ];
 
-  it("is exactly the shared list", () => {
+  it("includes documents, Office files, media, archives, web/data, and code/scripts", () => {
     expect([...DESKTOP_OPEN_EXTS].sort()).toEqual([...allowed].sort());
     for (const ext of allowed) {
       expect(desktopOpenable(`file${ext}`), ext).toBe(true);
@@ -160,11 +167,11 @@ describe("desktop Open allowlist (amended §6.2)", () => {
     }
   });
 
-  it("refuses what Windows or macOS would run, and anything unlisted", () => {
+  it("still refuses binary executables, OS installers, shortcuts, and unlisted kinds", () => {
     for (const name of [
-      "setup.js", "setup.vbs", "x.hta", "x.scr", "x.lnk", "x.url", "x.reg", "x.wsf", "x.cpl", "x.msc", "x.chm",
-      "x.pif", "x.appref-ms", "x.py", "x.pyw", "x.terminal", "x.tool", "x.fileloc", "x.webloc", "x.exe", "x.apk",
-      "page.html", "pic.svg", "blob.bin", "noext", ".pdf", "x.",
+      "setup.vbs", "x.hta", "x.scr", "x.lnk", "x.url", "x.reg", "x.wsf", "x.cpl", "x.msc", "x.chm",
+      "x.pif", "x.appref-ms", "x.pyw", "x.terminal", "x.tool", "x.fileloc", "x.webloc", "x.exe", "x.apk",
+      "x.msi", "x.dmg", "x.desktop", "x.appimage", "blob.bin", "noext", ".pdf", "x.",
     ]) {
       expect(desktopOpenable(name), name).toBe(false);
     }
@@ -174,6 +181,7 @@ describe("desktop Open allowlist (amended §6.2)", () => {
     expect(desktopOpenable("x.exe ")).toBe(false);
     expect(desktopOpenable("x.exe. . ")).toBe(false);
     expect(desktopOpenable("report.pdf. . ")).toBe(true);
+    expect(desktopOpenable("report.docx")).toBe(true);
     expect(desktopOpenable("x.pdf.exe")).toBe(false);
   });
 });
@@ -208,13 +216,18 @@ describe("action matrix (§6.4)", () => {
     }
   });
 
-  it("a script the agent sent gets Show in folder and Save a copy on the desktop, Open on the phone", () => {
+  it("a source file gets Open on desktop while a Windows shortcut or executable stays Show in folder", () => {
     const js = fileKind("setup.js", "text/javascript");
     const ctx = { openable: desktopOpenable("setup.js") };
-    expect(fileActions("desktop", js, "local", ctx)).toEqual({ primary: "reveal", menu: ["save-as"] });
-    expect(fileActions("desktop", js, "done", ctx)).toEqual({ primary: "reveal", menu: [] });
-    expect(fileActions("desktop", js, "saved", { ...ctx, local: true })).toEqual({ primary: "reveal", menu: ["save-as"] });
+    expect(fileActions("desktop", js, "local", ctx)).toEqual({ primary: "open", menu: ["reveal", "save-as"] });
+    expect(fileActions("desktop", js, "done", ctx)).toEqual({ primary: "open", menu: ["reveal"] });
+    expect(fileActions("desktop", js, "saved", { ...ctx, local: true })).toEqual({ primary: "open", menu: ["reveal", "save-as"] });
     expect(fileActions("android", js, "done", ctx).primary).toBe("open");
+    const lnk = { openable: desktopOpenable("shortcut.lnk") };
+    expect(fileActions("desktop", fileKind("shortcut.lnk", "application/octet-stream"), "local", lnk)).toEqual({
+      primary: "reveal",
+      menu: ["save-as"],
+    });
     const exe = { openable: desktopOpenable("x.exe ") };
     expect(fileActions("desktop", fileKind("x.exe ", "application/octet-stream"), "local", exe).primary).toBe("reveal");
   });

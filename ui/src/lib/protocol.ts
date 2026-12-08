@@ -2323,7 +2323,7 @@ export interface BoundaryUpdate extends DaemonEvent {
   writable_paths: string[];
   allowed_commands: string[];
   network: string | string[];
-  spend_usd: number;
+  spend_usd: number | null;
   wall_clock_hours: number;
   max_iterations: number;
   source: string;

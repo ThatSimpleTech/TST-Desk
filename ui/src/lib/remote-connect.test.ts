@@ -16,16 +16,24 @@ import {
 } from "./remote-connect";
 
 describe("parseWsUrl", () => {
-  it("accepts ws://host:port and a bare host:port", () => {
+  it("accepts ws://, wss://, and bare host:port", () => {
     expect(parseWsUrl("ws://100.64.1.2:9000")).toEqual({
       ok: true,
       host: "100.64.1.2",
       port: 9000,
+      scheme: "ws",
     });
     expect(parseWsUrl("100.64.1.2:9000")).toEqual({
       ok: true,
       host: "100.64.1.2",
       port: 9000,
+      scheme: "ws",
+    });
+    expect(parseWsUrl("wss://100.64.1.2:9000")).toEqual({
+      ok: true,
+      host: "100.64.1.2",
+      port: 9000,
+      scheme: "wss",
     });
   });
 
@@ -34,10 +42,11 @@ describe("parseWsUrl", () => {
       ok: true,
       host: "fd7a:115c:a1e0::1",
       port: 9000,
+      scheme: "ws",
     });
   });
 
-  it("refuses unspecified binds and TLS", () => {
+  it("refuses unspecified binds and non-WebSocket schemes", () => {
     expect(parseWsUrl("ws://0.0.0.0:9000")).toEqual({
       ok: false,
       error: "Refusing 0.0.0.0 / :: — connect to a specific address.",
@@ -46,7 +55,6 @@ describe("parseWsUrl", () => {
       ok: false,
       error: "Refusing 0.0.0.0 / :: — connect to a specific address.",
     });
-    expect(parseWsUrl("wss://100.64.1.2:9000").ok).toBe(false);
     expect(parseWsUrl("http://100.64.1.2:9000").ok).toBe(false);
   });
 
@@ -67,40 +75,45 @@ describe("remote-shell host policy", () => {
     expect(wsHostPolicyFor("android")).toBe("remote-shell");
   });
 
-  it("accepts Tailscale CGNAT, ULA, and MagicDNS", () => {
+  it("accepts Tailscale, private LAN/WireGuard, loopback, and local DNS", () => {
     expect(isRemoteShellHost("100.64.0.1")).toBe(true);
     expect(isRemoteShellHost("100.127.255.255")).toBe(true);
     expect(isRemoteShellHost("fd7a:115c:a1e0::1")).toBe(true);
     expect(isRemoteShellHost("FD7A:115C:A1E0::1")).toBe(true);
+    expect(isRemoteShellHost("fd12:3456::1")).toBe(true);
     expect(isRemoteShellHost("desk.tailnet.ts.net")).toBe(true);
+    expect(isRemoteShellHost("10.1.1.1")).toBe(true);
+    expect(isRemoteShellHost("172.16.0.5")).toBe(true);
+    expect(isRemoteShellHost("192.168.1.9")).toBe(true);
+    expect(isRemoteShellHost("127.0.0.1")).toBe(true);
+    expect(isRemoteShellHost("localhost")).toBe(true);
+    expect(isRemoteShellHost("workstation.local")).toBe(true);
     for (const url of [
       "ws://100.64.0.1:9",
-      "ws://100.127.255.255:9",
+      "wss://100.127.255.255:9",
       "ws://[fd7a:115c:a1e0::1]:9",
       "ws://desk.tailnet.ts.net:9",
+      "ws://10.1.1.1:9",
+      "ws://192.168.1.9:9",
+      "ws://127.0.0.1:9",
+      "ws://localhost:9",
     ]) {
       expect(parseWsUrl(url, "remote-shell").ok).toBe(true);
     }
     expect(validateAttachTarget("ws://100.64.1.2:9", "tok", "remote-shell").ok).toBe(true);
   });
 
-  it("refuses unspecified, loopback, LAN, and public hosts", () => {
+  it("refuses unspecified and public internet hosts", () => {
     expect(isRemoteShellHost("100.63.255.255")).toBe(false);
     expect(isRemoteShellHost("100.128.0.1")).toBe(false);
-    expect(isRemoteShellHost("fd7a:115c:a1e1::1")).toBe(false);
     expect(isRemoteShellHost("ts.net")).toBe(false);
     expect(isRemoteShellHost("evil.ts.net.example")).toBe(false);
     for (const url of [
       "ws://0.0.0.0:9",
       "ws://[::]:9",
-      "ws://127.0.0.1:9",
-      "ws://localhost:9",
-      "ws://10.1.1.1:9",
-      "ws://192.168.1.9:9",
       "ws://8.8.8.8:9",
       "ws://example.com:9",
       "ws://ts.net:9",
-      "ws://[fd7a:115c:a1e1::1]:9",
     ]) {
       expect(parseWsUrl(url, "remote-shell").ok).toBe(false);
     }

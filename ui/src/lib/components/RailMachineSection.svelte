@@ -25,6 +25,7 @@
 	import { groupRowsByRecency } from '../rail';
 	import { workspaceName } from '../session-status.svelte.js';
 	import { newSessionFrom, sessions, type SessionRow } from '../sessions.svelte.js';
+	import { settings } from '../settings.svelte.js';
 
 	let {
 		section,
@@ -49,7 +50,9 @@
 	let workspaces = $derived(knownWorkspaces(ownRows));
 	let picking = $state(false);
 
-	let canTry = $derived(machine !== null && machine.status !== 'connected' && isTauri());
+	let canTry = $derived(
+		machine !== null && machine.status !== 'connected' && (isTauri() || settings.thisDeviceFullTrust)
+	);
 	let newHint = $derived(
 		offline
 			? `${section.title} isn't reachable`

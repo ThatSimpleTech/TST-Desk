@@ -221,7 +221,8 @@ export function forgetRemoteTarget(): void {
   client?.stop();
   storeRetry.stop();
   attachStore().clear();
-  remoteAttach.lastUrl = remoteTarget === null ? "" : daemonWsUrl(remoteTarget.host, remoteTarget.port);
+  remoteAttach.lastUrl =
+    remoteTarget === null ? "" : daemonWsUrl(remoteTarget.host, remoteTarget.port, remoteTarget.scheme);
   remoteTarget = null;
   unsavedTarget = null;
   clearPairOffer();
@@ -272,7 +273,7 @@ function usePairedTarget(target: AttachTarget): void {
   remoteAttach.canRetryStore = false;
   remoteAttach.note = null;
   remoteAttach.desktopName = target.desktopName ?? null;
-  remoteAttach.lastUrl = daemonWsUrl(target.host, target.port);
+  remoteAttach.lastUrl = daemonWsUrl(target.host, target.port, target.scheme);
   // Re-paired with the computer this socket is already on: keep the live
   // connection; the next hello carries the new key.
   const same = previous !== null && previous.host === target.host && previous.port === target.port;

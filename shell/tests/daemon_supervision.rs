@@ -175,12 +175,22 @@ async fn onefile_shape_attaches_and_group_kill_reaps_grandchild() {
     kill_spawned_group(spawned);
     let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
 
-    let grandchild_alive = std::process::Command::new("kill")
-        .args(["-0", &pf.pid.to_string()])
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false);
+    // The wrapper exits before init/subreaper finishes reaping the SIGKILLed
+    // grandchild; `kill -0` still succeeds on a zombie until it is reaped.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
+    let mut grandchild_alive = true;
+    while tokio::time::Instant::now() < deadline {
+        grandchild_alive = std::process::Command::new("kill")
+            .args(["-0", &pf.pid.to_string()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !grandchild_alive {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert!(
         !grandchild_alive,
         "group kill must reap the grandchild (pid {})",

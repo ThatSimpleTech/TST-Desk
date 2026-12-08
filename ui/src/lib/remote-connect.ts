@@ -9,6 +9,8 @@ export interface AttachTarget {
   host: string;
   port: number;
   token: string;
+  /** Optional WebSocket scheme ("ws" or "wss"; defaults to "ws"). */
+  scheme?: "ws" | "wss";
   /** Set when the token is this device's own key from pairing (TD-5014). */
   deviceId?: string;
   /** The paired computer's name, for the banner and the refusal copy. */
@@ -37,7 +39,7 @@ export function wsHostPolicyFor(mode: string): WsHostPolicy {
 }
 
 const REMOTE_SHELL_REFUSAL =
-  "The phone shell only connects to a Tailscale address (100.64.0.0/10, fd7a:115c:a1e0::/48, or a .ts.net name).";
+  "The phone shell only connects to a Tailscale, WireGuard/LAN private address (100.64.0.0/10, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7, loopback, .ts.net, .local, or .lan).";
 
 function ipv4Octets(host: string): number[] | null {
   const parts = host.split(".");
@@ -98,10 +100,37 @@ export function isTailscaleMagicDns(host: string): boolean {
   return MAGIC_DNS.test(name);
 }
 
+/** RFC1918 private LAN IPv4 (`10/8`, `172.16/12`, `192.168/16`) or loopback (`127/8`). */
+export function isPrivateLanIpv4(host: string): boolean {
+  const octets = ipv4Octets(host);
+  if (octets === null) return false;
+  if (octets[0] === 10 || octets[0] === 127) return true;
+  if (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) return true;
+  return octets[0] === 192 && octets[1] === 168;
+}
+
+/** Private IPv6 ULA (`fc00::/7`, covers WireGuard & Tailscale) or loopback (`::1`). */
+export function isPrivateIpv6(host: string): boolean {
+  const groups = expandIpv6(unwrapHost(host));
+  if (groups === null) return false;
+  if ((groups[0] & 0xfe00) === 0xfc00) return true;
+  return groups.slice(0, 7).every((g) => g === 0) && groups[7] === 1;
+}
+
+const LOCAL_LAN_DNS = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+(?:local|lan)$/;
+
 export function isRemoteShellHost(host: string): boolean {
   const bare = unwrapHost(host).toLowerCase();
   if (bare === "" || isUnspecifiedHost(bare)) return false;
-  return isTailscaleIpv4(bare) || isTailscaleIpv6(bare) || isTailscaleMagicDns(bare);
+  return (
+    bare === "localhost" ||
+    isTailscaleIpv4(bare) ||
+    isTailscaleIpv6(bare) ||
+    isTailscaleMagicDns(bare) ||
+    isPrivateLanIpv4(bare) ||
+    isPrivateIpv6(bare) ||
+    LOCAL_LAN_DNS.test(bare)
+  );
 }
 
 export function isUnspecifiedHost(host: string): boolean {
@@ -115,19 +144,19 @@ export function unwrapHost(host: string): string {
 }
 
 /** Build the WebSocket URL the protocol client opens. IPv6 is bracketed. */
-export function daemonWsUrl(host: string, port: number): string {
+export function daemonWsUrl(host: string, port: number, scheme: "ws" | "wss" = "ws"): string {
   const bare = unwrapHost(host);
   const wrapped = bare.includes(":") ? `[${bare}]` : bare;
-  return `ws://${wrapped}:${port}`;
+  return `${scheme}://${wrapped}:${port}`;
 }
 
 export function parseWsUrl(
   input: string,
   policy: WsHostPolicy = wsHostPolicyFor(import.meta.env.MODE),
-): { ok: true; host: string; port: number } | { ok: false; error: string } {
+): { ok: true; host: string; port: number; scheme: "ws" | "wss" } | { ok: false; error: string } {
   const trimmed = input.trim();
   if (trimmed === "") {
-    return { ok: false, error: "Enter a WebSocket URL (ws://host:port)." };
+    return { ok: false, error: "Enter a WebSocket URL (ws://host:port or wss://host:port)." };
   }
   const withScheme = trimmed.includes("://") ? trimmed : `ws://${trimmed}`;
   let url: URL;
@@ -136,9 +165,10 @@ export function parseWsUrl(
   } catch {
     return { ok: false, error: "Not a valid WebSocket URL." };
   }
-  if (url.protocol !== "ws:") {
-    return { ok: false, error: "Use ws://host:port — the daemon does not serve TLS." };
+  if (url.protocol !== "ws:" && url.protocol !== "wss:") {
+    return { ok: false, error: "Use ws://host:port or wss://host:port." };
   }
+  const scheme: "ws" | "wss" = url.protocol === "wss:" ? "wss" : "ws";
   const host = unwrapHost(url.hostname);
   if (isUnspecifiedHost(host)) {
     return { ok: false, error: "Refusing 0.0.0.0 / :: — connect to a specific address." };
@@ -156,7 +186,7 @@ export function parseWsUrl(
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     return { ok: false, error: "URL port is out of range." };
   }
-  return { ok: true, host, port };
+  return { ok: true, host, port, scheme };
 }
 
 export function validateAttachTarget(
@@ -170,7 +200,9 @@ export function validateAttachTarget(
   if (trimmedToken === "") {
     return { ok: false, reason: "invalid", error: "Enter the remote token (not the port-file token)." };
   }
-  return { ok: true, target: { host: parsed.host, port: parsed.port, token: trimmedToken } };
+  const target: AttachTarget = { host: parsed.host, port: parsed.port, token: trimmedToken };
+  if (parsed.scheme === "wss") target.scheme = "wss";
+  return { ok: true, target };
 }
 
 function paramsOf(raw: string): URLSearchParams {
@@ -231,7 +263,8 @@ export function parseStoredAttach(raw: string | null): AttachTarget | null {
   if (typeof rec.host !== "string" || typeof rec.port !== "number" || typeof rec.token !== "string") {
     return null;
   }
-  const checked = validateAttachTarget(daemonWsUrl(rec.host, rec.port), rec.token);
+  const scheme = rec.scheme === "wss" ? "wss" : "ws";
+  const checked = validateAttachTarget(daemonWsUrl(rec.host, rec.port, scheme), rec.token);
   if (!checked.ok) return null;
   // TD-5014: a 0.1.5 record has neither extra field and stays valid.
   const target: AttachTarget = checked.target;
@@ -256,6 +289,7 @@ export function serializeAttach(target: AttachTarget): string {
     port: target.port,
     token: target.token,
   };
+  if (target.scheme === "wss") record.scheme = "wss";
   if (target.deviceId !== undefined) record.deviceId = target.deviceId;
   if (target.desktopName !== undefined) record.desktopName = target.desktopName;
   return JSON.stringify(record);

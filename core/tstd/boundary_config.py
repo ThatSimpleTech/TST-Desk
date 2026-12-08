@@ -106,7 +106,7 @@ class CapsSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    spend_usd: float = Field(default=DEFAULT_SPEND_USD, ge=0)
+    spend_usd: float | None = Field(default=DEFAULT_SPEND_USD, ge=0)
     wall_clock_hours: float = Field(default=DEFAULT_WALL_CLOCK_HOURS, ge=0)
     max_iterations: int = Field(default=DEFAULT_MAX_ITERATIONS, ge=1)
     shell_memory_mb: int | None = Field(default=None, ge=MIN_SHELL_MEMORY_MB)
@@ -398,13 +398,12 @@ def save_spend_cap(workspace: str | Path, amount: float | None) -> None:
     if not isinstance(caps, dict):
         caps = {}
     if amount is None:
-        caps.pop("spend_usd", None)
+        # Explicitly store null so clearing the budget makes spend truly
+        # unlimited rather than falling back to the hidden $25 default.
+        caps["spend_usd"] = None
     else:
         caps["spend_usd"] = amount
-    if caps:
-        existing["caps"] = caps
-    else:
-        existing.pop("caps", None)
+    existing["caps"] = caps
 
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".config.", suffix=".tmp")

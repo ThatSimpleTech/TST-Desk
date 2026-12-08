@@ -198,10 +198,11 @@ describe("checkAddMachine", () => {
     });
   });
 
-  it("refuses an empty link, a non-Tailscale host and a bad code before sending", () => {
+  it("accepts a private LAN host and refuses an empty link, a public internet host, and a bad code", () => {
     expect(checkAddMachine({ link: "" }).ok).toBe(false);
-    const lan = checkAddMachine({ link: "tstdesk://pair?h=192.168.1.5&p=39079&c=ABCD2345" });
-    expect(lan).toEqual({ ok: false, error: "That address isn't on Tailscale, so this app won't connect to it." });
+    expect(checkAddMachine({ link: "tstdesk://pair?h=192.168.1.5&p=39079&c=ABCD2345" }).ok).toBe(true);
+    const pub = checkAddMachine({ link: "tstdesk://pair?h=8.8.8.8&p=39079&c=ABCD2345" });
+    expect(pub).toEqual({ ok: false, error: "That address isn't on Tailscale, so this app won't connect to it." });
     expect(checkAddMachine({ address: "100.64.0.2:39079", code: "nope" }).ok).toBe(false);
     expect(checkAddMachine({ address: "", code: "ABCD2345" }).ok).toBe(false);
   });

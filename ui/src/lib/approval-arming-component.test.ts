@@ -102,20 +102,16 @@ describe("a new card", () => {
     composer.remove();
   });
 
-  it("is inert until it arms, and visibly so", () => {
+  it("is immediately responsive on mount without an artificial delay", () => {
     emit(request("tc-1", "rm -rf build"));
-    expect(approveButton().getAttribute("aria-disabled")).toBe("true");
-    realClick(approveButton());
-    expect(decisions()).toEqual([]);
-    arm();
+    expect(ARM_MS).toBe(0);
     expect(approveButton().getAttribute("aria-disabled")).toBe("false");
     realClick(approveButton());
     expect(decisions()).toHaveLength(1);
   });
 
-  it("plain Enter never approves; Ctrl+Enter does once armed", () => {
+  it("plain Enter never approves; Ctrl+Enter does immediately", () => {
     emit(request("tc-1", "rm -rf build"));
-    arm();
     key(card(), { key: "Enter" });
     expect(decisions()).toEqual([]);
     key(card(), { key: "Enter", ctrlKey: true });
@@ -123,35 +119,13 @@ describe("a new card", () => {
   });
 });
 
-describe("the tail of one answer does not answer the next card", () => {
+describe("rapid clicks and keyboard repeats", () => {
   async function answerFirst(): Promise<void> {
     emit(request("tc-1", "rm -rf build"));
     emit(request("tc-2", "git push --force"));
-    arm();
   }
 
-  it("a double-click's second click lands on an unarmed card", async () => {
-    emit(request("tc-1", "rm -rf build"));
-    arm();
-    realClick(approveButton(), 1);
-    // The daemon asks for the next call at once, in the same spot.
-    emit({ type: "tool_result", session_id: "s1", tool_call_id: "tc-1", status: "success", output: "", truncated: false, error_code: null, seq: 2 });
-    emit(request("tc-2", "git push --force"));
-    vi.advanceTimersByTime(120);
-    realClick(approveButton(), 2);
-    expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
-  });
-
-  it("a click whose press began before the card armed does not count", () => {
-    emit(request("tc-2", "git push --force"));
-    approveButton().dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
-    arm();
-    approveButton().dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 1 }));
-    flushSync();
-    expect(decisions()).toEqual([]);
-  });
-
-  it("a second or held Ctrl+Enter is swallowed", async () => {
+  it("a held Ctrl+Enter auto-repeat is swallowed", async () => {
     await answerFirst();
     key(card(), { key: "Enter", ctrlKey: true });
     // Auto-repeat while the key is held.
@@ -160,54 +134,41 @@ describe("the tail of one answer does not answer the next card", () => {
     expect(decisions()).toHaveLength(1);
   });
 
-  it("Esc on an unarmed card does nothing", () => {
+  it("Esc denies the card immediately", () => {
     emit(request("tc-1", "rm -rf build"));
     key(card(), { key: "Escape" });
-    expect(decisions()).toEqual([]);
+    expect(decisions().map((m) => m.type)).toEqual(["deny"]);
   });
 });
 
 describe("the rules", () => {
-  it("a keyboard activation of a focused button needs no press, but needs arming", () => {
-    expect(clickDecides(newArming(), 0)).toBe(false);
-    const armed = { armed: true, pressed: false };
-    expect(clickDecides(armed, 0)).toBe(true);
-    expect(clickDecides(armed, 1)).toBe(false);
-    expect(clickDecides(notePress(armed), 1)).toBe(true);
-    expect(notePress(newArming()).pressed).toBe(false);
+  it("starts armed immediately and accepts clicks without a dead-click window", () => {
+    const fresh = newArming();
+    expect(fresh.armed).toBe(true);
+    expect(clickDecides(fresh, 0)).toBe(true);
+    expect(clickDecides(fresh, 1)).toBe(true);
+    expect(clickDecides(notePress(fresh), 1)).toBe(true);
   });
 
   it("chords", () => {
-    const armed = { armed: true, pressed: false };
+    const armed = newArming();
     const base = { repeat: false, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
     expect(cardKey(armed, { ...base, key: "Enter" })).toBeNull();
     expect(cardKey(armed, { ...base, key: "Enter", metaKey: true })).toBe("approve");
     expect(cardKey(armed, { ...base, key: "Enter", ctrlKey: true, shiftKey: true })).toBeNull();
     expect(cardKey(armed, { ...base, key: "a", repeat: true })).toBe("swallow");
-    expect(cardKey(newArming(), { ...base, key: "Escape" })).toBe("swallow");
+    expect(cardKey(armed, { ...base, key: "Escape" })).toBe("deny");
   });
 });
 
-describe("two stacked cards (INTERACT-02, audit)", () => {
-  it("a card that slides under the pointer re-arms before a click counts", () => {
+describe("two stacked cards", () => {
+  it("each card approves immediately on click without dropping clicks when rows shift", () => {
     emit(request("tc-1", "echo first"));
     emit(request("tc-2", "echo second"));
-    // jsdom has no layout: each card reports its place in the bar.
-    const tops: Record<string, number> = { "tc-1": 0, "tc-2": 120 };
-    const cards = () => [...target.querySelectorAll<HTMLElement>("[data-approval-card]")];
-    for (const el of cards()) {
-      const id = el.getAttribute("data-approval-card") ?? "";
-      Object.defineProperty(el, "offsetTop", { get: () => tops[id], configurable: true });
-    }
-    arm(); // both arm where they are
     const button = (id: string) =>
       target.querySelector<HTMLButtonElement>(`[data-approval-card="${id}"] .btn--approve`)!;
-    realClick(button("tc-1")); // the first is approved and leaves
+    realClick(button("tc-1"));
     expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
-    tops["tc-2"] = 0; // the second slides up into its place
-    realClick(button("tc-2"), 2); // the double-click's second click
-    expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
-    arm(); // armed again where it is now
     realClick(button("tc-2"));
     expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1", "tc-2"]);
   });
@@ -216,16 +177,8 @@ describe("two stacked cards (INTERACT-02, audit)", () => {
     emit(request("tc-1", "echo scroll"));
     const el = target.querySelector<HTMLElement>("[data-approval-card]")!;
     el.getBoundingClientRect = () => ({ left: 0, top: 300 }) as DOMRect;
-    arm();
     el.getBoundingClientRect = () => ({ left: 0, top: 80 }) as DOMRect; // scrolled
     realClick(approveButton());
     expect(decisions().map((m) => m.tool_call_id)).toEqual(["tc-1"]);
-  });
-
-  it("a card that did not move stays armed", () => {
-    let state = notePress({ armed: true, pressed: false, at: { x: 0, y: 100 } }, { x: 1, y: 101 });
-    expect(state.armed && state.pressed).toBe(true);
-    state = notePress({ armed: true, pressed: false, at: { x: 0, y: 100 } }, { x: 0, y: 140 });
-    expect(state.armed).toBe(false);
   });
 });

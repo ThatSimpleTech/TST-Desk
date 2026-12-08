@@ -13,7 +13,7 @@
 		if (key === seeded) return;
 		seeded = key;
 		draft =
-			session.spendConfigured && session.boundary !== null
+			session.spendConfigured && session.boundary !== null && session.boundary.spend_usd !== null
 				? String(session.boundary.spend_usd)
 				: "";
 	});
@@ -48,9 +48,9 @@
 	<p class="hint">Open a workspace to set its budget.</p>
 {:else}
 	<p class="hint">
-		The session spend limit for this workspace. Blank means no budget: the title bar does not
-		show one. A built-in pause at $25 still stops a session that spends that much. Saving a
-		number replaces that pause and shows it next to the cost.
+		The session spend limit for this workspace. Leave blank (or click Clear) for unlimited spend
+		with no automatic pause. Saving a number pauses a session once it reaches that spend and shows
+		it next to the cost.
 	</p>
 	<label class="field">
 		<span class="field-name">Spend</span>
@@ -58,7 +58,7 @@
 			class="input"
 			type="text"
 			inputmode="decimal"
-			placeholder="No budget"
+			placeholder="Unlimited"
 			bind:value={draft}
 			onkeydown={(e) => {
 				if (e.key === "Enter") commit();
@@ -67,7 +67,7 @@
 	</label>
 	<div class="actions">
 		<button class="save" type="button" onclick={commit}>Save</button>
-		{#if session.spendConfigured}
+		{#if session.spendConfigured || (session.boundary !== null && session.boundary.spend_usd !== null)}
 			<button class="clear" type="button" onclick={() => save(null)}>Clear</button>
 		{/if}
 	</div>

@@ -124,10 +124,15 @@ async def spawn(parent: Session, spec: ChildTask) -> str:
         job.worktree_path = str(tree.path)
     tracker = parent.cost_tracker
     spent = tracker.session_cost() if tracker is not None else 0.0
-    left = max(0.0, parent.boundary_config.caps.spend_usd - spent)
+    spend_cap = parent.boundary_config.caps.spend_usd
+    max_usd = (
+        settings.max_usd
+        if spend_cap is None
+        else min(settings.max_usd, max(0.0, spend_cap - spent) / settings.max_running)
+    )
     limits = WorkerLimits(
         max_calls=settings.max_iterations,
-        max_usd=min(settings.max_usd, left / settings.max_running),
+        max_usd=max_usd,
         deadline=time.monotonic() + settings.max_minutes * 60,
     )
 

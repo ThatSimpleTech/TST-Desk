@@ -10,11 +10,12 @@
 
 use std::path::{Path, PathBuf};
 
-/// Extensions the OS opener runs, installs or hands to an interpreter.
+/// Binary installers and OS launchers that should not be launched blindly.
+/// Source code and scripts (`.js`, `.sh`, `.py`, `.ps1`, etc.) open normally in
+/// the user's editor.
 const RUNNABLE: &[&str] = &[
-    "desktop", "sh", "bash", "zsh", "fish", "command", "tool", "app", "appimage", "run", "bin",
-    "exe", "com", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msi",
-    "msp", "scr", "lnk", "url", "jar", "deb", "rpm", "pkg", "dmg", "apk", "reg",
+    "desktop", "app", "appimage", "bin", "exe", "com", "msi", "msp", "scr", "lnk", "url", "deb",
+    "rpm", "pkg", "dmg", "apk", "reg",
 ];
 
 /// The canonical path to open, or why it is refused (a sentence for a toast).
@@ -37,7 +38,7 @@ pub fn openable(path: &str) -> Result<PathBuf, String> {
         .extension()
         .map(|e| e.to_string_lossy().to_lowercase())
         .is_some_and(|e| RUNNABLE.contains(&e.as_str()));
-    if runnable_ext || executable(&real) {
+    if runnable_ext || native_binary(&real) {
         return Err(format!(
             "{name} is a program or launcher, so it is not opened from here. Open its folder instead."
         ));
@@ -45,17 +46,30 @@ pub fn openable(path: &str) -> Result<PathBuf, String> {
     Ok(real)
 }
 
-#[cfg(unix)]
-fn executable(path: &Path) -> bool {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::metadata(path)
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-#[cfg(not(unix))]
-fn executable(_path: &Path) -> bool {
-    false
+/// True only for compiled native executables (ELF, Mach-O, or PE magic bytes).
+/// Plain text scripts with `+x` (or files on exFAT/NTFS/WSL mounts where every
+/// file carries `0755`) open normally in the user's editor.
+fn native_binary(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    let Ok(n) = file.read(&mut magic) else {
+        return false;
+    };
+    if n < 4 {
+        return false;
+    }
+    matches!(
+        magic,
+        [0x7f, b'E', b'L', b'F'] // ELF
+            | [0xfe, 0xed, 0xfa, 0xce] // Mach-O 32-bit BE
+            | [0xce, 0xfa, 0xed, 0xfe] // Mach-O 32-bit LE
+            | [0xfe, 0xed, 0xfa, 0xcf] // Mach-O 64-bit BE
+            | [0xcf, 0xfa, 0xed, 0xfe] // Mach-O 64-bit LE
+            | [0xca, 0xfe, 0xba, 0xbe] // Mach-O fat binary
+    )
 }
 
 #[cfg(test)]
@@ -72,14 +86,17 @@ mod tests {
     }
 
     #[test]
-    fn a_document_and_a_folder_open() {
+    fn a_document_script_and_folder_open() {
         let dir = scratch("docs");
-        let file = dir.join("AGENTS.md");
-        fs::write(&file, "# rules\n").unwrap();
-        assert_eq!(
-            openable(file.to_str().unwrap()).unwrap(),
-            file.canonicalize().unwrap()
-        );
+        for name in ["AGENTS.md", "index.js", "setup.sh", "script.py", "run.ps1"] {
+            let file = dir.join(name);
+            fs::write(&file, "# text\n").unwrap();
+            assert_eq!(
+                openable(file.to_str().unwrap()).unwrap(),
+                file.canonicalize().unwrap(),
+                "{name}"
+            );
+        }
         assert!(openable(dir.to_str().unwrap()).is_ok());
     }
 
@@ -91,15 +108,9 @@ mod tests {
     }
 
     #[test]
-    fn launchers_and_scripts_are_refused() {
+    fn binary_installers_and_launchers_are_refused() {
         let dir = scratch("run");
-        for name in [
-            "evil.desktop",
-            "setup.sh",
-            "Install.EXE",
-            "run.bat",
-            "x.appimage",
-        ] {
+        for name in ["evil.desktop", "Install.EXE", "pkg.msi", "x.appimage", "app.dmg"] {
             let file = dir.join(name);
             fs::write(&file, "x").unwrap();
             let err = openable(file.to_str().unwrap()).unwrap_err();
@@ -109,13 +120,18 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn an_executable_file_is_refused_whatever_its_name() {
+    fn executable_text_script_opens_while_elf_binary_is_refused() {
         use std::os::unix::fs::PermissionsExt;
         let dir = scratch("exec");
-        let file = dir.join("notes.txt");
-        fs::write(&file, "#!/bin/sh\n").unwrap();
-        fs::set_permissions(&file, fs::Permissions::from_mode(0o755)).unwrap();
-        assert!(openable(file.to_str().unwrap()).is_err());
+        let script = dir.join("notes.sh");
+        fs::write(&script, "#!/bin/sh\necho hi\n").unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(openable(script.to_str().unwrap()).is_ok());
+
+        let elf = dir.join("compiled_bin");
+        fs::write(&elf, b"\x7fELF\x02\x01\x01\x00").unwrap();
+        fs::set_permissions(&elf, fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(openable(elf.to_str().unwrap()).is_err());
     }
 
     #[cfg(unix)]

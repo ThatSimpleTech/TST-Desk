@@ -344,6 +344,16 @@ def test_skip_all_does_not_waive_autonomy_caps(tmp_path: Path) -> None:
     assert reason.startswith("spend cap")
 
 
+def test_none_spend_cap_is_unlimited(tmp_path: Path) -> None:
+    class _BigCost:
+        def session_total_usd(self, _sid: str) -> float:
+            return 999_999.0
+
+    session = Session(str(tmp_path))
+    session.boundary_config = BoundaryConfig(caps=CapsSection(spend_usd=None, max_iterations=50))
+    assert _cap_violation(session, _BigCost(), time.time(), 1, skip_all=False) is None
+
+
 # ── Daemon resume handler ───────────────────────────────────────────────
 
 

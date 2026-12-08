@@ -379,7 +379,7 @@ class TestSpendCap:
         assert load_workspace_boundary(tmp_path).caps.spend_usd == 4.5
         save_spend_cap(tmp_path, None)
         assert configured_spend(tmp_path) is None
-        assert load_workspace_boundary(tmp_path).caps.spend_usd == 25.0
+        assert load_workspace_boundary(tmp_path).caps.spend_usd is None
 
     def test_save_keeps_other_sections(self, tmp_path: Path) -> None:
         path = tmp_path / ".tst" / "config.yaml"

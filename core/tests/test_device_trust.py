@@ -191,21 +191,19 @@ class TestTheStore:
             assert logged[message]["device_id"] == phone.id, message
             assert logged[message]["device_name"] == "Pixel", message
 
-    def test_another_computer_or_an_unknown_id_cannot_be_given_it(self, tmp_path: Path) -> None:
+    def test_another_computer_can_be_given_it_and_unknown_id_cannot(self, tmp_path: Path) -> None:
         reg = _registry(tmp_path)
         machine, _ = reg.add("tower", kind="machine")
         store = DeviceTrustStore(tmp_path, reg)
-        with pytest.raises(ValueError, match="Another computer"):
-            store.grant(machine.id)
         with pytest.raises(ValueError, match="No paired device"):
             store.grant(DEVICE)
         assert not trust_path(tmp_path).exists()
-        # Hand-written for a computer, it still holds nothing.
-        _write(
-            tmp_path,
-            {"version": 1, "devices": {machine.id: {**GOOD, "paired_at": machine.paired_at}}},
-        )
-        assert not DeviceTrustStore(tmp_path, reg).holds(machine.id)
+        # Paired machines (TD-5441) can be granted and revoked full trust.
+        store.grant(machine.id)
+        assert store.holds(machine.id)
+        assert DeviceTrustStore(tmp_path, reg).holds(machine.id)
+        assert store.revoke(machine.id) == (True, True)
+        assert not store.holds(machine.id)
 
     def test_unpairing_clears_it_and_pairing_again_does_not_bring_it_back(
         self, tmp_path: Path

@@ -69,30 +69,17 @@ describe("a destructive row action", () => {
     expect(group.textContent).toContain("cannot be restored");
   });
 
-  it("a double-click's second press does not confirm", () => {
-    press(within("Alpha").querySelector("button")!, 1);
-    vi.advanceTimersByTime(120);
-    press(within("Alpha").querySelector('[role="group"] button')!, 2);
-    expect(removed).toEqual([]);
-  });
-
-  it("confirms on a fresh press once armed, and removes only that row", () => {
+  it("confirms immediately on click without artificial arming delay, removing only that row", () => {
+    expect(ARM_MS).toBe(0);
     press(within("Alpha").querySelector("button")!);
-    vi.advanceTimersByTime(ARM_MS);
-    flushSync();
     press(within("Alpha").querySelector('[role="group"] button')!);
     expect(removed).toEqual(["Alpha"]);
   });
 
-  it("after one fires, the next row ignores input for a moment", () => {
+  it("next row remains responsive immediately after a row action", () => {
+    expect(ROW_QUIET_MS).toBe(0);
     press(within("Alpha").querySelector("button")!);
-    vi.advanceTimersByTime(ARM_MS);
-    flushSync();
     press(within("Alpha").querySelector('[role="group"] button')!);
-    // The row below arrives under the pointer: its Remove does not even ask.
-    press(within("Bravo").querySelector("button")!);
-    expect(within("Bravo").querySelector('[role="group"]')).toBeNull();
-    vi.advanceTimersByTime(ROW_QUIET_MS);
     press(within("Bravo").querySelector("button")!);
     expect(within("Bravo").querySelector('[role="group"]')).not.toBeNull();
     expect(removed).toEqual(["Alpha"]);
@@ -112,9 +99,8 @@ describe("a destructive row action", () => {
     expect(removed).toEqual([]);
   });
 
-  it("the guard's clock", () => {
+  it("the row quiet guard is disabled", () => {
     rowActionFired(1000);
-    expect(rowsQuiet(1000 + ROW_QUIET_MS - 1)).toBe(true);
-    expect(rowsQuiet(1000 + ROW_QUIET_MS)).toBe(false);
+    expect(rowsQuiet(1000)).toBe(false);
   });
 });

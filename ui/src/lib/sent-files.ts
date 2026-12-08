@@ -75,14 +75,24 @@ export function extensionOf(name: string): string {
   return name.slice(dot).toLowerCase();
 }
 
-/** The only names a computer opens with one click (amended §6.2): inert
- *  documents, pictures, sound, video and archives. A denylist missed
- *  `.js .vbs .hta .scr .lnk .url`, which Windows runs on Open. Everything else
- *  gets Show in folder and Save a copy; the shell refuses the rest too, with
- *  `not_openable`. The phone keeps Open for every kind. */
+/** File extensions the desktop opens with one click: documents, Office files,
+ *  web/data formats, code/scripts, media, and archives. Binary executables and
+ *  OS installers still offer Show in folder and Save a copy. */
 export const DESKTOP_OPEN_EXTS: ReadonlySet<string> = new Set([
-  ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".mp4", ".webm", ".mov", ".mkv", ".mp3", ".wav",
-  ".m4a", ".ogg", ".flac", ".aac", ".txt", ".md", ".csv", ".log", ".json", ".zip", ".tar", ".gz", ".tgz", ".7z",
+  // Documents & Office
+  ".pdf", ".txt", ".md", ".csv", ".tsv", ".log", ".json", ".rtf", ".epub",
+  ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+  // Images, video, audio
+  ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".svg",
+  ".mp4", ".webm", ".mov", ".mkv",
+  ".mp3", ".wav", ".m4a", ".ogg", ".flac", ".aac",
+  // Archives
+  ".zip", ".tar", ".gz", ".tgz", ".7z",
+  // Web, data, config, code, scripts
+  ".html", ".htm", ".xml", ".yaml", ".yml", ".toml", ".sql", ".ini", ".env",
+  ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rs", ".go",
+  ".c", ".cpp", ".h", ".hpp", ".java", ".kt", ".swift", ".css", ".scss",
+  ".svelte", ".vue", ".rb", ".php", ".sh", ".bash", ".zsh", ".ps1",
 ]);
 
 /** The name without its trailing spaces and dots, as every computer saves

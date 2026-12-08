@@ -96,7 +96,10 @@ async fn empty_command_never_spawns_a_child() {
 #[tokio::test]
 async fn configured_command_spawns_and_quit_reaps() {
     let dir = make_dir("reap");
-    write_config(&dir, "embeddings:\n  command: [/bin/sleep, \"60\"]\n");
+    write_config(
+        &dir,
+        "embeddings:\n  enabled: true\n  command: [/bin/sleep, \"60\"]\n",
+    );
     let h = EmbeddingsHandle::new(dir.clone());
     let task = tokio::spawn({
         let h = h.clone();
@@ -178,7 +181,10 @@ async fn quit_reaps_wrapper_and_grandchild() {
 
     write_config(
         &dir,
-        &format!("embeddings:\n  command: [\"{}\"]\n", wrapper.display()),
+        &format!(
+            "embeddings:\n  enabled: true\n  command: [\"{}\"]\n",
+            wrapper.display()
+        ),
     );
     let h = EmbeddingsHandle::new(dir.clone());
     let task = tokio::spawn({

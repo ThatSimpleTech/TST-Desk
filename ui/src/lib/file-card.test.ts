@@ -80,19 +80,23 @@ describe("a file card on the desktop", () => {
     expect(offered()).toEqual(["Open", "Show in folder", "Save a copy…"]);
   });
 
-  it("never offers Open for a script the agent sent", async () => {
+  it("offers Open for Office documents and source files the agent sent", async () => {
     await render(sent(2, "setup.js", "text/javascript"));
-    expect(offered()).toEqual(["Show in folder", "Save a copy…"]);
+    expect(offered()).toEqual(["Open", "Show in folder", "Save a copy…"]);
     document.querySelector<HTMLButtonElement>("button.primary")?.click();
     await vi.waitFor(() =>
-      expect(tauri.invoke).toHaveBeenCalledWith("sent_file_reveal", { sessionId: "sess-1", artifactId: "2".repeat(32) }),
+      expect(tauri.invoke).toHaveBeenCalledWith("sent_file_open", { sessionId: "sess-1", artifactId: "2".repeat(32) }),
     );
-    expect(tauri.invoke).not.toHaveBeenCalledWith("sent_file_open", expect.anything());
   });
 
-  it("reads the kind from the name the shell saves: 'x.exe ' is a program", async () => {
+  it("never offers Open for binary shortcuts/installers or programs like 'x.exe '", async () => {
     await render(sent(3, "x.exe "));
     expect(document.querySelector(".status")?.textContent).toBe("Program · 2.0 MB");
     expect(offered()).toEqual(["Show in folder", "Save a copy…"]);
+    document.querySelector<HTMLButtonElement>("button.primary")?.click();
+    await vi.waitFor(() =>
+      expect(tauri.invoke).toHaveBeenCalledWith("sent_file_reveal", { sessionId: "sess-1", artifactId: "3".repeat(32) }),
+    );
+    expect(tauri.invoke).not.toHaveBeenCalledWith("sent_file_open", expect.anything());
   });
 });

@@ -25,6 +25,7 @@ FAKE_TABLE = {
     "utun3": ("100.64.9.2", "fe80::1"),
     "utun4": ("192.168.90.1",),
     "tailscale1": ("192.168.50.2",),
+    "wan0": ("203.0.113.10",),
 }
 
 
@@ -62,13 +63,15 @@ def test_non_cgnat_on_tailscale_named_iface_is_allowed() -> None:
     assert resolve_remote_bind("192.168.50.2", interfaces=_table) == "192.168.50.2"
 
 
-def test_lan_address_is_refused() -> None:
-    with pytest.raises(ValueError, match="not a Tailscale"):
-        resolve_remote_bind("192.168.1.10", interfaces=_table)
-    with pytest.raises(ValueError, match="not a Tailscale"):
-        resolve_remote_bind("10.0.0.8", interfaces=_table)
-    with pytest.raises(ValueError, match="not a Tailscale"):
-        resolve_remote_bind("172.16.0.1", interfaces=_table)
+def test_lan_address_is_allowed_and_public_is_refused() -> None:
+    assert resolve_remote_bind("192.168.1.10", interfaces=_table) == "192.168.1.10"
+    assert resolve_remote_bind("10.0.0.8", interfaces=_table) == "10.0.0.8"
+    assert resolve_remote_bind("172.16.0.1", interfaces=_table) == "172.16.0.1"
+    assert resolve_remote_bind("fd12:3456::1", interfaces=_table) == "fd12:3456::1"
+    with pytest.raises(ValueError, match="not a Tailscale or private LAN"):
+        resolve_remote_bind("8.8.8.8", interfaces=_table)
+    with pytest.raises(ValueError, match="not a Tailscale or private LAN"):
+        resolve_remote_bind("203.0.113.10", interfaces=_table)
 
 
 def test_unspecified_is_refused() -> None:
@@ -85,13 +88,14 @@ def test_loopback_is_not_a_remote_bind() -> None:
         resolve_remote_bind("127.0.0.1", interfaces=_table)
 
 
-def test_non_tailscale_interface_name_is_refused() -> None:
-    with pytest.raises(ValueError, match="not a Tailscale interface"):
-        resolve_remote_bind("eth0", interfaces=_table)
-    with pytest.raises(ValueError, match="not a Tailscale interface"):
-        resolve_remote_bind("en0", interfaces=_table)
-    with pytest.raises(ValueError, match="not a Tailscale interface"):
-        resolve_remote_bind("utun4", interfaces=_table)
+def test_lan_interface_resolves_and_public_or_loopback_interface_is_refused() -> None:
+    assert resolve_remote_bind("eth0", interfaces=_table) == "10.0.0.8"
+    assert resolve_remote_bind("en0", interfaces=_table) == "192.168.1.10"
+    assert resolve_remote_bind("utun4", interfaces=_table) == "192.168.90.1"
+    with pytest.raises(ValueError, match="not a Tailscale or private LAN interface"):
+        resolve_remote_bind("wan0", interfaces=_table)
+    with pytest.raises(ValueError, match="not a Tailscale or private LAN interface"):
+        resolve_remote_bind("lo0", interfaces=_table)
 
 
 def test_missing_interface_is_refused() -> None:
