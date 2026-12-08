@@ -202,29 +202,17 @@ class ProgressGuard:
     def before_model_call(self, *, skip_all: bool = False, plan_mode: bool = False) -> GuardGate:
         """What to do before the next model call.
 
-        Identical-call loops still pause even in skip-all or plan mode so a
-        truly stuck loop stops; skip-all and plan mode otherwise bypass the
-        tool-window and no-write call budgets.
+        Only pause when the model gets genuinely stuck repeating the exact same
+        tool call batch back-to-back (``IDENTICAL_ROUNDS``). Long interactive
+        turns are never interrupted with a tool-free progress check or an
+        arbitrary no-write model-call ceiling.
         """
+        del skip_all, plan_mode
         if self.identical_streak >= IDENTICAL_ROUNDS:
             self.pause_reason = (
                 f"progress guard: the same tool call repeated {self.identical_streak} times"
             )
             return "pause"
-        if skip_all or plan_mode:
-            return "proceed"
-        if self.model_calls_since_progress >= MODEL_CALL_BUDGET:
-            self.pause_reason = (
-                f"progress guard: {MODEL_CALL_BUDGET} model calls without a file write"
-            )
-            return "pause"
-        if self.tools_since_progress >= TOOL_WINDOW:
-            if self.auto_continues >= MAX_AUTO_CONTINUES:
-                self.pause_reason = (
-                    f"progress guard: {MAX_AUTO_CONTINUES} checks did not finish the turn"
-                )
-                return "pause"
-            return "check"
         return "proceed"
 
 

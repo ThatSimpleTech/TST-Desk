@@ -3402,8 +3402,8 @@ class BoundaryUpdate(DaemonEvent):
     allowed_commands: list[str]
     network: str | list[str]
     spend_usd: float | None = Field(default=None, ge=0)
-    wall_clock_hours: float = Field(ge=0)
-    max_iterations: int = Field(ge=1)
+    wall_clock_hours: float | None = Field(default=None, ge=0)
+    max_iterations: int | None = Field(default=None, ge=1)
     # Config file path, "defaults", or "defaults — invalid config (…)".
     source: str
     # True when this workspace's file sets caps.spend_usd, or a charter

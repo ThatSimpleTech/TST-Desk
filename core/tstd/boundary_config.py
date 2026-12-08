@@ -106,9 +106,9 @@ class CapsSection(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    spend_usd: float | None = Field(default=DEFAULT_SPEND_USD, ge=0)
-    wall_clock_hours: float = Field(default=DEFAULT_WALL_CLOCK_HOURS, ge=0)
-    max_iterations: int = Field(default=DEFAULT_MAX_ITERATIONS, ge=1)
+    spend_usd: float | None = Field(default=None, ge=0)
+    wall_clock_hours: float | None = Field(default=None, ge=0)
+    max_iterations: int | None = Field(default=None, ge=1)
     shell_memory_mb: int | None = Field(default=None, ge=MIN_SHELL_MEMORY_MB)
 
     def shell_memory_cap(self) -> int | None:

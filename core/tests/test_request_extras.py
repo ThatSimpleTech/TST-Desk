@@ -302,12 +302,13 @@ async def test_progress_check_sends_them_too(tmp_path: Path) -> None:
         if call.messages
         and content_as_text(call.messages[-1].content) == PROGRESS_CHECK_INSTRUCTION
     ]
-    assert len(checks) == 1
-    body = checks[0].to_dict()
-    _assert_tier_extras(body, _BRAIN_MAX, _THINK_LOW)
-    assert "tools" not in body
-    turn_calls = [call for call in mock.calls if call.model == "test-brain" and call not in checks]
-    assert all(call.max_tokens == _BRAIN_MAX for call in turn_calls)
+    # Progress guard no longer injects tool-free progress checks on long turns.
+    assert checks == []
+    turn_calls = [call for call in mock.calls if call.model == "test-brain"]
+    assert len(turn_calls) == TOOL_WINDOW + 1
+    for call in turn_calls:
+        body = call.to_dict()
+        _assert_tier_extras(body, _BRAIN_MAX, _THINK_LOW)
 
 
 async def test_delegate_worker_sends_the_worker_tier(tmp_path: Path) -> None:

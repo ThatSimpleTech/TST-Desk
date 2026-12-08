@@ -14,7 +14,6 @@ from tests.test_cap_enforcement import make_echo_session, wait_for_state
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tstd.mock import MockProvider, Script
 from tstd.progress_guard import (
-    CONTINUE_INSTRUCTION,
     IDENTICAL_ROUNDS,
     MAX_AUTO_CONTINUES,
     MODEL_CALL_BUDGET,
@@ -43,12 +42,11 @@ def _reads(n: int, key: str = "k") -> list[tuple[str, str, bool]]:
 
 class TestGuardRules:
     def test_silent_tool_rounds_ask_for_a_check(self) -> None:
+        # Distinct tool rounds never interrupt an interactive turn with a tool-free check.
         guard = ProgressGuard()
-        for i in range(TOOL_WINDOW - 1):
+        for i in range(TOOL_WINDOW + 10):
             guard.note_tools(_reads(1, key=f"k{i}"))
-        assert guard.before_model_call() == "proceed"
-        guard.note_tools(_reads(1, key="more"))
-        assert guard.before_model_call() == "check"
+            assert guard.before_model_call() == "proceed"
 
     def test_a_reply_resets_the_tool_window_only(self) -> None:
         guard = ProgressGuard()
@@ -94,33 +92,30 @@ class TestGuardRules:
         assert guard.before_model_call() == "proceed"
 
     def test_model_calls_without_a_write_pause_at_budget(self) -> None:
+        # Long read/research/shell turns without fs_write/fs_edit are not arbitrarily paused.
         guard = ProgressGuard()
-        for _ in range(MODEL_CALL_BUDGET):
+        for _ in range(MODEL_CALL_BUDGET + 20):
             assert guard.before_model_call() == "proceed"
             guard.note_model_call()
             guard.note_reply()
-        assert guard.before_model_call() == "pause"
-        assert f"{MODEL_CALL_BUDGET} model calls" in guard.pause_reason
+        assert guard.before_model_call() == "proceed"
 
     def test_max_continues_then_the_next_window_pauses(self) -> None:
         guard = ProgressGuard()
-        for n in range(MAX_AUTO_CONTINUES):
+        for n in range(MAX_AUTO_CONTINUES + 2):
             for i in range(TOOL_WINDOW):
                 guard.note_tools(_reads(1, key=f"{n}-{i}"))
-            assert guard.before_model_call() == "check"
-            guard.note_auto_continue(f"edit file {n}")
-        for i in range(TOOL_WINDOW):
-            guard.note_tools(_reads(1, key=f"last-{i}"))
-        assert guard.before_model_call() == "pause"
-        assert f"{MAX_AUTO_CONTINUES} checks" in guard.pause_reason
+            assert guard.before_model_call() == "proceed"
 
     def test_resume_clears_the_budget(self) -> None:
         guard = ProgressGuard()
-        for _ in range(MODEL_CALL_BUDGET):
-            guard.note_model_call()
+        same = [("shell", '{"command":"ls"}', False)]
+        for _ in range(IDENTICAL_ROUNDS):
+            guard.note_tools(same)
         assert guard.before_model_call() == "pause"
         guard.on_resume()
         assert guard.before_model_call() == "proceed"
+        assert guard.identical_streak == 0
         assert guard.model_calls_since_progress == 0
 
 
@@ -271,23 +266,25 @@ def session_boundary():
 
 class TestLoop:
     async def test_a_silent_run_pauses_for_the_user(self, tmp_path: Path) -> None:
+        # Distinct tool calls past TOOL_WINDOW proceed uninterrupted without a Progress check.
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="")),
+            _echoes(TOOL_WINDOW, Script(kind="stream", content="All done.")),
             skip_all=False,
         )
-        await wait_for_state(session, "paused", 8.0)
-        reason = _pause_reason(session)
-        assert reason.startswith("progress guard:")
-        assert "no answer" in reason
-        assert any("Progress check" in _request_text(call) for call in _brain_calls(mock))
+        turn = await wait_for_turn(session, 1, 8.0)
+        assert isinstance(turn, TurnComplete)
+        assert turn.failed is False
+        assert _deltas(session) == "All done."
+        assert all("Progress check" not in _request_text(call) for call in _brain_calls(mock))
+        assert _pause_reason(session) == ""
         assert not [e for e in session.event_log.all_events if isinstance(e, ApprovalRequest)]
         await runner.cancel()
 
     async def test_done_finishes_the_turn_with_the_answer(self, tmp_path: Path) -> None:
         session, _mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="DONE: the arrow is in")),
+            _echoes(TOOL_WINDOW, Script(kind="stream", content="the arrow is in")),
         )
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
@@ -313,7 +310,7 @@ class TestLoop:
     async def test_blocked_asks_the_user_in_the_chat(self, tmp_path: Path) -> None:
         session, _mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="BLOCKED: which repo is it?")),
+            _echoes(TOOL_WINDOW, Script(kind="stream", content="which repo is it?")),
         )
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
@@ -322,50 +319,50 @@ class TestLoop:
         await runner.cancel()
 
     async def test_narration_with_a_tool_call_pauses(self, tmp_path: Path) -> None:
+        # Narration paired with a distinct tool call past TOOL_WINDOW runs normally (no pause).
         call = Script(
             kind="tool_call",
             narration="Let me read the next file.",
             tool_name="echo",
             tool_arguments='{"message": "more"}',
         )
-        session, _mock, runner = await _run(tmp_path, _echoes(TOOL_WINDOW, call), skip_all=False)
-        await wait_for_state(session, "paused", 8.0)
-        assert "tried to call a tool" in _pause_reason(session)
-        assert "Let me read" not in _deltas(session)
-        await runner.cancel()
-
-    async def test_continue_opens_another_window(self, tmp_path: Path) -> None:
-        session, mock, runner = await _run(
+        session, _mock, runner = await _run(
             tmp_path,
-            _echoes(
-                TOOL_WINDOW,
-                Script(kind="stream", content="CONTINUE: edit ChatPane"),
-                Script(kind="stream", content="Done"),
-            ),
+            _echoes(TOOL_WINDOW, call, Script(kind="stream", content="Finished.")),
+            skip_all=False,
         )
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
-        assert "Next: edit ChatPane" in _deltas(session)
+        assert _pause_reason(session) == ""
+        assert "Finished." in _deltas(session)
+        await runner.cancel()
+
+    async def test_continue_opens_another_window(self, tmp_path: Path) -> None:
+        # Long runs never inject "Next: ..." or "Progress check" prompts mid-turn.
+        session, mock, runner = await _run(
+            tmp_path,
+            _echoes(TOOL_WINDOW + 5, Script(kind="stream", content="Done")),
+        )
+        turn = await wait_for_turn(session, 1, 8.0)
+        assert isinstance(turn, TurnComplete)
+        assert "Next:" not in _deltas(session)
         assert "Done" in _deltas(session)
         brain = _brain_calls(mock)
-        idx = next(i for i, call in enumerate(brain) if "Progress check" in _request_text(call))
-        follow = _request_text(brain[idx + 1])
-        assert "Progress check" not in follow
-        assert "Next: edit ChatPane" in follow
-        # The request ends on a user turn, never on the note (TD-5177).
-        last = brain[idx + 1].messages[-1]
-        assert last.role == "user"
-        assert last.content == CONTINUE_INSTRUCTION
+        assert len(brain) == TOOL_WINDOW + 6
+        assert all("Progress check" not in _request_text(call) for call in brain)
         await runner.cancel()
 
     async def test_resume_continues_the_same_turn(self, tmp_path: Path) -> None:
+        # Pausing on an identical-call loop can still be resumed cleanly by the user.
+        same = Script(kind="tool_call", tool_name="echo", tool_arguments='{"message": "hi"}')
         session, _mock, runner = await _run(
             tmp_path,
-            _echoes(
-                TOOL_WINDOW,
-                Script(kind="stream", content=""),
-                Script(kind="stream", content="Done after resume"),
-            ),
+            {
+                "test-brain": [
+                    *([same] * IDENTICAL_ROUNDS),
+                    Script(kind="stream", content="Done after resume"),
+                ]
+            },
         )
         await wait_for_state(session, "paused", 8.0)
         await session.resume()

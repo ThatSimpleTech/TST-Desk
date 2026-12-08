@@ -81,7 +81,9 @@ def test_a_write_keeps_trust_for_what_was_in_force_and_its_own_key(tmp_path: Pat
 
     assert after.state == "trusted"
     assert read_view(ws, store).state == "trusted"
-    assert "caps.spend_usd: 900" in [f"{i.key}: {i.value}" for i in after.loosened]
+    assert after.effective is not None
+    assert after.effective["caps"]["spend_usd"] == 900
+    assert _keys(after) == ["policy.rules", "boundary.network"]
 
 
 def test_untrusted_workspace_write_does_not_auto_trust_unowned_keys(tmp_path: Path) -> None:

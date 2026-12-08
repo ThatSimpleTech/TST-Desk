@@ -370,3 +370,64 @@ def test_github_scheduler_grok_audit_and_cli_improvements(tmp_path: Path) -> Non
     reader._note_refusal({"status": "error", "error_code": "approval_denied", "tool_call_id": "c1"})
     done = reader._complete({"type": "turn_complete", "cost": 0.01, "failed": False})
     assert done.status == "success" and done.exit_code == 0
+
+
+def test_unlimited_interactive_turns_and_charter_cap_defaults(tmp_path: Path) -> None:
+    import time
+
+    from tstd.autonomy.charter import parse_charter
+    from tstd.boundary_config import (
+        DEFAULT_MAX_ITERATIONS,
+        DEFAULT_SPEND_USD,
+        DEFAULT_WALL_CLOCK_HOURS,
+        BoundaryConfig,
+        CapsSection,
+    )
+    from tstd.loop import _cap_violation
+    from tstd.progress_guard import IDENTICAL_ROUNDS, MODEL_CALL_BUDGET, ProgressGuard
+
+    class _BigTracker:
+        def session_cost(self) -> float:
+            return 500.0
+
+    # Interactive sessions default to unlimited caps (None) and never fire progress checks.
+    sess = Session(str(tmp_path))
+    assert sess.boundary_config.caps.spend_usd is None
+    assert sess.boundary_config.caps.wall_clock_hours is None
+    assert sess.boundary_config.caps.max_iterations is None
+    assert (
+        _cap_violation(sess, _BigTracker(), time.time() - 48 * 3600, 1000, skip_all=False)  # type: ignore[arg-type]
+        is None
+    )
+
+    # Explicit workspace caps still apply when configured.
+    sess.boundary_config = BoundaryConfig(
+        caps=CapsSection(spend_usd=10.0, wall_clock_hours=2.0, max_iterations=50)
+    )
+    assert (
+        _cap_violation(sess, _BigTracker(), time.time(), 1, skip_all=False)  # type: ignore[arg-type]
+        is not None
+    )
+
+    # Unattended Autonomy charters retain default numeric bounds when caps keys are omitted.
+    charter = parse_charter(
+        "objective: Ship\n"
+        "definition_of_done:\n"
+        "  - Tests pass\n"
+        "boundary:\n"
+        "  writable_paths: ['**']\n"
+        "caps: {}\n"
+    )
+    assert charter.caps.spend_usd == DEFAULT_SPEND_USD
+    assert charter.caps.wall_clock_hours == DEFAULT_WALL_CLOCK_HOURS
+    assert charter.caps.max_iterations == DEFAULT_MAX_ITERATIONS
+
+    # ProgressGuard allows unlimited distinct tool/model rounds and only pauses identical loops.
+    guard = ProgressGuard()
+    for i in range(MODEL_CALL_BUDGET + 50):
+        guard.note_model_call()
+        guard.note_tools([("fs_read", f'{{"path":"f{i}.py"}}', False)])
+        assert guard.before_model_call() == "proceed"
+    for _ in range(IDENTICAL_ROUNDS):
+        guard.note_tools([("shell", '{"command":"ls"}', False)])
+    assert guard.before_model_call() == "pause"

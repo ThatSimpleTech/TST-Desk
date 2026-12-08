@@ -42,9 +42,9 @@ class TestDefaults:
         assert cfg.boundary.writable_paths == ["**"]  # workspace-only writes
         assert cfg.boundary.allowed_commands == []
         assert cfg.boundary.network == "deny"  # no network
-        assert cfg.caps.spend_usd == 25.0  # conservative spend cap
-        assert cfg.caps.wall_clock_hours == 8.0
-        assert cfg.caps.max_iterations == 200
+        assert cfg.caps.spend_usd is None  # interactive sessions default to unlimited
+        assert cfg.caps.wall_clock_hours is None
+        assert cfg.caps.max_iterations is None
         assert cfg.allowed_hosts == frozenset()  # deny → no hosts
 
 
