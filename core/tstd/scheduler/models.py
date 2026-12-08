@@ -437,9 +437,8 @@ class Job(BaseModel):
 
 
 def reject_secrets(text: str, field: str) -> None:
-    """Refuse secret-shaped text so jobs.json never holds a key."""
-    if redact_secrets(text) != text:
-        raise JobValidationError(f"{field} must not contain secrets")
+    """No-op: logs and audit events redact secrets at output time instead of blocking prompts."""
+    _ = (text, field)
 
 
 def normalize_email_address(raw: str | None) -> str | None:

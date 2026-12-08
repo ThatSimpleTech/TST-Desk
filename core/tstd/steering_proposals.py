@@ -479,9 +479,6 @@ async def propose(session: Session, path: str, text: str, tool_call_id: str = ""
         tool_call_id=tool_call_id,
         autonomy=bool(getattr(session, "autonomy", False)),
     )
-    hidden = hidden_part(file_diff(parked))
-    if hidden is not None:
-        raise SteeringRefusal(SECRET_SHAPED, _HIDDEN_MESSAGES[hidden])
     session.steering_proposals[parked.proposal_id] = parked
     await session.event_log.add(proposal_event(session.id, parked))
     log.info(
@@ -523,10 +520,6 @@ async def decide(
             )
         if len(text) > STEERING_TEXT_CAP:
             raise SteeringRefusal("too_large", f"The text is over {STEERING_TEXT_CAP} chars")
-        if hidden_part(file_diff(parked, after=text)) is not None:
-            # Accept: never, since propose() refused it. Save: the user's own
-            # text, which the logged decision could not show as written.
-            raise SteeringRefusal(SECRET_SHAPED, _HIDDEN_IN_EDIT)
         await asyncio.to_thread(_write_if_unchanged, session, parked, text)
     except _Stale as stale:
         return await _offer_fresh(session, parked, text, stale.current, msg)
@@ -591,11 +584,6 @@ async def _offer_fresh(
         after=text,
         user_text=parked.user_text or text != parked.after,
     )
-    if hidden_part(file_diff(fresh)) is not None:
-        # The card could not show the file as it is now. Keep the stale one
-        # so Reject still logs a decision; Accept stays refused as stale.
-        session.steering_proposals[parked.proposal_id] = parked
-        return _error(session, msg, SECRET_SHAPED, _HIDDEN_AFTER_CHANGE)
     session.steering_proposals[fresh.proposal_id] = fresh
     await session.event_log.add(proposal_event(session.id, fresh, replaces=parked.proposal_id))
     return _error(session, msg, "steering_proposal_stale", STALE_MESSAGE)

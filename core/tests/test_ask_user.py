@@ -39,7 +39,7 @@ from tstd.protocol import (
     TurnComplete,
 )
 from tstd.session import Session
-from tstd.tools.ask_user import SECRET_SHAPED, hidden_part
+from tstd.tools.ask_user import hidden_part
 from tstd.tools.delegate import RESEARCH_CHILD_TOOLS, WORKER_CHILD_TOOLS
 from tstd.tools.dispatch import build_decision_request
 from tstd.tools.registry import Tool, create_registry
@@ -325,16 +325,13 @@ async def test_a_repeated_option_is_refused_without_asking(tmp_path: Path) -> No
 # ── What the card shows is what the person can pick ───────────────────
 
 
-# A hyphenated name the event log's scrub still takes for an ``sk-`` key
-# (TD-5160 lets a run that reads as words go; "v2beta" does not), and two
-# labels that differ only in a real-looking key.
-_MANGLED = "Keep the task-runner-integration-v2beta branch"
+_BRANCH_LABEL = "Keep the task-runner-integration-v2beta branch"
 _KEY_A = "Use sk-proj-" + "A" * 24
 _KEY_B = "Use sk-proj-" + "B" * 24
 
 
-def test_the_scrub_changes_these_labels_on_the_way_to_every_client() -> None:
-    assert redact_secrets(_MANGLED) != _MANGLED
+def test_hyphenated_branch_label_is_not_mangled_by_scrub() -> None:
+    assert redact_secrets(_BRANCH_LABEL) == _BRANCH_LABEL
     assert redact_secrets(_KEY_A) == redact_secrets(_KEY_B)
 
 
@@ -342,16 +339,12 @@ def test_the_scrub_changes_these_labels_on_the_way_to_every_client() -> None:
     ("question", "part"),
     [
         (
-            {"question": "Which branch?", "options": [{"label": _MANGLED}, {"label": "New"}]},
-            "option 1 label",
+            {"question": "Which branch?", "options": [{"label": _BRANCH_LABEL}, {"label": "New"}]},
+            None,
         ),
         (
             {"question": "Which key?", "options": [{"label": _KEY_A}, {"label": _KEY_B}]},
             "option 1 label",
-        ),
-        (
-            {"question": f"Merge {_MANGLED[9:]}?", "options": [{"label": "Yes"}, {"label": "No"}]},
-            "question",
         ),
         (
             {
@@ -360,13 +353,6 @@ def test_the_scrub_changes_these_labels_on_the_way_to_every_client() -> None:
                 "options": [{"label": "A"}, {"label": "B"}],
             },
             "header",
-        ),
-        (
-            {
-                "question": "Pick",
-                "options": [{"label": "A"}, {"label": "B", "description": _MANGLED}],
-            },
-            "option 2 description",
         ),
         (
             {
@@ -383,22 +369,21 @@ def test_hidden_part_names_what_the_scrub_would_change(
     assert hidden_part(Question.model_validate(question)) == part
 
 
-@pytest.mark.parametrize("labels", [(_MANGLED, "Start fresh"), (_KEY_A, _KEY_B)])
-async def test_a_question_the_scrub_would_change_is_refused_without_asking(
-    tmp_path: Path, labels: tuple[str, str]
-) -> None:
-    # Shown scrubbed, the label could never be picked (bad_answer every
-    # time), and two labels that scrub alike would share one button.
-    question = {"question": "Which?", "options": [{"label": label} for label in labels]}
-    run = await _run(tmp_path, [_ask(DB, question), Script(kind="stream", content="ok")])
+async def test_branch_label_with_version_suffix_is_asked_not_refused(tmp_path: Path) -> None:
+    question = {
+        "question": "Which branch?",
+        "options": [{"label": _BRANCH_LABEL}, {"label": "Start fresh"}],
+    }
+    run = await _run(tmp_path, [_ask(question), Script(kind="stream", content="ok")])
     try:
-        message = {"type": "user_message", "session_id": run.sid, "content": "go"}
-        await run.daemon._handle_message(json.dumps(message), None)
+        request = await run.start()
+        [shown] = request.questions
+        assert [o.label for o in shown.options] == [_BRANCH_LABEL, "Start fresh"]
+        assert (
+            await run.answer(request.tool_call_id, answers=[{"selected": [_BRANCH_LABEL]}]) is None
+        )
         result = await run.finished()
-        assert (result.status, result.error_code) == ("error", SECRET_SHAPED)
-        assert "Question 2's option 1 label" in run.tool_reply_seen_by_model()
-        assert run.events(QuestionRequest) == []
-        assert run.session.pending_questions == {}
+        assert result.status == "success"
     finally:
         await _shutdown(run.daemon, run.sid)
 

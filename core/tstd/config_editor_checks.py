@@ -31,7 +31,7 @@ from .config_help import CHOICES_FROM
 from .config_schema import editor_defs
 from .config_write import _assert_mcp_http_url
 from .config_yaml_emit import PathPart
-from .logging import REDACTED, redact_secrets
+from .logging import REDACTED, redact_secrets, redact_token_patterns
 from .mcp_values import url_host
 from .protocol import ConfigRejectCode
 from .tailscale_bind import resolve_remote_bind
@@ -129,7 +129,7 @@ def check_writable(value: Any, where: str) -> None:
         raise ConfigEditRefused(
             "invalid", f"{where} contains a character that cannot be saved"
         ) from None
-    if scrub(text) != text:
+    if redact_token_patterns(mask_url_userinfo(text)) != text:
         raise ConfigEditRefused("secret", _SECRET_SHAPED.format(where=where))
 
 

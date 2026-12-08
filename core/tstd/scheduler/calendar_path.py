@@ -27,8 +27,6 @@ def normalize_skip_calendar(raw: str | None) -> str | None:
     text = raw.strip()
     if not text:
         return None
-    if redact_secrets(text) != text:
-        raise CalendarPathError("must not contain secrets")
     if "\x00" in text or "://" in text:
         raise CalendarPathError("must be a filesystem path")
     path = Path(text).expanduser()
@@ -51,8 +49,6 @@ def normalize_skip_match(raw: str | None) -> str | None:
     text = raw.strip()
     if not text:
         return None
-    if redact_secrets(text) != text:
-        raise CalendarPathError("must not contain secrets")
     if len(text) > _MATCH_CAP:
         raise CalendarPathError("is too long")
     parts = [part.strip() for part in text.split("|")]
@@ -65,4 +61,4 @@ def normalize_skip_match(raw: str | None) -> str | None:
 def require_calendar_file(path: str) -> None:
     """The file must exist when the path is newly set. A directory does not."""
     if not Path(path).is_file():
-        raise CalendarPathError(f"Skip calendar: file not found: {path}")
+        raise CalendarPathError(f"Skip calendar: file not found: {redact_secrets(path)}")

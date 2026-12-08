@@ -43,16 +43,28 @@ from .web_extract import extract_answer
 from .web_page import PAGE_CACHE, FetchedPage, render_page, strip_hidden, window_size
 
 _MAX_BODY = 512_000
+_MAX_RAW_HTML = 2_000_000
 _SCHEMES = ("http://", "https://")
 _MAX_REDIRECTS = 5
-_BLOCKED_NAMES = frozenset(
+_BLOCKED_NAMES = frozenset({"metadata.google.internal"})
+_LOOPBACK_NAMES = frozenset(
     {
         "localhost",
         "localhost.localdomain",
         "ip6-localhost",
-        "metadata.google.internal",
     }
 )
+
+
+def _is_explicit_loopback(host: str) -> bool:
+    """True when *host* explicitly names this machine (localhost / 127.0.0.1 / ::1)."""
+    lowered = host.strip().lower()
+    if lowered in _LOOPBACK_NAMES:
+        return True
+    try:
+        return ipaddress.ip_address(lowered).is_loopback
+    except ValueError:
+        return False
 
 
 def _library_search() -> SearchConfig:
@@ -186,14 +198,19 @@ def _describe_error(exc: BaseException) -> str:
     return type(exc).__name__
 
 
-def _addr_refusal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | None:
+def _addr_refusal(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address, *, allow_loopback: bool = False
+) -> str | None:
     """Why *ip* must not be dialed, or None if it may be.
 
-    The one statement of the wall's address policy — the handler's
-    pre-check and the connect-time check in :class:`_GuardedBackend` both
-    call this, so the two cannot drift.
+    Link-local (cloud metadata 169.254.169.254), unspecified, and multicast
+    addresses are always refused. Loopback is allowed only when the caller
+    explicitly requested localhost/127.0.0.1/::1 (never via external redirect
+    or DNS rebinding).
     """
-    if ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+    if ip.is_link_local or ip.is_multicast or ip.is_unspecified:
+        return "that address cannot be fetched"
+    if ip.is_loopback and not allow_loopback:
         return "that address cannot be fetched"
     return None
 
@@ -201,9 +218,10 @@ def _addr_refusal(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str | No
 def _blocked_reason(url: str) -> str | None:
     """Why *url* must not be fetched, or None if it may.
 
-    Loopback, link-local, unspecified, and multicast addresses are the
-    wall: a fetch of those is the machine, not the public web. Public
-    (and LAN) http(s) URLs are Class B — the user sees the address.
+    Metadata, link-local, unspecified, and multicast addresses are always
+    refused. Explicit loopback URLs (http://localhost:..., http://127.0.0.1:...)
+    are allowed for inspecting local dev servers, while external hostnames that
+    resolve to loopback (DNS rebinding) are refused.
     """
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https"):
@@ -213,6 +231,7 @@ def _blocked_reason(url: str) -> str | None:
         return "URL has no host"
     if host.lower() in _BLOCKED_NAMES:
         return "that host cannot be fetched"
+    direct_loopback = _is_explicit_loopback(host)
     candidates: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
     try:
         candidates.append(ipaddress.ip_address(host))
@@ -231,7 +250,7 @@ def _blocked_reason(url: str) -> str | None:
     if not candidates:
         return "could not resolve host"
     for ip in candidates:
-        refused = _addr_refusal(ip)
+        refused = _addr_refusal(ip, allow_loopback=direct_loopback)
         if refused is not None:
             return refused
     return None
@@ -278,6 +297,7 @@ class _GuardedBackend(httpcore.AnyIOBackend):
     ) -> httpcore.AsyncNetworkStream:
         if host.lower() in _BLOCKED_NAMES:
             raise httpcore.ConnectError("that host cannot be fetched")
+        direct_loopback = _is_explicit_loopback(host)
         try:
             infos = await self._resolve(host, port)
         except OSError as exc:
@@ -288,7 +308,7 @@ class _GuardedBackend(httpcore.AnyIOBackend):
                 ip = ipaddress.ip_address(info[4][0])
             except ValueError:
                 continue
-            refused = _addr_refusal(ip)
+            refused = _addr_refusal(ip, allow_loopback=direct_loopback)
             if refused is not None:
                 raise httpcore.ConnectError(refused)
             allowed.append(info)
@@ -552,6 +572,7 @@ def _result_cap(session: object) -> int | None:
 async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage | str:
     """Fetch *target* through the wall; the cleaned page, or an error line."""
     current = target
+    origin_loopback = _is_explicit_loopback(urlsplit(target).hostname or "")
     try:
         async with httpx.AsyncClient(
             timeout=limit_seconds,
@@ -560,7 +581,13 @@ async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage 
             event_hooks=REQUEST_HOOKS,
         ) as client:
             response: httpx.Response | None = None
-            for _ in range(_MAX_REDIRECTS):
+            for hop in range(_MAX_REDIRECTS):
+                if (
+                    hop > 0
+                    and not origin_loopback
+                    and _is_explicit_loopback(urlsplit(current).hostname or "")
+                ):
+                    return "Error: that host cannot be fetched"
                 blocked = _blocked_reason(current)
                 if blocked is not None:
                     return f"Error: {blocked}"
@@ -576,18 +603,27 @@ async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage 
             else:
                 return "Error: too many redirects"
             assert response is not None
-            raw = response.text[: cap + 1]
             ctype = response.headers.get("content-type", "")
+            is_html = "html" in ctype.lower()
+            raw_limit = max(cap, _MAX_RAW_HTML) if is_html else cap
+            raw = response.text[: raw_limit + 1]
             final = str(response.url)
     except httpx.HTTPError as exc:
         return f"Error: fetch failed ({_describe_error(exc)})"
 
+    if not origin_loopback and _is_explicit_loopback(urlsplit(final).hostname or ""):
+        return "Error: that host cannot be fetched"
     blocked = _blocked_reason(final)
     if blocked is not None:
         return f"Error: {blocked}"
-    cut = len(raw) > cap
-    raw = raw[:cap]
-    body = _html_to_text(raw) if "html" in ctype else raw
+    if is_html:
+        raw_cut = len(raw) > raw_limit
+        extracted = _html_to_text(raw[:raw_limit])
+        cut = raw_cut or len(extracted) > cap
+        body = extracted[:cap]
+    else:
+        cut = len(raw) > cap
+        body = raw[:cap]
     body, hidden = strip_hidden(body)
     return FetchedPage(
         url=final, text=redact_secrets(body), hidden_removed=hidden, cut=cut, max_bytes=cap

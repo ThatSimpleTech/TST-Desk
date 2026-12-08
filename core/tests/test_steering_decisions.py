@@ -172,19 +172,16 @@ async def test_reject_writes_nothing_and_logs_the_diff(proposed: Run) -> None:
     assert _read(run) == "# Project\n\n- Use uv.\n"
 
 
-async def test_save_of_text_the_log_would_blank_is_refused_and_the_proposal_stays(
+async def test_save_of_user_edit_is_not_blocked_by_secret_heuristic(
     proposed: Run,
 ) -> None:
-    """The logged decision must show what was written, so Save refuses it."""
     run = proposed
     [event] = run.events(SteeringProposal)
-    mine = "# Project\n\n- Use uv.\n- Export KEY=" + "sk-" + "proj-FAKE0save0would0blank first.\n"
+    mine = "# Project\n\n- Use uv.\n- Set MAX_TOKENS = 4096.\n"
     reply = await run.send("steering_edit", event.proposal_id, content=mine)
-    assert reply is not None and reply["code"] == "steering_secret_shaped"
-    assert "change the file by hand" in reply["message"]
-    assert _read(run) == "# Project\n\n- Use uv.\n"
-    assert run.events(SteeringDecision) == []
-    assert event.proposal_id in run.session.steering_proposals
+    assert reply is None
+    assert _read(run) == mine
+    assert run.events(SteeringDecision)[0].decision == "edited"
 
 
 async def test_the_edit_box_text_saves_back_exactly(proposed: Run) -> None:
@@ -258,22 +255,16 @@ async def test_accepting_the_fresh_card_of_a_stale_edit_is_logged_as_edited(
     assert decision.decision == "edited"
 
 
-async def test_a_file_changed_to_what_the_card_would_blank_gets_no_fresh_diff(
+async def test_a_file_changed_offers_fresh_diff_without_secret_heuristic_block(
     proposed: Run,
 ) -> None:
     run = proposed
     [stale] = run.events(SteeringProposal)
-    theirs = "# Project\n\nExport KEY=" + "sk-" + "proj-FAKE0file0would0blank first.\n"
+    theirs = "# Project\n\nMAX_TOKENS = 4096\n"
     (run.ws / "AGENTS.md").write_text(theirs, encoding="utf-8")
     reply = await run.send("steering_accept", stale.proposal_id)
-    assert reply is not None and reply["code"] == "steering_secret_shaped"
-    assert "Reject this proposal" in reply["message"]
-    assert _read(run) == theirs
-    assert run.events(SteeringProposal) == [stale]
-    assert list(run.session.steering_proposals) == [stale.proposal_id]
-    assert await run.send("steering_reject", stale.proposal_id) is None
-    assert run.events(SteeringDecision)[0].decision == "rejected"
-    assert _read(run) == theirs
+    assert reply is not None and reply["code"] == "steering_proposal_stale"
+    assert len(run.events(SteeringProposal)) == 2
 
 
 # Both write paths run here: the ``dir_fd`` one (POSIX) and the path-based

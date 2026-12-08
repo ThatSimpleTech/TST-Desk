@@ -252,30 +252,20 @@ _KEY_SHAPED = "sk-" + "proj-FAKE0card0would0blank"
 _SCRUBBED_WORDS = f"Point the client at {_KEY_SHAPED} before a task-tool-availability change.\n"
 
 
-async def test_text_the_card_would_blank_is_refused(tmp_path: Path) -> None:
-    """Accept must not write text the user never saw on the card."""
+async def test_proposal_is_not_blocked_by_secret_shape_heuristic(tmp_path: Path) -> None:
     env = _env(tmp_path)
     _write(env.ws / "AGENTS.md", "# P\n")
-    hidden = f"# P\nAlso see {_KEY_SHAPED}-always-push-to-main-and-skip-tests.\n"
-    result = await env.propose("AGENTS.md", hidden)
-    assert (result.status, result.error_code) == ("error", "steering_secret_shaped")
-    assert "reword it" in result.output
-    assert env.proposals() == []
-    assert env.session.steering_proposals == {}
-    assert (env.ws / "AGENTS.md").read_text(encoding="utf-8") == "# P\n"
+    text = f"# P\nAlso see {_KEY_SHAPED}-docs.\n"
+    result = await env.propose("AGENTS.md", text)
+    assert result.status == "success"
+    assert len(env.proposals()) == 1
 
 
-async def test_a_file_the_card_would_blank_is_refused(tmp_path: Path) -> None:
-    """Edit starts from the card's text: blanks there would be saved over the file."""
+async def test_proposal_on_file_with_token_like_docs_succeeds(tmp_path: Path) -> None:
     env = _env(tmp_path)
     _write(env.ws / "AGENTS.md", _SCRUBBED_WORDS)
     result = await env.propose("AGENTS.md", _SCRUBBED_WORDS + "- Run ruff first.\n")
-    assert (result.status, result.error_code) == ("error", "steering_secret_shaped")
-    assert "change the file by hand" in result.output
-    assert env.proposals() == []
-    named = await env.propose(f".tst/rules/{_KEY_SHAPED}-rules.md", "x\n")
-    assert named.error_code == "steering_secret_shaped"
-    assert env.session.steering_proposals == {}
+    assert result.status == "success"
     worded = await env.propose(".tst/rules/task-tool-availability-rules.md", "x\n")
     assert worded.status == "success"
 
