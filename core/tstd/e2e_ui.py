@@ -268,6 +268,10 @@ def _seed_config(data_dir: Path) -> None:
         raise RuntimeError("shipped config.yaml no longer ends its catalog with `presets: {}`")
     # No `active_preset:` line: the first entry, walk-main, is active.
     text = text.replace(marker, _WALK_PRESETS, 1)
+    # Opt the walk daemon into per-session git worktrees so the rail's
+    # Close worktree UI flow is still exercised even though worktree.enabled
+    # defaults to false for regular users.
+    text = text.replace("worktree:\n  enabled: false\n", "worktree:\n  enabled: true\n", 1)
     (data_dir / "config.yaml").write_text(text, encoding="utf-8")
 
 
