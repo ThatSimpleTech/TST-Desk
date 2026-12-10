@@ -64,7 +64,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	missing_api_key: {
 		severity: "banner",
 		title: "No API key stored",
-		body: "Store a key from the title-bar gear → Provider API key, then resend. The conversation is preserved.",
+		body: "Add an API key in Settings → API keys, then resend.",
 	},
 	// TD-1805: a local tier may leave its model tag to the endpoint, so a
 	// failure here is "no model server ready", never a bad key. A banner
@@ -73,12 +73,12 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	model_unresolved: {
 		severity: "banner",
 		title: "No local model available",
-		body: "The local model server named in config.yaml didn't answer with a model to use. Start it (Ollama, vLLM, LM Studio, llama.cpp) and resend — or set slug: on the tier to name one. Run diagnostics from the title-bar gear to see the endpoint and the exact reason. The conversation is preserved.",
+		body: "The local model server didn't return a model. Start it and resend, or set slug: in config.yaml. Check diagnostics in Settings → About for details.",
 	},
 	auth_failed: {
 		severity: "banner",
 		title: "API key rejected",
-		body: "The provider rejected the stored key (401). Re-enter a valid key: title-bar gear → Provider API key. Check the base_url in config.yaml matches the key's provider, and resend.",
+		body: "The provider rejected the stored key (401). Update it in Settings → API keys and check the server URL in config.yaml.",
 	},
 	// The daemon re-read the keychain and the key was unchanged (TD-4840).
 	// The chat message names the credential and host; this banner is the
@@ -86,7 +86,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	api_key_rejected: {
 		severity: "banner",
 		title: "API key rejected",
-		body: "The provider rejected the stored API key. Check it in Settings → API keys, then resend. The conversation is preserved.",
+		body: "The provider rejected the stored API key. Update it in Settings → API keys, then resend.",
 	},
 	// A banner, not a toast: the key is valid and the request well-formed, but
 	// nothing will succeed until the account is topped up, so this blocks work
@@ -94,21 +94,21 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	insufficient_credits: {
 		severity: "banner",
 		title: "Out of provider credits",
-		body: "The provider refused the request for lack of credit (402). Top up your account with the provider that issued the key — for OpenRouter, https://openrouter.ai/settings/credits — then resend. The conversation is preserved.",
+		body: "The provider refused the request for lack of credit (402). Top up your account and resend.",
 	},
 	forbidden: {
 		severity: "banner",
 		title: "Access denied",
 		// ERR2A-02: a 403 is not a key rejection (that is 401). The provider's
 		// own reason (region, model access, a proxy's page) is in the chat.
-		body: "The provider refused access (403). Its reason is in the chat: often a region the provider does not serve, a model this account cannot use, or a network proxy.",
+		body: "The provider refused access (403). Check the chat message for details.",
 	},
 	// ERR2A-06: a Retry-After longer than TST Desk waits out (max_delay).
 	// The chat says how long and until when.
 	asked_to_wait: {
 		severity: "toast",
 		title: "Provider asked to wait",
-		body: "The provider is limiting requests and asked for a longer wait than TST Desk sits through. The chat says until when: send again then, or switch this chat to another model.",
+		body: "Rate-limited with a long wait. Try again later or switch models.",
 	},
 	rate_limited: {
 		severity: "toast",
@@ -118,7 +118,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	context_length_exceeded: {
 		severity: "toast",
 		title: "Context window exceeded",
-		body: "The request was too large. The next message compacts context and may succeed; otherwise switch to a larger-context model in config.yaml or start a fresh session.",
+		body: "The request was too large. Send again to compact context, switch models, or start a new chat.",
 	},
 	// The loop already retried once and elided. Another send on this tier
 	// hits the same window, so this blocks until the user changes tier or
@@ -126,7 +126,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	context_overflow: {
 		severity: "banner",
 		title: "Context window exceeded",
-		body: "This turn does not fit the model's context window in config.yaml. Switch the tier to a larger-context model, or start a fresh session.",
+		body: "This turn exceeds the model's context window in config.yaml. Switch to a larger-context model or start a new chat.",
 	},
 	server_error: { severity: "toast", title: "Provider error", body: "The provider returned an internal error (500). Resend in a moment." },
 	// TD-5142. The model server could not turn this conversation into a
@@ -134,7 +134,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	template_error: {
 		severity: "banner",
 		title: "Model can't read this conversation",
-		body: "The model server's chat template refused this conversation, so resending won't help. Start a fresh session, or switch the tier to another model in config.yaml.",
+		body: "The model's chat template rejected this conversation, so resending won't help. Start a fresh session or switch models.",
 	},
 	bad_gateway: { severity: "toast", title: "Provider unreachable", body: "Bad gateway from the provider (502). Resend in a moment." },
 	service_unavailable: {
@@ -143,13 +143,13 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		body: "The provider is overloaded (503). Resend in a moment.",
 	},
 	gateway_timeout: { severity: "toast", title: "Provider timed out", body: "The provider gateway timed out (504). Resend in a moment." },
-	bad_request: { severity: "toast", title: "Request rejected", body: "The provider rejected the request (400). If this repeats, report it with copy diagnostics." },
+	bad_request: { severity: "toast", title: "Request rejected", body: "The provider rejected the request (400). If this repeats, copy diagnostics and report it." },
 	// ERR2A-01: codes now come from the HTTP status, so every provider
 	// failure has copy; the provider's own reason is in the chat.
 	quota_exhausted: {
 		severity: "banner",
 		title: "Out of quota",
-		body: "The provider says this account has used its quota or has no balance left (429). Waiting won't fix it: add credit or raise the limit with the provider, or switch this chat to another model.",
+		body: "Account quota or balance exhausted (429). Add credit with your provider or switch models.",
 	},
 	overloaded: {
 		severity: "toast",
@@ -206,7 +206,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	empty_stream: {
 		severity: "toast",
 		title: "Provider sent nothing",
-		body: "The provider accepted the request, then closed the stream without sending any output. Nothing was generated and nothing was charged. Resend to retry.",
+		body: "The provider closed the stream without sending output. Resend to retry.",
 	},
 	stream_interrupted: {
 		severity: "toast",
@@ -219,7 +219,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	interrupted_by_restart: {
 		severity: "toast",
 		title: "Turn cut off by a restart",
-		body: "TST Desk restarted before this reply finished. Click Continue to pick it up; the conversation is preserved.",
+		body: "TST Desk restarted mid-reply. Click Continue to pick up where it left off.",
 	},
 	// TD-5106: the stream went quiet for stream_idle_timeout (or read_timeout).
 	// Before any output it was already retried under provider_retry. After
@@ -230,12 +230,12 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	stop_check_failed: {
 		severity: "toast",
 		title: "Done-check still failing",
-		body: "The agent stopped after the tries stop_check allows. The reply shows what failed. Send a message to keep going, or change stop_check in .tst/config.yaml.",
+		body: "The done-check still failed after retries. Send a message to continue, or adjust stop_check in .tst/config.yaml.",
 	},
 	stream_stalled: {
 		severity: "toast",
 		title: "Provider went quiet",
-		body: "The provider stopped sending for longer than the tier's stream_idle_timeout. Resend to retry. For a slow local model, raise stream_idle_timeout or read_timeout on the tier in config.yaml.",
+		body: "The provider stopped responding (stream_idle_timeout). Resend to retry, or raise stream_idle_timeout in config.yaml.",
 	},
 	// TD-5233: a reasoning model spent the tier's whole max_output_tokens
 	// thinking and wrote no answer, even after the daemon's one retry with a
@@ -244,7 +244,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	output_cap_thinking: {
 		severity: "banner",
 		title: "Model ran out of room to answer",
-		body: "The model used its whole output limit (max_output_tokens) thinking and never wrote an answer. TST Desk asks once more with a larger limit when there is room. Raise max_output_tokens for this model in Settings → Configuration; chats started after that use it.",
+		body: "The model spent its whole output limit (max_output_tokens) thinking. Raise max_output_tokens in Settings → Configuration for future chats.",
 	},
 	// The reply ended empty before any limit: the next try may well answer.
 	empty_completion: {
@@ -315,7 +315,7 @@ export function sessionStateCopy(state: string, reason: string | null): NoticeSp
 		return {
 			severity: "banner",
 			title: "Session can’t be continued",
-			body: "This session has no saved model conversation, so it cannot continue honestly. If messages appear they are whatever was last written to disk. Start a new session to keep working.",
+			body: "This session wasn't saved mid-turn and can't continue. Start a new session to keep working.",
 		};
 	}
 	if (state === "failed") {
@@ -503,7 +503,7 @@ export function unknownConfigKeysNotice(keys: string[]): NoticeSpec {
   return {
     severity: "toast",
     title: "Some config.yaml settings are ignored",
-    body: `This version does not know ${shown}. A newer version may use them; otherwise check for a typo. Doctor lists them.`,
+    body: `Unknown settings: ${shown}. Check config.yaml for typos or update TST Desk.`,
   };
 }
 
@@ -512,7 +512,7 @@ export function newerDataNotice(version: string): NoticeSpec {
   return {
     severity: "banner",
     title: "Your data was written by a newer TST Desk",
-    body: `Data was written by ${version}. Update TST Desk to keep working; nothing will be changed until then. You can still read and copy your chats, or carry on with this version after a backup in Settings → About.`,
+    body: `Data was written by ${version}. Update TST Desk to edit, or continue after a backup in Settings → About.`,
   };
 }
 

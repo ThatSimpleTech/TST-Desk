@@ -207,7 +207,7 @@
 					aria-label={`Always allow in this workspace: ${ruleLabel}`}
 				/>
 				<!-- TD-5281: never on a child's card; the daemon proposes no rule for one. -->
-				<span>Always allow this in this workspace</span>
+				<span>Always allow in workspace</span>
 			</label>
 		{/if}
 		<div class="decide">

@@ -24,7 +24,6 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">Always run fires a missed slot once. Otherwise a later slot is skipped.</span>
 </label>
 
 <style>
@@ -44,10 +43,5 @@
 		border: var(--border-width) solid var(--color-hairline);
 		border-radius: var(--radius-md);
 		padding: var(--space-2) var(--space-3);
-	}
-
-	.hint {
-		font-size: var(--text-xs);
-		color: var(--color-ink-muted);
 	}
 </style>

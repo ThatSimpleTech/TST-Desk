@@ -6,12 +6,12 @@ export interface MemoryFile {
 	content: string;
 }
 
-/** Empty-state copy — points at the first distill, not a blank card. */
+/** Empty-state copy when no memory files exist yet. */
 export function memoryEmptyCopy(): string {
-	return "No memory yet. End a session to distill the first notes into this folder.";
+	return "No memory yet. End a chat to distill project notes.";
 }
 
 /** Locality copy — this folder, this machine. Never "sync". */
 export function memoryLocalCopy(): string {
-	return "Local to this machine and this folder. Nothing is uploaded.";
+	return "Stored locally in this folder.";
 }

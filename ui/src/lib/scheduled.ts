@@ -386,13 +386,13 @@ export function jobFormCopy(editing: boolean): { title: string; lede: string; su
 	if (editing) {
 		return {
 			title: "Edit job",
-			lede: "Change the fields, then save. Cadence or next run, not both.",
+			lede: "Edit fields and save.",
 			submit: "Save",
 		};
 	}
 	return {
 		title: "New job",
-		lede: "Parse a sentence, edit the draft, then create. Cadence or next run, not both.",
+		lede: "Describe a job or fill in the fields below.",
 		submit: "Create",
 	};
 }

@@ -61,7 +61,7 @@
 <div class="pane">
 	<section class="list-col" aria-label="Artifacts">
 		<h1 class="title">Artifacts</h1>
-		<p class="lede">Products of the bound session. Not the files it wrote along the way.</p>
+		<p class="lede">Files and outputs produced in this chat.</p>
 		{#if artifacts.items.length === 0}
 			<EmptyState align="start" body={empty} />
 		{:else}

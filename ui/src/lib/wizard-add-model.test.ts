@@ -91,7 +91,7 @@ describe("Find models on this computer (TD-5180)", () => {
 
 	it("offers the button on the URL step", async () => {
 		await tick();
-		expect(buttons()).toContain("Find models on this computer");
+		expect(buttons()).toContain("Scan local servers");
 	});
 
 	it("lists what answered, and a click opens its model list", async () => {
@@ -101,7 +101,7 @@ describe("Find models on this computer (TD-5180)", () => {
 		expect(found.map((b) => b.textContent?.replace(/\s+/g, " ").trim())).toEqual([
 			"Ollama 2 models · http://127.0.0.1:11434/v1",
 		]);
-		expect(buttons()).toContain("Look again");
+		expect(buttons()).toContain("Scan again");
 		found[0].click();
 		await tick();
 		expect(onboarding.model.sub).toBe("pick");
@@ -115,12 +115,12 @@ describe("Find models on this computer (TD-5180)", () => {
 			checked: ["http://127.0.0.1:11434/v1", "http://127.0.0.1:1234/v1"],
 		};
 		await tick();
-		expect(document.body.textContent).toContain("Nothing answered on this computer (ports 11434, 1234)");
+		expect(document.body.textContent).toContain("No local servers found (ports 11434, 1234)");
 	});
 
 	it("says the list is empty when config names no servers", async () => {
 		onboarding.model.scan = { servers: [], checked: [] };
 		await tick();
-		expect(document.body.textContent).toContain("local_servers in config.yaml is empty");
+		expect(document.body.textContent).toContain("No local servers configured.");
 	});
 });

@@ -2,18 +2,14 @@
 
 import type { CharterFields, CharterNetwork } from "./protocol";
 
-/** Empty-state copy — points at spec §12.4, not a blank YAML card. */
+/** Empty-state copy when no charter exists yet. */
 export function charterEmptyCopy(): string {
-	return (
-		"No charter yet. Spec §12.4 is the contract an autonomous run starts " +
-		"against: objective, definition of done, source of truth, boundary, " +
-		"caps, and stop conditions. Write it here as the human — the agent cannot."
-	);
+	return "No charter yet. Set the objective, boundaries, and caps for an autonomous run.";
 }
 
-/** Column lede. Names the spec section even when a charter is present. */
+/** Column lede when editing or viewing a charter. */
 export function charterLedeCopy(): string {
-	return "Signed before an autonomous run starts (spec §12.4). The agent cannot write this file.";
+	return "Signed before an autonomous run starts. The agent cannot edit this file.";
 }
 
 /** Start-button confirm. The exact phrase is an acceptance criterion. */
@@ -22,10 +18,7 @@ export function containerCopy(): string {
 }
 
 export function startConfirmCopy(): string {
-	return (
-		"Sign this charter and start. The wall and caps below are what the run " +
-		"is bound to. This runs in a container."
-	);
+	return "Sign and start with the boundaries and caps below. This runs in a container.";
 }
 
 export function emptyCharterDraft(): CharterFields {

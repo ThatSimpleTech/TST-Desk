@@ -69,7 +69,7 @@ describe("error copy", () => {
     for (const code of ["missing_api_key", "auth_failed"] as const) {
       const spec = turnFailureCopy(code);
       expect(spec?.severity).toBe("banner");
-      expect(spec?.body).toContain("title-bar gear");
+      expect(spec?.body).toContain("Settings → API keys");
     }
   });
 
@@ -210,7 +210,7 @@ describe("error copy", () => {
     const spec = sessionStateCopy("interrupted", null);
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).toMatch(/can.?t be continued/i);
-    expect(spec?.body).toMatch(/no saved model conversation/i);
+    expect(spec?.body).toMatch(/wasn't saved mid-turn/i);
     expect(spec?.body).toMatch(/new session/i);
   });
 });

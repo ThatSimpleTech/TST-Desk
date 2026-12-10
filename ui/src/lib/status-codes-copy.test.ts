@@ -12,9 +12,9 @@ describe("status-derived turn failure copy", () => {
 		});
 	}
 
-	it("makes an exhausted quota a banner that says waiting won't help", () => {
+	it("makes an exhausted quota a banner that names adding credit or switching models", () => {
 		const copy = turnFailureCopy("quota_exhausted");
 		expect(copy?.severity).toBe("banner");
-		expect(copy?.body).toContain("Waiting won't fix it");
+		expect(copy?.body).toContain("Add credit");
 	});
 });

@@ -35,16 +35,14 @@
 					</span>
 				</header>
 				<p class="lede">
-					<code>.tst/config.yaml</code> loosens TST Desk's defaults. Until you trust it, this
-					workspace runs on the packaged defaults. Trust covers this exact file; a change asks again.
+					<code>.tst/config.yaml</code> overrides default settings for this workspace.
 				</p>
 				{#if session.configTrust.setup_command}
 					<div class="runs" role="note">
 						<p class="runs-head">Trusting runs this command</p>
 						<code class="runs-command">{session.configTrust.setup_command}</code>
 						<p class="runs-when">
-							It runs at once in this chat's worktree, and again each time a new chat starts in
-							this project, with no approval card. Read it before you trust.
+							Runs now and again each time a new chat starts, without prompting.
 						</p>
 					</div>
 				{/if}
@@ -76,7 +74,7 @@
 			</article>
 		{:else}
 			<div class="notice">
-				<span>This workspace's config is not applied. You kept the defaults.</span>
+				<span>Workspace config not applied.</span>
 				<button class="btn btn--link" type="button" onclick={() => (reviewing = true)}
 					>Review</button
 				>

@@ -31,7 +31,6 @@
 			/>
 			<button class="action" type="button" onclick={browse}>Browse…</button>
 		</span>
-		<span class="hint">A local .ics file on this computer.</span>
 	</label>
 	<label class="field">
 		<span>Only events matching</span>
@@ -41,7 +40,7 @@
 			oninput={(e) => setDraftField('skip_match', e.currentTarget.value)}
 			placeholder="holiday|PTO|OOO"
 		/>
-		<span class="hint">Blank matches every event. holiday|PTO|OOO matches those words.</span>
+		<span class="hint">Blank skips any event.</span>
 	</label>
 </div>
 

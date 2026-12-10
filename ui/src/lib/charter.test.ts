@@ -78,13 +78,14 @@ afterEach(() => {
 });
 
 describe("copy", () => {
-	it("points the empty state at spec §12.4", () => {
-		expect(charterEmptyCopy()).toMatch(/§12\.4/);
+	it("explains the empty state cleanly", () => {
+		expect(charterEmptyCopy()).toMatch(/autonomous run/i);
 		expect(charterEmptyCopy()).toMatch(/No charter yet/);
 	});
 
-	it("names spec §12.4 in the lede", () => {
-		expect(charterLedeCopy()).toMatch(/§12\.4/);
+	it("notes that the agent cannot edit the charter", () => {
+		expect(charterLedeCopy()).toMatch(/autonomous run/i);
+		expect(charterLedeCopy()).toMatch(/cannot edit/i);
 	});
 
 	it("states that this runs in a container", () => {
@@ -153,7 +154,7 @@ describe("store", () => {
 		});
 		expect(charter.present).toBe(false);
 		expect(charter.draft.objective).toBe("");
-		expect(charterEmptyCopy()).toMatch(/§12\.4/);
+		expect(charterEmptyCopy()).toMatch(/No charter yet/);
 	});
 
 	it("ignores a document for a different workspace", () => {
@@ -233,7 +234,7 @@ describe("store", () => {
 		});
 		beginStart();
 		expect(charter.confirming).toBe(true);
-		expect(startConfirmCopy()).toMatch(/wall and caps/i);
+		expect(startConfirmCopy()).toMatch(/boundaries and caps/i);
 		cancelStart();
 		expect(charter.confirming).toBe(false);
 		beginStart();
