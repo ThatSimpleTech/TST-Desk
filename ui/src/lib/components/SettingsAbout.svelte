@@ -43,20 +43,14 @@
 </script>
 
 <p class="version">TST Desk {version}</p>
-<p class="hint">
-	TST Desk looks for a newer GitHub release when a packaged app opens, and again every four
-	hours while it stays open. The check sends no account and no identifier. A download is
-	installed only when it matches <code>SHA256SUMS.txt</code> on that release. Builds are still
-	unsigned — see <code>docs/signing.md</code>.
-</p>
 
 <div class="row">
 	<div>
-		<p class="title" id="{uid}-switch-1">Check online in the background</p>
+		<p class="title" id="{uid}-switch-1">Automatic updates</p>
 		<p class="hint" id="{uid}-switch-1-help">
 			{automatic
-				? 'On. TST Desk checks GitHub for a newer release when it opens and every four hours, and downloads it for you to restart into. Once a day it also re-reads each model\'s price and context size from that model\'s own server.'
-				: 'Off. Nothing is checked until you press Check for updates or Refresh from servers.'}
+				? 'Checks GitHub releases and refreshes model metadata in the background.'
+				: 'Manual only — nothing checks online until you click below.'}
 		</p>
 	</div>
 	<button

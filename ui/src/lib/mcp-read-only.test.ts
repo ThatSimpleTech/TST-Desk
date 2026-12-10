@@ -75,7 +75,7 @@ describe("Settings → MCP servers, off the computer", () => {
 		expect(root.querySelectorAll("button")).toHaveLength(0);
 		expect(root.querySelectorAll("input")).toHaveLength(0);
 		expect(root.textContent).toContain(
-			"Adding or changing MCP servers from a phone is turned off. You can turn it on under Settings, Phones and devices on the computer.",
+			"Adding or changing MCP servers from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 		);
 		expect(mocks.sent).toEqual([]);
 	});

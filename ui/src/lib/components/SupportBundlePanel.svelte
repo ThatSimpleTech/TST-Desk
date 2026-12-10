@@ -26,10 +26,8 @@
 <section class="bundle" aria-label="Support bundle">
 	<p class="title">Support bundle</p>
 	<p class="hint">
-		A zip for whoever helps you with TST Desk: the Doctor report, versions, your settings and
-		organisation policy with secrets hidden, the end of the logs (scrubbed again), the data
-		folder's version stamp, the audit log's chain check, and the data folder's file names and
-		sizes. No chats, audit log, keys or memory. You see the list before anything is saved.
+		Exports diagnostics, redacted settings, and recent logs (no chats, keys, or memory). Previewed
+		before saving.
 	</p>
 
 	{#if supportBundle.error}

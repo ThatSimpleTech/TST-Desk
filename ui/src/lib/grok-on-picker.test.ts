@@ -33,7 +33,7 @@ import GrokOnPicker from "./components/GrokOnPicker.svelte";
 import { settings } from "./settings.svelte.js";
 
 let component: ReturnType<typeof mount> | null = null;
-const BUTTON = "Add Grok to your models";
+const BUTTON = "Add Grok to models";
 
 function open(grokAvailable: boolean): HTMLElement {
 	settings.grokAvailable = grokAvailable;
@@ -101,7 +101,7 @@ describe("Settings → Engine → Grok on the model list", () => {
 		settings.presetEngines = { grok: "grok" };
 		emit({ type: "setup_state" });
 		expect(button(root)).toBeNull();
-		expect(root.textContent).toContain("Grok is on the model list");
+		expect(root.textContent).toContain("Grok is listed in the model picker");
 	});
 
 	it("shows why the daemon refused, and lets the person try again", () => {

@@ -104,9 +104,9 @@ describe("Settings → Model → What you have added", () => {
 		const rows = [...root.querySelectorAll("li")].map((li) => li.textContent ?? "");
 		expect(rows).toHaveLength(2);
 		expect(rows[0]).toContain("Local");
-		expect(rows[0]).not.toContain("New chats use this");
+		expect(rows[0]).not.toContain("Default");
 		expect(rows[1]).toContain("Hosted");
-		expect(rows[1]).toContain("New chats use this");
+		expect(rows[1]).toContain("Default");
 		expect(rows[1]).toContain("A provider's model");
 	});
 

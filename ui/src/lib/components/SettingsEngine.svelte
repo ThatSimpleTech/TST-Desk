@@ -11,20 +11,17 @@
 		{
 			kind: "native" as const,
 			label: "TST native",
-			blurb: "The built-in three-tier loop. Uses your OpenAI-compatible presets and keys.",
+			blurb: "Built-in agent loop using your configured models and keys.",
 		},
 		{
 			kind: "grok" as const,
 			label: "Grok Build",
-			blurb: "Spawns your installed grok CLI over ACP. The CLI stays the engine — this window is a viewer. Auth stays in ~/.grok.",
+			blurb: "Runs your local grok CLI as the engine.",
 		},
 	];
 </script>
 
-<p class="hint">
-	Applies to new sessions. A running session keeps the engine it started with. The Grok CLI,
-	<code>grok -p</code>, and <code>grok agent stdio</code> keep working independently.
-</p>
+<p class="hint">Applies to new sessions.</p>
 
 <div class="choices" role="radiogroup" aria-label="Agent engine">
 	{#each ENGINES as option (option.kind)}
@@ -46,15 +43,9 @@
 
 {#if settings.engine === "grok"}
 	{#if settings.grokAvailable}
-		<p class="hint">
-			Grok CLI is ready. New sessions in this window use it — type in the composer.
-			The terminal TUI still works on its own with <code>grok --resume</code>.
-		</p>
+		<p class="hint">Grok CLI is ready for new sessions.</p>
 	{:else}
-		<p class="hint warn">
-			Grok CLI not found. Install Grok Build, run
-			<code>grok login</code>, or set <code>engine.binary</code> in config.yaml.
-		</p>
+		<p class="hint warn">Grok CLI not found. Install Grok Build and run <code>grok login</code>.</p>
 	{/if}
 {/if}
 
@@ -62,7 +53,6 @@
 
 {#if grok.extensions.length > 0}
 	<h2 class="sub">Grok CLI extensions</h2>
-	<p class="hint">Read from ~/.grok. Skills, MCP servers, and plugins the CLI already knows. Secrets stay in the CLI.</p>
 	<ul class="ext">
 		{#each grok.extensions as item (item.kind + item.name)}
 			<li>
@@ -78,7 +68,6 @@
 
 {#if grok.sessions.length > 0}
 	<h2 class="sub">Grok TUI sessions</h2>
-	<p class="hint">On-disk conversations under ~/.grok/sessions. Resume one with grok --resume.</p>
 	<ul class="ext">
 		{#each grok.sessions as row (row.id)}
 			<li>

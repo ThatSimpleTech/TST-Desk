@@ -100,48 +100,51 @@
 			</div>
 		{/if}
 
-		<form class="filters" aria-label="Audit filters" onsubmit={(e) => e.preventDefault()}>
-			<label>Kind
-				<select value={audit.filters.kinds?.[0] ?? ''} onchange={kind}>
-					<option value="">All</option>
-					{#each AUDIT_KINDS as k (k)}<option value={k}>{AUDIT_KIND_LABEL[k]}</option>{/each}
-				</select>
-			</label>
-			<label>Session
-				<input value={audit.filters.session_id ?? ''} onchange={(e) => text('session_id', e)} />
-			</label>
-			<label>Tool
-				<input value={audit.filters.tool ?? ''} onchange={(e) => text('tool', e)} />
-			</label>
-			<label>Class
-				<select value={audit.filters.decision_class ?? ''} onchange={decisionClass}>
-					<option value="">Any</option>
-					<option value="A">A</option>
-					<option value="B">B</option>
-					<option value="C">C</option>
-				</select>
-			</label>
-			<label>Decision
-				<input
-					value={audit.filters.decision ?? ''}
-					placeholder="success, refused, deny…"
-					onchange={(e) => text('decision', e)}
-				/>
-			</label>
-			<label>Approver
-				<input
-					value={audit.filters.approver ?? ''}
-					placeholder="phone, window, a device name…"
-					onchange={(e) => text('approver', e)}
-				/>
-			</label>
-			<label>Allowed by
-				<input value={audit.filters.allowed_by ?? ''} onchange={(e) => text('allowed_by', e)} />
-			</label>
-			<label>From <input type="date" value={fromDay} onchange={from} /></label>
-			<label>To <input type="date" value={toDay} onchange={to} /></label>
-			<button class="button" type="button" onclick={clear}>Clear</button>
-		</form>
+		<details class="filters-fold">
+			<summary class="filters-summary">Filters</summary>
+			<form class="filters" aria-label="Audit filters" onsubmit={(e) => e.preventDefault()}>
+				<label>Kind
+					<select value={audit.filters.kinds?.[0] ?? ''} onchange={kind}>
+						<option value="">All</option>
+						{#each AUDIT_KINDS as k (k)}<option value={k}>{AUDIT_KIND_LABEL[k]}</option>{/each}
+					</select>
+				</label>
+				<label>Session
+					<input value={audit.filters.session_id ?? ''} onchange={(e) => text('session_id', e)} />
+				</label>
+				<label>Tool
+					<input value={audit.filters.tool ?? ''} onchange={(e) => text('tool', e)} />
+				</label>
+				<label>Class
+					<select value={audit.filters.decision_class ?? ''} onchange={decisionClass}>
+						<option value="">Any</option>
+						<option value="A">A</option>
+						<option value="B">B</option>
+						<option value="C">C</option>
+					</select>
+				</label>
+				<label>Decision
+					<input
+						value={audit.filters.decision ?? ''}
+						placeholder="success, refused, deny…"
+						onchange={(e) => text('decision', e)}
+					/>
+				</label>
+				<label>Approver
+					<input
+						value={audit.filters.approver ?? ''}
+						placeholder="phone, window, a device name…"
+						onchange={(e) => text('approver', e)}
+					/>
+				</label>
+				<label>Allowed by
+					<input value={audit.filters.allowed_by ?? ''} onchange={(e) => text('allowed_by', e)} />
+				</label>
+				<label>From <input type="date" value={fromDay} onchange={from} /></label>
+				<label>To <input type="date" value={toDay} onchange={to} /></label>
+				<button class="button" type="button" onclick={clear}>Clear</button>
+			</form>
+		</details>
 
 		{#if audit.error !== null}
 			<p class="error" role="alert">{audit.error}</p>
@@ -172,7 +175,7 @@
 		{/if}
 
 		<div class="exports">
-			<span class="hint">Export every row these filters match, with the chain check first</span>
+			<span class="hint">Export matching rows</span>
 			<div class="export-buttons">
 				<button class="button" type="button" onclick={() => exportAudit('csv')} disabled={audit.exporting}
 					>CSV</button
@@ -321,5 +324,16 @@
 	.path {
 		font-family: var(--font-mono);
 		word-break: break-all;
+	}
+
+	.filters-fold {
+		margin-bottom: var(--space-2);
+	}
+
+	.filters-summary {
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		cursor: pointer;
+		margin-bottom: var(--space-2);
 	}
 </style>

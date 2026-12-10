@@ -35,29 +35,22 @@
 	}
 </script>
 
-<h2 class="sub">Grok on the model list</h2>
+<h2 class="sub">Grok in model picker</h2>
 {#if onList !== null}
 	<p class="hint">
-		{modelLabel(onList, settings.presetLabels)} is on the model list. A new chat started on it
-		runs on the Grok CLI, whatever the engine above is set to.
+		{modelLabel(onList, settings.presetLabels)} is listed in the model picker.
 	</p>
 {:else}
-	<p class="hint">
-		Puts Grok beside your models in the picker. It uses the Grok CLI's own model and sign-in,
-		so there is no key or model to set here.
-	</p>
+	<p class="hint">Show Grok alongside your other models in the picker.</p>
 	<button
 		class="btn"
 		type="button"
 		disabled={busy || !settings.grokAvailable}
-		title={settings.grokAvailable ? "" : "The Grok CLI was not found on this computer"}
-		onclick={add}>Add Grok to your models</button
+		title={settings.grokAvailable ? "" : "Grok CLI not found"}
+		onclick={add}>Add Grok to models</button
 	>
-	{#if !settings.grokAvailable}
-		<p class="hint warn">
-			The Grok CLI was not found on this computer. Install Grok Build and run
-			<code>grok login</code> first.
-		</p>
+	{#if !settings.grokAvailable && settings.engine !== "grok"}
+		<p class="hint warn">Grok CLI not found. Install Grok Build and run <code>grok login</code>.</p>
 	{/if}
 	{#if problem}
 		<p class="hint warn" role="alert">{problem}</p>

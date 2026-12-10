@@ -143,18 +143,9 @@
 							>
 						{/each}
 					</div>
-					<p class="hint">
-						{#if settings.theme === 'system'}
-							System follows your OS appearance and changes with it.
-						{:else if settings.theme === 'light'}
-							Light uses the warm-paper palette regardless of the OS.
-						{:else}
-							Dark uses the warm-charcoal palette regardless of the OS.
-						{/if}
-					</p>
 					<SettingsBackground />
 					<div class="keep-running">
-						<p class="keep-title" id="{uid}-switch-1">Keep running when the window closes</p>
+						<p class="keep-title" id="{uid}-switch-1">Keep running in background</p>
 						<button
 							class="choice"
 							class:choice--active={settings.coworkerEnabled}
@@ -167,7 +158,7 @@
 							>{settings.coworkerEnabled ? 'On' : 'Off'}</button
 						>
 					</div>
-					<p class="hint" id="{uid}-switch-1-help">Off restores close = shutdown. Quit always shuts down.</p>
+					<p class="hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
 					<div class="keep-running">
 						<p class="keep-title" id="{uid}-switch-2">Hold-to-talk dictation</p>
 						<button
@@ -183,9 +174,7 @@
 						>
 					</div>
 					<p class="hint" id="{uid}-switch-2-help">
-						Off by default. No always-on mic. Hold the mic in the composer — OS dictation
-						when the system has it, or your configured voice.base_url endpoint. Works
-						with either engine; it only fills the draft.
+						Hold the mic button in the composer to dictate text.
 					</p>
 					<CuIndicatorToggles />
 				{:else if settings.section === 'devices'}
@@ -206,13 +195,9 @@
 					</div>
 					<p class="hint" id="{uid}-switch-3-help">
 						{#if settings.remoteBind}
-							Phones reach this computer over Tailscale at {settings.remoteBind}{settings.remotePort
-								? `:${settings.remotePort}`
-								: ''}. Off stops listening; paired phones stay paired and work again when
-							it is back on.
+							Listening at {settings.remoteBind}{settings.remotePort ? `:${settings.remotePort}` : ''}.
 						{:else}
-							Off by default. Pairing a phone turns it on, on this computer's Tailscale
-							address only.
+							Allow paired phones and devices to connect over Tailscale or LAN.
 						{/if}
 					</p>
 					{#if remoteManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
@@ -227,14 +212,9 @@
 						<PhonePermissions />
 					{/if}
 					{#if !onComputer}
-						<p class="hint">Pair or remove phones in Settings on the computer.</p>
+						<p class="hint">Manage paired devices from Settings on the computer.</p>
 						{#if settings.thisDeviceFullTrust}
-							<!-- TD-5441: said on the device itself, not only on the computer. -->
-							<p class="hint">
-								The computer gave this device full trust: it is treated like the computer's own
-								window, and can run anything on it. It ends when the computer takes it away or this
-								device is removed.
-							</p>
+							<p class="hint">This device has full trust on the paired computer.</p>
 						{/if}
 						<div class="keep-running">
 							<p class="keep-title">This device</p>
@@ -244,8 +224,8 @@
 						</div>
 						<p class="hint">
 							{remoteAttach.durable
-								? 'The address and key are saved on this device, encrypted. Forget clears them and disconnects.'
-								: 'This tab keeps the key until it closes. Forget clears it now and disconnects.'}
+								? 'Clears the saved encrypted key and disconnects.'
+								: 'Clears this tab’s key and disconnects.'}
 						</p>
 						{#if remoteAttach.storeNote !== null}
 							<p class="hint" role="status">{remoteAttach.storeNote}</p>

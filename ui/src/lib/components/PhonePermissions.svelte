@@ -36,15 +36,10 @@
 </script>
 
 <div class="block">
-	<p class="heading">What paired phones may change</p>
-	<p class="note">
-		Each of these is off until you turn it on here. A phone cannot turn one on.
-	</p>
+	<p class="heading">Paired phone permissions</p>
+	<p class="note">Phones cannot enable these themselves.</p>
 	{#if settings.remoteDevices.some((d) => d.full_trust === true)}
-		<!-- TD-5441: these switches do not narrow a device given full trust. -->
-		<p class="note">
-			A device with full trust can do all of these, whatever is switched on here.
-		</p>
+		<p class="note">Full-trust devices already have all of these.</p>
 	{/if}
 	{#if settings.phonePermissionsNewer}
 		<p class="note" role="status">
@@ -108,10 +103,10 @@
 					>Keep off</button
 				>
 				<button class="btn" type="button" onclick={() => turnOn(ONE_HOUR_SECONDS)}
-					>Turn on for 1 hour</button
+					>For 1 hour</button
 				>
 				<button class="btn btn--danger" type="button" onclick={() => turnOn(null)}
-					>Turn on until I turn it off</button
+					>Turn on</button
 				>
 			</div>
 		</div>

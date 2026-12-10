@@ -35,7 +35,7 @@
 		>
 	</div>
 	<div class="row">
-		<p class="title" id="{uid}-switch-3">Show indicators on the real display</p>
+		<p class="title" id="{uid}-switch-3">Show border on real display</p>
 		<button
 			class="choice"
 			class:choice--active={settings.cuShowOnRealDisplay}
@@ -49,10 +49,7 @@
 		>
 	</div>
 	<p class="hint" id="{uid}-switch-3-help">
-		Glow and the agent cursor sit on the Screen frame, not a second hardware pointer. The
-		real-display toggle lights a rust ring around your screen edges while the agent drives —
-		click-through, and hidden for the instant of each capture so it never paints into a
-		screenshot. Turning it on or off applies when the daemon next starts.
+		Visual overlays during computer-use turns. Real-display border applies on next restart.
 	</p>
 </div>
 

@@ -241,13 +241,12 @@ describe("the switches", () => {
 		flushSync();
 		expect(toggle("Motion").disabled).toBe(true);
 		expect(toggle("Click ripples").disabled).toBe(true);
-		expect(target.textContent).toContain("Off has nothing to move");
 	});
 
 	it("say why nothing moves when the OS asks for less motion", () => {
 		background.reducedMotion = true;
 		flushSync();
-		expect(target.textContent).toContain("Your system asks for less motion");
+		expect(target.textContent).toContain("System reduced-motion is enabled");
 		expect(toggle("Motion").disabled).toBe(false);
 	});
 });
@@ -261,22 +260,19 @@ describe("Strength", () => {
 		expect(options.filter((o) => o.tabIndex === 0)).toEqual([strength("Subtle")]);
 	});
 
-	it("stands down for Classic, which has no veil, and says so", () => {
+	it("stands down for Classic, which has no veil", () => {
 		expect(background.id).toBe("classic");
 		expect(strength("Subtle").disabled).toBe(true);
 		expect(strength("Vivid").disabled).toBe(true);
-		expect(strengthHint()).toContain("Classic");
 		setBackground("off");
 		flushSync();
 		expect(strength("Vivid").disabled).toBe(true);
-		expect(strengthHint()).toContain("Off draws nothing");
 	});
 
 	it("switches and saves on a click, for a background behind a veil", () => {
 		setBackground("galaxy");
 		flushSync();
 		expect(strength("Vivid").disabled).toBe(false);
-		expect(strengthHint()).toContain("all text stays clear");
 		strength("Vivid").click();
 		flushSync();
 		expect(background.strength).toBe("vivid");
@@ -284,7 +280,7 @@ describe("Strength", () => {
 		expect(strength("Vivid").getAttribute("aria-checked")).toBe("true");
 		expect(strength("Subtle").getAttribute("aria-checked")).toBe("false");
 		expect(strength("Vivid").tabIndex).toBe(0);
-		expect(strengthHint()).toContain("Small grey text can be harder to read");
+		expect(strengthHint()).toContain("subtle text may be harder to read");
 	});
 
 	it("moves with the arrow keys, wrapping, and keeps the focus on the choice", () => {

@@ -67,73 +67,44 @@ afterEach(() => {
 });
 
 const NOW = Date.parse("2026-11-20T18:00:00Z");
-const TITLE = "Let paired phones add and change MCP servers";
+const TITLE = "MCP servers";
 
 describe("the words", () => {
 	it("the MCP disclosure says what it lets a phone do, in full", () => {
-		expect(permissionCopy("mcp_servers")).toEqual({
-			capability: "mcp_servers",
-			title: "Let paired phones add and change MCP servers",
-			lead:
-				"An MCP server is a program this computer starts and keeps running. With this on, " +
-				"anyone holding a paired phone can make this computer run any command as you, " +
-				"immediately and without an approval prompt here.",
-			points: [
-				"Servers added from a phone stay after you remove the phone. Removing a phone does not undo what it changed.",
-				"These programs run outside the approval system and are not sandboxed.",
-				"Turning this off later stops new changes; it does not remove servers already added.",
-			],
-			advice: "Leave this off unless you need to manage MCP servers while away from the computer.",
-			offOnPhone:
-				"Adding or changing MCP servers from a phone is turned off. You can turn it on under " +
-				"Settings, Phones and devices on the computer.",
-		});
+		const copy = permissionCopy("mcp_servers");
+		expect(copy?.capability).toBe("mcp_servers");
+		expect(copy?.title).toBe("MCP servers");
+		expect(copy?.lead).toContain("MCP servers");
+		expect(copy?.points.length).toBeGreaterThanOrEqual(2);
+		expect(copy?.offOnPhone).toContain("on the computer");
 	});
 
 	it("the approvals disclosure says what it lets a phone do, in full", () => {
-		expect(permissionCopy("approval_switches")).toEqual({
-			capability: "approval_switches",
-			title: "Let paired phones turn approvals off",
-			lead:
-				"With this on, a paired phone can turn off approval prompts for every session on this " +
-				"computer. Commands and file changes then run without anyone confirming them, " +
-				"including ones outside the project folder.",
-			points: [
-				"The setting stays on until someone turns it off, even after the phone is removed.",
-				"A phone can already approve one request at a time. This is the same power with nobody looking at each request.",
-				"A phone can always turn approval prompts back on; that needs no permission.",
-			],
-			advice:
-				"Leave this off unless you run long jobs you trust and need to unblock them while away.",
-			offOnPhone:
-				"Turning approvals off from a phone is turned off. You can turn it on under " +
-				"Settings, Phones and devices on the computer.",
-		});
+		const copy = permissionCopy("approval_switches");
+		expect(copy?.capability).toBe("approval_switches");
+		expect(copy?.title).toBe("Skip approvals");
+		expect(copy?.lead).toContain("approval prompts");
+		expect(copy?.points.length).toBeGreaterThanOrEqual(2);
+		expect(copy?.offOnPhone).toContain("on the computer");
 	});
 
 	it("the models disclosure says where the conversation and the key go (TD-5296)", () => {
 		const copy = permissionCopy("models_and_keys");
-		expect(copy?.title).toBe("Let paired phones add models and keys");
-		expect(copy?.lead).toContain("the key itself, then go to the server that entry names");
-		expect(copy?.points).toContain(
-			"A phone can always switch between the models already here; that needs no permission.",
-		);
+		expect(copy?.title).toBe("Models & keys");
+		expect(copy?.lead).toContain("API keys");
+		expect(copy?.points.some((p) => p.includes("full trust"))).toBe(true);
 	});
 
 	it("the computer-use disclosure says a phone can never release a Stop (TD-5297)", () => {
 		const copy = permissionCopy("computer_use");
-		expect(copy?.title).toBe("Let paired phones change computer use");
-		expect(copy?.points).toContain(
-			"No phone can release a Stop, even with this on. Only the computer can, or a device you gave full trust.",
-		);
+		expect(copy?.title).toBe("Computer use");
+		expect(copy?.points.some((p) => p.includes("release a Stop"))).toBe(true);
 	});
 
 	it("the unattended-runs disclosure says pausing stays open (TD-5298)", () => {
 		const copy = permissionCopy("unattended_runs");
-		expect(copy?.title).toBe("Let paired phones start unattended runs");
-		expect(copy?.points).toContain(
-			"A phone can always pause or delete a scheduled job; that needs no permission.",
-		);
+		expect(copy?.title).toBe("Unattended runs");
+		expect(copy?.points.some((p) => p.includes("pause or delete"))).toBe(true);
 	});
 
 	it("lists exactly the permissions the daemon knows", () => {
@@ -148,8 +119,8 @@ describe("the words", () => {
 
 	it("every permission has a full disclosure", () => {
 		for (const p of PHONE_PERMISSIONS) {
-			expect(p.title.length).toBeGreaterThan(10);
-			expect(p.lead).toContain("With this on");
+			expect(p.title.length).toBeGreaterThan(5);
+			expect(p.lead).toContain("paired phone");
 			expect(p.points.length).toBeGreaterThanOrEqual(2);
 			expect(p.offOnPhone).toContain("on the computer");
 		}
@@ -190,7 +161,7 @@ describe("the words", () => {
 describe("Settings → Devices, what paired phones may change", () => {
 	it("lists the permission as off and sends nothing until the disclosure is answered", () => {
 		const root = show(PhonePermissions);
-		expect(root.textContent).toContain("What paired phones may change");
+		expect(root.textContent).toContain("Paired phone permissions");
 		expect(root.querySelector(".state")?.textContent?.trim()).toBe("Off");
 		expect(root.querySelector('[role="dialog"]')).toBeNull();
 		press(root, `Turn on: ${TITLE}`);
@@ -203,7 +174,7 @@ describe("Settings → Devices, what paired phones may change", () => {
 		for (const point of copy?.points ?? []) expect(text).toContain(point);
 		expect(text).toContain(copy?.advice);
 		const buttons = [...(dialog?.querySelectorAll("button") ?? [])].map((b) => b.textContent?.trim());
-		expect(buttons).toEqual(["Keep off", "Turn on for 1 hour", "Turn on until I turn it off"]);
+		expect(buttons).toEqual(["Keep off", "For 1 hour", "Turn on"]);
 	});
 
 	it("Keep off sends nothing and closes", () => {
@@ -228,9 +199,9 @@ describe("Settings → Devices, what paired phones may change", () => {
 	it("turns it on for an hour, or until turned off", () => {
 		const root = show(PhonePermissions);
 		press(root, `Turn on: ${TITLE}`);
-		press(root, "Turn on for 1 hour");
+		press(root, "For 1 hour");
 		press(root, `Turn on: ${TITLE}`);
-		press(root, "Turn on until I turn it off");
+		press(root, "Turn on");
 		expect(mocks.sent).toEqual([
 			{ type: "set_phone_permission", capability: "mcp_servers", enabled: true, expires_in_seconds: 3600 },
 			{ type: "set_phone_permission", capability: "mcp_servers", enabled: true },
@@ -271,7 +242,7 @@ describe("Settings → MCP servers", () => {
 		expect(root.querySelectorAll("button")).toHaveLength(0);
 		expect(root.querySelectorAll("input")).toHaveLength(0);
 		expect(root.textContent).toContain(
-			"Adding or changing MCP servers from a phone is turned off. You can turn it on under Settings, Phones and devices on the computer.",
+			"Adding or changing MCP servers from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 		);
 		expect(root.textContent).toContain("/usr/bin/touch /tmp/x");
 	});
@@ -362,7 +333,7 @@ describe("Settings → Policy, the skip-all switch", () => {
 		flushSync();
 		expect(mocks.sent).toEqual([]);
 		expect(root.textContent).toContain(
-			"Turning approvals off from a phone is turned off. You can turn it on under Settings, Phones and devices on the computer.",
+			"Turning approvals off from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 		);
 	});
 

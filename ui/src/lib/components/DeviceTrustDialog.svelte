@@ -36,16 +36,19 @@
 	<div class="card">
 		<h2 class="title">{copy.title}</h2>
 		<p class="body">{copy.lead}</p>
-		<ul class="points" aria-label="What full trust allows">
-			{#each FULL_TRUST_ACTS as act (act.key)}
-				<li>{act.words}</li>
-			{/each}
-		</ul>
 		<ul class="points notes">
 			{#each copy.points as point (point)}
 				<li>{point}</li>
 			{/each}
 		</ul>
+		<details class="acts-fold">
+			<summary class="acts-summary">All permitted actions ({FULL_TRUST_ACTS.length})</summary>
+			<ul class="points" aria-label="What full trust allows">
+				{#each FULL_TRUST_ACTS as act (act.key)}
+					<li>{act.words}</li>
+				{/each}
+			</ul>
+		</details>
 		<p class="body">{copy.advice}</p>
 		<div class="actions">
 			<!-- svelte-ignore a11y_autofocus -->
@@ -137,5 +140,15 @@
 	.btn--danger {
 		color: var(--color-err);
 		border-color: var(--color-err);
+	}
+
+	.acts-fold {
+		font-size: var(--text-xs);
+	}
+
+	.acts-summary {
+		color: var(--color-ink-secondary);
+		cursor: pointer;
+		margin-bottom: var(--space-2);
 	}
 </style>

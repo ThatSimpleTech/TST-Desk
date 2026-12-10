@@ -87,11 +87,7 @@
 </script>
 
 {#if settings.presets.length > 0}
-	<h3 class="heading">What you have added</h3>
-	<p class="hint">
-		Duplicate one to try a variation without changing the original. Removing one deletes no key,
-		and a chat already using it keeps it until you switch that chat.
-	</p>
+	<h3 class="heading">Your models</h3>
 	<ul class="list" aria-label="Your models">
 		{#each settings.presets as name (name)}
 			<li class="row">
@@ -129,7 +125,7 @@
 					<div class="text">
 						<span class="name">{label(name)}</span>
 						{#if name === settings.activePreset}
-							<span class="tag">New chats use this</span>
+							<span class="tag">Default</span>
 						{/if}
 						{#if modelDescription(name, settings.presetDescriptions)}
 							<span class="sub">{modelDescription(name, settings.presetDescriptions)}</span>

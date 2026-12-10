@@ -38,7 +38,11 @@
 </script>
 
 {#if !settings.githubEnabled}
-	<p class="hint">{OFF}</p>
+	<p class="hint">GitHub is off until configured.</p>
+	<details class="setup-fold">
+		<summary class="setup-summary">Setup guide</summary>
+		<p class="hint">{OFF}</p>
+	</details>
 {:else if settings.githubPhase === 'pending'}
 	<p class="code">{settings.githubUserCode}</p>
 	<div class="actions">
@@ -104,5 +108,15 @@
 		font-size: var(--text-sm);
 		color: var(--color-ok);
 		margin: 0;
+	}
+
+	.setup-fold {
+		margin-top: var(--space-2);
+	}
+
+	.setup-summary {
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		cursor: pointer;
 	}
 </style>

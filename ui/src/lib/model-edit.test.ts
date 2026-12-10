@@ -226,8 +226,8 @@ describe("Settings → Model", () => {
 		emit(LOCAL_ROLES);
 		const brain = root.querySelector<HTMLInputElement>('input[aria-label="Brain model"]')!;
 		expect(brain.value).toBe("");
-		expect(brain.placeholder).toBe("discovered from the endpoint");
-		expect(root.textContent).toContain("Active model Hosted");
+		expect(brain.placeholder).toBe("auto-discovered");
+		expect(root.textContent).toContain("Default: Hosted");
 		expect(mocks.sent.some((m) => m.type === "set_preset" || m.type === "switch_preset")).toBe(
 			false,
 		);
@@ -237,7 +237,7 @@ describe("Settings → Model", () => {
 		const root = open();
 		choose(root, "grok");
 		emit({ ...LOCAL_ROLES, preset: "grok", tier_slugs: {}, tier_cards: {} } as DaemonEventUnion);
-		expect(root.textContent).toContain("Grok runs on the Grok CLI");
+		expect(root.textContent).toContain("Grok uses the Grok CLI's own model");
 		expect(root.querySelector('input[aria-label="Brain model"]')).toBeNull();
 	});
 

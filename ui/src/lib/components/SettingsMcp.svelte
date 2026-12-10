@@ -105,10 +105,7 @@
 </script>
 
 <p class="hint">
-	Listed servers load from your config.yaml. Command is argv tokens only. A server's API key or
-	token goes in the keychain: name it (an env var for stdio, a header such as Authorization for
-	http) and save. Only that server gets it, and the value is never shown again. Removing a server
-	deletes its stored values. Changes apply to new sessions.
+	MCP servers available to new sessions. Secrets are stored in the OS keychain.
 </p>
 
 {#if settings.mcpServers.length === 0}
@@ -155,28 +152,6 @@
 		{/each}
 		{#if canManage}
 		<ManagedScope held={held(server.id)}>
-		<label class="field">
-			<span class="field-name">{server.transport === "stdio" ? "Env var" : "Header"}</span>
-			<input
-				class="input"
-				type="text"
-				autocomplete="off"
-				value={secretNames[server.id] ?? ""}
-				placeholder={server.transport === "stdio" ? "GITHUB_TOKEN" : "Authorization"}
-				oninput={(e) => (secretNames[server.id] = e.currentTarget.value)}
-			/>
-		</label>
-		<label class="field">
-			<span class="field-name">Value</span>
-			<input
-				class="input"
-				type="password"
-				autocomplete="off"
-				value={secretValues[server.id] ?? ""}
-				placeholder={server.transport === "stdio" ? "Paste token" : "Bearer …"}
-				oninput={(e) => (secretValues[server.id] = e.currentTarget.value)}
-			/>
-		</label>
 		<div class="actions">
 			<button
 				class="btn"
@@ -188,12 +163,6 @@
 				onclick={() => setMcpServerEnabled(server.id, !server.enabled)}
 				>{server.enabled ? "On" : "Off"}</button
 			>
-			<button
-				class="btn"
-				type="button"
-				disabled={!canSaveSecret(server.id)}
-				onclick={() => saveSecret(server.id)}>Save to keychain</button
-			>
 			<ConfirmButton
 				label="Remove"
 				question={`Remove the MCP server ${server.id}?`}
@@ -201,6 +170,39 @@
 				onconfirm={() => deleteMcpServer(server.id)}
 			/>
 		</div>
+		<details class="secret-fold">
+			<summary class="secret-summary">Add key / token</summary>
+			<label class="field">
+				<span class="field-name">{server.transport === "stdio" ? "Env var" : "Header"}</span>
+				<input
+					class="input"
+					type="text"
+					autocomplete="off"
+					value={secretNames[server.id] ?? ""}
+					placeholder={server.transport === "stdio" ? "GITHUB_TOKEN" : "Authorization"}
+					oninput={(e) => (secretNames[server.id] = e.currentTarget.value)}
+				/>
+			</label>
+			<label class="field">
+				<span class="field-name">Value</span>
+				<input
+					class="input"
+					type="password"
+					autocomplete="off"
+					value={secretValues[server.id] ?? ""}
+					placeholder={server.transport === "stdio" ? "Paste token" : "Bearer …"}
+					oninput={(e) => (secretValues[server.id] = e.currentTarget.value)}
+				/>
+			</label>
+			<div class="actions">
+				<button
+					class="btn"
+					type="button"
+					disabled={!canSaveSecret(server.id)}
+					onclick={() => saveSecret(server.id)}>Save to keychain</button
+				>
+			</div>
+		</details>
 		</ManagedScope>
 		{:else}
 			<p class="meta state">{server.enabled ? "On" : "Off"}</p>
@@ -395,5 +397,15 @@
 		color: var(--color-on-accent);
 		background: var(--color-accent);
 		border-color: var(--color-accent);
+	}
+
+	.secret-fold {
+		margin-top: var(--space-2);
+	}
+
+	.secret-summary {
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		cursor: pointer;
 	}
 </style>

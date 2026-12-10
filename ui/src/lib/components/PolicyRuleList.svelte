@@ -58,10 +58,7 @@
 	<div>
 		<p class="skip-title" id="{uid}-switch-1">Dangerously skip permissions</p>
 		<p class="hint" id="{uid}-switch-1-help">
-			Skip everything. Every ask runs, including shell and Class C.
-			Caps do not pause. A never rule still refuses. The filesystem
-			boundary still blocks steering-file writes through the fs tools.
-			The classifier and the ledger still run.
+			Run tool calls without asking (explicit never rules still block).
 		</p>
 	</div>
 	<button
@@ -112,9 +109,7 @@
 	<div>
 		<p class="skip-title" id="{uid}-switch-2">Load global memory</p>
 		<p class="hint" id="{uid}-switch-2-help">
-			When on, notes in ~/.tstdesk/memory/ load after this folder's
-			memory. Off never reads that directory. Those files are never
-			committed here.
+			Include personal memory notes from ~/.tstdesk/memory/.
 		</p>
 	</div>
 	<button

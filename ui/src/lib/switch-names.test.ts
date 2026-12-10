@@ -88,7 +88,7 @@ describe("settings switches", () => {
 		);
 		expect(skip).toBeDefined();
 		const help = document.getElementById(skip!.getAttribute("aria-describedby") ?? "");
-		expect(help?.textContent).toContain("Every ask runs, including shell and Class C");
+		expect(help?.textContent).toContain("Run tool calls without asking");
 	});
 });
 

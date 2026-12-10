@@ -205,7 +205,7 @@ describe("Phones and devices", () => {
 		unmount(component!);
 		settings.remoteDevices = [{ ...PHONE, full_trust: true }];
 		root = show(PhonePermissions);
-		expect(root.textContent).toContain("A device with full trust can do all of these");
+		expect(root.textContent).toContain("Full-trust devices already have all of these");
 	});
 });
 
@@ -245,7 +245,7 @@ describe("this device's own trust", () => {
 });
 
 describe("a phone's own Settings", () => {
-	const MCP_OFF = "Adding or changing MCP servers from a phone is turned off.";
+	const MCP_OFF = "Adding or changing MCP servers from a phone is off.";
 
 	it("says it holds full trust and opens the MCP page and trusted folders", () => {
 		const stop = startSettings();
@@ -253,10 +253,9 @@ describe("a phone's own Settings", () => {
 			openSettings("devices");
 			const root = show(SettingsPane);
 			emit({ this_device_full_trust: false });
-			expect(root.textContent).not.toContain("The computer gave this device full trust");
+			expect(root.textContent).not.toContain("This device has full trust");
 			emit({ this_device_full_trust: true });
-			expect(root.textContent).toContain("The computer gave this device full trust");
-			expect(root.textContent).toContain("can run anything on it");
+			expect(root.textContent).toContain("This device has full trust");
 			openSettings("mcp");
 			flushSync();
 			expect(root.textContent).not.toContain(MCP_OFF);
