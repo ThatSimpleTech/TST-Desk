@@ -51,6 +51,9 @@ async function snap(region: string, root: Locator): Promise<void> {
 
 test("opens a workspace and gets a mock reply", async () => {
 	await snap("chat", page.getByRole("region", { name: "Chat pane" }));
+	// Right inspector pane starts collapsed by default on desktop; one click opens it.
+	await expect(page.getByRole("tablist", { name: "Right pane views" })).toHaveCount(0);
+	await page.getByRole("button", { name: "Show activity pane" }).click();
 	await snap("tabs", page.getByRole("tablist", { name: "Right pane views" }));
 	await runCommand(page, "New session");
 	const composer = page.getByRole("textbox", { name: "Message composer" });
@@ -438,7 +441,7 @@ test("walks every settings section and its enabled controls", async () => {
 	];
 	for (const section of sections) {
 		await dialog.getByRole("button", { name: section, exact: true }).click();
-		await expect(dialog.getByRole("heading", { name: section })).toBeVisible();
+		await expect(dialog.getByRole("heading", { name: section, exact: true })).toBeVisible();
 		if (section === "Budget") {
 			// Saving a number is what puts "of $…" on the title bar.
 			await dialog.getByRole("textbox", { name: "Spend" }).fill("5");
@@ -447,7 +450,7 @@ test("walks every settings section and its enabled controls", async () => {
 			await expect(page.getByText(/^of \$5/)).toBeVisible();
 		}
 		if (section === "GitHub") {
-			await expect(dialog.getByText("GitHub is off until config.yaml")).toBeVisible();
+			await expect(dialog.getByText("GitHub is off until configured.")).toBeVisible();
 		}
 		if (section === "MCP servers") await addWalkServer(dialog);
 		const content = dialog.locator(".content");
@@ -623,6 +626,7 @@ async function addWalkServer(dialog: Locator): Promise<void> {
 /** The token goes to the keychain and is never shown again (TD-5110). */
 async function saveWalkSecret(dialog: Locator): Promise<void> {
 	const token = "walk-token-5110-Zx8q";
+	await dialog.getByText("Add key / token", { exact: true }).click();
 	const value = dialog.getByPlaceholder("Paste token", { exact: true });
 	await expect(value).toHaveAttribute("type", "password");
 	await dialog.getByPlaceholder("GITHUB_TOKEN", { exact: true }).fill("WALK_TOKEN");
@@ -689,11 +693,11 @@ async function walkModelCatalog(dialog: Locator): Promise<void> {
 
 const CATALOG_ROW = /^(Duplicate|Rename|Remove) .+$/;
 
-// "Add Grok to your models" (TD-5258) is held where the Grok CLI is not
+// "Add Grok to models" (TD-5258) is held where the Grok CLI is not
 // installed, which is CI, and live on a developer's machine that has it. A
 // click there would add an entry the Model section's census does not expect,
 // so the walk leaves it alone; grok-on-picker.test.ts presses it.
-const GROK_ADD = /^Add Grok to your models$/;
+const GROK_ADD = /^Add Grok to models$/;
 
 // A phone permission (TD-5279) is switched on through its disclosure. The
 // walk must not open one and then press whatever button comes next: that
