@@ -27,7 +27,7 @@
 		"B",
 		"C",
 		"Close",
-		"Open the full ledger"
+		"Open ledger"
 	],
 	"doctor": [
 		"Close",
@@ -88,39 +88,19 @@
 		"Close"
 	],
 	"scheduled-form": [
-		"/Users/me/holidays.ics",
-		"Always run Skip if more than 30 min late Skip if more than 1 h late Skip if more than 2 h late Skip if more than 6 h late",
 		"Browse…",
 		"Create",
-		"Default 5 min 10 min 15 min 30 min 60 min",
-		"None",
-		"None 1 2 3",
 		"Parse",
-		"Save as template",
-		"Start from template",
-		"Use current Native Grok",
-		"Use current walk-fast walk-main walk-team",
 		"every 2 hours in /home/me/proj summarize the inbox deliver to slack",
-		"holiday|PTO|OOO",
 		"weekdays at 7:45",
 		"window slack ntfy email",
 		"~/Documents/project"
 	],
 	"scheduled-list": [
-		"/Users/me/holidays.ics",
-		"Always run Skip if more than 30 min late Skip if more than 1 h late Skip if more than 2 h late Skip if more than 6 h late",
 		"Browse…",
 		"Create",
-		"Default 5 min 10 min 15 min 30 min 60 min",
-		"None",
-		"None 1 2 3",
 		"Parse",
-		"Save as template",
-		"Start from template",
-		"Use current Native Grok",
-		"Use current walk-fast walk-main walk-team",
 		"every 2 hours in /home/me/proj summarize the inbox deliver to slack",
-		"holiday|PTO|OOO",
 		"weekdays at 7:45",
 		"window slack ntfy email",
 		"~/Documents/project"
@@ -204,20 +184,17 @@
 		"toggle"
 	],
 	"settings:Engine": [
-		"Add Grok to your models",
-		"Grok Build Spawns your installed grok CLI over ACP. The CLI stays the engine — this window is a viewer. Auth stays in ~/.grok.",
-		"TST native The built-in three-tier loop. Uses your OpenAI-compatible presets and keys."
+		"Add Grok to models",
+		"Grok Build Runs your local grok CLI as the engine.",
+		"TST native Built-in agent loop using your configured models and keys."
 	],
 	"settings:GitHub": [],
 	"settings:MCP servers": [
 		"Add argument",
 		"Add server",
-		"GITHUB_TOKEN",
 		"Paste JSON",
-		"Paste token",
 		"Remove",
 		"Remove the MCP server walk",
-		"Save to keychain",
 		"example",
 		"http",
 		"npx",
@@ -226,36 +203,25 @@
 	],
 	"settings:Model": [
 		"Add a model",
-		"Brain context window",
-		"Brain model",
-		"Brain opens every message",
 		"Duplicate Fast",
 		"Duplicate Main",
 		"Duplicate Walk team",
-		"Give this role its own entry",
 		"How models work",
-		"Model to edit",
-		"None (no key) OpenRouter",
-		"Refresh from servers",
 		"Remove Fast",
 		"Remove Main",
 		"Remove Walk team",
 		"Rename Fast",
 		"Rename Main",
-		"Rename Walk team",
-		"Validator context window",
-		"Validator model",
-		"Worker context window",
-		"Worker model"
+		"Rename Walk team"
 	],
 	"settings:Phones and devices": [
 		"Older way: token",
 		"Pair A Phone",
-		"Turn on: Let paired phones add and change MCP servers",
-		"Turn on: Let paired phones add models and keys",
-		"Turn on: Let paired phones change computer use",
-		"Turn on: Let paired phones start unattended runs",
-		"Turn on: Let paired phones turn approvals off",
+		"Turn on: Computer use",
+		"Turn on: MCP servers",
+		"Turn on: Models & keys",
+		"Turn on: Skip approvals",
+		"Turn on: Unattended runs",
 		"toggle"
 	],
 	"settings:Policy": [

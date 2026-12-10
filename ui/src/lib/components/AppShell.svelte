@@ -305,12 +305,19 @@
 			offQuickEntryPermission = off;
 		});
 		const mq = window.matchMedia(narrowMediaQuery());
+		let restoreRightPane = false;
 		const syncNarrow = () => {
 			const next = mq.matches;
 			if (next !== narrow) {
 				narrow = next;
 				showRail = false;
-				if (next) setRightPaneOpen(false);
+				if (next) {
+					restoreRightPane = rightPane.open;
+					setRightPaneOpen(false);
+				} else if (restoreRightPane) {
+					setRightPaneOpen(true);
+					restoreRightPane = false;
+				}
 			}
 		};
 		syncNarrow();
