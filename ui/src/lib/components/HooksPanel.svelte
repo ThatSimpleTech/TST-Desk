@@ -15,9 +15,9 @@
 		<p class="note" role="status">{note}</p>
 	{/if}
 	{#if !hooksView.loaded}
-		<EmptyState icon="terminal" body="No hooks loaded yet." />
+		<EmptyState icon="terminal" title="No hooks loaded" />
 	{:else if hooksView.hooks.length === 0}
-		<EmptyState icon="terminal" body="No hooks. Add them under hooks: in config.yaml." />
+		<EmptyState icon="terminal" title="No hooks configured" />
 	{:else}
 		<ul class="hooks" aria-label="Active hooks">
 			{#each hooksView.hooks as hook (hook.id)}

@@ -31,12 +31,15 @@
 	let {
 		message,
 		first = false,
+		showAuthor = false,
 		turnLive = false,
 		onretry,
 	}: {
 		message: ChatMessage;
 		/** First row of the conversation: suppresses the turn hairline. */
 		first?: boolean;
+		/** Only print the per-reply model header when the model changed mid-chat. */
+		showAuthor?: boolean;
 		/** A turn is in flight: retry stands down (TD-1606). */
 		turnLive?: boolean;
 		onretry?: () => void;
@@ -137,8 +140,7 @@
 		<NoticeRow {message} />
 	{:else if message.role === "assistant"}
 		<div class="assistant-msg">
-			<!-- JOURNEY1-10: who wrote this reply, as the daemon said. -->
-			{#if message.author}<p class="author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
+			{#if showAuthor && message.author}<p class="author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
 			<!-- TD-1902: thinking above the answer, folded. -->
 			{#if hasReasoning(message)}<ReasoningBlock {message} />{/if}
 			{#if parts !== undefined && parts.length > 0}
@@ -206,52 +208,61 @@
 			{/if}
 		</div>
 	{:else}
-		<div class="bubble">
-			{#if editing}
-				<textarea
-					class="edit"
-					aria-label="Edit message"
-					bind:value={editDraft}
-					onkeydown={(e) => {
-						if (composing(e)) return;
-						if (e.key === 'Enter' && !e.shiftKey) {
-							e.preventDefault();
-							commitEdit();
-						}
-						if (e.key === 'Escape') {
-							e.preventDefault(); // the edit box is the layer (TD-5406)
-							editing = false;
-						}
-					}}
-				></textarea>
-				{#if message.turnId !== undefined}
-					<label class="restore-too">
-						<input type="checkbox" bind:checked={restoreToo} />
-						Restore files to here too
-					</label>
+		<div class="user-wrap">
+			<div class="bubble">
+				{#if editing}
+					<textarea
+						class="edit"
+						aria-label="Edit message"
+						bind:value={editDraft}
+						onkeydown={(e) => {
+							if (composing(e)) return;
+							if (e.key === 'Enter' && !e.shiftKey) {
+								e.preventDefault();
+								commitEdit();
+							}
+							if (e.key === 'Escape') {
+								e.preventDefault(); // the edit box is the layer (TD-5406)
+								editing = false;
+							}
+						}}
+					></textarea>
+					{#if message.turnId !== undefined}
+						<label class="restore-too">
+							<input type="checkbox" bind:checked={restoreToo} />
+							Restore files to here too
+						</label>
+					{/if}
+					<div class="edit-actions">
+						<button class="action" type="button" onclick={commitEdit}>Save</button>
+						<button class="action" type="button" onclick={() => (editing = false)}>Cancel</button>
+					</div>
+				{:else if message.text !== ""}
+					<!-- CHAT-04: your own words exactly as you typed and sent them. Not
+					     markdown: Vec<String>, a leading #, __init__.py and line breaks
+					     all stay as they are. Svelte escapes it, so nothing in it runs. -->
+					<p class="user-text">{message.text}</p>
 				{/if}
-				<div class="edit-actions">
-					<button class="action" type="button" onclick={commitEdit}>Save</button>
-					<button class="action" type="button" onclick={() => (editing = false)}>Cancel</button>
-				</div>
-			{:else if message.text !== ""}
-				<!-- CHAT-04: your own words exactly as you typed and sent them. Not
-				     markdown: Vec<String>, a leading #, __init__.py and line breaks
-				     all stay as they are. Svelte escapes it, so nothing in it runs. -->
-				<p class="user-text">{message.text}</p>
-			{/if}
-			<!-- A row with no number (a chat whose history could not be lined up,
-			     TD-5201) offers only what goes by its turn id: Edit, a branch switch
-			     and Summarize from here name the turn by its number. -->
+				{#if message.attachments !== undefined}
+					<!-- TD-1709: the row shows what went with it. No remove control —
+					     a message already sent cannot lose a file it carried. -->
+					<div class="sent-attachments">
+						<AttachmentChips chips={message.attachments} label="Files sent with this message" />
+					</div>
+				{/if}
+			</div>
+			<!-- Compact hover/focus icon toolbar matching assistant actions; branch
+			     pager stays visible whenever siblings exist. -->
 			{#if !editing && (message.userIndex !== undefined || message.turnId !== undefined)}
-				<div class="branch">
-					{#if message.userIndex !== undefined}
-						{#if (message.siblingCount ?? 1) > 1}
+				<div class="user-bar">
+					{#if message.userIndex !== undefined && (message.siblingCount ?? 1) > 1}
+						<span class="branch-pager">
 							<button
 								class="action"
 								type="button"
 								disabled={turnLive || (message.siblingIndex ?? 0) <= 0}
 								aria-label="Previous branch"
+								title="Previous branch"
 								onclick={() =>
 									setBranch(message.userIndex!, (message.siblingIndex ?? 0) - 1)}
 							>
@@ -266,48 +277,50 @@
 								disabled={turnLive ||
 									(message.siblingIndex ?? 0) + 1 >= (message.siblingCount ?? 1)}
 								aria-label="Next branch"
+								title="Next branch"
 								onclick={() =>
 									setBranch(message.userIndex!, (message.siblingIndex ?? 0) + 1)}
 							>
 								<Icon name="chevron-right" size={14} />
 							</button>
+						</span>
+					{/if}
+					<span class="user-actions">
+						{#if message.userIndex !== undefined}
+							<button
+								class="action"
+								type="button"
+								disabled={turnLive}
+								title="Edit message"
+								aria-label="Edit message"
+								onclick={startEdit}
+							>
+								<Icon name="pencil" size={14} />
+							</button>
+							<button
+								class="action"
+								type="button"
+								disabled={turnLive}
+								title="Summarize from here — condense earlier messages in model context"
+								aria-label="Summarize from here"
+								onclick={() => requestCompact("", message.userIndex)}
+							>
+								<Icon name="compress" size={14} />
+							</button>
 						{/if}
-						<button
-							class="action"
-							type="button"
-							disabled={turnLive}
-							aria-label="Edit message"
-							onclick={startEdit}>Edit</button
-						>
-						<!-- TD-5109: the model's copy shrinks; this window keeps
-						     showing every message. -->
-						<button
-							class="action"
-							type="button"
-							disabled={turnLive}
-							title="Swap this message and everything after it for a short summary in the model's context. The chat here still shows them."
-							onclick={() => requestCompact("", message.userIndex)}>Summarize from here</button
-						>
-					{/if}
-					<!-- TD-5125: the files only; the conversation stays. The dialog
-					     shows what goes before anything is written. -->
-					{#if message.turnId !== undefined}
-						<button
-							class="action"
-							type="button"
-							disabled={turnLive}
-							title="Put back the files the agent changed after this message. You see what it undoes first."
-							onclick={() => openRestore(message.turnId!, message.userIndex ?? null)}
-							>Restore files to here</button
-						>
-					{/if}
-				</div>
-			{/if}
-			{#if message.attachments !== undefined}
-				<!-- TD-1709: the row shows what went with it. No remove control —
-				     a message already sent cannot lose a file it carried. -->
-				<div class="sent-attachments">
-					<AttachmentChips chips={message.attachments} label="Files sent with this message" />
+						{#if message.turnId !== undefined}
+							<button
+								class="action"
+								type="button"
+								disabled={turnLive}
+								title="Restore files to here — previews changes first"
+								aria-label="Restore files to here"
+								onclick={() => openRestore(message.turnId!, message.userIndex ?? null)}
+							>
+								<Icon name="history" size={14} />
+							</button>
+						{/if}
+					</span>
 				</div>
 			{/if}
 		</div>
@@ -387,8 +400,15 @@
 		color: var(--color-ink-muted);
 	}
 
-	.bubble {
+	.user-wrap {
+		display: flex;
+		flex-direction: column;
+		align-items: flex-end;
 		max-width: 80%;
+	}
+
+	.bubble {
+		max-width: 100%;
 		padding: var(--space-2) var(--space-4);
 		border-radius: var(--radius-lg);
 		border-bottom-right-radius: var(--radius-sm);
@@ -398,9 +418,38 @@
 		line-height: var(--leading-normal);
 	}
 
+	.user-bar {
+		display: flex;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--space-1);
+		min-height: calc(var(--space-6) + var(--space-1));
+		margin-top: var(--space-1);
+	}
 
+	.branch-pager,
+	.user-actions {
+		display: inline-flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
 
+	.user-actions {
+		opacity: 0;
+		transition: opacity var(--transition-fast);
+	}
 
+	.user-wrap:hover .user-actions,
+	.user-wrap:focus-within .user-actions {
+		opacity: 1;
+	}
+
+	@media (hover: none) {
+		.actions,
+		.user-actions {
+			opacity: 0.75;
+		}
+	}
 
 	.edit {
 		width: 100%;
@@ -413,8 +462,7 @@
 		padding: var(--space-2);
 	}
 
-	.edit-actions,
-	.branch {
+	.edit-actions {
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;

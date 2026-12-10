@@ -21,6 +21,8 @@ import {
 	starredToggle,
 	emptyRowsCopy,
 	groupRowsByRecency,
+	groupRowsForRail,
+	RECENT_LIMIT,
 	DELETE_CONFIRM,
 	MOVE_HINT,
 	attentionCount,
@@ -477,5 +479,44 @@ describe("keyboard order", () => {
 		expect(sessionIdAtSlot(order, 5)).toBeNull();
 		expect(sessionIdAtSlot(order, 0)).toBeNull();
 		expect(sessionIdAtSlot(order, 1.5)).toBeNull();
+	});
+});
+
+describe("groupRowsForRail (Recent + Show all)", () => {
+	const make = (n: number, starred = false) => ({
+		sessionId: `s${n}`,
+		updatedAt: `2026-12-0${Math.max(1, 9 - n)}T12:00:00Z`,
+		starred,
+	});
+
+	it("shows Starred and only the latest Recent chats by default", () => {
+		const rows = [make(0, true), ...Array.from({ length: 8 }, (_, i) => make(i + 1))];
+		const res = groupRowsForRail(rows);
+		expect(res.groups.map((g) => g.label)).toEqual(["Starred", "Recent"]);
+		expect(res.groups[0].rows).toHaveLength(1);
+		expect(res.groups[1].rows).toHaveLength(RECENT_LIMIT);
+		expect(res.hiddenCount).toBe(8 - RECENT_LIMIT);
+		expect(res.canCollapse).toBe(true);
+	});
+
+	it("keeps an older active session visible in Recent", () => {
+		const rows = Array.from({ length: 8 }, (_, i) => make(i + 1));
+		const res = groupRowsForRail(rows, { activeId: "s8" });
+		expect(res.groups).toHaveLength(1);
+		expect(res.groups[0].label).toBe("Recent");
+		expect(res.groups[0].rows.map((r) => r.sessionId)).toContain("s8");
+		expect(res.hiddenCount).toBe(8 - RECENT_LIMIT - 1);
+	});
+
+	it("expands into full recency groups when showAll or filtering is set", () => {
+		const rows = Array.from({ length: 8 }, (_, i) => make(i + 1));
+		const all = groupRowsForRail(rows, { showAll: true, nowMs: Date.parse("2026-12-09T18:00:00Z") });
+		expect(all.hiddenCount).toBe(0);
+		expect(all.canCollapse).toBe(true);
+		expect(all.groups.reduce((n, g) => n + g.rows.length, 0)).toBe(8);
+
+		const filtered = groupRowsForRail(rows, { filtering: true });
+		expect(filtered.hiddenCount).toBe(0);
+		expect(filtered.canCollapse).toBe(false);
 	});
 });

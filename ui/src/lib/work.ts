@@ -29,9 +29,7 @@ export interface WorkStack {
 }
 
 /** Empty-state copy. Distinct from the Files pane so the two are not clones. */
-export const WORK_EMPTY_COPY =
-	"This stack fills as the agent writes. Each write lands here to review — " +
-	"path, line counts, and a click to open it in your editor.";
+export const WORK_EMPTY_COPY = "Writes appear here as the agent edits.";
 
 /** Flatten the Files fold into a write stack, newest first. */
 export function stackSessionWrites(entries: readonly TimelineEntry[]): WorkStack {

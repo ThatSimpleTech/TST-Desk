@@ -89,11 +89,7 @@
 
 <div class="pane">
 	{#if entries.length === 0}
-		<EmptyState
-			icon="clock"
-			title="No activity yet"
-			body="Tool calls, approvals and decisions land here as the agent works, grouped by turn with what each one took and cost."
-		/>
+		<EmptyState icon="clock" title="No activity yet" />
 	{:else}
 		<div class="bar">
 			<div class="chips" role="group" aria-label="Filter activity">
@@ -107,7 +103,7 @@
 						onclick={() => pick(chip.id)}
 					>
 						{chip.label}
-						{#if chip.id !== 'all'}
+						{#if chip.id !== 'all' && counts[chip.id] > 0}
 							<span class="chip-count">{counts[chip.id]}</span>
 						{/if}
 					</button>

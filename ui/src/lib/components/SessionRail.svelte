@@ -32,7 +32,7 @@
 		attentionCount,
 		attentionHint,
 		emptyRowsCopy,
-		groupRowsByRecency,
+		groupRowsForRail,
 		railSections,
 		starredToggle
 	} from '../rail';
@@ -139,9 +139,19 @@
 	}
 
 	let rows = $derived(visibleRows());
-	// Rows fall under Today / Yesterday / This week / Earlier (starred first):
-	// a list of sessions is read by when, and the grouping is pure (rail.ts).
-	let groups = $derived(groupRowsByRecency(rows));
+	let showAll = $state(false);
+	let filtering = $derived(sessions.filter.trim() !== '');
+	// Show Starred + compact Recent section by default; older chats stay one click away.
+	let display = $derived(
+		groupRowsForRail(rows, {
+			showAll,
+			activeId: chat.sessionId,
+			filtering,
+			archivedView: sessions.showArchived,
+			starredOnly: sessions.showStarredOnly,
+		})
+	);
+	let groups = $derived(display.groups);
 	// TD-5015: once another computer is paired the list splits into one
 	// block per computer, this one first (a phone names it after its hub).
 	// With none, `paired` is false and the markup below is the old list.
@@ -290,8 +300,7 @@
 					aria-pressed={sessions.showStarredOnly}
 					onclick={toggleStarredOnly}
 				>
-					<Icon name="star" size={12} />
-					<span>{starToggle.label}</span>
+					<Icon name="star" size={13} filled={sessions.showStarredOnly} />
 				</button>
 				<button
 					class="shelf"
@@ -301,8 +310,7 @@
 					aria-pressed={sessions.showArchived}
 					onclick={toggleArchivedView}
 				>
-					<Icon name="archive" size={12} />
-					<span>{shelfToggle.label}</span>
+					<Icon name="archive" size={13} />
 				</button>
 			</div>
 		</div>
@@ -314,6 +322,9 @@
 						{section}
 						activeId={chat.sessionId}
 						{emptyCopy}
+						{filtering}
+						archivedView={sessions.showArchived}
+						starredOnly={sessions.showStarredOnly}
 						onselect={(id) => selectRow(id)}
 					/>
 				{/each}
@@ -332,6 +343,23 @@
 				{:else}
 					<EmptyState compact body={emptyCopy} />
 				{/each}
+				{#if display.hiddenCount > 0}
+					<button
+						class="show-all"
+						type="button"
+						onclick={() => (showAll = true)}
+					>
+						Show all ({display.hiddenCount} more)
+					</button>
+				{:else if showAll && display.canCollapse}
+					<button
+						class="show-all"
+						type="button"
+						onclick={() => (showAll = false)}
+					>
+						Show recent
+					</button>
+				{/if}
 			{/if}
 		</div>
 		<RailAccount />
@@ -585,6 +613,24 @@
 
 	.group:first-child .group-label {
 		padding-top: var(--space-1);
+	}
+
+	.show-all {
+		align-self: flex-start;
+		margin: var(--space-1) var(--space-2) var(--space-2);
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-ink-secondary);
+		font-family: var(--font-sans);
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+
+	.show-all:hover {
+		background: var(--color-lifted);
+		color: var(--color-ink);
 	}
 
 	/* ── Icon strip (collapsed) ────────────────────────────────────── */

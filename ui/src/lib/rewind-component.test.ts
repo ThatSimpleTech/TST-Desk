@@ -73,9 +73,11 @@ function emit(event: unknown): void {
 }
 
 function button(label: string): HTMLButtonElement {
-  const found = [...target.querySelectorAll("button")].find((b) =>
-    (b.textContent ?? "").replace(/\s+/g, " ").trim().startsWith(label),
-  );
+  const found = [...target.querySelectorAll("button")].find((b) => {
+    const aria = (b.getAttribute("aria-label") ?? "").trim();
+    const text = (b.textContent ?? "").replace(/\s+/g, " ").trim();
+    return aria.startsWith(label) || text.startsWith(label);
+  });
   expect(found, label).toBeDefined();
   return found!;
 }
@@ -304,9 +306,11 @@ describe("a user row with no number (TD-5201)", () => {
       mount(RestoreFilesDialog, { target }),
     ];
     flushSync();
-    const labels = [...target.querySelectorAll("button")].map((b) => (b.textContent ?? "").trim());
+    const labels = [...target.querySelectorAll("button")].map(
+      (b) => (b.getAttribute("aria-label") ?? b.textContent ?? "").trim(),
+    );
     expect(labels).toContain("Restore files to here");
-    expect(labels).not.toContain("Edit");
+    expect(labels).not.toContain("Edit message");
     expect(labels).not.toContain("Summarize from here");
     click("Restore files to here");
     expect(sentOf("preview_restore_files")).toEqual([

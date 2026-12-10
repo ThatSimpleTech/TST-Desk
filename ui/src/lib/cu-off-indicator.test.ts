@@ -46,28 +46,19 @@ afterEach(() => {
 });
 
 describe("the computer-use control in the title bar", () => {
-	it("says computer use is off and is not a live Stop", () => {
+	it("stays hidden when computer use is off", () => {
 		settings.cuEnabled = false;
 		app = mount(CuKillSwitch, { target });
 		flushSync();
-		expect(shown().textContent?.trim()).toBe("CU off");
-		// Focusable, so keyboard and screen-reader users reach the reason.
-		expect(shown().disabled).toBe(false);
-		expect(shown().getAttribute("aria-disabled")).toBe("true");
-		expect(shown().getAttribute("aria-label")).toBe("Computer use is off");
-		const why = target.querySelector("#cu-off-why");
-		expect(why?.textContent).toContain("Settings → Computer use");
-		expect(shown().getAttribute("aria-describedby")).toBe("cu-off-why");
-		shown().click();
-		flushSync();
+		expect(target.querySelector("button")).toBeNull();
 		expect(sent).toEqual([]);
 	});
 
-	it("reads a damaged policy as off, as the daemon does", () => {
+	it("stays hidden when the policy is damaged (read as off)", () => {
 		settings.cuPolicyDamaged = "could not parse config.yaml";
 		app = mount(CuKillSwitch, { target });
 		flushSync();
-		expect(shown().textContent?.trim()).toBe("CU off");
+		expect(target.querySelector("button")).toBeNull();
 	});
 
 	it("is the usual Stop while computer use is on", () => {

@@ -26,7 +26,6 @@
 		liveActivity,
 		ROW_STATE_LABELS,
 		rowSubtitle,
-		rowTitle,
 		rowHit,
 		rowTitleFull,
 		sessions,
@@ -84,13 +83,18 @@
 	// A titled row reads as a sentence, so it is set in the sans; only the
 	// bare id fallback keeps the mono. The id itself lives in the tooltip.
 	let untitled = $derived(row.title === null || row.title.trim() === '');
-	// Idle, complete, and the daemon's "running" (the loop is alive, not a
-	// turn in flight) are the norm. The activity word and the dot say that.
-	// The subtitle only spells out a state worth a second look.
+	// Only surface a state word when the session is active, waiting, or abnormal;
+	// quiet finished sessions let the dot speak without repeating "Finished" on every row.
 	const QUIET_STATES: ReadonlySet<string> = new Set(['none', 'idle', 'complete', 'running']);
-	let stateNote = $derived(QUIET_STATES.has(row.state) ? null : ROW_STATE_LABELS[row.state]);
+	let statusWord = $derived(
+		activity !== 'finished'
+			? ACTIVITY_LABELS[activity]
+			: QUIET_STATES.has(row.state)
+				? null
+				: ROW_STATE_LABELS[row.state]
+	);
 	let tooltip = $derived(
-		`${rowTitle(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${ROW_STATE_LABELS[row.state]}`
+		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${ROW_STATE_LABELS[row.state]}`
 	);
 
 	$effect(() => {
@@ -156,9 +160,9 @@
 				aria-hidden="true"
 			></span>
 			<span class="row-text">
-				<span class="row-title" class:row-title--id={untitled} title={rowTitleFull(row)}>{rowTitle(row)}</span>
+				<span class="row-title" class:row-title--id={untitled} title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
 				<span class="row-sub">
-					{rowSubtitle(row)} · {ACTIVITY_LABELS[activity]}{#if stateNote !== null} · <span class="row-state">{stateNote}</span>{/if}
+					{rowSubtitle(row)}{#if statusWord !== null} · <span class="row-state">{statusWord}</span>{/if}
 				</span>
 				{#if hit !== null}
 					<span class="row-hit" title={`Turn ${hit.turn}, ${hit.role === 'user' ? 'you' : 'the assistant'}: ${hit.snippet}`}>

@@ -80,7 +80,7 @@
 	import { startDecisions, openDecisions, closeDecisions, decisions } from '../decisions.svelte.js';
 	import { rewind, startRewind } from '../rewind-store.svelte.js';
 	import { palette, openPalette, closePalette } from '../palette-store.svelte.js';
-	import { rightPane, showRightPane, type RightPaneTab } from '../right-pane.svelte.js';
+	import { rightPane, setRightPaneOpen, showRightPane, toggleRightPane, type RightPaneTab } from '../right-pane.svelte.js';
 	import { startUsage, refreshUsage, usage } from '../usage.svelte.js';
 	import { startStack, refreshStack } from '../stack-store.svelte.js';
 	import { startHooks, refreshHooks } from '../hooks-store.svelte.js';
@@ -114,24 +114,23 @@
 	import { narrowMediaQuery } from '../layout-mode';
 
 	// TD-3701: one AppShell. Below 640px the CSS hides rail + inspector;
-	// showRail / the open flag reveal them again. On a wider window the
-	// activity pane starts open and the header can collapse it.
+	// showRail / rightPane.open reveal them again. The inspector starts
+	// collapsed on desktop too so the chat pane stays uncluttered until opened.
 	let narrow = $state(false);
 	let showRail = $state(false);
-	let inspectorOpen = $state(true);
 
 	// TD-5171: on a phone one panel shows at a time, full width. The list
 	// opens expanded, and picking a session or a surface goes back to it.
 	function toggleRail(): void {
 		showRail = !showRail;
 		if (!showRail) return;
-		inspectorOpen = false;
+		setRightPaneOpen(false);
 		if (sessions.collapsed) toggleCollapsed();
 	}
 
 	function toggleInspector(): void {
-		inspectorOpen = !inspectorOpen;
-		if (narrow && inspectorOpen) showRail = false;
+		toggleRightPane();
+		if (narrow && rightPane.open) showRail = false;
 	}
 
 	$effect(() => {
@@ -311,7 +310,7 @@
 			if (next !== narrow) {
 				narrow = next;
 				showRail = false;
-				inspectorOpen = !next;
+				if (next) setRightPaneOpen(false);
 			}
 		};
 		syncNarrow();
@@ -522,9 +521,9 @@
 	<button
 		class="shell-gear"
 		type="button"
-		title={inspectorOpen ? 'Hide activity pane' : 'Show activity pane'}
-		aria-label={inspectorOpen ? 'Hide activity pane' : 'Show activity pane'}
-		aria-pressed={inspectorOpen}
+		title={rightPane.open ? 'Hide activity pane' : 'Show activity pane'}
+		aria-label={rightPane.open ? 'Hide activity pane' : 'Show activity pane'}
+		aria-pressed={rightPane.open}
 		onclick={toggleInspector}><Icon name="panel-right" size={16} /></button
 	>
 	<!-- Settings is reached from the rail's account anchor (TD-1712) or ⌘,;
@@ -537,8 +536,8 @@
 <div
 	class="shell-body"
 	class:shell-show-rail={showRail}
-	class:shell-show-inspector={narrow && inspectorOpen}
-	class:shell-hide-inspector={!narrow && !inspectorOpen}
+	class:shell-show-inspector={narrow && rightPane.open}
+	class:shell-hide-inspector={!narrow && !rightPane.open}
 >
 	<!-- Session rail (TD-1701): collapsible session list at the left edge. -->
 	<SessionRail />

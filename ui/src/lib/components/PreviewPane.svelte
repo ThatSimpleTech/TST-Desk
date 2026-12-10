@@ -36,9 +36,7 @@
 
 <div class="preview">
 	{#if grok.preview === null}
-		<EmptyState
-			body="Previews land here when Grok writes an image, video, PDF, HTML file, or starts a loopback server. Switch to this tab from Activity, or they open automatically."
-		/>
+		<EmptyState title="No preview yet" />
 	{:else}
 		<header class="head">
 			<span class="kind">{grok.preview.kind}</span>

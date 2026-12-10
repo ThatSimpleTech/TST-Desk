@@ -270,13 +270,13 @@ describe("labels", () => {
 	});
 
 	it("cacheLabel is honest before the first turn", () => {
-		expect(cacheLabel(null, false)).toContain("unknown");
+		expect(cacheLabel(null, false)).toBe("cache: —");
 	});
 
 	// TD-1811: a provider that sends no cached-token figure (Ollama sends
 	// none) has not reported a miss, and must not be shown as one.
 	it("cacheLabel says so when the provider reported no figure", () => {
-		expect(cacheLabel(null, true)).toBe("provider reports no cache figure");
+		expect(cacheLabel(null, true)).toBe("cache: n/a");
 	});
 
 	it("cacheLabel reports a miss only on a reported zero", () => {
@@ -284,11 +284,11 @@ describe("labels", () => {
 	});
 
 	it("cacheLabel reports a hit with the token count", () => {
-		expect(cacheLabel(4200, true)).toBe("cached 4,200 tokens");
+		expect(cacheLabel(4200, true)).toBe("cached 4,200 tok");
 	});
 
-	it("empty memory quotes the prompt placeholder", () => {
-		expect(memoryPlaceholderCopy()).toBe("<!-- memory: none loaded for this session -->");
+	it("empty memory shows clean placeholder text", () => {
+		expect(memoryPlaceholderCopy()).toBe("None loaded");
 	});
 
 	it("warningBadge shortens line-limit warnings from the daemon", () => {

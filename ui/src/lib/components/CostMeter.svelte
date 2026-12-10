@@ -220,4 +220,15 @@
 	.popover-link:hover {
 		color: var(--color-accent-hover);
 	}
+
+	@media (max-width: 639px) {
+		.popover {
+			position: fixed;
+			top: auto;
+			left: var(--space-4);
+			right: var(--space-4);
+			min-width: 0;
+			white-space: normal;
+		}
+	}
 </style>

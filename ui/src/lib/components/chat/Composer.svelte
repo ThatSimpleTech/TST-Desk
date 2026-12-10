@@ -617,8 +617,6 @@
 	</div>
 	{#if refusal !== null}
 		<p class="refusal" role="alert">{refusal.message}</p>
-	{:else}
-		<p class="disclaimer">TST Desk can make mistakes — check its work.</p>
 	{/if}
 </div>
 
@@ -877,16 +875,6 @@
 		cursor: not-allowed;
 	}
 
-	.disclaimer {
-		margin: 0;
-		padding-top: var(--space-2);
-		font-size: var(--text-xs);
-		text-align: center;
-		color: var(--color-ink-muted);
-	}
-
-	/* Takes the disclaimer's slot rather than adding one, so a refusal never
-	   nudges the card. */
 	.refusal {
 		margin: 0;
 		padding-top: var(--space-2);

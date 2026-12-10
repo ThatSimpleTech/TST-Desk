@@ -138,6 +138,19 @@
 		if (role === "assistant") return "Agent";
 		return "Notice";
 	}
+
+	/** Only label an assistant reply's model when it changed mid-chat. */
+	function authorChanged(index: number): boolean {
+		const cur = messages[index];
+		if (!cur || cur.role !== "assistant" || !cur.author) return false;
+		for (let i = index - 1; i >= 0; i--) {
+			const prev = messages[i];
+			if (prev.role === "assistant" && prev.author) {
+				return prev.author.model !== cur.author.model || prev.author.tier !== cur.author.tier;
+			}
+		}
+		return false;
+	}
 </script>
 
 <div class="list-wrap">
@@ -177,7 +190,13 @@
 					use:measure
 					style="transform: translateY({row.start}px);"
 				>
-					<MessageBubble message={messages[row.index]} first={row.index === 0} {turnLive} {onretry} />
+					<MessageBubble
+						message={messages[row.index]}
+						first={row.index === 0}
+						showAuthor={authorChanged(row.index)}
+						{turnLive}
+						{onretry}
+					/>
 				</div>
 			{/each}
 		</div>

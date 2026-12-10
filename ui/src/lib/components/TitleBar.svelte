@@ -34,6 +34,9 @@
 		interrupted: 'Interrupted',
 	};
 
+	const QUIET_STATES: ReadonlySet<SessionIndicator> = new Set(['none', 'idle', 'complete']);
+	let showStateLabel = $derived(!QUIET_STATES.has(session.state));
+
 	function stateTone(state: SessionIndicator): string {
 		if (state === 'running') return 'info';
 		if (state === 'awaiting_approval' || state === 'paused') return 'warning';
@@ -98,13 +101,14 @@
 			</span>
 		{/if}
 
-		<!-- Session state -->
+		<!-- Session state: quiet resting states show only the subtle dot; active/error states show text -->
 		<span
 			class="indicator indicator--{stateTone(session.state)}"
 			title={session.reason ?? STATE_LABELS[session.state]}
+			aria-label={STATE_LABELS[session.state]}
 		>
 			<span class="dot" aria-hidden="true"></span>
-			{STATE_LABELS[session.state]}
+			{#if showStateLabel}{STATE_LABELS[session.state]}{/if}
 		</span>
 	{/if}
 </div>
