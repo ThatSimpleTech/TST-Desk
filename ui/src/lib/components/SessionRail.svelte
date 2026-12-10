@@ -43,6 +43,7 @@
 		setFilter,
 		visibleRows,
 		shelfRowCount,
+		setCollapsed,
 		toggleCollapsed,
 		selectRow,
 		newSession,
@@ -52,14 +53,17 @@
 		rowTitleFull,
 		type SessionRow,
 	} from '../sessions.svelte.js';
+	import { rightPane } from '../right-pane.svelte.js';
 	import { DIVIDER_HIT_MIN_PX, attachDragListeners } from '../splitpane';
 	import {
+		COLLAPSED_RAIL_PX,
 		DEFAULT_RAIL_PX,
 		MIN_RAIL_PX,
 		RAIL_KEYBOARD_STEP_PX,
 		clampRailPx,
 		railMaxPx,
 		readPersistedRailPx,
+		resolveRailDrag,
 		writePersistedRailPx
 	} from '../rail-width';
 
@@ -67,17 +71,18 @@
 
 	// TD-4826: the rail's width is user-adjustable, so the conversation pane can
 	// be widened from its left edge too (the chat|activity divider already
-	// covers the right). The divider mirrors SplitPane's: window listeners are
-	// the mechanism, pointer capture only an optimisation (TD-1011).
+	// covers the right). Dragging narrower than COLLAPSE_THRESHOLD_PX snaps it
+	// into the 48px icon strip; dragging right from the icon strip expands it.
 	let railPx = $state(DEFAULT_RAIL_PX);
 	let dragging = $state(false);
+	let expandedBeforeDrag = DEFAULT_RAIL_PX;
 
 	let railRoot: HTMLElement | undefined = $state();
 	let detachDrag: (() => void) | null = null;
 
 	function layoutMax(): number {
 		if (typeof window === 'undefined') return MIN_RAIL_PX;
-		return railMaxPx(window.innerWidth);
+		return railMaxPx(window.innerWidth, rightPane.open);
 	}
 
 	function persist() {
@@ -86,18 +91,23 @@
 
 	function onDividerDown(e: PointerEvent) {
 		if (dragging) return;
+		e.preventDefault();
 		dragging = true;
+		expandedBeforeDrag = railPx;
 		(e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
 		detachDrag = attachDragListeners(window, onDividerMove, onDividerUp);
 	}
 
 	function onDividerMove(e: PointerEvent) {
 		if (!dragging) return;
-		const next = clampRailPx(
-			e.clientX - (railRoot?.getBoundingClientRect().left ?? 0),
-			layoutMax()
-		);
-		railPx = next;
+		const raw = e.clientX - (railRoot?.getBoundingClientRect().left ?? 0);
+		const next = resolveRailDrag(raw, layoutMax());
+		if (next.collapsed) {
+			sessions.collapsed = true;
+		} else {
+			sessions.collapsed = false;
+			railPx = next.widthPx;
+		}
 	}
 
 	function onDividerUp() {
@@ -105,28 +115,45 @@
 		dragging = false;
 		detachDrag?.();
 		detachDrag = null;
-		// Persist once the drag settles.
-		persist();
+		// Persist once the drag settles. When collapsed by dragging, preserve the
+		// previous expanded width so clicking Expand restores it comfortably.
+		setCollapsed(sessions.collapsed);
+		if (sessions.collapsed) {
+			railPx = expandedBeforeDrag;
+		} else {
+			persist();
+		}
 	}
 
 	function onDividerKeydown(e: KeyboardEvent) {
 		if (e.key === 'ArrowLeft') {
-			railPx = clampRailPx(railPx - RAIL_KEYBOARD_STEP_PX, layoutMax());
+			if (sessions.collapsed) return;
+			if (railPx <= MIN_RAIL_PX) {
+				setCollapsed(true);
+			} else {
+				railPx = clampRailPx(railPx - RAIL_KEYBOARD_STEP_PX, layoutMax());
+				persist();
+			}
 		} else if (e.key === 'ArrowRight') {
-			railPx = clampRailPx(railPx + RAIL_KEYBOARD_STEP_PX, layoutMax());
+			if (sessions.collapsed) {
+				setCollapsed(false);
+				railPx = clampRailPx(railPx, layoutMax());
+			} else {
+				railPx = clampRailPx(railPx + RAIL_KEYBOARD_STEP_PX, layoutMax());
+			}
+			persist();
 		} else {
 			return;
 		}
 		e.preventDefault();
-		persist();
 	}
+
+	let effectivePx = $derived(clampRailPx(railPx, layoutMax()));
 
 	// Restore the persisted width on mount; a drag still in flight when the
 	// rail unmounts must not leave window listeners behind.
-	$effect(() => {
+	onMount(() => {
 		railPx = clampRailPx(readPersistedRailPx(window.localStorage), layoutMax());
-	});
-	$effect(() => {
 		return () => {
 			detachDrag?.();
 			detachDrag = null;
@@ -202,7 +229,7 @@
 	class:dragging
 	aria-label="Sessions"
 	bind:this={railRoot}
-	style={!sessions.collapsed ? `flex-basis: ${railPx}px` : undefined}
+	style={!sessions.collapsed ? `flex-basis: ${effectivePx}px` : undefined}
 >
 	{#if sessions.collapsed}
 		<!-- Icon strip: expand, New, then one dot per session. -->
@@ -364,23 +391,24 @@
 		</div>
 		<RailAccount />
 	{/if}
-	<!-- Width divider (TD-4826): same ARIA separator pattern as SplitPane. -->
-	{#if !sessions.collapsed}
-		<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
-		<div
-			class="resize-handle"
-			role="separator"
-			tabindex="0"
-			aria-orientation="vertical"
-			aria-label="Session rail width"
-			aria-valuenow={railPx}
-			aria-valuemin={MIN_RAIL_PX}
-			aria-valuemax={layoutMax()}
-			style={`--divider-hit: ${DIVIDER_HIT_MIN_PX}px;`}
-			onpointerdown={onDividerDown}
-			onkeydown={onDividerKeydown}
-		></div>
-	{/if}
+	<!-- Width divider (TD-4826): always reachable so dragging left collapses to
+	     icons and dragging right from icon mode expands back out. -->
+	<!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
+	<div
+		class="resize-handle"
+		role="separator"
+		tabindex="0"
+		aria-orientation="vertical"
+		aria-label="Session rail width"
+		title="Drag to resize · double-click to toggle icons"
+		aria-valuenow={sessions.collapsed ? COLLAPSED_RAIL_PX : effectivePx}
+		aria-valuemin={COLLAPSED_RAIL_PX}
+		aria-valuemax={layoutMax()}
+		style={`--divider-hit: ${Math.max(DIVIDER_HIT_MIN_PX, 10)}px;`}
+		onpointerdown={onDividerDown}
+		ondblclick={() => toggleCollapsed()}
+		onkeydown={onDividerKeydown}
+	></div>
 </aside>
 
 <style>
@@ -389,6 +417,7 @@
 		position: relative;
 		display: flex;
 		flex-direction: column;
+		min-width: 0;
 		min-height: 0;
 		background: var(--color-sunken);
 		border-right: var(--border-width) solid var(--color-hairline);
@@ -405,11 +434,11 @@
 	/* A drag must move 1:1 with the pointer — no basis transition mid-drag. */
 	.rail.dragging {
 		transition: none;
+		user-select: none;
 	}
 
-	/* Width divider (TD-4826): invisible until hovered/focused, centered on
-	   the rail's right border; hit target at least DIVIDER_HIT_MIN_PX without
-	   widening the painted rule (mirrors SplitPane, TD-1011). */
+	/* Width divider (TD-4826): centered on the rail's right border with a wide
+	   hit target so dragging to resize or collapse to icons feels effortless. */
 	.resize-handle {
 		position: absolute;
 		top: 0;
@@ -418,7 +447,7 @@
 		width: var(--divider-hit);
 		cursor: col-resize;
 		touch-action: none;
-		z-index: 1;
+		z-index: 10;
 	}
 
 	.resize-handle::after {
@@ -427,7 +456,7 @@
 		top: 0;
 		bottom: 0;
 		left: 50%;
-		width: var(--border-width);
+		width: 2px;
 		transform: translateX(-50%);
 		background: transparent;
 		transition: background var(--transition-fast);
@@ -444,7 +473,8 @@
 	.section-head {
 		display: flex;
 		align-items: center;
-		gap: var(--space-2);
+		gap: var(--space-1);
+		min-width: 0;
 		padding: var(--space-2) var(--space-2) var(--space-1);
 		margin: 0 var(--space-2);
 		border-top: var(--border-width) solid var(--color-hairline);
@@ -459,6 +489,9 @@
 		letter-spacing: 0.05em;
 		text-transform: uppercase;
 		color: var(--color-ink-muted);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.badge {

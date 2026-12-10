@@ -528,9 +528,13 @@ export function closeRowMenus(): void {
 	sessions.refusal = null;
 }
 
+export function setCollapsed(collapsed: boolean): void {
+	sessions.collapsed = collapsed;
+	saveCollapsed(collapsed);
+}
+
 export function toggleCollapsed(): void {
-	sessions.collapsed = !sessions.collapsed;
-	saveCollapsed(sessions.collapsed);
+	setCollapsed(!sessions.collapsed);
 }
 
 /** Activate a rail function entry (TD-1712 / TD-2801 / TD-3202 / TD-3805).
