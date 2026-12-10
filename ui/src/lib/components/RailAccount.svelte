@@ -18,6 +18,7 @@
 			hasModel: settings.hasModel,
 		})
 	);
+	let showNote = $derived(!settings.hasModel || (settings.keyRequired && !settings.hasApiKey));
 </script>
 
 <button
@@ -34,7 +35,9 @@
 	{#if !compact}
 		<span class="account-text">
 			<span class="account-label">{account.label}</span>
-			<span class="account-note">{account.note}</span>
+			{#if showNote}
+				<span class="account-note">{account.note}</span>
+			{/if}
 		</span>
 		<span class="account-gear" aria-hidden="true"><Icon name="settings" size={14} /></span>
 	{/if}

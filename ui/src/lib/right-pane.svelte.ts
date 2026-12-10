@@ -20,13 +20,27 @@ export type RightPaneTab =
 	| "plan"
 	| "hooks";
 
-export const rightPane = $state({ tab: "activity" as RightPaneTab });
+export const rightPane = $state({
+	tab: "activity" as RightPaneTab,
+	/** Collapsed by default so the chat stays focused; one click or command opens it. */
+	open: false,
+});
 
 export function showRightPane(tab: RightPaneTab): void {
 	rightPane.tab = tab;
+	rightPane.open = true;
+}
+
+export function setRightPaneOpen(open: boolean): void {
+	rightPane.open = open;
+}
+
+export function toggleRightPane(): void {
+	rightPane.open = !rightPane.open;
 }
 
 /** Reset for tests. */
 export function resetRightPane(): void {
 	rightPane.tab = "activity";
+	rightPane.open = false;
 }

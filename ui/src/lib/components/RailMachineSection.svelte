@@ -22,7 +22,7 @@
 	} from '../machines';
 	import { reconnectMachine } from '../machines.svelte.js';
 	import { isTauri } from '../open-file';
-	import { groupRowsByRecency } from '../rail';
+	import { groupRowsForRail } from '../rail';
 	import { workspaceName } from '../session-status.svelte.js';
 	import { newSessionFrom, sessions, type SessionRow } from '../sessions.svelte.js';
 	import { settings } from '../settings.svelte.js';
@@ -31,18 +31,34 @@
 		section,
 		activeId,
 		emptyCopy,
+		filtering = false,
+		archivedView = false,
+		starredOnly = false,
 		onselect
 	}: {
 		section: ComputerSection<SessionRow>;
 		activeId: string | null;
 		emptyCopy: string;
+		filtering?: boolean;
+		archivedView?: boolean;
+		starredOnly?: boolean;
 		onselect: (sessionId: string) => void;
 	} = $props();
 
 	let remote = $derived(section.id !== 'local');
 	let machine = $derived(section.machine);
 	let offline = $derived(isOffline(machine));
-	let groups = $derived(groupRowsByRecency(section.rows));
+	let showAll = $state(false);
+	let display = $derived(
+		groupRowsForRail(section.rows, {
+			showAll,
+			activeId,
+			filtering,
+			archivedView,
+			starredOnly,
+		})
+	);
+	let groups = $derived(display.groups);
 	let note = $derived(machine === null ? null : statusLine(machine));
 	// "+ New here" offers every workspace this computer's rows name, not just
 	// the rows the filter or shelf leaves visible.
@@ -144,6 +160,15 @@
 			body={remote && machine !== null && ownRows.length === 0 ? firstSessionCopy(section.title) : emptyCopy}
 		/>
 	{/each}
+	{#if display.hiddenCount > 0}
+		<button class="show-all" type="button" onclick={() => (showAll = true)}>
+			Show all ({display.hiddenCount} more)
+		</button>
+	{:else if showAll && display.canCollapse}
+		<button class="show-all" type="button" onclick={() => (showAll = false)}>
+			Show recent
+		</button>
+	{/if}
 </section>
 
 <style>
@@ -278,5 +303,23 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		padding: var(--space-2) var(--space-2) var(--space-1);
+	}
+
+	.show-all {
+		align-self: flex-start;
+		margin: var(--space-1) var(--space-2) var(--space-2);
+		padding: var(--space-1) var(--space-2);
+		border: none;
+		border-radius: var(--radius-sm);
+		background: transparent;
+		color: var(--color-ink-secondary);
+		font-family: var(--font-sans);
+		font-size: var(--text-xs);
+		cursor: pointer;
+	}
+
+	.show-all:hover {
+		background: var(--color-lifted);
+		color: var(--color-ink);
 	}
 </style>

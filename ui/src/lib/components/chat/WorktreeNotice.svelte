@@ -21,10 +21,12 @@
 			class="chip"
 			type="button"
 			disabled={worktree.setup === "running"}
-			title={worktree.setup === "running" ? "Available once the setup finishes." : undefined}
+			title={worktree.setup === "running"
+				? "Available once the setup finishes."
+				: "Start in the main checkout instead"}
 			onclick={() => startInMainCheckout(sessionId)}
 		>
-			Start in the main checkout instead
+			Use main checkout
 		</button>
 	{/if}
 	{#if notice.setup !== null}

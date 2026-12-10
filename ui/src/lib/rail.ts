@@ -149,7 +149,7 @@ export function railSections(
 // boundaries — the part that is easy to get wrong across midnight — are
 // asserted without rendering the rail.
 
-export type RailGroupId = "starred" | "today" | "yesterday" | "week" | "earlier";
+export type RailGroupId = "starred" | "recent" | "today" | "yesterday" | "week" | "earlier";
 
 export interface RailRowGroup<T> {
 	id: RailGroupId;
@@ -157,8 +157,11 @@ export interface RailRowGroup<T> {
 	rows: T[];
 }
 
+export const RECENT_LIMIT = 5;
+
 const GROUP_LABELS: Record<RailGroupId, string> = {
 	starred: "Starred",
+	recent: "Recent",
 	today: "Today",
 	yesterday: "Yesterday",
 	week: "This week",
@@ -209,6 +212,72 @@ export function groupRowsByRecency<T extends { updatedAt: string; starred: boole
 		label: GROUP_LABELS[id],
 		rows: buckets.get(id) ?? [],
 	}));
+}
+
+export interface RailDisplay<T> {
+	groups: RailRowGroup<T>[];
+	/** Number of older non-starred sessions hidden behind "Show all". */
+	hiddenCount: number;
+	/** True when there are enough non-starred sessions that Show all / Show fewer applies. */
+	canCollapse: boolean;
+}
+
+/** Group sessions for the left rail: by default show Starred + a compact
+ *  "Recent" section with only the latest few chats, and hide older chats
+ *  behind a "Show all" toggle. Search, Archived, Starred-only, and expanded
+ *  mode show every matching row grouped by recency. */
+export function groupRowsForRail<
+	T extends { sessionId: string; updatedAt: string; starred: boolean },
+>(
+	rows: readonly T[],
+	options: {
+		showAll?: boolean;
+		activeId?: string | null;
+		filtering?: boolean;
+		archivedView?: boolean;
+		starredOnly?: boolean;
+		limit?: number;
+		nowMs?: number;
+	} = {},
+): RailDisplay<T> {
+	const limit = options.limit ?? RECENT_LIMIT;
+	const starred = rows.filter((r) => r.starred);
+	const nonStarred = rows.filter((r) => !r.starred);
+	const canCollapse =
+		!options.filtering &&
+		!options.archivedView &&
+		!options.starredOnly &&
+		nonStarred.length > limit;
+
+	if (options.showAll || options.filtering || options.archivedView || options.starredOnly) {
+		return {
+			groups: groupRowsByRecency(rows, options.nowMs),
+			hiddenCount: 0,
+			canCollapse,
+		};
+	}
+
+	const groups: RailRowGroup<T>[] = [];
+	if (starred.length > 0) {
+		groups.push({ id: "starred", label: GROUP_LABELS.starred, rows: starred });
+	}
+	if (nonStarred.length > 0) {
+		const recent = nonStarred.slice(0, limit);
+		if (
+			options.activeId &&
+			!recent.some((r) => r.sessionId === options.activeId)
+		) {
+			const active = nonStarred.find((r) => r.sessionId === options.activeId);
+			if (active !== undefined) recent.push(active);
+		}
+		groups.push({ id: "recent", label: GROUP_LABELS.recent, rows: recent });
+		return {
+			groups,
+			hiddenCount: Math.max(0, nonStarred.length - recent.length),
+			canCollapse,
+		};
+	}
+	return { groups, hiddenCount: 0, canCollapse: false };
 }
 
 // ── Row lifecycle actions (TD-1715) ────────────────────────────────────

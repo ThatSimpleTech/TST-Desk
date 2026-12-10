@@ -127,8 +127,8 @@ describe("stackSessionWrites", () => {
 });
 
 describe("empty copy", () => {
-	it("explains the stack fills as the agent writes, and is not the Files sentence", () => {
-		expect(WORK_EMPTY_COPY).toMatch(/fills as the agent writes/i);
+	it("explains writes appear as the agent edits, and is not the Files sentence", () => {
+		expect(WORK_EMPTY_COPY).toMatch(/writes appear here/i);
 		expect(WORK_EMPTY_COPY).not.toMatch(/No files written yet/);
 	});
 });

@@ -125,9 +125,9 @@ export function formatTokens(tokens: number): string {
 	return tokens.toLocaleString("en-US");
 }
 
-/** Honest empty-memory copy — the same sentence the prompt carries. */
+/** Empty-memory copy shown in the Stack panel. */
 export function memoryPlaceholderCopy(): string {
-	return "<!-- memory: none loaded for this session -->";
+	return "None loaded";
 }
 
 export function memoryReasonLabel(reason: MemoryStackEntry["reason"]): string {
@@ -174,11 +174,11 @@ export function cacheBadge(
 export function cacheLabel(lastCachedTokens: number | null, cacheObserved: boolean): string {
 	switch (cacheBadge(lastCachedTokens, cacheObserved)) {
 		case "unobserved":
-			return "cache unknown until a turn runs";
+			return "cache: —";
 		case "unreported":
-			return "provider reports no cache figure";
+			return "cache: n/a";
 		case "hit":
-			return `cached ${formatTokens(lastCachedTokens as number)} tokens`;
+			return `cached ${formatTokens(lastCachedTokens as number)} tok`;
 		case "miss":
 			return "cache miss";
 	}

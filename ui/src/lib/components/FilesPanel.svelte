@@ -44,11 +44,7 @@
 
 <div class="files-panel">
 	{#if summary.files.length === 0}
-		<EmptyState
-			icon="file"
-			title="No files written yet"
-			body="Every file this session writes appears here — its diff, its line counts, and a click to open it in your editor."
-		/>
+		<EmptyState icon="file" title="No files changed yet" />
 	{:else}
 		<ul class="files">
 			{#each summary.files as file (file.path)}

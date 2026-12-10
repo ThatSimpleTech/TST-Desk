@@ -240,7 +240,7 @@ describe("the start screen", () => {
 		});
 		await tick();
 		expect(document.body.textContent).toContain("3 uncommitted changes");
-		button("Start in the main checkout instead").click();
+		button("Use main checkout").click();
 		expect(mocks.sent.at(-1)).toEqual({ type: "close_worktree", session_id: "sess-1", action: "remove" });
 	});
 
@@ -250,7 +250,7 @@ describe("the start screen", () => {
 			props: { sessionId: "sess-1", worktree: { ...WT, main_dirty: 1, setup: "running" } },
 		});
 		await tick();
-		expect(button("Start in the main checkout instead").disabled).toBe(true);
+		expect(button("Use main checkout").disabled).toBe(true);
 		expect(document.body.textContent).toContain("Setting up the worktree");
 	});
 
@@ -260,7 +260,7 @@ describe("the start screen", () => {
 			props: { sessionId: "sess-1", worktree: WT },
 		});
 		await tick();
-		expect(hasButton("Start in the main checkout instead")).toBe(false);
+		expect(hasButton("Use main checkout")).toBe(false);
 		expect(document.body.textContent).toContain("tst/wt/1a2b3c4d");
 		closeRowMenus();
 	});

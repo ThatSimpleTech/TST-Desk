@@ -63,12 +63,9 @@
 	{/if}
 
 	{#if usage.loading && !usage.loaded}
-		<EmptyState compact body="Reading the audit store…" />
+		<EmptyState compact body="Loading usage…" />
 	{:else if groups.length === 0}
-		<EmptyState
-			title="No recorded spend yet"
-			body="Every model call this workspace makes is written to the audit store, and its token and dollar totals appear here by session, day, and week."
-		/>
+		<EmptyState title="No spend recorded yet" />
 	{:else}
 		<div class="totals">
 			<span class="totals-label">{groups.length}
@@ -87,7 +84,7 @@
 	{/if}
 
 	<div class="exports">
-		<span class="exports-label">Export all model calls</span>
+		<span class="exports-label">Export</span>
 		<div class="exports-buttons">
 			<button
 				class="export"

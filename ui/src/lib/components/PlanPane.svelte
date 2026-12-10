@@ -71,10 +71,7 @@
 		<EmptyState align="start" body={staysOnCopy(remoteName)} />
 	{:else if !hasPlan}
 		{#if jobs.length === 0 && workerCount === 0}
-			<EmptyState
-				align="start"
-				body="The agent's task list lands here as it works, and so does a plan you approve to end plan mode. In Grok's plan mode the plan lands here too: approve it to start implementing, or type a revision note first."
-			/>
+			<EmptyState align="start" title="No active plan or tasks" />
 		{/if}
 	{:else}
 		{#if grok.planEntries.length > 0}

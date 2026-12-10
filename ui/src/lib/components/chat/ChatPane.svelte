@@ -28,17 +28,15 @@
 	} from "../../chat-store.svelte.js";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
-	import { localWorkspacePath, session, setPlan, workspaceName } from "../../session-status.svelte.js";
+	import { localWorkspacePath, session, setPlan } from "../../session-status.svelte.js";
 	import { machineNameFor, sessionMachineUp } from "../../machines.svelte.js";
 	import { unreachableNotice } from "../../machines";
-	import { settings } from "../../settings.svelte.js";
-	import { grok } from "../../grok.svelte.js";
 	import { canSend, formatTurnDuration, showCancel } from "../../chat-store";
 	import { retryLine } from "../../chat-retract";
 	import type { AttachmentDraft } from "../../attachments";
 	import { parseCompactCommand } from "../../context-gauge";
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
-	import { greetingContext, greetingForHour, SUGGESTIONS } from "../../greeting";
+	import { greetingForHour, SUGGESTIONS } from "../../greeting";
 	import { workingVerb } from "../../working-flavor";
 	import { createAnnouncer } from "../../reply-announce";
 	import Composer from "./Composer.svelte";
@@ -141,23 +139,6 @@
 		}
 	}
 
-	// Engine this chat started with, falling back to Settings only when an
-	// older daemon never named it. Grok fields are ignored unless they
-	// belong to the focused session.
-	const greetingEngine = $derived(session.engine ?? settings.engine);
-	const grokForThisChat = $derived(grok.sessionId === session.sessionId);
-	const contextLine = $derived(
-		greetingContext({
-			workspace:
-				session.workspacePath !== null ? workspaceName(session.workspacePath) : null,
-			engine: greetingEngine,
-			tier: session.tier,
-			slug: session.modelSlugs[session.tier] ?? null,
-			grokMode: grokForThisChat ? grok.mode : null,
-			grokModel: grokForThisChat ? grok.model : null,
-		}),
-	);
-
 	// One sentence per turn for a screen reader: "Reply ready", or what went
 	// wrong, when a turn ends with this chat on screen (TD-5411, A11Y-05).
 	const announce = createAnnouncer();
@@ -192,16 +173,11 @@
 						<Mascot asleep={chat.sessionId === null} />
 					{/key}
 					<p class="greeting">{greeting}.</p>
-					{#if chat.sessionId !== null && contextLine}
-						<!-- Where you are and what will answer: workspace, engine,
-						     and the model for this chat. -->
-						<p class="context">{contextLine}</p>
-					{/if}
 				</div>
 				{#if chat.sessionId === null}
 					<!-- TD-1711: auto-bind refuses dead sessions, so a restart can
 					     leave nothing live to bind. Point at the escape. -->
-					<p class="pointer">Start a new session from the rail to begin.</p>
+					<p class="pointer">Start a new session to begin.</p>
 				{:else}
 					{#if boundWorktree !== null}
 						<WorktreeNotice sessionId={chat.sessionId} worktree={boundWorktree} />
@@ -258,8 +234,6 @@
 				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
-			{:else if chat.lastTurnDuration !== null}
-				<span class="duration">Worked for {formatTurnDuration(chat.lastTurnDuration)}</span>
 			{/if}
 		</div>
 		<!-- TD-5122: the agent's task list, the phone's view of the plan.
@@ -353,12 +327,6 @@
 		color: var(--color-ink);
 	}
 
-	.context {
-		margin: 0;
-		font-size: var(--text-sm);
-		color: var(--color-ink-muted);
-	}
-
 	.pointer {
 		margin: 0;
 		font-size: var(--text-base);
@@ -413,10 +381,6 @@
 		height: calc(var(--space-6) + var(--space-2));
 		padding: 0 var(--space-4);
 		font-size: var(--text-sm);
-	}
-
-	.duration {
-		color: var(--color-ink-muted);
 	}
 
 	.machine-notice {

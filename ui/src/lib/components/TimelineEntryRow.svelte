@@ -61,7 +61,9 @@
 		<button class="row-main" type="button" onclick={ontoggle} aria-expanded={expanded}>
 			<span class="glyph" aria-hidden="true"><Icon name={icon} size={14} /></span>
 			<span class="kind">{kindLabel}</span>
-			<span class="title">{reveal(entry.title)}</span>
+			{#if entry.title.trim().toLowerCase() !== (kindLabel ?? '').trim().toLowerCase()}
+				<span class="title">{reveal(entry.title)}</span>
+			{/if}
 			<span class="preview">{reveal(entry.preview)}</span>
 			{#if entry.progress}<span class="progress" aria-live="polite">{entry.progress}</span>{/if}
 			<span class="chevron" class:chevron--open={expanded} aria-hidden="true">
