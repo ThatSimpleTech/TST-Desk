@@ -25,88 +25,68 @@ export const ONE_HOUR_SECONDS = 3600;
 export const PHONE_PERMISSIONS: PhonePermissionCopy[] = [
 	{
 		capability: "mcp_servers",
-		title: "Let paired phones add and change MCP servers",
+		title: "MCP servers",
 		lead:
-			"An MCP server is a program this computer starts and keeps running. With this on, " +
-			"anyone holding a paired phone can make this computer run any command as you, " +
-			"immediately and without an approval prompt here.",
+			"Allows a paired phone to add or edit MCP servers (programs started on this computer outside approval prompts).",
 		points: [
-			"Servers added from a phone stay after you remove the phone. Removing a phone does not undo what it changed.",
-			"These programs run outside the approval system and are not sandboxed.",
-			"Turning this off later stops new changes; it does not remove servers already added.",
+			"Servers added from a phone remain until removed.",
+			"Turning this off stops future changes only.",
 		],
-		advice: "Leave this off unless you need to manage MCP servers while away from the computer.",
+		advice: "Leave off unless managing MCP servers remotely.",
 		offOnPhone:
-			"Adding or changing MCP servers from a phone is turned off. You can turn it on under " +
-			"Settings, Phones and devices on the computer.",
+			"Adding or changing MCP servers from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 	},
 	{
 		capability: "approval_switches",
-		title: "Let paired phones turn approvals off",
+		title: "Skip approvals",
 		lead:
-			"With this on, a paired phone can turn off approval prompts for every session on this " +
-			"computer. Commands and file changes then run without anyone confirming them, " +
-			"including ones outside the project folder.",
+			"Allows a paired phone to disable approval prompts for all sessions on this computer.",
 		points: [
-			"The setting stays on until someone turns it off, even after the phone is removed.",
-			"A phone can already approve one request at a time. This is the same power with nobody looking at each request.",
-			"A phone can always turn approval prompts back on; that needs no permission.",
+			"Stays on until turned back off, even if the phone is removed.",
+			"Phones can always re-enable approvals without this permission.",
 		],
-		advice:
-			"Leave this off unless you run long jobs you trust and need to unblock them while away.",
+		advice: "Leave off unless unblocking trusted long runs remotely.",
 		offOnPhone:
-			"Turning approvals off from a phone is turned off. You can turn it on under " +
-			"Settings, Phones and devices on the computer.",
+			"Turning approvals off from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 	},
 	{
 		capability: "models_and_keys",
-		title: "Let paired phones add models and keys",
+		title: "Models & keys",
 		lead:
-			"With this on, a paired phone can add a model, save an API key, and choose which " +
-			"server a key is sent to. Your conversations, and the key itself, then go to the " +
-			"server that entry names.",
+			"Allows a paired phone to add models, save API keys to the keychain, and set their endpoints.",
 		points: [
-			"What a phone adds stays on this computer after the phone is removed.",
-			"A phone can always switch between the models already here; that needs no permission.",
-			"The key a phone saves goes to the system keychain, never to a file.",
-			"No phone can send a key already saved here to another server, even with this on. It has to type the key for that server. Only a device you gave full trust can.",
+			"Added models stay after the phone is removed.",
+			"Cannot redirect already-stored keys to a new server without full trust.",
 		],
-		advice: "Leave this off unless you set up new models while away from the computer.",
+		advice: "Leave off unless configuring new models remotely.",
 		offOnPhone:
-			"Adding models and keys from a phone is turned off. You can turn it on under " +
-			"Settings, Phones and devices on the computer.",
+			"Adding models and keys from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 	},
 	{
 		capability: "computer_use",
-		title: "Let paired phones change computer use",
+		title: "Computer use",
 		lead:
-			"With this on, a paired phone can turn computer use on, give it full control of the " +
-			"screen, change which apps it may use, and hide the glow and cursor that show it is " +
-			"running. The agent can then move this computer's pointer and type with nobody watching.",
+			"Allows a paired phone to enable computer use, grant full control, and edit allowed apps.",
 		points: [
-			"A phone can always turn computer use off, show every indicator, or press Stop.",
-			"No phone can release a Stop, even with this on. Only the computer can, or a device you gave full trust.",
+			"Phones can always turn computer use off or press Stop without this permission.",
+			"Only the computer or a full-trust device can release a Stop.",
 		],
-		advice: "Leave this off unless you start computer-use tasks while away from the computer.",
+		advice: "Leave off unless starting computer-use tasks remotely.",
 		offOnPhone:
-			"Changing computer use from a phone is turned off. You can turn it on under " +
-			"Settings, Phones and devices on the computer.",
+			"Changing computer use from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 	},
 	{
 		capability: "unattended_runs",
-		title: "Let paired phones start unattended runs",
+		title: "Unattended runs",
 		lead:
-			"With this on, a paired phone can start an autonomous run, run a scheduled job now, " +
-			"and create or change scheduled jobs. Those runs work on this computer with nobody " +
-			"watching them.",
+			"Allows a paired phone to start autonomous runs and create or trigger scheduled jobs.",
 		points: [
-			"A job a phone saves keeps running on its schedule after the phone is removed.",
-			"A phone can always pause or delete a scheduled job; that needs no permission.",
+			"Scheduled jobs keep running after the phone is removed.",
+			"Phones can always pause or delete jobs without this permission.",
 		],
-		advice: "Leave this off unless you start or schedule work while away from the computer.",
+		advice: "Leave off unless scheduling work remotely.",
 		offOnPhone:
-			"Starting unattended runs from a phone is turned off. You can turn it on under " +
-			"Settings, Phones and devices on the computer.",
+			"Starting unattended runs from a phone is off. Enable it in Settings → Phones and devices on the computer.",
 	},
 ];
 

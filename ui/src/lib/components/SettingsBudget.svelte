@@ -47,11 +47,7 @@
 {#if session.sessionId === null}
 	<p class="hint">Open a workspace to set its budget.</p>
 {:else}
-	<p class="hint">
-		The session spend limit for this workspace. Leave blank (or click Clear) for unlimited spend
-		with no automatic pause. Saving a number pauses a session once it reaches that spend and shows
-		it next to the cost.
-	</p>
+	<p class="hint">Optional session spend limit. Leave blank for unlimited.</p>
 	<label class="field">
 		<span class="field-name">Spend</span>
 		<input

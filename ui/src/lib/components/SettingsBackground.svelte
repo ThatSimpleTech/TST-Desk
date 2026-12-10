@@ -123,7 +123,9 @@
 			</button>
 		{/each}
 	</div>
-	<p class="hint">{backgroundInfo(background.id).blurb}</p>
+	{#if !isOff}
+		<p class="hint">{backgroundInfo(background.id).blurb}</p>
+	{/if}
 
 	<div class="row">
 		<p class="title" id="background-strength-title">Strength</p>
@@ -145,17 +147,9 @@
 			{/each}
 		</div>
 	</div>
-	<p class="hint">
-		{#if isOff}
-			Off draws nothing, so there is nothing to strengthen.
-		{:else if !veiled}
-			{backgroundInfo(background.id).label} keeps its own look; Strength changes the other backgrounds.
-		{:else if background.strength === 'vivid'}
-			Vivid lets the background show much more. Small grey text can be harder to read.
-		{:else}
-			Subtle keeps a wash of the page colour over the background, so all text stays clear.
-		{/if}
-	</p>
+	{#if !isOff && veiled && background.strength === 'vivid'}
+		<p class="hint">Vivid increases background contrast; subtle text may be harder to read.</p>
+	{/if}
 
 	<div class="row">
 		<p class="title" id="background-motion-title">Motion</p>
@@ -165,7 +159,6 @@
 			type="button"
 			role="switch"
 			aria-labelledby="background-motion-title"
-			aria-describedby="background-motion-help"
 			aria-checked={background.motion}
 			disabled={isOff}
 			onclick={() => setBackgroundMotion(!background.motion)}>{background.motion ? 'On' : 'Off'}</button
@@ -179,22 +172,14 @@
 			type="button"
 			role="switch"
 			aria-labelledby="background-ripples-title"
-			aria-describedby="background-motion-help"
 			aria-checked={background.ripples}
 			disabled={isOff}
 			onclick={() => setBackgroundRipples(!background.ripples)}>{background.ripples ? 'On' : 'Off'}</button
 		>
 	</div>
-	<p class="hint" id="background-motion-help">
-		{#if background.reducedMotion}
-			Your system asks for less motion, so the background holds still and clicks don't ripple.
-		{:else if isOff}
-			Off has nothing to move and no ripples.
-		{:else}
-			Motion off holds a still frame of the same background. Ripples light where you click in
-			the chat.
-		{/if}
-	</p>
+	{#if background.reducedMotion}
+		<p class="hint" id="background-motion-help">System reduced-motion is enabled.</p>
+	{/if}
 </div>
 
 <style>

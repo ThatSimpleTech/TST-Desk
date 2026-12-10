@@ -167,11 +167,7 @@
 {/each}
 
 <div class="add">
-<p class="hint">
-	Add a source — the name is what Model settings will show. Host is the OpenAI-compatible
-	<code>/v1</code> URL this key talks to; leave it blank to keep the preset's endpoint. Key can
-	wait.
-</p>
+<p class="hint">Add a provider source and optional <code>/v1</code> host URL.</p>
 <label class="field">
 	<span class="field-name">Name</span>
 	<input class="input" type="text" bind:value={newName} placeholder="OpenRouter, vLLM, …" />
@@ -225,13 +221,9 @@
 	}
 
 	.add {
-		position: sticky;
-		bottom: 0;
-		z-index: 1;
 		margin-top: var(--space-4);
 		padding-top: var(--space-3);
 		padding-bottom: var(--space-1);
-		background: var(--color-lifted);
 		border-top: 1px solid var(--color-hairline);
 	}
 

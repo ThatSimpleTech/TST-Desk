@@ -83,10 +83,7 @@
 			: `${hubName} needs a newer TST Desk to show other computers.`}
 	</p>
 {:else}
-	<p class="hint">
-		Sessions on a paired computer show up in the session list under its name. It reaches that
-		computer over Tailscale.
-	</p>
+	<p class="hint">Pair another computer over Tailscale or LAN to view its sessions here.</p>
 
 	{#if machines.list.length === 0}
 		<p class="empty">{machines.loaded ? 'No other computers yet.' : 'Loading…'}</p>
@@ -144,10 +141,7 @@
 
 	{#if onComputer}
 		<h2 class="sub">Add a computer</h2>
-		<p class="hint">
-			On the other computer, open Settings → Phones and devices → Pair a phone, then Copy link.
-			Or type its address and the code it shows.
-		</p>
+		<p class="hint">Copy a pairing link from Settings → Phones and devices on the other computer, or enter its address and code.</p>
 		<div class="modes" role="radiogroup" aria-label="How to add">
 			<button
 				class="choice"

@@ -80,19 +80,11 @@
 </script>
 
 <p class="hint">
-	Scheduled jobs can mail their report.
-	{#if method === 'smtp'}
-		The password is stored in the OS keychain, not in config.yaml.
-		{#if settings.emailPasswordStored}
-			A password is already stored. Leave the field blank to keep it.
-		{/if}
-	{:else if method === 'google'}
-		Google sign-in stores tokens in the OS keychain, not in config.yaml. The client secret is stored there too.
-		{#if settings.googleClientSecretStored}
-			A client secret is already stored. Leave the field blank to keep it.
-		{/if}
-	{:else}
-		Microsoft sign-in stores tokens in the OS keychain, not in config.yaml.
+	Email reports from scheduled jobs. Credentials are stored in the OS keychain.
+	{#if method === 'smtp' && settings.emailPasswordStored}
+		Leave password blank to keep the stored one.
+	{:else if method === 'google' && settings.googleClientSecretStored}
+		Leave client secret blank to keep the stored one.
 	{/if}
 </p>
 
@@ -137,11 +129,16 @@
 	</div>
 </div>
 
-{#if !settings.microsoftEnabled}
-	<p class="hint">{OFF}</p>
-{/if}
-{#if !settings.googleEnabled}
-	<p class="hint">{GOOGLE_OFF}</p>
+{#if !settings.microsoftEnabled || !settings.googleEnabled}
+	<details class="setup-fold">
+		<summary class="setup-summary">OAuth setup (Microsoft / Google)</summary>
+		{#if !settings.microsoftEnabled}
+			<p class="hint">{OFF}</p>
+		{/if}
+		{#if !settings.googleEnabled}
+			<p class="hint">{GOOGLE_OFF}</p>
+		{/if}
+	</details>
 {/if}
 
 {#if method === 'smtp'}
@@ -341,5 +338,15 @@
 		font-size: var(--text-sm);
 		color: var(--color-err);
 		margin: var(--space-3) 0 0;
+	}
+
+	.setup-fold {
+		margin-top: var(--space-3);
+	}
+
+	.setup-summary {
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		cursor: pointer;
 	}
 </style>

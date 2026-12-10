@@ -38,12 +38,11 @@
 		<p class="title">Computer use</p>
 		<span class="badge">Beta</span>
 	</div>
-	<p class="hint">Not available in cloud sessions, which don't run on this computer.</p>
+	<p class="hint">Local desktop sessions only.</p>
 	{#if settings.cuPolicyDamaged}
 		<p class="damaged" role="alert">
-			Computer use is off because its policy file could not be read: {settings.cuPolicyDamaged}.
-			The next change here saves a new file and keeps the old one beside it as
-			<code>config.yaml.damaged-…</code>.
+			Computer use is off because its policy could not be read: {settings.cuPolicyDamaged}. Saving
+			here creates a fresh policy.
 		</p>
 	{/if}
 </div>
@@ -51,10 +50,7 @@
 <div class="row">
 	<div>
 		<p class="title" id="{uid}-switch-1">Enable computer use</p>
-		<p class="hint" id="{uid}-switch-1-help">
-			Let the agent see and act in the apps you allow, working in the background or with full
-			control of your screen.
-		</p>
+		<p class="hint" id="{uid}-switch-1-help">Allow the agent to view and control desktop apps.</p>
 	</div>
 	<button
 		class="choice"
@@ -71,11 +67,8 @@
 
 <div class="row">
 	<div>
-		<p class="title" id="{uid}-switch-2">Unhide apps when the agent finishes</p>
-		<p class="hint" id="{uid}-switch-2-help">
-			When the agent has full control of your screen, apps hidden during a task are restored
-			when it stops.
-		</p>
+		<p class="title" id="{uid}-switch-2">Restore hidden apps when done</p>
+		<p class="hint" id="{uid}-switch-2-help">Unhide apps hidden during full-control tasks.</p>
 	</div>
 	<button
 		class="choice"
@@ -92,12 +85,8 @@
 
 <div class="mode">
 	<div>
-		<p class="title">How the agent uses the apps you allow</p>
-		<p class="hint">
-			Background: works inside allowed apps while you keep using your computer, and asks
-			before taking the pointer. Full control: takes the screen, mouse, and keyboard by
-			default whenever it uses an allowed app.
-		</p>
+		<p class="title">Control mode</p>
+		<p class="hint">Background asks before taking your pointer; Full control acts directly.</p>
 	</div>
 	<div class="seg" role="radiogroup" aria-label="Computer-use mode">
 		<button
@@ -122,14 +111,10 @@
 <div class="denied">
 	<p class="title">Denied apps</p>
 	<p class="hint">
-		The agent cannot click, scroll or point at one of these apps' windows, even behind another
-		app, or type while one is in front. Screenshots show their windows blacked out, and its
-		requests to read or open them are rejected. Where the desktop cannot say which window is
-		where (Wayland), the agent's pointer, keys and screenshots stop while this list has an app.
-		It can still affect them through actions in allowed apps.
+		Blocked from agent input and blacked out in screenshots.
 	</p>
 	{#if settings.cuDeniedApps.length === 0}
-		<p class="empty">No apps denied. Add an app to automatically reject requests for it.</p>
+		<p class="empty">No denied apps.</p>
 	{:else}
 		<ul class="list">
 			{#each settings.cuDeniedApps as name (name)}

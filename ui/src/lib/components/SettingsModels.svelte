@@ -64,17 +64,14 @@
 	}
 
 	const ROLE: Record<(typeof TIERS)[number], { name: string; job: string }> = {
-		// JOURNEY1-10: what each role really does, where the choice is made.
-		brain: {
-			name: "Brain",
-			job: "Answers the first two model calls of each chat, and any plan-mode turn. On TST Desk's own engine, every reply names the model that wrote it.",
-		},
-		worker: {
-			name: "Worker",
-			job: "Answers everything after that: tool calls, edits, the rest of each answer, plain questions too.",
-		},
-		validator: { name: "Validator", job: "Checks the work once after a turn that wrote a file." },
+		brain: { name: "Brain", job: "Planning and opening turns." },
+		worker: { name: "Worker", job: "Tool calls, edits, and follow-up turns." },
+		validator: { name: "Validator", job: "Optional check after file writes." },
 	};
+
+	const hasDistinctRoles = $derived(
+		new Set(TIERS.map((t) => roles.slugs[t] ?? "").filter((s) => s !== "")).size > 1,
+	);
 
 	let drafts = $state<Record<string, string>>({});
 
@@ -118,11 +115,10 @@
 </script>
 
 {#if !settings.hasModel || !settings.activePreset}
-	<p class="hint">No model is set up yet. Add one to start chatting.</p>
+	<p class="hint">Add a model to start chatting.</p>
 {:else}
 	<p class="hint">
-		Active model <strong>{modelLabel(settings.activePreset, settings.presetLabels)}</strong>. New
-		chats use it; the model picker under the message box switches any chat.
+		Default: <strong>{modelLabel(settings.activePreset, settings.presetLabels)}</strong>
 	</p>
 {/if}
 <div class="actions">
@@ -135,168 +131,146 @@
 
 <ModelCatalog />
 
-{#if settings.hasModel && target !== null && settings.presets.length > 1}
-	<label class="field">
-		<span class="field-name">Editing</span>
-		<select
-			class="input"
-			aria-label="Model to edit"
-			value={target}
-			onchange={(e) => pickEdit(e.currentTarget.value)}
-		>
-			{#each settings.presets as name (name)}
-				<option value={name}>{modelLabel(name, settings.presetLabels)}</option>
-			{/each}
-		</select>
-	</label>
-	<p class="hint role">
-		Choosing a model here does not switch any chat or the model new chats use.
-	</p>
-{/if}
 {#if noRoles}
 	<p class="hint">
-		{modelLabel(target ?? "", settings.presetLabels)} runs on the Grok CLI, which brings its own
-		model, so there are no roles to set here.
+		{modelLabel(target ?? "", settings.presetLabels)} uses the Grok CLI's own model.
 	</p>
 {:else if settings.hasModel && target !== null}
-	<h3 class="heading">Build a team</h3>
-	<p class="hint">
-		Every turn has three roles. One model can fill all of them, and that is the normal setup. A
-		team gives each role its own model: worth it when a strong, costly model should plan while a
-		cheaper or local one does the bulk of the work. Edits here change the entry of the model
-		chosen above in your config.yaml and apply to new sessions.
-	</p>
-	{#if presetManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
-	{#each TIERS as tier (tier)}
-		<label class="field">
-			<span class="field-name">{ROLE[tier].name}</span>
-			<input
-				class="input"
-				type="text"
-				aria-label={`${ROLE[tier].name} model`}
-				value={slugValue(tier)}
-				placeholder={isDiscovered(tier) ? "discovered from the endpoint" : ""}
-				disabled={settings.savingTier === tier || managed(tier)}
-				oninput={(e) => (drafts[tier] = e.currentTarget.value)}
-				onblur={() => commitSlug(tier)}
-			/>
-		</label>
-		<p class="hint role">{ROLE[tier].job}</p>
-		{#if tier === "brain"}
+	<details class="roles-fold" open={hasDistinctRoles}>
+		<summary class="roles-summary">Team roles &amp; model details</summary>
+		{#if settings.presets.length > 1}
 			<label class="field">
-				<span class="field-name">Brain opens every message</span>
-				<input
-					type="checkbox"
-					role="switch"
-					aria-label="Brain opens every message"
-					aria-describedby="{uid}-brain-every-help"
-					aria-checked={roles.brainEveryMessage}
-					checked={roles.brainEveryMessage}
-					disabled={settings.savingBrainEveryMessage || managed("brain_every_message")}
-					onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
-				/>
+				<span class="field-name">Editing</span>
+				<select
+					class="input"
+					aria-label="Model to edit"
+					value={target}
+					onchange={(e) => pickEdit(e.currentTarget.value)}
+				>
+					{#each settings.presets as name (name)}
+						<option value={name}>{modelLabel(name, settings.presetLabels)}</option>
+					{/each}
+				</select>
 			</label>
-			<p class="hint role" id="{uid}-brain-every-help">
-				The Brain answers the first two model calls of every message you send, not only of the
-				chat. Adds at least one Brain call per message.
-			</p>
 		{/if}
-		<label class="field">
-			<span class="field-name">Key</span>
-			<select
-				class="input"
-				value={selectedCredential(tier)}
-				disabled={settings.savingCredentialTier === tier || managed(tier)}
-				onchange={(e) => saveTierCredential(tier, e.currentTarget.value)}
-			>
-				{#if roles.loopback[tier]}
-					<option value="">None (no key)</option>
-				{/if}
-				{#each settings.credentials as cred (cred.id)}
-					<option value={cred.id}>{cred.name}</option>
-				{/each}
-				{#if !settings.credentials.some((c) => c.id === selectedCredential(tier)) && selectedCredential(tier) !== ""}
-					<option value={selectedCredential(tier)}
-						>{credentialLabel(selectedCredential(tier))}</option
-					>
-				{/if}
-			</select>
-		</label>
-		{#if credentialHost(selectedCredential(tier))}
-			<p class="hint host">{credentialHost(selectedCredential(tier))}</p>
-		{/if}
-		{#if roles.cards[tier]}
+		{#if presetManaged}<ManagedNote text={managedNote(settings.managed)} />{/if}
+		{#each TIERS as tier (tier)}
 			<label class="field">
-				<span class="field-name">Context</span>
+				<span class="field-name">{ROLE[tier].name}</span>
 				<input
 					class="input"
 					type="text"
-					inputmode="numeric"
-					aria-label={`${ROLE[tier].name} context window`}
-					value={windowValue(tier)}
-					disabled={settings.savingWindowTier === tier || managed(tier)}
-					oninput={(e) => (windowDrafts[tier] = e.currentTarget.value)}
-					onblur={() => commitWindow(tier)}
-					onkeydown={(e) => {
-						if (e.key === "Enter") e.currentTarget.blur();
-					}}
+					aria-label={`${ROLE[tier].name} model`}
+					value={slugValue(tier)}
+					placeholder={isDiscovered(tier) ? "auto-discovered" : ""}
+					disabled={settings.savingTier === tier || managed(tier)}
+					oninput={(e) => (drafts[tier] = e.currentTarget.value)}
+					onblur={() => commitSlug(tier)}
 				/>
 			</label>
-			<p class="hint role">
-				Tokens this role can hold before older turns are summarised. Refresh reads it from the
-				server when the server says what it serves.
-			</p>
-			{#if (roles.cards[tier].shared_with ?? []).length > 0}
-				<p class="hint role shared">
-					Shared entry: in config.yaml this role uses the same entry as
-					{(roles.cards[tier].shared_with ?? []).join(", ")}. A change here gives it its own entry
-					first, so the others keep theirs.
-					<button
-						class="btn btn--link"
-						type="button"
-						disabled={managed(tier)}
-						onclick={() => splitSharedRole(tier)}
-						>Give this role its own entry</button
-					>
-				</p>
+			<p class="hint role">{ROLE[tier].job}</p>
+			{#if tier === "brain"}
+				<label class="field">
+					<span class="field-name">Brain opens every message</span>
+					<input
+						type="checkbox"
+						role="switch"
+						aria-label="Brain opens every message"
+						aria-checked={roles.brainEveryMessage}
+						checked={roles.brainEveryMessage}
+						disabled={settings.savingBrainEveryMessage || managed("brain_every_message")}
+						onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
+					/>
+				</label>
 			{/if}
-			<p class="hint role card">{cardLine(roles.cards[tier])}</p>
-			{#if cardNote(roles.cards[tier])}
-				<p class="hint role">{cardNote(roles.cards[tier])}</p>
+			<label class="field">
+				<span class="field-name">Key</span>
+				<select
+					class="input"
+					value={selectedCredential(tier)}
+					disabled={settings.savingCredentialTier === tier || managed(tier)}
+					onchange={(e) => saveTierCredential(tier, e.currentTarget.value)}
+				>
+					{#if roles.loopback[tier]}
+						<option value="">None (no key)</option>
+					{/if}
+					{#each settings.credentials as cred (cred.id)}
+						<option value={cred.id}>{cred.name}</option>
+					{/each}
+					{#if !settings.credentials.some((c) => c.id === selectedCredential(tier)) && selectedCredential(tier) !== ""}
+						<option value={selectedCredential(tier)}
+							>{credentialLabel(selectedCredential(tier))}</option
+						>
+					{/if}
+				</select>
+			</label>
+			{#if credentialHost(selectedCredential(tier))}
+				<p class="hint host">{credentialHost(selectedCredential(tier))}</p>
 			{/if}
-			{#if imagesLine(roles.cards[tier])}
-				<p class="hint role">{imagesLine(roles.cards[tier])}</p>
+			{#if roles.cards[tier]}
+				<label class="field">
+					<span class="field-name">Context</span>
+					<input
+						class="input"
+						type="text"
+						inputmode="numeric"
+						aria-label={`${ROLE[tier].name} context window`}
+						value={windowValue(tier)}
+						disabled={settings.savingWindowTier === tier || managed(tier)}
+						oninput={(e) => (windowDrafts[tier] = e.currentTarget.value)}
+						onblur={() => commitWindow(tier)}
+						onkeydown={(e) => {
+							if (e.key === "Enter") e.currentTarget.blur();
+						}}
+					/>
+				</label>
+				{#if (roles.cards[tier].shared_with ?? []).length > 0}
+					<p class="hint role shared">
+						Shared with {(roles.cards[tier].shared_with ?? []).join(", ")}.
+						<button
+							class="btn btn--link"
+							type="button"
+							disabled={managed(tier)}
+							onclick={() => splitSharedRole(tier)}>Split entry</button
+						>
+					</p>
+				{/if}
+				<p class="hint role card">{cardLine(roles.cards[tier])}</p>
+				{#if cardNote(roles.cards[tier])}
+					<p class="hint role">{cardNote(roles.cards[tier])}</p>
+				{/if}
+				{#if imagesLine(roles.cards[tier])}
+					<p class="hint role">{imagesLine(roles.cards[tier])}</p>
+				{/if}
 			{/if}
-		{/if}
-	{/each}
-	<div class="actions">
-		<button
-			class="btn"
-			type="button"
-			disabled={settings.refreshingCards || presetManaged}
-			onclick={refreshModelCards}
-		>
-			{settings.refreshingCards ? "Refreshing…" : "Refresh from servers"}
-		</button>
-	</div>
-	<p class="hint">
-		Asks each role's server for its model card and saves the prices, context size and output
-		limit it lists. A server on this computer only sets the context size when it says what it
-		serves. New chats use them; open chats keep theirs. It also reads whether each model takes
-		images, which a role with no vision setting follows; that is not saved to config.yaml.
-	</p>
-	{#if TIERS.some((t) => isDiscovered(t))}
-		<p class="hint">
-			A role left blank asks the endpoint for its model each run. Naming one here pins it.
-		</p>
-	{/if}
-	<p class="hint">
-		To list a team on its own in the picker, give its entry <code>picker: team</code> in config.yaml.
-		The guide has an example.
-	</p>
+		{/each}
+		<div class="actions">
+			<button
+				class="btn"
+				type="button"
+				disabled={settings.refreshingCards || presetManaged}
+				onclick={refreshModelCards}
+			>
+				{settings.refreshingCards ? "Refreshing…" : "Refresh from servers"}
+			</button>
+		</div>
+	</details>
 {/if}
 
 <style>
+	.roles-fold {
+		margin-top: var(--space-4);
+		border-top: var(--border-width) solid var(--color-hairline);
+		padding-top: var(--space-3);
+	}
+
+	.roles-summary {
+		font-size: var(--text-sm);
+		font-weight: var(--weight-semibold);
+		color: var(--color-ink);
+		cursor: pointer;
+	}
+
 	.hint {
 		font-size: var(--text-sm);
 		color: var(--color-ink-secondary);
@@ -342,13 +316,6 @@
 	.btn:disabled {
 		opacity: 0.6;
 		cursor: default;
-	}
-
-	.heading {
-		margin: var(--space-5) 0 0;
-		font-size: var(--text-sm);
-		font-weight: var(--weight-medium);
-		color: var(--color-ink);
 	}
 
 	.role {

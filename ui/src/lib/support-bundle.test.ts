@@ -106,7 +106,7 @@ describe("Settings → About → Save a support bundle", () => {
 	it("shows what the bundle will hold before anything is saved", () => {
 		app = mount(SupportBundlePanel, { target });
 		flushSync();
-		expect(target.textContent).toContain("No chats, audit log, keys or memory");
+		expect(target.textContent).toContain("no chats, keys, or memory");
 		click("Save a support bundle…");
 		expect(mocks.sent).toEqual([{ type: "plan_support_bundle" }]);
 		expect(button("Running Doctor…")?.disabled).toBe(true);

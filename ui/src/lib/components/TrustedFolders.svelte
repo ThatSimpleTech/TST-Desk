@@ -17,8 +17,7 @@
 <section class="folders" aria-label="Trusted project folders">
 	<p class="title">Trusted project folders</p>
 	<p class="hint">
-		A project's own AGENTS.md, rules, skills, workers, memory and commands load only in these folders, and only as you trusted them: a file changed by anything but your own edits in TST Desk, the agent included, asks again. Revoke one and
-		its next chat asks again.
+		Project instructions, rules, skills, and settings load in these folders until revoked.
 	</p>
 	{#if settings.trustedFolders.length === 0}
 		<p class="empty">No folders trusted yet.</p>

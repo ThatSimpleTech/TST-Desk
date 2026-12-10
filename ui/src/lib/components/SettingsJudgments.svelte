@@ -21,11 +21,7 @@
 		<p class="title">Judgments</p>
 		<span class="badge">Dev</span>
 	</div>
-	<p class="hint">
-		Small typed decisions on the worker model you already run — no additional service; they
-		use your configured worker provider. Every judgment fails closed: an unavailable or
-		unsure answer is the same as no judgment. Applies to new sessions.
-	</p>
+	<p class="hint">Typed checks using your worker model. Applies to new sessions.</p>
 	{#if managed}<ManagedNote text={managedNote(settings.managed)} />{/if}
 </div>
 
@@ -33,12 +29,7 @@
 <div class="row">
 	<div>
 		<p class="title" id="{uid}-switch-1">Verify actions</p>
-		<p class="hint" id="{uid}-switch-1-help">
-			After a computer-use action, check it had its intended effect from a compact text
-			before/after state — never a screenshot. A refuted action is flagged so the agent can
-			re-check or retry. On drivers that cannot describe their state, the judgment reports
-			unavailable and the action proceeds unverified.
-		</p>
+		<p class="hint" id="{uid}-switch-1-help">Check computer-use actions against before/after state.</p>
 	</div>
 	<button
 		class="choice"
@@ -55,11 +46,8 @@
 
 <div class="row">
 	<div>
-		<p class="title" id="{uid}-switch-2">Stop spinning unattended runs</p>
-		<p class="hint" id="{uid}-switch-2-help">
-			A run that keeps acting without approaching its objective trips a circuit breaker and
-			reports, instead of burning spend until the cap.
-		</p>
+		<p class="title" id="{uid}-switch-2">Stop spinning runs</p>
+		<p class="hint" id="{uid}-switch-2-help">Pause unattended runs making no progress.</p>
 	</div>
 	<button
 		class="choice"
@@ -76,12 +64,8 @@
 
 <div class="row">
 	<div>
-		<p class="title" id="{uid}-switch-3">Pick browser elements by judgment</p>
-		<p class="hint" id="{uid}-switch-3-help">
-			Adds a browser_pick tool: code extracts candidate elements as a fixed schema
-			(index, role, name, box) and the judgment picks one — no page text, HTML, cookies,
-			or URL crosses the boundary. No confident match falls back to coordinate clicking.
-		</p>
+		<p class="title" id="{uid}-switch-3">Browser element picker</p>
+		<p class="hint" id="{uid}-switch-3-help">Use structured element selection before coordinate clicking.</p>
 	</div>
 	<button
 		class="choice"
@@ -100,11 +84,7 @@
 	<div>
 		<p class="title">Judgment backend</p>
 		<p class="hint">
-			Worker model uses your configured worker tier — nothing else to set up. TypeSafe Jev
-			is a hosted typed-judgment API: real confidence values, one round trip per judgment.
-			{#if storedCredentials.length === 0}
-				To enable it, add a key under API keys first.
-			{/if}
+			Worker model or TypeSafe Jev API.{#if storedCredentials.length === 0} Add an API key first for TypeSafe Jev.{/if}
 		</p>
 	</div>
 	<div class="seg" role="radiogroup" aria-label="Judgment backend">
@@ -135,7 +115,7 @@
 	<div class="row">
 		<div>
 			<p class="title">TypeSafe key</p>
-			<p class="hint">Which stored key the judgments connector sends. Never shown.</p>
+			<p class="hint">Stored key used for TypeSafe Jev.</p>
 		</div>
 		<select
 			class="field"
@@ -153,10 +133,7 @@
 <div class="row">
 	<div>
 		<p class="title">Confidence threshold</p>
-		<p class="hint">
-			Below this, a judgment counts as unavailable and nothing changes hands. 0.6 is the
-			default.
-		</p>
+		<p class="hint">Minimum confidence to accept a judgment (default 0.6).</p>
 	</div>
 	<input
 		class="field number"
