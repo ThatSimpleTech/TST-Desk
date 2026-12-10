@@ -93,7 +93,7 @@
 			</div>
 
 			{#if rows.length === 0}
-				<EmptyState align="start" body="No decisions logged for this session yet." />
+				<EmptyState align="start" body="No decisions logged yet." />
 			{:else}
 				<ul class="rows" role="list">
 					{#each rows as row (row.id)}
@@ -114,11 +114,12 @@
 										<button
 											class="btn btn--ghost"
 											type="button"
+											title={row.undoCommand}
 											onclick={() => copyText(row.undoCommand!, row.id)}
-											>{copiedId === row.id ? 'Copied' : `Copy revert: ${row.undoCommand}`}</button
+											>{copiedId === row.id ? 'Copied' : 'Copy revert'}</button
 										>
 									{:else}
-										<span class="no-undo">No revert — not attributed to a commit.</span>
+										<span class="no-undo">No commit to revert.</span>
 									{/if}
 								</div>
 							{/if}
@@ -130,7 +131,7 @@
 			{#if ledger !== null}
 				<div class="foot">
 					<button class="link" type="button" onclick={openLedger}>
-						{copiedId === 'ledger' ? 'Path copied' : 'Open the full ledger'}
+						{copiedId === 'ledger' ? 'Path copied' : 'Open ledger'}
 					</button>
 					<span class="path" title={ledger}>{ledger}</span>
 				</div>

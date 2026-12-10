@@ -20,8 +20,8 @@ export const HTML_PREVIEW_CSP =
 	"base-uri 'none'; frame-src 'none'; object-src 'none'; connect-src 'none'";
 
 export function artifactsEmptyCopy(hasSession: boolean): string {
-	if (!hasSession) return "Bind a session to see its artifacts.";
-	return "Artifacts appear here as this session produces them.";
+	if (!hasSession) return "Open a chat to see its artifacts.";
+	return "No artifacts in this chat yet.";
 }
 
 /** A copy the agent sent to the chat (TD-5143). Its path is the folder

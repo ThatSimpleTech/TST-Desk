@@ -57,8 +57,8 @@ afterEach(() => {
 });
 
 describe("copy", () => {
-	it("points the empty state at the steering guide", () => {
-		expect(instructionEmptyCopy()).toMatch(/docs\/steering\.md/);
+	it("points the empty state at AGENTS.md", () => {
+		expect(instructionEmptyCopy()).toMatch(/AGENTS\.md/);
 	});
 
 	it("splits the root file from rules", () => {

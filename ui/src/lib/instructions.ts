@@ -10,7 +10,7 @@ export interface InstructionFile {
 
 /** Empty-state copy — points at the steering guide, not a blank card. */
 export function instructionEmptyCopy(): string {
-	return "No instructions yet. Put an AGENTS.md at the project root — see docs/steering.md.";
+	return "No instructions yet. Add an AGENTS.md file at the project root.";
 }
 
 /** The root steering file, if the column has one (AGENTS.md or CLAUDE.md). */

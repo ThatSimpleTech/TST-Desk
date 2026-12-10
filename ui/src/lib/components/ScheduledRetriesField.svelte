@@ -28,7 +28,7 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">None runs once. Otherwise a transient failure tries again after 10 min.</span>
+	<span class="hint">Retries transient failures after 10 min.</span>
 </label>
 
 <style>

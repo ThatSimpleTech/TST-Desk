@@ -97,22 +97,20 @@
 			{#if onboarding.step === 'welcome'}
 				<h1 class="step-title" tabindex="-1">Welcome to TST Desk</h1>
 				<p class="step-body">
-					Two quick things: add a model for the agent to talk to, and pick the folder it works in.
-					You can change either later from the model picker or Settings.
+					Add a model and pick a workspace folder. You can change both later in Settings.
 				</p>
 				<div class="actions">
 					<button class="btn btn--ghost" type="button" onclick={() => openDoc(MODELS_DOC_URL)}>
 						How models work
 					</button>
 					<button class="btn btn--primary" type="button" onclick={nextStep}>Get started</button>
-					<button class="btn btn--ghost" type="button" onclick={closeWizard}>Skip everything</button>
+					<button class="btn btn--ghost" type="button" onclick={closeWizard}>Skip</button>
 				</div>
 			{:else if onboarding.step === 'model'}
 				<h1 class="step-title" tabindex="-1">Add a model</h1>
 				{#if form.sub === 'url'}
 					<p class="step-body">
-						Paste the API URL of any server that speaks the OpenAI chat API: a hosted provider, or a
-						model server on this computer. It usually ends in <span class="mono">/v1</span>.
+						Enter an OpenAI-compatible API URL (usually ends in <span class="mono">/v1</span>).
 					</p>
 					<label class="field">
 						<span class="field-label">Server URL</span>
@@ -125,7 +123,7 @@
 						/>
 					</label>
 					{#if form.listing}
-						<p class="verdict verdict--pending">Asking the server for its models…</p>
+						<p class="verdict verdict--pending">Loading models…</p>
 					{:else if form.listError}
 						<p class="verdict verdict--bad">{form.listError}</p>
 					{/if}
@@ -146,9 +144,7 @@
 								onclick={() => useModelKeyStep(urlInput)}>Use API key</button
 							>
 						{/if}
-						<button class="btn btn--ghost" type="button" onclick={nextStep}>
-							Skip — chats fail until a model is added
-						</button>
+						<button class="btn btn--ghost" type="button" onclick={nextStep}>Skip for now</button>
 					</div>
 					{#if form.listError && form.baseUrl}
 						<label class="field">
@@ -172,8 +168,7 @@
 					{/if}
 				{:else if form.sub === 'key'}
 					<p class="step-body">
-						Paste the API key from your provider's account page. It goes into the OS keychain, never
-						a file, and is only sent to <span class="mono">{form.baseUrl}</span>.
+						Enter your API key. Stored in your OS keychain and sent only to <span class="mono">{form.baseUrl}</span>.
 					</p>
 					<label class="field">
 						<span class="field-label">API key</span>
@@ -186,7 +181,7 @@
 						/>
 					</label>
 					{#if form.listing}
-						<p class="verdict verdict--pending">Asking the server for its models…</p>
+						<p class="verdict verdict--pending">Loading models…</p>
 					{:else if form.listError}
 						<p class="verdict verdict--bad">{form.listError}</p>
 					{/if}
@@ -222,7 +217,7 @@
 				{:else if form.sub === 'pick'}
 					<p class="step-body">
 						{form.models.length} model{form.models.length === 1 ? '' : 's'} at
-						<span class="mono">{form.baseUrl}</span>. Pick the one the agent should use.
+						<span class="mono">{form.baseUrl}</span>.
 					</p>
 					{#if form.models.length > 8}
 						<input
@@ -271,8 +266,7 @@
 					</div>
 				{:else if form.sub === 'label'}
 					<p class="step-body">
-						Name it the way you want to see it in the model picker, and say in a few words what it is
-						for. <span class="mono">{form.slug}</span>
+						Name this model for the picker. <span class="mono">{form.slug}</span>
 					</p>
 					<label class="field">
 						<span class="field-label">Label</span>
@@ -302,8 +296,7 @@
 					</div>
 				{:else}
 					<p class="step-body">
-						Saved as <strong>{form.label}</strong> and picked as the model for new chats. Sending it
-						one short test message:
+						Saved as <strong>{form.label}</strong>. Testing connection:
 					</p>
 					{#if form.testing}
 						<p class="verdict verdict--pending">Waiting for a reply…</p>
@@ -330,25 +323,22 @@
 					</div>
 				{/if}
 				{#if form.sub === 'url' && isLocalUrl(urlInput)}
-					<p class="hint">A server on this computer needs no key.</p>
+					<p class="hint">Local servers don't need an API key.</p>
 				{/if}
 			{:else if onboarding.step === 'workspace'}
 				<h1 class="step-title" tabindex="-1">Workspace</h1>
 				<p class="step-body">
-					Pick the folder the agent works in. It only writes inside the boundary you set.
+					Choose the folder the agent will work in.
 				</p>
 				<div class="actions">
 					<button class="btn btn--ghost" type="button" onclick={backStep}>Back</button>
 					<button class="btn btn--primary" type="button" onclick={pickFolder}>Choose folder…</button>
-					<button class="btn btn--ghost" type="button" onclick={nextStep}>
-						Skip — you can open one from the title bar later
-					</button>
+					<button class="btn btn--ghost" type="button" onclick={nextStep}>Skip for now</button>
 				</div>
 			{:else}
 				<h1 class="step-title" tabindex="-1">You're set</h1>
 				<p class="step-body">
-					The session is live — type in the chat on the left and the agent runs in the
-					workspace you picked.
+					You're ready to start chatting.
 				</p>
 				<div class="actions">
 					<button class="btn btn--primary" type="button" onclick={finish}>Start working</button>

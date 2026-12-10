@@ -31,7 +31,7 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">Runs once after this job succeeds. The other job keeps its own schedule.</span>
+	<span class="hint">Runs once after this job succeeds.</span>
 </label>
 
 <style>

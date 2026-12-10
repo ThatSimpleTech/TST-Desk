@@ -100,7 +100,7 @@ describe("WorkspaceTrustCard", () => {
 		]);
 		wall("declined");
 		expect(target.querySelector(".rule")).toBeNull();
-		expect(target.textContent).toContain("You kept the defaults");
+		expect(target.textContent).toContain("Workspace config not applied");
 		button("Review")!.click();
 		flushSync();
 		expect(target.querySelectorAll(".rule")).toHaveLength(2);

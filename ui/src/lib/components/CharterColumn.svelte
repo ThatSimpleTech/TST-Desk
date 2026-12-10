@@ -7,7 +7,6 @@
 		charterEmptyCopy,
 		charterLedeCopy,
 		charterShellMemory,
-		containerCopy,
 		networkIsDeny,
 		previewCharterYaml,
 		shellMemoryCopy,
@@ -40,11 +39,13 @@
 	} from '../charter.svelte.js';
 
 	let { workspacePath }: { workspacePath: string } = $props();
+	let creating = $state(false);
 
 	startCharter();
 
 	$effect(() => {
 		loadCharter(workspacePath);
+		creating = false;
 	});
 
 	let hosts = $derived(
@@ -55,11 +56,12 @@
 
 <section class="col" aria-label="Charter">
 	<h2 class="section">Charter</h2>
-	<p class="lede">{charterLedeCopy()}</p>
-	{#if !charter.present}
+	{#if !charter.present && !creating}
 		<EmptyState align="start" body={charterEmptyCopy()} />
-	{/if}
-	<form
+		<button class="create-btn" type="button" onclick={() => (creating = true)}>Create charter</button>
+	{:else}
+		<p class="lede">{charterLedeCopy()}</p>
+		<form
 		class="form"
 		onsubmit={(e) => {
 			e.preventDefault();
@@ -304,7 +306,6 @@
 					<dt>Shell memory</dt>
 					<dd>{shellMemoryCopy(charter.draft.caps)}</dd>
 				</dl>
-				<p class="container">{containerCopy()}</p>
 				<div class="actions">
 					<button class="start" type="button" disabled={charter.starting} onclick={() => confirmStart()}
 						>Sign and start</button
@@ -314,12 +315,13 @@
 			</div>
 		{/if}
 		{#if charter.ready}
-			<p class="ready">Charter signed. The run is live. This runs in a container.</p>
+			<p class="ready">Charter signed. The run is live.</p>
 		{/if}
 		{#if charter.error !== null}
 			<p class="err">{charter.error}</p>
 		{/if}
 	</form>
+	{/if}
 </section>
 
 <style>
@@ -451,11 +453,26 @@
 	}
 
 	.confirm-lede,
-	.container,
 	.ready {
 		margin: 0;
 		font-size: var(--text-sm);
 		color: var(--color-ink);
+	}
+
+	.create-btn {
+		margin-top: var(--space-3);
+		border: var(--border-width) solid var(--color-hairline);
+		background: var(--color-lifted);
+		color: var(--color-ink);
+		border-radius: var(--radius-md);
+		padding: var(--space-1) var(--space-3);
+		font-family: var(--font-sans);
+		font-size: var(--text-sm);
+		cursor: pointer;
+	}
+
+	.create-btn:hover {
+		background: var(--color-sunken);
 	}
 
 	.wall {

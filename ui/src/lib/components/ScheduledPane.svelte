@@ -50,6 +50,19 @@
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
 	let missing = $state<Record<string, true>>({});
+	let hasAdvanced = $derived(
+		scheduled.draft.next_run.trim() !== '' ||
+			scheduled.draft.grace.trim() !== '' ||
+			scheduled.draft.retries.trim() !== '' ||
+			scheduled.draft.max_run.trim() !== '' ||
+			scheduled.draft.then.trim() !== '' ||
+			scheduled.draft.skip_calendar.trim() !== '' ||
+			scheduled.draft.skip_match.trim() !== '' ||
+			scheduled.draft.preset.trim() !== '' ||
+			scheduled.draft.engine !== '' ||
+			scheduled.templateId !== '' ||
+			scheduled.templatesNotice !== null,
+	);
 
 	// ARTSCHED-01: the rail's list can lag a run's new session; ask the
 	// daemon before saying it is gone.
@@ -81,14 +94,12 @@
 <div class="pane">
 	<section class="list-col" aria-label="Scheduled">
 		<h1 class="title">Scheduled</h1>
-		<p class="lede">Jobs the daemon runs on a schedule. Run now fires one without moving its next slot.</p>
+		<p class="lede">Jobs run on a schedule.</p>
 		{#if scheduled.unreadable > 0}
 			<p class="unreadable" role="status">
 				{scheduled.unreadable === 1 ? '1 scheduled job' : `${scheduled.unreadable} scheduled jobs`}
-				in scheduler/jobs.json could not be read by this version, so
-				{scheduled.unreadable === 1 ? 'it does' : 'they do'} not run or show here. Nothing
-				deletes {scheduled.unreadable === 1 ? 'it' : 'them'}: a newer version, or a fix to the
-				file, brings {scheduled.unreadable === 1 ? 'it' : 'them'} back.
+				in scheduler/jobs.json could not be read by this version and
+				{scheduled.unreadable === 1 ? 'was' : 'were'} skipped. Nothing was deleted.
 			</p>
 		{/if}
 		{#if scheduled.items.length === 0}
@@ -113,7 +124,7 @@
 										checked={row.allow_skip_all ?? false}
 										onchange={(e) => setAllowSkipAll(row.id, e.currentTarget.checked)}
 									/>
-									Run with my skip-all setting
+									Run without approval prompts
 								</label>
 							{/if}
 							<span class="card-meta">{jobMeta(row, undefined, scheduled.items)}</span>
@@ -168,7 +179,6 @@
 	<section class="form-col" aria-label={editing ? 'Edit scheduled job' : 'New scheduled job'}>
 		<h2 class="form-title">{formCopy.title}</h2>
 		<p class="lede">{formCopy.lede}</p>
-		<ScheduledTemplateFields />
 		<label class="field">
 			<span>Describe the job</span>
 			<textarea
@@ -196,7 +206,6 @@
 					<option value={path} label={workspaceName(path)}></option>
 				{/each}
 			</datalist>
-			<span class="hint">A full folder path, not a project name.</span>
 		</label>
 		<label class="field">
 			<span>Instruction</span>
@@ -215,14 +224,6 @@
 				placeholder="weekdays at 7:45"
 			/>
 			<span class="hint">e.g. weekdays at 7:45 · every 2 hours · 45 7 * * 1-5</span>
-		</label>
-		<label class="field">
-			<span>Next run</span>
-			<input
-				type="text"
-				value={scheduled.draft.next_run}
-				oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
-			/>
 		</label>
 		<label class="field">
 			<span>Deliver to</span>
@@ -248,12 +249,26 @@
 				/>
 			</label>
 		{/if}
-		<ScheduledGraceField />
-		<ScheduledRetriesField />
-		<ScheduledMaxRunField />
-		<ScheduledThenField />
-		<ScheduledCalendarField />
-		<ScheduledPinFields />
+		<details class="advanced-fold" open={hasAdvanced}>
+			<summary>Advanced options</summary>
+			<div class="advanced-body">
+				<ScheduledTemplateFields />
+				<label class="field">
+					<span>Next run</span>
+					<input
+						type="text"
+						value={scheduled.draft.next_run}
+						oninput={(e) => setDraftField('next_run', e.currentTarget.value)}
+					/>
+				</label>
+				<ScheduledGraceField />
+				<ScheduledRetriesField />
+				<ScheduledMaxRunField />
+				<ScheduledThenField />
+				<ScheduledCalendarField />
+				<ScheduledPinFields />
+			</div>
+		</details>
 		{#if scheduled.error !== null}
 			<p class="error" role="alert">{scheduled.error}</p>
 		{/if}
@@ -514,5 +529,29 @@
 	.unreadable {
 		margin: 0 0 var(--space-3);
 		color: var(--color-warn, var(--color-err));
+	}
+
+	.advanced-fold {
+		border-top: var(--border-width) solid var(--color-hairline);
+		padding-top: var(--space-3);
+	}
+
+	.advanced-fold summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+		font-weight: var(--weight-medium);
+		color: var(--color-ink-secondary);
+		list-style: revert;
+	}
+
+	.advanced-fold summary:hover {
+		color: var(--color-ink);
+	}
+
+	.advanced-body {
+		display: flex;
+		flex-direction: column;
+		gap: var(--space-4);
+		margin-top: var(--space-3);
 	}
 </style>

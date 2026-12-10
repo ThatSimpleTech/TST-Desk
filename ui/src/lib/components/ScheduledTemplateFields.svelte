@@ -21,7 +21,6 @@
 			<option value={row.id}>{row.name}</option>
 		{/each}
 	</select>
-	<span class="hint">Fills this form. Nothing is saved until Create.</span>
 	{#if scheduled.templatesNotice}
 		<span class="hint" role="status">{scheduled.templatesNotice}</span>
 	{/if}
@@ -35,7 +34,6 @@
 	/>
 </label>
 <button class="action" type="button" onclick={() => saveAsTemplate()}>Save as template</button>
-<span class="hint">Saves this form as a template. It does not create a job.</span>
 
 <style>
 	.field {

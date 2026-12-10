@@ -39,7 +39,6 @@
 		<option value="native">Native</option>
 		<option value="grok">Grok</option>
 	</select>
-	<span class="hint">Use current follows the window. A chosen preset or engine stays on this job.</span>
 </label>
 
 <style>
@@ -59,10 +58,5 @@
 		border: var(--border-width) solid var(--color-hairline);
 		border-radius: var(--radius-md);
 		padding: var(--space-2) var(--space-3);
-	}
-
-	.hint {
-		font-size: var(--text-xs);
-		color: var(--color-ink-muted);
 	}
 </style>

@@ -52,11 +52,11 @@ afterEach(() => {
 
 describe("copy", () => {
 	it("points the empty state at the first distill", () => {
-		expect(memoryEmptyCopy()).toMatch(/End a session/);
+		expect(memoryEmptyCopy()).toMatch(/End a chat/i);
 	});
 
 	it("says the folder is local and never mentions sync", () => {
-		expect(memoryLocalCopy()).toMatch(/this machine/);
+		expect(memoryLocalCopy()).toMatch(/locally/i);
 		expect(memoryLocalCopy()).toMatch(/this folder/);
 		expect(memoryLocalCopy().toLowerCase()).not.toMatch(/sync/);
 	});

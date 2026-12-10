@@ -44,39 +44,41 @@
 					<span class="badge">{trust.files.length} file{trust.files.length === 1 ? '' : 's'}</span>
 				</header>
 				<p class="lede">
-					This folder has its own instructions or settings for the agent. Trusting this folder
-					loads them for all sessions here until you revoke trust in Settings.
+					Trust this folder to load its project instructions and settings.
 				</p>
 				<ul class="rules">
 					{#each trust.files as file (file.path)}
 						<li class="rule">
 							<span class="rule-key">{KIND_LABELS[file.kind] ?? file.kind}</span>
 							<code>{file.path}</code>
-							{#if file.changed}<span class="badge">Changed since you trusted it</span>{/if}
+							{#if file.changed}<span class="badge">Changed</span>{/if}
 						</li>
 						{#if file.text}
 							{@const local = localFor(file.path, file.sha256)}
 							{@const preview = previewOf(local?.text ?? file.text, expanded[file.path] === true)}
 							{@const parts = markedParts(preview.shown, local?.marks)}
+							{@const hasInvisible = parts.some((p) => p.invisible)}
 							<li class="file-text">
-								<pre aria-label={`Text of ${file.path}`}>{#each parts as part, i (i)}{#if part.invisible}<span
-												class="invisible"
-												title="A character that shows as nothing; the agent reads it">{part.text}</span
-											>{:else if part.local}<mark
-												class="local"
-												title="Shown only on this computer">{part.text}</mark
-											>{:else}{part.text}{/if}{/each}</pre>
-								{#if (local?.marks?.length ?? 0) > 0}
-									<span class="lede local-note"
-										>Marked values are shown only on this computer: they are hidden from logs and
-										from other devices.</span
-									>
-								{/if}
-								{#if preview.hidden > 0}
-									<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
-										>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
-									>
-								{/if}
+								<details class="preview-fold" open={hasInvisible}>
+									<summary>Preview {file.path}</summary>
+									<pre aria-label={`Text of ${file.path}`}>{#each parts as part, i (i)}{#if part.invisible}<span
+													class="invisible"
+													title="A character that shows as nothing; the agent reads it">{part.text}</span
+												>{:else if part.local}<mark
+													class="local"
+													title="Shown only on this computer">{part.text}</mark
+												>{:else}{part.text}{/if}{/each}</pre>
+									{#if (local?.marks?.length ?? 0) > 0}
+										<span class="lede local-note"
+											>Marked values are shown only on this computer.</span
+										>
+									{/if}
+									{#if preview.hidden > 0}
+										<button class="btn btn--link" type="button" onclick={() => (expanded[file.path] = true)}
+											>Show all ({preview.hidden} more line{preview.hidden === 1 ? '' : 's'})</button
+										>
+									{/if}
+								</details>
 							</li>
 						{/if}
 					{/each}
@@ -101,7 +103,7 @@
 			</article>
 		{:else}
 			<div class="notice">
-				<span>This project's own instructions are not loaded. You chose to run without them.</span>
+				<span>Project instructions not loaded.</span>
 				<button class="btn btn--link" type="button" onclick={() => (reviewing = true)}>Review</button>
 			</div>
 		{/if}
@@ -113,8 +115,18 @@
 		color: var(--color-warn);
 		font-weight: 600;
 	}
+	.preview-fold summary {
+		cursor: pointer;
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		padding: var(--space-1) 0;
+		list-style: revert;
+	}
+	.preview-fold summary:hover {
+		color: var(--color-ink);
+	}
 	.file-text pre {
-		margin: 0;
+		margin: var(--space-1) 0 0;
 		padding: var(--space-2) var(--space-3);
 		max-height: calc(var(--space-12) * 6);
 		overflow: auto;

@@ -27,7 +27,7 @@
 			<option value={choice.value}>{choice.label}</option>
 		{/each}
 	</select>
-	<span class="hint">Default uses the configured limit. A choice stops the turn and does not retry it.</span>
+	<span class="hint">Stops the turn after this limit without retrying.</span>
 </label>
 
 <style>

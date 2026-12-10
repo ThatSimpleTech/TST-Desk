@@ -72,9 +72,9 @@ afterEach(() => {
 });
 
 describe("rail empty copy", () => {
-	it("says the list fills as the session produces artifacts", () => {
-		expect(artifactsEmptyCopy(true)).toMatch(/session produces them/i);
-		expect(artifactsEmptyCopy(false)).toMatch(/bind a session/i);
+	it("says when a chat has no artifacts or no chat is open", () => {
+		expect(artifactsEmptyCopy(true)).toMatch(/no artifacts in this chat/i);
+		expect(artifactsEmptyCopy(false)).toMatch(/open a chat/i);
 	});
 });
 

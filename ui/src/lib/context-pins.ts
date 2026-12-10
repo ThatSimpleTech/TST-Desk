@@ -10,7 +10,7 @@ export function filterPins(pins: readonly ContextPin[], query: string): ContextP
 }
 
 export function contextEmptyCopy(): string {
-	return "Pin files or folders from this workspace. They stay on disk.";
+	return "Pin files or folders from this workspace.";
 }
 
 export function pinKindLabel(kind: ContextPin["kind"]): string {

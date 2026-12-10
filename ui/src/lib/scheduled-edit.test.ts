@@ -76,12 +76,12 @@ describe("job form copy", () => {
 	it("names a create and an edit", () => {
 		expect(jobFormCopy(false)).toEqual({
 			title: "New job",
-			lede: "Parse a sentence, edit the draft, then create. Cadence or next run, not both.",
+			lede: "Describe a job or fill in the fields below.",
 			submit: "Create",
 		});
 		expect(jobFormCopy(true)).toEqual({
 			title: "Edit job",
-			lede: "Change the fields, then save. Cadence or next run, not both.",
+			lede: "Edit fields and save.",
 			submit: "Save",
 		});
 	});

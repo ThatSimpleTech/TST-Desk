@@ -22,12 +22,12 @@
 
 <div class="scan">
 	<button class="btn" type="button" disabled={form.scanning} onclick={scanLocalServers}>
-		{form.scan ? 'Look again' : 'Find models on this computer'}
+		{form.scan ? 'Scan again' : 'Scan local servers'}
 	</button>
 	{#if form.scanning}
-		<p class="verdict" role="status">Looking for model servers on this computer…</p>
+		<p class="verdict" role="status">Scanning local servers…</p>
 	{:else if form.scan && form.scan.servers.length > 0}
-		<div class="preset-list" role="group" aria-label="Model servers on this computer">
+		<div class="preset-list" role="group" aria-label="Local model servers">
 			{#each form.scan.servers as server (server.base_url)}
 				<button class="preset" type="button" onclick={() => chooseLocalServer(server)}>
 					<span class="preset-name">{server.name}</span>
@@ -40,12 +40,11 @@
 		</div>
 	{:else if form.scan && form.scan.checked.length === 0}
 		<p class="verdict" role="status">
-			No servers to look for: <span class="mono">local_servers</span> in config.yaml is empty.
+			No local servers configured.
 		</p>
 	{:else if form.scan}
 		<p class="verdict" role="status">
-			Nothing answered on this computer (ports {looked}). Start your model server, then look
-			again.
+			No local servers found (ports {looked}). Start a server and try again.
 		</p>
 	{/if}
 </div>

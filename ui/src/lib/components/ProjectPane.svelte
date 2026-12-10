@@ -68,7 +68,7 @@
 	<div class="column">
 		{#if selected === null}
 			<h1 class="title">Projects</h1>
-			<p class="lede">Workspaces this window has opened. The folder is the project.</p>
+			<p class="lede">Workspaces you've opened.</p>
 			{#if known.length === 0 && pinned.length === 0}
 				<EmptyState align="start" body={projectListEmptyCopy()} />
 			{:else}

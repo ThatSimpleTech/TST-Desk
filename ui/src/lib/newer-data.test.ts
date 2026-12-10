@@ -12,7 +12,7 @@ describe("a newer version's data folder", () => {
   it("shows a standing banner naming the version", () => {
     notifyEvent({ type: "setup_state", seq: 1, data_written_by: "0.6.0" } as unknown as DaemonEventUnion);
     const banner = banners.find((b) => b.title === "Your data was written by a newer TST Desk");
-    expect(banner?.body).toContain("Data was written by 0.6.0. Update TST Desk to keep working; nothing will be changed until then.");
+    expect(banner?.body).toContain("Data was written by 0.6.0. Update TST Desk to edit");
   });
 
   it("says nothing on an ordinary folder", () => {
