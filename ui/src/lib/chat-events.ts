@@ -100,7 +100,19 @@ function rebindFrom(ctx: ChatEventContext, summaries: readonly SessionSummary[])
   }
 }
 
-function currentAssistant(ctx: ChatEventContext): ChatMessage {
+/** When the daemon logged *event* (TD-5457), in epoch ms; null for an
+ *  event logged before it stamped them, so a replayed row shows no time
+ *  rather than the moment the chat was opened. */
+export function eventMs(event: { ts?: number | null }): number | null {
+  return typeof event.ts === "number" ? Math.round(event.ts * 1000) : null;
+}
+
+/** The event's time for a duration (thinking), or now for an unstamped one. */
+function clockOf(event: { ts?: number | null }): number {
+  return eventMs(event) ?? Date.now();
+}
+
+function currentAssistant(ctx: ChatEventContext, at: number | null): ChatMessage {
   const last = ctx.state.messages[ctx.state.messages.length - 1];
   if (last !== undefined && last.role === "assistant" && !last.complete) {
     return last;
@@ -110,7 +122,7 @@ function currentAssistant(ctx: ChatEventContext): ChatMessage {
     role: "assistant",
     text: "",
     complete: false,
-    at: Date.now(),
+    at,
     parts: [],
   };
   ctx.state.messages.push(row);
@@ -188,7 +200,7 @@ function holdEarlyFile(ctx: ChatEventContext, toolCallId: string, ref: SentFileR
   }
 }
 
-function sealInFlightAssistant(state: ChatState): void {
+function sealInFlightAssistant(state: ChatState, nowMs: number = Date.now()): void {
   const last = state.messages[state.messages.length - 1];
   if (last !== undefined && last.role === "assistant" && !last.complete) {
     last.complete = true;
@@ -196,7 +208,7 @@ function sealInFlightAssistant(state: ChatState): void {
     // model that thought and then only called a tool. Stamp the elapsed
     // here too, or that disclosure counts forever (TD-1901).
     if (last.reasoningStartedAt !== undefined && last.reasoningMs === undefined) {
-      last.reasoningMs = Date.now() - last.reasoningStartedAt;
+      last.reasoningMs = nowMs - last.reasoningStartedAt;
     }
   }
 }
@@ -294,7 +306,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (already !== undefined) return;
       // Steered into the running turn: what the model said before it is
       // done, and the reply after it is a row of its own.
-      if (event.steer != null) sealInFlightAssistant(state);
+      if (event.steer != null) sealInFlightAssistant(state, clockOf(event));
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
@@ -317,7 +329,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // Our own steer reads as typed, with its chips, as an echo would.
         text: steered?.text ?? shown,
         complete: true,
-        at: Date.now(),
+        at: eventMs(event),
         attachments: chips.length === 0 ? undefined : chips,
         userIndex,
         siblingIndex: 0,
@@ -352,21 +364,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (last !== undefined && last.role === "assistant" && !last.complete) {
         markResponse(last, event.response_id);
         last.reasoning = (last.reasoning ?? "") + event.delta;
-        last.reasoningStartedAt ??= Date.now();
+        last.reasoningStartedAt ??= clockOf(event);
       } else {
         state.messages.push({
           id: ctx.allocateId(),
           role: "assistant",
           text: "",
           complete: false,
-          at: Date.now(),
+          at: eventMs(event),
           parts: [],
         });
         // Marked while still empty, which is where its response began.
         const row = state.messages[state.messages.length - 1];
         markResponse(row, event.response_id);
         row.reasoning = event.delta;
-        row.reasoningStartedAt = Date.now();
+        row.reasoningStartedAt = clockOf(event);
       }
       return;
     }
@@ -379,14 +391,14 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (state.lastTier !== null && state.lastTier !== event.tier) {
         // A hand-over mid-turn: the reply so far is the other tier's and
         // is done, or it would stay open under the notice (TD-5393 review).
-        sealInFlightAssistant(state);
+        sealInFlightAssistant(state, clockOf(event));
         state.messages.push({
           id: ctx.allocateId(),
           role: "notice",
           notice: "handover",
           text: `Now on ${tierLabel(event.tier)} · ${event.model}`,
           complete: true,
-          at: Date.now(),
+          at: eventMs(event),
         });
       }
       state.lastTier = event.tier;
@@ -410,7 +422,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // The first content token seals the thinking phase: stamp the
         // elapsed once, so the disclosure can stop counting (TD-1902).
         if (last.reasoningStartedAt !== undefined && last.reasoningMs === undefined) {
-          last.reasoningMs = Date.now() - last.reasoningStartedAt;
+          last.reasoningMs = clockOf(event) - last.reasoningStartedAt;
         }
       } else {
         state.messages.push({
@@ -418,7 +430,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
           role: "assistant",
           text: "",
           complete: false,
-          at: Date.now(),
+          at: eventMs(event),
           parts: [],
         });
         // Marked while still empty, which is where its response began.
@@ -447,7 +459,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "turn_complete": {
       if (event.session_id !== state.sessionId) return;
-      sealInFlightAssistant(state);
+      sealInFlightAssistant(state, clockOf(event));
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;
@@ -492,7 +504,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         wait.end();
       }
       if (isTerminal(event.state)) {
-        sealInFlightAssistant(state);
+        sealInFlightAssistant(state, clockOf(event));
         // A Send now still waiting (TD-5112) will never run now.
         ctx.queue.release();
       }
@@ -562,7 +574,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // it visible, so a dead session gives it back too.
       const steer = refused !== null && ctx.queue.settle(refused) !== undefined;
       if (event.code === "session_not_running") {
-        sealInFlightAssistant(state);
+        sealInFlightAssistant(state, clockOf(event));
         if (steer && refused !== null) prependDraft(state, refused);
         return;
       }
@@ -581,7 +593,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A tool call is a turn in flight, same as a delta (TD-1902).
       state.turnState = "running";
       wait.end();
-      const row = currentAssistant(ctx);
+      const row = currentAssistant(ctx, eventMs(event));
       if (row.tools?.some((t) => t.toolCallId === event.tool_call_id)) return;
       const block = appendTool(row, {
         toolCallId: event.tool_call_id,
@@ -638,7 +650,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // TD-5124: the done-check lands on the reply it judged. A retry's
       // feedback went to the model only; the next reply streams after it.
       if (event.session_id !== state.sessionId) return;
-      const row = currentAssistant(ctx);
+      const row = currentAssistant(ctx, eventMs(event));
       row.parts ??= [];
       row.parts.push({ kind: "check", check: checkFromEvent(event) });
       return;

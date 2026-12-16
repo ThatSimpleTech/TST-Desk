@@ -432,16 +432,30 @@ describe("retry (TD-1606)", () => {
     expect(sent2).toEqual([]);
   });
 
-  it("stamps every message with a client-side seen-at time", () => {
+  it("stamps a send with its own clock and a reply with the daemon's time (TD-5457)", () => {
     const { store, state } = boundStore();
     const before = Date.now();
     store.sendUserMessage("hello");
-    store.applyEvent(delta("s1", "hi"));
     const after = Date.now();
-    for (const m of state.messages) {
-      expect(m.at).toBeGreaterThanOrEqual(before);
-      expect(m.at).toBeLessThanOrEqual(after);
-    }
+    store.applyEvent({ ...delta("s1", "hi"), ts: 1_797_400_000.25 });
+    const [sent, reply] = state.messages;
+    expect(sent.at).toBeGreaterThanOrEqual(before);
+    expect(sent.at).toBeLessThanOrEqual(after);
+    expect(reply.at).toBe(1_797_400_000_250);
+  });
+
+  it("a replayed message keeps the time it happened, not when the chat was opened (TD-5457)", () => {
+    const { store, state } = boundStore();
+    store.applyEvent({ ...userTurn("s1", "t1", "earlier question"), ts: 1_797_300_000 });
+    store.applyEvent({ ...delta("s1", "earlier answer"), ts: 1_797_300_042 });
+    expect(state.messages.map((m) => m.at)).toEqual([1_797_300_000_000, 1_797_300_042_000]);
+  });
+
+  it("a message with no known time shows none rather than now (TD-5457)", () => {
+    const { store, state } = boundStore();
+    store.applyEvent(userTurn("s1", "t1", "from an older daemon"));
+    store.applyEvent(delta("s1", "reply"));
+    expect(state.messages.map((m) => m.at)).toEqual([null, null]);
   });
 });
 
@@ -1293,6 +1307,18 @@ describe("reasoning deltas (TD-1901)", () => {
     expect(stamped).toBeTypeOf("number");
     store.applyEvent(delta("s1", "B"));
     expect(state.messages[0].reasoningMs).toBe(stamped);
+  });
+
+  it("a replayed reply's thinking time is the time between its events (TD-5457)", () => {
+    // Reopened later, the window must not time the thinking by how fast
+    // the replay arrived: "Thought for 11s" comes from the daemon's times.
+    const { store, state } = boundStore();
+    store.applyEvent({ ...reasoning("s1", "Thinking"), ts: 1_797_300_000 });
+    store.applyEvent({ ...delta("s1", "Answer"), ts: 1_797_300_011 });
+    expect(state.messages[0].reasoningMs).toBe(11_000);
+    store.applyEvent({ ...reasoning("s1", "More"), ts: 1_797_300_020 });
+    store.applyEvent({ ...turnComplete("s1"), ts: 1_797_300_026 });
+    expect(state.messages[0].reasoningMs).toBe(11_000);
   });
 
   it("a turn that ends on reasoning alone stops counting", () => {

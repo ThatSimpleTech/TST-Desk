@@ -48,9 +48,12 @@ export interface ChatMessage {
    *  still streaming — that is what distinguishes live from finished. */
   reasoningMs?: number;
   complete: boolean;
-  /** Epoch ms when the client first saw the message (send echo or first
-   *  delta). Replayed history stamps attach time — display-only (TD-1606). */
-  at: number;
+  /** Epoch ms the message happened: the send echo's own clock, or the
+   *  daemon's time on the event that started the row (TD-5457). Null when
+   *  no time is known (history from before the replayed window, or events
+   *  logged before the daemon stamped them): the row then shows no time
+   *  rather than when the chat was opened. Display-only (TD-1606). */
+  at: number | null;
   /** Files sent with a user row, rendered as chips (TD-1709). Names and
    *  sizes only: the bytes are gone the moment they are on the wire, and
    *  keeping them would hold the whole session's attachments in memory for

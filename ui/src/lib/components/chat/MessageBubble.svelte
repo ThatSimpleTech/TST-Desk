@@ -203,7 +203,9 @@
 					>
 						<Icon name="retry" size={14} />
 					</button>
-					<span class="stamp">{formatClock(message.at)}</span>
+					{#if message.at !== null}
+						<span class="stamp">{formatClock(message.at)}</span>
+					{/if}
 				</div>
 			{/if}
 		</div>
