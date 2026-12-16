@@ -16,6 +16,15 @@
 	// Per-tier bars are relative to the largest tier, so the shape of the
 	// spend reads at a glance even when every number is small.
 	let largest = $derived(costBreakdown[0]?.[1] ?? 0);
+	// TD-5458: calls to a remote model with no prices whose host reported no
+	// cost count as $0, so the figure is a floor. Say so, never a silent $0.
+	let unpriced = $derived(session.cost.unpriced);
+	let unpricedNote = $derived(
+		unpriced > 0
+			? `${unpriced} ${unpriced === 1 ? 'call' : 'calls'} to ${session.cost.unpricedModels.join(', ')} not counted: no prices are set and the service reported no cost. Set prices in Settings → Models.` +
+					(cap > 0 ? ' The spend cap cannot see them.' : '')
+			: '',
+	);
 
 	// Escape closes the popover and goes no further (TD-5406, A11Y-03, WCAG
 	// 1.4.13): it shows on hover and focus, so "closed" lasts until the
@@ -47,12 +56,18 @@
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div class="meter" bind:this={root} class:meter--dismissed={dismissed} onkeydown={onKeydown} onfocusout={onFocusout} onmouseleave={() => (dismissed = false)}>
-	<button class="cost" type="button" title="Cost breakdown" aria-haspopup="true">
-		{formatUsd(session.cost.session)}
+	<button
+		class="cost"
+		class:cost--unpriced={unpriced > 0}
+		type="button"
+		title={unpriced > 0 ? `Cost breakdown. Not all spend is counted: ${unpricedNote}` : 'Cost breakdown'}
+		aria-haspopup="true"
+	>
+		{formatUsd(session.cost.session)}{unpriced > 0 ? '+' : ''}
 	</button>
 	<div class="popover" role="group" aria-label="Cost breakdown">
 		<p class="hero">
-			<span class="hero-num">{formatUsd(session.cost.session)}</span>
+			<span class="hero-num">{formatUsd(session.cost.session)}{unpriced > 0 ? '+' : ''}</span>
 			<span class="hero-sub">this session{cap > 0 ? ` · ${formatUsd(cap)} cap` : ''}</span>
 		</p>
 		{#if cap > 0}
@@ -75,6 +90,9 @@
 				<div class="row"><dt>classifier</dt><dd>{formatUsd(session.cost.classifier)}</dd></div>
 			{/if}
 		</dl>
+		{#if unpriced > 0}
+			<p class="unpriced" role="note">{unpricedNote}</p>
+		{/if}
 		<!-- The meter is this session's running spend; the usage pane
 		     (TD-1706) is the audit store's history across all of them. -->
 		<button class="popover-link" type="button" onclick={openUsage}>
@@ -140,6 +158,16 @@
 		font-weight: var(--weight-medium);
 		letter-spacing: var(--tracking-display);
 		color: var(--color-ink);
+	}
+
+	.cost--unpriced {
+		color: var(--color-warn);
+	}
+
+	.unpriced {
+		margin: var(--space-2) 0 0;
+		font-size: var(--text-xs);
+		color: var(--color-warn);
 	}
 
 	.hero-sub {

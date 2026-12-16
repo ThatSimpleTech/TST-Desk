@@ -3252,6 +3252,12 @@ class CostUpdate(DaemonEvent):
     # Powers the title bar's hover breakdown. Classifier calls go to
     # classifier_cost, not here.
     cost_by_tier: dict[str, float] = Field(default_factory=dict)
+    # TD-5458: calls whose cost is unknown (a remote model with no prices
+    # whose host reported no cost), and those models. The costs above count
+    # them as 0, so the window says the figure is a floor, not the spend,
+    # and that a spend cap cannot see them.
+    unpriced_calls: int = Field(default=0, ge=0)
+    unpriced_models: list[str] = Field(default_factory=list)
 
 
 VisionSource = Literal["config", "host", "name", "none", "unlisted", "unreachable", "unchecked"]

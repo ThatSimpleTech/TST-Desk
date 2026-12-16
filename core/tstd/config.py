@@ -318,6 +318,11 @@ class TierConfig(BaseModel):
     # that supports the field, so a server that rejects unknown fields
     # never sees it. Default false.
     reasoning_effort: bool = False
+    # TD-5458: this model costs nothing (your own server on a public
+    # address, a free tier). A remote model with no prices that reports no
+    # cost is counted as unpriced, never as $0; this says $0 is the truth.
+    # Loopback and private-network hosts are taken as free without it.
+    free: bool = False
     # Named key from the credentials catalog (TD-1717). None / omitted /
     # blank means unbound: loopback sends no key, remote uses openrouter.
     credential: str | None = None

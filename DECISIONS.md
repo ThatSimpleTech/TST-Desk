@@ -22771,3 +22771,20 @@ happened.
 
 **Not done:** times for messages older than the replayed window. That needs the conversation to
 keep a time per message, which also goes to providers; out of scope here.
+
+## 2026-12-16 — TD-5458: reported cost, unpriced calls and `free` (Class B)
+
+**Decision:** A host's `usage.cost` is what it billed, so it wins over the tier's prices.
+Prices stay the fallback; the breakdown fields (prompt, cached, completion) are still priced from
+the tier, so with a reported cost they may not add up to it.
+
+**Decision:** "No prices" is not "free". A tier with every price at 0 on a public host prices
+nothing, so its calls are counted as unpriced and the meter shows a floor, never a silent $0.00.
+`free: true` on a tier says 0 is the truth (your own server on a public address); loopback and
+private-network hosts are taken as free without it, since that is where local models run. Whether
+an earlier run's zero-cost call was unpriced is decided by the current catalog: no new audit column.
+
+**Decision:** The sealed turn after a restart reports the calls the session made after its last
+turn row that have no turn (how the audit leaves a cut turn's calls). Off-turn calls in the same
+window would be counted with it; that is real spend in that window, and the session total was
+already right either way.

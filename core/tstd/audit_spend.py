@@ -315,16 +315,43 @@ def session_spend(
 
     parts = [part for _, part in read_each(store, partial(_spend, session_id=session_id), folder)]
     by_tier: dict[str, float] = {}
+    zero: dict[str, int] = {}
     for part in parts:
         for tier, cost in part.by_tier.items():
             by_tier[tier] = by_tier.get(tier, 0.0) + cost
+        for model, count in part.zero_cost_by_model.items():
+            zero[model] = zero.get(model, 0) + count
     return PriorSpend(
         by_tier=by_tier,
         tokens=sum(p.tokens for p in parts),
         today_cost=sum(p.today_cost for p in parts),
         today_tokens=sum(p.today_tokens for p in parts),
         classifier_cost=sum(p.classifier_cost for p in parts),
+        zero_cost_by_model=zero,
     )
+
+
+def cut_turn_spend(
+    store: GuardedStore | None, session_id: str, folder: Path | None = None
+) -> tuple[float, int]:
+    """What a turn a restart cut off had already spent: (dollars, tokens) (TD-5458).
+
+    A turn's calls are written with it when it completes; a turn the daemon
+    died in leaves them with no turn row, after the session's last one.
+    Their sum is what the sealing ``turn_complete`` reports, not 0.
+    """
+    parts = [part for _, part in read_each(store, partial(_cut, session_id=session_id), folder)]
+    return round(sum(p[0] for p in parts), 6), sum(p[1] for p in parts)
+
+
+def _cut(conn: sqlite3.Connection, session_id: str) -> tuple[float, int]:
+    row = conn.execute(
+        "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens + completion_tokens), 0)"
+        " FROM model_calls WHERE session_id = ? AND turn_id IS NULL AND is_classifier = 0"
+        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0)",
+        (session_id, session_id),
+    ).fetchone()
+    return float(row[0] or 0.0), int(row[1] or 0)
 
 
 def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:
@@ -354,12 +381,23 @@ def _spend(conn: sqlite3.Connection, session_id: str) -> PriorSpend:
         tokens += int(toks or 0)
         today += float(day_cost or 0.0)
         today_tokens += int(day_toks or 0)
+    # TD-5458: calls that used tokens and cost nothing. Whether that was
+    # free or unknown is the catalog's call, made by the tracker.
+    zero = {
+        str(model): int(count)
+        for model, count in conn.execute(
+            "SELECT model, COUNT(*) FROM model_calls WHERE session_id = ? AND is_classifier = 0"
+            " AND cost = 0 AND prompt_tokens + completion_tokens > 0 GROUP BY model",
+            (session_id,),
+        ).fetchall()
+    }
     return PriorSpend(
         by_tier=by_tier,
         tokens=tokens,
         today_cost=today,
         today_tokens=today_tokens,
         classifier_cost=classifier,
+        zero_cost_by_model=zero,
     )
 
 

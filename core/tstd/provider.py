@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import random
 import re
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
@@ -492,6 +493,10 @@ class Usage:
     #: (TD-5280), part of ``prompt_tokens``. Some providers charge more
     #: for these than for plain input. None when the response named none.
     cache_write_tokens: int | None = None
+    #: What the host says this call cost, in dollars (TD-5458), from
+    #: ``usage.cost`` (OpenRouter and gateways like it). None when the
+    #: response named none; the tier's prices then decide.
+    reported_cost: float | None = None
 
     @classmethod
     def from_api_dict(cls, data: dict[str, Any] | None) -> Usage:
@@ -509,7 +514,18 @@ class Usage:
             cached_prompt_tokens=cached,
             total_tokens=data.get("total_tokens", 0),
             cache_write_tokens=written,
+            reported_cost=_reported_cost(data.get("cost")),
         )
+
+
+def _reported_cost(value: object) -> float | None:
+    """A host's ``usage.cost`` as dollars, or None when it is not a real amount."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    cost = float(value)
+    if not math.isfinite(cost) or cost < 0:
+        return None
+    return cost
 
 
 @dataclass

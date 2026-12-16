@@ -209,6 +209,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "name is in vision_models.",
     "TierConfig.reasoning_effort": "Send the picker's effort level as reasoning_effort. Only "
     "for a server that supports the field.",
+    "TierConfig.free": "This model costs nothing (your own server, a free tier). Off: a "
+    "remote model with no prices whose host reports no cost is shown as unpriced, not $0.",
     "TierConfig.credential": "Named key to send. Not set: a loopback endpoint sends none, an "
     "off-box one sends openrouter.",
     "TierConfig.extra_body": "Extra JSON fields added to every request this tier makes. "
