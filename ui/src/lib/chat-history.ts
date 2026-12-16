@@ -12,7 +12,7 @@ import type { ChatState } from "./chat-store";
 import type { ConversationHistory, HistoryMessage } from "./protocol";
 
 function noticeRow(id: string, notice: NoticeKind, text = "", foldedTurns?: number): ChatMessage {
-  return { id, role: "notice", notice, text, complete: true, at: Date.now(), foldedTurns };
+  return { id, role: "notice", notice, text, complete: true, at: null, foldedTurns };
 }
 
 /** The window about to replay does not reach back to the chat's start. In an
@@ -44,6 +44,8 @@ export function applyHistory(
   state.messages = rows;
 }
 
+// Rows from the saved conversation carry no time: it keeps none, and the
+// moment the chat was opened is not when they were said (TD-5457).
 function historyRow(message: HistoryMessage, id: string): ChatMessage {
   if (message.role === "summary") {
     return noticeRow(id, "summarized", message.text, message.folded_turns);
@@ -54,7 +56,7 @@ function historyRow(message: HistoryMessage, id: string): ChatMessage {
       role: "user",
       text: message.text,
       complete: true,
-      at: Date.now(),
+      at: null,
       restored: true,
       userIndex: message.user_index ?? undefined,
       siblingIndex: 0,
@@ -74,7 +76,7 @@ function historyRow(message: HistoryMessage, id: string): ChatMessage {
     role: "assistant",
     text: message.text,
     complete: true,
-    at: Date.now(),
+    at: null,
     restored: true,
     tools: tools.length > 0 ? tools : undefined,
     parts: [

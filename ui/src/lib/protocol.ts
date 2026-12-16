@@ -10,6 +10,10 @@ export interface ClientMessage {
 export interface DaemonEvent {
   type: string;
   seq: number;
+  /** When the session's event log took it, Unix seconds (TD-5457). Kept on
+   *  disk and in every replay; null or absent for an event logged before
+   *  the daemon stamped them. */
+  ts?: number | null;
 }
 
 // ── Client → Daemon ───────────────────────────────────────────────────

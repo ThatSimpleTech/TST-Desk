@@ -178,6 +178,10 @@ async def _replay(daemon: Daemon, sid: str) -> list[dict[str, Any]]:
     return frames
 
 
+def _said(frame: dict[str, object]) -> dict[str, object]:
+    return {key: value for key, value in frame.items() if key not in ("seq", "ts")}
+
+
 async def test_attach_after_quiet_restarts_shows_the_live_state_tier_and_wall(
     tmp_path: Path,
 ) -> None:
@@ -200,5 +204,6 @@ async def test_attach_after_quiet_restarts_shows_the_live_state_tier_and_wall(
     tiers = [f for f in frames if f["type"] == "tier_state"]
     walls = [f for f in frames if f["type"] == "boundary_update"]
     assert len(tiers) == len(walls) == 1
-    assert {**tiers[0], "seq": 0} == {**tier.model_dump(mode="json"), "seq": 0}
-    assert {**walls[0], "seq": 0} == {**wall.model_dump(mode="json"), "seq": 0}
+    # What each says, not when it was logged (seq, and ts since TD-5457).
+    assert _said(tiers[0]) == _said(tier.model_dump(mode="json"))
+    assert _said(walls[0]) == _said(wall.model_dump(mode="json"))

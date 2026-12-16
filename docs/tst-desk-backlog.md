@@ -16275,3 +16275,16 @@ A chat that read full-size screenshots with `fs_read` reached HTTP 413 at about 
 - [x] Tests: `test_size_recovery.py` (limits, shrink steps, and MockProvider loops for a 413 with screenshots, a text-only 400, an answered screenshot, and a refusal that never clears); the two TD-4839 loop tests now expect two shrinks. Disabling the retries fails all six loop tests.
 
 **Size:** 5 · **Status:** Done
+
+### TD-5457 — A chat shows when each message happened
+
+The time under a message came from the window's own clock when it drew the row. Live that was close; but reopening a chat, a restart or an update replays the session's events, and every replayed message then showed the time the chat was opened. The "Thought for N s" label was timed the same way, so a replayed reply's thinking read as however long the replay took. The daemon sent no time to show instead: events carried only `seq`.
+
+- [x] Every session event carries `ts`, when the session's event log took it (Unix seconds), stamped with its `seq`. It is saved with the event and comes back in every replay; an event that already has one keeps it.
+- [x] The window stamps each row from the event that started it: a reply from its first chunk, a replayed message from its `user_turn`, a hand-over notice from its `assistant_model`. Its own sends keep the window's clock, which is when they happened.
+- [x] Thinking time is the time between the reply's events, so a replayed "Thought for 11 s" says 11 s.
+- [x] An event with no `ts` goes out exactly as before (the field is left out), so connection-scoped replies and older fixtures are unchanged; a restart's check for a state it already logged compares what the events say, not when they were logged.
+- [x] A row with no known time (messages from before the replayed window, which the saved conversation keeps without times, and events saved before `ts` existed) shows no time, never the moment the chat was opened.
+- [x] Tests: `test_event_times.py` (the log stamps, an existing time is kept, the time survives disk, an old event loads without one); `chat-store.test.ts` (a send, a reply, a replay, a row with no time, replayed thinking time). Removing either side's stamping fails them.
+
+**Size:** 3 · **Status:** Done

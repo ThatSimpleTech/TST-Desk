@@ -21,9 +21,11 @@ from pydantic import (
     ConfigDict,
     Field,
     JsonValue,
+    SerializerFunctionWrapHandler,
     TypeAdapter,
     ValidationError,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -113,10 +115,26 @@ class ClientMessage(BaseModel):
 
 
 class DaemonEvent(BaseModel):
-    """Base class for daemon→client events. Carries a session-scoped seq."""
+    """Base class for daemon→client events. Carries a session-scoped seq.
+
+    ``ts`` (TD-5457) is when the session's event log took the event, in
+    Unix seconds. It travels with the event to disk and in every replay, so
+    a window shows when a message happened rather than when it was opened.
+    ``None`` for events logged before it existed, and for events that never
+    go through a session's log.
+    """
 
     type: str
     seq: int = Field(gt=0, description="Monotonic per-session event sequence")
+    ts: float | None = Field(default=None, description="When the session log took it, Unix seconds")
+
+    @model_serializer(mode="wrap")
+    def _leave_out_unset_ts(self, handler: SerializerFunctionWrapHandler) -> Any:
+        """An event with no ``ts`` goes out exactly as it did before TD-5457."""
+        data = handler(self)
+        if isinstance(data, dict) and data.get("ts") is None:
+            data.pop("ts", None)
+        return data
 
 
 # ── Client → Daemon ────────────────────────────────────────────────────

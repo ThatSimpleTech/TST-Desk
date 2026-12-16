@@ -846,12 +846,13 @@ def _window_says(window: Sequence[DaemonEvent], event: DaemonEvent) -> bool:
     """Whether the newest *window* event of *event*'s type says what *event* says.
 
     The window's copy was scrubbed when it was logged, so *event* is
-    compared scrubbed too.
+    compared scrubbed too. When each was logged (``seq``, ``ts``, TD-5457)
+    is not what it says.
     """
     for logged in reversed(window):
         if logged.type == event.type:
-            fresh = redact_structure(event.model_dump(exclude={"seq"}))
-            return bool(logged.model_dump(exclude={"seq"}) == fresh)
+            fresh = redact_structure(event.model_dump(exclude={"seq", "ts"}))
+            return bool(logged.model_dump(exclude={"seq", "ts"}) == fresh)
     return False
 
 

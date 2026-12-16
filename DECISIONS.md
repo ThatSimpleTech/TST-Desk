@@ -22755,3 +22755,19 @@ the shrunk one.
 
 **Not done:** counting image bytes or image tokens in the estimate, and shrinking screenshots
 before they are sent (prevention rather than recovery).
+
+## 2026-12-16 — TD-5457: event times on the wire (Class B)
+
+**Decision:** `ts` is a field of `DaemonEvent` itself, optional, set by the session event log in
+`_stamp` next to `seq`, rather than an `at` on the few events that start chat rows. One writer
+already stamps every event, a replay must carry the same time the live event did, and the activity
+pane can read it later without another protocol change. Connection-scoped events never pass through
+a log and keep `None`.
+
+**Decision:** No time is shown when none is known. The saved conversation (what feeds rows from
+before the replayed window) keeps no times, and events saved before this change have none; showing
+the window's clock there was the bug. The window's own sends keep its clock: that is when they
+happened.
+
+**Not done:** times for messages older than the replayed window. That needs the conversation to
+keep a time per message, which also goes to providers; out of scope here.

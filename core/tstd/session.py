@@ -338,6 +338,10 @@ class SessionEventLog:
             self._ordered = False
         # Pydantic v2 allows attribute assignment on non-frozen models
         event.seq = self._seq
+        # TD-5457: when it happened. A replayed or re-sequenced event keeps
+        # the time it was first logged.
+        if event.ts is None:
+            event.ts = time.time()
         self._events.append(event)
         self._new_event.set()
         self._new_event = asyncio.Event()

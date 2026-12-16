@@ -579,6 +579,12 @@ log, which stamps them on insertion and is the only writer. Connection-scoped ev
 about the daemon or the machine rather than about one session — fix `seq` at 1, because they
 belong to no session's log and must never advance a client's bookkeeping.
 
+Session-scoped events also carry `ts` (TD-5457): when the session's log took them, in Unix
+seconds, stamped with the `seq` and kept on disk and in every replay. A window shows a message's
+time from it, so a reopened chat says when each message happened, not when it was opened. Events
+logged before `ts` existed, and connection-scoped events, have none; the window then shows no
+time for that row rather than the moment it drew it.
+
 `attach` replays from a given `seq` and then follows live, which is what makes reopening a window
 lossless. If that `seq` is below the on-disk window (`session.log_max_events`), attach sends
 `log_trimmed` and replays from the earliest kept seq. Every streamed chunk is an event, so an older
