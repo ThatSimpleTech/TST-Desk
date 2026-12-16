@@ -6515,11 +6515,12 @@ class Daemon:
         repaired conversation both reach disk.
         """
         tier = sess.router.active_tier if sess.router is not None else "brain"
+        cost, tokens = await self._cut_turn_spend(sess.id)
         await sess.event_log.add(
             TurnComplete(
                 session_id=sess.id,
-                tokens=0,
-                cost=0,
+                tokens=tokens,
+                cost=cost,
                 tier=tier,
                 duration=0,
                 failed=True,
@@ -6529,6 +6530,24 @@ class Daemon:
         )
         await sess.conversation_changed()
         log.info("sealed cut turn", extra={"extra_fields": {"session_id": sess.id}})
+
+    async def _cut_turn_spend(self, session_id: str) -> tuple[float, int]:
+        """What the cut turn spent before the restart (TD-5458); 0 when unreadable.
+
+        The session's own meter reads every call either way (JOURNEY1-14);
+        this only keeps the sealed turn from saying it cost nothing.
+        """
+        writer = self._audit_writer
+        if writer is None:
+            return 0.0, 0
+        try:
+            return await writer.read_cut_turn_spend(session_id, self.data_dir)
+        except Exception:
+            log.exception(
+                "could not read the cut turn's spend",
+                extra={"extra_fields": {"session_id": session_id}},
+            )
+            return 0.0, 0
 
     async def _seal_cut_review(self, sess: Session, events: Sequence[DaemonEvent]) -> None:
         """End a review the last daemon died during (TD-5158).

@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 
 from tests.test_loop import wait_for_turn
+from tstd.audit import AuditStore
+from tstd.audit_writer import AuditWriter
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
 from tstd.protocol import AssistantDelta, SessionState, TurnComplete, UserTurn
@@ -157,3 +159,35 @@ async def test_finished_turn_is_not_sealed(tmp_path: Path) -> None:
         assert [m.content for m in sess.conversation] == ["hi", "hello"]
     finally:
         await _stop(daemon)
+
+
+async def test_a_cut_turn_reports_what_it_had_spent(tmp_path: Path) -> None:
+    # TD-5458: the calls the cut turn made are in the audit log with no turn
+    # row; the seal reports their sum, not 0.
+    data_dir = tmp_path / "data"
+    workspace = tmp_path / "ws"
+    data_dir.mkdir()
+    workspace.mkdir()
+    await _seed_cut_turn(data_dir, workspace)
+    store = AuditStore(data_dir / "audit.db")
+    try:
+        store.append_session(SID, str(workspace), started_at=1000.0)
+        store.append_model_call(SID, None, "brain", "remote-model", 900, 0, 100, 0.25, ts=1001.0)
+        store.append_model_call(SID, None, "brain", "remote-model", 1800, 0, 200, 0.5, ts=1002.0)
+    finally:
+        store.close()
+
+    daemon = Daemon(data_dir=data_dir, provider=MockProvider(default=Script(kind="stream")))
+    daemon._audit_writer = AuditWriter(daemon._open_audit())
+    daemon._audit_writer.start()
+    try:
+        await daemon._restore_sessions()
+        sess = daemon.session_registry.get(SID)
+        assert sess is not None
+        seals = _seals(list(sess.event_log.all_events))
+        assert len(seals) == 1
+        assert seals[0].cost == 0.75
+        assert seals[0].tokens == 3000
+    finally:
+        await _stop(daemon)
+        await daemon._audit_writer.close()

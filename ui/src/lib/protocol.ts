@@ -2209,6 +2209,13 @@ export interface CostUpdate extends DaemonEvent {
   classifier_cost: number;
   /** Session spend per tier (tiers with spend only) — TD-1006. */
   cost_by_tier: Record<string, number>;
+  /** Calls whose cost is unknown: a remote model with no prices whose host
+   *  reported no cost (TD-5458). The costs above count them as 0, so the
+   *  figure is a floor; a spend cap cannot see them. Absent from older
+   *  daemons, meaning 0. */
+  unpriced_calls?: number;
+  /** The models those calls went to, sorted (TD-5458). */
+  unpriced_models?: string[];
 }
 
 /** Active tier + configured slugs (TD-1006, TD-1720). */

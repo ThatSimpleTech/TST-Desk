@@ -53,6 +53,9 @@ export const session = $state({
     total: 0,
     classifier: 0,
     byTier: {} as Record<string, number>,
+    /** Calls whose cost is unknown, and their models (TD-5458). */
+    unpriced: 0,
+    unpricedModels: [] as string[],
   },
   boundary: null as Pick<
     BoundaryUpdate,
@@ -127,7 +130,7 @@ export function resetSession(): void {
   session.workspacePath = null;
   session.state = "none";
   session.reason = null;
-  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {} };
+  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [] };
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;
@@ -255,6 +258,8 @@ export function ingestEvent(event: DaemonEventUnion): void {
         total: event.total_cost,
         classifier: event.classifier_cost,
         byTier: { ...event.cost_by_tier },
+        unpriced: event.unpriced_calls ?? 0,
+        unpricedModels: [...(event.unpriced_models ?? [])],
       };
       break;
   }
@@ -308,7 +313,7 @@ export function focusSession(
   }
   session.state = state;
   session.reason = null;
-  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {} };
+  session.cost = { turn: 0, session: 0, total: 0, classifier: 0, byTier: {}, unpriced: 0, unpricedModels: [] };
   session.boundary = null;
   session.spendConfigured = false;
   session.configTrust = null;

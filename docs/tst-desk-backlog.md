@@ -16288,3 +16288,15 @@ The time under a message came from the window's own clock when it drew the row. 
 - [x] Tests: `test_event_times.py` (the log stamps, an existing time is kept, the time survives disk, an old event loads without one); `chat-store.test.ts` (a send, a reply, a replay, a row with no time, replayed thinking time). Removing either side's stamping fails them.
 
 **Size:** 3 · **Status:** Done
+
+### TD-5458 — A session's cost is never silently $0
+
+A preset on a paid host with every price at 0 (as the add-model flow leaves them) priced every call at $0, and the meter said $0.00 while the host billed real money; the spend cap could not see it either. A host that reports what a call cost (`usage.cost`, OpenRouter and gateways like it) was ignored. A turn a restart cut off was sealed with `cost: 0`, though its calls were in the audit log (one chat's turns showed $1.69 of $4.10 spent).
+
+- [x] A cost the host reports in `usage.cost` is the call's cost, over the tier's prices.
+- [x] A call to a remote model whose tier has no prices, does not say `free: true`, and whose host reported no cost is unpriced. `cost_update` carries `unpriced_calls` and `unpriced_models`; earlier runs' zero-cost calls count when the current catalog cannot price their model, so a restart keeps the count. Loopback and private-network hosts are free without saying so.
+- [x] The cost meter shows such a session's figure as a floor (`$1.20+`), and its breakdown says how many calls to which models were not counted, where to set prices, and, with a spend cap, that the cap cannot see them.
+- [x] A turn a restart cut off reports what its calls had spent (the session's calls with no turn row after its last one), not 0.
+- [x] Tests: `test_cost_always.py` (reported cost, which tiers are unpriced, the tracker's count across a restart, the audit reads), `test_revive_seal.py` (a cut turn's seal reports its spend), `cost-unpriced.test.ts` (the event and the meter). Breaking the seal or the unpriced flag fails them.
+
+**Size:** 5 · **Status:** Done

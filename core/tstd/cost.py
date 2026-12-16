@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import TYPE_CHECKING
 
+from .net import is_private_or_loopback_url
+
 if TYPE_CHECKING:
     from .config import ModelConfig, TierConfig
     from .protocol import CostUpdate
@@ -47,6 +49,9 @@ class CallRecord:
     # call that started it, so the audit row and the usage export do too.
     worker_id: str | None = None
     parent_call_id: str | None = None
+    # TD-5458: a remote model with no prices whose host reported no cost.
+    # Its ``cost`` is 0 because nothing is known, not because it was free.
+    unpriced: bool = False
 
 
 # ── Cost computation ──────────────────────────────────────────────────
@@ -111,8 +116,49 @@ def prompt_bill(usage: Usage, tier_cfg: TierConfig) -> PromptBill:
     )
 
 
+def tier_unpriced(tier_cfg: TierConfig) -> bool:
+    """True when *tier_cfg* cannot price a call itself (TD-5458).
+
+    Every price is zero, the tier does not say it is ``free``, and its host
+    is not loopback or a private network (your own machine or LAN, where $0
+    is the truth). Such a tier's calls are unpriced unless the host reports
+    what each one cost.
+    """
+    if tier_cfg.free or is_private_or_loopback_url(tier_cfg.base_url):
+        return False
+    prices = (
+        tier_cfg.input_price,
+        tier_cfg.output_price,
+        tier_cfg.cache_read_price,
+        tier_cfg.cache_write_price or 0.0,
+    )
+    return all(price == 0 for price in prices)
+
+
+def call_unpriced(usage: Usage, tier_cfg: TierConfig) -> bool:
+    """True when a call's cost is unknown: an unpriced tier and no reported cost."""
+    if usage.reported_cost is not None:
+        return False
+    if usage.prompt_tokens + usage.completion_tokens <= 0:
+        return False
+    return tier_unpriced(tier_cfg)
+
+
+def unpriced_slugs(config: ModelConfig) -> set[str]:
+    """Slugs of every preset tier that cannot price its own calls (TD-5458)."""
+    slugs: set[str] = set()
+    for preset in config.presets.values():
+        for tier_cfg in (preset.brain, preset.worker, preset.validator):
+            if tier_cfg is not None and tier_cfg.slug and tier_unpriced(tier_cfg):
+                slugs.add(tier_cfg.slug)
+    return slugs
+
+
 def compute_call_cost(usage: Usage, tier_cfg: TierConfig) -> float:
     """Compute the dollar cost of a single API call.
+
+    A cost the host reported (``usage.cost``, TD-5458) is what it billed,
+    so it wins over the tier's prices.
 
     Args:
         usage: Token usage returned by the API.
@@ -121,6 +167,8 @@ def compute_call_cost(usage: Usage, tier_cfg: TierConfig) -> float:
     Returns:
         Cost in dollars.
     """
+    if usage.reported_cost is not None:
+        return round(usage.reported_cost, 6)
     bill = prompt_bill(usage, tier_cfg)
     completion_cost = usage.completion_tokens * tier_cfg.output_price / 1_000_000
 
@@ -162,6 +210,10 @@ class PriorSpend:
     today_cost: float = 0.0
     today_tokens: int = 0
     classifier_cost: float = 0.0
+    #: Calls with tokens and a cost of 0, per model (TD-5458). Whether they
+    #: were unpriced is the current catalog's call: a model whose tier has
+    #: no prices and is not free.
+    zero_cost_by_model: dict[str, int] = field(default_factory=dict)
     # The local day ``today_*`` counted; past midnight they no longer count.
     day: date = field(default_factory=date.today)
 
@@ -352,6 +404,7 @@ class CostTracker:
             completion_cost=completion_cost,
             cost=cost,
             source=source,
+            unpriced=call_unpriced(usage, tier_cfg),
         )
         return record, cost
 
@@ -445,6 +498,23 @@ class CostTracker:
             by_tier[c.tier] = by_tier.get(c.tier, 0.0) + c.cost
         return {tier: round(cost, 6) for tier, cost in by_tier.items()}
 
+    def unpriced_models(self) -> list[str]:
+        """Models this session called whose cost is unknown (TD-5458), sorted."""
+        models = {c.model for c in self._calls if c.unpriced}
+        catalog = unpriced_slugs(self._config)
+        models |= {m for m, n in self._prior.zero_cost_by_model.items() if n > 0 and m in catalog}
+        return sorted(models)
+
+    def unpriced_calls(self) -> int:
+        """Calls this session made whose cost is unknown (TD-5458).
+
+        This run's are flagged when made; earlier runs' are the zero-cost
+        calls to a model the current catalog cannot price.
+        """
+        catalog = unpriced_slugs(self._config)
+        prior = sum(n for m, n in self._prior.zero_cost_by_model.items() if m in catalog)
+        return prior + sum(1 for c in self._calls if c.unpriced)
+
     def session_tokens(self) -> int:
         """Total tokens consumed in this session."""
         return self._prior.tokens + sum(c.prompt_tokens + c.completion_tokens for c in self._calls)
@@ -498,6 +568,8 @@ class CostTracker:
             total_cost=self.day_cost(),
             classifier_cost=self.classifier_cost(),
             cost_by_tier=self.cost_by_tier(),
+            unpriced_calls=self.unpriced_calls(),
+            unpriced_models=self.unpriced_models(),
             seq=1,  # overwritten by the event log
         )
 

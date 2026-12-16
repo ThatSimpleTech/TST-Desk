@@ -184,6 +184,18 @@ class AuditWriter:
             self._drain_task = None
         await asyncio.to_thread(self._store.close)
 
+    async def read_cut_turn_spend(
+        self, session_id: str, folder: Path | None = None
+    ) -> tuple[float, int]:
+        """What the turn a restart cut off had spent: (dollars, tokens) (TD-5458).
+
+        Read like :meth:`read_spend`, after the chat's buffered calls.
+        """
+        from .audit_spend import cut_turn_spend
+
+        self._flush_pending_model_calls(session_id)
+        return await self._read(session_id, lambda store: cut_turn_spend(store, session_id, folder))
+
     async def read_spend(self, session_id: str, folder: Path | None = None) -> PriorSpend:
         """What *session_id* has spent, read from this writer's own store and the folder.
 
