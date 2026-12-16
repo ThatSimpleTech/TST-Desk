@@ -2,7 +2,8 @@
 
 Cap scales with the tier, parallel reads on a 32k window elide without
 splitting tool-call pairs, and a context-window HTTP 400 is retried once
-then failed with a short message. Every loop test uses MockProvider.
+then failed with a short message (two shrink-and-resend steps since
+TD-5456). Every loop test uses MockProvider.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from tstd.compaction import budget_threshold, estimate_tokens
 from tstd.config import CompactionConfig, ModelConfig, Preset, TierConfig
 from tstd.context.tokens import HeuristicTokenCounter, make_token_counter
 from tstd.context_fit import (
+    SHRUNK_NOTE,
     elide_tool_text,
     fit_inflight_turn,
     tool_result_char_cap,
@@ -387,11 +389,14 @@ async def test_parallel_reads_fit_a_32k_tier(tmp_path: Path) -> None:
     assert events[0].kept_messages == len(sent)
 
 
-async def test_overflow_retries_once_then_fails_clean(
+async def test_overflow_shrinks_twice_then_fails_clean(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
+    # TD-5456 replaced TD-4839's single retry with two shrink-and-resend steps.
     config = _forge_config()
-    mock = MockProvider(sequences={"gateway-model": [_overflow_script(), _overflow_script()]})
+    mock = MockProvider(
+        sequences={"gateway-model": [_overflow_script(), _overflow_script(), _overflow_script()]}
+    )
     session = Session(str(tmp_path))
     with caplog.at_level(logging.WARNING, logger="tstd.loop"):
         runner = await _run(session, mock, config, tmp_path)
@@ -401,12 +406,13 @@ async def test_overflow_retries_once_then_fails_clean(
         finally:
             await runner.cancel()
 
-    assert len(mock.calls) == 2
+    assert len(mock.calls) == 3
     assert turn.failed is True
     assert turn.error_code == "context_overflow"
     shown = _assistant_text(session)
     assert "gateway-model" in shown
     assert "32768" in shown
+    assert SHRUNK_NOTE in shown
     assert "32769" not in shown
     assert "litellm" not in shown.lower()
     assert "ContextWindowExceededError" not in shown
@@ -431,6 +437,7 @@ async def test_overflow_retry_elides_to_half_the_budget(tmp_path: Path) -> None:
                 Script(kind="tool_call", tool_batch=batch),
                 _overflow_script(),
                 _overflow_script(),
+                _overflow_script(),
             ]
         }
     )
@@ -442,7 +449,7 @@ async def test_overflow_retry_elides_to_half_the_budget(tmp_path: Path) -> None:
     finally:
         await runner.cancel()
 
-    assert len(mock.calls) == 3
+    assert len(mock.calls) == 4
     assert turn.failed is True
     assert turn.error_code == "context_overflow"
     counter = make_token_counter("gateway-model")

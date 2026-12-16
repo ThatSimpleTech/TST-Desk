@@ -2013,6 +2013,17 @@
     "trigger": "clear_stale",
     "guidance": null
   },
+  "context_compacted_size_refusal": {
+    "type": "context_compacted",
+    "seq": 18,
+    "session_id": "sess-1",
+    "dropped_messages": 26,
+    "kept_messages": 82,
+    "tokens_before": 119268,
+    "tokens_after": 119012,
+    "trigger": "size_refusal",
+    "guidance": null
+  },
   "context_usage": {
     "type": "context_usage",
     "seq": 18,

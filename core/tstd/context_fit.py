@@ -505,6 +505,7 @@ def transcript_failure_text(
     *,
     model: str,
     context_window: int,
+    shrunk: bool = False,
 ) -> str:
     """Assistant text for a failed turn. Never the raw upstream body.
 
@@ -513,6 +514,8 @@ def transcript_failure_text(
     the error card (keyed by ``error_code``) is what tells the user the
     fix. Prose we already wrote — auth, credits, a missing key — is
     kept and prefixed the way the chat pane has always shown failures.
+    *shrunk* says the loop already shrank a "too big" request and sent it
+    again (TD-5456), so the text does not suggest only what it tried.
     """
     if error_code == "context_overflow":
         detail = overflow_user_message(model, context_window)
@@ -520,4 +523,13 @@ def transcript_failure_text(
         detail = "The provider rejected the request."
     else:
         detail = error_msg
+    if shrunk and error_code in ("context_overflow", "context_length_exceeded"):
+        detail = f"{detail} {SHRUNK_NOTE}"
     return f"I encountered an error: {detail}"
+
+
+#: Said after a "too big" failure the loop already tried to shrink (TD-5456).
+SHRUNK_NOTE = (
+    "Older images were removed and the conversation was shortened, "
+    "and the request was still too big."
+)

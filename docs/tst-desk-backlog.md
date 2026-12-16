@@ -16262,3 +16262,16 @@ Cost: redacting at read time makes a read about ten times slower (a 352 KB feed 
 - [x] A pushed list can now reach a window before the reply to a request it sent after that push was made, as the send line already allows (a reply never goes ahead of an older push). The window, phone and CLI take these frames in any order; tests in `client.test.ts` and `machines.test.ts`.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5456 — Recover when the host refuses a request as too big
+
+A chat that read full-size screenshots with `fs_read` reached HTTP 413 at about 120k estimated tokens on a tier configured for a 1M window: the estimate counts text only, and `max_prompt_images` has defaulted to unlimited since Wave 1A. A 413 (`context_length_exceeded`) was never retried, the one retry for a 400 window refusal (`context_overflow`, TD-4839) fitted to half of the configured window, and the oversized conversation stayed, so every later message in the chat failed the same way.
+
+- [x] Either refusal no longer ends the turn on the first try. The loop shrinks the request and sends it again, at most twice per user turn (`MAX_SIZE_RETRIES`). The first shrink keeps only the newest image when the request carried more than one; otherwise, and on the second shrink in any case, the session learns a smaller window for that model (its compaction budget is 75% of the refused request's estimate, never above the configured window, never below a 4,096-token budget), and the second shrink drops every image left. The `_fit_prompt` before the resend compacts and trims to the learned window.
+- [x] What a refusal taught lasts for the session: an image cap of 1 (applied even when the configured cap is unlimited, so answered images are dropped again too) and the learned window per model (`base_url` and slug). Every later request is fitted to them before it is sent.
+- [x] The shrunk conversation is the one saved, so the next message does not repeat the refusal.
+- [x] Each shrink is on the timeline: `ContextCompacted` with `trigger: "size_refusal"`, `dropped_messages` the images removed. The window shows a quiet row ("3 older images removed · sent again", or "Shortened to fit · sent again").
+- [x] A refusal that still stands after two shrinks fails the turn as before, and the text says the request was shrunk and was still too big. The raw provider body stays in the log only.
+- [x] Tests: `test_size_recovery.py` (limits, shrink steps, and MockProvider loops for a 413 with screenshots, a text-only 400, an answered screenshot, and a refusal that never clears); the two TD-4839 loop tests now expect two shrinks. Disabling the retries fails all six loop tests.
+
+**Size:** 5 · **Status:** Done

@@ -1363,6 +1363,17 @@ FIXTURES = {
         trigger="clear_stale",
         seq=18,
     ),
+    # A "too big" refusal (TD-5456): dropped_messages counts the images
+    # removed before the request was sent again.
+    "context_compacted_size_refusal": ContextCompacted(
+        session_id="sess-1",
+        dropped_messages=26,
+        kept_messages=82,
+        tokens_before=119268,
+        tokens_after=119012,
+        trigger="size_refusal",
+        seq=18,
+    ),
     "context_usage": ContextUsage(
         session_id="sess-1",
         tier="brain",

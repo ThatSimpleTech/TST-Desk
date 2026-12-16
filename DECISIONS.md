@@ -22728,3 +22728,30 @@ rather than giving it, so it falls on the "like the window" side of the owner's 
   memory, is logged, and the requester is first sent `device_trust_not_saved` saying it lasts
   until the next start. The handler also caught `NewerFile` after `ValueError`, its base, so a
   newer version's file answered `bad_request`; it is now `device_trust_failed` as documented.
+
+## 2026-12-16 — TD-5456: shrink and resend after a "too big" refusal (Class B)
+
+**Decision:** HTTP 413 (`context_length_exceeded`) and the HTTP 400 window refusal
+(`context_overflow`) are handled alike: the loop shrinks the request in place and sends it
+again, at most twice per user turn, then fails the turn as before. TD-4839's single retry at
+half the configured budget is folded into the first shrink (`overflow_retried` still halves
+the in-turn elision budget).
+
+**Decision:** Images go first. The token estimate counts text only, so a request full of
+screenshots can be refused far inside the configured window and no token budget would ever
+see it. A refused request with more than one image keeps only the newest; the session then
+keeps an image cap of 1 even when `computer_use.max_prompt_images` is unlimited.
+
+**Decision:** The window is learned, not configured. A preset's `context_window` is often the
+model's advertised ceiling rather than what its host accepts. After a text refusal (or the
+second refusal of any kind) the session budgets for 75% of the refused request's estimate on
+that model (`base_url` + slug), only ever lowering it. It lives on the `Session` and is not
+persisted: a restart relearns it from the next refusal, and the saved conversation is already
+the shrunk one.
+
+**Decision:** A new `ContextCompacted.trigger` value, `size_refusal`, rather than reusing
+`inflight_trim`: the row has to say the host refused the request and that images went, which
+"Trimmed tool output" would misreport. Older windows fall back to the compaction row.
+
+**Not done:** counting image bytes or image tokens in the estimate, and shrinking screenshots
+before they are sent (prevention rather than recovery).

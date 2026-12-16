@@ -67,6 +67,7 @@ from .protocol import WorkerJobs as WorkerJobsEvent
 from .provider import ChatMessage
 from .questions import PendingQuestion, resolve_all
 from .shell_jobs import ShellJobs
+from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
@@ -530,6 +531,10 @@ class Session:
         # TD-5109: how the loop last measured the prompt, so a compaction
         # asked for between turns counts tokens as the next request will.
         self.context_meter: ContextMeter | None = None
+        # TD-5456: what a host's "too big" refusals taught this session
+        # (an image cap and a smaller window per model), applied before
+        # every later request.
+        self.size_limits = SizeLimits()
         # TD-5122: the model's task list (``task_list`` tool). Carried into
         # every compaction summary; rebuilt from the log on revive.
         self.task_list: list[TaskListItem] = []
