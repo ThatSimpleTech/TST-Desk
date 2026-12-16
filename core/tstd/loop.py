@@ -175,6 +175,12 @@ from .session_goal import (
     set_goal,
 )
 from .shell_read_only import probe_git
+from .size_recovery import (
+    MAX_SIZE_RETRIES,
+    SIZE_REFUSALS,
+    count_images,
+    shrink_after_refusal,
+)
 from .steer import inject_steers
 from .stop_check import TurnStopCheck
 from .tools import ToolDispatcher, ToolRegistry
@@ -1676,6 +1682,56 @@ def rebind_workspace(session: Session, dispatcher: ToolDispatcher) -> None:
     dispatcher.workspace = workspace
 
 
+async def _shrink_after_refusal(
+    session: Session,
+    messages: list[ChatMessage],
+    tier: TierName,
+    tier_cfg: TierConfig,
+    counter: TokenCounter,
+    tool_definitions: list[ProviderToolDefinition] | None,
+    *,
+    attempt: int,
+) -> None:
+    """Shrink the conversation after a "too big" refusal, and say so (TD-5456).
+
+    The images go first, then the window the refusal taught; the
+    ``_fit_prompt`` before the resend compacts and trims to it. The
+    trimmed conversation is saved now, so a turn that still fails leaves
+    the next message a request that fits.
+    """
+    step = shrink_after_refusal(
+        messages, tier_cfg, counter, tool_definitions, session.size_limits, attempt
+    )
+    tokens_after, _ = estimate_tokens(messages, counter, tool_definitions)
+    await session.conversation_changed()
+    await session.event_log.add(
+        ContextCompacted(
+            session_id=session.id,
+            dropped_messages=step.images_removed,
+            kept_messages=len(messages),
+            tokens_before=step.tokens_before,
+            tokens_after=tokens_after,
+            trigger="size_refusal",
+            seq=1,  # overwritten by the event log
+        )
+    )
+    log.info(
+        "request shrunk after a size refusal",
+        extra={
+            "extra_fields": {
+                "session_id": session.id,
+                "tier": tier,
+                "attempt": attempt,
+                "images_removed": step.images_removed,
+                "images_left": count_images(messages),
+                "learned_window": step.learned_window,
+                "image_cap": session.size_limits.image_cap,
+                "tokens_before": step.tokens_before,
+            }
+        },
+    )
+
+
 async def _fit_prompt(
     session: Session,
     messages: list[ChatMessage],
@@ -1696,6 +1752,11 @@ async def _fit_prompt(
     a message sent mid-turn has just joined the prompt (TD-5112), so its
     tokens are counted too.
     """
+    # TD-5456: after a host refused a request as too big, every budget
+    # below works to the window it taught, and the image cap it taught
+    # applies even when the configured cap is unlimited.
+    tier_cfg = session.size_limits.tier(tier_cfg)
+    max_prompt_images = session.size_limits.images(max_prompt_images)
     # Old tool results go before whole turns do (TD-5115): over the
     # same budget, earlier turns' results become one-line placeholders
     # in one batch that must land at 70% of it or under, so the turns
@@ -2499,6 +2560,8 @@ async def agent_loop(
         #    One overflow retry per user turn. Resetting this inside the
         #    loop would clear it on the continue that performs the retry.
         overflow_retried = False
+        # TD-5456: shrink-and-resend attempts after a "too big" refusal.
+        size_retries = 0
         # Tiers this turn moved to a backup endpoint (TD-5120). Fresh per
         # user turn, so the next one starts on each tier's own model.
         backups = TurnBackups()
@@ -3064,9 +3127,10 @@ async def agent_loop(
                     await _finish_stopped_turn(session, tier, turn_start, tracker)
                     break
 
-                if error_code == "context_overflow":
+                if error_code in SIZE_REFUSALS:
                     # The raw body is for the log. Assistant text is built
-                    # below from the configured window, after one tighter retry.
+                    # below from the configured window, once shrinking the
+                    # request and sending it again has not got it in (TD-5456).
                     raw = redact_secrets(raw_detail or error_msg)[:2000]
                     log.warning(
                         "provider context overflow",
@@ -3074,13 +3138,24 @@ async def agent_loop(
                             "extra_fields": {
                                 "session_id": session.id,
                                 "model": model_slug,
+                                "code": error_code,
                                 "context_window": tier_cfg.context_window,
                                 "error": raw,
                             }
                         },
                     )
-                    if not overflow_retried:
+                    if size_retries < MAX_SIZE_RETRIES:
+                        size_retries += 1
                         overflow_retried = True
+                        await _shrink_after_refusal(
+                            session,
+                            messages,
+                            tier,
+                            tier_cfg,
+                            counter,
+                            tool_definitions,
+                            attempt=size_retries,
+                        )
                         continue
 
                 router.record_failure()
@@ -3089,6 +3164,7 @@ async def agent_loop(
                     error_msg,
                     model=model_slug,
                     context_window=tier_cfg.context_window,
+                    shrunk=size_retries > 0,
                 )
                 messages.append(
                     ChatMessage(

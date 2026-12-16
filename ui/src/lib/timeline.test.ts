@@ -673,6 +673,18 @@ describe("in-turn trim vs compaction (TD-5150)", () => {
     expect(row.preview.startsWith("Cleared earlier tool results")).toBe(true);
   });
 
+  it("a too-big refusal is a quiet row that names the images removed (TD-5456)", () => {
+    const row = eventToEntry(fixtures.context_compacted_size_refusal as ContextCompacted)!;
+    expect(row.kind).toBe("trim");
+    expect(row.title).toBe("26 older images removed · sent again");
+    expect(row.preview).toBe("The model refused the request as too big");
+    expect(row.details).toMatchObject({ images_removed: 26, trigger: "size_refusal" });
+    const one = eventToEntry(trim({ trigger: "size_refusal", dropped_messages: 1 }))!;
+    expect(one.title).toBe("1 older image removed · sent again");
+    const windowOnly = eventToEntry(trim({ trigger: "size_refusal", dropped_messages: 0 }))!;
+    expect(windowOnly.title).toBe("Shortened to fit · sent again");
+  });
+
   it("a dozen trims in a turn add no compaction rows", () => {
     const t = bound();
     t.push(trim({ trigger: "auto", dropped_messages: 8, kept_messages: 4, seq: 1 }));

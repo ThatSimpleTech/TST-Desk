@@ -3464,7 +3464,12 @@ class ContextCompacted(DaemonEvent):
     results from earlier turns were replaced with a one-line placeholder
     before any turn had to be compacted.  ``dropped_messages`` counts the
     results cleared and ``kept_messages`` is every message.  The window
-    shows it as the same quiet row, "Cleared earlier tool results"."""
+    shows it as the same quiet row, "Cleared earlier tool results".
+    ``trigger: "size_refusal"`` (TD-5456): the model's host refused the
+    request as too big, so the loop shrank it before sending it again.
+    ``dropped_messages`` counts the images removed (0 when only the
+    window was lowered), ``kept_messages`` is every message, and the
+    tokens are the text estimate before and after."""
 
     type: Literal["context_compacted"] = "context_compacted"
     session_id: str
@@ -3474,9 +3479,12 @@ class ContextCompacted(DaemonEvent):
     tokens_after: int = Field(ge=0)
     #: What compacted (TD-5109): the budget (``auto``), ``/compact`` or
     #: the gauge (``manual``), or "Summarize from here" (``from_here``).
-    #: ``inflight_trim`` is the in-turn tool-result trim (TD-5150), and
-    #: ``clear_stale`` the clearing of earlier turns' results (TD-5115).
-    trigger: Literal["auto", "manual", "from_here", "inflight_trim", "clear_stale"] = "auto"
+    #: ``inflight_trim`` is the in-turn tool-result trim (TD-5150),
+    #: ``clear_stale`` the clearing of earlier turns' results (TD-5115),
+    #: and ``size_refusal`` the shrink after a "too big" refusal (TD-5456).
+    trigger: Literal[
+        "auto", "manual", "from_here", "inflight_trim", "clear_stale", "size_refusal"
+    ] = "auto"
     guidance: str | None = None
 
 

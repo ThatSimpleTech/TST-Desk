@@ -193,6 +193,30 @@ const TRIM_PREVIEWS: Record<"inflight_trim" | "clear_stale", string> = {
  *  label and the start of the title only, so the numbers go first.
  *  Clearing earlier turns' results (TD-5115) folds no turn away either,
  *  so it is the same row; only the preview says which it was. */
+/** The host refused the request as too big and the loop shrank it before
+ *  sending it again (TD-5456). The same quiet row as a trim: the title says
+ *  what went (images, or only the window it budgets for), the preview why. */
+function sizeRefusalEntry(event: ContextCompacted): TimelineEntry {
+  const images = event.dropped_messages;
+  return {
+    id: `trim:${event.seq}`,
+    kind: "trim",
+    seq: event.seq,
+    title:
+      images > 0
+        ? `${images} older ${images === 1 ? "image" : "images"} removed · sent again`
+        : "Shortened to fit · sent again",
+    preview: "The model refused the request as too big",
+    details: {
+      images_removed: images,
+      tokens_before: event.tokens_before,
+      tokens_after: event.tokens_after,
+      kept_messages: event.kept_messages,
+      trigger: "size_refusal",
+    },
+  };
+}
+
 function trimEntry(event: ContextCompacted, trigger: keyof typeof TRIM_PREVIEWS): TimelineEntry {
   const results = event.dropped_messages;
   const freed = Math.max(0, event.tokens_before - event.tokens_after);
@@ -362,6 +386,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
       // TD-5109: say who asked, and what the summary was told to keep.
       const trigger = event.trigger ?? "auto";
       if (trigger === "inflight_trim" || trigger === "clear_stale") return trimEntry(event, trigger);
+      if (trigger === "size_refusal") return sizeRefusalEntry(event);
       const guidance = event.guidance ?? null;
       const counts = `${event.tokens_before} → ${event.tokens_after} tokens (${event.dropped_messages} dropped)`;
       return {
