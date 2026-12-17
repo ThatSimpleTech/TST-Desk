@@ -329,6 +329,23 @@ class TestWorkspaceRoot:
         assert block.count(WORKSPACE_ROOT_LABEL) == 1, block
 
     @pytest.mark.parametrize("tier", ["brain", "worker", "validator"])
+    def test_every_tier_is_told_to_reply_in_the_users_language(
+        self, tmp_path: Path, tier: str
+    ) -> None:
+        """TD-5467: a model deep in a long turn drifted out of the user's language."""
+        home, ws = _sample_workspace(tmp_path)
+        result = PromptAssembler(ws, home_dir=home).assemble_sync(
+            tier,  # type: ignore[arg-type]
+            task="Fix the bug",
+            diff="+new code",
+        )
+        line = "Reply in the language the user writes in, even deep into a long task."
+        assert line in BASE_SYSTEM_PROMPT
+        assert result.text.count(line) == 1
+        # In the stable prefix, so it costs no cache rebuild.
+        assert line in result.prefix
+
+    @pytest.mark.parametrize("tier", ["brain", "worker", "validator"])
     def test_every_tier_is_told_the_root(self, tmp_path: Path, tier: str) -> None:
         """The worker calls the same fs_* tools, so it needs the root too."""
         home, ws = _sample_workspace(tmp_path)
