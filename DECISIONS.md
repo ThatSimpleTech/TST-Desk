@@ -22788,3 +22788,24 @@ an earlier run's zero-cost call was unpriced is decided by the current catalog: 
 turn row that have no turn (how the audit leaves a cut turn's calls). Off-turn calls in the same
 window would be counted with it; that is real spend in that window, and the session total was
 already right either way.
+
+## 2026-12-17 — TD-5461: a raised reply limit is kept per session (Class B)
+
+**Decision:** The cap a call succeeded with is kept on the session per model on one host (the
+same key as TD-5456's learned windows), not written to config. A session can learn it from one
+hard step and a new chat starts from the user's `max_output_tokens`, so nothing the user set is
+rewritten, and a bad lesson ends with the chat.
+
+**Decision:** The kept cap is a start, bounded every call by the window's room next to the
+prompt and never below the tier's cap. The TD-5233 retry is still sized from the tier's own cap;
+when the kept start is already at or above that, there is no second raise in the call.
+
+**Decision:** A tool call cut at the cap shares TD-5233's single retry rather than getting its
+own allowance: one larger call per model call either way, so the worst case costs what it did.
+
+**Not done:** a larger starting cap from the endpoint's reported maximum or from the effort
+setting. `max_output_tokens` is required in every tier, so there is no unset tier to default;
+the model-card refresh (TD-5185) already raises a stale cap towards the card's maximum, capped
+at 64k because `max_tokens` is reserved against an OpenRouter balance and out of the compaction
+budget on every call; and effort is chosen per chat. Carrying the endpoint's maximum into
+`add_model` (a protocol and UI change) is the follow-up if new entries should start higher.

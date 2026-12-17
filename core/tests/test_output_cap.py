@@ -1,9 +1,11 @@
 """Replies cut off at max_output_tokens (TD-5008).
 
 A turn request carries ``max_tokens``, so a long reply can stop with
-``finish_reason: "length"``. Cut text is kept. A cut tool call is not
-run, and the transcript replays it with empty arguments and a note
-telling the model to send smaller pieces, never as invalid JSON.
+``finish_reason: "length"``. Cut text is kept. A cut tool call is asked
+once more at a larger cap when the window has room (TD-5461,
+test_reply_limit.py). One that is cut again is not run, and the transcript
+replays it with empty arguments and a note telling the model to send
+smaller pieces, never as invalid JSON.
 """
 
 from __future__ import annotations
@@ -104,6 +106,8 @@ async def test_cut_tool_call_is_not_run_or_replayed(
     mock = MockProvider(
         sequences={
             "test-brain": [
+                # The retry at the larger cap is cut again (TD-5461).
+                Script(kind="tool_call", tool_batch=batch, finish_reason="length"),
                 Script(kind="tool_call", tool_batch=batch, finish_reason="length"),
                 Script(kind="stream", content="Sent the first one."),
             ]
@@ -124,8 +128,10 @@ async def test_cut_tool_call_is_not_run_or_replayed(
     assert [r.tool_call_id for r in results] == ["call_mock_1"]
 
     turn_calls = _turn_calls(mock)
-    assert len(turn_calls) == 2
-    replay = turn_calls[1].messages
+    assert len(turn_calls) == 3
+    raised = turn_calls[1].max_tokens
+    assert raised is not None and raised > _BRAIN_MAX
+    replay = turn_calls[2].messages
     assistant = next(m for m in replay if m.tool_calls)
     assert [
         (c.id, c.function.arguments if c.function else None) for c in assistant.tool_calls or []
@@ -135,7 +141,7 @@ async def test_cut_tool_call_is_not_run_or_replayed(
     ]
     replies = {m.tool_call_id: m.content for m in replay if m.role == "tool"}
     assert replies["call_mock_1"] == "Echo: first"
-    assert replies["call_mock_2"] == cut_call_note(_BRAIN_MAX)
+    assert replies["call_mock_2"] == cut_call_note(raised)
     _assert_replayable(turn_calls)
 
     assert _cap_warnings(caplog) == [
@@ -143,7 +149,7 @@ async def test_cut_tool_call_is_not_run_or_replayed(
             "session_id": session.id,
             "tier": "brain",
             "model": "test-brain",
-            "max_output_tokens": _BRAIN_MAX,
+            "max_output_tokens": raised,
             "cut_tool_calls": 1,
         }
     ]
@@ -154,12 +160,15 @@ async def test_only_cut_calls_keep_the_turn_going(tmp_path: Path) -> None:
     mock = MockProvider(
         sequences={
             "test-brain": [
-                Script(
-                    kind="tool_call",
-                    tool_name="echo",
-                    tool_arguments='{"message": "a very long',
-                    finish_reason="length",
-                ),
+                *[
+                    Script(
+                        kind="tool_call",
+                        tool_name="echo",
+                        tool_arguments='{"message": "a very long',
+                        finish_reason="length",
+                    )
+                ]
+                * 2,
                 Script(kind="tool_call", tool_name="echo", tool_arguments='{"message": "short"}'),
                 Script(kind="stream", content="Done."),
             ]
@@ -176,12 +185,14 @@ async def test_only_cut_calls_keep_the_turn_going(tmp_path: Path) -> None:
 
     assert turn.failed is False
     turn_calls = _turn_calls(mock)
-    assert len(turn_calls) == 3
+    assert len(turn_calls) == 4
     results = [e for e in session.event_log.all_events if isinstance(e, ToolResult)]
     assert len(results) == 1
-    retried = turn_calls[1].messages
+    raised = turn_calls[1].max_tokens
+    assert raised is not None and raised > _BRAIN_MAX
+    retried = turn_calls[2].messages
     assert retried[-1] == ChatMessage(
-        role="tool", content=cut_call_note(_BRAIN_MAX), tool_call_id="call_mock_1"
+        role="tool", content=cut_call_note(raised), tool_call_id="call_mock_1"
     )
     _assert_replayable(turn_calls)
 

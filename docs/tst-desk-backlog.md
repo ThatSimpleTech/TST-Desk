@@ -16312,3 +16312,18 @@ A model server that was down answered a 502 with a JSON body eight times in a ro
 - [x] Tests: `test_failure_wording.py` (each status family, each body shape, kept prose, the overflow copy, a 502 through the whole loop); `test_context_fit.py`'s raw-body tests now expect the refusal wording. Calling a 502 a refusal, or bringing back the old sentence, fails them.
 
 **Size:** 2 · **Status:** Done
+
+### TD-5461 — A raised reply limit that worked is kept, and a cut tool call is retried
+
+A long build on a reasoning model hit the tier's `max_output_tokens` (32,768) six times in one turn. TD-5233 asked each time once more at a larger cap, and twice the model really used the room (41k and 65k tokens), but the next step started at 32,768 again: the larger cap lasted one call. A reply cut at the cap inside a tool call (the model writing a whole page) was never retried; it only got the note to split the write.
+
+- [x] A call at the raised cap that comes back with an answer (text or a tool call that can run) teaches the session that cap for that model on that host; later calls to it start there, in the same turn and later ones.
+- [x] The kept cap is cut to the room the window has next to each prompt (TD-5233's margin, and a window a size refusal taught, TD-5456), so it shrinks as the prompt grows, and it is never below the tier's `max_output_tokens`.
+- [x] A raised request the host refuses is not kept. A kept cap the host refuses before any output is dropped, and the same call is made at the tier's cap instead of failing the turn.
+- [x] A reply that stops at the cap inside a tool call is withdrawn (`assistant_retract` reason `output_cap_tool_call`) and asked once more at the raised cap, on TD-5233's allowance; the Working line and the activity entry say it ran out of room for a tool call, not that the reply was interrupted. A call cut again gets today's note, naming the cap it was cut at.
+- [x] Config is never written: the kept cap lives on the session, and a new chat starts from `max_output_tokens`.
+- [x] Tests: `test_reply_limit.py` (kept after a success, not kept after a refused raise, shrinks with the prompt, a refused kept cap is forgotten, a cut call retried, cut again gets the note); `test_output_cap.py` and `test_thinking_cap_retry.py` updated for the retry and the reworded "even at a raised limit" line; `chat-retract.test.ts` (the Working line and activity entry). Breaking each part fails them.
+
+**Not in this story:** starting new model entries from the endpoint's reported maximum output or from the effort setting. Every tier's `max_output_tokens` is a required value written to config.yaml, the model-card refresh (TD-5185) already raises a stale cap towards the card's maximum (bounded at 64k on purpose), and effort is a per-chat setting, not config. See DECISIONS.md.
+
+**Size:** 3 · **Status:** Done

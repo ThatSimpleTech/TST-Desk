@@ -165,7 +165,14 @@ from .provider import (
     ToolDefinition as ProviderToolDefinition,
 )
 from .reply_guard import ReplyGuard, user_blocks
-from .reply_retry import GUARDED_CODE, StreamResult, stream_reply, thinking_ate_cap
+from .reply_retry import (
+    GUARDED_CODE,
+    StreamResult,
+    answered,
+    cap_retry_reason,
+    refused_before_output,
+    stream_reply,
+)
 from .router import TierName, TierRouter
 from .session import QueuedUserMessage, Session, SessionEventLog
 from .session_goal import (
@@ -1068,15 +1075,23 @@ async def _stream_turn_reply(
     )
     last_trip: list[str | None] = [None]
     prompt_tokens, _ = estimate_tokens(messages, counter, tool_definitions)
-    raised = raised_output_cap(tier_cfg.max_output_tokens, tier_cfg.context_window, prompt_tokens)
+    # A size refusal may have taught a smaller window (TD-5456).
+    window = session.size_limits.tier(tier_cfg).context_window
+    own = tier_cfg.max_output_tokens
+    # TD-5461: a raised cap that worked earlier in the session is the start.
+    start = session.reply_limits.start(tier_cfg, prompt_tokens, window)
+    raised = raised_output_cap(own, window, prompt_tokens)
+    if raised is not None and raised <= start:
+        raised = None
     # max_retries 0 turns this off, as it does the stall retry.
     cap_retries = min(1, config.provider_retry.max_retries) if raised is not None else 0
     ate_cap = [False]
 
     def attempt(response_id: str) -> Awaitable[StreamResult]:
         cfg = tier_cfg
-        if ate_cap[0] and raised is not None:
-            cfg = cfg.model_copy(update={"max_output_tokens": raised})
+        sent = raised if ate_cap[0] and raised is not None else start
+        if sent != own:
+            cfg = cfg.model_copy(update={"max_output_tokens": sent})
         guard = None
         if guard_cfg is not None:
             guard = ReplyGuard(guard_cfg, allowed_blocks=allowed, tools=bool(tool_definitions))
@@ -1117,13 +1132,15 @@ async def _stream_turn_reply(
             last_trip[0] = (
                 result.error_msg.rsplit(": ", 1)[-1] if result.error_code == GUARDED_CODE else None
             )
-            if thinking_ate_cap(result):
+            if cap_retry_reason(result) is not None:
                 ate_cap[0] = True
+            elif sent > own and answered(result):
+                _learn_reply_limit(session, tier_cfg, model_slug, sent)
             return result
 
         return run()
 
-    return await stream_reply(
+    result = await stream_reply(
         attempt,
         session,
         config.provider_retry,
@@ -1131,6 +1148,50 @@ async def _stream_turn_reply(
         cap_retries=cap_retries,
         raised_cap=raised,
     )
+    if start > own and not ate_cap[0] and refused_before_output(result, session):
+        # The host will not take the learned cap now (a smaller credit
+        # balance, a lower limit): forget it and ask at the tier's own.
+        session.reply_limits.forget(tier_cfg)
+        log.warning(
+            "the learned output cap was refused; asking again at the tier's cap",
+            extra={
+                "extra_fields": {
+                    "session_id": session.id,
+                    "model": model_slug,
+                    "max_tokens": start,
+                    "code": result.error_code,
+                }
+            },
+        )
+        return await _stream_turn_reply(
+            provider,
+            model_slug,
+            messages,
+            session,
+            tool_definitions,
+            tracker,
+            tier,
+            tier_cfg,
+            counter,
+            config,
+        )
+    return result
+
+
+def _learn_reply_limit(session: Session, tier_cfg: TierConfig, model_slug: str, cap: int) -> None:
+    """Keep a raised cap that came back with an answer (TD-5461)."""
+    if session.reply_limits.learn(tier_cfg, cap):
+        log.info(
+            "output cap raised for this session",
+            extra={
+                "extra_fields": {
+                    "session_id": session.id,
+                    "model": model_slug,
+                    "max_tokens": cap,
+                    "tier_max_tokens": tier_cfg.max_output_tokens,
+                }
+            },
+        )
 
 
 @dataclass

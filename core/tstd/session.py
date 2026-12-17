@@ -66,6 +66,7 @@ from .protocol import ShellJobs as ShellJobsEvent
 from .protocol import WorkerJobs as WorkerJobsEvent
 from .provider import ChatMessage
 from .questions import PendingQuestion, resolve_all
+from .reply_limit import ReplyLimits
 from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
@@ -539,6 +540,9 @@ class Session:
         # (an image cap and a smaller window per model), applied before
         # every later request.
         self.size_limits = SizeLimits()
+        # TD-5461: a raised output cap that came back with an answer, per
+        # model; later calls to that model start there.
+        self.reply_limits = ReplyLimits()
         # TD-5122: the model's task list (``task_list`` tool). Carried into
         # every compaction summary; rebuilt from the log on revive.
         self.task_list: list[TaskListItem] = []
