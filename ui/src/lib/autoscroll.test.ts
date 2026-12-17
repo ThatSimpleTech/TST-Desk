@@ -1,48 +1,87 @@
-// Auto-scroll behavior tests (TD-1004). Node environment with a fake
+// Auto-scroll behavior tests (TD-1004, TD-5469). Node environment with a fake
 // container: the logic under test is threshold math and pin/follow/jump
-// transitions, which are DOM-free by design.
+// transitions, which are DOM-free by design. The fake clamps scrollTop the
+// way a browser does, so "scroll to the bottom" lands at scrollHeight minus
+// clientHeight.
 
 import { describe, it, expect } from "vitest";
 import {
   BOTTOM_THRESHOLD_PX,
   createAutoScroll,
   isAtBottom,
+  observeSize,
+  type ObserveContent,
   type ScrollContainerLike,
+  type WheelLike,
 } from "./autoscroll.svelte";
 
 interface FakeContainer extends ScrollContainerLike {
   fireScroll(): void;
+  wheel(deltaY: number): void;
   listenerCount(): number;
   setScrollHeight(value: number): void;
 }
 
-function fakeContainer(overrides: Partial<ScrollContainerLike> = {}): FakeContainer {
-  let listener: (() => void) | null = null;
-  // scrollHeight is readonly on ScrollContainerLike (matching the DOM), so
-  // the fake backs it with a mutable field + getter and grows it via setter.
-  let contentHeight = 1000;
-  return {
-    scrollTop: 0,
-    clientHeight: 500,
+function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = {}): FakeContainer {
+  let scrollListener: (() => void) | null = null;
+  let wheelListener: ((event: WheelLike) => void) | null = null;
+  let contentHeight = options.scrollHeight ?? 1000;
+  const clientHeight = 500;
+  let top = 0;
+  const clamp = (value: number) => Math.max(0, Math.min(value, contentHeight - clientHeight));
+  const fake = {
+    get scrollTop() {
+      return top;
+    },
+    set scrollTop(value: number) {
+      top = clamp(value);
+    },
+    clientHeight,
     get scrollHeight() {
       return contentHeight;
     },
     setScrollHeight(value: number) {
       contentHeight = value;
+      top = clamp(top);
     },
-    addEventListener(_type, fn) {
-      listener = fn;
+    addEventListener(type: "scroll" | "wheel", fn: (() => void) | ((event: WheelLike) => void)) {
+      if (type === "scroll") scrollListener = fn as () => void;
+      else wheelListener = fn as (event: WheelLike) => void;
     },
-    removeEventListener(_type, fn) {
-      if (listener === fn) listener = null;
+    removeEventListener(type: "scroll" | "wheel", fn: unknown) {
+      if (type === "scroll" && scrollListener === fn) scrollListener = null;
+      if (type === "wheel" && wheelListener === fn) wheelListener = null;
     },
     fireScroll() {
-      listener?.();
+      scrollListener?.();
+    },
+    wheel(deltaY: number) {
+      wheelListener?.({ deltaY });
     },
     listenerCount() {
-      return listener === null ? 0 : 1;
+      return (scrollListener === null ? 0 : 1) + (wheelListener === null ? 0 : 1);
     },
-    ...overrides,
+  } as FakeContainer;
+  fake.scrollTop = options.scrollTop ?? 0;
+  return fake;
+}
+
+/** A content observer the test drives: `grow()` is a ResizeObserver callback. */
+function fakeObserver(): { observe: ObserveContent; grow(): void; observing(): boolean } {
+  let callback: (() => void) | null = null;
+  return {
+    observe(onGrow) {
+      callback = onGrow;
+      return () => {
+        callback = null;
+      };
+    },
+    grow() {
+      callback?.();
+    },
+    observing() {
+      return callback !== null;
+    },
   };
 }
 
@@ -62,24 +101,24 @@ describe("createAutoScroll", () => {
   it("follows new content while pinned", () => {
     const c = fakeContainer({ scrollTop: 500 });
     const auto = createAutoScroll(c);
-    c.fireScroll(); // user sits at the bottom
+    c.fireScroll(); // the reader sits at the bottom
     expect(auto.pinned).toBe(true);
     c.setScrollHeight(1200); // new content arrives
     auto.maybeFollow();
-    expect(c.scrollTop).toBe(1200);
+    expect(c.scrollTop).toBe(700);
   });
 
-  it("stops following once the user scrolls up", () => {
+  it("stops following once the reader scrolls up", () => {
     const c = fakeContainer({ scrollTop: 500 });
     const auto = createAutoScroll(c);
     c.fireScroll();
     expect(auto.pinned).toBe(true);
-    c.scrollTop = 200; // user scrolls up to read
+    c.scrollTop = 200; // the reader scrolls up to read
     c.fireScroll();
     expect(auto.pinned).toBe(false);
     c.setScrollHeight(1500);
     auto.maybeFollow();
-    expect(c.scrollTop).toBe(200); // view stays where the user put it
+    expect(c.scrollTop).toBe(200); // the view stays where the reader put it
   });
 
   it("jumpToLatest re-pins and scrolls to the bottom", () => {
@@ -89,17 +128,180 @@ describe("createAutoScroll", () => {
     expect(auto.pinned).toBe(false);
     auto.jumpToLatest();
     expect(auto.pinned).toBe(true);
-    expect(c.scrollTop).toBe(1000);
+    expect(c.scrollTop).toBe(500);
     c.setScrollHeight(1400);
     auto.maybeFollow();
-    expect(c.scrollTop).toBe(1400); // following resumes after the jump
+    expect(c.scrollTop).toBe(900); // following resumes after the jump
   });
 
-  it("destroy removes the scroll listener", () => {
+  it("destroy removes its listeners and stops watching the content", () => {
     const c = fakeContainer();
-    const auto = createAutoScroll(c);
-    expect(c.listenerCount()).toBe(1);
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    expect(c.listenerCount()).toBe(2);
+    expect(content.observing()).toBe(true);
     auto.destroy();
     expect(c.listenerCount()).toBe(0);
+    expect(content.observing()).toBe(false);
+  });
+});
+
+describe("only the reader unpins (TD-5469)", () => {
+  it("a follow scroll judged after more content arrived does not unpin", () => {
+    // The bug: the list scrolls to the bottom, a row is measured taller
+    // before the scroll event is handled, and the event saw "not at the
+    // bottom" and unpinned the chat with no one touching it.
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.setScrollHeight(1200);
+    auto.maybeFollow(); // scrollTop 700
+    c.setScrollHeight(1400); // a row measured taller, before the event
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+    auto.maybeFollow();
+    expect(c.scrollTop).toBe(900);
+  });
+
+  it("content growing under a pinned reader keeps it at the bottom", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    // Thinking, a tool call or a note: no text change, only height.
+    c.setScrollHeight(1600);
+    content.grow();
+    expect(c.scrollTop).toBe(1100);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("content growing under a reader who scrolled up leaves the view alone", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    c.scrollTop = 100;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(1600);
+    content.grow();
+    expect(c.scrollTop).toBe(100);
+  });
+
+  it("Jump to latest stays at the bottom while late rows are measured", () => {
+    const c = fakeContainer({ scrollTop: 100, scrollHeight: 3000 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    auto.jumpToLatest();
+    expect(c.scrollTop).toBe(2500);
+    // The rows near the bottom were estimated; measuring makes them taller,
+    // one after another, and each scroll event arrives late.
+    for (const height of [3300, 3700, 3900]) {
+      c.setScrollHeight(height);
+      c.fireScroll();
+      content.grow();
+    }
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(3400);
+  });
+
+  it("a wheel turned up unpins, even a nudge inside the bottom threshold", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.wheel(-20);
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(1200);
+    auto.maybeFollow();
+    expect(c.scrollTop).toBe(500);
+  });
+
+  it("a wheel turned down does not unpin", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.wheel(40);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("a wheel on a chat too short to scroll does not unpin", () => {
+    const c = fakeContainer({ scrollTop: 0, scrollHeight: 520 });
+    const auto = createAutoScroll(c);
+    c.wheel(-40);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("scrolling back down to the bottom pins again", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    c.scrollTop = 100;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    c.scrollTop = 480; // within the threshold of the bottom
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+    c.setScrollHeight(1300);
+    content.grow();
+    expect(c.scrollTop).toBe(800);
+  });
+
+  it("content that shrinks under a pinned reader keeps it pinned", () => {
+    // A fold closing when its step ends: the browser clamps scrollTop down.
+    const c = fakeContainer({ scrollTop: 500, scrollHeight: 1000 });
+    const auto = createAutoScroll(c);
+    c.setScrollHeight(800);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+  });
+});
+
+describe("observeSize", () => {
+  it("is absent where the platform has no ResizeObserver", () => {
+    const saved = globalThis.ResizeObserver;
+    // @ts-expect-error -- removing the global for the test
+    delete globalThis.ResizeObserver;
+    try {
+      expect(observeSize({} as Element)).toBeUndefined();
+    } finally {
+      globalThis.ResizeObserver = saved;
+    }
+  });
+
+  it("calls back on each resize and disconnects on undo", () => {
+    const saved = globalThis.ResizeObserver;
+    const seen: { observed: unknown[]; disconnected: boolean; fire: () => void } = {
+      observed: [],
+      disconnected: false,
+      fire: () => {},
+    };
+    class FakeObserver {
+      constructor(callback: () => void) {
+        seen.fire = callback;
+      }
+      observe(target: unknown) {
+        seen.observed.push(target);
+      }
+      disconnect() {
+        seen.disconnected = true;
+      }
+      unobserve() {}
+    }
+    globalThis.ResizeObserver = FakeObserver as unknown as typeof ResizeObserver;
+    try {
+      const element = {} as Element;
+      const observe = observeSize(element);
+      expect(observe).toBeDefined();
+      let grew = 0;
+      const undo = observe!(() => {
+        grew += 1;
+      });
+      expect(seen.observed).toEqual([element]);
+      seen.fire();
+      seen.fire();
+      expect(grew).toBe(2);
+      undo();
+      expect(seen.disconnected).toBe(true);
+      expect(observeSize(null)).toBeUndefined();
+    } finally {
+      globalThis.ResizeObserver = saved;
+    }
   });
 });

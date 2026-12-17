@@ -120,7 +120,7 @@ describe("wording", () => {
   it("renders as one line", () => {
     component = mount(TodoNoteRow, {
       target,
-      props: { note: { kind: "review_clean", round: 1, openItems: 0, nextItem: null } },
+      props: { note: { kind: "review_clean", round: 1, openItems: 0, nextItem: null, goal: null } },
     });
     flushSync();
     const row = target.querySelector(".todo-note");
