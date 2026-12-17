@@ -2758,7 +2758,9 @@ does. A reply that still has no answer fails the turn as `output_cap_thinking`, 
 names the entry whose `max_output_tokens` applied (for example `presets.mine.worker`, or
 `presets.mine.brain.fallbacks[0]` for a backup) and says to raise it in Settings → Configuration. New chats use the new
 limit; an open chat keeps the settings it started with. An empty reply that did not end at the
-cap fails as `empty_completion`, and resending is the fix. Either line suggests a new chat only
+cap is asked once more; a second one in a row fails as `empty_completion`, and resending is the
+fix. A call that goes through re-arms that retry, so a long turn's hiccups hours apart each get
+one (TD-5465). Either line suggests a new chat only
 when the conversation has reached the point where it would be compacted. There is one such
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. A delegated worker, the after-write review and memory distillation do not retry this way.

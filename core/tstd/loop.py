@@ -2373,8 +2373,10 @@ async def agent_loop(
                 session.delegate_runtime.iterations = 0
                 session.delegate_runtime.child_calls = 0
 
-        # LIVE2-13: one empty completion a turn is asked again before the
-        # turn fails; on the real install it ended long unattended turns.
+        # LIVE2-13: an empty completion is asked again before the turn
+        # fails; on the real install it ended long unattended turns. TD-5465:
+        # re-armed after each call that goes through, so it is one per
+        # hiccup, not one per turn; two in a row still fail.
         empty_retries_left = 1
         # TD-5118: imports a deny-and-continue run refused.  No person
         # answered, so they stay out for this turn only; the next turn,
@@ -2454,10 +2456,13 @@ async def agent_loop(
         # 2. Tool-call round-trip loop
         #    Each iteration: call provider → execute tool calls → loop
         #    until the model returns a text response.
-        #    One overflow retry per user turn. Resetting this inside the
-        #    loop would clear it on the continue that performs the retry.
+        #    The tighter budget an overflow switched to (overflow_retried)
+        #    stays for the rest of the turn.
         overflow_retried = False
         # TD-5456: shrink-and-resend attempts after a "too big" refusal.
+        # TD-5465: re-armed after each call that goes through, so a long
+        # turn's later refusal gets its own tries; refusals in a row still
+        # fail after MAX_SIZE_RETRIES.
         size_retries = 0
         # Tiers this turn moved to a backup endpoint (TD-5120). Fresh per
         # user turn, so the next one starts on each tier's own model.
@@ -3166,6 +3171,10 @@ async def agent_loop(
 
             # 2e. Record success
             router.record_success()
+            # TD-5465: this call went through, so the next hiccup gets its
+            # own retries.
+            empty_retries_left = 1
+            size_retries = 0
 
             # A reply stopped at max_output_tokens (TD-5008): cut text is
             # kept; a cut tool call is never run or replayed as sent.
