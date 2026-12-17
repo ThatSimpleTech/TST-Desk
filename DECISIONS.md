@@ -22850,3 +22850,41 @@ already made, not how to make the next one.
 **Decision:** The lookup goes by model slug and host, the chat's own entry and tier first. Two
 entries can price one model differently (a discounted key, a different gateway account), and a
 chat on one must not take the other's price. A model no entry names any more keeps its old price.
+
+## 2026-12-17 — TD-5459: the todo loop (Class B)
+
+**Decision:** When to ask for a list was the owner's call (2026-12-17): at the first call that
+changes the work, or the third tool call, whichever comes first. A question answered from two
+reads never sees it. A "change" is a write, an edit, a delegate or workflow, or a shell command
+the fixed read-only list (TD-5103) does not cover, so running tests counts.
+
+**Decision:** The list is pinned to each request, not stored in the conversation: a stored copy
+would go stale behind newer steps and be trimmed with them. After a user message it joins that
+message, because some chat templates refuse two user messages in a row; otherwise it is one more
+user message after the tool results. The prompt cache keeps everything before it.
+
+**Decision:** The loop acts only on a list the model wrote or changed this turn. Acting on any
+open list would send an unrelated next question back to an old plan. The list is still pinned,
+so the model sees it and can pick it up or clear it.
+
+**Decision:** No count ends the review loop, as the owner asked. Two guards keep it from going
+round with nothing happening: a model that ends twice with items open and no tool call between
+pauses the turn for the user, and a review round with no tool call is asked once to run its
+checks, then accepted. A round whose list changed (an item added, reopened or reworded) earns
+another round.
+
+**Decision:** `blocked` needs a reason, and counts as closed: the review round runs once every
+item is done or blocked, and the final reply names what is not done. The owner chose to add it
+(2026-12-17).
+
+**Decision:** One setting, `loop.enforcement`, runs four ways (`enforce`, `remind`, `off`,
+`end_check`) so the same build can be compared on the same tasks (the owner asked to A/B the
+enforcing). The base system prompt is the same in all four; only the `task_list` description and
+the loop's own notes differ, and each description says only what its mode does. `off` keeps the description from before TD-5459 word for word. The tool's definition rides on every request, so its wording is short (about 120 tokens more than before in `enforce`); the full guide to checks for each kind of work rides once, on the note that asks for the list. `remind` follows
+the reminder style of other agents: nothing is pinned or blocked, and a one-line reminder rides
+on the next request when work began with no list or the list has not changed in 10 tool calls.
+
+**Decision:** A note after a step joins the step's last tool result instead of being a message of
+its own. A separate user message put a note between the results and a steer, and two user
+messages in a row are refused by some chat templates.
+

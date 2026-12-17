@@ -1,0 +1,666 @@
+"""The todo loop: the model's task list drives a long turn (TD-5459).
+
+Each test runs the real agent loop against the scripted mock provider and
+reads what the model was sent and what the window was told.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_dispatch import make_config, start_loop, wait_for_turn
+from tests.test_shell_tools import make_shell_dispatcher
+from tstd.config import LoopConfig, LoopEnforcement
+from tstd.mock import MockProvider, Script
+from tstd.protocol import SessionState as SessionStateEvent
+from tstd.protocol import TaskListItem, TodoLoop
+from tstd.provider import (
+    ChatMessage,
+    FunctionCall,
+    FunctionDefinition,
+    ToolCall,
+    ToolDefinition,
+    content_as_text,
+)
+from tstd.router import TierRouter
+from tstd.session import Session
+from tstd.task_list import carry_text, pinned_text, render_tasks, saved_text
+from tstd.todo_loop import (
+    END_CHECK,
+    LIST_ASK,
+    LIST_ASK_AFTER_CALLS,
+    NOTE_PREFIX,
+    REMIND_NO_LIST,
+    REMIND_STALE,
+    REMIND_STALE_CALLS,
+    RUN_CHECKS,
+    TurnTodoLoop,
+    is_change,
+    request_messages,
+    sent_back_text,
+    worded_for,
+)
+from tstd.tools.task_list import TASK_LIST_DESCRIPTIONS, TASK_LIST_TOOL
+
+# ── Helpers ──────────────────────────────────────────────────────────────
+
+
+def _list(*items: tuple[str, str], **extra: Any) -> Script:
+    tasks = [{"content": content, "status": status, **extra} for content, status in items]
+    return Script(
+        kind="tool_call", tool_name="task_list", tool_arguments=json.dumps({"tasks": tasks})
+    )
+
+
+def _call(name: str, **arguments: Any) -> Script:
+    return Script(kind="tool_call", tool_name=name, tool_arguments=json.dumps(arguments))
+
+
+def _say(text: str) -> Script:
+    return Script(kind="text", content=text)
+
+
+def _kinds(session: Session) -> list[str]:
+    return [e.kind for e in session.event_log.all_events if isinstance(e, TodoLoop)]
+
+
+def _notes(session: Session) -> list[str]:
+    """Every note the loop gave the model: on a tool result, or as a user message."""
+    found: list[str] = []
+    for m in session.conversation:
+        if m.role == "tool" or (m.role == "user" and m.check):
+            found += [
+                part
+                for part in content_as_text(m.content).split("\n\n")
+                if part.startswith(NOTE_PREFIX)
+            ]
+    return found
+
+
+def _tail(request: Any) -> str:
+    """The last message the model was sent, as text."""
+    return content_as_text(request.messages[-1].content)
+
+
+async def _run(
+    tmp_path: Path,
+    brain: list[Script],
+    *,
+    message: str = "Build the page: a header, a footer and a contact form.",
+    plan: bool = False,
+    seed: list[TaskListItem] | None = None,
+    mode: LoopEnforcement = "enforce",
+) -> tuple[Session, MockProvider]:
+    session = Session(str(tmp_path))
+    if seed is not None:
+        session.task_list = list(seed)
+    dispatcher = make_shell_dispatcher(tmp_path)
+    mock = MockProvider(sequences={"test-brain": brain})
+    router = TierRouter(lead_turns=80)
+    router.set_plan(plan)
+    config = make_config().model_copy(update={"loop": LoopConfig(enforcement=mode)})
+    await start_loop(session, router, mock, config, dispatcher.registry, dispatcher)
+    await session.add_user_message(message)
+    return session, mock
+
+
+def _brain(mock: MockProvider) -> list[Any]:
+    return [call for call in mock.calls if call.model == "test-brain"]
+
+
+# ── Asking for a list ────────────────────────────────────────────────────
+
+
+async def test_a_first_write_with_no_list_asks_for_one(tmp_path: Path) -> None:
+    session, mock = await _run(
+        tmp_path,
+        [_call("fs_write", path="index.html", content="<h1>hi</h1>"), _say("Written.")],
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["list_asked"]
+    assert _notes(session) == [LIST_ASK]
+    # The ask names the user's own items first, then the model's steps.
+    assert "every deliverable or requirement the user's message names" in LIST_ASK
+    second = _brain(mock)[1]
+    # The ask joins the write's result, so nothing comes between the result
+    # and a steer or the next step.
+    assert second.messages[-1].role == "tool"
+    assert content_as_text(second.messages[-1].content).endswith(LIST_ASK)
+
+
+async def test_reads_ask_for_a_list_only_at_the_third_call(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a")
+    reads = [_call("fs_read", path="a.txt") for _ in range(LIST_ASK_AFTER_CALLS)]
+    session, _ = await _run(tmp_path, [*reads, _say("Read it.")])
+    await wait_for_turn(session, 1)
+
+    assert LIST_ASK_AFTER_CALLS == 3
+    assert _kinds(session) == ["list_asked"]
+    # Asked once, on the third call's result.
+    results = [content_as_text(m.content) for m in session.conversation if m.role == "tool"]
+    assert len(results) == 3
+    assert [LIST_ASK in text for text in results] == [False, False, True]
+
+
+async def test_two_reads_and_an_answer_are_never_asked(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a")
+    session, _ = await _run(
+        tmp_path,
+        [_call("fs_read", path="a.txt"), _call("fs_read", path="a.txt"), _say("It says a.")],
+        message="What does a.txt say?",
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == []
+    assert _notes(session) == []
+
+
+async def test_a_list_written_first_is_not_asked_for(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "in_progress"), ("Footer", "pending")),
+            _call("fs_write", path="index.html", content="<header></header>"),
+            _list(("Header", "done"), ("Footer", "done")),
+            _call("fs_list", path="."),
+            _say("Done: both checked."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert "list_asked" not in _kinds(session)
+
+
+# ── Pinning ──────────────────────────────────────────────────────────────
+
+
+async def test_every_request_after_the_list_ends_with_it(tmp_path: Path) -> None:
+    session, mock = await _run(
+        tmp_path,
+        [
+            _list(("Header", "in_progress"), ("Footer", "pending")),
+            _call("fs_list", path="."),
+            _list(("Header", "done"), ("Footer", "done")),
+            _call("fs_list", path="."),
+            _say("All checked."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    requests = _brain(mock)
+    assert NOTE_PREFIX not in _tail(requests[0])  # no list yet
+    second = _tail(requests[1])
+    assert second.startswith("[Todo list, kept in view by TST Desk]")
+    assert "Next open item: 1. Header" in second
+    assert "2. [pending] Footer" in second
+    # The pin is added to each request and never stored.
+    assert not any(
+        "kept in view by TST Desk" in content_as_text(m.content) for m in session.conversation
+    )
+
+
+def test_the_pin_joins_a_trailing_user_message() -> None:
+    session = Session("/tmp/ws")
+    session.task_list = [TaskListItem(content="Header", status="pending")]
+    user = ChatMessage(role="user", content="carry on")
+    tool = ChatMessage(role="tool", content="ok", tool_call_id="c1")
+
+    joined = request_messages(session, [user])
+    assert len(joined) == 1
+    assert content_as_text(joined[0].content).startswith("carry on\n\n[Todo list")
+    assert content_as_text(user.content) == "carry on"  # the stored message is untouched
+
+    appended = request_messages(session, [user, tool])
+    assert [m.role for m in appended] == ["user", "tool", "user"]
+    assert appended[-1].check
+
+    images = ChatMessage(
+        role="user", content=[{"type": "image_url", "image_url": {"url": "data:,"}}]
+    )
+    [with_images] = request_messages(session, [images])
+    assert isinstance(with_images.content, list)
+    assert with_images.content[-1]["type"] == "text"
+
+    session.task_list = []
+    assert request_messages(session, [user, tool]) == [user, tool]
+
+
+async def test_the_list_stays_pinned_after_an_in_turn_trim(tmp_path: Path) -> None:
+    from tstd.context.tokens import HeuristicTokenCounter
+    from tstd.context_fit import fit_inflight_turn
+
+    session = Session(str(tmp_path))
+    session.task_list = [
+        TaskListItem(content="Header", status="done"),
+        TaskListItem(content="Footer", status="in_progress", check="screenshot at 1280"),
+    ]
+    big = "x" * 40_000
+    messages = [
+        ChatMessage(role="system", content="sys"),
+        ChatMessage(role="user", content="build it"),
+    ]
+    for n in range(6):
+        messages.append(
+            ChatMessage(
+                role="assistant",
+                content=None,
+                tool_calls=[
+                    ToolCall(
+                        id=f"c{n}",
+                        type="function",
+                        function=FunctionCall(name="fs_read", arguments="{}"),
+                    )
+                ],
+            )
+        )
+        messages.append(ChatMessage(role="tool", content=big, tool_call_id=f"c{n}"))
+    tier = make_config().tier("brain")
+    fitted, fit = fit_inflight_turn(messages, tier, HeuristicTokenCounter(), 20_000)
+    assert fit is not None and fit.elided_results > 0
+    request = request_messages(session, fitted)
+    tail = content_as_text(request[-1].content)
+    assert "Next open item: 2. Footer (check: screenshot at 1280)" in tail
+
+
+# ── Sending back and reviewing ───────────────────────────────────────────
+
+
+async def test_an_early_stop_with_open_items_is_sent_back(tmp_path: Path) -> None:
+    session, mock = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done"), ("Footer", "pending"), check="look at it"),
+            _say("Next I'll do the footer."),
+            _list(("Header", "done"), ("Footer", "done"), check="look at it"),
+            _say("The footer is done."),
+            _call("fs_list", path="."),
+            _say("Both checked: the header and footer render."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["sent_back", "review_started", "review_clean"]
+    sent = _notes(session)[0]
+    assert "1 todo item still open (2)" in sent
+    assert "Next: 2. Footer (check: look at it)" in sent
+    events = [e for e in session.event_log.all_events if isinstance(e, TodoLoop)]
+    assert events[0].open_items == 1 and events[0].next_item == "Footer"
+    assert len(_brain(mock)) == 6
+
+
+async def test_a_finished_list_starts_a_review_and_a_clean_round_ends(tmp_path: Path) -> None:
+    session, mock = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done"), ("Footer", "done")),
+            _say("All done."),
+            _call("fs_list", path="."),
+            _say("Checked again: header and footer match the request."),
+        ],
+    )
+    done = await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_clean"]
+    review = _notes(session)[0]
+    assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
+    assert "Run each item's check on the work as it is now" in review
+    assert "Add a todo item for each problem you find" in review
+    assert "how each item was checked, and anything not done" in review
+    assert done.error_code is None
+    # The review round is named on the pin, too.
+    assert "review round 1" in _tail(_brain(mock)[2])
+
+
+async def test_a_round_that_adds_items_starts_another(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done"), ("Footer", "done")),
+            _say("All done."),
+            # Round 1 finds a problem and adds it.
+            _call("fs_list", path="."),
+            _list(("Header", "done"), ("Footer", "done"), ("Fix footer spacing", "in_progress")),
+            _list(("Header", "done"), ("Footer", "done"), ("Fix footer spacing", "done")),
+            _say("Fixed the spacing."),
+            # Round 2 finds nothing.
+            _call("fs_list", path="."),
+            _say("Checked again: nothing left to fix."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    events = [e for e in session.event_log.all_events if isinstance(e, TodoLoop)]
+    assert [(e.kind, e.round) for e in events] == [
+        ("review_started", 1),
+        ("review_started", 2),
+        ("review_clean", 2),
+    ]
+
+
+async def test_a_reopened_item_earns_another_round(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done")),
+            _say("All done."),
+            _call("fs_list", path="."),
+            _list(("Header", "in_progress")),
+            _list(("Header", "done")),
+            _say("Fixed it."),
+            _call("fs_list", path="."),
+            _say("Checked again."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_started", "review_clean"]
+
+
+async def test_a_round_that_runs_no_check_is_asked_to(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done")),
+            _say("All done."),
+            _say("Still all done."),
+            _call("fs_list", path="."),
+            _say("Checked: the header renders."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert RUN_CHECKS in _notes(session)
+    assert _kinds(session) == ["review_started", "review_clean"]
+
+
+async def test_two_idle_stops_with_open_items_pause_the_turn(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "pending")),
+            _say("I'll start soon."),
+            _say("Still thinking."),
+            # After Resume, it is sent back and finishes.
+            _list(("Header", "done")),
+            _call("fs_list", path="."),
+            _say("Done and checked."),
+        ],
+    )
+    for _ in range(150):
+        if any(
+            isinstance(e, SessionStateEvent) and e.state == "paused"
+            for e in session.event_log.all_events
+        ):
+            break
+        await asyncio.sleep(0.02)
+    paused = [
+        e
+        for e in session.event_log.all_events
+        if isinstance(e, SessionStateEvent) and e.state == "paused"
+    ]
+    assert paused, "the turn never paused"
+    assert paused[0].reason is not None
+    assert "stopped twice with 1 todo item still open" in paused[0].reason
+    assert _kinds(session) == ["sent_back", "paused"]
+
+    await session.resume()
+    await wait_for_turn(session, 1)
+    assert _kinds(session) == ["sent_back", "paused", "sent_back", "review_started", "review_clean"]
+
+
+async def test_a_blocked_item_closes_the_list(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            Script(
+                kind="tool_call",
+                tool_name="task_list",
+                tool_arguments=json.dumps(
+                    {
+                        "tasks": [
+                            {"content": "Header", "status": "done"},
+                            {
+                                "content": "Deploy",
+                                "status": "blocked",
+                                "note": "Needs the user's server login",
+                            },
+                        ]
+                    }
+                ),
+            ),
+            _say("Header done; deploy is blocked."),
+            _call("fs_list", path="."),
+            _say("Checked the header. Not done: deploy, which needs your login."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_clean"]
+
+
+# ── Left alone ───────────────────────────────────────────────────────────
+
+
+async def test_an_old_list_does_not_send_a_new_question_back(tmp_path: Path) -> None:
+    seed = [TaskListItem(content="Footer", status="pending")]
+    session, mock = await _run(
+        tmp_path, [_say("It's a contact page.")], message="What is this page?", seed=seed
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == []
+    assert len(_brain(mock)) == 1
+    # The old list is still pinned, so the model can see it.
+    assert "Next open item: 1. Footer" in _tail(_brain(mock)[0])
+
+
+async def test_plan_mode_is_left_alone(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [_list(("Read the code", "pending")), _say("Here is the plan.")],
+        plan=True,
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == []
+
+
+def test_delegate_children_and_unattended_runs_are_left_alone() -> None:
+    child = Session("/tmp/ws")
+    child.delegate_depth = 1
+    child.task_list = [TaskListItem(content="x", status="pending")]
+    assert not TurnTodoLoop(child).active()
+    assert request_messages(child, [ChatMessage(role="user", content="go")])[0].content == "go"
+
+    run = Session("/tmp/ws")
+    run.autonomy = True  # type: ignore[assignment]
+    assert not TurnTodoLoop(run).active()
+
+
+# ── What counts as a change ──────────────────────────────────────────────
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "changes"),
+    [
+        ("fs_write", {"path": "a"}, True),
+        ("fs_edit", {"path": "a"}, True),
+        ("delegate", {"task": "x"}, True),
+        ("fs_read", {"path": "a"}, False),
+        ("fs_list", {"path": "."}, False),
+        ("task_list", {"tasks": []}, False),
+        ("shell", {"command": "ls"}, False),
+        ("shell", {"command": "grep -n foo a.txt"}, False),
+        ("shell", {"command": "rm a.txt"}, True),
+        ("shell", {"command": "pytest -q"}, True),
+        ("shell", {"command": "ls > out.txt"}, True),
+        ("shell", {}, True),
+    ],
+)
+def test_what_counts_as_a_change(
+    tmp_path: Path, name: str, arguments: dict[str, Any], changes: bool
+) -> None:
+    assert is_change(name, arguments, tmp_path) is changes
+
+
+# ── The list's text ──────────────────────────────────────────────────────
+
+
+def test_checks_notes_and_blocked_items_render() -> None:
+    items = [
+        TaskListItem(content="Header", status="done", note="Matches the mockup"),
+        TaskListItem(content="Footer", status="in_progress", check="screenshot at 375 and 1280"),
+        TaskListItem(content="Deploy", status="blocked", note="Needs the user's login"),
+    ]
+    assert render_tasks(items).splitlines() == [
+        "1. [done] Header | note: Matches the mockup",
+        "2. [in progress] Footer | check: screenshot at 375 and 1280",
+        "3. [blocked] Deploy | reason: Needs the user's login",
+    ]
+    assert saved_text(items).splitlines()[0] == "Task list saved: 1 of 3 done, 1 blocked."
+    assert saved_text(items).splitlines()[-1] == "Next: 2. Footer"
+    assert "| check: screenshot at 375 and 1280" in carry_text(items)
+    pin = pinned_text(items, review_round=2)
+    assert "(1 of 3 done, 1 blocked, review round 2)" in pin
+    assert pin.endswith(
+        "Next open item: 2. Footer (check: screenshot at 375 and 1280). "
+        "Work it, and keep the list current with task_list."
+    )
+    assert "Every item is done or blocked." in pinned_text(items[:1] + items[2:])
+
+
+def test_the_sent_back_note_names_the_next_item() -> None:
+    items = [
+        TaskListItem(content="A", status="done"),
+        TaskListItem(content="B", status="pending"),
+        TaskListItem(content="C", status="in_progress", check="run it"),
+    ]
+    text = sent_back_text(items)
+    assert "2 todo items still open (2, 3)" in text
+    assert "Next: 3. C (check: run it)." in text
+    assert "mark it blocked with the reason in note" in text
+
+
+def test_the_tool_offers_blocked_check_and_note() -> None:
+    item = TASK_LIST_TOOL.parameters["properties"]["tasks"]["items"]
+    assert item["properties"]["status"]["enum"] == ["pending", "in_progress", "done", "blocked"]
+    assert set(item["properties"]) == {"content", "status", "check", "note"}
+    assert item["required"] == ["content", "status"]
+    description = TASK_LIST_TOOL.description
+    assert "first every item the user's message names" in description
+    assert "Give each item a check" in description
+    # The full guide rides once, on the ask, not on every request.
+    for kind in ("Code, library or service", "App (desktop", "Website, UI, visual or 3D"):
+        assert kind in LIST_ASK
+        assert kind not in description
+    assert "R&D, experiment or data" in LIST_ASK
+
+
+# ── loop.enforcement ─────────────────────────────────────────────────────
+
+
+def test_enforce_is_the_default_and_the_modes_are_four() -> None:
+    assert LoopConfig().enforcement == "enforce"
+    for mode in ("enforce", "remind", "off", "end_check"):
+        assert LoopConfig(enforcement=mode).enforcement == mode
+    with pytest.raises(ValueError):
+        LoopConfig.model_validate({"enforcement": "strict"})
+
+
+async def test_off_offers_the_tool_and_nothing_more(tmp_path: Path) -> None:
+    session, mock = await _run(
+        tmp_path,
+        [
+            _call("fs_write", path="index.html", content="<h1>hi</h1>"),
+            _list(("Header", "pending")),
+            _say("Next I'll do the header."),
+        ],
+        mode="off",
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == []
+    assert _notes(session) == []
+    requests = _brain(mock)
+    assert len(requests) == 3  # not sent back
+    assert "kept in view by TST Desk" not in _tail(requests[2])
+    [tool] = [d for d in requests[0].tools or [] if d.function and d.function.name == "task_list"]
+    assert tool.function is not None
+    assert tool.function.description == TASK_LIST_DESCRIPTIONS["off"]
+
+
+async def test_remind_reminds_and_blocks_nothing(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a")
+    reads = [_call("fs_read", path="a.txt") for _ in range(LIST_ASK_AFTER_CALLS)]
+    session, mock = await _run(
+        tmp_path,
+        [*reads, _list(("Header", "pending")), _say("Next I'll do the header.")],
+        mode="remind",
+    )
+    await wait_for_turn(session, 1)
+
+    requests = _brain(mock)
+    assert REMIND_NO_LIST not in _tail(requests[2])
+    assert _tail(requests[3]).endswith(REMIND_NO_LIST)  # after the third call
+    assert REMIND_NO_LIST not in _tail(requests[4])  # a list now exists
+    assert "kept in view by TST Desk" not in _tail(requests[4])
+    assert len(requests) == 5  # the open item did not send it back
+    assert _kinds(session) == []
+    assert not any(REMIND_NO_LIST in content_as_text(m.content) for m in session.conversation)
+
+
+def test_remind_calls_a_list_stale_after_ten_calls() -> None:
+    session = Session("/tmp/ws")
+    session.task_list = [TaskListItem(content="Header", status="in_progress")]
+    loop = TurnTodoLoop(session, "remind")
+    session.todo_loop = loop
+    loop.work_began = True
+    loop.calls_since_list = REMIND_STALE_CALLS - 1
+    assert loop.reminder() is None
+    loop.calls_since_list = REMIND_STALE_CALLS
+    assert loop.reminder() == REMIND_STALE
+    [request] = request_messages(session, [ChatMessage(role="user", content="go")])[-1:]
+    assert content_as_text(request.content).endswith(REMIND_STALE)
+
+
+async def test_end_check_checks_once_and_ends(tmp_path: Path) -> None:
+    session, mock = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done"), ("Footer", "pending")),
+            _say("Done for now."),
+            _call("fs_list", path="."),
+            _say("Checked: the header works; the footer is not done."),
+        ],
+        mode="end_check",
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_clean"]
+    assert _notes(session) == [END_CHECK]
+    assert len(_brain(mock)) == 4  # the open footer did not send it back again
+    assert "Next open item: 2. Footer" in _tail(_brain(mock)[1])
+
+
+def test_the_tool_is_worded_for_each_mode() -> None:
+    plain = ToolDefinition(function=FunctionDefinition(name="fs_read", description="read"))
+    tool = ToolDefinition(
+        function=FunctionDefinition(name="task_list", description=TASK_LIST_TOOL.description)
+    )
+    for mode in ("enforce", "remind", "off", "end_check"):
+        worded = worded_for([plain, tool], mode)  # type: ignore[arg-type]
+        assert worded is not None
+        assert worded[0] is plain
+        assert worded[1].function is not None
+        assert worded[1].function.description == TASK_LIST_DESCRIPTIONS[mode]
+    assert "You cannot end the turn" in TASK_LIST_DESCRIPTIONS["enforce"]
+    for mode in ("off", "remind", "end_check"):
+        assert "You cannot end the turn" not in TASK_LIST_DESCRIPTIONS[mode]
+    assert "review round" not in TASK_LIST_DESCRIPTIONS["off"]
+    assert worded_for(None, "off") is None

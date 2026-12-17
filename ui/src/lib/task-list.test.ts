@@ -119,6 +119,7 @@ describe("store", () => {
 			"done",
 			"in_progress",
 			"pending",
+			"blocked",
 		]);
 	});
 

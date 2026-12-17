@@ -229,6 +229,11 @@ consult:
 # A delegate child (TD-5265): how many model calls one may make before it
 # stops with what it has. Its calls also count against the session's own
 # caps, so a larger number here cannot outrun them.
+# How a long turn is held to its plan (TD-5459): enforce (the default),
+# remind, off or end_check. See docs/configuration.md.
+loop:
+  enforcement: enforce
+
 delegate:
   max_iterations: 24
   # A worker started with background: true (TD-5299). The turn waits for

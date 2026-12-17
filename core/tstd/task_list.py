@@ -25,27 +25,86 @@ if TYPE_CHECKING:
     from .provider import ChatMessage
     from .session import Session
 
-_LABELS = {"pending": "pending", "in_progress": "in progress", "done": "done"}
+_LABELS = {
+    "pending": "pending",
+    "in_progress": "in progress",
+    "done": "done",
+    "blocked": "blocked",
+}
+
+#: Statuses that still need work (TD-5459). ``blocked`` is closed: the
+#: model said why it cannot do the item.
+OPEN_STATUSES = frozenset({"pending", "in_progress"})
+
+
+def render_item(n: int, item: TaskListItem) -> str:
+    """One numbered line, its status in brackets, then its check and note."""
+    line = f"{n}. [{_LABELS[item.status]}] {item.content}"
+    if item.check:
+        line += f" | check: {item.check}"
+    if item.note:
+        line += f" | {'reason' if item.status == 'blocked' else 'note'}: {item.note}"
+    return line
 
 
 def render_tasks(items: Sequence[TaskListItem]) -> str:
     """One numbered line per item, its status in brackets."""
-    return "\n".join(
-        f"{n}. [{_LABELS[item.status]}] {item.content}" for n, item in enumerate(items, start=1)
-    )
+    return "\n".join(render_item(n, item) for n, item in enumerate(items, start=1))
+
+
+def open_items(items: Sequence[TaskListItem]) -> list[tuple[int, TaskListItem]]:
+    """The items still to do, numbered from 1, in list order."""
+    return [(n, item) for n, item in enumerate(items, start=1) if item.status in OPEN_STATUSES]
+
+
+def next_open(items: Sequence[TaskListItem]) -> tuple[int, TaskListItem] | None:
+    """The item in progress, else the first pending one."""
+    found = open_items(items)
+    for n, item in found:
+        if item.status == "in_progress":
+            return n, item
+    return found[0] if found else None
 
 
 def progress(items: Sequence[TaskListItem]) -> str:
-    """``2 of 5 done``, or ``all 3 done``."""
+    """``2 of 5 done``, ``all 3 done``, or ``4 of 5 done, 1 blocked``."""
     done = sum(1 for item in items if item.status == "done")
-    return f"all {done} done" if done == len(items) else f"{done} of {len(items)} done"
+    blocked = sum(1 for item in items if item.status == "blocked")
+    if done == len(items):
+        return f"all {done} done"
+    text = f"{done} of {len(items)} done"
+    return f"{text}, {blocked} blocked" if blocked else text
 
 
 def saved_text(items: Sequence[TaskListItem]) -> str:
     """The tool result: what the model's list now is."""
     if not items:
         return "Task list cleared."
-    return f"Task list saved: {progress(items)}.\n{render_tasks(items)}"
+    text = f"Task list saved: {progress(items)}.\n{render_tasks(items)}"
+    found = next_open(items)
+    if found is not None:
+        text += f"\nNext: {found[0]}. {found[1].content}"
+    return text
+
+
+def pinned_text(items: Sequence[TaskListItem], review_round: int = 0) -> str:
+    """The list as it rides at the end of every request (TD-5459).
+
+    It follows any trim or fold, so the plan the model wrote is always in
+    view, with one line naming the next open item.
+    """
+    head = f"Your todo list ({progress(items)}"
+    head += f", review round {review_round})" if review_round else ")"
+    found = next_open(items)
+    if found is not None:
+        n, item = found
+        tail = f"Next open item: {n}. {item.content}"
+        if item.check:
+            tail += f" (check: {item.check})"
+        tail += ". Work it, and keep the list current with task_list."
+    else:
+        tail = "Every item is done or blocked."
+    return f"[Todo list, kept in view by TST Desk]\n{head}:\n{render_tasks(items)}\n{tail}"
 
 
 def carry_text(items: Sequence[TaskListItem]) -> str:
@@ -75,6 +134,29 @@ async def set_task_list(session: Session, items: Sequence[TaskListItem]) -> None
     await session.event_log.add(TaskList(session_id=session.id, items=list(items), seq=1))
 
 
+def _one_line(value: object) -> str | None:
+    """*value* as one line, or None when it is not text or is blank."""
+    if not isinstance(value, str):
+        return None
+    return " ".join(value.split()) or None
+
+
+def item_from_call(task: dict[str, object]) -> TaskListItem:
+    """One item as a ``task_list`` call sent it, each field on one line.
+
+    A newline would break the numbered rendering. Raises
+    ``ValidationError``, ``KeyError`` or ``TypeError`` for a bad item.
+    """
+    return TaskListItem.model_validate(
+        {
+            "content": " ".join(str(task["content"]).split()),
+            "status": task["status"],
+            "check": _one_line(task.get("check")),
+            "note": _one_line(task.get("note")),
+        }
+    )
+
+
 def _saved(result: ChatMessage | None) -> bool:
     text = result.content if result is not None else None
     return isinstance(text, str) and ("Task list saved:" in text or "Task list cleared." in text)
@@ -101,12 +183,7 @@ def branch_task_list(
                 continue
             try:
                 tasks = json.loads(fn.arguments)["tasks"]
-                return [
-                    TaskListItem.model_validate(
-                        {"content": " ".join(t["content"].split()), "status": t["status"]}
-                    )
-                    for t in tasks
-                ]
+                return [item_from_call(t) for t in tasks]
             except (ValueError, KeyError, TypeError, ValidationError):
                 continue
     return []

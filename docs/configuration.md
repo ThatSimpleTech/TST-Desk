@@ -983,6 +983,21 @@ delegate:
     max_usd: 5.0
 ```
 
+### `loop`
+
+How a long turn is held to its plan (TD-5459, TD-5466). One setting picks how much the loop
+does, so one build can compare the ways of running a turn.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: work that begins with no todo list is asked for one, starting with every item the user's message names; the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it); and when every item is done or blocked, review rounds re-run each item's check until a round adds nothing. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more. `end_check`: the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
+
+<!-- verify: model -->
+```yaml
+loop:
+  enforcement: enforce
+```
+
 ### `model_concurrency`
 
 One count per model server, shared by every chat, delegated worker,

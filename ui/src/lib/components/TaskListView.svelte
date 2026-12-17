@@ -12,9 +12,21 @@
 	{#each items as item, i (i)}
 		<li class="task" data-status={item.status}>
 			<span class="mark" aria-hidden="true"
-				>{item.status === 'done' ? '✓' : item.status === 'in_progress' ? '▸' : '○'}</span
+				>{item.status === 'done'
+					? '✓'
+					: item.status === 'in_progress'
+						? '▸'
+						: item.status === 'blocked'
+							? '⊘'
+							: '○'}</span
 			>
-			<span class="content">{item.content}</span>
+			<span class="body">
+				<span class="content">{item.content}</span>
+				{#if item.check}<span class="detail check">Check: {item.check}</span>{/if}
+				{#if item.note}<span class="detail note"
+						>{item.status === 'blocked' ? 'Blocked: ' : ''}{item.note}</span
+					>{/if}
+			</span>
 			<span class="status">{statusLabel(item.status)}</span>
 		</li>
 	{/each}
@@ -45,9 +57,19 @@
 	.task[data-status='in_progress'] .mark {
 		color: var(--color-accent);
 	}
-	.content {
+	.body {
 		flex: 1;
 		min-width: 0;
+		display: flex;
+		flex-direction: column;
+	}
+	.content {
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.detail {
+		font-size: 0.75rem;
+		color: var(--color-ink-muted);
 		overflow-wrap: anywhere;
 	}
 	.task[data-status='done'] .content {

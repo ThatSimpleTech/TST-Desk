@@ -84,6 +84,7 @@ if TYPE_CHECKING:
     from .router import TierName, TierRouter
     from .scheduler.proposals import ParkedSchedule
     from .steering_proposals import ParkedSteering
+    from .todo_loop import TurnTodoLoop
     from .tools.registry import Tool
 
 log = get_logger("tstd.session")
@@ -551,6 +552,9 @@ class Session:
         # TD-5122: the model's task list (``task_list`` tool). Carried into
         # every compaction summary; rebuilt from the log on revive.
         self.task_list: list[TaskListItem] = []
+        # TD-5459: the running turn's todo loop, so each request can pin
+        # the list with its review round. None between turns.
+        self.todo_loop: TurnTodoLoop | None = None
         # TD-5161: the running turn's backup endpoints, so a tier_state the
         # daemon builds mid-turn (set_plan, set_tier) names the same model
         # as the loop's own report.

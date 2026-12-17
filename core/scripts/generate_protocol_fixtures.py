@@ -318,6 +318,7 @@ from tstd.protocol import (
     TestModel,
     TierState,
     TierSwitched,
+    TodoLoop,
     ToolCall,
     ToolProgress,
     ToolResult,
@@ -1396,10 +1397,31 @@ FIXTURES = {
     "task_list": TaskList(
         session_id="sess-1",
         items=[
-            TaskListItem(content="Read the failing test", status="done"),
-            TaskListItem(content="Fix the date parser", status="in_progress"),
+            TaskListItem(
+                content="Read the failing test",
+                status="done",
+                note="Fails on dates before 1970",
+            ),
+            TaskListItem(
+                content="Fix the date parser",
+                status="in_progress",
+                check="pytest tests/test_dates.py",
+            ),
             TaskListItem(content="Run the suite", status="pending"),
+            TaskListItem(
+                content="Update the changelog",
+                status="blocked",
+                note="The changelog is generated at release",
+            ),
         ],
+        seq=19,
+    ),
+    "todo_loop": TodoLoop(
+        session_id="sess-1",
+        kind="sent_back",
+        round=0,
+        open_items=2,
+        next_item="Fix the date parser",
         seq=19,
     ),
     "shell_jobs": ShellJobs(
