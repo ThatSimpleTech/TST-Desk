@@ -101,6 +101,9 @@ class StreamResult(NamedTuple):
     # The max_tokens this call sent: the tier's cap, or the larger one the
     # retry after a reply that spent it thinking asked with (TD-5233).
     max_tokens: int | None = None
+    # The HTTP status of the error that ended the call, 0 when there was
+    # none: the chat words a down server and a refusal apart (TD-5462).
+    status_code: int = 0
 
 
 def new_response_id() -> str:

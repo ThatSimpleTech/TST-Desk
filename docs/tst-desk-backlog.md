@@ -16300,3 +16300,15 @@ A preset on a paid host with every price at 0 (as the add-model flow leaves them
 - [x] Tests: `test_cost_always.py` (reported cost, which tiers are unpriced, the tracker's count across a restart, the audit reads), `test_revive_seal.py` (a cut turn's seal reports its spend), `cost-unpriced.test.ts` (the event and the meter). Breaking the seal or the unpriced flag fails them.
 
 **Size:** 5 · **Status:** Done
+
+### TD-5462 — A server that isn't answering is not called a rejection
+
+A model server that was down answered a 502 with a JSON body eight times in a row, and the chat said "The provider rejected the request." `transcript_failure_text` replaced every message that looked like upstream JSON with that one sentence, whatever the status, so a down server, a refusal and a busy host all read the same, and the provider's own reason was dropped. The model read the same sentence on the next turn.
+
+- [x] A failure whose code comes from an HTTP status is worded by it: a 5xx (`server_error`, `bad_gateway`, `service_unavailable`, `gateway_timeout`, `overloaded`, `provider_unavailable`) says "The model server isn't answering.", a 4xx (`bad_request`, `forbidden`, `not_found`, `request_refused`) says "The provider refused the request.", and a 429 says the provider is busy or limiting requests.
+- [x] The provider's own sentence and the status follow in brackets: `error.message`, `message`, `detail` or a string `error` is pulled out of a JSON body (one line, at most 200 characters), and its JSON is never shown. A body with no sentence keeps the status alone.
+- [x] Sentences TST Desk wrote stay as they are: timeouts, connection failures, auth, credits, template refusals, a web page answering in place of the provider, and the context-overflow copy with its TD-5456 note.
+- [x] The HTTP status reaches the failure text (`StreamResult.status_code`), and the chat pane and the next turn's conversation carry the same sentence.
+- [x] Tests: `test_failure_wording.py` (each status family, each body shape, kept prose, the overflow copy, a 502 through the whole loop); `test_context_fit.py`'s raw-body tests now expect the refusal wording. Calling a 502 a refusal, or bringing back the old sentence, fails them.
+
+**Size:** 2 · **Status:** Done

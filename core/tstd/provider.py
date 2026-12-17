@@ -53,6 +53,10 @@ _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504, 529})
 
 _NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})
 
+# How the message starts when a web page answered instead of the provider
+# (ERR2A-02). The chat keeps that sentence whole (TD-5462).
+PROXY_PAGE_LEAD = "Something between TST Desk and "
+
 _QUOTA_WORDS = ("quota", "billing", "credit balance")
 
 
@@ -1950,7 +1954,7 @@ class ProviderClient:
             # proxy, firewall or gateway answered. Its markup is no reason.
             host = urlsplit(self.base_url).hostname or "the provider"
             provider_msg = (
-                f"Something between TST Desk and {host} answered instead of the "
+                f"{PROXY_PAGE_LEAD}{host} answered instead of the "
                 f"provider (a web page, HTTP {status}): usually a proxy, firewall or "
                 "gateway. Check the network or ask whoever runs it."
             )
