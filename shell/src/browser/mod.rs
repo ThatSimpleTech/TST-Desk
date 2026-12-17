@@ -10,11 +10,16 @@
 //! macOS only for now (TD-5474): elsewhere the socket is not served, so the
 //! daemon does not offer the browser tools, and the commands say so.
 
+// The browser runs on macOS only so far (TD-5474): elsewhere its parts
+// compile, for their tests, but nothing calls them.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod keys;
 #[cfg(target_os = "macos")]
 mod mac;
 #[cfg(unix)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod server;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code, unused_imports))]
 pub mod wire;
 
 use std::path::Path;
@@ -24,6 +29,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter};
 
 /// The event the Browser panes listen to.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const EVENT: &str = "browser-tab";
 
 static APP: OnceLock<AppHandle> = OnceLock::new();
@@ -46,6 +52,7 @@ pub struct TabInfo {
 
 /// A change to one tab, sent to every window.
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub struct TabEvent {
     #[serde(flatten)]
     pub info: TabInfo,
@@ -54,6 +61,7 @@ pub struct TabEvent {
     pub opened_by: Option<&'static str>,
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn emit(event: TabEvent) {
     if let Some(app) = APP.get() {
         let _ = app.emit(EVENT, event);

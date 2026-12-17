@@ -314,7 +314,7 @@ mod tests {
             })
         ));
         let fill = Request::parse(
-            r#"{"op":"fill_login","tab":"s1","username":"adam","password":"hunter2"}"#,
+            r#"{"op":"fill_login","tab":"s1","username":"someone","password":"hunter2"}"#,
         )
         .unwrap();
         assert!(
