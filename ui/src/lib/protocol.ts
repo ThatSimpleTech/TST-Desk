@@ -3657,12 +3657,17 @@ export interface ContextUsage extends DaemonEvent {
   fallback?: number;
 }
 
-/** A task list item's state (TD-5122). */
-export type TaskStatus = "pending" | "in_progress" | "done";
+/** A task list item's state (TD-5122). `blocked`: the model can't do it, and
+ *  `note` says why (TD-5459). */
+export type TaskStatus = "pending" | "in_progress" | "done" | "blocked";
 
 export interface TaskListItem {
   content: string;
   status: TaskStatus;
+  /** The real check for the item (TD-5459). Absent or null from an older daemon. */
+  check?: string | null;
+  /** What was done or found; the reason for a blocked item (TD-5459). */
+  note?: string | null;
 }
 
 /** The session's whole task list after the native loop's `task_list` tool
@@ -3671,6 +3676,25 @@ export interface TaskList extends DaemonEvent {
   type: "task_list";
   session_id: string;
   items: TaskListItem[];
+}
+
+/** What the todo loop did (TD-5459): asked for a list, sent the model back
+ *  to an open item, started or finished a review round, or paused. */
+export type TodoLoopKind =
+  | "list_asked"
+  | "sent_back"
+  | "review_started"
+  | "review_clean"
+  | "paused";
+
+/** The todo loop acted on the model's task list (TD-5459). */
+export interface TodoLoop extends DaemonEvent {
+  type: "todo_loop";
+  session_id: string;
+  kind: TodoLoopKind;
+  round: number;
+  open_items: number;
+  next_item: string | null;
 }
 
 /** A background shell job's state (TD-5137). `lost`: the daemon restarted
@@ -4214,6 +4238,7 @@ export type DaemonEventUnion =
   | ContextCompacted
   | ContextUsage
   | TaskList
+  | TodoLoop
   | ShellJobs
   | WorktreeState
   | StopCheck

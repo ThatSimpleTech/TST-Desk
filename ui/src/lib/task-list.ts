@@ -8,16 +8,20 @@ const STATUS_LABELS: Record<TaskStatus, string> = {
 	pending: "Pending",
 	in_progress: "In progress",
 	done: "Done",
+	blocked: "Blocked",
 };
 
 export function statusLabel(status: TaskStatus): string {
 	return STATUS_LABELS[status] ?? status;
 }
 
-/** "2 of 5 done", or "All 3 done". */
+/** "2 of 5 done", "All 3 done", or "4 of 5 done, 1 blocked" (TD-5459). */
 export function progressLabel(items: readonly TaskListItem[]): string {
 	const done = items.filter((item) => item.status === "done").length;
-	return done === items.length ? `All ${done} done` : `${done} of ${items.length} done`;
+	const blocked = items.filter((item) => item.status === "blocked").length;
+	if (done === items.length) return `All ${done} done`;
+	const text = `${done} of ${items.length} done`;
+	return blocked > 0 ? `${text}, ${blocked} blocked` : text;
 }
 
 /** The item the strip names: the one in progress, else the next pending. */
@@ -32,5 +36,5 @@ export function currentTask(items: readonly TaskListItem[]): TaskListItem | null
 /** The chat strip shows while something is left to do. A finished list
  *  stays in the Plan pane only, so it does not sit above the composer. */
 export function showTaskStrip(items: readonly TaskListItem[]): boolean {
-	return items.some((item) => item.status !== "done");
+	return items.some((item) => item.status === "pending" || item.status === "in_progress");
 }

@@ -182,6 +182,7 @@ from .size_recovery import (
 )
 from .steer import inject_steers
 from .stop_check import TurnStopCheck
+from .todo_loop import TurnTodoLoop, request_messages, worded_for
 from .tools import ToolDispatcher, ToolRegistry
 from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
@@ -890,7 +891,9 @@ async def _stream_turn_reply(
         else frozenset()
     )
     last_trip: list[str | None] = [None]
-    prompt_tokens, _ = estimate_tokens(messages, counter, tool_definitions)
+    # TD-5459: the todo list rides at the end of the request, never stored.
+    request = request_messages(session, messages)
+    prompt_tokens, _ = estimate_tokens(request, counter, tool_definitions)
     # A size refusal may have taught a smaller window (TD-5456).
     window = session.size_limits.tier(tier_cfg).context_window
     own = tier_cfg.max_output_tokens
@@ -935,13 +938,13 @@ async def _stream_turn_reply(
             result = await _stream_and_parse(
                 provider,
                 model_slug,
-                messages,
+                request,
                 session,
                 tool_definitions,
                 tracker,
                 tier,
                 cfg,
-                on_usage=_calibration_observer(counter, messages, tool_definitions),
+                on_usage=_calibration_observer(counter, request, tool_definitions),
                 response_id=response_id,
                 guard=guard,
             )
@@ -1315,6 +1318,21 @@ def _tool_message_content(result: Any) -> Any:
     if not parts:
         return text
     return [{"type": "text", "text": text}, *parts]
+
+
+def _batch_calls(
+    tool_calls: dict[int, dict[str, str | int]],
+) -> list[tuple[str, dict[str, Any]]]:
+    """The batch's calls as (name, parsed arguments), in order (TD-5459)."""
+    calls: list[tuple[str, dict[str, Any]]] = []
+    for idx in sorted(tool_calls):
+        call = tool_calls[idx]
+        try:
+            arguments = json.loads(str(call["arguments"]) or "{}")
+        except json.JSONDecodeError:
+            arguments = {}
+        calls.append((str(call["name"]), arguments if isinstance(arguments, dict) else {}))
+    return calls
 
 
 async def _dispatch_and_append_results(
@@ -2299,7 +2317,10 @@ async def agent_loop(
         # so a definition the user just saved is listed; ``@name`` in the
         # message points the turn at that worker.
         workers = await load_workers_async(session.workspace_path)
-        turn_tool_definitions = with_named_workers(_cu_offered(all_tool_definitions), workers)
+        turn_tool_definitions = worded_for(
+            with_named_workers(_cu_offered(all_tool_definitions), workers),
+            config.loop.enforcement,
+        )
         if turn_tool_definitions is not None and any(
             d.function is not None and d.function.name == "delegate" for d in turn_tool_definitions
         ):
@@ -2471,6 +2492,10 @@ async def agent_loop(
         guard = ProgressGuard()
         # TD-5124: the done-check when the model ends this turn.
         stop_check = TurnStopCheck(session, tool_dispatcher, _worker_completion)
+        # TD-5459: the todo list drives the turn: asked for, pinned to each
+        # request, sent back to when the model stops early, then reviewed.
+        todo = TurnTodoLoop(session, config.loop.enforcement)
+        session.todo_loop = todo
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
@@ -2505,7 +2530,10 @@ async def agent_loop(
             # TD-5136: pick up a tools/list_changed swap; TD-5133: keep
             # this turn's named workers on ``delegate``.
             _read_tool_definitions()
-            turn_tool_definitions = with_named_workers(_cu_offered(all_tool_definitions), workers)
+            turn_tool_definitions = worded_for(
+                with_named_workers(_cu_offered(all_tool_definitions), workers),
+                config.loop.enforcement,
+            )
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (
@@ -3274,6 +3302,7 @@ async def agent_loop(
                         break
                     if not session.autonomy and session.delegate_depth < 1:
                         guard.note_tools(notes)
+                    await todo.after_batch(messages, _batch_calls(tool_calls))
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)
                         session.snapshot_branches()
@@ -3318,6 +3347,22 @@ async def agent_loop(
                 joined += await inject_worker_notes(session, messages)
                 if joined:
                     continue
+            # TD-5459: open items send the model back; a finished list
+            # starts a review round; only a round that adds nothing ends.
+            todo_end = await todo.at_turn_end(messages)
+            if todo_end == "pause":
+                await todo.on_pause()
+                await session.pause_at_cap(todo.pause_reason()[:_GUARD_REASON_LIMIT])
+                await session.wait_for_resume()
+                if session.cancel_requested:
+                    break
+                if session.stop_turn_requested:
+                    await _finish_stopped_turn(session, tier, turn_start, tracker)
+                    break
+                await todo.send_back(messages)
+                continue
+            if todo_end == "retry":
+                continue
             checked = await stop_check.at_turn_end(messages)
             if checked == "retry":
                 continue

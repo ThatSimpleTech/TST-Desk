@@ -7,7 +7,7 @@
 import type { AttachmentChip } from "./attachments";
 import type { ResponseMark } from "./chat-retract";
 import type { SentFileRef } from "./sent-files";
-import type { StopCheck, StopCheckItem, WorkerStep } from "./protocol";
+import type { StopCheck, StopCheckItem, TodoLoopKind, WorkerStep } from "./protocol";
 
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
@@ -92,7 +92,17 @@ export interface ChatMessage {
 export type ChatPart =
   | { kind: "text"; text: string }
   | { kind: "tool"; tool: ToolBlock }
-  | { kind: "check"; check: CheckBlock };
+  | { kind: "check"; check: CheckBlock }
+  | { kind: "todo"; todo: TodoNote };
+
+/** What the todo loop did at this point in the reply (TD-5459), from a
+ *  `todo_loop` event, which replays on attach. One line, never a bubble. */
+export interface TodoNote {
+  kind: TodoLoopKind;
+  round: number;
+  openItems: number;
+  nextItem: string | null;
+}
 
 /** A done-check on the reply it judged (TD-5124): from a `stop_check`
  *  event, which replays on attach, so the result comes back with the

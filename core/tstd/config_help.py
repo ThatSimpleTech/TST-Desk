@@ -41,6 +41,7 @@ SECTION_TITLES: dict[str, str] = {
     "compaction": "Compaction",
     "consult": "Consult",
     "delegate": "Delegate",
+    "loop": "Long turns",
     "model_concurrency": "Calls at once per model server",
     "workflow": "Workflow",
     "model_refresh": "Model refresh",
@@ -77,6 +78,14 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.model_concurrency": "How many calls one model server answers at once, "
     "across every chat, worker and scheduled run.",
     "ModelConfig.delegate": "Limits for a child the agent delegates part of a task to.",
+    "ModelConfig.loop": "How a long turn is held to its plan and goal.",
+    "LoopConfig.enforcement": (
+        "enforce: the agent writes its todo list (and goal) first, works it to the end and "
+        "reviews it until a round finds nothing. remind: a one-line reminder when there is "
+        "no list or it goes stale; nothing is blocked. off: the todo list tool is offered, "
+        "nothing more. end_check: list and goal required, and the work is checked once "
+        "before the turn ends."
+    ),
     "DelegateConfig.background": (
         "Limits for a child started in the background. The turn waits for it."
     ),

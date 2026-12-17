@@ -19,6 +19,7 @@ import { machineOf } from "./bridged-id";
 import type { DaemonEventUnion, SessionState, SessionSummary, TurnAttachment } from "./protocol";
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 import { checkFromEvent } from "./stop-check";
+import { todoFromEvent } from "./todo-loop";
 import { chooseBoundSession, isTerminal } from "./session-binding";
 import { windowBindSessionId } from "./window-bind";
 
@@ -653,6 +654,15 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       const row = currentAssistant(ctx, eventMs(event));
       row.parts ??= [];
       row.parts.push({ kind: "check", check: checkFromEvent(event) });
+      return;
+    }
+    case "todo_loop": {
+      // TD-5459: the todo loop's step lands on the reply it followed. Its
+      // note to the model is never a chat bubble.
+      if (event.session_id !== state.sessionId) return;
+      const row = currentAssistant(ctx, eventMs(event));
+      row.parts ??= [];
+      row.parts.push({ kind: "todo", todo: todoFromEvent(event) });
       return;
     }
     case "verify_started":

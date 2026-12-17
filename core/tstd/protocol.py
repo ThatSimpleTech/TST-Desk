@@ -3540,14 +3540,22 @@ class ContextUsage(DaemonEvent):
     fallback: int = Field(default=0, ge=0)
 
 
-TaskStatus = Literal["pending", "in_progress", "done"]
+TaskStatus = Literal["pending", "in_progress", "done", "blocked"]
 
 
 class TaskListItem(BaseModel):
-    """One item on the native loop's task list (TD-5122)."""
+    """One item on the native loop's task list (TD-5122).
+
+    ``check`` names the real check for the item (TD-5459): the tests, the
+    launch, the screenshots or the run that shows it works. ``note`` says
+    what was done or found; for a ``blocked`` item it is the reason.
+    Both are ``None`` from a model or an older daemon that sent neither.
+    """
 
     content: str = Field(min_length=1, max_length=200)
     status: TaskStatus = "pending"
+    check: str | None = Field(default=None, max_length=300)
+    note: str | None = Field(default=None, max_length=500)
 
 
 class TaskList(DaemonEvent):
@@ -3559,7 +3567,30 @@ class TaskList(DaemonEvent):
 
     type: Literal["task_list"] = "task_list"
     session_id: str
-    items: list[TaskListItem] = Field(default_factory=list, max_length=30)
+    items: list[TaskListItem] = Field(default_factory=list, max_length=50)
+
+
+TodoLoopKind = Literal["list_asked", "sent_back", "review_started", "review_clean", "paused"]
+
+
+class TodoLoop(DaemonEvent):
+    """The todo loop acted on the model's task list (TD-5459).
+
+    ``list_asked``: work began with no list, so the model was asked for
+    one. ``sent_back``: the model ended the turn with items open and was
+    sent back to ``next_item``. ``review_started``: every item was done
+    or blocked, so review round ``round`` began. ``review_clean``: that
+    round added nothing, so the turn ends. ``paused``: the model ended
+    twice in a row with items open and nothing done in between, so the
+    turn waits for the user.
+    """
+
+    type: Literal["todo_loop"] = "todo_loop"
+    session_id: str
+    kind: TodoLoopKind
+    round: int = Field(default=0, ge=0)
+    open_items: int = Field(default=0, ge=0)
+    next_item: str | None = Field(default=None, max_length=200)
 
 
 ShellJobStatus = Literal["running", "exited", "stopped", "lost"]
@@ -6202,6 +6233,7 @@ DaemonEventT = Annotated[
     | ContextCompacted
     | ContextUsage
     | TaskList
+    | TodoLoop
     | ShellJobs
     | WorktreeState
     | StopCheck
@@ -6503,6 +6535,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "context_compacted",
         "context_usage",
         "task_list",
+        "todo_loop",
         "shell_jobs",
         "worktree_state",
         "stop_check",
