@@ -7,13 +7,13 @@
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
-import type { DaemonEventUnion, TaskListItem, TodoLoop } from "./protocol";
+import type { DaemonEventUnion, GoalCheck, TaskListItem, TodoLoop } from "./protocol";
 import fixtures from "./protocol-fixtures.json";
 import TaskListView from "./components/TaskListView.svelte";
 import TodoNoteRow from "./components/chat/TodoNoteRow.svelte";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
 import { progressLabel, showTaskStrip, statusLabel } from "./task-list";
-import { todoFromEvent, todoLabel } from "./todo-loop";
+import { goalFromEvent, goalLabel, todoFromEvent, todoLabel } from "./todo-loop";
 
 let seq = 1;
 
@@ -93,7 +93,13 @@ describe("the todo loop on the reply", () => {
 
   it("reads the daemon's fixture", () => {
     const note = todoFromEvent(fixtures.todo_loop as TodoLoop);
-    expect(note).toEqual({ kind: "sent_back", round: 0, openItems: 2, nextItem: "Fix the date parser" });
+    expect(note).toEqual({
+      kind: "sent_back",
+      round: 0,
+      openItems: 2,
+      nextItem: "Fix the date parser",
+      goal: null,
+    });
   });
 });
 
@@ -152,5 +158,65 @@ describe("checks, notes and blocked items", () => {
     component = mount(TaskListView, { target, props: { items: [{ content: "Run it", status: "pending" }] } });
     flushSync();
     expect(target.querySelector(".detail")).toBeNull();
+  });
+});
+
+describe("the goal (TD-5466)", () => {
+  function check(extra: Partial<GoalCheck>): GoalCheck {
+    return {
+      type: "goal_check",
+      session_id: "s1",
+      seq: ++seq,
+      scope: "step",
+      answer: "closer",
+      reason: null,
+      item: null,
+      kept: false,
+      undone: [],
+      undo_note: null,
+      ...extra,
+    } as GoalCheck;
+  }
+
+  it("puts each answer on the reply", () => {
+    const { state, apply } = bound();
+    apply(
+      delta("Wrote the parser."),
+      check({ answer: "not_closer", reason: "it rejects valid dates", undone: ["src/dates.py"] }),
+      delta("Closer: tests pass."),
+      check({ answer: "closer", reason: "tests pass" }),
+    );
+    const parts = state.messages[1].parts ?? [];
+    expect(parts.map((p) => p.kind)).toEqual(["text", "goal", "text", "goal"]);
+  });
+
+  it("words each answer", () => {
+    const label = (extra: Partial<GoalCheck>) => goalLabel(goalFromEvent(check(extra)));
+    expect(label({ reason: "tests pass" })).toBe("Step brought it closer to the goal: tests pass");
+    expect(label({ answer: "not_closer", undone: ["a.py", "b.py"] })).toBe(
+      "Step not closer, undone: a.py, b.py",
+    );
+    expect(label({ answer: "not_closer", kept: true, reason: "next step needs it" })).toBe(
+      "Step not closer, kept: next step needs it",
+    );
+    expect(label({ answer: "not_closer", undo_note: "checkpoints are off here" })).toBe(
+      "Step not closer; nothing undone (checkpoints are off here)",
+    );
+    expect(label({ answer: "not_sure" })).toBe("Step not checked yet; the check runs next");
+    expect(label({ answer: "unanswered" })).toBe(
+      "Step not compared with the goal: the agent did not answer",
+    );
+    expect(label({ scope: "item", item: "Footer", answer: "closer" })).toBe("“Footer” meets the goal");
+    expect(label({ scope: "item", item: "Footer", answer: "not_closer", reason: "misaligned" })).toBe(
+      "“Footer” falls short, reopened: misaligned",
+    );
+  });
+
+  it("shows a goal change, never silently", () => {
+    const note = todoFromEvent(fixtures.todo_loop_goal_changed as TodoLoop);
+    expect(todoLabel(note)).toBe("Goal changed: Dates before 1970 and after 2038 parse correctly");
+    expect(goalLabel(goalFromEvent(fixtures.goal_check as GoalCheck))).toBe(
+      "Step not closer, undone: src/dates.py: the new regex rejects valid dates",
+    );
   });
 });

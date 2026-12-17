@@ -2075,7 +2075,12 @@
         "check": null,
         "note": "The changelog is generated at release"
       }
-    ]
+    ],
+    "goal": {
+      "request": "Dates before 1970 parse correctly",
+      "quality": "Every date test passes and no other test breaks",
+      "check": "pytest tests/test_dates.py, then the full suite"
+    }
   },
   "todo_loop": {
     "type": "todo_loop",
@@ -2084,7 +2089,36 @@
     "kind": "sent_back",
     "round": 0,
     "open_items": 2,
-    "next_item": "Fix the date parser"
+    "next_item": "Fix the date parser",
+    "goal": null
+  },
+  "todo_loop_goal_changed": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "goal_changed",
+    "round": 0,
+    "open_items": 0,
+    "next_item": null,
+    "goal": {
+      "request": "Dates before 1970 and after 2038 parse correctly",
+      "quality": "Every date test passes and no other test breaks",
+      "check": "pytest tests/test_dates.py, then the full suite"
+    }
+  },
+  "goal_check": {
+    "type": "goal_check",
+    "seq": 19,
+    "session_id": "sess-1",
+    "scope": "step",
+    "answer": "not_closer",
+    "reason": "the new regex rejects valid dates",
+    "item": "Fix the date parser",
+    "kept": false,
+    "undone": [
+      "src/dates.py"
+    ],
+    "undo_note": null
   },
   "shell_jobs": {
     "type": "shell_jobs",

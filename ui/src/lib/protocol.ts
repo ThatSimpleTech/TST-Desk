@@ -3672,10 +3672,22 @@ export interface TaskListItem {
 
 /** The session's whole task list after the native loop's `task_list` tool
  *  changed it (TD-5122). The newest one is the list; empty clears it. */
+/** The goal the agent wrote for its work, heading its list (TD-5466). */
+export interface WorkGoal {
+  /** The user's request, in the agent's words. */
+  request: string;
+  /** What top quality means for this task. */
+  quality: string;
+  /** How the work will be checked. */
+  check: string;
+}
+
 export interface TaskList extends DaemonEvent {
   type: "task_list";
   session_id: string;
   items: TaskListItem[];
+  /** TD-5466. Absent or null before a goal is written, and from an older daemon. */
+  goal?: WorkGoal | null;
 }
 
 /** What the todo loop did (TD-5459): asked for a list, sent the model back
@@ -3685,7 +3697,9 @@ export type TodoLoopKind =
   | "sent_back"
   | "review_started"
   | "review_clean"
-  | "paused";
+  | "paused"
+  | "goal_set"
+  | "goal_changed";
 
 /** The todo loop acted on the model's task list (TD-5459). */
 export interface TodoLoop extends DaemonEvent {
@@ -3695,6 +3709,24 @@ export interface TodoLoop extends DaemonEvent {
   round: number;
   open_items: number;
   next_item: string | null;
+  /** The new goal, on `goal_set` and `goal_changed` (TD-5466). */
+  goal?: WorkGoal | null;
+}
+
+/** The agent's answer to whether its work brought the project closer to its
+ *  goal (TD-5466). `scope`: `step` after a step that changed the work, `item`
+ *  after it marked items done. A `not_closer` step is undone (`undone`)
+ *  unless `kept`. */
+export interface GoalCheck extends DaemonEvent {
+  type: "goal_check";
+  session_id: string;
+  scope: "step" | "item";
+  answer: "closer" | "not_closer" | "not_sure" | "unanswered";
+  reason: string | null;
+  item: string | null;
+  kept: boolean;
+  undone: string[];
+  undo_note: string | null;
 }
 
 /** A background shell job's state (TD-5137). `lost`: the daemon restarted
@@ -4239,6 +4271,7 @@ export type DaemonEventUnion =
   | ContextUsage
   | TaskList
   | TodoLoop
+  | GoalCheck
   | ShellJobs
   | WorktreeState
   | StopCheck

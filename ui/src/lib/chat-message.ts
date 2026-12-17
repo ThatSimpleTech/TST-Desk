@@ -7,7 +7,14 @@
 import type { AttachmentChip } from "./attachments";
 import type { ResponseMark } from "./chat-retract";
 import type { SentFileRef } from "./sent-files";
-import type { StopCheck, StopCheckItem, TodoLoopKind, WorkerStep } from "./protocol";
+import type {
+  GoalCheck,
+  StopCheck,
+  StopCheckItem,
+  TodoLoopKind,
+  WorkGoal,
+  WorkerStep,
+} from "./protocol";
 
 /** What a "notice" row tells the reader about messages it cannot show
  *  (TD-5201): gone from the log with nothing saved, left out to keep the
@@ -93,7 +100,8 @@ export type ChatPart =
   | { kind: "text"; text: string }
   | { kind: "tool"; tool: ToolBlock }
   | { kind: "check"; check: CheckBlock }
-  | { kind: "todo"; todo: TodoNote };
+  | { kind: "todo"; todo: TodoNote }
+  | { kind: "goal"; goal: GoalNote };
 
 /** What the todo loop did at this point in the reply (TD-5459), from a
  *  `todo_loop` event, which replays on attach. One line, never a bubble. */
@@ -102,6 +110,20 @@ export interface TodoNote {
   round: number;
   openItems: number;
   nextItem: string | null;
+  /** The new goal on `goal_set` / `goal_changed` (TD-5466). */
+  goal: WorkGoal | null;
+}
+
+/** The agent's answer about a step or an item against its goal (TD-5466),
+ *  from a `goal_check` event. One line on the reply. */
+export interface GoalNote {
+  scope: GoalCheck["scope"];
+  answer: GoalCheck["answer"];
+  reason: string | null;
+  item: string | null;
+  kept: boolean;
+  undone: string[];
+  undoNote: string | null;
 }
 
 /** A done-check on the reply it judged (TD-5124): from a `stop_check`

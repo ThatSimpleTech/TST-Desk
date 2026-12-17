@@ -207,10 +207,13 @@ def request_messages(session: Session, messages: list[ChatMessage]) -> list[Chat
         reminder = loop.reminder() if isinstance(loop, TurnTodoLoop) else None
         return _tail(messages, reminder) if reminder else messages
     items = session.task_list
+    steps = session.goal_steps
+    pending = steps.pending_line() if steps is not None else None
     if not items:
-        return messages
+        return _tail(messages, pending) if pending else messages
     review_round = loop.review_round if isinstance(loop, TurnTodoLoop) else 0
-    return _tail(messages, pinned_text(items, review_round))
+    text = pinned_text(items, review_round, session.work_goal)
+    return _tail(messages, f"{text}\n{pending}" if pending else text)
 
 
 async def add_note(session: Session, messages: list[ChatMessage], text: str) -> None:

@@ -215,7 +215,10 @@ def plan_carry_text(plan: str) -> str:
 
 def carry_for(session: Session) -> str:
     """Everything a compaction carries for *session*: the pinned plan, then the task list."""
-    parts = (plan_carry_text(session.pinned_plan), task_carry_text(session.task_list))
+    parts = (
+        plan_carry_text(session.pinned_plan),
+        task_carry_text(session.task_list, session.work_goal),
+    )
     return "\n\n".join(p for p in parts if p)
 
 

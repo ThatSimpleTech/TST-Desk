@@ -123,6 +123,7 @@ from tstd.protocol import (
     GithubConnect,
     GithubDisconnect,
     GithubStatus,
+    GoalCheck,
     GoogleConnect,
     GoogleDisconnect,
     GoogleStatus,
@@ -340,6 +341,7 @@ from tstd.protocol import (
     WorkerRunStarted,
     WorkerStep,
     WorkerStop,
+    WorkGoal,
     WorktreeState,
     build_hello_ack,
     build_pair_ok,
@@ -1414,6 +1416,11 @@ FIXTURES = {
                 note="The changelog is generated at release",
             ),
         ],
+        goal=WorkGoal(
+            request="Dates before 1970 parse correctly",
+            quality="Every date test passes and no other test breaks",
+            check="pytest tests/test_dates.py, then the full suite",
+        ),
         seq=19,
     ),
     "todo_loop": TodoLoop(
@@ -1422,6 +1429,25 @@ FIXTURES = {
         round=0,
         open_items=2,
         next_item="Fix the date parser",
+        seq=19,
+    ),
+    "todo_loop_goal_changed": TodoLoop(
+        session_id="sess-1",
+        kind="goal_changed",
+        goal=WorkGoal(
+            request="Dates before 1970 and after 2038 parse correctly",
+            quality="Every date test passes and no other test breaks",
+            check="pytest tests/test_dates.py, then the full suite",
+        ),
+        seq=19,
+    ),
+    "goal_check": GoalCheck(
+        session_id="sess-1",
+        scope="step",
+        answer="not_closer",
+        reason="the new regex rejects valid dates",
+        item="Fix the date parser",
+        undone=["src/dates.py"],
         seq=19,
     ),
     "shell_jobs": ShellJobs(

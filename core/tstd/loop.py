@@ -92,6 +92,7 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
+from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .keychain import KeychainError
 from .local_worker import (
@@ -188,6 +189,7 @@ from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
 from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
+from .tools.results import ToolResult as DispatchResult
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
@@ -1320,19 +1322,23 @@ def _tool_message_content(result: Any) -> Any:
     return [{"type": "text", "text": text}, *parts]
 
 
+def _call_arguments(call: Mapping[str, str | int]) -> dict[str, Any]:
+    """A call's arguments parsed, or empty when they are not a JSON object."""
+    try:
+        arguments = json.loads(str(call["arguments"]) or "{}")
+    except json.JSONDecodeError:
+        return {}
+    return arguments if isinstance(arguments, dict) else {}
+
+
 def _batch_calls(
     tool_calls: dict[int, dict[str, str | int]],
 ) -> list[tuple[str, dict[str, Any]]]:
     """The batch's calls as (name, parsed arguments), in order (TD-5459)."""
-    calls: list[tuple[str, dict[str, Any]]] = []
-    for idx in sorted(tool_calls):
-        call = tool_calls[idx]
-        try:
-            arguments = json.loads(str(call["arguments"]) or "{}")
-        except json.JSONDecodeError:
-            arguments = {}
-        calls.append((str(call["name"]), arguments if isinstance(arguments, dict) else {}))
-    return calls
+    return [
+        (str(tool_calls[idx]["name"]), _call_arguments(tool_calls[idx]))
+        for idx in sorted(tool_calls)
+    ]
 
 
 async def _dispatch_and_append_results(
@@ -1340,11 +1346,16 @@ async def _dispatch_and_append_results(
     session: Session,
     messages: list[ChatMessage],
     tool_calls: dict[int, dict[str, str | int]],
+    *,
+    refused: Mapping[str, str] | None = None,
+    collected: list[DispatchResult] | None = None,
 ) -> list[tuple[str, str, bool]]:
     """Execute tool calls and append their results to the conversation.
 
     Emits ``ToolResult`` events for each dispatch result. Returns one
     progress-guard note per result (name, canonical args, wrote a file).
+    A call in *refused* comes back unrun with its text (TD-5466).
+    *collected* receives the results in call order.
     """
     # Build (tool_call_id, name, arguments) list for batch dispatch
     dispatch_items: list[tuple[str, str, dict[str, Any]]] = []
@@ -1367,8 +1378,30 @@ async def _dispatch_and_append_results(
     if session.cancel_requested:
         return []
 
-    # Dispatch (parallel-safe tools run concurrently)
-    results = await dispatcher.dispatch_many(dispatch_items, session)
+    # Dispatch (parallel-safe tools run concurrently). A refused call never
+    # reaches the dispatcher; its result says why (TD-5466).
+    refused = refused or {}
+    ran = await dispatcher.dispatch_many(
+        [item for item in dispatch_items if item[0] not in refused], session
+    )
+    ran_by_id = {r.tool_call_id: r for r in ran}
+    results: list[DispatchResult] = []
+    for call_id, call_name, _ in dispatch_items:
+        if call_id in refused:
+            results.append(
+                DispatchResult(
+                    tool_call_id=call_id,
+                    name=call_name,
+                    status="error",
+                    output=refused[call_id],
+                    error_code=GATE_CODE,
+                )
+            )
+        elif call_id in ran_by_id:
+            results.append(ran_by_id.pop(call_id))
+    results.extend(ran_by_id.values())
+    if collected is not None:
+        collected.extend(results)
     by_id = {item[0]: item for item in dispatch_items}
     notes: list[tuple[str, str, bool]] = []
 
@@ -2496,6 +2529,9 @@ async def agent_loop(
         # request, sent back to when the model stops early, then reviewed.
         todo = TurnTodoLoop(session, config.loop.enforcement)
         session.todo_loop = todo
+        # TD-5466: the goal comes first, and each changing step is compared
+        # with it.
+        steps = TurnGoalSteps(session, queued.id, config.loop.enforcement)
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
@@ -3289,8 +3325,25 @@ async def agent_loop(
                     # between the ToolCall event emission and the dispatch.
                     # 0.05s is enough for the test to detect the event and cancel.
                     await asyncio.sleep(0.05)
+                    # TD-5466: the reply's first line answers the last step's
+                    # question; then the gate decides which calls run.
+                    batch = _batch_calls(tool_calls)
+                    await steps.on_reply(collected_content or "", messages, batch)
+                    goal_in_batch = sets_goal(batch)
+                    refused: dict[str, str] = {}
+                    for idx, (name, arguments) in zip(sorted(tool_calls), batch, strict=True):
+                        why = steps.refusal(name, arguments, goal_in_batch=goal_in_batch)
+                        if why is not None:
+                            refused[str(tool_calls[idx]["id"])] = why
+                    steps.before_batch()
+                    collected: list[DispatchResult] = []
                     notes = await _dispatch_and_append_results(
-                        tool_dispatcher, session, messages, tool_calls
+                        tool_dispatcher,
+                        session,
+                        messages,
+                        tool_calls,
+                        refused=refused,
+                        collected=collected,
                     )
                     # Cancel ends the session. Stop seals the turn after the
                     # tool results are on the transcript, so the next
@@ -3302,7 +3355,13 @@ async def agent_loop(
                         break
                     if not session.autonomy and session.delegate_depth < 1:
                         guard.note_tools(notes)
-                    await todo.after_batch(messages, _batch_calls(tool_calls))
+                    ran = [
+                        call
+                        for call, result in zip(batch, collected, strict=False)
+                        if result.error_code != GATE_CODE
+                    ]
+                    await todo.after_batch(messages, ran)
+                    await steps.after_batch(messages, batch, collected)
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)
                         session.snapshot_branches()
@@ -3324,6 +3383,7 @@ async def agent_loop(
                     )
                 )
                 await session.conversation_changed()
+                await steps.on_reply(collected_content or "", messages)
 
             # 2h. No tool calls (or no dispatcher): the model ended the
             #     turn. The done-check may send it back to work (TD-5124).
@@ -3347,6 +3407,10 @@ async def agent_loop(
                 joined += await inject_worker_notes(session, messages)
                 if joined:
                     continue
+            # TD-5466: an unanswered step question is asked again; an
+            # answer the loop acted on (an undo, a reopened item) goes on.
+            if await steps.at_turn_end(messages) == "retry":
+                continue
             # TD-5459: open items send the model back; a finished list
             # starts a review round; only a round that adds nothing ends.
             todo_end = await todo.at_turn_end(messages)
