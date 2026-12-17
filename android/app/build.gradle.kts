@@ -33,8 +33,8 @@ android {
         applicationId = "com.thatsimpletech.tstdesk"
         minSdk = 26
         targetSdk = 35
-        versionCode = 40
-        versionName = "0.5.14"
+        versionCode = 41
+        versionName = "0.5.15"
     }
 
     buildTypes {
