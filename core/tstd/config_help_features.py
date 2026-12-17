@@ -97,6 +97,12 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "CompactionConfig.reinject_files": "Recent files read again after a compaction. 0 brings "
     "none back.",
     "CompactionConfig.reinject_tokens": ("Most those files may take.", TOKENS),
+    "CompactionConfig.fold_at_tokens": (
+        "A turn that runs long folds its older steps into one note, with its task list, once "
+        "its prompt passes this. A model with a smaller window folds at half its compaction "
+        "budget. 0 turns folding off.",
+        TOKENS,
+    ),
     "ModelConcurrencyConfig.loopback_default": "Calls at once for a server on this computer. "
     "Empty is no limit. A single GPU usually wants 1 or 2.",
     "ModelConcurrencyConfig.remote_default": "Calls at once for any other server. Empty is "

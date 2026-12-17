@@ -974,6 +974,12 @@ class CompactionConfig(BaseModel):
     off.  After a compaction, the files read or changed in the turns that
     went are read again from disk, newest first, up to ``reinject_files``
     files and ``reinject_tokens`` tokens.
+
+    Compaction never cuts inside the running turn. Once that turn's prompt
+    passes ``fold_at_tokens`` (or half the compaction budget, when lower),
+    its older steps fold into one note with the task list, and the latest
+    steps stay word for word (TD-5460, :mod:`tstd.turn_fold`); 0 turns
+    that off.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -985,6 +991,7 @@ class CompactionConfig(BaseModel):
     background_percent: int = Field(default=75, ge=0, le=99)
     reinject_files: int = Field(default=5, ge=0)
     reinject_tokens: int = Field(default=6_000, ge=0)
+    fold_at_tokens: int = Field(default=200_000, ge=0)
 
 
 # How many model calls one delegated child may make unless config says more

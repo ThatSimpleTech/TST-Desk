@@ -2024,6 +2024,17 @@
     "trigger": "size_refusal",
     "guidance": null
   },
+  "context_compacted_fold": {
+    "type": "context_compacted",
+    "seq": 18,
+    "session_id": "sess-1",
+    "dropped_messages": 212,
+    "kept_messages": 41,
+    "tokens_before": 203517,
+    "tokens_after": 61884,
+    "trigger": "fold",
+    "guidance": null
+  },
   "context_usage": {
     "type": "context_usage",
     "seq": 18,

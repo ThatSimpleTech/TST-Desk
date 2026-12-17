@@ -853,6 +853,19 @@ message; `/compact` and "Summarize from here" do the same on request
   the built-in reads matches (§4.4), and anything that is not UTF-8 text.
   A later compaction folds only the summary itself, never an old copy of
   the files.
+- **Long turns fold (TD-5460).** Compaction never cuts inside the turn
+  that is running, so one request that runs for hours would send every
+  step it took on every call. Once the turn's prompt passes
+  `fold_at_tokens` (default 200,000; a model whose compaction budget is
+  smaller folds at half of it), its older steps fold into one note with
+  the task list, the plan you approved, what the model wrote along the
+  way, and the files those steps read or changed, by name. The latest
+  steps stay word for word, and so does every message you sent during
+  the turn. A little before the fold the model is told it is coming, so
+  it can note what it needs in its task list. Each fold shows in the
+  activity pane as "N messages folded". `0` turns folding off. It is in
+  Settings → Configuration → Compaction, and a model can set its own in
+  `overrides.compaction`.
 - **Skills.** A skill loaded with `load_skill` or `/name` lives in the
   system prompt, which compaction never folds, so its body is in every
   request after a compaction too, within its own size cap.
@@ -869,6 +882,7 @@ message; `/compact` and "Summarize from here" do the same on request
 | `background_percent` | int 0–99 | `75` | From this share of the compaction budget, the next compaction's summary is written in the background. `0` is off. |
 | `reinject_files` | int ≥ 0 | `5` | How many recent files come back after a compaction. `0` brings none back. |
 | `reinject_tokens` | int ≥ 0 | `6000` | The most estimated tokens those files may take, before the half-the-headroom cap. |
+| `fold_at_tokens` | int ≥ 0 | `200000` | A turn that runs long folds its older steps into one note, with its task list, once its prompt passes this; a model with a smaller window folds at half its compaction budget. `0` turns folding off (TD-5460). |
 
 <!-- verify: model -->
 ```yaml
@@ -2653,7 +2667,7 @@ it may leave all three out. It is all three or none.
 | `group` | string, up to 20 characters | The section of the picker's main list this preset sits in (TD-5236). Default: none, and TST Desk then chooses: `Grok` for a preset on the Grok engine, `Local` when every tier is served on this computer (after a bound key's host is taken into account), else `API`. A server elsewhere on your network reads `API` until you write `group: Local`. Any other name makes a section of its own, listed after those three. With one section in all, the picker shows no headings. |
 | `slot` | 1 to 9 | A quick-switch slot (TD-5236): ⌘⌥ and that digit on macOS, Ctrl+Alt and that digit elsewhere, does what a click on this preset's row in the picker does. Default: none. Two presets with the same slot are a load error naming both. A copy made with Duplicate does not take its source's slot. |
 | `fast` | map | The model's Fast mode: the picker shows a Fast switch under Effort only for a preset with this block. `hook_url` is a loopback switch for a local model that gets faster by borrowing hardware: the daemon POSTs `{"model": hook_model, "on": true\|false, "by": "tst-desk"}` and reads the reply (409 with `error` = it will not switch now, and the switch stays off); at the start of each turn it GETs the same URL and turns the toggle off if the switch already ended Fast. `hook_model` names this model at that switch. `extra_body` is merged into every request while Fast is on, for an API model with a priority or fast tier. Either or both. `note` is one line the switch shows while it turns on, e.g. "Borrows all four GPUs; about 2 min to switch". `hook_url` must be loopback. Default: none. The Ultracode switch after Fast is not a preset key: every model has it (§2 `session` `default_ultracode`, §2 `workflow`). |
-| `overrides` | map | Context settings for chats on this model, in place of the global ones of the same names (TD-5234). Six sections may appear, each with any of the keys listed: `session` (`default_effort`, `default_ultracode`), `clear_tool_results` (`enabled`, `keep_recent_tool_results`, `clear_at_least_tokens`, `exclude_tools`), `compaction` (`summary`, `summary_prompt`, `summary_max_tokens`, `summary_timeout_seconds`, `background_percent`, `reinject_files`, `reinject_tokens`), `consult` (`tiers`, `max_per_turn`), `workflow` (`max_parallel`, `max_tasks`) and `computer_use` (`max_prompt_images`). Each key means what it means in its §2 section and has the same limits. A key the model sets wins; a key left out, or `null`, keeps the global value; a list replaces the global list whole. A chat takes these when it is opened on the model or switched to it, like the model itself, and keeps them until it is switched again. Switching a chat to a model that sets `session.default_effort` or `session.default_ultracode` sets that chat's effort or Ultracode switch to it; a model that leaves them out leaves the chat's own choice alone. Any other section or key is an error at load: approvals, shell rules, MCP servers, hooks, remote attach, notifications, autonomy and keys cannot be set per model. Default: none. |
+| `overrides` | map | Context settings for chats on this model, in place of the global ones of the same names (TD-5234). Six sections may appear, each with any of the keys listed: `session` (`default_effort`, `default_ultracode`), `clear_tool_results` (`enabled`, `keep_recent_tool_results`, `clear_at_least_tokens`, `exclude_tools`), `compaction` (`summary`, `summary_prompt`, `summary_max_tokens`, `summary_timeout_seconds`, `background_percent`, `reinject_files`, `reinject_tokens`, `fold_at_tokens`), `consult` (`tiers`, `max_per_turn`), `workflow` (`max_parallel`, `max_tasks`) and `computer_use` (`max_prompt_images`). Each key means what it means in its §2 section and has the same limits. A key the model sets wins; a key left out, or `null`, keeps the global value; a list replaces the global list whole. A chat takes these when it is opened on the model or switched to it, like the model itself, and keeps them until it is switched again. Switching a chat to a model that sets `session.default_effort` or `session.default_ultracode` sets that chat's effort or Ultracode switch to it; a model that leaves them out leaves the chat's own choice alone. Any other section or key is an error at load: approvals, shell rules, MCP servers, hooks, remote attach, notifications, autonomy and keys cannot be set per model. Default: none. |
 
 Routing is turn-count and failure driven; it reads nothing from this file beyond the three tier
 definitions and `brain_every_message`. Every reply in the chat names the role and model that

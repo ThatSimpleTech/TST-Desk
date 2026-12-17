@@ -22809,3 +22809,32 @@ the model-card refresh (TD-5185) already raises a stale cap towards the card's m
 at 64k because `max_tokens` is reserved against an OpenRouter balance and out of the compaction
 budget on every call; and effort is chosen per chat. Carrying the endpoint's maximum into
 `add_model` (a protocol and UI change) is the follow-up if new entries should start higher.
+
+## 2026-12-17 — TD-5460: folding a long turn (Class B)
+
+**Decision:** The fold point is `compaction.fold_at_tokens`, default 200,000, capped at half
+the compaction budget: on a 1M window that is the setting, and a small local model folds at half
+its budget instead of never. `0` turns it off. 200K is where replies were still fast in the long
+turn this came from; an offline replay of that turn's per-call prompt sizes put the default there
+(the table is in the PR).
+
+**Decision:** The note is a system message after the turn's own messages, not a user or
+assistant message: either of those would show in the chat history as something said. On the wire
+it joins the first system message (`wire_messages`), so a strict chat template still sees one
+system message, at the cost of the host reading the whole prompt once more per fold. Every later
+call is shorter, which is the point.
+
+**Decision:** What the note keeps: the task list (`fold_summary`, which the todo loop enriches),
+the pinned plan, each reply the model wrote cut to 400 characters with the newest 4,000 kept,
+and up to 40 file paths, newest first. No model call writes it; the list and the notes are the
+summary. The latest steps stay word for word: up to 12, at least 2, within half the fold point,
+so the turn lands well below the point.
+
+**Decision:** The person's mid-turn messages are never folded. History, fork and "edit a message"
+number the person's messages, so folding one would point an edit at the wrong message. They move
+up, in order, between the request and the note. A done-check's feedback is the app's and folds.
+
+**Decision:** A fold needs four older steps worth a quarter of the fold point; less is not worth
+the full re-read. The coming-fold note is appended to the newest tool result, which the host has
+not seen yet, so it costs no cache.
+
