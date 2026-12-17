@@ -31,7 +31,7 @@ import type {
   UserMessage,
 } from "./protocol";
 
-export type { ChatMessage, ChatPart, ToolBlock } from "./chat-message";
+export type { ChatMessage, ChatPart, ThinkingPart, ToolBlock } from "./chat-message";
 
 export interface ChatState {
   sessionId: string | null;
