@@ -9,7 +9,7 @@ import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
-import type { ChatMessage, ChatState, ToolBlock } from "./chat-store";
+import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
 import { toChips, type AttachmentChip } from "./attachments";
 import { dropSent, prependDraft, refusedSend, returnToDraft, takeSentText } from "./draft-store";
@@ -134,10 +134,43 @@ function currentAssistant(ctx: ChatEventContext, at: number | null): ChatMessage
   return ctx.state.messages[ctx.state.messages.length - 1];
 }
 
+/** Append a thinking delta to the row's ordered parts (TD-5470): the
+ *  trailing thinking grows, or a new one opens after anything else, so a
+ *  step's thinking sits right before what that step does. */
+function appendThinking(row: ChatMessage, delta: string, nowMs: number): void {
+  row.parts ??= [];
+  const parts = row.parts;
+  const last = parts[parts.length - 1];
+  if (last !== undefined && last.kind === "reasoning") {
+    last.thinking.text += delta;
+  } else {
+    parts.push({ kind: "reasoning", thinking: { text: delta, startedAt: nowMs } });
+  }
+}
+
+/** The step moved on (its text, a tool call, a note) or the row is sealed:
+ *  the trailing thinking stops counting, so its fold says how long it ran. */
+function closeThinking(row: ChatMessage, nowMs: number): void {
+  const parts = row.parts;
+  if (parts === undefined) return;
+  const last = parts[parts.length - 1];
+  if (last === undefined || last.kind !== "reasoning" || last.thinking.ms !== undefined) return;
+  const started = last.thinking.startedAt;
+  last.thinking.ms = started === undefined ? 0 : Math.max(0, nowMs - started);
+}
+
+/** Push a part that is not text or thinking, closing the thinking before it. */
+function pushPart(row: ChatMessage, part: ChatPart, nowMs: number): void {
+  closeThinking(row, nowMs);
+  row.parts ??= [];
+  row.parts.push(part);
+}
+
 /** Append a content delta to the row's text and to its ordered parts: the
  *  trailing text segment grows, or a new one opens after a tool. */
-function appendText(row: ChatMessage, delta: string): void {
+function appendText(row: ChatMessage, delta: string, nowMs: number = Date.now()): void {
   row.text += delta;
+  closeThinking(row, nowMs);
   row.parts ??= [];
   const parts = row.parts;
   const last = parts[parts.length - 1];
@@ -151,12 +184,11 @@ function appendText(row: ChatMessage, delta: string): void {
 /** Append a tool call to the row's flat list and to its ordered parts. The
  *  part holds the block the list stored, so both are one object and a later
  *  result or file is visible wherever the row is read from. */
-function appendTool(row: ChatMessage, block: ToolBlock): ToolBlock {
+function appendTool(row: ChatMessage, block: ToolBlock, nowMs: number = Date.now()): ToolBlock {
   row.tools ??= [];
   row.tools.push(block);
   const stored = row.tools[row.tools.length - 1];
-  row.parts ??= [];
-  row.parts.push({ kind: "tool", tool: stored });
+  pushPart(row, { kind: "tool", tool: stored }, nowMs);
   return stored;
 }
 
@@ -211,6 +243,7 @@ function sealInFlightAssistant(state: ChatState, nowMs: number = Date.now()): vo
     if (last.reasoningStartedAt !== undefined && last.reasoningMs === undefined) {
       last.reasoningMs = nowMs - last.reasoningStartedAt;
     }
+    closeThinking(last, nowMs);
   }
 }
 
@@ -366,6 +399,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         markResponse(last, event.response_id);
         last.reasoning = (last.reasoning ?? "") + event.delta;
         last.reasoningStartedAt ??= clockOf(event);
+        appendThinking(last, event.delta, clockOf(event));
       } else {
         state.messages.push({
           id: ctx.allocateId(),
@@ -380,6 +414,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         markResponse(row, event.response_id);
         row.reasoning = event.delta;
         row.reasoningStartedAt = clockOf(event);
+        appendThinking(row, event.delta, clockOf(event));
       }
       return;
     }
@@ -419,7 +454,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         // keyed list never re-mounts the row while streaming.
         markResponse(last, event.response_id);
         authorFrom(state, last, event.response_id);
-        appendText(last, event.delta);
+        appendText(last, event.delta, clockOf(event));
         // The first content token seals the thinking phase: stamp the
         // elapsed once, so the disclosure can stop counting (TD-1902).
         if (last.reasoningStartedAt !== undefined && last.reasoningMs === undefined) {
@@ -438,7 +473,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         const row = state.messages[state.messages.length - 1];
         markResponse(row, event.response_id);
         authorFrom(state, row, event.response_id);
-        appendText(row, event.delta);
+        appendText(row, event.delta, clockOf(event));
       }
       return;
     }
@@ -596,12 +631,16 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       wait.end();
       const row = currentAssistant(ctx, eventMs(event));
       if (row.tools?.some((t) => t.toolCallId === event.tool_call_id)) return;
-      const block = appendTool(row, {
-        toolCallId: event.tool_call_id,
-        name: event.name,
-        arguments: event.arguments,
-        decisionClass: event.decision_class,
-      });
+      const block = appendTool(
+        row,
+        {
+          toolCallId: event.tool_call_id,
+          name: event.name,
+          arguments: event.arguments,
+          decisionClass: event.decision_class,
+        },
+        clockOf(event),
+      );
       // Files that reached the pane before their call land now.
       const early = ctx.earlyFiles.get(event.tool_call_id);
       if (early !== undefined) {
@@ -652,8 +691,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // feedback went to the model only; the next reply streams after it.
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
-      row.parts ??= [];
-      row.parts.push({ kind: "check", check: checkFromEvent(event) });
+      pushPart(row, { kind: "check", check: checkFromEvent(event) }, clockOf(event));
       return;
     }
     case "todo_loop": {
@@ -661,16 +699,14 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // note to the model is never a chat bubble.
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
-      row.parts ??= [];
-      row.parts.push({ kind: "todo", todo: todoFromEvent(event) });
+      pushPart(row, { kind: "todo", todo: todoFromEvent(event) }, clockOf(event));
       return;
     }
     case "goal_check": {
       // TD-5466: the agent's answer about a step or an item, on the reply.
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
-      row.parts ??= [];
-      row.parts.push({ kind: "goal", goal: goalFromEvent(event) });
+      pushPart(row, { kind: "goal", goal: goalFromEvent(event) }, clockOf(event));
       return;
     }
     case "verify_started":

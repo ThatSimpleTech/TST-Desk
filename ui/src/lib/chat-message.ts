@@ -91,17 +91,31 @@ export interface ChatMessage {
   responseMark?: ResponseMark;
 }
 
-/** One ordered entry on an assistant row: a text segment, a tool call, or
- *  a done-check (TD-5124).
+/** One ordered entry on an assistant row: a text segment, a tool call, a
+ *  done-check (TD-5124), a todo or goal note, or one step's thinking
+ *  (TD-5470).
  *  Text splits only at tool boundaries — one part holds everything said
  *  before the tool, the next everything after — so markdown within a
- *  segment renders intact. */
+ *  segment renders intact. Thinking splits the same way, so each step's
+ *  thinking sits right before what that step did, and the live step's is
+ *  the last thing on the row. */
 export type ChatPart =
   | { kind: "text"; text: string }
+  | { kind: "reasoning"; thinking: ThinkingPart }
   | { kind: "tool"; tool: ToolBlock }
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
   | { kind: "goal"; goal: GoalNote };
+
+/** One step's thinking on an assistant row (TD-5470). `startedAt` is the
+ *  epoch ms of its first delta; `ms` is how long it ran, set once the step
+ *  moved on (its text, a tool call or a note) or the row was sealed.
+ *  Undefined `ms` means it is still the live thing. */
+export interface ThinkingPart {
+  text: string;
+  startedAt?: number;
+  ms?: number;
+}
 
 /** What the todo loop did at this point in the reply (TD-5459), from a
  *  `todo_loop` event, which replays on attach. One line, never a bubble. */

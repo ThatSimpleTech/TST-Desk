@@ -18,12 +18,13 @@
 	import { composing } from '../../ime';
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
-	import { hasReasoning } from "../../reasoning-disclosure.svelte.js";
+	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
 	import FileCards from "./FileCards.svelte";
 	import Markdown from "./Markdown.svelte";
 	import ReasoningBlock from "./ReasoningBlock.svelte";
+	import ThinkingFold from "./ThinkingFold.svelte";
 	import ToolFold from "./ToolFold.svelte";
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
@@ -143,13 +144,17 @@
 		<div class="assistant-msg">
 			{#if showAuthor && message.author}<p class="author">{tierLabel(message.author.tier)} · {message.author.model}</p>{/if}
 			<!-- TD-1902: thinking above the answer, folded. -->
-			{#if hasReasoning(message)}<ReasoningBlock {message} />{/if}
+			<!-- TD-5470: a row that keeps its thinking as ordered parts shows each
+			     step's in place below; only an older row gets the one block. -->
+			{#if hasReasoning(message) && !hasThinkingParts(message)}<ReasoningBlock {message} />{/if}
 			{#if parts !== undefined && parts.length > 0}
 				<!-- Chronological: text segments and tool folds in arrival
 				     order, so a tool that ran after the last text renders
 				     after it instead of above the whole answer. -->
 				{#each parts as part, i (i)}
-					{#if part.kind === "tool"}
+					{#if part.kind === "reasoning"}
+						<ThinkingFold messageId={message.id} index={i} part={part.thinking} complete={message.complete} />
+					{:else if part.kind === "tool"}
 						<ToolFold messageId={message.id} block={part.tool} complete={message.complete} />
 						{#if part.tool.name === "send_file"}<FileCards block={part.tool} live={!message.complete} />{/if}
 					{:else if part.kind === "check"}

@@ -16432,3 +16432,15 @@ The owner, after the TD-5459 brief: "the harness needs to enforce the goal write
 
 **Size:** 8 · **Status:** Done
 
+### TD-5470 — The model's thinking shows in step order, under the earlier tool calls
+
+In a long turn the reply kept all its thinking in one block drawn above every tool call, so the model's live thinking sat at the top of the reply, far from where it was working, above dozens of earlier calls. The owner: "Current step should always be under the other tool calls."
+
+- [x] Each step's thinking is an ordered part of the reply, as text, tool calls, done-checks and todo and goal notes are: a thinking delta grows the trailing thinking, or opens a new one after anything else. A step's thinking sits right before the calls or text it led to, and the live step's thinking is the last thing on the reply.
+- [x] Each step's thinking folds on its own, with its own "Thought for N s": its clock stops when its step moves on (its text, a tool call, a note) or the turn ends. The live one is open; an earlier one folds; a reader's toggle wins, as before.
+- [x] A one-step reply looks as it did: thinking first, then the answer. A reply built before this change, with its thinking as text only, keeps the one block above the answer.
+- [x] A withdrawn response takes its thinking back off the reply (the part it opened goes, a part it grew is cut back), and a branch snapshot keeps the order and its own copy. The reply still carries the whole thinking as text for copy and older readers.
+- [x] Tests: `thinking-order.test.ts` (two steps with a tool between, the live one last and open; a one-step reply; the clock stopped at turn end and at a todo note; a withdrawn response; a fork's snapshot; in the window, the live thinking drawn after the earlier tool folds; an older row's single block). Appending to the first thinking part instead of the trailing one, or drawing every step's thinking in the one block, fails them.
+
+**Size:** 3 · **Status:** Done
+
