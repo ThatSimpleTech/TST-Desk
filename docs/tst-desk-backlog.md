@@ -16388,3 +16388,14 @@ The progress guard's tool-free check was switched off: `before_model_call` pause
 - [x] Tests: `test_progress_guard.py` (a long run of varied calls never pauses, in the guard and through the loop; the same batch four times pauses; a write or Resume clears the streak; a failed write is not progress), with the other files that read the removed names updated. Breaking the streak count fails them.
 
 **Size:** 2 · **Status:** Done
+
+### TD-5465 — A long turn's retries are one per hiccup, not one per turn
+
+A long turn could fail on its second empty reply, or its third "too big" refusal, though the earlier one was hours before and answered: the empty-reply retry (LIVE2-13) and the shrink-and-resend (TD-5456) counted per user turn and were never re-armed. Carried from the closed TD-5438 work; its other fix, skip-all in `cap_reached`, does not apply on main (that check came with the follow-through nudge, which did not land).
+
+- [x] Each call that goes through re-arms the empty-reply retry and the shrink-and-resend tries, so a later hiccup gets its own.
+- [x] The same hiccup in a row still fails the turn: two empty replies, or a refusal after two shrinks. The tighter budget an overflow switched to stays for the rest of the turn.
+- [x] configuration.md and architecture.md say so.
+- [x] Tests: `test_retry_per_hiccup.py` (an early and a late empty reply both asked again; two in a row fail; a late refusal gets its own two shrinks; refusals in a row fail after two). Taking out the re-arm fails the two "late" tests.
+
+**Size:** 1 · **Status:** Done
