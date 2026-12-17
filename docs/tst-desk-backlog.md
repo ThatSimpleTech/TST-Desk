@@ -16327,3 +16327,15 @@ A long build on a reasoning model hit the tier's `max_output_tokens` (32,768) si
 **Not in this story:** starting new model entries from the endpoint's reported maximum output or from the effort setting. Every tier's `max_output_tokens` is a required value written to config.yaml, the model-card refresh (TD-5185) already raises a stale cap towards the card's maximum (bounded at 64k on purpose), and effort is a per-chat setting, not config. See DECISIONS.md.
 
 **Size:** 3 · **Status:** Done
+
+### TD-5463 — Checkpoints skip git-ignored paths quietly
+
+The checkpointer's design keeps untracked paths a `.gitignore` matches out of the undo stack on purpose, but the refusal went through the error path: `stage_paths` raised, `checkpoint()` logged "checkpoint failed" and sent the chat a one-time "Checkpoint failed: …" notice, and `preimage()` logged "checkpoint pre-image failed". A chat that wrote helper scripts under an ignored folder logged nine such warnings for a skip that was planned.
+
+- [x] Before staging, the checkpointer leaves out untracked paths git ignores (`git_stage.ignored_untracked`, read against the checkpoint's own index). A tracked file stays in even when a pattern matches it, as with `git add`, and so does one the index holds in another case.
+- [x] A write of only ignored paths is `skipped`: no commit, no notice, no warning (one debug line names the paths). A write that mixes them commits the rest.
+- [x] A pre-image of an ignored file is silent and commits nothing.
+- [x] A real git failure (a path outside the repository, a git error) still returns `error` with its notice.
+- [x] Tests: `test_checkpoint_ignored.py` (ignored only, mixed, tracked and matched, pre-image, a later real write, a real failure). `test_git_no_filters.py`'s git-add-shape test now expects the skip, not an error. Dropping the filter fails four of the new tests; judging tracked files as ignored fails the tracked one.
+
+**Size:** 1 · **Status:** Done

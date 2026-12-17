@@ -355,8 +355,10 @@ async def test_staging_keeps_git_adds_shape(tmp_path: Path) -> None:
         tool_call_id="ign",
         decision_class=DecisionClass.A,
     )
-    assert outcome.status == "error"
+    # Left out as git add leaves it out, and quietly: a planned skip (TD-5463).
+    assert outcome.status == "skipped"
     assert "ignored" in outcome.reason
+    assert outcome.notice is None or "failed" not in outcome.notice.message
 
 
 # ── CRLF ───────────────────────────────────────────────────────────────
