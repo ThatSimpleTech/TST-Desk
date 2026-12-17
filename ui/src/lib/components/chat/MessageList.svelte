@@ -5,9 +5,11 @@
 	// renders only what's near the viewport, with dynamic measurement for
 	// variable-height markdown. Auto-scroll follows new content while pinned
 	// and stops the moment the user scrolls up; the jump button re-pins.
+	// TD-5469: it follows any growth of the conversation (thinking, tool
+	// calls, notes, rows measured late), not only the reply's text.
 	import { untrack } from "svelte";
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
-	import { createAutoScroll, type AutoScroll } from "../../autoscroll.svelte";
+	import { createAutoScroll, observeSize, type AutoScroll } from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
 	import MessageBubble from "./MessageBubble.svelte";
 	import Icon from "../Icon.svelte";
@@ -26,6 +28,9 @@
 	} = $props();
 
 	let scrollEl: HTMLDivElement | null = $state(null);
+	// The conversation's full height (the virtualizer's sizer): it grows as
+	// rows arrive and as rows are measured, which is what pinned follows.
+	let sizerEl: HTMLDivElement | null = $state(null);
 	let auto: AutoScroll | null = $state(null);
 	// The row a jump landed on, ringed for a moment so the eye finds it.
 	let targetId: string | null = $state(null);
@@ -68,7 +73,7 @@
 
 	$effect(() => {
 		if (scrollEl === null) return;
-		const instance = createAutoScroll(scrollEl);
+		const instance = createAutoScroll(scrollEl, observeSize(sizerEl));
 		auto = instance;
 		return () => {
 			instance.destroy();
@@ -170,6 +175,7 @@
 		     DOM, so the count comes from here (TD-5411, A11Y-05). -->
 		<div
 			class="sizer"
+			bind:this={sizerEl}
 			role="feed"
 			aria-label="Messages"
 			aria-busy={turnLive}

@@ -16432,3 +16432,15 @@ The owner, after the TD-5459 brief: "the harness needs to enforce the goal write
 
 **Size:** 8 · **Status:** Done
 
+
+### TD-5469 — The chat follows the model as it works; only the reader stops it
+
+The owner: "The chat should naturally follow the typing of the model unless the user is scrolling, but if the Jump to Latest button is pushed it should go back to the bottom." In long turns the chat stopped following and showed "Jump to latest" with no one touching it, and a jump could land short and stop again. Two causes: following re-ran only when the reply's text grew, so thinking, tool calls and loop notes never scrolled it; and every scroll event was judged by "at the bottom now?", so the list's own scroll, read after a row was measured taller, unpinned the chat.
+
+- [x] While pinned, any growth of the conversation (text, thinking, tool calls, notes, a row measured late) keeps the view at the bottom. The list watches its sizer with a ResizeObserver.
+- [x] Only the reader unpins: a scroll that moved up and left the bottom, or a wheel turned up (also a nudge inside the bottom threshold). A scroll the list made, or content moving under it, never unpins. Scrolling back down to the bottom pins again.
+- [x] "Jump to latest" pins and scrolls to the bottom, and stays there while the rows near the bottom are measured.
+- [x] A chat too short to scroll is never unpinned by the wheel. Jump-to-turn from the Activity pane still unpins, since it moves the view up.
+- [x] Tests: `autoscroll.test.ts` (a follow judged after more content arrived stays pinned; growth while pinned follows and while unpinned does not; Jump to latest through late measurements; wheel up, wheel down, a short chat; back to the bottom pins; shrinking keeps the pin; `observeSize`). Judging every scroll by position again, or not following growth, fails them.
+
+**Size:** 2 · **Status:** Done
