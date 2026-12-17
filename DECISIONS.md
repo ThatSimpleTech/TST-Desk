@@ -22838,3 +22838,15 @@ up, in order, between the request and the note. A done-check's feedback is the a
 the full re-read. The coming-fold note is appended to the newest tool result, which the host has
 not seen yet, so it costs no cache.
 
+## 2026-12-17 — TD-5468: prices reach open chats; other settings do not (Class B)
+
+**Decision:** A config reload reprices open chats' next calls but changes nothing else in them.
+The turn passes each call's own tier to the cost tracker, so the tracker looks up the current
+price for that call's model on that host instead of the chat taking a new config: swapping the
+config mid-turn would also move the model or endpoint, and the docs promise an open chat keeps
+its settings until it switches entries. Prices are the exception because they describe a call
+already made, not how to make the next one.
+
+**Decision:** The lookup goes by model slug and host, the chat's own entry and tier first. Two
+entries can price one model differently (a discounted key, a different gateway account), and a
+chat on one must not take the other's price. A model no entry names any more keeps its old price.
