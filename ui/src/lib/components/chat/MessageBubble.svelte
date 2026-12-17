@@ -26,6 +26,7 @@
 	import ReasoningBlock from "./ReasoningBlock.svelte";
 	import ToolFold from "./ToolFold.svelte";
 	import CheckFold from "./CheckFold.svelte";
+	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
 
 	let {
@@ -153,6 +154,8 @@
 						{#if part.tool.name === "send_file"}<FileCards block={part.tool} live={!message.complete} />{/if}
 					{:else if part.kind === "check"}
 						<CheckFold check={part.check} />
+					{:else if part.kind === "todo"}
+						<TodoNoteRow note={part.todo} />
 					{:else if part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an

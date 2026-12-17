@@ -97,6 +97,7 @@ import type {
   SteeringReloaded,
   ShellJobs,
   TaskList,
+  TodoLoop,
   RuleActivated,
   TierSwitched,
   ModelFallback,
@@ -1125,8 +1126,20 @@ describe("Daemon event fixtures match TypeScript types", () => {
     const m = fixtures.task_list as TaskList;
     expect(m.type).toBe("task_list");
     expect(isString(m.session_id)).toBe(true);
-    expect(m.items.map((i) => i.status)).toEqual(["done", "in_progress", "pending"]);
+    expect(m.items.map((i) => i.status)).toEqual(["done", "in_progress", "pending", "blocked"]);
     for (const item of m.items) expect(isString(item.content)).toBe(true);
+    // TD-5459: a check and a note ride on the item; a blocked one says why.
+    expect(m.items[1].check).toBe("pytest tests/test_dates.py");
+    expect(m.items[3].note).toBe("The changelog is generated at release");
+  });
+
+  it("todo_loop (TD-5459)", () => {
+    const m = fixtures.todo_loop as TodoLoop;
+    expect(m.type).toBe("todo_loop");
+    expect(isString(m.session_id)).toBe(true);
+    expect(m.kind).toBe("sent_back");
+    expect(m.open_items).toBe(2);
+    expect(m.next_item).toBe("Fix the date parser");
   });
 
   it("shell_jobs (TD-5137)", () => {
@@ -1614,7 +1627,7 @@ describe("All fixtures have required shape", () => {
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "decision_logged",
       "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete",
-      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
+      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "todo_loop", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
       "model_fallback", "context_usage_fallback", "tier_state_fallback",
       "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",

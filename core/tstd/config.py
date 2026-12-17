@@ -1979,6 +1979,28 @@ class AuditConfig(BaseModel):
         return "off" if v is False else v
 
 
+LoopEnforcement = Literal["enforce", "remind", "off", "end_check"]
+
+
+class LoopConfig(BaseModel):
+    """How the native loop holds a long turn to its plan (TD-5459, TD-5466).
+
+    ``enforce``: the todo list is asked for, pinned to every request and
+    worked to the end, with review rounds until one adds nothing; with
+    TD-5466, the goal comes first and each changing step is compared with
+    it. ``remind``: nothing is blocked; a one-line reminder rides on the
+    next request when work has begun with no list or the list has gone
+    stale. ``off``: the ``task_list`` tool is offered, nothing more.
+    ``end_check``: the list is asked for and pinned, and the work is
+    checked once before the turn ends. One build can run each, so they can
+    be compared.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enforcement: LoopEnforcement = "enforce"
+
+
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
@@ -2064,6 +2086,8 @@ class ModelConfig(BaseModel):
     compaction: CompactionConfig = Field(default_factory=CompactionConfig)
     consult: ConsultConfig = Field(default_factory=ConsultConfig)
     delegate: DelegateConfig = Field(default_factory=DelegateConfig)
+    # TD-5459: how a long turn is held to its plan.
+    loop: LoopConfig = Field(default_factory=LoopConfig)
     workflow: WorkflowConfig = Field(default_factory=WorkflowConfig)
     # How many calls one model server answers at once, daemon-wide (TD-5269).
     model_concurrency: ModelConcurrencyConfig = Field(default_factory=ModelConcurrencyConfig)

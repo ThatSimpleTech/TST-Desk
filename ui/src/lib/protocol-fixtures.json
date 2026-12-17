@@ -2053,17 +2053,38 @@
     "items": [
       {
         "content": "Read the failing test",
-        "status": "done"
+        "status": "done",
+        "check": null,
+        "note": "Fails on dates before 1970"
       },
       {
         "content": "Fix the date parser",
-        "status": "in_progress"
+        "status": "in_progress",
+        "check": "pytest tests/test_dates.py",
+        "note": null
       },
       {
         "content": "Run the suite",
-        "status": "pending"
+        "status": "pending",
+        "check": null,
+        "note": null
+      },
+      {
+        "content": "Update the changelog",
+        "status": "blocked",
+        "check": null,
+        "note": "The changelog is generated at release"
       }
     ]
+  },
+  "todo_loop": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "sent_back",
+    "round": 0,
+    "open_items": 2,
+    "next_item": "Fix the date parser"
   },
   "shell_jobs": {
     "type": "shell_jobs",

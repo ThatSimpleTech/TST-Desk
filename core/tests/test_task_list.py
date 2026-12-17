@@ -99,7 +99,7 @@ def test_the_native_loop_offers_task_list() -> None:
     tool = registry.require("task_list")
     assert tool is TASK_LIST_TOOL
     status = tool.parameters["properties"]["tasks"]["items"]["properties"]["status"]
-    assert status["enum"] == ["pending", "in_progress", "done"]
+    assert status["enum"] == ["pending", "in_progress", "done", "blocked"]
     assert "task_list" in {d.function.name for d in registry.to_provider_definitions()}
     # A delegated child has its own short list; the plan is the parent's.
     assert "task_list" not in WORKER_CHILD_TOOLS
@@ -122,6 +122,7 @@ async def test_a_call_creates_the_list_with_no_card(tmp_path: Path) -> None:
         "1. [done] Read the failing test",
         "2. [in progress] Fix the date parser",
         "3. [pending] Run the suite",
+        "Next: 2. Fix the date parser",
     ]
 
 
@@ -162,7 +163,7 @@ async def test_one_item_is_one_line(tmp_path: Path) -> None:
         ({"tasks": [{"content": "Fix it"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "", "status": "pending"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "x" * 201, "status": "pending"}]}, "invalid_arguments"),
-        ({"tasks": [{"content": "x", "status": "pending"}] * 31}, "invalid_arguments"),
+        ({"tasks": [{"content": "x", "status": "pending"}] * 51}, "invalid_arguments"),
         ({"tasks": [{"content": "   ", "status": "pending"}]}, "task_list_invalid"),
         ({}, "invalid_arguments"),
     ],
@@ -302,19 +303,27 @@ async def test_compact_on_request_carries_the_sessions_list(tmp_path: Path) -> N
 
 async def test_the_loop_reinjects_the_list_after_compaction(tmp_path: Path) -> None:
     """The model makes a list, then turns pile up until the oldest compacts:
-    the next request has the list although the call that made it is gone."""
+    the next request has the list although the call that made it is gone.
+
+    The list is finished, so the first turn ends after its review round
+    (TD-5459): the round's ask, and the ask to run a check, take two more
+    replies.
+    """
     registry = ToolRegistry()
     register_task_list_tool(registry)
     env = _env(tmp_path, registry)
     reply = Script(kind="stream", content=pad("reply", 800))
+    finished = [{**task, "status": "done"} for task in PLAN]
     mock = MockProvider(
         sequences={
             "test-brain": [
                 Script(
                     kind="tool_call",
                     tool_name="task_list",
-                    tool_arguments=json.dumps({"tasks": PLAN}),
+                    tool_arguments=json.dumps({"tasks": finished}),
                 ),
+                reply,
+                reply,
                 reply,
                 reply,
                 reply,
@@ -347,7 +356,7 @@ async def test_the_loop_reinjects_the_list_after_compaction(tmp_path: Path) -> N
     sent = wire_messages(mock.calls[-1].messages)
     assert not any(m.tool_calls for m in sent), "the task_list call itself was compacted away"
     assert sent[0].role == "system"
-    assert content_as_text(sent[0].content).endswith(carry_text(_items(PLAN)))
+    assert content_as_text(sent[0].content).endswith(carry_text(_items(finished)))
 
 
 # ── Restart and attach ───────────────────────────────────────────────────
