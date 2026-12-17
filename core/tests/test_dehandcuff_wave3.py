@@ -384,7 +384,7 @@ def test_unlimited_interactive_turns_and_charter_cap_defaults(tmp_path: Path) ->
         CapsSection,
     )
     from tstd.loop import _cap_violation
-    from tstd.progress_guard import IDENTICAL_ROUNDS, MODEL_CALL_BUDGET, ProgressGuard
+    from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard
 
     class _BigTracker:
         def session_cost(self) -> float:
@@ -424,8 +424,7 @@ def test_unlimited_interactive_turns_and_charter_cap_defaults(tmp_path: Path) ->
 
     # ProgressGuard allows unlimited distinct tool/model rounds and only pauses identical loops.
     guard = ProgressGuard()
-    for i in range(MODEL_CALL_BUDGET + 50):
-        guard.note_model_call()
+    for i in range(200):
         guard.note_tools([("fs_read", f'{{"path":"f{i}.py"}}', False)])
         assert guard.before_model_call() == "proceed"
     for _ in range(IDENTICAL_ROUNDS):
