@@ -120,15 +120,7 @@ from .output_cap import (
 from .plan_mode import with_plan_note
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
-from .progress_guard import (
-    CONTINUE_INSTRUCTION,
-    PROGRESS_CHECK_INSTRUCTION,
-    ProgressGuard,
-    has_label,
-    interpret_check,
-    pause_reason_for,
-    tool_note,
-)
+from .progress_guard import ProgressGuard, tool_note
 from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
@@ -349,204 +341,28 @@ async def _clear_stale_results(
 
 
 async def _show_progress_note(session: Session, messages: list[ChatMessage], text: str) -> None:
-    """Put the check's text on the transcript and in the chat."""
+    """Put a note the loop wrote on the transcript and in the chat, as the assistant's."""
     messages.append(ChatMessage(role="assistant", content=text))
     await session.conversation_changed()
     await session.event_log.add(AssistantDelta(session_id=session.id, delta=text, seq=1))
 
 
-async def _finish_progress_answer(
-    session: Session,
-    tracker: CostTracker,
-    tier: TierName,
-    turn_start: float,
-    config: ModelConfig,
-    client_for: Callable[..., Awaitable[ProviderLike]],
-    assembler: PromptAssembler,
-    router: TierRouter,
-    calibration: CalibrationStore,
-    *,
-    check_failed: bool = False,
-) -> None:
-    """The progress check answered the user. End the turn on that answer.
-
-    *check_failed* ends it as a failed done-check (TD-5124).
-    """
-    router.record_success()
-    await _emit_turn_complete(
-        session,
-        tier,
-        turn_start,
-        tracker,
-        failed=check_failed,
-        error_code="stop_check_failed" if check_failed else None,
-    )
-    await maybe_verify_after_turn(session, config, tracker, client_for, assembler, calibration)
-    session.snapshot_branches()
-    log.info(
-        "turn complete",
-        extra={"extra_fields": {"session_id": session.id, "progress_guard": "done"}},
-    )
-
-
-async def _progress_check_gate(
-    guard: ProgressGuard,
-    session: Session,
-    messages: list[ChatMessage],
-    provider: ProviderLike,
-    model_slug: str,
-    tracker: CostTracker,
-    tier: TierName,
-    tier_cfg: Any,
-    turn_start: float,
-    config: ModelConfig,
-    client_for: Callable[..., Awaitable[ProviderLike]],
-    assembler: PromptAssembler,
-    router: TierRouter,
-    calibration: CalibrationStore,
-    stop_check: TurnStopCheck | None = None,
-) -> Literal["proceed", "pause", "stop"]:
-    """Ask the tool-free question. ``stop`` means the turn is over.
-
-    Any answer but CONTINUE is the reply (TD-5198): DONE, BLOCKED, or
-    text with no label ends the turn like a normal tool-free reply, so
-    the done-check runs on it (TD-5124) and a failure sends the model
-    back to work instead.
-    """
-    check_messages = [
-        *messages,
-        ChatMessage(role="user", content=PROGRESS_CHECK_INSTRUCTION),
-    ]
-    check = await _stream_and_parse(
-        provider,
-        model_slug,
-        check_messages,
-        session,
-        None,
-        tracker,
-        tier,
-        tier_cfg,
-        emit_events=False,
-    )
-    content, tool_calls, failed, error_msg = (
-        check.content,
-        check.tool_calls,
-        check.failed,
-        check.error_msg,
-    )
-    if session.cancel_requested or error_msg == "cancelled":
-        return "stop"
-    if session.stop_turn_requested or error_msg == "stopped":
-        await _finish_stopped_turn(session, tier, turn_start, tracker)
-        return "stop"
-    if failed:
-        guard.pause_reason = pause_reason_for(error_msg or "the progress check failed")
-        return "pause"
-    # Narration next to a tool call means the model meant to keep working;
-    # only a labelled answer is read past the call it was told not to make.
-    if tool_calls and not has_label(content or ""):
-        guard.pause_reason = pause_reason_for("the progress check tried to call a tool")
-        return "pause"
-    kind, detail = interpret_check(content or "", guard.last_continue)
-    log.info(
-        "progress check answered",
-        extra={
-            "extra_fields": {
-                "session_id": session.id,
-                "kind": kind,
-                "labelled": has_label(content or ""),
-            }
-        },
-    )
-    if kind == "reply":
-        await _show_progress_note(session, messages, detail)
-        checked = "end" if stop_check is None else await stop_check.at_turn_end(messages)
-        if checked == "retry":
-            guard.note_reply()
-            return "proceed"
-        if checked == "stopped":
-            await _finish_stopped_turn(session, tier, turn_start, tracker)
-            return "stop"
-        await _finish_progress_answer(
-            session,
-            tracker,
-            tier,
-            turn_start,
-            config,
-            client_for,
-            assembler,
-            router,
-            calibration,
-            check_failed=checked == "failed",
-        )
-        return "stop"
-    if kind == "continue":
-        guard.note_auto_continue(detail)
-        await _show_progress_note(session, messages, f"Next: {detail}")
-        # The request must not end on that assistant line: models that take
-        # a trailing assistant message as a reply to finish would continue
-        # it instead of starting the next step (TD-5177).
-        messages.append(
-            ChatMessage(role="user", content=CONTINUE_INSTRUCTION, steer=True, check=True)
-        )
-        await session.conversation_changed()
-        return "proceed"
-    guard.pause_reason = pause_reason_for(detail)
-    return "pause"
-
-
 async def _interactive_guard(
     guard: ProgressGuard,
     session: Session,
-    messages: list[ChatMessage],
-    provider: ProviderLike,
-    model_slug: str,
     tracker: CostTracker,
     tier: TierName,
-    tier_cfg: Any,
     turn_start: float,
-    config: ModelConfig,
-    client_for: Callable[..., Awaitable[ProviderLike]],
-    assembler: PromptAssembler,
-    router: TierRouter,
-    calibration: CalibrationStore,
-    stop_check: TurnStopCheck | None = None,
-    *,
-    skip_all: bool = False,
 ) -> bool:
     """True when the loop should call the model. False ends this turn.
 
+    Pauses for the user when the same tool batch repeats (TD-5464).
     Autonomy sessions keep their own breakers. A delegate child is not
     a session the user can resume, so it skips the guard too.
     """
     if session.autonomy or session.delegate_depth >= 1:
         return True
-    gate = guard.before_model_call(
-        skip_all=skip_all,
-        plan_mode=bool(router is not None and router.plan_mode),
-    )
-    if gate == "check":
-        checked = await _progress_check_gate(
-            guard,
-            session,
-            messages,
-            provider,
-            model_slug,
-            tracker,
-            tier,
-            tier_cfg,
-            turn_start,
-            config,
-            client_for,
-            assembler,
-            router,
-            calibration,
-            stop_check,
-        )
-        if checked == "stop":
-            return False
-        gate = checked
-    if gate == "pause":
+    if guard.before_model_call() == "pause":
         log.warning(
             "progress guard pause",
             extra={"extra_fields": {"session_id": session.id, "summary": guard.pause_reason}},
@@ -559,7 +375,6 @@ async def _interactive_guard(
             await _finish_stopped_turn(session, tier, turn_start, tracker)
             return False
         guard.on_resume()
-    guard.note_model_call()
     return True
 
 
@@ -958,8 +773,8 @@ async def _stream_and_parse(
                     )
                 )
 
-            # Stream content delta. A progress check turns emission off so a
-            # BLOCKED line does not land in the chat as if it were the answer.
+            # Stream content delta. A caller that turns emission off keeps
+            # the text out of the chat.
             if chunk.delta.content:
                 collected_content += chunk.delta.content
                 if emit_events:
@@ -3060,26 +2875,9 @@ async def agent_loop(
             if session.delegate_runtime is not None:
                 session.delegate_runtime.iterations = _iterations
 
-            # Interactive turns pause when a stretch of calls produces no
-            # file write (TD-5002). Autonomy keeps the charter breakers.
-            if not await _interactive_guard(
-                guard,
-                session,
-                messages,
-                provider,
-                model_slug,
-                tracker,
-                tier,
-                tier_cfg,
-                turn_start,
-                config,
-                client_for,
-                assembler,
-                router,
-                calibration,
-                stop_check,
-                skip_all=skip_all,
-            ):
+            # Interactive turns pause when the same tool batch repeats
+            # (TD-5464). Autonomy keeps the charter breakers.
+            if not await _interactive_guard(guard, session, tracker, tier, turn_start):
                 break
 
             # 2c.6 A message sent while the last batch ran (or while the
@@ -3143,7 +2941,7 @@ async def agent_loop(
                     )
 
             # 2d. Call provider (streaming). Only this call teaches the
-            #     token ratio (TD-5007); the progress check does not. A
+            #     token ratio (TD-5007). A
             #     stall after output began is withdrawn from the window
             #     and the call is made once more (TD-5159).
             turn_step += 1
@@ -3466,8 +3264,6 @@ async def agent_loop(
                         await _finish_stopped_turn(session, tier, turn_start, tracker)
                         break
                     if not session.autonomy and session.delegate_depth < 1:
-                        if (collected_content or "").strip():
-                            guard.note_reply()
                         guard.note_tools(notes)
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)

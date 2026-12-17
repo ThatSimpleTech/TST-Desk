@@ -1,8 +1,9 @@
-"""Interactive progress guard (TD-5002).
+"""Interactive progress guard (TD-5002, TD-5464).
 
-A turn that only reads and runs shell commands pauses. A file write, a
-finished answer, or the user pressing Resume lets it continue. Autonomy
-sessions are left to the charter breakers.
+The same tool batch repeated ``IDENTICAL_ROUNDS`` times in a row pauses
+the turn; a write, or the user pressing Resume, clears the streak. A long
+turn with varied calls never pauses and is never asked a tool-free
+question. Autonomy sessions and delegate children are left alone.
 """
 
 from __future__ import annotations
@@ -13,26 +14,17 @@ from pathlib import Path
 from tests.test_cap_enforcement import make_echo_session, wait_for_state
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tstd.mock import MockProvider, Script
-from tstd.progress_guard import (
-    IDENTICAL_ROUNDS,
-    MAX_AUTO_CONTINUES,
-    MODEL_CALL_BUDGET,
-    TOOL_WINDOW,
-    ProgressGuard,
-    has_label,
-    interpret_check,
-    tool_note,
-)
+from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard, tool_note
 from tstd.protocol import ApprovalRequest, AssistantDelta, TurnComplete
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.router import TierRouter
 from tstd.session import Session
 
+#: More distinct tool rounds than the old 12-call window and 52-call budget.
+LONG_RUN = 60
 
-def test_thresholds_match_the_interactive_contract() -> None:
-    assert TOOL_WINDOW == 30
-    assert MAX_AUTO_CONTINUES == 10
-    assert MODEL_CALL_BUDGET == 150
+
+def test_the_streak_threshold() -> None:
     assert IDENTICAL_ROUNDS == 4
 
 
@@ -41,39 +33,13 @@ def _reads(n: int, key: str = "k") -> list[tuple[str, str, bool]]:
 
 
 class TestGuardRules:
-    def test_silent_tool_rounds_ask_for_a_check(self) -> None:
-        # Distinct tool rounds never interrupt an interactive turn with a tool-free check.
+    def test_a_long_run_of_varied_calls_never_pauses(self) -> None:
         guard = ProgressGuard()
-        for i in range(TOOL_WINDOW + 10):
+        for i in range(LONG_RUN * 5):
             guard.note_tools(_reads(1, key=f"k{i}"))
             assert guard.before_model_call() == "proceed"
 
-    def test_a_reply_resets_the_tool_window_only(self) -> None:
-        guard = ProgressGuard()
-        for _ in range(40):
-            guard.note_model_call()
-        guard.note_tools(_reads(TOOL_WINDOW - 1))
-        guard.note_reply()
-        guard.note_tools(_reads(1))
-        assert guard.tools_since_progress == 1
-        assert guard.model_calls_since_progress == 40
-        assert guard.before_model_call() == "proceed"
-
-    def test_a_write_resets_the_model_call_budget(self) -> None:
-        guard = ProgressGuard()
-        for _ in range(40):
-            guard.note_model_call()
-        guard.note_tools([tool_note("fs_write", {"path": "a.ts"}, status="success")])
-        assert guard.model_calls_since_progress == 0
-        assert guard.tools_since_progress == 0
-        assert guard.before_model_call() == "proceed"
-
-    def test_a_failed_write_is_not_progress(self) -> None:
-        guard = ProgressGuard()
-        guard.note_tools([tool_note("fs_edit", {"path": "a.ts"}, status="error")])
-        assert guard.tools_since_progress == 1
-
-    def test_identical_batches_pause_without_a_check(self) -> None:
+    def test_the_same_batch_four_times_pauses(self) -> None:
         guard = ProgressGuard()
         same = [("shell", '{"command":"ls"}', False)]
         for _ in range(IDENTICAL_ROUNDS - 1):
@@ -81,7 +47,7 @@ class TestGuardRules:
             assert guard.before_model_call() == "proceed"
         guard.note_tools(same)
         assert guard.before_model_call() == "pause"
-        assert "same tool call" in guard.pause_reason
+        assert guard.pause_reason == "progress guard: the same tool call repeated 4 times"
 
     def test_a_different_command_breaks_the_streak(self) -> None:
         guard = ProgressGuard()
@@ -91,23 +57,30 @@ class TestGuardRules:
         assert guard.identical_streak == 1
         assert guard.before_model_call() == "proceed"
 
-    def test_model_calls_without_a_write_pause_at_budget(self) -> None:
-        # Long read/research/shell turns without fs_write/fs_edit are not arbitrarily paused.
+    def test_a_write_clears_the_streak(self) -> None:
         guard = ProgressGuard()
-        for _ in range(MODEL_CALL_BUDGET + 20):
-            assert guard.before_model_call() == "proceed"
-            guard.note_model_call()
-            guard.note_reply()
+        same = [("shell", '{"command":"ls"}', False)]
+        for _ in range(IDENTICAL_ROUNDS - 1):
+            guard.note_tools(same)
+        guard.note_tools([tool_note("fs_write", {"path": "a.ts"}, status="success")])
+        assert guard.identical_streak == 0
+        guard.note_tools(same)
         assert guard.before_model_call() == "proceed"
 
-    def test_max_continues_then_the_next_window_pauses(self) -> None:
+    def test_a_failed_write_is_not_progress(self) -> None:
         guard = ProgressGuard()
-        for n in range(MAX_AUTO_CONTINUES + 2):
-            for i in range(TOOL_WINDOW):
-                guard.note_tools(_reads(1, key=f"{n}-{i}"))
-            assert guard.before_model_call() == "proceed"
+        failed = [tool_note("fs_edit", {"path": "a.ts"}, status="error")]
+        for _ in range(IDENTICAL_ROUNDS):
+            guard.note_tools(failed)
+        assert guard.before_model_call() == "pause"
 
-    def test_resume_clears_the_budget(self) -> None:
+    def test_a_parallel_batch_is_one_round(self) -> None:
+        guard = ProgressGuard()
+        guard.note_tools(_reads(LONG_RUN))
+        assert guard.identical_streak == 1
+        assert guard.before_model_call() == "proceed"
+
+    def test_resume_clears_the_streak(self) -> None:
         guard = ProgressGuard()
         same = [("shell", '{"command":"ls"}', False)]
         for _ in range(IDENTICAL_ROUNDS):
@@ -116,83 +89,7 @@ class TestGuardRules:
         guard.on_resume()
         assert guard.before_model_call() == "proceed"
         assert guard.identical_streak == 0
-        assert guard.model_calls_since_progress == 0
-
-
-class TestCheckReply:
-    def test_done_continue_and_blocked(self) -> None:
-        assert interpret_check("DONE: the arrow is in", "") == ("reply", "the arrow is in")
-        assert interpret_check("CONTINUE: edit ChatPane", "") == ("continue", "edit ChatPane")
-        kind, detail = interpret_check("BLOCKED: which repo is the app in?", "")
-        assert (kind, detail) == ("reply", "which repo is the app in?")
-
-    def test_an_answer_with_no_label_is_the_reply(self) -> None:
-        answer = (
-            "The pre-mortem's biggest holes are silent tool stalls with no time bound.\n\n"
-            "1. Stalls\n2. Lockouts"
-        )
-        assert interpret_check(answer, "") == ("reply", answer)
-        question = "I need the app itself (a link or a repo name) before I can review it."
-        assert interpret_check(question, "") == ("reply", question)
-
-    def test_label_variants_parse(self) -> None:
-        assert interpret_check("**DONE:** shipped", "") == ("reply", "shipped")
-        assert interpret_check("**Done**: shipped", "") == ("reply", "shipped")
-        assert interpret_check("done - shipped", "") == ("reply", "shipped")
-        assert interpret_check("`CONTINUE:` run the tests", "") == ("continue", "run the tests")
-        assert interpret_check("- Continue \u2014 run the tests", "") == (
-            "continue",
-            "run the tests",
-        )
-        assert interpret_check("DONE\nThe fix is in.\nTests pass.", "") == (
-            "reply",
-            "The fix is in.\nTests pass.",
-        )
-
-    def test_a_label_after_a_preamble(self) -> None:
-        assert interpret_check("Progress check:\nDONE: shipped", "") == ("reply", "shipped")
-        assert interpret_check("I read all four files.\nCONTINUE: edit loop.py", "") == (
-            "continue",
-            "edit loop.py",
-        )
-        assert interpret_check("Summary first.\nDONE: details", "") == (
-            "reply",
-            "Summary first.\ndetails",
-        )
-
-    def test_a_hyphenated_word_is_not_a_label(self) -> None:
-        text = "Set this in the workflow:\ncontinue-on-error: true"
-        assert interpret_check(text, "") == ("reply", text)
-
-    def test_a_label_mid_answer_is_part_of_the_answer(self) -> None:
-        text = "Steps for you:\nContinue: press Save\nThen restart the app."
-        assert interpret_check(text, "") == ("reply", text)
-
-    def test_only_the_header_echo_is_dropped(self) -> None:
-        assert interpret_check("Progress check found three bugs.\nDONE: shipped", "") == (
-            "reply",
-            "Progress check found three bugs.\nshipped",
-        )
-        echo = "Progress check. Tools are off for this reply.\nDONE: shipped"
-        assert interpret_check(echo, "") == ("reply", "shipped")
-
-    def test_a_sentence_that_starts_with_done_is_not_a_label(self) -> None:
-        text = "Done reading the files; the bug is in the parser."
-        assert interpret_check(text, "") == ("reply", text)
-        assert has_label(text) is False
-        assert has_label("**DONE:** x") is True
-
-    def test_a_repeated_continue_pauses(self) -> None:
-        kind, detail = interpret_check("CONTINUE: edit the pane", "edit the pane")
-        assert kind == "pause"
-        assert "same next step" in detail
-
-    def test_only_an_empty_answer_pauses(self) -> None:
-        assert interpret_check("", "")[0] == "pause"
-        assert interpret_check("DONE:", "")[0] == "pause"
-        assert interpret_check("CONTINUE:", "")[0] == "pause"
-        kind, detail = interpret_check("BLOCKED:", "")
-        assert (kind, detail) == ("pause", "The progress check says it is blocked.")
+        assert guard.pause_reason == ""
 
 
 def _echoes(n: int, *tail: Script) -> dict[str, list[Script]]:
@@ -265,11 +162,11 @@ def session_boundary():
 
 
 class TestLoop:
-    async def test_a_silent_run_pauses_for_the_user(self, tmp_path: Path) -> None:
-        # Distinct tool calls past TOOL_WINDOW proceed uninterrupted without a Progress check.
+    async def test_a_long_run_of_varied_calls_finishes(self, tmp_path: Path) -> None:
+        # Distinct tool calls past the old windows run on with no question and no pause.
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="All done.")),
+            _echoes(LONG_RUN, Script(kind="stream", content="All done.")),
             skip_all=False,
         )
         turn = await wait_for_turn(session, 1, 8.0)
@@ -281,45 +178,7 @@ class TestLoop:
         assert not [e for e in session.event_log.all_events if isinstance(e, ApprovalRequest)]
         await runner.cancel()
 
-    async def test_done_finishes_the_turn_with_the_answer(self, tmp_path: Path) -> None:
-        session, _mock, runner = await _run(
-            tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="the arrow is in")),
-        )
-        turn = await wait_for_turn(session, 1, 8.0)
-        assert isinstance(turn, TurnComplete)
-        assert turn.failed is False
-        assert _deltas(session) == "the arrow is in"
-        assert session.state == "running"
-        await runner.cancel()
-
-    async def test_an_unlabelled_answer_finishes_the_turn(self, tmp_path: Path) -> None:
-        answer = "The biggest holes are stalls and lockouts.\n\n1. Stalls\n2. Lockouts"
-        session, _mock, runner = await _run(
-            tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content=answer)),
-        )
-        turn = await wait_for_turn(session, 1, 8.0)
-        assert isinstance(turn, TurnComplete)
-        assert turn.failed is False
-        assert _deltas(session) == answer
-        assert _pause_reason(session) == ""
-        assert session.state == "running"
-        await runner.cancel()
-
-    async def test_blocked_asks_the_user_in_the_chat(self, tmp_path: Path) -> None:
-        session, _mock, runner = await _run(
-            tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="which repo is it?")),
-        )
-        turn = await wait_for_turn(session, 1, 8.0)
-        assert isinstance(turn, TurnComplete)
-        assert _deltas(session) == "which repo is it?"
-        assert _pause_reason(session) == ""
-        await runner.cancel()
-
-    async def test_narration_with_a_tool_call_pauses(self, tmp_path: Path) -> None:
-        # Narration paired with a distinct tool call past TOOL_WINDOW runs normally (no pause).
+    async def test_narration_with_a_tool_call_runs_on(self, tmp_path: Path) -> None:
         call = Script(
             kind="tool_call",
             narration="Let me read the next file.",
@@ -328,7 +187,7 @@ class TestLoop:
         )
         session, _mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, call, Script(kind="stream", content="Finished.")),
+            _echoes(LONG_RUN, call, Script(kind="stream", content="Finished.")),
             skip_all=False,
         )
         turn = await wait_for_turn(session, 1, 8.0)
@@ -337,18 +196,18 @@ class TestLoop:
         assert "Finished." in _deltas(session)
         await runner.cancel()
 
-    async def test_continue_opens_another_window(self, tmp_path: Path) -> None:
-        # Long runs never inject "Next: ..." or "Progress check" prompts mid-turn.
+    async def test_a_long_run_gets_no_injected_notes(self, tmp_path: Path) -> None:
+        # No "Next: ..." line and no "Progress check" prompt mid-turn.
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW + 5, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN + 5, Script(kind="stream", content="Done")),
         )
         turn = await wait_for_turn(session, 1, 8.0)
         assert isinstance(turn, TurnComplete)
         assert "Next:" not in _deltas(session)
         assert "Done" in _deltas(session)
         brain = _brain_calls(mock)
-        assert len(brain) == TOOL_WINDOW + 6
+        assert len(brain) == LONG_RUN + 6
         assert all("Progress check" not in _request_text(call) for call in brain)
         await runner.cancel()
 
@@ -383,10 +242,10 @@ class TestLoop:
         assert len(_brain_calls(mock)) == IDENTICAL_ROUNDS
         await runner.cancel()
 
-    async def test_autonomy_does_not_take_the_check(self, tmp_path: Path) -> None:
+    async def test_autonomy_is_left_alone(self, tmp_path: Path) -> None:
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN, Script(kind="stream", content="Done")),
             autonomy=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)
@@ -394,14 +253,14 @@ class TestLoop:
         assert _deltas(session) == "Done"
         assert session.state != "paused"
         brain = _brain_calls(mock)
-        assert len(brain) == TOOL_WINDOW + 1
+        assert len(brain) == LONG_RUN + 1
         assert all("Progress check" not in _request_text(call) for call in brain)
         await runner.cancel()
 
     async def test_a_delegate_child_does_not_pause(self, tmp_path: Path) -> None:
         session, mock, runner = await _run(
             tmp_path,
-            _echoes(TOOL_WINDOW, Script(kind="stream", content="Done")),
+            _echoes(LONG_RUN, Script(kind="stream", content="Done")),
             delegate=True,
         )
         turn = await wait_for_turn(session, 1, 8.0)

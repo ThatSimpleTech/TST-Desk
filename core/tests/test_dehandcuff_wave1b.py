@@ -11,32 +11,28 @@ from tstd.autonomy.classifier import DecisionClass, DecisionClassifier, Decision
 from tstd.config import ModelConfig, Preset, SearchConfig, TierConfig
 from tstd.logging import redact_secrets, register_secret_value
 from tstd.loop import session_boundary
-from tstd.progress_guard import IDENTICAL_ROUNDS, MODEL_CALL_BUDGET, TOOL_WINDOW, ProgressGuard
+from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard
 from tstd.session import Session
 from tstd.tools import web_search as search_mod
 
 
-def test_progress_guard_respects_skip_all_and_plan_mode_while_catching_loops() -> None:
+def test_progress_guard_lets_long_runs_go_while_catching_loops() -> None:
     guard = ProgressGuard()
-    for i in range(MODEL_CALL_BUDGET + 20):
-        guard.note_model_call()
+    for i in range(170):
         guard.note_tools([("fs_read", f'{{"path":"f{i}.py"}}', False)])
-    assert guard.before_model_call(skip_all=True) == "proceed"
-    assert guard.before_model_call(plan_mode=True) == "proceed"
     assert guard.before_model_call() == "proceed"
 
     # Parallel batches count as one round, not len(calls).
     batched = ProgressGuard()
-    batched.note_tools([("fs_read", f'{{"path":"p{i}.py"}}', False) for i in range(TOOL_WINDOW)])
-    assert batched.tools_since_progress == 1
+    batched.note_tools([("fs_read", f'{{"path":"p{i}.py"}}', False) for i in range(30)])
+    assert batched.identical_streak == 1
     assert batched.before_model_call() == "proceed"
 
-    # Identical call loops still pause even under skip_all or plan_mode.
+    # Identical call loops still pause (skip-all and plan mode do not change it).
     stuck = ProgressGuard()
     for _ in range(IDENTICAL_ROUNDS):
         stuck.note_tools([("shell", '{"command":"ls"}', False)])
-    assert stuck.before_model_call(skip_all=True) == "pause"
-    assert stuck.before_model_call(plan_mode=True) == "pause"
+    assert stuck.before_model_call() == "pause"
 
 
 @pytest.mark.parametrize(
