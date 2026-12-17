@@ -54,6 +54,8 @@ class TestMockHitTest:
 class TestDaemonHitTest:
     async def test_design_hit_test_returns_the_mock_node(self, tmp_path: Path) -> None:
         daemon = Daemon(data_dir=tmp_path / "data")
+        # The shipped browser needs the TST Desk app (TD-5471): use the test mock.
+        daemon.browser_driver = MockBrowserDriver()
         ws = tmp_path / "ws"
         ws.mkdir()
         sid = await _open(daemon, ws)

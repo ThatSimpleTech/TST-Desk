@@ -80,7 +80,17 @@ from .boundary_config import (
     scaffold_workspace_config,
     workspace_config_path,
 )
-from .browser import BrowserDriver, BrowserError, browser_driver_from_config, normalize_hit
+from .browser import (
+    BrowserBackend,
+    BrowserError,
+    browser_driver_from_config,
+    close_session_tab,
+    normalize_hit,
+    session_driver,
+)
+from .browser.logins import LoginStore
+from .browser.sites import SITES_FILE, SiteGrants
+from .browser_login_handlers import LoginMessage, handle_login_message
 from .card_write import save_tier_values
 from .chat_history import restorable_history
 from .code_feed import FeedWatcher, resolve_folder, wire_frame
@@ -338,6 +348,10 @@ from .protocol import (
     ArtifactList,
     Attach,
     AutonomyStart,
+    BrowserImportFileDelete,
+    BrowserLoginRemove,
+    BrowserLoginsImport,
+    BrowserLoginsList,
     Cancel,
     CancelPairing,
     CharterDocument,
@@ -1643,9 +1657,15 @@ class Daemon:
                     wanted=self._agent_cursor_wanted, color_for=self.desktop_driver.agent_color
                 )
             )
-        # Browser CU (TD-1710): mock unless computer_use.browser is playwright
-        # and Playwright is importable. Profile lives under the data dir.
-        self.browser_driver: BrowserDriver = browser_driver_from_config(self.config, self.data_dir)
+        # TD-5471: TST Desk's own browser by default, served by the window
+        # host on {data_dir}/browser.sock; each chat drives its own tab.
+        self.browser_driver: BrowserBackend = browser_driver_from_config(self.config, self.data_dir)
+        # TD-5472: saved logins (passwords in the keychain only), and the
+        # signed-in sites the person always allows (TD-5471).
+        self.browser_logins = LoginStore(self.data_dir)
+        self.browser_site_grants = SiteGrants(self.data_dir / SITES_FILE)
+        # Export files imported since start: only these may be deleted for the person.
+        self._browser_import_paths: set[str] = set()
         # User-listed MCP servers (TD-4401). Handshake is lazy; a dead
         # server is a doctor row, never a failed Daemon.run.
         self._mcp = McpSupervisor(self.config.mcp)
@@ -3211,6 +3231,35 @@ class Daemon:
         except (sqlite3.Error, OSError, RuntimeError) as e:
             return audit_unreadable_row(e)
         return audit_doctor_row(report)
+
+    async def _handle_browser_login(self, msg: LoginMessage, connection: Any) -> str:
+        """The saved-login messages (TD-5472): this computer's own window only."""
+        if connection is not None and (
+            self.ws_server.peer_is_remote(connection)
+            or self.ws_server.peer_view(connection).machine
+        ):
+            return build_error(
+                "loopback_only", "Only the computer itself can do that.", in_reply_to=msg.type
+            )
+        return await handle_login_message(msg, self.browser_logins, self._browser_import_paths)
+
+    async def _always_allow_site(
+        self, found: Session, tool_call_id: str, site: str, by: Approver
+    ) -> str | None:
+        """Always allow on a signed-in site (TD-5471): the global list and this chat."""
+        found.browser_sites.add(site)
+        try:
+            await self.browser_site_grants.allow_always(site)
+        except OSError as exc:
+            found.resolve_approval(tool_call_id, True, by=by)
+            return build_error(
+                "site_save_failed",
+                f"Approved for this chat. {SITES_FILE} could not be saved "
+                f"({exc.strerror or type(exc).__name__}), so {site} will ask again in other chats.",
+                session_id=found.id,
+            )
+        found.resolve_approval(tool_call_id, True, by=by, outcome="always_allowed")
+        return None
 
     def _approver(self, connection: Any, via: Via | None = None) -> Approver:
         """Who a connection is, as the audit log records an approver (TD-5421).
@@ -5343,6 +5392,11 @@ class Daemon:
                     f"No pending approval {msg.tool_call_id!r} in session {msg.session_id!r}",
                 )
             by = self._approver(_connection)
+            # TD-5471: a signed-in site's card saves the site to the global
+            # list, not a workspace rule; the chat allows it too.
+            site = found.browser_site_cards.get(msg.tool_call_id)
+            if site is not None and not pending.from_worker:
+                return await self._always_allow_site(found, msg.tool_call_id, site, by)
             # External-import approvals (TD-505) have no tool; they are
             # class-C reads and can never be always-allowed (TD-803 c4).
             if pending.tool is None:
@@ -5761,6 +5815,14 @@ class Daemon:
                 await asyncio.to_thread(self._session_index.remove, msg.session_id)
                 self.session_stars = [i for i in self.session_stars if i != msg.session_id]
                 save_session_stars(self.data_dir, self.session_stars)
+                # TD-5471: the chat's browser tab goes too, in the background
+                # so a slow or absent app never holds up the delete.
+                self._tasks.append(
+                    asyncio.create_task(
+                        close_session_tab(self.browser_driver, msg.session_id),
+                        name="browser-tab-close",
+                    )
+                )
                 # TD-5126: an unchanged worktree goes with its session; one
                 # with changes stays on disk, on its branch.
                 if doomed is not None:
@@ -6340,6 +6402,12 @@ class Daemon:
             return await self._usage_export(msg.format)
 
         # ── The audit view and export (TD-5421); loopback-only in peer_policy ──
+        if isinstance(
+            msg,
+            BrowserLoginsList | BrowserLoginsImport | BrowserLoginRemove | BrowserImportFileDelete,
+        ):
+            return await self._handle_browser_login(msg, _connection)
+
         if isinstance(msg, GetAuditRows):
             return await get_audit_rows(
                 msg, self._read_audit, self.data_dir, self._audit_in_memory()
@@ -6922,6 +6990,8 @@ class Daemon:
             session_recall=SessionRecall(self._session_index, self._session_store.records),
             data_dir=self.data_dir,
             ax_driver=self.ax_driver,
+            browser_logins=self.browser_logins,
+            browser_site_grants=self.browser_site_grants,
         )
         from .tools.plugins import bind_plugin_handlers
 
@@ -9029,7 +9099,8 @@ class Daemon:
             if last_cu_surface(found) == "desktop":
                 raw = await self.desktop_driver.hit_test(msg.x, msg.y)
             else:
-                raw = await self.browser_driver.hit_test(msg.x, msg.y)
+                page = session_driver(self.browser_driver, found.id)
+                raw = await page.hit_test(msg.x, msg.y)
         except (BrowserError, DesktopError):
             raw = {}
         node = normalize_hit(raw, msg.x, msg.y)

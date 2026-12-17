@@ -4746,6 +4746,7 @@ name = "tst-desk"
 version = "0.5.15"
 dependencies = [
  "base64 0.22.1",
+ "block2",
  "dirs",
  "futures-util",
  "hex",
@@ -4753,6 +4754,10 @@ dependencies = [
  "log",
  "mac-notification-sys",
  "notify-rust",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-web-kit",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

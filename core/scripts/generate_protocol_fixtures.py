@@ -48,6 +48,13 @@ from tstd.protocol import (
     AutonomyStart,
     AutonomySummary,
     BoundaryUpdate,
+    BrowserImportFileDelete,
+    BrowserImportFileDeleted,
+    BrowserLoginRemove,
+    BrowserLoginRow,
+    BrowserLogins,
+    BrowserLoginsImport,
+    BrowserLoginsList,
     Cancel,
     CancelPairing,
     CharterDocument,
@@ -1009,6 +1016,36 @@ FIXTURES = {
             tool="shell", args="npm test", effect="auto", exact="npm test"
         ),
         seq=9,
+    ),
+    # TD-5471: a signed-in site's card offers its own Always allow.
+    "approval_request_site": ApprovalRequest(
+        session_id="sess-1",
+        tool_call_id="tc-3",
+        tool_name="browser_click",
+        arguments={"x": 10, "y": 20},
+        decision_class="B",
+        summary="Call browser_click",
+        reason="The model wants to act on google.com, where you are signed in.",
+        always_allow_label="Always allow on google.com",
+        seq=10,
+    ),
+    # TD-5472: saved browser logins, for Settings. Never a password.
+    "browser_logins_list": BrowserLoginsList(),
+    "browser_logins_import": BrowserLoginsImport(path="/Users/me/Downloads/Passwords.csv"),
+    "browser_login_remove": BrowserLoginRemove(site="google.com", username="me@example.com"),
+    "browser_import_file_delete": BrowserImportFileDelete(path="/Users/me/Downloads/Passwords.csv"),
+    "browser_logins": BrowserLogins(
+        logins=[
+            BrowserLoginRow(
+                site="google.com", url="https://accounts.google.com/", username="me@example.com"
+            )
+        ],
+        imported=1,
+        skipped=0,
+        import_path="/Users/me/Downloads/Passwords.csv",
+    ),
+    "browser_import_file_deleted": BrowserImportFileDeleted(
+        path="/Users/me/Downloads/Passwords.csv", ok=True
     ),
     "decision_logged": DecisionLogged(
         session_id="sess-1",

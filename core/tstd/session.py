@@ -517,6 +517,10 @@ class Session:
         self.workspace_path = workspace_path
         # Session persist dir (TD-1710): screenshots land here, not in the workspace.
         self.persist_dir: Path | None = None
+        # TD-5471: signed-in sites the person let the model act on in this
+        # chat, and each open card that asks about one, by tool call id.
+        self.browser_sites: set[str] = set()
+        self.browser_site_cards: dict[str, str] = {}
         self._state = "idle"
         self.event_log = SessionEventLog()
         self._cancel_event = asyncio.Event()
@@ -1228,6 +1232,11 @@ class Session:
         # path in a child's worktree is in a folder that goes when it ends.
         if worker is not None:
             proposed = None
+        # TD-5471: a signed-in site's Always allow is the global site list,
+        # not a workspace rule; a child's card offers none (TD-5281).
+        site = self.browser_site_cards.get(tool_call_id) if worker is None else None
+        if site is not None:
+            proposed = None
         await self.event_log.add(
             ApprovalRequestEvent(
                 session_id=self.id,
@@ -1238,6 +1247,7 @@ class Session:
                 summary=summary,
                 reason=reason,
                 proposed_always_allow=rule_summary(proposed) if proposed is not None else None,
+                always_allow_label=f"Always allow on {site}" if site is not None else None,
                 worker=worker,
                 worker_id=worker.id if worker is not None else None,
                 parent_call_id=worker.parent_call_id or None if worker is not None else None,

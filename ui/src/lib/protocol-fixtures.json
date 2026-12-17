@@ -9,7 +9,9 @@
   },
   "open_workspace": {
     "type": "open_workspace",
-    "path": "/home/user/project"
+    "path": "/home/user/project",
+    "preset": null,
+    "worktree": null
   },
   "user_message": {
     "type": "user_message",
@@ -1108,7 +1110,8 @@
           "args": "**"
         }
       ],
-      "on_ask": "deny_and_continue"
+      "on_ask": "deny_and_continue",
+      "skip_all": false
     },
     "line_comments": null,
     "typed": null,
@@ -1450,6 +1453,7 @@
     "summary": "Write to test.txt",
     "reason": "decision class C requires approval",
     "proposed_always_allow": null,
+    "always_allow_label": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
@@ -1474,10 +1478,70 @@
       "effect": "auto",
       "exact": "npm test"
     },
+    "always_allow_label": null,
     "sandbox": null,
     "worker": null,
     "worker_id": null,
     "parent_call_id": null
+  },
+  "approval_request_site": {
+    "type": "approval_request",
+    "seq": 10,
+    "session_id": "sess-1",
+    "tool_call_id": "tc-3",
+    "tool_name": "browser_click",
+    "arguments": {
+      "x": 10,
+      "y": 20
+    },
+    "diff": null,
+    "decision_class": "B",
+    "summary": "Call browser_click",
+    "reason": "The model wants to act on google.com, where you are signed in.",
+    "proposed_always_allow": null,
+    "always_allow_label": "Always allow on google.com",
+    "sandbox": null,
+    "worker": null,
+    "worker_id": null,
+    "parent_call_id": null
+  },
+  "browser_logins_list": {
+    "type": "browser_logins_list"
+  },
+  "browser_logins_import": {
+    "type": "browser_logins_import",
+    "path": "/Users/me/Downloads/Passwords.csv"
+  },
+  "browser_login_remove": {
+    "type": "browser_login_remove",
+    "site": "google.com",
+    "username": "me@example.com"
+  },
+  "browser_import_file_delete": {
+    "type": "browser_import_file_delete",
+    "path": "/Users/me/Downloads/Passwords.csv"
+  },
+  "browser_logins": {
+    "type": "browser_logins",
+    "seq": 1,
+    "logins": [
+      {
+        "site": "google.com",
+        "url": "https://accounts.google.com/",
+        "username": "me@example.com"
+      }
+    ],
+    "imported": 1,
+    "skipped": 0,
+    "import_path": "/Users/me/Downloads/Passwords.csv",
+    "error": null
+  },
+  "browser_import_file_deleted": {
+    "type": "browser_import_file_deleted",
+    "seq": 1,
+    "path": "/Users/me/Downloads/Passwords.csv",
+    "ok": true,
+    "error": null
   },
   "decision_logged": {
     "type": "decision_logged",
@@ -1522,7 +1586,9 @@
     "cost_by_tier": {
       "brain": 0.4,
       "worker": 0.1
-    }
+    },
+    "unpriced_calls": 0,
+    "unpriced_models": []
   },
   "boundary_update": {
     "type": "boundary_update",
@@ -3541,7 +3607,8 @@
     "type": "list_jobs"
   },
   "get_code_feed": {
-    "type": "get_code_feed"
+    "type": "get_code_feed",
+    "since": null
   },
   "save_job": {
     "type": "save_job",
@@ -3626,7 +3693,8 @@
         "now": "A test run until 1:06 PM.",
         "next": "Turn the faster setting on.",
         "needs_you": "Pick the release day.",
-        "updated": "2026-12-02T13:40:00Z"
+        "updated": "2026-12-02T13:40:00Z",
+        "rev": null
       }
     ],
     "events": [
@@ -3647,7 +3715,12 @@
     "read_at": "2026-12-02T13:41:00Z",
     "machine": "mch_0123456789abcdef",
     "machine_name": "Workstation",
-    "unsupported": false
+    "unsupported": false,
+    "rev": null,
+    "events_rev": null,
+    "base": null,
+    "card_ids": null,
+    "events_total": null
   },
   "job_list": {
     "type": "job_list",

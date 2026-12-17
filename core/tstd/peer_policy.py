@@ -200,6 +200,12 @@ LOOPBACK_VERBS: frozenset[str] = frozenset(
         # settings and logs; it is planned and saved there, as the audit export.
         "plan_support_bundle",
         "save_support_bundle",
+        # TD-5472: saved browser logins are this computer's keychain, and an
+        # import reads (and its clean-up deletes) a file on this computer.
+        "browser_logins_list",
+        "browser_logins_import",
+        "browser_login_remove",
+        "browser_import_file_delete",
     }
 )
 

@@ -22920,3 +22920,62 @@ how the model checks, which is what the question asks it to rest its answer on. 
 also rides in the pinned block at the end of every request, the last thing the model reads; on
 that run, most first replies after a change carried tool calls and no text.
 
+
+## 2026-12-17 — TD-5471: TST Desk's own browser (Class B)
+
+**Decision:** The browser is a native page view inside the app window (Tauri's child webview,
+behind its `unstable` feature), not a bundled Chromium with Playwright and not an iframe. A bundled
+Chromium is about 150 MB per platform and opens its own window, and in the Pagoda test headless
+Chrome drew WebGL with black tiles. Most sites refuse to be framed, and a frame's page would sit
+inside the app's own page.
+
+**Decision:** The daemon reaches the browser over a Unix socket the host binds,
+`{data_dir}/browser.sock`, as computer use does with `cu-agent.sock`: the host owns the window, so
+it runs the native verbs (open, read script, screenshot, click, key), and everything else (what to
+read, waiting, the tools, approvals) stays in Python. One request per line, JSON both ways.
+
+**Decision:** A tab the panel is not showing is moved out of view, not hidden. Measured on macOS
+26 with WebKit: a hidden view, or a window ordered out, stops drawing frames; moved out of view it
+keeps drawing. A screenshot still works in a hidden window, also of a page loaded while hidden.
+
+**Decision:** Clicks and keys are the system's own input events sent to the view (measured:
+`isTrusted` is true, Enter submits a form, accents and emoji type), because pages ignore script
+events for some actions. A key sent right after a click can land before the field has focus, so
+the host finishes a click with a round trip to the page. Scrolling stays in page script: it needs
+no trust, and a synthetic scroll-wheel event needs screen coordinates.
+
+**Decision:** The browser keeps its own saved profile (a WebKit data store by identifier, macOS 14
+and later), apart from the app's own window and from Chrome, so logins last across chats and
+restarts. It reports itself as Safari, since some sign-in pages refuse an embedded browser's
+default agent.
+
+**Decision:** No approval prompts and no limits on the browser, the owner's call ("without
+restrictions"): any address opens, local files included (a file is loaded with read access to the
+whole disk, so its own assets load wherever they are), and downloads save to the Downloads folder.
+`computer_use.browser_asks` puts the approval prompts back. A tab is not one of Tauri's webviews, so
+a page has no bridge into the app's commands; that is how the tab is built, not a limit on it.
+
+**Decision:** The guardrails the owner chose after that (2026-12-17), and only those: a Stop
+button in the Browser pane, the file tools' folder rules for local files, asking once per
+signed-in site, and passwords kept out of the model's view. The Stop is the host's: it refuses the
+daemon's requests for that chat's tab until Resume, so it holds even if the daemon is busy or
+restarts. A site counts as signed in when a password was typed into it in this browser (a script
+in the browser's own script world reports it to the host; the page cannot see or fake that
+world) or a saved login is for it. Site approvals are their own list, not workspace policy rules:
+logins are shared by every workspace, so Always allow for a site is too.
+
+**Decision:** Every config.yaml written before TD-5471 says `computer_use.browser: mock`, the old
+default, so a file's `mock` now loads as `panel` (the file is not rewritten). Otherwise the browser
+would never turn on for an existing install. Only code (tests) can ask for the mock now.
+
+**Decision:** `browser_read` answers in plain text (address, title, the page's text up to 12,000
+characters, up to 200 elements in view as `1 button "Sign in" 50,35 80x30`, downloads, and whether
+a saved login exists for the site), not JSON: cheaper for the model, and still readable when cut.
+
+**Decision:** A saved login is one keychain item per login (the macOS keychain helper takes one
+printable line of at most about 4,000 characters, so a whole vault does not fit one item), with a
+passwordless index in `{data_dir}/browser-logins.json` (owner-only). `browser_sign_in` uses the
+login for the page's site, or the one the model names on any page; the page's site decides
+whether to ask, as for any browser action (the owner removed the "only its own site" rule).
+`browser_import_file_delete` deletes only a file this daemon imported, so the message cannot
+delete any other file. A delegated worker gets its own tab, closed with the app.

@@ -1568,9 +1568,14 @@ class ComputerUseConfig(BaseModel):
     value is argv for ``mcp/tst-cu-mcp`` over stdio. The daemon owns the
     child. No socket.
 
-    ``browser`` is ``mock`` (default, CI) or ``playwright``. Playwright
-    missing always falls back to the mock. The live profile lives under
-    the user data dir, not the workspace.
+    ``browser`` is ``panel`` (default, TD-5471): TST Desk's own browser in
+    the side panel, reached over the window host's socket. ``playwright``
+    is a headless Chromium when installed, with its profile under the user
+    data dir, not the workspace; missing, it falls back to the mock.
+    ``mock`` is for tests and is never offered to a model.
+
+    ``browser_asks`` puts the approval card back on browser actions. Off
+    by default: acting in TST Desk's own browser runs without asking.
 
     ``grounding`` is an optional local vision model for click targeting
     (TD-3902). Empty ``grounding.base_url`` leaves the TD-3304 path.
@@ -1589,7 +1594,8 @@ class ComputerUseConfig(BaseModel):
     """
 
     command: str | list[str] = ""
-    browser: Literal["mock", "playwright"] = "mock"
+    browser: Literal["panel", "playwright", "mock"] = "panel"
+    browser_asks: bool = False
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)
     accessibility: AccessibilityConfig = Field(default_factory=AccessibilityConfig)
     stop_shortcut: str = "Ctrl+Alt+Super+Period"
@@ -2345,6 +2351,18 @@ def _no_model_tier() -> TierConfig:
     )
 
 
+def _retire_stand_in_browser(data: dict[str, Any]) -> None:
+    """Read an old copy's ``computer_use.browser: mock`` as ``panel`` (TD-5471).
+
+    ``mock`` was the shipped default until TST Desk had its own browser, so
+    every copy of config.yaml made before then says it, and it never opened
+    a page (CU-09): nobody chose it for what it did. The file is not changed.
+    """
+    section = data.get("computer_use")
+    if isinstance(section, dict) and section.get("browser") == "mock":
+        data["computer_use"] = {**section, "browser": "panel"}
+
+
 def _merge_shipped_credential_hosts(data: dict[str, Any], shipped: dict[str, Any]) -> None:
     """Fill missing credential hosts from the shipped catalog (TD-1718).
 
@@ -2533,6 +2551,7 @@ def _config_from_data(data: dict[str, Any], source: Path, policy: ManagedPolicy)
             data[key] = value
 
     _merge_shipped_credential_hosts(data, _shipped())
+    _retire_stand_in_browser(data)
 
     # TD-5419: the machine policy pins its keys over what the file says.
     # The file is never changed; *data* keeps the person's own values.

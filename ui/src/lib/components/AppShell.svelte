@@ -24,6 +24,7 @@
 	import UsagePanel from './UsagePanel.svelte';
 	import ScreenPane from './ScreenPane.svelte';
 	import PreviewPane from './PreviewPane.svelte';
+	import BrowserPane from './BrowserPane.svelte';
 	import PlanPane from './PlanPane.svelte';
 	import ApprovalBar from './ApprovalBar.svelte';
 	import ApprovalWaitingNotice from './ApprovalWaitingNotice.svelte';
@@ -101,6 +102,7 @@
 	import { startShellJobs } from '../shell-jobs-store.svelte.js';
 	import { startWorkers } from '../workers-store.svelte.js';
 	import { startGoals } from '../goal-store.svelte.js';
+	import { startBrowserPanel, tabIdFor } from '../browser-panel.svelte.js';
 	import { startVoice } from '../voice.svelte.js';
 	import { modelSlot, resolveShortcut, sessionSlot, swallowEscapeRepeats } from '../shortcuts';
 	import { pickSlot } from '../model-pick';
@@ -287,6 +289,11 @@
 		const offWorkers = startWorkers();
 		const offGoals = startGoals();
 		const offVoice = startVoice();
+		// TD-5471: the model opening this chat's page brings up Browser.
+		const offBrowser = startBrowserPanel({
+			currentTab: () => tabIdFor(chat.sessionId),
+			openPane: () => showRightPane('browser'),
+		});
 		let offUpdates = () => {};
 		void startUpdates().then((off) => {
 			offUpdates = off;
@@ -349,6 +356,7 @@
 			offWorkers();
 			offGoals();
 			offVoice();
+			offBrowser();
 			offUpdates();
 			offEscapeRepeats();
 			offFieldUndo();
@@ -426,13 +434,15 @@
 		}
 	});
 
-	// Three tabs you reach for every turn stay on the strip; the rest wait
-	// under More. Eight tabs at the same weight was a row nobody could scan.
+	// The tabs you reach for every turn stay on the strip, Browser among them
+	// since the model drives it (TD-5471); the rest wait under More. Eight
+	// tabs at the same weight was a row nobody could scan.
 	// When a More view is showing, the More button takes that view's name.
 	const PRIMARY_TABS: readonly (readonly [RightPaneTab, string])[] = [
 		['activity', 'Activity'],
 		['files', 'Files'],
 		['work', 'Work'],
+		['browser', 'Browser'],
 	];
 	let moreTabs = $derived<(readonly [RightPaneTab, string])[]>([
 		['stack', 'Stack'],
@@ -583,7 +593,7 @@
 			</section>
 		{/snippet}
 		{#snippet right()}
-			<section class="pane-activity" aria-label="Activity, files, work, stack, usage, and screen pane">
+			<section class="pane-activity" aria-label="Activity, files, work, browser, stack, usage, and screen pane">
 				<div class="pane-tabs" role="tablist" aria-label="Right pane views">
 					<!-- Activity (TD-1005), Files (TD-1705: the same event stream,
 					     folded by path), Work (TD-3203). -->
@@ -651,6 +661,8 @@
 					<FilesPanel />
 				{:else if rightPane.tab === 'work'}
 					<WorkPanel />
+				{:else if rightPane.tab === 'browser'}
+					<BrowserPane sessionId={chat.sessionId} />
 				{:else if rightPane.tab === 'usage'}
 					<UsagePanel />
 				{:else if rightPane.tab === 'screen'}
@@ -889,7 +901,8 @@
 	.pane-activity > :global(.files-panel),
 	.pane-activity > :global(.work-panel),
 	.pane-activity > :global(.stack-panel),
-	.pane-activity > :global(.screen-pane) {
+	.pane-activity > :global(.screen-pane),
+	.pane-activity > :global(.browser-pane) {
 		flex: 1;
 		min-height: 0;
 	}

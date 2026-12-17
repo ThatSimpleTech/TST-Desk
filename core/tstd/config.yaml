@@ -488,8 +488,12 @@ lsp:
 # Desktop computer-use (TD-3301). Empty command is mock-only — no sidecar,
 # no pointer motion. A non-empty command is argv for mcp/tst-cu-mcp over
 # stdio (no socket). The daemon owns the child.
-# browser: mock (default, CI) or playwright (TD-1710). Missing Playwright
-# always falls back to the in-process mock.
+# browser: panel (default, TD-5471) is TST Desk's own browser in the side
+# panel; its tools are offered only while the TST Desk app is running.
+# playwright (TD-1710) is headless Chromium when installed. mock is for
+# tests and is never offered to a model.
+# browser_asks: true puts the approval card back on browser actions; off,
+# they run without asking.
 # grounding (TD-3902): local UI-TARS (or compatible) click targeting.
 # Empty base_url is off — clicks use the intended (x, y). A filled URL
 # must be loopback (a local model server, or a dedicated sidecar).
@@ -507,7 +511,8 @@ lsp:
 # sha256, or (sha256 empty) the pinned v1.0.2 release. Restart to apply.
 computer_use:
   command: ""
-  browser: mock
+  browser: panel
+  browser_asks: false
   grounding:
     base_url: ""
     timeout_seconds: 8

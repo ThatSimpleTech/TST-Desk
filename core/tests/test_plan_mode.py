@@ -167,6 +167,8 @@ def test_every_builtin_is_decided_and_only_readers_run() -> None:
     assert allowed == sorted(
         {
             "ask_user",
+            # TD-5471: reading the page is a read, like the screenshot.
+            "browser_read",
             "browser_screenshot",
             "browser_wait",
             "consult",

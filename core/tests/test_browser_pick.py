@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.test_dispatch import attach_auto_approver
 from tstd.autonomy import (
     AmbiguousClassifier,
@@ -54,11 +56,14 @@ def _dispatcher(
     backend: ScriptedJudgmentBackend | None,
     *,
     candidate_selection: bool = True,
+    browser_asks: bool = False,
 ) -> tuple[ToolDispatcher, _Session]:
     dispatcher = ToolDispatcher(
         create_registry(candidate_selection=candidate_selection),
         classifier=AmbiguousClassifier(
-            static=DecisionClassifier(Boundary(workspace_root=workspace)),
+            static=DecisionClassifier(
+                Boundary(workspace_root=workspace, browser_asks=browser_asks)
+            ),
             call_worker=_worker,
         ),
         path_guard=PathGuard(Boundary(workspace_root=workspace)),
@@ -89,14 +94,18 @@ class TestBrowserPick:
         click = [c for c in driver.calls if c[0] == "click"]
         assert click and click[0][1]["x"] == 245.0
 
-    async def test_actuation_classifies_b(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize(("asks", "expected"), [(False, "A"), (True, "B")])
+    async def test_actuation_is_a_unless_browser_asks(
+        self, tmp_path: Path, asks: bool, expected: str
+    ) -> None:
+        # TD-5471: acting in the agent's own browser asks only with browser_asks on.
         driver = MockBrowserDriver()
         backend = ScriptedJudgmentBackend([ideal_judgment("1")])
-        dispatcher, session = _dispatcher(tmp_path, driver, backend)
+        dispatcher, session = _dispatcher(tmp_path, driver, backend, browser_asks=asks)
         result = await dispatcher.dispatch(
             "c1", "browser_pick", {"target": "sign in"}, session=session
         )
-        assert result.decision_class is DecisionClass.B
+        assert result.decision_class is DecisionClass(expected)
 
     async def test_no_match_refuses_with_fallback_guidance(self, tmp_path: Path) -> None:
         driver = MockBrowserDriver()

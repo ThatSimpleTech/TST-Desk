@@ -8,87 +8,18 @@ port. The profile lives under the user data dir, never the workspace.
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from .protocol import BrowserError, normalize_hit
+from .page_read import SCRIPT_LIMITS, PageRead, parse_page_read
+from .page_scripts import CANDIDATES_FN, HIT_TEST_FN, READ_PAGE_FN
+from .protocol import BrowserError, GoAction, normalize_hit
 
 _DEFAULT_TIMEOUT_MS = 30_000
 
-# TD-711: visible interactive elements, reduced to the isolation schema
-# (tag, role, best name, box). No page text, HTML, or URL leaves the page.
-# Capped so the judgment payload stays bounded on link-heavy pages.
-_CANDIDATES_JS = """() => {
-  const SELECTOR = 'a[href], button, input, select, textarea, summary, '
-    + '[role="button"], [role="link"], [role="textbox"], [role="checkbox"], '
-    + '[role="menuitem"], [onclick], [tabindex]:not([tabindex="-1"])';
-  const out = [];
-  for (const el of document.querySelectorAll(SELECTOR)) {
-    if (out.length >= 50) break;
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 2 || rect.height < 2) continue;
-    const cs = getComputedStyle(el);
-    if (cs.visibility === 'hidden' || cs.display === 'none') continue;
-    const name = (el.getAttribute('aria-label')
-      || (el.innerText || '').trim()
-      || el.getAttribute('title')
-      || el.getAttribute('placeholder')
-      || el.id
-      || '').trim().slice(0, 120);
-    out.push({
-      tag: el.tagName.toLowerCase(),
-      role: el.getAttribute('role') || '',
-      name,
-      attributes: {},
-      box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-    });
-  }
-  return out;
-}"""
-
-# Observe-only: elementFromPoint plus a short xpath. Never clicks.
-_HIT_TEST_JS = """([x, y]) => {
-  const el = document.elementFromPoint(x, y);
-  if (!el) {
-    return {
-      xpath: null, role: null, attributes: {},
-      box: {x, y, width: 0, height: 0}, styles: {},
-    };
-  }
-  function xpathOf(node) {
-    if (node.id) return '//*[@id="' + node.id + '"]';
-    const parts = [];
-    let cur = node;
-    while (cur && cur.nodeType === 1) {
-      let i = 1;
-      let sib = cur.previousElementSibling;
-      while (sib) {
-        if (sib.nodeName === cur.nodeName) i += 1;
-        sib = sib.previousElementSibling;
-      }
-      parts.unshift(cur.nodeName.toLowerCase() + '[' + i + ']');
-      cur = cur.parentElement;
-    }
-    return '/' + parts.join('/');
-  }
-  const rect = el.getBoundingClientRect();
-  const cs = getComputedStyle(el);
-  const attributes = {};
-  for (const a of el.attributes) attributes[a.name] = a.value;
-  return {
-    xpath: xpathOf(el),
-    role: el.getAttribute('role'),
-    attributes,
-    box: { x: rect.x, y: rect.y, width: rect.width, height: rect.height },
-    styles: {
-      display: cs.display,
-      position: cs.position,
-      'font-size': cs.fontSize,
-      color: cs.color,
-      'background-color': cs.backgroundColor,
-    },
-  };
-}"""
+# The tool's modifier names as Playwright spells them.
+_MODIFIERS = {"cmd": "Meta", "shift": "Shift", "alt": "Alt", "ctrl": "Control"}
 
 
 def playwright_available() -> bool:
@@ -148,7 +79,8 @@ class PlaywrightBrowserDriver:
             return BrowserError("page_stalled", f"page did not become ready in time: {message}")
         return BrowserError("driver_crash", f"browser driver crashed: {message}")
 
-    async def navigate(self, url: str) -> dict[str, Any]:
+    async def navigate(self, url: str, read_access: str | None = None) -> dict[str, Any]:
+        # Chromium cannot limit what a local page reads, so read_access is unused.
         page = await self._ensure_page()
         try:
             await page.goto(url, wait_until="domcontentloaded")
@@ -156,6 +88,19 @@ class PlaywrightBrowserDriver:
             return {"url": page.url, "title": title}
         except BrowserError:
             raise
+        except Exception as exc:
+            raise self._map_error(exc) from exc
+
+    async def go(self, action: GoAction) -> dict[str, Any]:
+        page = await self._ensure_page()
+        try:
+            if action == "back":
+                await page.go_back(wait_until="domcontentloaded")
+            elif action == "forward":
+                await page.go_forward(wait_until="domcontentloaded")
+            else:
+                await page.reload(wait_until="domcontentloaded")
+            return {"url": page.url, "title": await page.title()}
         except Exception as exc:
             raise self._map_error(exc) from exc
 
@@ -178,6 +123,22 @@ class PlaywrightBrowserDriver:
             raise
         except Exception as exc:
             raise self._map_error(exc) from exc
+
+    async def keys(
+        self, text: str | None = None, key: str | None = None, modifiers: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        page = await self._ensure_page()
+        try:
+            if text:
+                await page.keyboard.type(text)
+            if key:
+                await page.keyboard.press("+".join([*(_MODIFIERS[m] for m in modifiers), key]))
+        except Exception as exc:
+            raise self._map_error(exc) from exc
+        result: dict[str, Any] = {"typed_chars": len(text or "")}
+        if key:
+            result["pressed"] = "+".join([*modifiers, key])
+        return result
 
     async def scroll(self, dx: int = 0, dy: int = 0) -> dict[str, Any]:
         page = await self._ensure_page()
@@ -217,7 +178,7 @@ class PlaywrightBrowserDriver:
     async def hit_test(self, x: float, y: float) -> dict[str, Any]:
         page = await self._ensure_page()
         try:
-            raw = await page.evaluate(_HIT_TEST_JS, [x, y])
+            raw = await page.evaluate(HIT_TEST_FN, [x, y])
         except BrowserError:
             raise
         except Exception as exc:
@@ -227,12 +188,20 @@ class PlaywrightBrowserDriver:
     async def extract_candidates(self) -> list[dict[str, Any]]:
         page = await self._ensure_page()
         try:
-            raw = await page.evaluate(_CANDIDATES_JS)
+            raw = await page.evaluate(CANDIDATES_FN)
         except BrowserError:
             raise
         except Exception as exc:
             raise self._map_error(exc) from exc
         return list(raw) if isinstance(raw, list) else []
+
+    async def read_page(self) -> PageRead:
+        page = await self._ensure_page()
+        try:
+            raw = await page.evaluate(READ_PAGE_FN, SCRIPT_LIMITS)
+        except Exception as exc:
+            raise self._map_error(exc) from exc
+        return parse_page_read(raw)
 
     async def aclose(self) -> None:
         context, playwright = self._context, self._playwright

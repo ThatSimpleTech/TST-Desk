@@ -550,6 +550,47 @@ async def delete_machine_key(mch: str) -> None:
     await backend.delete_secret(_machine_account(mch))
 
 
+# ── Browser logins (TD-5472) ───────────────────────────────────────────
+
+BROWSER_LOGIN_PREFIX = "browser-login:"
+
+
+def _browser_login_account(account: str) -> str:
+    """Only accounts under ``browser-login:`` are reachable through these helpers."""
+    if not account.startswith(BROWSER_LOGIN_PREFIX) or "\n" in account:
+        raise KeychainError("not a saved browser login's account")
+    return account
+
+
+async def store_browser_login(account: str, secret: str) -> None:
+    """Store one saved login: base64 of its JSON, so printable ASCII on one line.
+
+    Raises:
+        KeychainError: The value is not storable or storage fails. The
+            message never includes the value.
+    """
+    _reject_api_key_value(secret)
+    await _get_backend().set_secret(_browser_login_account(account), secret)
+
+
+async def get_browser_login(account: str) -> str:
+    """One saved login's stored value. Callers decode it and never log it.
+
+    Raises:
+        KeychainError: If it is missing or cannot be read.
+    """
+    return await _get_backend().get_secret(_browser_login_account(account))
+
+
+async def delete_browser_login(account: str) -> None:
+    """Delete one saved login.
+
+    Raises:
+        KeychainError: If deletion fails.
+    """
+    await _get_backend().delete_secret(_browser_login_account(account))
+
+
 # ── SMTP password (TD-3820) ────────────────────────────────────────────
 
 SMTP_PASSWORD_ACCOUNT = "tst-smtp-password"

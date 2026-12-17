@@ -121,7 +121,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `local_servers` | list of `{ name, base_url }` | Ollama, LM Studio, vLLM and llama.cpp on their usual ports | Servers on this computer that **Find models on this computer** in the "Add a model" walkthrough asks for `/models`, only when the user clicks it (TD-5180). Each `base_url` must be loopback (`127.0.0.1`, `::1`, `localhost`); anything else fails the load. No key is sent, proxy settings are ignored, and nothing is written until the user picks a model. Add your own server's port, or set `[]` to turn the search off. Omitted in an older user copy is filled from the shipped file at load. |
 | `search` | mapping | see below | Destination for the `web_search` tool. Omitted in an older user copy is filled from the shipped file at load. |
 | `embeddings` | mapping | see below | Local embeddings sidecar for memory ranking, off unless `enabled: true`. Omitted in an older user copy is filled from the shipped file at load. Empty `base_url` disables the client. Empty `command` is attach-only — the host never spawns on `base_url` alone. |
-| `computer_use` | mapping | see below | Desktop computer-use sidecar. Omitted in an older user copy is filled from the shipped file at load. Empty `command` is mock-only — the daemon never spawns `mcp/tst-cu-mcp`. Empty `grounding.base_url` leaves click targeting on the intended (x, y). |
+| `computer_use` | mapping | see below | Desktop computer-use sidecar, and the browser the model drives. Omitted in an older user copy is filled from the shipped file at load. Empty `command` is mock-only — the daemon never spawns `mcp/tst-cu-mcp`. Empty `grounding.base_url` leaves click targeting on the intended (x, y). |
 | `session` | mapping | see below | On-disk session event-log window. Omitted in an older user copy is filled from the shipped file at load. Zero is invalid, not unbounded. |
 | `clear_tool_results` | mapping | see below | Clear stale tool results before whole turns are compacted (TD-5115). Omitted in an older user copy is filled from the shipped file at load, which turns it on. |
 | `compaction` | mapping | see below | How compaction writes its summary and what it brings back (TD-5128): a worker-written structured summary, written ahead in the background, and the recent files read again. Omitted in an older user copy is filled from the shipped file at load, which turns the worker summary on. A config with the block but no `summary` key is `extractive`. |
@@ -314,8 +314,9 @@ Settings → Computer use (TD-4830) writes `~/.tst-cu-mcp/config.yaml`
 MCP server and the packaged in-process driver read that file again on every
 call, so turning computer use Off stops one that is already running; a file
 that cannot be read or parsed counts as Off (CU-01). With computer use Off the
-daemon does not offer, and refuses, every built-in `desktop_*` and `browser_*`
-tool, and the title bar shows "CU off". The MCP server then also refuses
+daemon does not offer, and refuses, every built-in `desktop_*` tool, and the
+title bar shows "CU off". The `browser_*` tools act only in the agent's own
+browser, not on your screen, so the switch and Stop leave them alone. The MCP server then also refuses
 screenshots, `hit_test`, `list_apps` and `ui_snapshot`, so an engine that
 talks to it directly reads nothing from the screen either. The real-display ring follows `mode`
 whenever the file changes (TD-5226).
@@ -335,14 +336,90 @@ title, case-insensitively (a number is a pid). Where the desktop cannot list
 windows (Wayland), those actions and screenshots are refused while the list
 is not empty.
 
-Browser computer-use (TD-1710): `browser` selects the in-process mock
-(CI, never launches Chrome) or Playwright with a persistent profile
-under the user data dir. Playwright missing always falls back to mock.
+The browser (TD-1710, TD-5471): `browser` picks the browser the
+`browser_*` tools drive.
+
+- `panel`, the default, is TST Desk's own browser, shown on the Browser tab
+  of the right-hand panel. Each chat has its own tab (a delegated worker gets
+  its own too), and you can browse there as well, for example to sign in
+  once. Logins are kept in the browser's own saved profile, apart from TST
+  Desk's window and from Chrome, for every chat and across restarts. The
+  daemon reaches it over `browser.sock` in the data dir, a Unix socket only
+  your user can open, which the TST Desk app serves; nothing listens on the
+  network. The tools are offered only while the app answers there (checked
+  once a turn), so with no TST Desk window running (`tst` on its own, or on
+  Windows and Linux, where the panel is not built yet) they are not offered,
+  and a call that still comes is refused with the reason. Deleting a chat
+  closes its tab.
+- `playwright` is a headless Chromium with a persistent profile under the
+  user data dir, when Playwright is installed. Without it there is no real
+  browser: the tools are not offered, and a call is refused with
+  `no_real_browser` instead of reporting a page it never opened (CU-09).
+- `mock` is the in-process stand-in the tests drive, and it is never offered
+  to a model. A `config.yaml` written before TD-5471 says `mock`, the old
+  default, which never opened a page; it loads as `panel`, and the file is
+  not changed.
+
+The tools: `browser_read` returns the page's URL, title and visible text (up
+to 12,000 characters) and the clickable elements in view (up to 200), each
+with its centre point for `browser_click`, and says when either is cut. It
+also lists the files the chat's tab has downloaded (the newest 20, as full
+paths): a link that downloads saves the file to your Downloads folder.
+`browser_screenshot` saves an image of the page. `browser_navigate` opens any
+address the model gives: `http(s)://`, `file://`, `about:` and `data:`; a
+plain path such as `/Users/you/page.html` is opened as that file. Or it takes
+`go`: `back`, `forward` or `reload`. `browser_sign_in` types a saved login
+into the page's sign-in form (below). `browser_type` types
+`text` at the focus and then presses an optional `key` (`Enter`, `Tab`,
+`Escape`, `Backspace`, `Delete`, the arrows, `Home`, `End`, `PageUp`,
+`PageDown`, `Space`); the typed text is never logged, only its length.
+`browser_click`, `browser_scroll` and `browser_wait` work as before.
+
+`browser_asks` decides whether acting in the browser asks first. Off, the
+default, opening pages, clicking, typing and scrolling run without an
+approval card (Class A), as reading and screenshots always did. On, they ask
+like desktop actions (Class B). Either way your `policy` rules still apply (an
+`ask` or `never` rule on `browser_*` wins), plan mode still refuses browser
+actions, and the desktop tools are unchanged. A chat reads the setting when it
+opens or is switched to another model, as it does its other settings.
+
+Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
+
+- **Stop.** The Browser pane's Stop button stops the page loading and refuses
+  the model's browser actions in that chat until you press Resume; you can
+  still browse there yourself. The app enforces it, so it holds even while the
+  daemon is busy.
+- **Local files follow the file tools' folder rules.** Opening a `file:` page
+  is a read of that file: inside the workspace it runs, outside it asks as
+  `fs_read` does there (Class C, never always-allowed), and an unattended run
+  refuses it. The page itself may read only the workspace (when it is inside
+  it) or its own folder.
+- **Ask once per signed-in site.** The model's first action (open, click,
+  type, `browser_pick`, `browser_sign_in`) on a site where you are signed in
+  asks, Class B. A site counts as signed in when a password was typed there in
+  this browser, by you or the model, or a saved login is for it; the site is
+  the registrable domain (`mail.google.com` is `google.com`). Allow covers that
+  site for the rest of the chat and its workers. Always allow on the site
+  covers it from then on, in every workspace, and is kept in
+  `browser-sites.json` in the data dir (sites only). Reading, screenshots,
+  scrolling and waiting never ask.
+- **Saved logins stay out of the model's view.** Settings → Browser logins
+  imports the CSV export of Chrome, Apple Passwords, Firefox, Bitwarden or
+  1Password: each login becomes its own OS keychain item, and
+  `browser-logins.json` in the data dir lists site, address and username,
+  never a password. Afterwards Settings offers to delete the export file,
+  which holds the passwords in plain text. `browser_sign_in` (optional
+  `login`: a site or a username) has TST Desk type the username and password
+  into the page; the model is told who was signed in, never the password,
+  and no log, audit row or chat history holds it. `browser_read` says when a
+  saved login exists for the page's site. A login named by another site than
+  the page's asks about that site first.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. |
-| `browser` | `mock` or `playwright` | `mock` | Browser driver. `mock` never launches Chrome. `playwright` uses a persistent profile under the user data dir when Playwright is installed. Otherwise there is no real browser, and every browser tool refuses with `no_real_browser` instead of reporting a page it never opened (CU-09). |
+| `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
+| `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
 | `accessibility` | mapping | see below | Element-level desktop tools on the accessibility tree (TD-5220). Off by default. |
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
@@ -2491,7 +2568,7 @@ scheduler:
   max_run_seconds: 900
 computer_use:
   command: ""
-  browser: mock
+  browser: panel
   grounding:
     base_url: ""
     timeout_seconds: 8
@@ -3861,7 +3938,7 @@ then runs on the brain tier, and the agent may only read: the classifier refuses
 card or Skip all approvals, so none of them can run a refused call, and it tells the agent it is
 planning. A call that was already waiting on an approval card when plan mode came on is
 checked again once it is allowed, so a late Allow or Skip all approvals refuses it too
-(TD-5161). Reads (`fs_read`, `fs_list`, `fs_grep`, the GitHub reads, screenshots), web search and
+(TD-5161). Reads (`fs_read`, `fs_list`, `fs_grep`, the GitHub reads, screenshots, `browser_read`), web search and
 fetch, `load_skill`, `send_file`, `show_artifact`, `schedule_list`, `task_list`, `ask_user`, `consult`, `tool_search` (TD-5127: it
 only loads definitions; a loaded MCP tool still needs `read_only_tools`) and `delegate` for research
 still run under the usual rules. The agent ends plan mode with `exit_plan_mode`: its plan

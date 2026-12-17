@@ -26,7 +26,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..attachments import DEFAULT_MAX_FILE_BYTES, detect_image_mime, format_bytes
-from ..browser import BrowserDriver, MockBrowserDriver
+from ..browser import BrowserBackend, MockBrowserDriver
+from ..browser.logins import LoginStore
+from ..browser.sites import SiteGrants
 from ..context.manifest import _FALLBACK_IGNORE
 from ..context.skills import register_skill_handlers
 from ..cu_verify import DriverStateProbe
@@ -562,7 +564,7 @@ def register_builtin_handlers(
     dispatcher: ToolDispatcher,
     allowed_commands: tuple[str, ...] | None = None,
     desktop_driver: DesktopDriver | None = None,
-    browser_driver: BrowserDriver | None = None,
+    browser_driver: BrowserBackend | None = None,
     grounding_client: GroundingLocator | None = None,
     sent_files: SentFiles | None = None,
     shown_artifacts: ShownArtifacts | None = None,
@@ -570,6 +572,8 @@ def register_builtin_handlers(
     session_recall: SessionRecall | None = None,
     ax_driver: AccessibilityDriver | None = None,
     data_dir: Path | None = None,
+    browser_logins: LoginStore | None = None,
+    browser_site_grants: SiteGrants | None = None,
 ) -> None:
     """Register the built-in tool handlers on *dispatcher*.
 
@@ -580,7 +584,8 @@ def register_builtin_handlers(
     ``allowed_commands``.  ``desktop_driver``
     is the process-wide computer-use backend (TD-3301); omitted means the
     in-process mock so every builtin still has a handler.  ``browser_driver``
-    is the session browser (TD-1710); omitted is the in-process mock.
+    is the daemon's one browser (TD-1710, TD-5471), each session acting on
+    its own tab of it; omitted is the in-process mock, which tests drive.
     ``grounding_client`` is the optional local click-grounding model
     (TD-3902); omitted or disabled keeps the intended (x, y).
     ``sent_files`` stores what ``send_file`` sends (TD-5143); omitted, the
@@ -589,6 +594,9 @@ def register_builtin_handlers(
     handler refuses with ``session_search_unavailable``.
     ``ax_driver`` backs the element-level desktop tools (TD-5220); omitted
     while ``computer_use.accessibility`` is off, and they are not listed.
+    ``browser_logins`` are the saved logins ``browser_sign_in`` types and
+    ``browser_site_grants`` the always-allowed sites (TD-5471, TD-5472);
+    omitted, sign-in refuses and no site asks.
     """
     dispatcher.register_handler("fs_read", _fs_read_handler(dispatcher))
     dispatcher.register_handler("fs_list", fs_list)
@@ -610,7 +618,10 @@ def register_builtin_handlers(
         grounding_client=grounding_client,
     )
     register_browser_handlers(
-        dispatcher, browser_driver if browser_driver is not None else MockBrowserDriver()
+        dispatcher,
+        browser_driver if browser_driver is not None else MockBrowserDriver(),
+        logins=browser_logins,
+        grants=browser_site_grants,
     )
     if ax_driver is not None:
         register_ax_handlers(dispatcher, ax_driver)

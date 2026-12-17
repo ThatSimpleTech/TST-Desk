@@ -16457,3 +16457,47 @@ In a long turn the reply kept all its thinking in one block drawn above every to
 
 **Size:** 3 · **Status:** Done
 
+
+## TST Desk's own browser (2026-12-17)
+
+The owner, after the Pagoda test opened a Chrome window to check its work: "Why does it open a chrome instead of using the built in browser/preview feature?" Then: "It should have the option to use the computer's browsers, but for work that doesn't need a login id have it just default to it's own browser", and "TST-Desk should have it's own browser capability without restrictions, it should save logins for future work. Maybe even give it the option to import passwords so that it can use things more seemlessly." The browser_* tools were a stand-in (`computer_use.browser: mock`) that refused every call, and Playwright is not in the packaged daemon, so models wrote their own Chrome scripts.
+
+### TD-5471 — TST Desk's own browser, in the side panel
+
+- [x] A Browser tab in the right pane shows the chat's own browser tab: a real page in the side panel, with back, forward, reload and an address field. The person can browse there too, for example to sign in once.
+- [x] Logins persist: the browser has its own saved profile, apart from the app's own window and from Chrome, shared by every chat and kept across restarts.
+- [x] One tab per chat. A chat's tab keeps running while the panel shows something else: it is moved out of view, not hidden, since a hidden page stops drawing. When the panel shows it, it sits over the panel and follows its size. A menu or dialog over the panel hides it until it closes.
+- [x] The model's tools drive that tab: open a page (and back, forward, reload), read the page as text with its clickable elements and where they are, screenshot (drawn by the graphics card, so 3D pages show), click, type and press a key, scroll, wait. Clicks and keys go in as the system's own input events, so pages treat them as the person's.
+- [x] The first time the model opens a page in a chat, the window showing that chat opens its panel on the Browser tab.
+- [x] No approval prompts for the browser tools: `computer_use.browser_asks` (default off) puts them back to asking. Desktop tools are unchanged, and plan mode still refuses browser actions.
+- [x] The guardrails the owner chose (2026-12-17):
+  - A Stop button in the Browser pane's toolbar, clear of the page: it stops the page loading and the model's browser actions in that chat until the person presses Resume. The person can still browse.
+  - Local files follow the file tools' folder rules: opening a `file:` page outside the workspace asks, as a read there does, and the page can read only its own folder (or the workspace).
+  - Ask once per signed-in site: the model's first action on a site where the person is signed in (a password was entered there in this browser, or a saved login is for it) asks. Allow covers that site for the rest of the chat; Always allow covers it from then on. Reading the page and screenshots never ask.
+- [x] Any address opens, local files (`file:`) included. Downloads save to the Downloads folder, and the tab lists what it downloaded. A link that opens a new window opens in the same tab. The tab is not one of Tauri's webviews, so a page has no bridge into the app's commands.
+- [x] The stand-in is gone: `computer_use.browser` defaults to `panel`. With no TST Desk window running (the CLI daemon, or a host on Windows or Linux, where the panel is not built yet), the browser tools are not offered, and a call that still comes is refused with the reason. `playwright` stays for headless use; `mock` is for tests and is never offered to a model.
+- [x] The daemon reaches the window's host over `{data_dir}/browser.sock`, a Unix socket only its owner can open, as computer use does with `cu-agent.sock`. No network socket.
+- [x] Tests: the driver against a scripted socket (each verb, a refusal, a closed host, a timeout); the tools offered only when the host answers; the approval rule with `browser_asks` on and off; the host's request parsing and URL guard; the panel's placement, parking when covered, and auto-open; a live check in the built app (sign in, restart, still signed in; a WebGL page screenshot).
+
+**Size:** 8 · **Status:** Done
+
+### TD-5472 — Import passwords for the browser
+
+- [x] Settings imports the export file from Chrome, Apple Passwords, Firefox, Bitwarden or 1Password (CSV) and keeps each login in the OS keychain, never in a file, log or the audit log (prime directive 2). Afterwards it offers to delete the export file, which is plain text.
+- [x] The model signs in with a saved login by asking TST Desk to sign in on the current page; TST Desk types the username and password into the form. The model never sees a password (the owner's choice, 2026-12-17), so none reaches the model's provider or a chat log.
+- [x] Settings lists the sites with saved logins and removes one.
+
+**Size:** 5 · **Status:** Done
+
+### TD-5473 — Use the person's own Chrome, as an option
+
+- [ ] A TST Desk extension for Chrome lets the model work in new tabs of the person's own Chrome, with their sign-ins. Off until the person turns it on; each site is approved once.
+- [ ] The model starts in TST Desk's browser. At a sign-in page it asks: sign in here once (kept), or switch to Chrome.
+
+**Size:** 5 · **Status:** Planned
+
+### TD-5474 — The browser on Windows and Linux
+
+- [ ] The panel and its verbs on WebView2 (Windows, over a named pipe) and WebKitGTK (Linux).
+
+**Size:** 5 · **Status:** Planned

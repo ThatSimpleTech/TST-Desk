@@ -16,6 +16,7 @@ import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
 import { reduceDataBackup } from "./data-backup.svelte.js";
+import { reduceBrowserLogins } from "./browser-logins.svelte.js";
 import { reduceSupportBundle } from "./support-bundle.svelte.js";
 import type {
 	DaemonEventUnion,
@@ -35,6 +36,7 @@ export type SettingsSection =
 	| "devices"
 	| "machines"
 	| "computer"
+	| "browser"
 	| "engine"
 	| "model"
 	| "budget"
@@ -51,6 +53,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	"devices",
 	"machines",
 	"computer",
+	"browser",
 	"engine",
 	"model",
 	"budget",
@@ -458,6 +461,7 @@ function applyGoogle(google: {
 function reduce(event: DaemonEventUnion): void {
 	reducePairing(event);
 	reduceDataBackup(event);
+	reduceBrowserLogins(event);
 	reduceSupportBundle(event);
 	reduceKeyTests(event);
 	if (event.type === "error") {

@@ -1,16 +1,40 @@
-"""Browser computer-use driver contract (TD-1710).
+"""Browser computer-use driver contract (TD-1710, TD-5471).
 
-Six verbs: navigate, click, type, scroll, screenshot, wait. Path and host
-rules do not apply. Capture must never actuate. Implementations must not
-bind a socket.
+The verbs: navigate, go, click, type, keys, scroll, screenshot, wait,
+and reading the page. Path and host rules do not apply. Capture and
+reading must never actuate. Implementations must not listen on a socket.
 """
 
 from __future__ import annotations
 
 import base64
-from typing import Any, Protocol
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 from ..screen.frames import png_size as png_size
+
+if TYPE_CHECKING:
+    from .page_read import PageRead
+
+GoAction = Literal["back", "forward", "reload"]
+#: The keys a driver can press after typing (TST Desk's browser, spec §1).
+KEY_NAMES: tuple[str, ...] = (
+    "Enter",
+    "Tab",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "ArrowUp",
+    "ArrowDown",
+    "ArrowLeft",
+    "ArrowRight",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Space",
+)
+MODIFIER_NAMES: tuple[str, ...] = ("cmd", "shift", "alt", "ctrl")
 
 # 1x1 PNG so CI can exercise screenshot without launching Chrome.
 TINY_PNG_B64 = (
@@ -34,16 +58,34 @@ class BrowserError(Exception):
 
 
 class BrowserDriver(Protocol):
-    """In-process browser surface. Implementations must not bind a socket."""
+    """One page the browser tools act on. Implementations never listen on a socket."""
 
-    async def navigate(self, url: str) -> dict[str, Any]:
-        """Open *url* and return ``url`` / ``title``."""
+    async def navigate(self, url: str, read_access: str | None = None) -> dict[str, Any]:
+        """Open *url* and return ``url`` / ``title``.
+
+        *read_access* is the folder a local page may read; a driver that
+        cannot limit it ignores it.
+        """
+
+    async def go(self, action: GoAction) -> dict[str, Any]:
+        """Go back, forward or reload, and return ``url`` / ``title``."""
 
     async def click(self, x: float, y: float, button: str = "left") -> dict[str, Any]:
         """Click at a page point."""
 
     async def type_text(self, text: str) -> dict[str, Any]:
         """Type at the current focus. The text itself is not returned."""
+
+    async def keys(
+        self, text: str | None = None, key: str | None = None, modifiers: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        """Type *text*, then press *key* (one of ``KEY_NAMES``) with *modifiers*.
+
+        The text itself is not returned.
+        """
+
+    async def read_page(self) -> PageRead:
+        """The page's text and its clickable elements in view. Never actuates."""
 
     async def scroll(self, dx: int = 0, dy: int = 0) -> dict[str, Any]:
         """Scroll the page."""

@@ -152,6 +152,11 @@ export const ICONS = {
 	compress:
 		'<path d="M4 14h6v6"/><path d="M20 10h-6V4"/>' +
 		'<path d="m14 10 7-7"/><path d="m3 21 7-7"/>',
+	/** TST Desk's own browser (Browser pane, TD-5471). */
+	globe:
+		'<circle cx="12" cy="12" r="10"/>' +
+		'<path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/>' +
+		'<path d="M2 12h20"/>',
 	/** Restore files to a turn (message actions). */
 	history:
 		'<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>' +

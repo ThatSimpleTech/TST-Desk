@@ -144,7 +144,10 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "or one starting with ~. Empty is code-feed/ in the data folder. TST Desk only reads it.",
     "ComputerUseConfig.command": "Command for the computer-use sidecar. Empty is mock-only: "
     "no real pointer.",
-    "ComputerUseConfig.browser": "Browser driver: mock never launches a browser.",
+    "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own, in "
+    "the side panel; playwright is headless Chromium, if installed; mock is for tests.",
+    "ComputerUseConfig.browser_asks": "Ask before each browser action (open, click, type, "
+    "scroll). Off, they run without asking.",
     "ComputerUseConfig.grounding": "Local vision model for click targeting.",
     "ComputerUseConfig.stop_shortcut": "System-wide key combo that stops computer use on the "
     "whole machine, even with TST Desk in the background. It only stops; resume in TST Desk. "

@@ -1,4 +1,5 @@
 mod approval_notice;
+mod browser;
 pub(crate) mod cu_agent;
 pub(crate) mod cu_stop;
 #[cfg(target_os = "macos")]
@@ -424,6 +425,8 @@ pub fn run() {
             let data_dir = daemon::data_dir();
             // Bind the CU socket first so tstd does not take over actuation.
             cu_agent::bind_and_serve(&data_dir);
+            // TD-5471: before the daemon starts, so its first turn can offer the browser.
+            browser::start(app.handle(), &data_dir);
             let handle = daemon::start(app.handle().clone(), data_dir.clone());
             let embeddings = daemon::embeddings::start(data_dir);
             app.manage(handle);
@@ -470,6 +473,12 @@ pub fn run() {
             updater::restart_to_update,
             updater::open_update_installer,
             updater::set_automatic_updates,
+            browser::browser_place,
+            browser::browser_park,
+            browser::browser_open,
+            browser::browser_go,
+            browser::browser_stop,
+            browser::browser_tabs,
         ])
         .on_menu_event(|app, event| match event.id().as_ref() {
             "quit-tst-desk" => request_quit(app),

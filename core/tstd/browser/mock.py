@@ -5,9 +5,11 @@ Scripted pages and a tiny PNG. It never launches Chrome.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
-from .protocol import TINY_PNG, BrowserError, scripted_hit_node
+from .page_read import PageRead, element_from_box
+from .protocol import TINY_PNG, BrowserError, GoAction, scripted_hit_node
 
 # TD-711: the mock's default interactive elements — a cancel/confirm pair
 # so selection tests have a right answer and a distractor.
@@ -65,12 +67,17 @@ class MockBrowserDriver:
         if actuating:
             self.actuations.append(name)
 
-    async def navigate(self, url: str) -> dict[str, Any]:
+    async def navigate(self, url: str, read_access: str | None = None) -> dict[str, Any]:
         self._guard(actuating=True)
-        self._record("navigate", True, url=url)
+        self._record("navigate", True, url=url, read_access=read_access)
         self.url = url
         title = self.pages.get(url, url)
         return {"url": url, "title": title}
+
+    async def go(self, action: GoAction) -> dict[str, Any]:
+        self._guard(actuating=True)
+        self._record("go", True, action=action)
+        return {"url": self.url, "title": self.pages.get(self.url, self.url)}
 
     async def click(self, x: float, y: float, button: str = "left") -> dict[str, Any]:
         self._guard(actuating=True)
@@ -81,6 +88,17 @@ class MockBrowserDriver:
         self._guard(actuating=True)
         self._record("type", True, chars=len(text))
         return {"typed_chars": len(text)}
+
+    async def keys(
+        self, text: str | None = None, key: str | None = None, modifiers: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        self._guard(actuating=True)
+        chars = len(text or "")
+        self._record("keys", True, chars=chars, key=key, modifiers=list(modifiers))
+        result: dict[str, Any] = {"typed_chars": chars}
+        if key:
+            result["pressed"] = "+".join([*modifiers, key])
+        return result
 
     async def scroll(self, dx: int = 0, dy: int = 0) -> dict[str, Any]:
         self._guard(actuating=True)
@@ -111,6 +129,20 @@ class MockBrowserDriver:
             raise BrowserError("driver_crash", "browser driver crashed")
         self._record("extract_candidates", False)
         return list(self.candidates)
+
+    async def read_page(self) -> PageRead:
+        # Reading is not actuation: a stalled page can still be read.
+        if self.crash:
+            raise BrowserError("driver_crash", "browser driver crashed")
+        self._record("read_page", False)
+        title = self.pages.get(self.url, self.url)
+        return PageRead(
+            url=self.url,
+            title=title,
+            text=title,
+            text_chars=len(title),
+            elements=[element_from_box(n, c) for n, c in enumerate(self.candidates, start=1)],
+        )
 
     async def aclose(self) -> None:
         return None
