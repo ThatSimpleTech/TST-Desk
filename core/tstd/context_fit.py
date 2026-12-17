@@ -44,6 +44,7 @@ from .compaction import budget_threshold, estimate_tokens
 from .config import TierConfig
 from .context.calibration import calibration_ratio
 from .context.tokens import CHARS_PER_TOKEN, TokenCounter
+from .failure_wording import worded_failure
 from .provider import ChatMessage, ToolDefinition, content_as_text
 from .tools.results import DEFAULT_MAX_RESULT_CHARS
 
@@ -487,18 +488,6 @@ def overflow_user_message(model: str, context_window: int) -> str:
     )
 
 
-def _looks_like_raw_upstream(text: str) -> bool:
-    """True when *text* is a provider body rather than a sentence we wrote.
-
-    Auth and credit failures are prose and must stay. A JSON object or
-    array — or a sentence that has one embedded — is the upstream payload.
-    """
-    stripped = text.strip()
-    if stripped.startswith("{") or stripped.startswith("["):
-        return True
-    return '{"' in text or '["' in text
-
-
 def transcript_failure_text(
     error_code: str | None,
     error_msg: str,
@@ -506,6 +495,7 @@ def transcript_failure_text(
     model: str,
     context_window: int,
     shrunk: bool = False,
+    status: int = 0,
 ) -> str:
     """Assistant text for a failed turn. Never the raw upstream body.
 
@@ -516,13 +506,14 @@ def transcript_failure_text(
     kept and prefixed the way the chat pane has always shown failures.
     *shrunk* says the loop already shrank a "too big" request and sent it
     again (TD-5456), so the text does not suggest only what it tried.
+    *status* is the HTTP status, when there was one: a 5xx reads as a
+    server that isn't answering, a 4xx as a refusal (TD-5462).
     """
     if error_code == "context_overflow":
         detail = overflow_user_message(model, context_window)
-    elif _looks_like_raw_upstream(error_msg):
-        detail = "The provider rejected the request."
     else:
-        detail = error_msg
+        worded = worded_failure(error_code, error_msg, status)
+        detail = worded if worded is not None else error_msg
     if shrunk and error_code in ("context_overflow", "context_length_exceeded"):
         detail = f"{detail} {SHRUNK_NOTE}"
     return f"I encountered an error: {detail}"

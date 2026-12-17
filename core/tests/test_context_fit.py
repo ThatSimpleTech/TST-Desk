@@ -295,12 +295,17 @@ def test_overflow_message_names_config_not_the_provider() -> None:
 def test_raw_json_is_not_assistant_prose() -> None:
     text = transcript_failure_text(
         "bad_request",
-        '{"error":"RAWJSONTOKEN"}',
+        '{"error":{"code":"RAWJSONTOKEN","message":"temperature must be between 0 and 2"}}',
         model="gateway-model",
         context_window=32768,
+        status=400,
     )
-    assert text == "I encountered an error: The provider rejected the request."
+    assert text == (
+        "I encountered an error: The provider refused the request "
+        "(400: temperature must be between 0 and 2)."
+    )
     assert "RAWJSONTOKEN" not in text
+    assert "{" not in text
 
 
 def test_clean_provider_prose_is_kept() -> None:
@@ -486,6 +491,6 @@ async def test_raw_upstream_json_is_not_assistant_text(tmp_path: Path) -> None:
     assert config.tier("brain").context_window == 32768
     shown = _assistant_text(session)
     assert "RAWJSONTOKEN" not in shown
-    assert "The provider rejected the request." in shown
+    assert "The provider refused the request (400: temperature must be between 0 and 2)." in shown
     for message in session.conversation:
         assert "RAWJSONTOKEN" not in content_as_text(message.content)

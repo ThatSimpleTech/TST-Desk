@@ -875,6 +875,7 @@ async def _stream_and_parse(
     resendable = False
     error_msg = ""
     error_code: str | None = None
+    status_code = 0
     raw_detail = ""
     finish_reason: str | None = None
 
@@ -916,6 +917,7 @@ async def _stream_and_parse(
 
             if isinstance(chunk, ProviderError):
                 failed, error_msg, error_code = True, chunk.message, chunk.code
+                status_code = chunk.status_code
                 raw_detail = chunk.detail
                 retryable, endpoint_failed = chunk.retryable, chunk.endpoint_failed
                 resendable = chunk.resendable
@@ -1029,6 +1031,7 @@ async def _stream_and_parse(
         collected_reasoning,
         resendable,
         tier_cfg.max_output_tokens,
+        status_code,
     )
 
 
@@ -3165,6 +3168,7 @@ async def agent_loop(
                     model=model_slug,
                     context_window=tier_cfg.context_window,
                     shrunk=size_retries > 0,
+                    status=reply.status_code,
                 )
                 messages.append(
                     ChatMessage(
