@@ -40,7 +40,7 @@ export interface BranchSnaps {
   saveActive(state: ChatState): void;
 }
 
-function cloneMessages(messages: readonly ChatMessage[]): ChatMessage[] {
+export function cloneMessages(messages: readonly ChatMessage[]): ChatMessage[] {
   return messages.map((m) => {
     // Parts are the order; tools mirror the tool entries with the same
     // objects. Clone parts first, then rebuild the mirror from the clones
@@ -49,7 +49,11 @@ function cloneMessages(messages: readonly ChatMessage[]): ChatMessage[] {
       return { ...m, tools: m.tools?.map((t) => ({ ...t })) };
     }
     const parts = m.parts.map((p) =>
-      p.kind === "tool" ? { kind: "tool" as const, tool: { ...p.tool } } : { ...p },
+      p.kind === "tool"
+        ? { kind: "tool" as const, tool: { ...p.tool } }
+        : p.kind === "reasoning"
+          ? { kind: "reasoning" as const, thinking: { ...p.thinking } }
+          : { ...p },
     );
     const tools = parts.flatMap((p) => (p.kind === "tool" ? [p.tool] : []));
     return { ...m, parts, tools: tools.length > 0 ? tools : undefined };

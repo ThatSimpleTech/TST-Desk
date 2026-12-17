@@ -7,7 +7,8 @@
 // began, and a retract for that id cuts the row back to the note: its text,
 // its thinking and the text parts it opened. Tool calls never arrive inside a
 // response (their `tool_call` comes after it ends), so a tool that already ran
-// stays on the row. Text with no id (a failure line, a progress note, an older
+// stays on the row. A step's thinking is a part too (TD-5470): the part the
+// response opened goes, and one it grew is cut back. Text with no id (a failure line, a progress note, an older
 // daemon) never starts a response and is never withdrawn.
 
 import type { ChatMessage } from "./chat-message";
@@ -35,6 +36,10 @@ export interface ResponseMark {
   /** Length of the trailing text part when the row ended in text: the
    *  response's text appended to it rather than opening a new one. */
   tail: number | null;
+  /** Length of the trailing thinking part when the row ended in thinking
+   *  (TD-5470), and its duration then: the response's thinking grew it. */
+  thinkTail: number | null;
+  thinkMs: number | undefined;
 }
 
 /** Note where the response `responseId` begins, at its first delta. */
@@ -51,6 +56,8 @@ export function markResponse(row: ChatMessage, responseId: string | null | undef
     reasoningMs: row.reasoningMs,
     parts: parts.length,
     tail: last !== undefined && last.kind === "text" ? last.text.length : null,
+    thinkTail: last !== undefined && last.kind === "reasoning" ? last.thinking.text.length : null,
+    thinkMs: last !== undefined && last.kind === "reasoning" ? last.thinking.ms : undefined,
   };
 }
 
@@ -98,6 +105,11 @@ function cutBack(row: ChatMessage, mark: ResponseMark): void {
     const last = parts[parts.length - 1];
     if (mark.tail !== null && last !== undefined && last.kind === "text") {
       last.text = last.text.slice(0, mark.tail);
+    }
+    if (mark.thinkTail !== null && last !== undefined && last.kind === "reasoning") {
+      last.thinking.text = last.thinking.text.slice(0, mark.thinkTail);
+      if (mark.thinkMs === undefined) delete last.thinking.ms;
+      else last.thinking.ms = mark.thinkMs;
     }
   }
   delete row.responseMark;

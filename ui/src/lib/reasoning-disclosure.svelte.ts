@@ -76,6 +76,65 @@ export function thoughtLabel(message: ReasoningState): string {
   return `Thought for ${formatDuration(message.reasoningMs / 1000)}`;
 }
 
+// ── One step's thinking (TD-5470) ───────────────────────────────────────
+//
+// A row's thinking is split into steps, each an ordered part beside the
+// tool calls and text it led to. Each folds on its own: open while it is
+// the live thing, closed once its step moved on, and a user toggle wins,
+// as for the row-wide block above. Keyed by the part's place on the row,
+// which only ever grows at the end (a retract cuts the end back).
+
+/** The subset of a thinking part this module reasons about. */
+export interface ThinkingFoldState {
+  text: string;
+  /** Set once the step moved on, or the row was sealed. */
+  ms?: number;
+}
+
+function thinkingKey(messageId: string, index: number): string {
+  return `${messageId}:think:${index}`;
+}
+
+/** True while this step's thinking is still arriving. A sealed row's never is. */
+export function isThinkingPartLive(part: ThinkingFoldState, rowComplete: boolean): boolean {
+  return !rowComplete && part.ms === undefined;
+}
+
+export function isThinkingPartExpanded(
+  messageId: string,
+  index: number,
+  part: ThinkingFoldState,
+  rowComplete: boolean,
+): boolean {
+  const explicit = toggles[thinkingKey(messageId, index)];
+  if (explicit !== undefined) return explicit;
+  return isThinkingPartLive(part, rowComplete);
+}
+
+export function toggleThinkingPart(
+  messageId: string,
+  index: number,
+  part: ThinkingFoldState,
+  rowComplete: boolean,
+): boolean {
+  const next = !isThinkingPartExpanded(messageId, index, part, rowComplete);
+  toggles[thinkingKey(messageId, index)] = next;
+  return next;
+}
+
+/** "Thinking" while live, then how long it ran. */
+export function thinkingPartLabel(part: ThinkingFoldState): string {
+  if (part.ms === undefined) return "Thinking";
+  return `Thought for ${formatDuration(part.ms / 1000)}`;
+}
+
+/** True when the row keeps its thinking as ordered parts, so the row-wide
+ *  block above the answer is not drawn too. A row built before TD-5470 (or
+ *  restored from a snapshot of one) has the text only, and keeps it. */
+export function hasThinkingParts(message: { parts?: readonly { kind: string }[] }): boolean {
+  return message.parts?.some((part) => part.kind === "reasoning") ?? false;
+}
+
 // ── Tool-call folds (TD-1902 remaining criterion) ──────────────────────
 //
 // Same toggle map, different key. A tool-heavy turn would otherwise dump
