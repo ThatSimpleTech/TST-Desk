@@ -183,7 +183,7 @@ describe("a reply withdrawn after a stall", () => {
 // limit; if that also ends empty, the turn fails with a line of its own.
 describe("a reply that spent the output limit thinking", () => {
   const CAP_LINE =
-    "No answer: the model used its whole output limit thinking, including one retry at 16,384 tokens. Raise max_output_tokens for the brain tier (now 4,096) in Settings → Configuration. New chats use the new limit.";
+    "No answer: the model used its whole output limit thinking, even at a raised limit of 16,384 tokens. Raise max_output_tokens for the brain tier (now 4,096) in Settings → Configuration. New chats use the new limit.";
 
   it("is a timeline entry that says the retry gets a larger limit", () => {
     const entry = eventToEntry(retract("r1", "output_cap_thinking"));
@@ -205,6 +205,18 @@ describe("a reply that spent the output limit thinking", () => {
     expect(state.awaitingFirstToken).toBe(false);
     expect(state.retryingReply).toBe(false);
     expect(state.retryReason).toBeNull();
+  });
+
+  it("says a cut tool call is asked again with a larger limit (TD-5461)", () => {
+    const { state, apply } = bound();
+    apply(delta("Writing the page now.", "r1"), retract("r1", "output_cap_tool_call"));
+    expect(state.retryReason).toBe("output_cap_tool_call");
+    expect(retryLine(state.retryReason)).toBe(
+      "Out of room for a tool call. Asking again with a larger limit",
+    );
+    const entry = eventToEntry(retract("r1", "output_cap_tool_call"));
+    expect(entry?.title).toBe("Tool call ran past the output limit");
+    expect(entry?.preview).toBe("Asking again with a larger output limit.");
   });
 
   it("keeps the interrupted wording for a stall", () => {

@@ -1401,7 +1401,8 @@ scheduled-run receipts and mailed replies leave it out.
 A reply that ends at the tier's `max_output_tokens` with only thinking
 is withdrawn the same way and asked once more with a larger cap, with no
 wait and on its own allowance of one per model call (TD-5233; see "A
-reply that spends the whole cap thinking" under "A tier").
+reply that spends the whole cap thinking" under "A tier"). So is a reply
+that stopped there inside a tool call (TD-5461).
 `max_retries: 0` turns that retry off too.
 
 | Key | Type | Default | Effect |
@@ -2671,7 +2672,7 @@ for a session with the `set_tier` message.
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
 | `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh does not fill it in; set it by hand from the provider's price list. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. |
-| `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking is asked once more with a larger cap; see "A reply that spends the whole cap thinking" below (TD-5233). |
+| `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
 | `reasoning_effort` | bool | `false` | When `true`, the picker's effort level (`low`, `medium`, `high`, `xhigh`, `max`) goes out as `reasoning_effort` on this tier's turn requests, and on the requests of delegate and workflow children that run on it (TD-5195). Ultracode is never sent: it is a switch, not a level. Turn it on only for a gateway or provider that supports the field. |
 | `free` | bool | `false` | This model costs nothing: your own server on a public address, or a free tier (TD-5458). A remote tier whose prices are all `0` and whose host reports no cost (`usage.cost`) has its calls counted as unpriced, and the cost meter shows its figure as a floor (`$1.20+`) naming the model, never a silent `$0.00`. `true` says `0` is the truth. Loopback and private-network hosts (LAN, Tailscale, `.local`) are taken as free without it. A cost the host reports always wins over the prices. |
@@ -2713,8 +2714,9 @@ fail the same way. So:
 - `max_output_tokens` caps generation, and the provider counts a reasoning model's thinking
   inside that cap. Size it for the thinking plus the answer, or turn the thinking down with
   `extra_body` (§3.6). A reply cut off at the cap ends with `finish_reason: length`: cut text
-  is kept and the cap is logged, and a cut tool call is not run. The model gets the call back
-  with empty arguments and a note to send smaller pieces. Raising the cap also shrinks the
+  is kept and the cap is logged. A cut tool call is asked once more at a larger cap (TD-5461,
+  below); one cut again is not run, and the model gets the call back with empty arguments and a
+  note to send smaller pieces. Raising the cap also shrinks the
   compaction budget, so on a small window it is a trade. The tool-call classifier, DoD polls
   and judgment calls that run on the worker tier keep their own 8-token cap; on a reasoning
   model, turn their thinking off with `verdict_extra_body` (§3.6).
@@ -2722,10 +2724,10 @@ fail the same way. So:
 **A reply that spends the whole cap thinking (TD-5233).** When a turn's reply ends at the cap
 with only thinking (`finish_reason: length`, no text and no tool call), the daemon withdraws it
 (`assistant_retract`, reason `output_cap_thinking`) and sends the same request once more, with
-no wait, at a larger `max_tokens`: four times the cap, at most 32768, and no more than the room
-left in `context_window` after the prompt and a margin of 5% of the window (at least 1024
-tokens). If that is less than twice the cap there is no retry, so a cap above 16384 is never
-raised. A cap of 4096 on a 262144 window with a 28k prompt is asked again at 16384. Later
+no wait, at a larger `max_tokens`: four times the cap or 131072, whichever is larger, and no
+more than the room left in `context_window` after the prompt and a margin of 5% of the window
+(at least 1024 tokens). If that is less than twice the cap there is no retry. A cap of 4096 on
+a 262144 window with a 28k prompt is asked again at 131072. Later
 attempts of the same model call, such as a retry after a stall, keep the larger cap. If the
 larger request is refused before any output with an error that is not retried (a 402 because
 OpenRouter reserves `max_tokens` against your balance, a 400, a context overflow), the turn
@@ -2740,6 +2742,17 @@ when the conversation has reached the point where it would be compacted. There i
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. The progress check, a delegated worker, the after-write review and memory distillation do
 not retry this way.
+
+**A raised cap that worked is kept; a cut tool call is retried (TD-5461).** A reply that stopped
+at the cap inside a tool call gets the same one retry at the larger cap (`assistant_retract`
+reason `output_cap_tool_call`); a call cut again gets the note above. When a call at the larger
+cap comes back with an answer, the session keeps that cap for the model (one model on one host)
+and later calls to it start there, in this turn and the next ones, so a model that needs the room
+stops paying for a cut-off call at every step. The kept cap is cut to the room the window has
+next to each prompt, so it shrinks as the conversation grows, and it never goes below the tier's
+`max_output_tokens`. A larger request the host refuses is not kept, and a kept cap the host
+refuses before any output is dropped and the same call is made at the tier's cap. Config is not
+written: a new chat starts from `max_output_tokens` again.
 
 **Seeing and steering compaction (TD-5109).** The title bar shows how full the window is, such
 as `12k / 64k`, from the daemon's own estimate of the next request (measured as described

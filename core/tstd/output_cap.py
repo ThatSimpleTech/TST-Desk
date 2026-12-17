@@ -6,9 +6,11 @@ Every turn request carries ``max_tokens`` from the tier's
 kept and the cap is logged. A tool call cut there is not. Its arguments
 are the front of a JSON object, so running it would act on half a
 command, and replaying it would put invalid JSON into the transcript,
-which some chat templates refuse to render. The call stays in the
-assistant message with empty arguments, is never dispatched, and is
-answered with a note that tells the model to send smaller pieces.
+which some chat templates refuse to render. The reply is first asked
+once more at a larger cap, as a reply that spent the cap thinking is
+(TD-5461). A call cut again stays in the assistant message with empty
+arguments, is never dispatched, and is answered with a note that tells the
+model to send smaller pieces.
 
 A reasoning model can spend the whole cap thinking: on most providers
 thinking tokens count against ``max_tokens``, so the stream ends at
@@ -32,6 +34,9 @@ LENGTH_FINISH = "length"
 # cap thinking, and the turn's error code when it still ends with no answer
 # at the cap (TD-5233).
 OUTPUT_CAP_THINKING = "output_cap_thinking"
+# The assistant_retract reason for the retry after a reply whose tool call
+# the cap cut (TD-5461).
+OUTPUT_CAP_TOOL_CALL = "output_cap_tool_call"
 # A reply with no answer that did not end at the cap.
 EMPTY_COMPLETION = "empty_completion"
 # The retry's cap: what the window has room for, up to the ceiling (or
@@ -127,10 +132,19 @@ def raised_output_cap(cap: int, context_window: int, prompt_tokens: int) -> int 
     no room for at least double the cap, or the cap is already at the
     ceiling, so a second call would most likely end the same way.
     """
-    margin = max(THINKING_RETRY_MARGIN, context_window // THINKING_RETRY_MARGIN_FRACTION)
-    room = context_window - prompt_tokens - margin
+    room = reply_room(context_window, prompt_tokens)
     raised = min(max(cap * THINKING_RETRY_FACTOR, THINKING_RETRY_CEILING), room)
     return raised if raised >= THINKING_RETRY_MIN_GAIN * cap else None
+
+
+def reply_room(context_window: int, prompt_tokens: int) -> int:
+    """The most ``max_tokens`` the window has room for next to the prompt.
+
+    A margin stays free on top of *prompt_tokens*, which is an estimate and
+    can be low.
+    """
+    margin = max(THINKING_RETRY_MARGIN, context_window // THINKING_RETRY_MARGIN_FRACTION)
+    return context_window - prompt_tokens - margin
 
 
 def cap_setting(tier: str, preset: str, fallback: int = 0) -> str:
@@ -168,8 +182,8 @@ def empty_reply_failure(
         code = OUTPUT_CAP_THINKING
         if sent > cap:
             text = (
-                "No answer: the model used its whole output limit thinking, including one "
-                f"retry at {sent:,} tokens. Raise max_output_tokens for {setting}, now "
+                "No answer: the model used its whole output limit thinking, even at a "
+                f"raised limit of {sent:,} tokens. Raise max_output_tokens for {setting}, now "
                 f"{cap:,}, in Settings → Configuration. New chats use the new limit."
             )
         else:

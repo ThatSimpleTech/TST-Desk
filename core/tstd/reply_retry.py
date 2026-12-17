@@ -18,7 +18,9 @@ fault of the endpoint, so it has its own allowance: it is withdrawn the
 same way and asked once more, straight away, with a larger ``max_tokens``
 (output_cap.py sizes it). When the endpoint refuses the larger request
 before any output (no credit for it, a bad request), the turn keeps the
-first reply and says which setting to raise.
+first reply and says which setting to raise. A reply that stopped at the
+cap inside a tool call gets the same one retry (TD-5461): the call is the
+front of a JSON object and cannot run.
 
 The off-turn calls (the work check, memory distill) never come here and
 keep TD-5146's rule: a timeout, a stall included, is returned, not resent.
@@ -34,7 +36,12 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from .config import ProviderRetryConfig
 from .logging import get_logger
-from .output_cap import LENGTH_FINISH, OUTPUT_CAP_THINKING
+from .output_cap import (
+    LENGTH_FINISH,
+    OUTPUT_CAP_THINKING,
+    OUTPUT_CAP_TOOL_CALL,
+    arguments_complete,
+)
 from .protocol import AssistantDelta, AssistantRetract, DaemonEvent
 from .provider import RetryConfig, retry_delay
 
@@ -140,6 +147,42 @@ def thinking_ate_cap(result: StreamResult) -> bool:
     )
 
 
+def tool_call_cut(result: StreamResult) -> bool:
+    """True when *result* stopped at the output cap inside a tool call (TD-5461).
+
+    The call's arguments are the front of a JSON object, so it cannot run.
+    """
+    return (
+        not result.failed
+        and result.finish_reason == LENGTH_FINISH
+        and any(
+            not arguments_complete(str(call.get("arguments", "")))
+            for call in result.tool_calls.values()
+        )
+    )
+
+
+def answered(result: StreamResult) -> bool:
+    """True when *result* came back with text or a tool call that can run."""
+    return (
+        not result.failed
+        and cap_retry_reason(result) is None
+        and (bool(result.content.strip()) or bool(result.tool_calls))
+    )
+
+
+def cap_retry_reason(result: StreamResult) -> str | None:
+    """Why *result* is asked again with a larger cap, or ``None``.
+
+    The reason is the ``assistant_retract`` that withdraws it.
+    """
+    if thinking_ate_cap(result):
+        return OUTPUT_CAP_THINKING
+    if tool_call_cut(result):
+        return OUTPUT_CAP_TOOL_CALL
+    return None
+
+
 def _stopping(session: Session) -> bool:
     return session.cancel_requested or session.stop_turn_requested
 
@@ -157,8 +200,8 @@ def _stopped(result: StreamResult, session: Session) -> StreamResult:
     )
 
 
-def _raise_refused(result: StreamResult, session: Session) -> bool:
-    """The larger-cap request failed before any output, for good.
+def refused_before_output(result: StreamResult, session: Session) -> bool:
+    """A larger-cap request failed before any output, for good.
 
     A request error (no credit for the larger reservation, a bad request,
     an overflow) would fail the turn with an error that hides the real
@@ -202,11 +245,12 @@ async def stream_reply(
     run again under a new id. Stop or cancel during the wait ends it with
     nothing kept: the withdrawn text is not the reply.
 
-    A call that spent the output cap thinking is withdrawn and run again
-    at once, up to *cap_retries* times; *attempt* sends the larger cap
-    (*raised_cap*, named in the log) from then on. If the larger request is
-    refused before any output, the first call's result is returned instead;
-    a refusal of a later stall or guard retry is returned as itself.
+    A call that spent the output cap thinking, or stopped there inside a
+    tool call (TD-5461), is withdrawn and run again at once, up to
+    *cap_retries* times; *attempt* sends the larger cap (*raised_cap*,
+    named in the log) from then on. If the larger request is refused before
+    any output, the first call's result is returned instead; a refusal of
+    a later stall or guard retry is returned as itself.
     """
     allowed = stall_retries(retry)
     retried = 0
@@ -218,21 +262,23 @@ async def stream_reply(
     while True:
         response_id = new_response_id()
         result = await attempt(response_id)
-        if raise_pending and at_cap is not None and _raise_refused(result, session):
+        if raise_pending and at_cap is not None and refused_before_output(result, session):
             _log_raise_refused(session, result, at_cap)
             return at_cap
         raise_pending = False
-        if thinking_ate_cap(result) and cap_retried < cap_retries and not _stopping(session):
-            await _retract(session, response_id, OUTPUT_CAP_THINKING)
+        reason = cap_retry_reason(result)
+        if reason is not None and cap_retried < cap_retries and not _stopping(session):
+            await _retract(session, response_id, reason)
             cap_retried += 1
             raise_pending = True
             if at_cap is None:
                 at_cap = result
             log.warning(
-                "reply spent its output cap thinking; asking again with a larger cap",
+                "reply stopped at its output cap; asking again with a larger cap",
                 extra={
                     "extra_fields": {
                         "session_id": session.id,
+                        "reason": reason,
                         "max_tokens": result.max_tokens,
                         "raised_max_tokens": raised_cap,
                         "attempt": cap_retried,

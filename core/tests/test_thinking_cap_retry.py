@@ -175,7 +175,7 @@ async def test_both_attempts_at_the_cap_fail_naming_the_setting(tmp_path: Path) 
     assert len(_of(session, AssistantRetract)) == 1
     text = _last_assistant(session)
     assert text == (
-        "No answer: the model used its whole output limit thinking, including one retry at "
+        "No answer: the model used its whole output limit thinking, even at a raised limit of "
         "131,072 tokens. Raise max_output_tokens for the brain tier (presets.test.brain), now "
         "4,096, in Settings → Configuration. New chats use the new limit."
     )
@@ -377,7 +377,7 @@ async def test_a_backup_that_thought_to_its_cap_names_its_own_setting(tmp_path: 
         ("test-backup", 131_072),
     ]
     assert _last_assistant(session) == (
-        "No answer: the model used its whole output limit thinking, including one retry at "
+        "No answer: the model used its whole output limit thinking, even at a raised limit of "
         "131,072 tokens. Raise max_output_tokens for the brain tier's backup "
         "(presets.test.brain.fallbacks[0]), now 8,192, in Settings → Configuration. New chats "
         "use the new limit."

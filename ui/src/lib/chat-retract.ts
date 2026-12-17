@@ -14,10 +14,12 @@ import type { ChatMessage } from "./chat-message";
 
 /** The Working line while a withdrawn reply is asked again, by the
  *  retract's reason; the pane adds the ellipsis. A reply that spent the
- *  output limit thinking is retried with a larger one, and the line says so
- *  rather than calling it interrupted (TD-5233). */
+ *  output limit thinking, or ran out of it inside a tool call, is retried
+ *  with a larger one, and the line says so rather than calling it
+ *  interrupted (TD-5233, TD-5461). */
 export function retryLine(reason: string | null): string {
   if (reason === "output_cap_thinking") return "Out of room to think. Asking again with a larger limit";
+  if (reason === "output_cap_tool_call") return "Out of room for a tool call. Asking again with a larger limit";
   return "Reply interrupted. Asking again";
 }
 

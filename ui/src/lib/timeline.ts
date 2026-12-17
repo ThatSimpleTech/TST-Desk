@@ -238,18 +238,22 @@ function trimEntry(event: ContextCompacted, trigger: keyof typeof TRIM_PREVIEWS)
 }
 
 /** Why the daemon took a half-written reply back (TD-5159, TD-5175, TD-5183,
- *  TD-5233). */
+ *  TD-5233, TD-5461). */
 function retractTitle(reason: string): string {
   if (reason === "stream_interrupted") return "Reply cut off";
   if (reason === "reply_guarded") return "Reply guard cut the reply";
   if (reason === "output_cap_thinking") return "Thinking used the output limit";
+  if (reason === "output_cap_tool_call") return "Tool call ran past the output limit";
   return "Provider went quiet";
 }
 
 /** What the daemon does next. A reply that spent the output limit thinking
- *  wrote no answer to withdraw; its retry gets a larger limit (TD-5233). */
+ *  wrote no answer to withdraw; its retry gets a larger limit (TD-5233), as
+ *  does one cut inside a tool call (TD-5461). */
 function retractPreview(reason: string): string {
-  if (reason === "output_cap_thinking") return "Asking again with a larger output limit.";
+  if (reason === "output_cap_thinking" || reason === "output_cap_tool_call") {
+    return "Asking again with a larger output limit.";
+  }
   return "The partial reply was withdrawn; asking again.";
 }
 

@@ -2794,7 +2794,8 @@ class AssistantRetract(DaemonEvent):
     goes for a reply the endpoint cut off (``stream_interrupted``,
     TD-5183), one the reply guard cut (``reply_guarded``, TD-5175), and
     one that spent the whole output cap thinking and is asked again with
-    a larger cap (``output_cap_thinking``, TD-5233). Every
+    a larger cap (``output_cap_thinking``, TD-5233), or stopped there
+    inside a tool call (``output_cap_tool_call``, TD-5461). Every
     ``assistant_delta`` and ``assistant_reasoning`` carrying this
     ``response_id`` is no longer part of the reply: a client removes it,
     and the retry streams under a new id. Nothing else on the row goes:
