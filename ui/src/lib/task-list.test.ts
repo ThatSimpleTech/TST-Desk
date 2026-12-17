@@ -156,6 +156,27 @@ describe("Plan pane", () => {
 		expect(target.querySelector("button")).toBeNull();
 	});
 
+	it("heads the list with the agent's goal (TD-5466)", () => {
+		focus("s1");
+		emit({
+			type: "task_list",
+			session_id: "s1",
+			items: PLAN,
+			goal: { request: "Old dates parse", quality: "All date tests pass", check: "pytest" },
+			seq: 6,
+		} as DaemonEventUnion);
+		component = mount(PlanPane, { target });
+		flushSync();
+
+		const goal = target.querySelector('dl[aria-label="Goal"]');
+		expect(goal?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+			"Goal Old dates parse Top quality All date tests pass Checked by pytest",
+		);
+		emit(taskList("s1", PLAN, 7));
+		flushSync();
+		expect(target.querySelector('dl[aria-label="Goal"]')).toBeNull();
+	});
+
 	it("follows each update and keeps another chat's list out", () => {
 		focus("s1");
 		emit(taskList("s2", PLAN));

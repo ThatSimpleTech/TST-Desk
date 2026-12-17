@@ -156,6 +156,8 @@
 						<CheckFold check={part.check} />
 					{:else if part.kind === "todo"}
 						<TodoNoteRow note={part.todo} />
+					{:else if part.kind === "goal"}
+						<TodoNoteRow goal={part.goal} />
 					{:else if part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an

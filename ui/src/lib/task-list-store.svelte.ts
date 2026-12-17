@@ -8,18 +8,26 @@
 // the newest `plan_pinned` is the pinned plan.
 
 import { onEvent } from "./connection-status.svelte.js";
-import type { DaemonEventUnion, TaskListItem } from "./protocol";
+import type { DaemonEventUnion, TaskListItem, WorkGoal } from "./protocol";
 import { showRightPane } from "./right-pane.svelte.js";
 import { session } from "./session-status.svelte.js";
 
 export const taskLists = $state({ bySession: {} as Record<string, TaskListItem[]> });
 export const pinnedPlans = $state({ bySession: {} as Record<string, string> });
+/** The goal heading each session's list (TD-5466), from its newest `task_list`. */
+export const workGoals = $state({ bySession: {} as Record<string, WorkGoal | null> });
 
 const NONE: readonly TaskListItem[] = [];
 
 export function taskListFor(sessionId: string | null): readonly TaskListItem[] {
 	if (sessionId === null) return NONE;
 	return taskLists.bySession[sessionId] ?? NONE;
+}
+
+/** The goal heading this session's list, or null (TD-5466). */
+export function workGoalFor(sessionId: string | null): WorkGoal | null {
+	if (sessionId === null) return null;
+	return workGoals.bySession[sessionId] ?? null;
 }
 
 /** The plan the person approved for this session, or "" (TD-5123). */
@@ -44,6 +52,7 @@ export function resetTaskLists(): void {
 	started = false;
 	taskLists.bySession = {};
 	pinnedPlans.bySession = {};
+	workGoals.bySession = {};
 }
 
 function reduce(event: DaemonEventUnion): void {
@@ -55,6 +64,7 @@ function reduce(event: DaemonEventUnion): void {
 	const hadList = (taskLists.bySession[event.session_id] ?? NONE).length > 0;
 	const items = event.items ?? [];
 	taskLists.bySession[event.session_id] = items;
+	workGoals.bySession[event.session_id] = event.goal ?? null;
 	// A new list opens the Plan pane, as Grok's plan does. Later updates
 	// leave the pane where the user put it.
 	if (!hadList && items.length > 0 && event.session_id === session.sessionId) {

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 from pydantic import ValidationError
 
 from .compaction_text import is_fold, is_summary
-from .protocol import DaemonEvent, TaskList, TaskListItem
+from .protocol import DaemonEvent, TaskList, TaskListItem, TodoLoop, WorkGoal
 
 if TYPE_CHECKING:
     from .provider import ChatMessage
@@ -76,22 +76,37 @@ def progress(items: Sequence[TaskListItem]) -> str:
     return f"{text}, {blocked} blocked" if blocked else text
 
 
-def saved_text(items: Sequence[TaskListItem]) -> str:
+def saved_text(
+    items: Sequence[TaskListItem], goal: WorkGoal | None = None, *, changed: bool = False
+) -> str:
     """The tool result: what the model's list now is."""
     if not items:
         return "Task list cleared."
-    text = f"Task list saved: {progress(items)}.\n{render_tasks(items)}"
+    text = f"Task list saved: {progress(items)}.\n"
+    if goal is not None:
+        text += goal_text(goal) + "\n"
+        if changed:
+            text += "(The goal is new or changed; the user sees the change.)\n"
+    text += render_tasks(items)
     found = next_open(items)
     if found is not None:
         text += f"\nNext: {found[0]}. {found[1].content}"
     return text
 
 
-def pinned_text(items: Sequence[TaskListItem], review_round: int = 0) -> str:
+def goal_text(goal: WorkGoal) -> str:
+    """The goal as the model reads it (TD-5466): three labelled lines."""
+    return f"Goal: {goal.request}\nTop quality means: {goal.quality}\nChecked by: {goal.check}"
+
+
+def pinned_text(
+    items: Sequence[TaskListItem], review_round: int = 0, goal: WorkGoal | None = None
+) -> str:
     """The list as it rides at the end of every request (TD-5459).
 
     It follows any trim or fold, so the plan the model wrote is always in
-    view, with one line naming the next open item.
+    view, with one line naming the next open item. The goal heads it
+    (TD-5466).
     """
     head = f"Your todo list ({progress(items)}"
     head += f", review round {review_round})" if review_round else ")"
@@ -104,17 +119,23 @@ def pinned_text(items: Sequence[TaskListItem], review_round: int = 0) -> str:
         tail += ". Work it, and keep the list current with task_list."
     else:
         tail = "Every item is done or blocked."
-    return f"[Todo list, kept in view by TST Desk]\n{head}:\n{render_tasks(items)}\n{tail}"
+    top = "[Todo list, kept in view by TST Desk]\n"
+    if goal is not None:
+        top += goal_text(goal) + "\n"
+    return f"{top}{head}:\n{render_tasks(items)}\n{tail}"
 
 
-def carry_text(items: Sequence[TaskListItem]) -> str:
+def carry_text(items: Sequence[TaskListItem], goal: WorkGoal | None = None) -> str:
     """What a compaction carries for *items*; empty when there is no list."""
     if not items:
         return ""
-    return (
+    text = (
         f"Your task list as of this summary ({progress(items)}). "
-        "Keep working from it; a later task_list call replaces it.\n" + render_tasks(items)
+        "Keep working from it; a later task_list call replaces it.\n"
     )
+    if goal is not None:
+        text += goal_text(goal) + "\n"
+    return text + render_tasks(items)
 
 
 def fold_summary(session: Session) -> str:
@@ -123,15 +144,20 @@ def fold_summary(session: Session) -> str:
     The task list as ``carry_text`` writes it, or a line saying there is
     none, so the model knows to write one if work is left.
     """
-    return carry_text(session.task_list) or (
+    return carry_text(session.task_list, session.work_goal) or (
         "You kept no task list. If work is left, write one with task_list."
     )
 
 
-async def set_task_list(session: Session, items: Sequence[TaskListItem]) -> None:
-    """Replace the session's list and log it."""
+async def set_task_list(
+    session: Session, items: Sequence[TaskListItem], goal: WorkGoal | None = None
+) -> None:
+    """Replace the session's list and goal, and log them."""
     session.task_list = list(items)
-    await session.event_log.add(TaskList(session_id=session.id, items=list(items), seq=1))
+    session.work_goal = goal
+    await session.event_log.add(
+        TaskList(session_id=session.id, items=list(items), goal=goal, seq=1)
+    )
 
 
 def _one_line(value: object) -> str | None:
@@ -154,6 +180,36 @@ def item_from_call(task: dict[str, object]) -> TaskListItem:
             "check": _one_line(task.get("check")),
             "note": _one_line(task.get("note")),
         }
+    )
+
+
+def goal_from_call(goal: dict[str, object]) -> WorkGoal:
+    """The goal as a ``task_list`` call sent it, each part on one line (TD-5466).
+
+    Raises ``ValidationError``, ``KeyError`` or ``TypeError`` for a bad goal.
+    """
+    return WorkGoal.model_validate(
+        {
+            "request": _one_line(goal["request"]),
+            "quality": _one_line(goal["quality"]),
+            "check": _one_line(goal["check"]),
+        }
+    )
+
+
+async def note_goal_change(
+    session: Session, previous: WorkGoal | None, goal: WorkGoal | None
+) -> None:
+    """Log a goal the model wrote or changed, so it never drifts unseen (TD-5466)."""
+    if goal is None or goal == previous:
+        return
+    await session.event_log.add(
+        TodoLoop(
+            session_id=session.id,
+            kind="goal_set" if previous is None else "goal_changed",
+            goal=goal,
+            seq=1,
+        )
     )
 
 
@@ -198,7 +254,7 @@ async def follow_branch(session: Session) -> None:
     """
     items = branch_task_list(session.conversation, session.task_list)
     if items != session.task_list:
-        await set_task_list(session, items)
+        await set_task_list(session, items, session.work_goal)
 
 
 def restore_task_list(session: Session, events: Sequence[DaemonEvent]) -> None:
@@ -206,6 +262,7 @@ def restore_task_list(session: Session, events: Sequence[DaemonEvent]) -> None:
     newest = next((e for e in reversed(events) if isinstance(e, TaskList)), None)
     if newest is not None:
         session.task_list = list(newest.items)
+        session.work_goal = newest.goal
 
 
 async def keep_task_list_visible(session: Session) -> None:
@@ -223,5 +280,10 @@ async def keep_task_list_visible(session: Session) -> None:
     if any(isinstance(e, TaskList) for e in session.event_log.all_events):
         return
     await session.event_log.add(
-        TaskList(session_id=session.id, items=list(session.task_list), seq=1)
+        TaskList(
+            session_id=session.id,
+            items=list(session.task_list),
+            goal=session.work_goal,
+            seq=1,
+        )
     )

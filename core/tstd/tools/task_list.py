@@ -18,6 +18,7 @@ TASK_LIST_MAX_ITEMS = 50
 TASK_CONTENT_MAX_CHARS = 200
 TASK_CHECK_MAX_CHARS = 300
 TASK_NOTE_MAX_CHARS = 500
+GOAL_PART_MAX_CHARS = 600
 
 #: ``off``: the description as it was before TD-5459, so that mode is today's app.
 _PLAIN = (
@@ -26,6 +27,12 @@ _PLAIN = (
     "every time; it replaces the last one. Keep one item in_progress at a time and mark it "
     "done as soon as it is finished. Send an empty list to clear it. The list stays in view "
     "when older turns are summarized."
+)
+
+_GOAL_FIRST = (
+    "Head the list with your goal (request, quality, check): until there is one, a write, an "
+    "edit, a shell command that is not a read, or a delegate comes back unrun. Leave goal out "
+    "to keep it; a change to it is shown to the user. "
 )
 
 _PLAN_FIRST = (
@@ -48,11 +55,15 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     "remind": _PLAIN
     + " TST Desk reminds you when a task with several steps has no list, or the list goes "
     "stale.",
-    "enforce": _PLAN_FIRST
+    "enforce": _GOAL_FIRST
+    + _PLAN_FIRST
     + _CHECKS
+    + "After a change, answer on your next reply's first line whether it brought the project "
+    "closer to the goal: closer, not closer or not sure, and why. "
     + "You cannot end the turn with items open; when all are done, review rounds re-run the "
     "checks until one finds nothing.",
-    "end_check": _PLAN_FIRST
+    "end_check": _GOAL_FIRST
+    + _PLAN_FIRST
     + _CHECKS
     + "When you first end the turn, you are asked once to check the work against the request.",
 }
@@ -65,6 +76,32 @@ TASK_LIST_TOOL = Tool(
     parameters={
         "type": "object",
         "properties": {
+            "goal": {
+                "type": "object",
+                "description": "Your goal. Leave it out to keep the current one.",
+                "properties": {
+                    "request": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": GOAL_PART_MAX_CHARS,
+                        "description": "The user's request, in your words.",
+                    },
+                    "quality": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": GOAL_PART_MAX_CHARS,
+                        "description": "What top quality means here.",
+                    },
+                    "check": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": GOAL_PART_MAX_CHARS,
+                        "description": "How it will be checked.",
+                    },
+                },
+                "required": ["request", "quality", "check"],
+                "additionalProperties": False,
+            },
             "tasks": {
                 "type": "array",
                 "maxItems": TASK_LIST_MAX_ITEMS,
@@ -115,12 +152,26 @@ def register_task_list_tool(registry: ToolRegistry) -> None:
 
 
 async def task_list(
-    *, session: object, tool_call_id: str = "", tasks: list[dict[str, object]]
+    *,
+    session: object,
+    tool_call_id: str = "",
+    tasks: list[dict[str, object]],
+    goal: dict[str, object] | None = None,
 ) -> str:
-    """Replace the session's task list with *tasks* and log it."""
+    """Replace the session's task list with *tasks* and log it.
+
+    *goal* replaces the goal (TD-5466); left out, the current one stays.
+    An empty list clears both.
+    """
     # Imported here: session -> tools would cycle.
     from ..session import Session
-    from ..task_list import item_from_call, saved_text, set_task_list
+    from ..task_list import (
+        goal_from_call,
+        item_from_call,
+        note_goal_change,
+        saved_text,
+        set_task_list,
+    )
 
     if not isinstance(session, Session):
         raise HandlerRefusal("task_list_unavailable", _UNAVAILABLE)
@@ -139,5 +190,16 @@ async def task_list(
             "task_list_invalid",
             f"A blocked item needs the reason in note (item {numbers}). Nothing was saved.",
         )
-    await set_task_list(session, items)
-    return saved_text(items)
+    try:
+        new_goal = goal_from_call(goal) if goal is not None else session.work_goal
+    except (ValidationError, KeyError, TypeError):
+        raise HandlerRefusal(
+            "task_list_invalid",
+            "The goal needs all three parts: request, quality and check. Nothing was saved.",
+        ) from None
+    if not items:
+        new_goal = None
+    previous = session.work_goal
+    await set_task_list(session, items, new_goal)
+    await note_goal_change(session, previous, new_goal)
+    return saved_text(items, new_goal, changed=new_goal is not None and new_goal != previous)

@@ -60,6 +60,7 @@ from .protocol import (
     TurnComplete,
     WorkerJobInfo,
     WorkerResult,
+    WorkGoal,
 )
 from .protocol import SessionState as SessionStateEvent
 from .protocol import ShellJobs as ShellJobsEvent
@@ -81,6 +82,7 @@ if TYPE_CHECKING:
     from .context.memory_loader import MemoryLoad
     from .cost import CostTracker, PriorSpend
     from .fallback import TurnBackups
+    from .goal_steps import TurnGoalSteps
     from .router import TierName, TierRouter
     from .scheduler.proposals import ParkedSchedule
     from .steering_proposals import ParkedSteering
@@ -555,6 +557,12 @@ class Session:
         # TD-5459: the running turn's todo loop, so each request can pin
         # the list with its review round. None between turns.
         self.todo_loop: TurnTodoLoop | None = None
+        # TD-5466: the running turn's goal steps, so each request can pin
+        # an open step question. None between turns.
+        self.goal_steps: TurnGoalSteps | None = None
+        # TD-5466: the goal the model wrote with its list. Calls that change
+        # the work wait for it; each changing step is compared with it.
+        self.work_goal: WorkGoal | None = None
         # TD-5161: the running turn's backup endpoints, so a tier_state the
         # daemon builds mid-turn (set_plan, set_tier) names the same model
         # as the loop's own report.

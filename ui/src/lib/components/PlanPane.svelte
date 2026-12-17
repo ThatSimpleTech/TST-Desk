@@ -6,7 +6,7 @@
 	import { machineNameFor } from '../machines.svelte.js';
 	import { session } from '../session-status.svelte.js';
 	import { progressLabel } from '../task-list';
-	import { pinnedPlanFor, taskListFor } from '../task-list-store.svelte.js';
+	import { pinnedPlanFor, taskListFor, workGoalFor } from '../task-list-store.svelte.js';
 	import { jobStateLabel, shellJobsFor } from '../shell-jobs-store.svelte.js';
 	import Markdown from './chat/Markdown.svelte';
 	import WorkersList from './WorkersList.svelte';
@@ -26,6 +26,8 @@
 	// TD-5122: the native loop's task list. Display only, so another
 	// computer's session shows its list too: the hub forwards the events.
 	let tasks = $derived(taskListFor(session.sessionId));
+	// TD-5466: the goal the agent wrote heads its list.
+	let goal = $derived(workGoalFor(session.sessionId));
 	// TD-5123: the plan the person approved to end plan mode, pinned.
 	let pinned = $derived(pinnedPlanFor(session.sessionId));
 	// TD-5137: the session's background shell jobs. The daemon owns them;
@@ -63,6 +65,16 @@
 		{/if}
 		{#if tasks.length > 0}
 			<section class="native" aria-label="Task list">
+				{#if goal !== null}
+					<dl class="goal" aria-label="Goal">
+						<dt>Goal</dt>
+						<dd>{goal.request}</dd>
+						<dt>Top quality</dt>
+						<dd>{goal.quality}</dd>
+						<dt>Checked by</dt>
+						<dd>{goal.check}</dd>
+					</dl>
+				{/if}
 				<p class="progress">Tasks · {progressLabel(tasks)}</p>
 				<TaskListView items={tasks} />
 			</section>
@@ -121,6 +133,20 @@
 		margin: 0;
 		color: var(--color-ink-muted);
 		font-size: var(--text-sm);
+	}
+	.goal {
+		margin: 0 0 var(--space-2);
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: var(--space-1) var(--space-2);
+		font-size: var(--text-sm);
+	}
+	.goal dt {
+		color: var(--color-ink-muted);
+	}
+	.goal dd {
+		margin: 0;
+		overflow-wrap: anywhere;
 	}
 	.jobs {
 		margin: 0;

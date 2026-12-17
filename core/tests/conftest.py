@@ -94,6 +94,19 @@ def _folder_trust_gate(
 
 
 @pytest.fixture(autouse=True)
+def _goal_gate(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The goal gate and step questions (TD-5466) run only in tests marked ``goal_gate``.
+
+    Every other test's scripted model writes, edits and runs commands with
+    no goal, as it did before the gate.
+    """
+    if request.node.get_closest_marker("goal_gate") is None:
+        from tstd.goal_steps import TurnGoalSteps
+
+        monkeypatch.setattr(TurnGoalSteps, "active", lambda self: False)
+
+
+@pytest.fixture(autouse=True)
 def _cu_gate_unbound() -> Iterator[None]:
     """No daemon's computer-use gate (CU-01) outlives its test."""
     yield

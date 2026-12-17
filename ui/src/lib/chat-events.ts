@@ -19,7 +19,7 @@ import { machineOf } from "./bridged-id";
 import type { DaemonEventUnion, SessionState, SessionSummary, TurnAttachment } from "./protocol";
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 import { checkFromEvent } from "./stop-check";
-import { todoFromEvent } from "./todo-loop";
+import { goalFromEvent, todoFromEvent } from "./todo-loop";
 import { chooseBoundSession, isTerminal } from "./session-binding";
 import { windowBindSessionId } from "./window-bind";
 
@@ -663,6 +663,14 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       const row = currentAssistant(ctx, eventMs(event));
       row.parts ??= [];
       row.parts.push({ kind: "todo", todo: todoFromEvent(event) });
+      return;
+    }
+    case "goal_check": {
+      // TD-5466: the agent's answer about a step or an item, on the reply.
+      if (event.session_id !== state.sessionId) return;
+      const row = currentAssistant(ctx, eventMs(event));
+      row.parts ??= [];
+      row.parts.push({ kind: "goal", goal: goalFromEvent(event) });
       return;
     }
     case "verify_started":

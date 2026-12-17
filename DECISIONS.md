@@ -22888,3 +22888,35 @@ on the next request when work began with no list or the list has not changed in 
 its own. A separate user message put a note between the results and a steer, and two user
 messages in a row are refused by some chat templates.
 
+## 2026-12-17 — TD-5466: the goal gate and the step comparison (Class B)
+
+**Decision:** The goal lives with the todo list (the model writes it with `task_list`) rather than
+reusing the user's `/goal` (TD-5124). `/goal` is the user's statement, judged by a second model
+when a turn ends; this goal is the model's own reading of the request, what top quality means and
+how it will be checked, and it must exist before any change. Both can be set at once.
+
+**Decision:** The step question rides on the step's last tool result and is answered on the first
+line of the next reply, so it costs no model call. A reply that does not answer has its calls
+returned unrun with the question, at most twice; the third time the step goes through and is
+recorded as `unanswered`, so a model that cannot follow the format does not stall the turn. The
+review that asked for the gate has put this limit to the owner; it stays until he rules.
+
+**Decision:** "Not closer" undoes from the session branch with the same restore the window's
+"Restore files" uses (TD-5125), from the log position just before the step, and leaves files the
+person edited by hand alone. Changes in the reply that answered are returned unrun, because they
+were planned on files that are now different. A shell command's own effects cannot be undone;
+only checkpointed files are.
+
+**Decision:** The gate and the questions are switched off for the rest of the test suite (a
+`goal_gate` marker opts in), as the folder trust gate is (SECUX2-01): hundreds of existing loop
+tests script a model that writes with no goal. `test_goal_steps.py` runs the gate with the whole
+loop.
+
+**Decision:** While a step question is open, reads and searches still run and are not counted;
+only changes come back unrun, and only a reply that tries a change or ends the turn counts toward
+the two asks. A live run on a hosted model showed why: it re-read the files it had just changed
+before answering, the gate sent those reads back, and two steps ended up `unanswered`. Reading is
+how the model checks, which is what the question asks it to rest its answer on. The open question
+also rides in the pinned block at the end of every request, the last thing the model reads; on
+that run, most first replies after a change carried tool calls and no text.
+

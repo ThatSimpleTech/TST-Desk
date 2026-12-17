@@ -1,9 +1,11 @@
 // The todo loop's steps on the reply they belong to (TD-5459). The daemon
 // sends a `todo_loop` event each time it asks for a list, sends the model
-// back to an open item, starts or ends a review round, or pauses the turn.
+// back to an open item, starts or ends a review round, or pauses the turn,
+// and when the agent writes or changes its goal (TD-5466). A `goal_check`
+// event is the agent's answer about a step or an item against that goal.
 
-import type { TodoNote } from "./chat-message";
-import type { TodoLoop } from "./protocol";
+import type { GoalNote, TodoNote } from "./chat-message";
+import type { GoalCheck, TodoLoop } from "./protocol";
 
 export function todoFromEvent(event: TodoLoop): TodoNote {
   return {
@@ -11,7 +13,46 @@ export function todoFromEvent(event: TodoLoop): TodoNote {
     round: event.round ?? 0,
     openItems: event.open_items ?? 0,
     nextItem: event.next_item ?? null,
+    goal: event.goal ?? null,
   };
+}
+
+export function goalFromEvent(event: GoalCheck): GoalNote {
+  return {
+    scope: event.scope,
+    answer: event.answer,
+    reason: event.reason ?? null,
+    item: event.item ?? null,
+    kept: event.kept ?? false,
+    undone: event.undone ?? [],
+    undoNote: event.undo_note ?? null,
+  };
+}
+
+function why(note: GoalNote): string {
+  return note.reason ? `: ${note.reason}` : "";
+}
+
+/** The answer's one line. */
+export function goalLabel(note: GoalNote): string {
+  if (note.answer === "unanswered") {
+    return note.scope === "step"
+      ? "Step not compared with the goal: the agent did not answer"
+      : "Finished items not checked against the goal: the agent did not answer";
+  }
+  if (note.scope === "item") {
+    const name = note.item ? `“${note.item}”` : "Item";
+    if (note.answer === "closer") return `${name} meets the goal${why(note)}`;
+    if (note.answer === "not_closer") return `${name} falls short, reopened${why(note)}`;
+    return `${name} not sure, reopened to check${why(note)}`;
+  }
+  if (note.answer === "closer") return `Step brought it closer to the goal${why(note)}`;
+  if (note.answer === "not_sure") return `Step not checked yet; the check runs next${why(note)}`;
+  if (note.kept) return `Step not closer, kept${why(note)}`;
+  if (note.undone.length > 0) {
+    return `Step not closer, undone: ${note.undone.join(", ")}${why(note)}`;
+  }
+  return `Step not closer${note.undoNote ? `; nothing undone (${note.undoNote})` : ""}${why(note)}`;
 }
 
 function items(n: number): string {
@@ -33,5 +74,9 @@ export function todoLabel(note: TodoNote): string {
       return `Review round ${note.round} found nothing to fix`;
     case "paused":
       return `Paused: the agent stopped twice with ${items(note.openItems)} open`;
+    case "goal_set":
+      return note.goal ? `Goal set: ${note.goal.request}` : "Goal set";
+    case "goal_changed":
+      return note.goal ? `Goal changed: ${note.goal.request}` : "Goal changed";
   }
 }

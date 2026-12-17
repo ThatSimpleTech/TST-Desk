@@ -3558,19 +3558,42 @@ class TaskListItem(BaseModel):
     note: str | None = Field(default=None, max_length=500)
 
 
+class WorkGoal(BaseModel):
+    """The goal the model wrote for its work (TD-5466), heading its task list.
+
+    ``request`` is the user's request in the model's words, ``quality`` what
+    top quality means for this task, and ``check`` how it will be checked.
+    """
+
+    request: str = Field(min_length=1, max_length=600)
+    quality: str = Field(min_length=1, max_length=600)
+    check: str = Field(min_length=1, max_length=600)
+
+
 class TaskList(DaemonEvent):
     """The session's whole task list, after a ``task_list`` call (TD-5122).
 
     The native loop's counterpart of ``grok_plan``. Each event carries the
     full list, so the newest one is the truth; an empty list clears it.
+    ``goal`` is the goal that heads it (TD-5466), ``None`` before one is
+    written and from an older daemon.
     """
 
     type: Literal["task_list"] = "task_list"
     session_id: str
     items: list[TaskListItem] = Field(default_factory=list, max_length=50)
+    goal: WorkGoal | None = None
 
 
-TodoLoopKind = Literal["list_asked", "sent_back", "review_started", "review_clean", "paused"]
+TodoLoopKind = Literal[
+    "list_asked",
+    "sent_back",
+    "review_started",
+    "review_clean",
+    "paused",
+    "goal_set",
+    "goal_changed",
+]
 
 
 class TodoLoop(DaemonEvent):
@@ -3582,7 +3605,9 @@ class TodoLoop(DaemonEvent):
     or blocked, so review round ``round`` began. ``review_clean``: that
     round added nothing, so the turn ends. ``paused``: the model ended
     twice in a row with items open and nothing done in between, so the
-    turn waits for the user.
+    turn waits for the user. ``goal_set`` and ``goal_changed`` (TD-5466):
+    the model wrote its goal, or changed it, and ``goal`` is the new one,
+    so a goal never drifts out of the user's sight.
     """
 
     type: Literal["todo_loop"] = "todo_loop"
@@ -3591,6 +3616,33 @@ class TodoLoop(DaemonEvent):
     round: int = Field(default=0, ge=0)
     open_items: int = Field(default=0, ge=0)
     next_item: str | None = Field(default=None, max_length=200)
+    goal: WorkGoal | None = None
+
+
+GoalAnswer = Literal["closer", "not_closer", "not_sure", "unanswered"]
+
+
+class GoalCheck(DaemonEvent):
+    """The model answered whether its work brought the project closer to its goal (TD-5466).
+
+    ``scope``: ``step`` after a step that changed the work, ``item`` after
+    it marked an item done. ``answer`` is ``closer`` (for an item: it meets
+    the goal's bar), ``not_closer``, ``not_sure``, or ``unanswered`` when
+    the model did not answer after being asked again. ``reason`` is the
+    model's why. A ``not_closer`` step is undone from its checkpoint unless
+    ``kept`` (the model said why it stays): ``undone`` lists the files put
+    back, and ``undo_note`` says why nothing was undone (no checkpoints).
+    """
+
+    type: Literal["goal_check"] = "goal_check"
+    session_id: str
+    scope: Literal["step", "item"]
+    answer: GoalAnswer
+    reason: str | None = Field(default=None, max_length=500)
+    item: str | None = Field(default=None, max_length=200)
+    kept: bool = False
+    undone: list[str] = Field(default_factory=list, max_length=200)
+    undo_note: str | None = Field(default=None, max_length=300)
 
 
 ShellJobStatus = Literal["running", "exited", "stopped", "lost"]
@@ -6234,6 +6286,7 @@ DaemonEventT = Annotated[
     | ContextUsage
     | TaskList
     | TodoLoop
+    | GoalCheck
     | ShellJobs
     | WorktreeState
     | StopCheck
@@ -6536,6 +6589,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "context_usage",
         "task_list",
         "todo_loop",
+        "goal_check",
         "shell_jobs",
         "worktree_state",
         "stop_check",
