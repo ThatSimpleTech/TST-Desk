@@ -16355,3 +16355,13 @@ Compaction cuts only between user turns, and inside a turn the loop only trims, 
 - [x] Tests: `test_turn_fold.py` (the point and the setting, the coming-fold note, the fold's shape, several results per call, mid-turn messages, images, a second fold, too little to fold, off, a small window, history, save and load, branches, and a 40-step turn through the loop), `timeline.test.ts` and `protocol.test.ts` (the row and the fixture). Breaking each rule fails them.
 
 **Size:** 5 · **Status:** Done
+
+### TD-5467 — Every model is told to reply in the user's language
+
+A chat on a hosted model drifted out of the user's language deep into a long turn: one reply came back in another language, and then several in a row, though the model's own thinking stayed in the user's. TST Desk's base prompt never said which language to reply in, so nothing pulled the model back.
+
+- [x] The base system prompt (block 1) says: "Reply in the language the user writes in, even deep into a long task." Every tier and the delegate worker get it, and it sits in the stable prefix, so it costs no cache rebuild.
+- [x] The spec's prompt-assembly section names it.
+- [x] Tests: `test_prompt.py` (brain, worker and validator prompts carry the line once, in the prefix). Rewording the line fails them.
+
+**Size:** 1 · **Status:** Done
