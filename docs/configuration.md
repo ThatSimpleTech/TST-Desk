@@ -2706,6 +2706,13 @@ cost meter, the audit trail, and the spend cap. Nothing verifies them against yo
 a wrong number here buys you a wrong cap, not an error. A preset priced at zero (the `local`
 and `vllm` presets) honestly reports a cost of zero.
 
+**A price change reaches chats that are already open (TD-5468).** Unlike the other tier
+settings, which an open chat keeps until it switches entries or the app restarts, a new price
+(or `free`) applies to the next call in every open chat at once, a running turn included. Each
+call is priced for the model and endpoint it went to, by the chat's own entry first, so two
+entries that price the same model differently each keep their own. Calls already recorded keep
+the cost they had, and a call recorded as unpriced stays counted that way.
+
 **`context_window` is a compaction budget; `max_output_tokens` is also the output cap.**
 `context_window` is never sent. `max_output_tokens` is sent as `max_tokens` on the turn, the
 progress check and a delegated worker's requests (TD-5008); the validator review, the supervisor

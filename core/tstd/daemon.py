@@ -2167,6 +2167,22 @@ class Daemon:
         self.workspace_trust.sandbox_default = self.config.sandbox.default
         self._slug_snapshot = _snapshot_slugs(self.config)
         self._drop_provider_clients()
+        self._reprice_open_sessions()
+
+    def _reprice_open_sessions(self) -> None:
+        """Open chats price their next calls from the new catalog (TD-5468).
+
+        Only prices: a chat keeps the model, endpoint and other settings it
+        started with until the next preset switch or restart. A chat whose
+        entry was deleted is priced from the live one where it names the
+        same model.
+        """
+        for sess in self.session_registry.all_sessions():
+            tracker = sess.cost_tracker
+            if tracker is None:
+                continue
+            name = sess.preset if sess.preset in self.config.presets else self.config.active_preset
+            tracker.bind_prices(effective_config(self.config, name))
 
     def _reconnect_mcp(self) -> None:
         """Reload MCP servers in the background, if any were started."""
