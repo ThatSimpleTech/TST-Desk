@@ -3623,8 +3623,18 @@ export interface ContextCompacted extends DaemonEvent {
    *  left, and `dropped_messages` counts the results cleared (TD-5115).
    *  `size_refusal`: the model's host refused the request as too big, so
    *  the loop shrank it and sent it again; `dropped_messages` counts the
-   *  images removed, 0 when only the window was lowered (TD-5456). */
-  trigger?: "auto" | "manual" | "from_here" | "inflight_trim" | "clear_stale" | "size_refusal";
+   *  images removed, 0 when only the window was lowered (TD-5456).
+   *  `fold`: a long turn passed its fold point, so its older steps became
+   *  one note with the task list; `dropped_messages` counts the messages
+   *  folded away (TD-5460). */
+  trigger?:
+    | "auto"
+    | "manual"
+    | "from_here"
+    | "inflight_trim"
+    | "clear_stale"
+    | "size_refusal"
+    | "fold";
   guidance?: string | null;
 }
 

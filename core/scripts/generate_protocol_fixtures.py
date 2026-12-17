@@ -1374,6 +1374,17 @@ FIXTURES = {
         trigger="size_refusal",
         seq=18,
     ),
+    # A long turn folded its older steps into one note (TD-5460):
+    # dropped_messages counts the messages folded away.
+    "context_compacted_fold": ContextCompacted(
+        session_id="sess-1",
+        dropped_messages=212,
+        kept_messages=41,
+        tokens_before=203517,
+        tokens_after=61884,
+        trigger="fold",
+        seq=18,
+    ),
     "context_usage": ContextUsage(
         session_id="sess-1",
         tier="brain",

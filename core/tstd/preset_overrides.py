@@ -53,6 +53,7 @@ class CompactionOverride(_Partial):
     background_percent: int | None = Field(default=None, ge=0, le=99)
     reinject_files: int | None = Field(default=None, ge=0)
     reinject_tokens: int | None = Field(default=None, ge=0)
+    fold_at_tokens: int | None = Field(default=None, ge=0)
 
 
 class ClearToolResultsOverride(_Partial):

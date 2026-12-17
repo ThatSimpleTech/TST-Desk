@@ -673,6 +673,16 @@ describe("in-turn trim vs compaction (TD-5150)", () => {
     expect(row.preview.startsWith("Cleared earlier tool results")).toBe(true);
   });
 
+  it("a fold is a quiet row that leads with the messages folded and the tokens freed (TD-5460)", () => {
+    const row = eventToEntry(fixtures.context_compacted_fold as ContextCompacted)!;
+    expect(row.kind).toBe("trim");
+    expect(row.title).toBe("212 messages folded · 142k tokens freed");
+    expect(row.preview).toBe("Folded this turn's older steps · 203517 → 61884 tokens");
+    expect(row.details).toMatchObject({ folded_messages: 212, trigger: "fold" });
+    const one = eventToEntry(trim({ trigger: "fold", dropped_messages: 1 }))!;
+    expect(one.title.startsWith("1 message folded · ")).toBe(true);
+  });
+
   it("a too-big refusal is a quiet row that names the images removed (TD-5456)", () => {
     const row = eventToEntry(fixtures.context_compacted_size_refusal as ContextCompacted)!;
     expect(row.kind).toBe("trim");

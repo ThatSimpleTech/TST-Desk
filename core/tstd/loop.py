@@ -197,6 +197,7 @@ from .tools.delegate_named import with_named_workers, with_worker_mentions
 from .tools.dispatch import build_decision_request, canonicalize_path_fields
 from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
+from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
@@ -1313,6 +1314,7 @@ async def _reply_with_backups(
             overflow_retried=overflow_retried,
             max_prompt_images=config.computer_use.max_prompt_images,
             clear_policy=config.clear_tool_results,
+            fold_at_tokens=config.compaction.fold_at_tokens,
         )
         reply = await _stream_turn_reply(
             provider,
@@ -1807,12 +1809,14 @@ async def _fit_prompt(
     overflow_retried: bool,
     max_prompt_images: int,
     clear_policy: ClearToolResultsConfig,
+    fold_at_tokens: int,
 ) -> None:
     """Bring the prompt *messages* make within the tier's budget, in place.
 
     Stale tool results first (TD-5115), then compaction (TD-405), then
-    in-turn elision (TD-4839), each announced on the timeline, then the
-    gauge and the image cap. Run before every model call, and again when
+    the fold of a long turn's older steps (TD-5460), then in-turn elision
+    (TD-4839), each announced on the timeline, then the gauge and the
+    image cap. Run before every model call, and again when
     a message sent mid-turn has just joined the prompt (TD-5112), so its
     tokens are counted too.
     """
@@ -1873,6 +1877,18 @@ async def _fit_prompt(
     # this turn runs, so the turn that reaches it does not wait (TD-5128).
     if summarizer is not None:
         summarizer.prefetch(messages, tier_cfg, counter, tool_definitions)
+
+    # A long turn folds its older steps into one note with its task list
+    # (TD-5460), long before the in-turn trim below would start.
+    await fold_long_turn(
+        session,
+        messages,
+        tier,
+        tier_cfg,
+        counter,
+        tool_definitions,
+        fold_at_tokens=fold_at_tokens,
+    )
 
     # In-flight tool results sit past the compaction cut (TD-4839).
     # Once the prompt is over the same budget, or half of it
@@ -2410,6 +2426,8 @@ async def agent_loop(
         # A stop that landed as the previous turn sealed must not abort
         # this one. A stop after this line belongs to this turn.
         session.acknowledge_stop_turn()
+        # TD-5460: a turn folds its own older steps; nothing carries over.
+        session.turn_fold = FoldState()
         # TD-5118: this turn's ``tst run`` rules, None for any other turn.
         session.run_permissions = queued.run_permissions
         # TD-5112: a message sent from here to turn_complete joins this
@@ -2913,6 +2931,7 @@ async def agent_loop(
                 overflow_retried=overflow_retried,
                 max_prompt_images=config.computer_use.max_prompt_images,
                 clear_policy=config.clear_tool_results,
+                fold_at_tokens=config.compaction.fold_at_tokens,
             )
 
             log.info(
@@ -3120,6 +3139,7 @@ async def agent_loop(
                         overflow_retried=overflow_retried,
                         max_prompt_images=config.computer_use.max_prompt_images,
                         clear_policy=config.clear_tool_results,
+                        fold_at_tokens=config.compaction.fold_at_tokens,
                     )
 
             # 2d. Call provider (streaming). Only this call teaches the

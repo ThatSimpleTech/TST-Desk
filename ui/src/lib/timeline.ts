@@ -217,6 +217,29 @@ function sizeRefusalEntry(event: ContextCompacted): TimelineEntry {
   };
 }
 
+/** A long turn passed its fold point (TD-5460): its older steps became one
+ *  note with the task list, and the latest steps stayed word for word. It
+ *  can happen several times in one long turn, so it is the same quiet row
+ *  as a trim, numbers first: the messages folded away and the tokens freed. */
+function foldEntry(event: ContextCompacted): TimelineEntry {
+  const folded = event.dropped_messages;
+  const freed = Math.max(0, event.tokens_before - event.tokens_after);
+  return {
+    id: `trim:${event.seq}`,
+    kind: "trim",
+    seq: event.seq,
+    title: `${folded} ${folded === 1 ? "message" : "messages"} folded · ${formatTokens(freed)} tokens freed`,
+    preview: `Folded this turn's older steps · ${event.tokens_before} → ${event.tokens_after} tokens`,
+    details: {
+      folded_messages: folded,
+      tokens_before: event.tokens_before,
+      tokens_after: event.tokens_after,
+      kept_messages: event.kept_messages,
+      trigger: "fold",
+    },
+  };
+}
+
 function trimEntry(event: ContextCompacted, trigger: keyof typeof TRIM_PREVIEWS): TimelineEntry {
   const results = event.dropped_messages;
   const freed = Math.max(0, event.tokens_before - event.tokens_after);
@@ -391,6 +414,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
       const trigger = event.trigger ?? "auto";
       if (trigger === "inflight_trim" || trigger === "clear_stale") return trimEntry(event, trigger);
       if (trigger === "size_refusal") return sizeRefusalEntry(event);
+      if (trigger === "fold") return foldEntry(event);
       const guidance = event.guidance ?? null;
       const counts = `${event.tokens_before} → ${event.tokens_after} tokens (${event.dropped_messages} dropped)`;
       return {

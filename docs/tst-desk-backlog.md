@@ -16339,3 +16339,19 @@ The checkpointer's design keeps untracked paths a `.gitignore` matches out of th
 - [x] Tests: `test_checkpoint_ignored.py` (ignored only, mixed, tracked and matched, pre-image, a later real write, a real failure). `test_git_no_filters.py`'s git-add-shape test now expects the skip, not an error. Dropping the filter fails four of the new tests; judging tracked files as ignored fails the tracked one.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5460 — A long turn folds its older steps into its task list
+
+Compaction cuts only between user turns, and inside a turn the loop only trims, once the prompt reaches the compaction budget (812K tokens on a 1M window). One request that ran 9.5 hours as a single turn re-sent a median of 427K tokens on each of its 1,831 calls; with the reply length held equal, replies past 600K came about 1.7 times slower than under 200K, and short replies took about three times as long.
+
+- [x] Once a running turn's prompt estimate passes the fold point, its older steps become one note after the turn's own messages, and the latest steps stay word for word (up to 12, at least 2, within half the fold point). A step runs from one assistant message to the next, so a call is never parted from its results.
+- [x] The note carries the task list (`task_list.fold_summary`), the plan the user approved, what the model wrote along the way (cut to fit) and the files the folded steps read or changed, by path. Folded images go.
+- [x] The person's mid-turn messages are never folded: they stay whole, in order, between the request and the note, so history and editing a message keep their numbering. A done-check's feedback folds.
+- [x] The fold point is `compaction.fold_at_tokens` (default 200,000; a model can override it), or half the compaction budget when that is lower. `0` turns folding off. It is in Settings → Configuration → Compaction with help text.
+- [x] On the call that first reaches 90% of the fold point, the newest tool result tells the model a fold is coming, so it can note what it needs in its task list. A fold needs four older steps worth a quarter of the fold point, so it never repeats for a small gain. A later fold of the same turn replaces the note and keeps what it held.
+- [x] Each fold is a `context_compacted` event with the new trigger `fold` and a log line (tokens before and after, steps folded); the activity pane shows a quiet row with the messages folded and the tokens freed.
+- [x] The note is no compaction summary: it stands for no user turn, history does not show it, it survives a save and load, and `branch_task_list` keeps the current list past it.
+- [x] The trigger is the app's own estimate, which the gauge shows; its calibration already ignores calls that carry an image, so the smaller prompt counts some hosts report for them do not delay a fold.
+- [x] Tests: `test_turn_fold.py` (the point and the setting, the coming-fold note, the fold's shape, several results per call, mid-turn messages, images, a second fold, too little to fold, off, a small window, history, save and load, branches, and a 40-step turn through the loop), `timeline.test.ts` and `protocol.test.ts` (the row and the fixture). Breaking each rule fails them.
+
+**Size:** 5 · **Status:** Done

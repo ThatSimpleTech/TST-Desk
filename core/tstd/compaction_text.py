@@ -36,6 +36,9 @@ _CARRY_MARK = f"\n\n{_CARRY_HEADER}\n"
 # The files read again after compaction go under this line (TD-5128).
 _FILES_HEADER = "[Recent files, read again after compaction]"
 _FILES_MARK = f"\n\n{_FILES_HEADER}\n"
+# A long turn's older steps, folded inside the turn into one note (TD-5460).
+# Not a summary: compaction counts no user turn in it.
+FOLD_HEADER = "[Earlier steps of this turn folded]"
 
 
 def guidance_terms(guidance: str) -> frozenset[str]:
@@ -54,6 +57,11 @@ def summary_header(turns: int, guidance: str = "") -> list[str]:
 def is_summary(message: ChatMessage) -> bool:
     """True when *message* is a compaction summary."""
     return message.role == "system" and content_as_text(message.content).startswith(_SUMMARY_HEADER)
+
+
+def is_fold(message: ChatMessage) -> bool:
+    """True when *message* is the note a long turn's older steps folded into (TD-5460)."""
+    return message.role == "system" and content_as_text(message.content).startswith(FOLD_HEADER)
 
 
 def compose(core: str, carry: str = "", files: str = "") -> str:

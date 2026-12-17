@@ -70,6 +70,7 @@ from .reply_limit import ReplyLimits
 from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
+from .turn_fold import FoldState
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
@@ -543,6 +544,10 @@ class Session:
         # TD-5461: a raised output cap that came back with an answer, per
         # model; later calls to that model start there.
         self.reply_limits = ReplyLimits()
+
+        # TD-5460: how far the running turn has folded its older steps.
+        # The loop starts a fresh one with each turn.
+        self.turn_fold = FoldState()
         # TD-5122: the model's task list (``task_list`` tool). Carried into
         # every compaction summary; rebuilt from the log on revive.
         self.task_list: list[TaskListItem] = []

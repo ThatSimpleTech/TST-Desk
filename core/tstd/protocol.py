@@ -3494,7 +3494,11 @@ class ContextCompacted(DaemonEvent):
     request as too big, so the loop shrank it before sending it again.
     ``dropped_messages`` counts the images removed (0 when only the
     window was lowered), ``kept_messages`` is every message, and the
-    tokens are the text estimate before and after."""
+    tokens are the text estimate before and after.
+    ``trigger: "fold"`` (TD-5460): a long turn passed its fold point, so
+    its older steps became one note with the task list and the latest
+    steps stayed word for word.  ``dropped_messages`` counts the messages
+    folded away and ``kept_messages`` is every message left."""
 
     type: Literal["context_compacted"] = "context_compacted"
     session_id: str
@@ -3506,9 +3510,10 @@ class ContextCompacted(DaemonEvent):
     #: the gauge (``manual``), or "Summarize from here" (``from_here``).
     #: ``inflight_trim`` is the in-turn tool-result trim (TD-5150),
     #: ``clear_stale`` the clearing of earlier turns' results (TD-5115),
-    #: and ``size_refusal`` the shrink after a "too big" refusal (TD-5456).
+    #: ``size_refusal`` the shrink after a "too big" refusal (TD-5456),
+    #: and ``fold`` a long turn's older steps folded into one note (TD-5460).
     trigger: Literal[
-        "auto", "manual", "from_here", "inflight_trim", "clear_stale", "size_refusal"
+        "auto", "manual", "from_here", "inflight_trim", "clear_stale", "size_refusal", "fold"
     ] = "auto"
     guidance: str | None = None
 

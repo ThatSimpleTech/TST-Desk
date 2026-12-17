@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 
-from .compaction_text import is_summary
+from .compaction_text import is_fold, is_summary
 from .protocol import DaemonEvent, TaskList, TaskListItem
 
 if TYPE_CHECKING:
@@ -58,6 +58,17 @@ def carry_text(items: Sequence[TaskListItem]) -> str:
     )
 
 
+def fold_summary(session: Session) -> str:
+    """What a long turn's fold note keeps of the plan (TD-5460).
+
+    The task list as ``carry_text`` writes it, or a line saying there is
+    none, so the model knows to write one if work is left.
+    """
+    return carry_text(session.task_list) or (
+        "You kept no task list. If work is left, write one with task_list."
+    )
+
+
 async def set_task_list(session: Session, items: Sequence[TaskListItem]) -> None:
     """Replace the session's list and log it."""
     session.task_list = list(items)
@@ -75,13 +86,14 @@ def branch_task_list(
     """The list as the branch *conversation* left it (TD-5161).
 
     The newest ``task_list`` call the branch made and saved wins. A branch
-    whose newest record is a compaction summary keeps *current*: the
-    summary carried a list this module does not parse back. A branch with
-    neither never made a list, so it has none.
+    whose newest record is a compaction summary, or a long turn's fold
+    note (TD-5460), keeps *current*: the note carried a list this module
+    does not parse back. A branch with neither never made a list, so it
+    has none.
     """
     results = {m.tool_call_id: m for m in conversation if m.role == "tool"}
     for message in reversed(conversation):
-        if is_summary(message):
+        if is_summary(message) or is_fold(message):
             return list(current)
         for call in reversed(message.tool_calls or []):
             fn = call.function
