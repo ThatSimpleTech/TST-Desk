@@ -1973,6 +1973,47 @@ class GetAuditRows(ClientMessage):
     page_size: int = Field(default=100, ge=1, le=MAX_PAGE_SIZE)
 
 
+class BrowserLoginsList(ClientMessage):
+    """List the browser's saved logins: site, address, username (TD-5472).
+
+    Loopback-only, like the import that fills it. Answered with ``browser_logins``.
+    Never a password: those stay in the keychain.
+    """
+
+    type: Literal["browser_logins_list"] = "browser_logins_list"
+
+
+class BrowserLoginsImport(ClientMessage):
+    """Import a password manager's CSV export into the keychain (TD-5472).
+
+    *path* is a file on this computer, picked in the window. Each login is
+    its own keychain item; nothing of it is logged. Answered with
+    ``browser_logins`` carrying ``imported``, ``skipped`` and ``import_path``.
+    """
+
+    type: Literal["browser_logins_import"] = "browser_logins_import"
+    path: str = Field(min_length=1)
+
+
+class BrowserLoginRemove(ClientMessage):
+    """Forget one saved login: its keychain item and its index row (TD-5472)."""
+
+    type: Literal["browser_login_remove"] = "browser_login_remove"
+    site: str = Field(min_length=1)
+    username: str
+
+
+class BrowserImportFileDelete(ClientMessage):
+    """Delete an export file this daemon imported: it holds passwords in plain text (TD-5472).
+
+    Only a path a ``browser_logins_import`` read since the daemon started.
+    Answered with ``browser_import_file_deleted``.
+    """
+
+    type: Literal["browser_import_file_delete"] = "browser_import_file_delete"
+    path: str = Field(min_length=1)
+
+
 class ExportAudit(ClientMessage):
     """Write the filtered audit rows, headed by the chain check, to a file (TD-5421).
 
@@ -3029,6 +3070,10 @@ class ApprovalRequest(DaemonEvent):
     summary: str
     reason: str
     proposed_always_allow: PolicyRuleSummary | None = None
+    # TD-5471: the card's own Always allow offer, when it is not a workspace
+    # rule: "Always allow on <site>" for a signed-in site, which Always
+    # allow adds to the browser's global site list.
+    always_allow_label: str | None = None
     # TD-5294: for a shell call, what it would run in. None: not a shell
     # call, or an autonomy run (its own container).
     sandbox: ApprovalSandbox | None = None
@@ -5325,6 +5370,40 @@ class AuditRows(DaemonEvent):
     sources: list[str] = Field(default_factory=list)
 
 
+class BrowserLoginRow(BaseModel):
+    """One saved login as the window lists it. Never a password (TD-5472)."""
+
+    site: str
+    url: str
+    username: str
+
+
+class BrowserLogins(DaemonEvent):
+    """The saved logins, answering the three login messages (TD-5472).
+
+    After an import, ``imported`` and ``skipped`` count its rows and
+    ``import_path`` names the file, so the window can offer to delete it.
+    """
+
+    type: Literal["browser_logins"] = "browser_logins"
+    seq: int = 1
+    logins: list[BrowserLoginRow] = Field(default_factory=list)
+    imported: int | None = None
+    skipped: int | None = None
+    import_path: str | None = None
+    error: str | None = None
+
+
+class BrowserImportFileDeleted(DaemonEvent):
+    """Answer to ``browser_import_file_delete`` (TD-5472)."""
+
+    type: Literal["browser_import_file_deleted"] = "browser_import_file_deleted"
+    seq: int = 1
+    path: str
+    ok: bool
+    error: str | None = None
+
+
 class AuditExported(DaemonEvent):
     """Response to ``export_audit`` (TD-5421): where the file landed and its chain check."""
 
@@ -6083,6 +6162,10 @@ class CodeFeed(DaemonEvent):
 
 ClientMessageT = Annotated[
     Hello
+    | BrowserLoginsList
+    | BrowserLoginsImport
+    | BrowserLoginRemove
+    | BrowserImportFileDelete
     | Pair
     | OpenWorkspace
     | UserMessage
@@ -6253,6 +6336,8 @@ ClientMessageT = Annotated[
 
 DaemonEventT = Annotated[
     Ready
+    | BrowserLogins
+    | BrowserImportFileDeleted
     | SessionState
     | ConversationReset
     | FilesRestorePreview
@@ -6386,6 +6471,10 @@ _daemon_event_adapter: TypeAdapter[DaemonEventT] = TypeAdapter(DaemonEventT)
 _KNOWN_CLIENT_TYPES = frozenset(
     {
         "hello",
+        "browser_logins_list",
+        "browser_logins_import",
+        "browser_login_remove",
+        "browser_import_file_delete",
         "pair",
         "open_workspace",
         "user_message",
@@ -6556,6 +6645,8 @@ _KNOWN_CLIENT_TYPES = frozenset(
 _KNOWN_EVENT_TYPES = frozenset(
     {
         "ready",
+        "browser_logins",
+        "browser_import_file_deleted",
         "session_state",
         "conversation_reset",
         "files_restore_preview",

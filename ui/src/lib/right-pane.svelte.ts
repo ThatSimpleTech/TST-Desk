@@ -13,6 +13,7 @@ export type RightPaneTab =
 	| "activity"
 	| "files"
 	| "work"
+	| "browser"
 	| "stack"
 	| "usage"
 	| "screen"

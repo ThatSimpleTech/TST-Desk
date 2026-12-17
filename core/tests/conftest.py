@@ -306,6 +306,10 @@ _KEYCHAIN_SEAMS = (
     "tstd.keychain.store_github_oauth",
     "tstd.keychain.delete_github_oauth",
     "tstd.keychain.github_oauth_is_stored",
+    # TD-5472: saved browser logins. Callers reach them through the module.
+    "tstd.keychain.store_browser_login",
+    "tstd.keychain.get_browser_login",
+    "tstd.keychain.delete_browser_login",
     # TD-5420: the audit integrity key. Callers reach it through the module.
     "tstd.keychain.get_audit_secret",
     "tstd.keychain.store_audit_secret",

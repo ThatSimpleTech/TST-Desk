@@ -17,7 +17,14 @@
 		type Place
 	} from '../approval-arming';
 	import Icon from './Icon.svelte';
-	import { alwaysAllowLabel, diffHeadline, isAlwaysAllowable, isDangerous, workerLine } from '../approval';
+	import {
+		alwaysAllowLabel,
+		alwaysAllowOffer,
+		diffHeadline,
+		isAlwaysAllowable,
+		isDangerous,
+		workerLine
+	} from '../approval';
 	import { alwaysAllow, approve, canDecide, deny } from '../approval-store.svelte.js';
 	import { approvalWaitCopy } from '../machines';
 	import { machineNameFor } from '../machines.svelte.js';
@@ -35,6 +42,7 @@
 	let dangerous = $derived(isDangerous(approval));
 	let alwaysAllowable = $derived(isAlwaysAllowable(approval));
 	let ruleLabel = $derived(alwaysAllowLabel(approval));
+	let offer = $derived(alwaysAllowOffer(approval));
 	// TD-5015: another computer's call waits for that computer to be reachable.
 	let waiting = $derived(canDecide(approval) ? null : approvalWaitCopy(machineNameFor(approval.sessionId) ?? ''));
 	let note = $state('');
@@ -204,10 +212,11 @@
 				<input
 					type="checkbox"
 					bind:checked={remember}
-					aria-label={`Always allow in this workspace: ${ruleLabel}`}
+					aria-label={approval.alwaysAllowText ?? `Always allow in this workspace: ${ruleLabel}`}
 				/>
-				<!-- TD-5281: never on a child's card; the daemon proposes no rule for one. -->
-				<span>Always allow in workspace</span>
+				<!-- TD-5281: never on a child's card; the daemon proposes no rule for one.
+				     TD-5471: a signed-in site's offer is the daemon's own words. -->
+				<span>{offer}</span>
 			</label>
 		{/if}
 		<div class="decide">

@@ -241,6 +241,9 @@ class Boundary:
             every call so turning plan mode on or off mid-turn counts. A
             delegate child shares its parent's classifier, so the child is
             judged by its parent's plan mode.
+        browser_asks: ``computer_use.browser_asks`` (TD-5471). Off, the
+            default, acting in the agent's own browser is Class A; on, it
+            asks like desktop actuation.
     """
 
     workspace_root: Path | None
@@ -251,6 +254,7 @@ class Boundary:
     read_guards: Callable[[], Sequence[str]] = field(default=lambda: (), compare=False)
     plan_mode: Callable[[], bool] = field(default=lambda: False, compare=False)
     interactive_web: bool = False
+    browser_asks: bool = False
 
 
 @dataclass(frozen=True)
@@ -285,6 +289,9 @@ class DecisionRequest:
         read_only: Copied from ``Tool.read_only``: an MCP tool the user
             listed in ``read_only_tools`` (TD-5123). Plan mode reads it
             for ``mcp:`` tools only.
+        signed_in_site: A browser action's site, set by the dispatcher
+            only when the person is signed in there and has not allowed it
+            for this chat or always (TD-5471). It asks once.
     """
 
     tool_name: str
@@ -298,6 +305,7 @@ class DecisionRequest:
     provenance: str | None = None
     has_path_host_metadata: bool = False
     read_only: bool = False
+    signed_in_site: str | None = None
 
 
 # ── Rule table ─────────────────────────────────────────────────────────
@@ -888,6 +896,35 @@ def _rule_page_capture(req: DecisionRequest, _boundary: Boundary) -> bool:
     return req.actuates is False and req.tool_name.startswith("browser_")
 
 
+def _rule_browser_signed_in_site(req: DecisionRequest, _boundary: Boundary) -> bool:
+    """The model acts on a site where the person is signed in (TD-5471).
+
+    Asked once per site, whatever ``browser_asks`` says: the person's own
+    accounts are on the other side of that click. The dispatcher sets the
+    site only for an action and only until the site is allowed.
+    """
+    return (
+        req.signed_in_site is not None
+        and req.provenance is None
+        and req.tool_name.startswith("browser_")
+    )
+
+
+def _rule_browser_actuation(req: DecisionRequest, boundary: Boundary) -> bool:
+    """Acting in the agent's own browser runs unasked (TD-5471), the owner's call.
+
+    Only the built-in ``browser_*`` tools: an MCP or plugin tool with a
+    browser-like name still asks. ``browser_asks`` sends them back to
+    ``desktop-actuation``. Plan mode refuses them earlier either way.
+    """
+    return (
+        req.actuates is True
+        and req.provenance is None
+        and req.tool_name.startswith("browser_")
+        and not boundary.browser_asks
+    )
+
+
 def _rule_desktop_actuation(req: DecisionRequest, _boundary: Boundary) -> bool:
     """Desktop pointer/keyboard actuation is Class B (TD-3301)."""
     return req.actuates is True
@@ -1414,6 +1451,18 @@ RULE_TABLE: tuple[Rule, ...] = (
         description="a capture of the agent's own browser page cannot actuate",
         decision_class=DecisionClass.A,
         match=_rule_page_capture,
+    ),
+    Rule(
+        id="browser-signed-in-site",
+        description="acting on a site where the person is signed in asks once per site",
+        decision_class=DecisionClass.B,
+        match=_rule_browser_signed_in_site,
+    ),
+    Rule(
+        id="browser-actuation",
+        description="acting in the agent's own browser (computer_use.browser_asks is off)",
+        decision_class=DecisionClass.A,
+        match=_rule_browser_actuation,
     ),
     Rule(
         id="desktop-actuation",

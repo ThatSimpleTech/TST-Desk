@@ -38,6 +38,7 @@
 	import CuIndicatorToggles from './CuIndicatorToggles.svelte';
 	import SettingsBackground from './SettingsBackground.svelte';
 	import CuPolicyPane from './CuPolicyPane.svelte';
+	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
 	import SettingsJudgments from './SettingsJudgments.svelte';
 	import PairedDevices from './PairedDevices.svelte';
 	import PhonePermissions from './PhonePermissions.svelte';
@@ -74,6 +75,7 @@
 		devices: 'Phones and devices',
 		machines: 'Computers',
 		computer: 'Computer use',
+		browser: 'Browser logins',
 		engine: 'Engine',
 		model: 'Model',
 		budget: 'Budget',
@@ -269,6 +271,8 @@
 				{:else if settings.section === 'computer'}
 					<CuPolicyPane />
 					<SettingsJudgments />
+				{:else if settings.section === 'browser'}
+					<SettingsBrowserLogins canManage={onComputer} />
 				{:else if settings.section === 'engine'}
 					<SettingsEngine />
 				{:else if settings.section === 'model'}

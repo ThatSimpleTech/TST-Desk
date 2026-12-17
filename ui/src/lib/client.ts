@@ -176,6 +176,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "github_status", // TD-4852
   "microsoft_status", // TD-4853
   "google_status", // TD-4854
+  "browser_logins", // TD-5472
+  "browser_import_file_deleted", // TD-5472
 ]);
 
 /**

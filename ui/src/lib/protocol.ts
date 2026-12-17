@@ -1571,6 +1571,33 @@ export interface GetSessionJobSource extends ClientMessage {
   session_id: string;
 }
 
+/** TD-5472: the saved browser logins, for Settings. Computer only (loopback),
+ *  refused in read-only mode, like the three below. Answered by `browser_logins`. */
+export interface BrowserLoginsList extends ClientMessage {
+  type: "browser_logins_list";
+}
+
+/** TD-5472: import a password export (CSV) from this path. The daemon reads
+ *  it and keeps each login in the keychain; the window never sees a password. */
+export interface BrowserLoginsImport extends ClientMessage {
+  type: "browser_logins_import";
+  path: string;
+}
+
+/** TD-5472: forget one saved login. Answered by `browser_logins`. */
+export interface BrowserLoginRemove extends ClientMessage {
+  type: "browser_login_remove";
+  site: string;
+  username: string;
+}
+
+/** TD-5472: delete the export file just imported, which holds passwords in
+ *  plain text. Answered by `browser_import_file_deleted`. */
+export interface BrowserImportFileDelete extends ClientMessage {
+  type: "browser_import_file_delete";
+  path: string;
+}
+
 export type ClientMessageUnion =
   | Hello
   | Pair
@@ -1738,7 +1765,11 @@ export type ClientMessageUnion =
   | MicrosoftConnect
   | MicrosoftDisconnect
   | GoogleConnect
-  | GoogleDisconnect;
+  | GoogleDisconnect
+  | BrowserLoginsList
+  | BrowserLoginsImport
+  | BrowserLoginRemove
+  | BrowserImportFileDelete;
 
 // ── Daemon → Client ───────────────────────────────────────────────────
 
@@ -2087,6 +2118,10 @@ export interface ApprovalRequest extends DaemonEvent {
   summary: string;
   reason: string;
   proposed_always_allow?: PolicyRuleSummary | null;
+  /** TD-5471: the Always-allow offer's own words when it is not a workspace
+   *  rule, "Always allow on <site>" for a signed-in site. Set: the card offers
+   *  it, and `always_allow` takes it; absent: the workspace rule above. */
+  always_allow_label?: string | null;
   /** TD-5268: the child that is asking; absent for the session's own agent. */
   worker?: ApprovalWorker | null;
   /** TD-5423: the child's run and the call that started it, as on its
@@ -4236,6 +4271,35 @@ export interface GoogleStatus extends DaemonEvent {
   client_secret_stored?: boolean;
 }
 
+/** One saved browser login as Settings lists it (TD-5472). It has no
+ *  password field: none ever reaches the window. */
+export interface BrowserLoginRow {
+  site: string;
+  url: string;
+  username: string;
+}
+
+/** TD-5472: the saved logins, answering `browser_logins_list`,
+ *  `browser_logins_import` and `browser_login_remove`. After an import it
+ *  also says how many rows were imported and skipped, and which file was
+ *  read; `error` says why an import or remove failed. */
+export interface BrowserLogins extends DaemonEvent {
+  type: "browser_logins";
+  logins: BrowserLoginRow[];
+  imported?: number | null;
+  skipped?: number | null;
+  import_path?: string | null;
+  error?: string | null;
+}
+
+/** TD-5472: whether the imported export file was deleted. */
+export interface BrowserImportFileDeleted extends DaemonEvent {
+  type: "browser_import_file_deleted";
+  path: string;
+  ok: boolean;
+  error?: string | null;
+}
+
 export type DaemonEventUnion =
   | Ready
   | SessionState
@@ -4358,4 +4422,6 @@ export type DaemonEventUnion =
   | EmailTestResult
   | GithubStatus
   | MicrosoftStatus
-  | GoogleStatus;
+  | GoogleStatus
+  | BrowserLogins
+  | BrowserImportFileDeleted;

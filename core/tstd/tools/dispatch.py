@@ -30,6 +30,7 @@ from ..autonomy import (
     DecisionRequest,
     LedgerEntry,
 )
+from ..browser.sites import chat_sites, site_cards, site_reason
 from ..cu_verify import ActuationVerifier, StateProbe, Verification
 from ..desktop.protocol import DesktopError
 from ..hooks import after_tool, before_tool, hook_runner
@@ -155,6 +156,10 @@ def build_decision_request(tool: Tool, arguments: dict[str, Any]) -> DecisionReq
     else:
         writes = ()
         reads = paths
+    # TD-5471: a local page the browser opens is a read of that file.
+    local = tool.read_path(arguments) if tool.read_path is not None else None
+    if local is not None:
+        reads = (*reads, Path(local))
     return DecisionRequest(
         tool_name=tool.name,
         arguments=dict(arguments),
@@ -249,6 +254,20 @@ def _check_path_field(
                 raise
 
 
+def _check_local_read(guard: PathGuard, raw: str, *, allow_outside: bool) -> None:
+    """The wall over a local file a browser page opens, as over a file tool's read.
+
+    Outside the workspace passes on to the Class C approval when someone can
+    approve it (TD-5471), as ``fs_read`` does; otherwise it is refused.
+    """
+    try:
+        guard.check_read(raw)
+    except RefusalError as exc:
+        if exc.code == "outside_workspace" and allow_outside:
+            return
+        raise
+
+
 # ── Tool dispatcher ─────────────────────────────────────────────────────
 
 
@@ -328,6 +347,14 @@ class ToolDispatcher:
         # then byte-identical to today.
         self.verifier: ActuationVerifier | None = None
         self.state_probe: StateProbe | None = None
+        # TD-5471: whether the browser tools may be offered this turn, set
+        # with the browser handlers. None offers them.
+        self.browser_available: Callable[[], Awaitable[bool]] | None = None
+        # TD-5471: the signed-in site a browser action would act on, when it
+        # must ask; None when it may run as it would. Set with the handlers.
+        self.browser_site_check: (
+            Callable[[str, dict[str, Any], object], Awaitable[str | None]] | None
+        ) = None
         self._handlers: dict[str, Callable[..., Awaitable[str | HandlerOutput]]] = {}
 
     def _record_class_c(self, reason: str) -> None:
@@ -359,6 +386,13 @@ class ToolDispatcher:
     def unregister_handler(self, name: str) -> None:
         """Drop *name*'s handler; a later call is an unknown tool (TD-5136)."""
         self._handlers.pop(name, None)
+
+    async def with_browser_site(self, request: DecisionRequest, session: object) -> DecisionRequest:
+        """*request* with the signed-in site it acts on, when that must ask (TD-5471)."""
+        if self.browser_site_check is None or request.provenance is not None:
+            return request
+        site = await self.browser_site_check(request.tool_name, request.arguments, session)
+        return replace(request, signed_in_site=site) if site else request
 
     def has_handler(self, name: str) -> bool:
         """Whether a call to *name* would reach a handler."""
@@ -441,7 +475,7 @@ class ToolDispatcher:
         # judge (TD-608); the loop classifies its tool_call event the same
         # way (TD-5148).
         arguments = canonicalize_path_fields(tool, arguments, self.path_guard)
-        request = build_decision_request(tool, arguments)
+        request = await self.with_browser_site(build_decision_request(tool, arguments), session)
         classification = await self.classifier.classify(request)
         decision_class = classification.decision_class
 
@@ -502,7 +536,8 @@ class ToolDispatcher:
             and (self.approval_handler is not None or skip_all)
         )
         canonical_writes: dict[str, Path] = {}
-        if tool.path_fields:
+        local_read = tool.read_path(arguments) if tool.read_path is not None else None
+        if tool.path_fields or local_read is not None:
             if self.path_guard is None:
                 raise UnclassifiedToolCall(
                     f"path-bearing tool '{name}' reached execution without a path guard"
@@ -516,6 +551,13 @@ class ToolDispatcher:
                         arguments,
                         canonical_writes,
                         allow_outside_read=allow_outside_read,
+                    )
+                if local_read is not None:
+                    _check_local_read(
+                        self.path_guard,
+                        local_read,
+                        allow_outside=not autonomy
+                        and (self.approval_handler is not None or skip_all),
                     )
             except RefusalError as e:
                 log.warning(
@@ -642,14 +684,27 @@ class ToolDispatcher:
                 raise UnclassifiedToolCall(
                     f"tool '{name}' requires approval but no approval handler is attached"
                 )
-            approval = await self.approval_handler(
-                tool_call_id,
-                tool,
-                arguments,
-                gate_class,
-                format_summary(tool, arguments, self.workspace),
-                effect_reason,
-            )
+            # TD-5471: a signed-in site's card names the site, and its yes
+            # covers the site for the rest of the chat.
+            site = request.signed_in_site
+            if site is not None and effect_reason == decision.reason and decision.rule is None:
+                effect_reason = site_reason(site)
+            cards = site_cards(session)
+            if site is not None:
+                cards[tool_call_id] = site
+            try:
+                approval = await self.approval_handler(
+                    tool_call_id,
+                    tool,
+                    arguments,
+                    gate_class,
+                    format_summary(tool, arguments, self.workspace),
+                    effect_reason,
+                )
+            finally:
+                cards.pop(tool_call_id, None)
+            if approval.approved and site is not None:
+                chat_sites(session).add(site)
             if not approval.approved:
                 log.info(
                     "approval denied",

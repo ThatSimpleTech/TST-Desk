@@ -580,6 +580,8 @@ async def _child_loop(
     # read-only list (TD-5103) comes from it too.
     child.config = parent.config
     child.policy = parent.policy
+    # TD-5471: a site the person allowed in this chat is allowed for its workers.
+    child.browser_sites = parent.browser_sites
     child.trust_store = parent.trust_store
     child.sandbox_defaults = parent.sandbox_defaults
     child.config_view = parent.config_view

@@ -26,6 +26,9 @@ export interface PendingApproval {
   reason: string;
   /** Rule the daemon proposes to auto-approve this call forever (TD-803), or null. */
   proposedAlwaysAllow: PolicyRuleSummary | null;
+  /** TD-5471: the daemon's words for an Always-allow offer that is not a
+   *  workspace rule ("Always allow on <site>"), or null. */
+  alwaysAllowText: string | null;
   /** TD-5268: the child that is asking, or null for the session's own agent. */
   worker: ApprovalWorker | null;
   /** TD-5423: the child's run, from the daemon; null for the session's own
@@ -58,6 +61,7 @@ export function approvalFromEvent(event: ApprovalRequest): PendingApproval {
     summary: event.summary,
     reason: event.reason,
     proposedAlwaysAllow: event.proposed_always_allow ?? null,
+    alwaysAllowText: event.always_allow_label?.trim() || null,
     worker: event.worker ?? null,
     workerId: event.worker_id ?? null,
     sandbox: event.sandbox ?? null,
@@ -125,13 +129,23 @@ export function denyMessage(approval: PendingApproval, reason?: string): Deny {
 }
 
 /**
- * Whether the card may offer "Always allow in this workspace". The daemon only
- * attaches `proposed_always_allow` when a rule can be generated — which it
- * refuses for class-C calls (the wall). Guarding on both keeps the intent
- * explicit and the button absent for anything dangerous (AC #2/#4).
+ * Whether the card may offer Always allow. The daemon only attaches
+ * `proposed_always_allow` when a rule can be generated — which it refuses
+ * for class-C calls (the wall) — or its own offer for a signed-in site
+ * (TD-5471). Guarding on the class too keeps the intent explicit and the
+ * button absent for anything dangerous (AC #2/#4).
  */
 export function isAlwaysAllowable(approval: PendingApproval): boolean {
-  return approval.decisionClass !== 'C' && approval.proposedAlwaysAllow !== null;
+  return (
+    approval.decisionClass !== 'C' &&
+    (approval.proposedAlwaysAllow !== null || approval.alwaysAllowText !== null)
+  );
+}
+
+/** The Always-allow offer as the card words it: the daemon's own words when
+ *  it sent them (a site is not a workspace rule), else the workspace rule. */
+export function alwaysAllowOffer(approval: PendingApproval): string {
+  return approval.alwaysAllowText ?? 'Always allow in workspace';
 }
 
 /** The client message that records an always-allow rule and resolves the call. */
@@ -146,7 +160,7 @@ export function alwaysAllowMessage(approval: PendingApproval): AlwaysAllow {
 /** Human-readable description of the proposed rule, for the button's tooltip. */
 export function alwaysAllowLabel(approval: PendingApproval): string {
   const rule = approval.proposedAlwaysAllow;
-  if (!rule) return '';
+  if (!rule) return approval.alwaysAllowText ?? '';
   return `${rule.tool}(${ruleArgsText(rule)}) → ${rule.effect}`;
 }
 

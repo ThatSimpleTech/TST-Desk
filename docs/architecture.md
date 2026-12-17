@@ -164,6 +164,28 @@ the capability system, so the residual risk — a compromised frontend asking th
 arbitrary path — rides that command regardless, and is bounded by provenance (daemon-derived
 paths, never free text) rather than by a glob.
 
+**TST Desk's own browser (TD-5471)** is the one place the host does more than manage windows,
+because a page view has to live in a window. On macOS each chat gets a tab: a `WKWebView` the host
+makes itself (`shell/src/browser/mac/`), outside Tauri's webviews, so a page has no IPC bridge into
+the app and the app's windows stay single-webview windows for the code that looks them up. Tabs
+share one saved profile (a WebKit data store by identifier), so logins last. The Browser pane
+places the chat's tab over its body (`browser_place`, `browser_park`, `browser_open`,
+`browser_go`, `browser_tabs`; the `browser-tab` event); a tab no pane shows waits in an invisible,
+click-through 1×1 window, where it keeps drawing. The daemon drives tabs over
+`{data_dir}/browser.sock`, an owner-only Unix socket like `cu-agent.sock`: one JSON request per
+line (`status`, `open`, `go`, `eval`, `snapshot`, `click`, `keys`, `fill_login`, `close`), one
+reply per line. The host only runs those verbs; what to read, waiting, scrolling, the tools, which
+folder a local page may read (`open`'s `read_access`), which sites ask and their approval are the
+daemon's (`core/tstd/browser/panel.py`). Clicks and keys are AppKit events sent to the view,
+which pages treat as the person's own. Page scripts the host runs, and a watcher that reports the
+hosts where a password is typed (`status`'s `password_hosts`, kept in
+`browser-password-hosts.json`), live in WebKit's client script world, which the page cannot see.
+`fill_login` types a saved login from the daemon's keychain into the page; the password goes to
+the page only. The pane's Stop (`browser_stop`) makes the host refuse the daemon's requests for
+that tab (`stopped`) until Resume. Downloads save to the Downloads folder and each tab lists
+them. Windows and Linux do not serve the socket yet
+(TD-5474), so the daemon does not offer the browser tools there.
+
 **The window (`ui/`)** is a renderer. AGENTS.md §6 again: *"The UI never derives truth it wasn't
 given — if the daemon didn't send it, don't infer it."* Every number in the title bar, every
 approval card, every timeline entry is a daemon event the UI was handed. The live-model
@@ -944,6 +966,10 @@ of them except `set_device_trust`, `set_phone_permission`, `add_machine` and `st
 | `save_job_template` | — | Store the current job form as a new template. Create only; the daemon assigns the id. An empty instruction is allowed. A secret-shaped field or an unknown preset is `template_invalid`. Acked with `job_templates`. Does not create a job (TD-3816). |
 | `delete_job_template` | — | Remove a user template by id. A built-in is `template_builtin` and is not removed. Unknown id is `template_not_found`. Acked with `job_templates` (TD-3816). |
 | `get_session_job_source` | yes | Read one chat into a job draft: workspace, preset, engine, and the earliest remaining user message. Acked with `session_job_source`. Unknown id is `session_not_found`. Does not create a job (TD-3816). |
+| `browser_logins_list` | — | List the browser's saved logins: site, address, username, never a password (TD-5472). Loopback only (`LOOPBACK_VERBS`, checked again by the daemon); a refusal is an `error` with `in_reply_to`. Acked with `browser_logins`. |
+| `browser_logins_import` | — | Import a password manager's CSV export (Chrome, Apple Passwords, Firefox, Bitwarden, 1Password) at `path` on this computer: each login becomes its own keychain item, and `browser-logins.json` in the data dir indexes them without passwords (TD-5472). Rows without an address or password are skipped. Loopback only; refused in read-only mode. Acked with `browser_logins` carrying `imported`, `skipped` and `import_path`. |
+| `browser_login_remove` | — | Forget one saved login (`site`, `username`): its keychain item and its index row (TD-5472). Loopback only. Acked with `browser_logins`. |
+| `browser_import_file_delete` | — | Delete an export file a `browser_logins_import` read since the daemon started, since it holds passwords in plain text (TD-5472). Any other path is refused with `not_an_import`. Loopback only. Acked with `browser_import_file_deleted`. |
 
 ### Daemon → client
 
@@ -970,7 +996,7 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `tool_result` | session | The outcome of a tool call, with an error code and diff when applicable. `allowed_by` names the read-only shell list entries that let the call run without asking, and is empty when a policy rule, an approval or any other class default decided (TD-5103). `transcript` holds a `delegate` child's steps (task, replies, tool calls and results, notes), for display only: the model gets the capped summary in `output`. A `workflow` call's holds each worker's and checker's steps under a header (TD-5195). It is empty for every other tool (TD-5117). A child's relayed result carries its `worker_id` and `parent_call_id`, as on its `tool_call` (TD-5423), and is sent as soon as that call ends; a child call its run never finished has `status` `error` and `error_code` `cancelled` (the run was stopped or cancelled) or `worker_failed` (a crash escaped dispatch), its output starting "Not finished", or `approval_stopped` (stopped while its approval card was still open; output "Not run"). An approval entry reads cancelled only when its call ends `approval_stopped`; one the person approved stays approved when the run is stopped after. `hooks` lists the after-write hooks (a formatter or linter from `hooks.after_write`) that ran on an `fs_write` or `fs_edit`'s files: each `name`, `status` (`passed`, `failed`, `timed_out`, `error`), `exit_code`, `duration_ms` and whether it `changed` a file. The step timeline shows their time; a failure's output is already in `output`, for the model (TD-5135). |
 | `shell_output` | session | A streamed chunk of a shell command's stdout or stderr. |
 | `tool_progress` | session | Progress an MCP server reported for a running tool call: count, optional total and message (TD-5105). Thinned to two a second. |
-| `approval_request` | session | A tool call parked for approval, with the summary, the reason, and the rule "always allow" would write (none for class C or a chained shell command, while the workspace config is not trusted, or when it would replace a saved `ask` or `never` rule for the same call, TD-5149). A shell call carries `sandbox`: the `level` (`full`, `partial` or `none`), `backend`, `gaps`, `outside` when it runs on the computer, and the card's `line` (TD-5294). A child's card carries `worker` (who is asking, TD-5268; its `id` is the run) and, as its relayed calls do, `worker_id` and `parent_call_id` (TD-5423): the window puts the card with that run, and takes it away with the card's own call's result. |
+| `approval_request` | session | A tool call parked for approval, with the summary, the reason, and the rule "always allow" would write (none for class C or a chained shell command, while the workspace config is not trusted, or when it would replace a saved `ask` or `never` rule for the same call, TD-5149). A shell call carries `sandbox`: the `level` (`full`, `partial` or `none`), `backend`, `gaps`, `outside` when it runs on the computer, and the card's `line` (TD-5294). A child's card carries `worker` (who is asking, TD-5268; its `id` is the run) and, as its relayed calls do, `worker_id` and `parent_call_id` (TD-5423): the window puts the card with that run, and takes it away with the card's own call's result. A browser action on a site where the person is signed in carries `always_allow_label` ("Always allow on <site>", TD-5471) instead of a rule: Always allow then adds the site to the global list in `browser-sites.json`. |
 | `question_request` | session | An `ask_user` call parked its turn on one to four questions, each with 2-4 options (`label`, optional `description`), an optional `header` and `multi_select` (TD-5121). The session goes to `awaiting_approval` with reason "waiting for your answer" until `answer_question`, Stop, cancel, or `policy.approval_timeout_seconds`. The window and the phone show the options as buttons; the call's `tool_result` clears the card. Not emitted in an unattended run or a `tst run --on-ask deny-and-continue` turn (TD-5118): the tool refuses there with `ask_user_unattended`. Nor for a question whose text (question, header, label or description) the event log's secret scrub would change: that is refused with `ask_user_secret_shaped`, so every client shows the very labels the daemon checks answers against. |
 | `question_answered` | session | How a parked `ask_user` call ended (TD-5121): `outcome` is `answered` (with `answers`), `declined`, `stopped`, `timed_out` or `cancelled`. Logged before the call's `tool_result`; the audit database records the questions and the answer in `questions`. |
 | `plan_review` | session | An `exit_plan_mode` call parked its turn on the model's plan, in Markdown (TD-5123). The session goes to `awaiting_approval` with reason "waiting for your plan review" until `review_plan`, Stop, cancel, or `policy.approval_timeout_seconds`. The window and the phone show the plan with Approve, Edit and Reject; the call's `tool_result` clears the card. Only in plan mode, never in an unattended run or a `tst run --on-ask deny-and-continue` turn (`exit_plan_unattended`), and not for a plan the secret scrub would change (`plan_secret_shaped`). `tst run` exits `approval_needed` on it in every mode. |
@@ -1078,6 +1104,8 @@ are stamped by a session's event log, `connection` events fix it at 1, and `ping
 | `github_status` | connection | GitHub connector snapshot (TD-4852). `phase` is `off`, `idle`, `pending`, `connected`, `expired`, `denied`, or `error`. `user_code` and `verification_uri` are shown in Settings while pending. Tokens and the device code are not included. Seq is fixed at 1. The same public fields ride on `setup_state.github`. |
 | `microsoft_status` | connection | Microsoft connector snapshot (TD-4853). `phase` is `off`, `idle`, `pending`, `connected`, `denied`, `error`, or `expired`. `account` is the mailbox once signed in. Tokens and the authorization code are not included. Seq is fixed at 1. The same public fields ride on `setup_state.microsoft`. |
 | `google_status` | connection | Google connector snapshot (TD-4854). `phase` is `off`, `idle`, `pending`, `connected`, `denied`, `error`, or `expired`. `account` is the mailbox once signed in. `client_secret_stored` is a presence probe. The secret, the tokens, and the authorization code are not included. Seq is fixed at 1. The same public fields ride on `setup_state.google`. |
+| `browser_logins` | connection | The saved logins (site, url, username; never a password), answering `browser_logins_list`, `browser_logins_import` and `browser_login_remove` (TD-5472). After an import, `imported`, `skipped` and `import_path`. Sent only to the connection that asked. |
+| `browser_import_file_deleted` | connection | Answer to `browser_import_file_delete`: `path`, `ok`, and `error` when it could not be deleted (TD-5472). |
 
 ### Adding a message
 

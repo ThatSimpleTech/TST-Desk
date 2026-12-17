@@ -337,6 +337,10 @@ _OUTBOUND_CAPABLE = {
         "dials only cu-agent.sock (AF_UNIX) in the data dir or TST_CU_AGENT_SOCK; "
         "no network address is involved"
     ),
+    "browser/panel.py": (
+        "TD-5471: dials only browser.sock (AF_UNIX) in the data dir, served by the "
+        "TST Desk window host; no network address is involved"
+    ),
     "notify/slack.py": "slack incoming webhook; destination host is notify.slack.host from config",
     "notify/ntfy.py": "ntfy topic POST; destination host is notify.ntfy.host from config",
     "voice.py": "hold-to-talk transcription; destination is voice.base_url from config",

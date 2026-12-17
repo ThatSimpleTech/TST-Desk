@@ -55,6 +55,7 @@ from .autonomy.verify import (
 )
 from .autonomy.wakeup import deliver_wakeup
 from .autonomy.worker import JudgmentAudit
+from .browser.backend import is_browser_tool
 from .compaction import ContextMeter, budget_threshold, estimate_tokens
 from .compaction_files import FileAccess
 from .compaction_model import compact_auto
@@ -1266,7 +1267,10 @@ async def _build_assistant_tool_call(
             tool = dispatcher.registry.get(tc_name)
             if tool is not None and dispatcher.classifier is not None:
                 joined = canonicalize_path_fields(tool, parsed_args, dispatcher.path_guard)
-                request = build_decision_request(tool, joined)
+                # TD-5471: a signed-in site asks, so the event says so too.
+                request = await dispatcher.with_browser_site(
+                    build_decision_request(tool, joined), session
+                )
                 cls = (await dispatcher.classifier.classify(request)).decision_class
                 decision_class = _to_literal(cls)
 
@@ -1289,13 +1293,32 @@ async def _build_assistant_tool_call(
 
 def _cu_offered(
     definitions: list[ProviderToolDefinition] | None,
+    *,
+    browser: bool = True,
 ) -> list[ProviderToolDefinition] | None:
-    """CU-01: desktop and browser tools are not offered while computer use is off or stopped."""
-    if definitions is None or cu_gate.closed_reason() is None:
+    """CU-01: desktop tools are not offered while computer use is off or stopped.
+
+    TD-5471: nor the browser tools while *browser* is false, that is while
+    the browser is not there (no TST Desk app, or the stand-in mock).
+    """
+    closed = cu_gate.closed_reason() is not None
+    if definitions is None or (not closed and browser):
         return definitions
-    return [
-        d for d in definitions if d.function is None or not cu_gate.is_gated_tool(d.function.name)
-    ]
+
+    def hidden(name: str) -> bool:
+        return (closed and cu_gate.is_gated_tool(name)) or (not browser and is_browser_tool(name))
+
+    return [d for d in definitions if d.function is None or not hidden(d.function.name)]
+
+
+async def browser_offered(dispatcher: ToolDispatcher | None) -> bool:
+    """Whether this turn offers the browser tools (TD-5471).
+
+    The dispatcher's browser answers; one with no browser handlers bound,
+    as in most tests, offers them.
+    """
+    check = dispatcher.browser_available if dispatcher is not None else None
+    return check is None or await check()
 
 
 def _image_part(mime: str, data: bytes) -> dict[str, Any]:
@@ -1562,6 +1585,10 @@ def session_boundary(session: Session) -> Boundary:
         # TD-5123: read per call, so plan mode turned on or off mid-turn counts.
         plan_mode=lambda: session.router is not None and session.router.plan_mode,
         interactive_web=interactive_web,
+        # TD-5471: read when the wall is built; a preset switch rebuilds it.
+        browser_asks=(
+            session.config.computer_use.browser_asks if session.config is not None else False
+        ),
     )
 
 
@@ -2350,8 +2377,10 @@ async def agent_loop(
         # so a definition the user just saved is listed; ``@name`` in the
         # message points the turn at that worker.
         workers = await load_workers_async(session.workspace_path)
+        # TD-5471: asked once per turn; the answer holds for its model calls.
+        browser_here = await browser_offered(tool_dispatcher)
         turn_tool_definitions = worded_for(
-            with_named_workers(_cu_offered(all_tool_definitions), workers),
+            with_named_workers(_cu_offered(all_tool_definitions, browser=browser_here), workers),
             config.loop.enforcement,
         )
         if turn_tool_definitions is not None and any(
@@ -2567,7 +2596,9 @@ async def agent_loop(
             # this turn's named workers on ``delegate``.
             _read_tool_definitions()
             turn_tool_definitions = worded_for(
-                with_named_workers(_cu_offered(all_tool_definitions), workers),
+                with_named_workers(
+                    _cu_offered(all_tool_definitions, browser=browser_here), workers
+                ),
                 config.loop.enforcement,
             )
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)

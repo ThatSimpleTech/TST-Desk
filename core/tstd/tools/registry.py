@@ -75,6 +75,10 @@ class Tool:
             ``read_only_tools`` (TD-5123), so plan mode lets it run. Only
             the classifier's ``mcp:`` check reads it; a builtin is judged
             by ``mutates`` and a plugin is never read-only in plan mode.
+        read_path: A local file the call reads, worked out from its
+            arguments (``browser_navigate`` to a ``file:`` address,
+            TD-5471). Classified and guarded as a file tool's read of that
+            path, whatever ``mutates`` says; ``None`` when it reads none.
     """
 
     name: str
@@ -99,6 +103,7 @@ class Tool:
     provenance: str | None = None
     # TD-5123: the user marked this MCP tool read-only in config.
     read_only: bool = False
+    read_path: Callable[[Mapping[str, Any]], str | None] | None = None
 
     def __post_init__(self) -> None:
         """Validate basic invariants."""
