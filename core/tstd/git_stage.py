@@ -358,6 +358,40 @@ def _plan(
     return plan
 
 
+def _judged_rels(top: Path, paths: Sequence[Path]) -> dict[Path, str]:
+    """*paths* inside the repository, each to its repository-relative name."""
+    rels: dict[Path, str] = {}
+    for path in paths:
+        try:
+            rels[path] = repo_relative(top, path)
+        except GitRawError:
+            continue
+    return rels
+
+
+async def ignored_untracked(
+    top: Path, paths: Sequence[Path], *, env: Mapping[str, str]
+) -> list[Path]:
+    """The *paths* ``stage_paths`` would refuse as ignored: untracked, and
+    matched by a ``.gitignore``.
+
+    A tracked file stays in even when a pattern matches it, as with ``git
+    add``, and so does one the index holds in another case under
+    ``core.ignorecase``. A path outside the repository is not judged here;
+    staging it fails as before.
+    """
+    rel_of = await asyncio.to_thread(_judged_rels, top, paths)
+    rels = list(dict.fromkeys(rel_of.values()))
+    tracked = await _ls_stage(top, rels, env)
+    untracked = [rel for rel in rels if rel not in tracked]
+    bools = await config_bools(top, env, "core.ignorecase")
+    if untracked and bools.get("core.ignorecase", False):
+        spelled = await _index_spelling(top, untracked, env)
+        untracked = [rel for rel in untracked if rel not in spelled]
+    ignored = set(await _ignored(top, untracked, env))
+    return [path for path, rel in rel_of.items() if rel in ignored]
+
+
 async def stage_paths(
     top: Path, paths: Sequence[Path], *, env: Mapping[str, str], missing_ok: bool = False
 ) -> list[IndexEntry]:

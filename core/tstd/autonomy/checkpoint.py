@@ -15,9 +15,10 @@ Safety model — git plumbing only:
   (or HEAD's tree for the first one) plus the agent-written paths, using
   a temporary index file.  Dirty working-tree changes outside the
   written paths are neither captured nor disturbed.
-- Checkpoints respect ``.gitignore`` (an untracked ignored path is
-  refused as ``git add`` refuses it, never forced), keeping runtime state
-  (§8) out of the undo stack.
+- Checkpoints respect ``.gitignore``: an untracked ignored path is left
+  out of the snapshot, never forced, keeping runtime state (§8) out of
+  the undo stack. Leaving it out is the design, not a failure, so it is
+  quiet: a write of only ignored paths is ``skipped`` (TD-5463).
 - Files are staged as the bytes on disk (``git_raw.stage_paths``), so no
   filter driver an attribute names runs (TD-5157).  A CRLF file is
   stored with CRLF and a git-lfs file whole, not as a pointer.
@@ -43,7 +44,7 @@ from typing import Literal
 
 from ..git_raw import GitRawError, filter_pins, repo_top, temp_index
 from ..git_safe import git_command
-from ..git_stage import stage_paths
+from ..git_stage import ignored_untracked, stage_paths
 from ..logging import get_logger
 from ..proc_lifecycle import finish_subprocess
 from .checkpoint_message import agent_message, preimage_message
@@ -101,8 +102,9 @@ class CheckpointOutcome:
 
     ``status`` is ``committed`` (snapshot on the session branch),
     ``disabled`` (no git repo — sticky for the session), ``skipped``
-    (rebase in progress), or ``error`` (unexpected git failure).  Only
-    ``committed`` carries a ``commit`` SHA.
+    (rebase in progress, or every written path is git-ignored), or
+    ``error`` (unexpected git failure).  Only ``committed`` carries a
+    ``commit`` SHA.
     """
 
     status: Literal["committed", "disabled", "skipped", "error"]
@@ -359,8 +361,13 @@ class Checkpointer:
         parent = await self._resolve_parent()
         message = self._message(paths, tool_name, tool_call_id, decision_class, decision_rule)
         commit = await self._build_commit(paths, parent, message)
-        if commit is None:  # only a pre-image skips an unchanged tree
-            raise RuntimeError("checkpoint produced no commit")
+        if commit is None:
+            # Only git-ignored paths were written: left out by design.
+            return CheckpointOutcome(
+                status="skipped",
+                notice=dirty_notice,
+                reason="every written path is ignored by .gitignore",
+            )
         return CheckpointOutcome(
             status="committed",
             commit=commit,
@@ -437,7 +444,8 @@ class Checkpointer:
         """Build the snapshot commit with a temp index; update the branch ref.
 
         With *only_if_changed*, a tree equal to the parent's commits nothing
-        and returns None.
+        and returns None. Untracked paths git ignores are left out; when
+        that leaves nothing, nothing is committed and it returns None.
         """
         env = self._identity_env()
         top = await repo_top(self._workspace, env)
@@ -447,6 +455,20 @@ class Checkpointer:
                 rc, _, err = await self._git("read-tree", parent, env=index_env)
                 if rc != 0:
                     raise RuntimeError(f"git read-tree failed: {err.strip()}")
+            skipped = await ignored_untracked(top, paths, env=index_env)
+            if skipped:
+                log.debug(
+                    "checkpoint left out ignored paths",
+                    extra={
+                        "extra_fields": {
+                            "session_id": self._session_id,
+                            "paths": [self._rel(path) for path in skipped],
+                        }
+                    },
+                )
+                paths = [path for path in paths if path not in skipped]
+                if not paths:
+                    return None
             # Raw bytes, no filter driver (TD-5157): not `git add`.
             # A pre-image of a file the write will create has nothing to stage.
             staged = await stage_paths(top, paths, env=index_env, missing_ok=only_if_changed)
