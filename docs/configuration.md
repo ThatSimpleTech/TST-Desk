@@ -2690,7 +2690,7 @@ for a session with the `set_tier` message.
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
 | `reasoning_effort` | bool | `false` | When `true`, the picker's effort level (`low`, `medium`, `high`, `xhigh`, `max`) goes out as `reasoning_effort` on this tier's turn requests, and on the requests of delegate and workflow children that run on it (TD-5195). Ultracode is never sent: it is a switch, not a level. Turn it on only for a gateway or provider that supports the field. |
 | `free` | bool | `false` | This model costs nothing: your own server on a public address, or a free tier (TD-5458). A remote tier whose prices are all `0` and whose host reports no cost (`usage.cost`) has its calls counted as unpriced, and the cost meter shows its figure as a floor (`$1.20+`) naming the model, never a silent `$0.00`. `true` says `0` is the truth. Loopback and private-network hosts (LAN, Tailscale, `.local`) are taken as free without it. A cost the host reports always wins over the prices. |
-| `extra_body` | map | none | Extra JSON fields added to every chat request the tier makes: the turn, the progress check, a delegated worker, the after-write review (validator tier), memory distillation (worker tier), and (on the worker tier) the tool-call classifier, DoD polls and judgment calls that run on the worker. They fill in only fields the request did not set itself. For provider-specific settings such as a llama.cpp server's `chat_template_kwargs` — see §3.6. It cannot set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens` or `max_completion_tokens`, and its values must be plain JSON; a load error names the problem. Sent as written: never put a key or token here. |
+| `extra_body` | map | none | Extra JSON fields added to every chat request the tier makes: the turn, a delegated worker, the after-write review (validator tier), memory distillation (worker tier), and (on the worker tier) the tool-call classifier, DoD polls and judgment calls that run on the worker. They fill in only fields the request did not set itself. For provider-specific settings such as a llama.cpp server's `chat_template_kwargs` — see §3.6. It cannot set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens` or `max_completion_tokens`, and its values must be plain JSON; a load error names the problem. Sent as written: never put a key or token here. |
 | `verdict_extra_body` | map | none | Merged over `extra_body` on the worker tier's one-word verdict calls only: the tool-call classifier, DoD polls and judgment calls that run on the worker. Nested maps merge and this map wins a clash. The turn, a delegated worker and memory distillation never send it. Same rules as `extra_body`; it does nothing on the brain and validator tiers. Use it to turn a reasoning model's thinking off for an 8-token answer — see §3.6. |
 | `deferred_tools` | list of patterns | `[]` | Builtin tools this tier's model sees by name only, inside `tool_search`'s description, the way MCP tools are deferred. fnmatch patterns such as `github_*`. The model loads one with `tool_search` (`select:<name>`) and it stays in the request for the rest of the session; a tool the conversation already called stays offered. For small or heavily quantized models that lose the tool-call format when the tool list is long: a 1-bit DeepSeek V4.1 breaks past about 18k characters of definitions, and the full builtin set is about 31k. `tool_search` and MCP tools never match. |
 | `echo_reasoning` | bool | `false` | Send the model's plaintext thinking back as `reasoning_content` on the assistant tool-call step it led to. For interleaved-thinking models served by llama.cpp or vLLM (DeepSeek V4.1, Qwen3): without it every step sees an empty think block and plans again from scratch. Skipped when the reply carried OpenRouter `reasoning_details`, which are echoed on their own. |
@@ -2714,8 +2714,8 @@ entries that price the same model differently each keep their own. Calls already
 the cost they had, and a call recorded as unpriced stays counted that way.
 
 **`context_window` is a compaction budget; `max_output_tokens` is also the output cap.**
-`context_window` is never sent. `max_output_tokens` is sent as `max_tokens` on the turn, the
-progress check and a delegated worker's requests (TD-5008); the validator review, the supervisor
+`context_window` is never sent. `max_output_tokens` is sent as `max_tokens` on the turn and a
+delegated worker's requests (TD-5008); the validator review, the supervisor
 check and memory distillation already sent it. Together they set the point at which the
 conversation is compacted: at 80% of `context_window - max_output_tokens`, the oldest messages
 are replaced by an extractive summary, keeping the system message and the two most recent user
@@ -2761,8 +2761,7 @@ limit; an open chat keeps the settings it started with. An empty reply that did 
 cap fails as `empty_completion`, and resending is the fix. Either line suggests a new chat only
 when the conversation has reached the point where it would be compacted. There is one such
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
-off. The progress check, a delegated worker, the after-write review and memory distillation do
-not retry this way.
+off. A delegated worker, the after-write review and memory distillation do not retry this way.
 
 **A raised cap that worked is kept; a cut tool call is retried (TD-5461).** A reply that stopped
 at the cap inside a tool call gets the same one retry at the larger cap (`assistant_retract`
@@ -3177,7 +3176,7 @@ extra_body:
     reasoning_effort: low
 ```
 
-It reaches the turn, the progress check and a delegated worker. On the worker tier it also
+It reaches the turn and a delegated worker. On the worker tier it also
 reaches the tool-call classifier, DoD polls and judgment calls that run on the worker, which
 keep their own `max_tokens` of 8 and `temperature` of 0. The after-write review (validator
 tier) and memory distillation (worker tier) send it too (TD-5146); the supervisor check does
@@ -3360,8 +3359,7 @@ started.
 **What does not move.** Only the turn's own model call moves. The tool-call classifier, DoD
 polls and judgment calls, a delegated worker (`delegate`), the after-write review, memory
 distillation and the page extract pass stay on their tier's own model and fail as before when it
-is down, so a safety verdict never comes from a model you did not pick for it. The progress
-check (TD-5002) asks whichever model the turn is on.
+is down, so a safety verdict never comes from a model you did not pick for it.
 
 ---
 
@@ -3659,18 +3657,13 @@ has its own cap; two commands running at once can each use it. A value above hal
 the default, so a repo's config that sets one waits for your trust (§4.8). Skip-all does not
 lift it: the cap is applied by the shell tool, not by an approval.
 
-**Interactive turns also pause when they stop making progress.** This is not a cap and it is
+**Interactive turns also pause when they go round in circles.** This is not a cap and it is
 not in this file. Skip-all still skips the three caps above. It does not skip the progress
-guard. An interactive turn pauses when the same tool call comes back three times, when 52
-model calls have passed since the last successful `fs_write` or `fs_edit`, or when 12 tool
-calls have passed with no reply and no file write. That twelfth stretch asks the model one
-question with the tools removed. `CONTINUE` with a new next step allows another 12 calls, up to
-three times. Any other answer is the model's reply: `DONE`, `BLOCKED` (a question for you), or
-text with no label at all shows in full in the chat and ends the turn, the same as a reply made
-without tools (TD-5198). Only an empty answer, a tool call, or a repeated next step pauses there.
-Resume, on the banner, starts the counters over and continues the same turn. A reply resets the 12-call
-window only. A file write resets the 52-call budget too. Unattended autonomy runs keep the
-charter breakers and do not take this check.
+guard. An interactive turn pauses when the same tool batch (the same tools with the same
+arguments) comes back four times in a row; a successful `fs_write` or `fs_edit` clears the
+streak. Resume, on the banner, clears it too and continues the same turn. Nothing else pauses a
+long turn: there is no tool-free progress question and no ceiling on calls without a write
+(TD-5464). Unattended autonomy runs keep the charter breakers and do not take this check.
 
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with
@@ -4343,8 +4336,7 @@ What happens when the model ends a turn:
   fix it. The next try runs every check again, so a command you declined asks again.
 - **Stop** during a check ends the turn, as it does anywhere else.
 
-The check also runs when the progress guard's own check (TD-5002, §4.2) finds the work done,
-since that ends the turn too. It does not run in an unattended run, which polls its charter's
+It does not run in an unattended run, which polls its charter's
 `definition_of_done` instead, or in a delegate child. A Grok-engine session has its own loop and
 no done-check. Nor does it run on a turn that ends while plan mode (§4.4) is on: planning only
 reads and ends in a plan you review, so a check would send the model back to fix what it may not

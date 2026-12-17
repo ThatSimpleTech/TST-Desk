@@ -16377,3 +16377,14 @@ Prices set in Settings during a long turn did not reach it: every later call in 
 - [x] Tests: `test_prices_open_chats.py` (matching by model and host, the chat's own entry first, backups, a removed model; the tracker before and after; a `set_config_value` over the daemon socket reaching an open chat mid-turn while a chat on another entry keeps its price). Dropping the reload hook or the repricing fails them.
 
 **Size:** 2 · **Status:** Done
+
+### TD-5464 — The progress guard says what it does, and keeps nothing it does not use
+
+The progress guard's tool-free check was switched off: `before_model_call` paused only on the same tool batch repeated, yet the guard still kept a tool-call window, a model-call budget and a continue count that nothing read, and its description promised a check after 12 tool calls and a pause after 52 model calls that never came. The loop still carried the check's whole path (the tool-free question, its DONE / CONTINUE / BLOCKED parser, the answer that ended the turn), which could not be reached. Long turns are now steered by the todo loop (TD-5459).
+
+- [x] `progress_guard.py` keeps the identical-batch streak only: the same batch `IDENTICAL_ROUNDS` (4) times in a row pauses the turn; a successful `fs_write` or `fs_edit`, or Resume, clears it. Its description says so and points to the todo loop.
+- [x] The dead counters and constants (`TOOL_WINDOW`, `MODEL_CALL_BUDGET`, `MAX_AUTO_CONTINUES`, the tool and model-call counts, the continue count), the check's instruction and label parser, and the loop's unreachable progress-check path are gone.
+- [x] configuration.md describes the guard as it is.
+- [x] Tests: `test_progress_guard.py` (a long run of varied calls never pauses, in the guard and through the loop; the same batch four times pauses; a write or Resume clears the streak; a failed write is not progress), with the other files that read the removed names updated. Breaking the streak count fails them.
+
+**Size:** 2 · **Status:** Done

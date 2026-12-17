@@ -34,7 +34,6 @@ from tstd.config_write import save_active_preset, save_tier_credential, save_tie
 from tstd.context import PromptAssembler
 from tstd.cost import CostTracker
 from tstd.mock import MockProvider, Script
-from tstd.progress_guard import PROGRESS_CHECK_INSTRUCTION, TOOL_WINDOW
 from tstd.provider import ChatCompletionRequest, content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session
@@ -279,11 +278,15 @@ async def test_main_turn_sends_max_tokens_and_extra_body(tmp_path: Path) -> None
     assert body["messages"][-1] == {"role": "user", "content": "hello"}
 
 
-async def test_progress_check_sends_them_too(tmp_path: Path) -> None:
+#: Tool rounds in a long turn: past the old 12-call progress window.
+_LONG_RUN = 30
+
+
+async def test_a_long_turn_sends_them_on_every_call(tmp_path: Path) -> None:
     session, dispatcher = make_echo_session(tmp_path, BoundaryConfig())
     calls = [
         Script(kind="tool_call", tool_name="echo", tool_arguments=json.dumps({"message": f"r{i}"}))
-        for i in range(TOOL_WINDOW)
+        for i in range(_LONG_RUN)
     ]
     calls.append(Script(kind="stream", content="DONE: all read"))
     mock = MockProvider(sequences={"test-brain": calls})
@@ -296,16 +299,14 @@ async def test_progress_check_sends_them_too(tmp_path: Path) -> None:
     finally:
         await runner.cancel()
 
-    checks = [
-        call
+    # No tool-free progress check is made on a long turn (TD-5464).
+    assert all(
+        "Progress check" not in content_as_text(call.messages[-1].content)
         for call in mock.calls
         if call.messages
-        and content_as_text(call.messages[-1].content) == PROGRESS_CHECK_INSTRUCTION
-    ]
-    # Progress guard no longer injects tool-free progress checks on long turns.
-    assert checks == []
+    )
     turn_calls = [call for call in mock.calls if call.model == "test-brain"]
-    assert len(turn_calls) == TOOL_WINDOW + 1
+    assert len(turn_calls) == _LONG_RUN + 1
     for call in turn_calls:
         body = call.to_dict()
         _assert_tier_extras(body, _BRAIN_MAX, _THINK_LOW)

@@ -28,7 +28,6 @@ from tstd.compaction import find_compaction_point, window_user_turns
 from tstd.config import ConfigError
 from tstd.mock import MockProvider, Script
 from tstd.policy import ApprovalOutcome
-from tstd.progress_guard import TOOL_WINDOW
 from tstd.protocol import (
     AssistantDelta,
     SessionGoal,
@@ -585,9 +584,9 @@ class TestWorkerCheckAndGoal:
         assert len(window_user_turns(session.conversation)) == 4
         await runner.cancel()
 
-    async def test_the_progress_guards_done_runs_the_check(self, tmp_path: Path) -> None:
+    async def test_a_long_turns_answer_runs_the_check(self, tmp_path: Path) -> None:
         brain = _echoes(
-            TOOL_WINDOW,
+            30,
             _say("DONE: the arrow is in"),
             _say("Now the arrow really is in."),
         )["test-brain"]
