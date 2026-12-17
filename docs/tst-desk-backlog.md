@@ -16365,3 +16365,15 @@ A chat on a hosted model drifted out of the user's language deep into a long tur
 - [x] Tests: `test_prompt.py` (brain, worker and validator prompts carry the line once, in the prefix). Rewording the line fails them.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5468 — A price change reaches chats that are already open
+
+Prices set in Settings during a long turn did not reach it: every later call in that chat, and in any other open chat, was priced from the catalog the chat started with, so a model added with $0 prices stayed unpriced until a restart. The turn passes each call's own tier settings to the cost tracker, so rebinding the session's config was not enough, and swapping the whole config mid-turn would also have changed the model or endpoint.
+
+- [x] A config reload hands each open chat's cost tracker the new catalog for prices only. The next call, even mid-turn, takes the price the catalog now has for that call's model on that host: the chat's own entry and tier first, then its backups and other tiers, then any entry.
+- [x] The call's model, endpoint and every other setting stay what the turn started with. A model the catalog no longer has keeps its own price.
+- [x] Calls already recorded keep their cost; an unpriced one stays counted. The unpriced count for earlier runs reads the new catalog.
+- [x] configuration.md says so.
+- [x] Tests: `test_prices_open_chats.py` (matching by model and host, the chat's own entry first, backups, a removed model; the tracker before and after; a `set_config_value` over the daemon socket reaching an open chat mid-turn while a chat on another entry keeps its price). Dropping the reload hook or the repricing fails them.
+
+**Size:** 2 · **Status:** Done

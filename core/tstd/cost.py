@@ -154,6 +154,61 @@ def unpriced_slugs(config: ModelConfig) -> set[str]:
     return slugs
 
 
+#: The tier fields that set what a call costs (TD-5468).
+PRICE_FIELDS = ("input_price", "output_price", "cache_read_price", "cache_write_price", "free")
+
+
+def _same_model(tier_cfg: TierConfig, tier: TierName, catalog: ModelConfig) -> TierConfig | None:
+    """The catalog's entry for *tier_cfg*'s model on its host, or None.
+
+    The chat's own entry and tier are tried first, then its backups and
+    other tiers, then every other entry, so two entries pricing the same
+    model differently each keep their own price.
+    """
+
+    def key(cfg: TierConfig) -> tuple[str | None, str]:
+        return cfg.slug, cfg.base_url.rstrip("/")
+
+    want = key(tier_cfg)
+    if want[0] is None:
+        return None
+    ordered: list[str] = [catalog.active_preset] + [
+        name for name in catalog.presets if name != catalog.active_preset
+    ]
+    for name in ordered:
+        preset = catalog.presets.get(name)
+        if preset is None:
+            continue
+        roles: list[tuple[str, TierConfig | None]] = [
+            ("brain", preset.brain),
+            ("worker", preset.worker),
+            ("validator", preset.validator),
+        ]
+        roles.sort(key=lambda pair: pair[0] != tier)
+        for _role, cfg in roles:
+            if cfg is None:
+                continue
+            for candidate in (cfg, *cfg.fallbacks):
+                if key(candidate) == want:
+                    return candidate
+    return None
+
+
+def current_prices(tier_cfg: TierConfig, tier: TierName, catalog: ModelConfig) -> TierConfig:
+    """*tier_cfg* with the prices *catalog* has now for its model on its host (TD-5468).
+
+    Only the price fields change: the call already went to *tier_cfg*'s
+    model and endpoint. A model the catalog no longer has keeps its own.
+    """
+    match = _same_model(tier_cfg, tier, catalog)
+    if match is None:
+        return tier_cfg
+    update = {field: getattr(match, field) for field in PRICE_FIELDS}
+    if all(getattr(tier_cfg, field) == value for field, value in update.items()):
+        return tier_cfg
+    return tier_cfg.model_copy(update=update)
+
+
 def compute_call_cost(usage: Usage, tier_cfg: TierConfig) -> float:
     """Compute the dollar cost of a single API call.
 
@@ -244,6 +299,8 @@ class CostTracker:
         self._session_start = datetime.now()
         self._listeners: list[Callable[[CallRecord, bool], None]] = []
         self._prior = PriorSpend()
+        # TD-5468: the catalog a Settings change last brought, for prices only.
+        self._prices: ModelConfig | None = None
 
     def carry(self, prior: PriorSpend) -> None:
         """Count what this chat spent before this loop started (JOURNEY1-14)."""
@@ -252,6 +309,15 @@ class CostTracker:
     def bind_config(self, config: ModelConfig) -> None:
         """Use a new catalog snapshot after a session preset switch (TD-1721)."""
         self._config = config
+
+    def bind_prices(self, catalog: ModelConfig) -> None:
+        """Price the next calls from *catalog* (TD-5468).
+
+        A price set in Settings reaches an open chat at once, even mid-turn:
+        each call keeps its model and endpoint and takes the price *catalog*
+        has for them. Calls already recorded keep the cost they had.
+        """
+        self._prices = catalog
 
     # ── Recording ────────────────────────────────────────────────────
 
@@ -385,6 +451,8 @@ class CostTracker:
     ) -> tuple[CallRecord, float]:
         """Build a CallRecord for *usage* and compute its dollar cost."""
         tier_cfg = cfg or self._config.tier(tier)
+        if self._prices is not None:
+            tier_cfg = current_prices(tier_cfg, tier, self._prices)
         cost = compute_call_cost(usage, tier_cfg)
         bill = prompt_bill(usage, tier_cfg)
         uncached = bill.uncached_tokens
@@ -501,7 +569,7 @@ class CostTracker:
     def unpriced_models(self) -> list[str]:
         """Models this session called whose cost is unknown (TD-5458), sorted."""
         models = {c.model for c in self._calls if c.unpriced}
-        catalog = unpriced_slugs(self._config)
+        catalog = unpriced_slugs(self._prices or self._config)
         models |= {m for m, n in self._prior.zero_cost_by_model.items() if n > 0 and m in catalog}
         return sorted(models)
 
@@ -511,7 +579,7 @@ class CostTracker:
         This run's are flagged when made; earlier runs' are the zero-cost
         calls to a model the current catalog cannot price.
         """
-        catalog = unpriced_slugs(self._config)
+        catalog = unpriced_slugs(self._prices or self._config)
         prior = sum(n for m, n in self._prior.zero_cost_by_model.items() if m in catalog)
         return prior + sum(1 for c in self._calls if c.unpriced)
 
