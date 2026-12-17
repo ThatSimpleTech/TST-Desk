@@ -110,6 +110,7 @@
 		"About",
 		"Appearance",
 		"Audit",
+		"Browser logins",
 		"Budget",
 		"Computer use",
 		"Computers",
@@ -236,6 +237,7 @@
 	],
 	"tabs": [
 		"Activity",
+		"Browser",
 		"Files",
 		"More",
 		"Work"
