@@ -23008,7 +23008,9 @@ another process holds the lock, the wait continues for that one.
 data folder (never the workspace), only for the latest step, only when the gate asks about steps
 and there are no checkpoints. Files over 5 MB get no copy and are named; a file changed since the
 step's write (SHA-256) is left alone and named. A "not closer" that undid nothing no longer refuses
-the reply's other calls.
+the reply's other calls. A step with no file-tool write keeps no copies; outside git its note says
+what its shell commands changed cannot be undone here (2026-12-18), the same as a shell step's
+share of a step that did write files.
 
 **Decision (TD-5479):** the scratch folder is `<workspace>/.tst/scratch/<chat id>/`, inside the
 workspace wall, so no boundary, classifier or container change was needed. A `.gitignore` of `*` in
