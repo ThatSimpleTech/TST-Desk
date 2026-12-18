@@ -30,6 +30,7 @@ from tests.test_loop import wait_for_turn
 from tests.test_token_calibration import _calibrated
 from tstd import context_fit
 from tstd.compaction import budget_threshold, estimate_tokens
+from tstd.config import ModelConfig
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.context_fit import ELIDE_TARGET_FRACTION, elision_target, fit_inflight_turn
 from tstd.mock import MockProvider, Script
@@ -243,8 +244,10 @@ def _elisions(session: Session) -> list[ContextCompacted]:
     return [e for e in session.event_log.all_events if isinstance(e, ContextCompacted)]
 
 
-async def _drive(session: Session, mock: MockProvider, workspace: Path) -> None:
-    runner = await _run(session, mock, _forge_config(), workspace)
+async def _drive(
+    session: Session, mock: MockProvider, workspace: Path, config: ModelConfig | None = None
+) -> None:
+    runner = await _run(session, mock, config or _forge_config(), workspace)
     try:
         await session.add_user_message("Write an HTML page about the project")
         turn = await wait_for_turn(session, 1, 15.0)
@@ -287,6 +290,12 @@ async def test_without_the_margin_the_loop_rewrites_the_prefix(
     assert len(_elisions(session)) == 2
 
 
+#: The overflow retry halves the budget. The system prompt and the tool
+#: definitions grow as features land, so the window leaves them room under
+#: that half; the test is about the retry shrinking, not about their size.
+_OVERFLOW_WINDOW = 36_000
+
+
 async def test_overflow_retry_still_recovers(tmp_path: Path) -> None:
     mock = MockProvider(
         sequences={
@@ -298,10 +307,11 @@ async def test_overflow_retry_still_recovers(tmp_path: Path) -> None:
         }
     )
     session = Session(str(tmp_path))
-    await _drive(session, mock, tmp_path)
+    config = _forge_config(context_window=_OVERFLOW_WINDOW)
+    await _drive(session, mock, tmp_path, config)
 
     assert len(mock.calls) == 3
-    half = max(1, budget_threshold(_forge_config().tier("brain")) // 2)
+    half = max(1, budget_threshold(config.tier("brain")) // 2)
     first, _ = estimate_tokens(_messages(mock.calls[1]), _COUNTER, mock.calls[1].tools)
     retry_messages = _messages(mock.calls[2])
     retry, _ = estimate_tokens(retry_messages, _COUNTER, mock.calls[2].tools)
