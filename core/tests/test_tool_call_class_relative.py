@@ -241,7 +241,8 @@ async def test_windows_unsafe_form_is_refused_not_joined(tmp_path: Path, path: s
     assert ran == "C"
     assert event.decision_class == ran
     assert row[:2] == ("C", "refused")
-    assert sorted(p.name for p in ws.iterdir()) == ["a.txt"]
+    # Nothing was written; the chat's scratch folder (TD-5479) lives in .tst/.
+    assert sorted(p.name for p in ws.iterdir() if p.name != ".tst") == ["a.txt"]
 
 
 # ── The shared helper ───────────────────────────────────────────────────
