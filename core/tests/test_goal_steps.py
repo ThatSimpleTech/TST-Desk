@@ -14,24 +14,29 @@ import pytest
 
 from tests.test_checkpoint import make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
-from tests.test_shell_tools import make_shell_dispatcher
-from tstd.config import LoopConfig, LoopEnforcement
+from tests.test_shell_tools import _python, make_shell_dispatcher
+from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement
 from tstd.goal_steps import (
     CHECK_FIRST,
     GATE_CODE,
     MAX_ASKS,
+    NO_CHECK_YET,
     NO_GOAL,
     UNDONE,
+    TurnGoalSteps,
+    parallel_first,
     read_answer,
     step_question,
 )
 from tstd.mock import MockProvider, Script
-from tstd.protocol import GoalCheck, TaskListItem, TodoLoop, WorkGoal
+from tstd.protocol import GoalCheck, TaskList, TaskListItem, TodoLoop, WorkGoal
 from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.task_list import carry_text, pinned_text
+from tstd.todo_loop import is_check
+from tstd.tools.results import ToolResult
 
 pytestmark = pytest.mark.goal_gate
 
@@ -72,6 +77,10 @@ def _write(content: str, text: str = "", path: str = "notes.txt") -> Script:
     return _call("fs_write", text, path=path, content=content)
 
 
+#: A command that checks the notes file: it runs, so it is more than a read.
+RUN_IT = _python("print(open('notes.txt').read())")
+
+
 def _checks(session: Session) -> list[GoalCheck]:
     return [e for e in session.event_log.all_events if isinstance(e, GoalCheck)]
 
@@ -98,11 +107,13 @@ async def _run(
     brain: list[Script],
     message: str = "Write notes.txt saying hello.",
     mode: LoopEnforcement = "enforce",
+    goal_check: GoalCheckMode = "per_change",
 ) -> tuple[Session, MockProvider]:
     session = Session(str(workspace))
     dispatcher = make_shell_dispatcher(workspace)
     mock = MockProvider(sequences={"test-brain": brain})
-    config = make_config().model_copy(update={"loop": LoopConfig(enforcement=mode)})
+    loop = LoopConfig(enforcement=mode, goal_check=goal_check)
+    config = make_config().model_copy(update={"loop": loop})
     await start_loop(
         session, TierRouter(lead_turns=80), mock, config, dispatcher.registry, dispatcher
     )
@@ -369,10 +380,12 @@ async def test_not_sure_runs_the_check_before_more_edits(tmp_path: Path) -> None
         repo,
         [
             _list(("Write the notes", "in_progress")),
-            _write("hello\n"),
-            _write("hello again\n", "Not sure: I have not read it back yet."),
-            _call("fs_read", path="notes.txt"),
-            _write("hello\n"),
+            _write("hello\n", path="notes.py"),
+            _write("hello again\n", "Not sure: I have not read it back yet.", path="notes.py"),
+            _call("fs_read", path="notes.py"),
+            _write("hello, world\n", path="notes.py"),  # a read of code is no check: not run
+            _call("shell", command=RUN_IT),
+            _write("hello, world\n", "Closer: the script prints hello.", path="notes.py"),
             _say("Closer: read back, one line."),
             *FINISH,
         ],
@@ -380,11 +393,10 @@ async def test_not_sure_runs_the_check_before_more_edits(tmp_path: Path) -> None
     await wait_for_turn(session, 1, 6.0)
 
     assert _checks(session)[0].answer == "not_sure"
-    held = [r for r in _results(session) if r.error_code == GATE_CODE]
-    assert len(held) == 1
-    assert held[0].output == CHECK_FIRST.format(check=" (read it back)")
-    # After the read, the next write ran.
-    assert (repo / "notes.txt").read_text() == "hello\n"
+    held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
+    assert held == [CHECK_FIRST.format(check=" (read it back)")] * 2
+    # After the script ran, the next write ran.
+    assert (repo / "notes.py").read_text() == "hello, world\n"
 
 
 async def test_marking_an_item_done_is_asked_and_no_reopens_it(tmp_path: Path) -> None:
@@ -507,3 +519,205 @@ async def test_remind_and_off_have_no_goal_gate(tmp_path: Path, mode: LoopEnforc
     assert all(r.error_code != GATE_CODE for r in _results(session))
     assert (repo / "notes.txt").read_text() == "hello\n"
     assert _checks(session) == []
+
+
+# ── loop.goal_check: per_item (TD-5481) ──────────────────────────────────
+
+
+def _item_questions(session: Session) -> list[str]:
+    return [n for n in _notes(session) if n.startswith('[TST Desk] You marked "Write the notes"')]
+
+
+def _saved_items(session: Session) -> list[TaskListItem]:
+    return [i for e in session.event_log.all_events if isinstance(e, TaskList) for i in e.items]
+
+
+async def test_per_item_asks_once_and_takes_yes_after_a_check(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("hello\n"),
+            _write("hello there\n"),
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed hello there, one line."),
+            _call("fs_read", path="notes.txt"),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    # No question after the changes; one when the item was marked done.
+    assert not any("Does the work you just did" in note for note in _notes(session))
+    questions = _item_questions(session)
+    assert len(questions) == 1
+    assert "then the check you ran and what it showed" in questions[0]
+    assert "for writing, a re-read of what you edited" in questions[0]
+    assert [(c.scope, c.answer) for c in _checks(session)] == [("item", "closer")]
+    assert session.task_list[0].status == "done"
+    assert all(r.error_code != GATE_CODE for r in _results(session))
+
+
+async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
+    tmp_path: Path,
+) -> None:
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("hello\n", path="notes.py"),
+            _call("fs_read", path="notes.py"),
+            _list(("Write the notes", "done")),
+            _say("Yes: I read it back."),
+            _call("fs_read", path="notes.py"),
+            _write("HELLO\n", path="notes.py"),  # a read ended no wait: not run
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed hello."),
+            _call("fs_read", path="notes.txt"),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    first, second = _checks(session)
+    assert (first.scope, first.answer) == ("item", "not_sure")
+    assert first.reason == "Yes, with no check after the last edit: I read it back."
+    assert (second.scope, second.answer) == ("item", "closer")
+    reopened = next(i for i in _saved_items(session) if i.status == "in_progress" and i.note)
+    assert reopened.note == "No check ran after the last edit. Check: read it back"
+    assert any(
+        note.startswith("[TST Desk] Reopened: Write the notes. Yes needs a check run after your")
+        and note.endswith("Run its check (read it back) now.")
+        for note in _notes(session)
+    )
+    held = [r.output for r in _results(session) if r.error_code == GATE_CODE]
+    assert held == [NO_CHECK_YET.format(check=" (read it back)")]
+    assert (repo / "notes.py").read_text() == "hello\n"
+
+
+async def test_per_item_no_reopens_and_undoes_nothing(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("No: the script shows it shouts."),
+            _write("hello\n"),
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed hello."),
+            _call("fs_read", path="notes.txt"),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    first = _checks(session)[0]
+    assert (first.answer, first.undone) == ("not_closer", [])
+    assert any(i.note == "Fell short: the script shows it shouts." for i in _saved_items(session))
+    # The next write ran: a "no" holds nothing back and puts nothing back.
+    assert (repo / "notes.txt").read_text() == "hello\n"
+    assert all(r.error_code != GATE_CODE for r in _results(session))
+
+
+@pytest.mark.parametrize(
+    ("edits", "read", "accepted"),
+    [
+        (["README.md"], "README.md", True),  # writing: a re-read is its check
+        (["app.py", "README.md"], "README.md", False),  # code in the mix needs a real check
+        (["README.md"], "GUIDE.md", False),  # a different file
+        (["page.html"], "page.html", False),  # a page is visual
+    ],
+)
+async def test_per_item_a_re_read_checks_writing_only(
+    tmp_path: Path, edits: list[str], read: str, accepted: bool
+) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "GUIDE.md").write_text("guide\n")
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        *[_write("hello\n", path=path) for path in edits],
+        _call("fs_read", path=read),
+        _list(("Write the notes", "done")),
+        _say("Yes: I re-read it against the request."),
+    ]
+    if not accepted:
+        brain += [
+            _call("shell", command=RUN_IT),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script ran."),
+        ]
+    brain += [_call("fs_read", path=read), _say("Checked.")]
+    session, _ = await _run(repo, brain, goal_check="per_item")
+    await wait_for_turn(session, 1, 6.0)
+
+    answers = [c.answer for c in _checks(session)]
+    assert answers == (["closer"] if accepted else ["not_sure", "closer"])
+
+
+@pytest.mark.parametrize(("runs_first", "unchecked"), [(True, True), (False, False)])
+async def test_a_check_counts_only_when_it_ran_after_the_edit(
+    tmp_path: Path, runs_first: bool, unchecked: bool
+) -> None:
+    """The dispatcher runs parallel-safe calls first: such a check saw the work before the edit."""
+    steps = TurnGoalSteps(
+        Session(str(tmp_path)),
+        "turn",
+        runs_first=lambda name: runs_first and name == "browser_screenshot",
+    )
+    steps.before_batch()
+    await steps.after_batch(
+        [],
+        [("fs_edit", {"path": "a.txt"}), ("browser_screenshot", {})],
+        [
+            ToolResult(tool_call_id="1", name="fs_edit", status="success", output="ok"),
+            ToolResult(tool_call_id="2", name="browser_screenshot", status="success", output=""),
+        ],
+    )
+    assert steps.unchecked is unchecked
+
+
+def test_parallel_first_follows_the_registry(tmp_path: Path) -> None:
+    first = parallel_first(make_shell_dispatcher(tmp_path))
+    assert first("fs_read") and not first("shell") and not first("fs_edit")
+    assert not first("no_such_tool") and not parallel_first(None)("fs_read")
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "expected"),
+    [
+        ("shell", {"command": "pytest -q"}, True),
+        ("shell", {"command": "cat notes.txt"}, False),
+        ("browser_screenshot", {}, True),
+        ("desktop_screenshot", {}, True),
+        ("browser_click", {"selector": "#go"}, True),
+        ("fs_read", {"path": "notes.txt"}, False),
+        ("fs_grep", {"pattern": "hello"}, False),
+        ("fs_edit", {"path": "notes.txt"}, False),
+        ("task_list", {}, False),
+        ("web_fetch", {"url": "https://example.com"}, False),
+        ("consult", {"question": "ok?", "images": ["shot.png"]}, False),
+        ("delegate", {"task": "test it"}, False),
+    ],
+)
+def test_what_counts_as_a_check(
+    tmp_path: Path, name: str, arguments: dict[str, Any], expected: bool
+) -> None:
+    assert is_check(name, arguments, tmp_path) is expected
+
+
+def test_per_item_is_the_default() -> None:
+    assert LoopConfig().goal_check == "per_item"
+    assert LoopConfig(goal_check="per_change").goal_check == "per_change"
+    with pytest.raises(ValueError):
+        LoopConfig.model_validate({"goal_check": "per_step"})

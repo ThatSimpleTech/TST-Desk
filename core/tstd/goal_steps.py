@@ -10,12 +10,13 @@ closer to the stated goal, at top quality? On top of the todo loop
   user's request in the model's words, what top quality means, and how it
   will be checked. The model writes it with ``task_list``; it heads the
   list and rides with it at the end of every request.
-- **Each changing step is asked.** After a batch in which a change ran
-  and its result came back, a note asks: closer, not closer or not sure,
-  and why, resting on something seen after the change. The model answers
-  on the first line of its next reply, so no extra model call is made.
-  A reply that does not answer gets its calls back unrun with the
-  question, twice at most; then the step goes through as ``unanswered``.
+- **Each changing step is asked** (``loop.goal_check: per_change``).
+  After a batch in which a change ran and its result came back, a note
+  asks: closer, not closer or not sure, and why, resting on something seen
+  after the change. The model answers on the first line of its next
+  reply, so no extra model call is made. A reply that does not answer gets
+  its calls back unrun with the question, twice at most; then the step
+  goes through as ``unanswered``.
 - **The answer is acted on.** ``closer``: carry on. ``not closer``: the
   step is undone from its checkpoints (TD-705, TD-5125), or outside git
   from the copies its file writes kept (TD-5478, :mod:`tstd.step_undo`),
@@ -26,9 +27,20 @@ closer to the stated goal, at top quality? On top of the todo loop
   each, as it stands, meets the goal's bar with its check run: yes, no or
   not sure. No, or not sure, reopens it.
 
-Reads and searches are never asked: they complete no work. Each answer
-logs a ``goal_check`` event, the turn's record of how its steps went.
-Plan mode, unattended runs and delegate children are left alone.
+``per_item`` (TD-5481, the default) asks only the item question, worded
+to name the check run and what it showed, and takes "yes" only when a
+check (``todo_loop.is_check``: a command off the read-only list, or a
+browser or desktop tool) ran after the last edit. When every edit since
+the last check was to a document, re-reading one of them is the check:
+"re-read it against the request" is how writing is checked. A "yes"
+without a check counts as not sure. Nothing is undone: an item spans many steps, and
+reopening it with its note is the remedy. Asking after every change cost
+about twice the calls on small tasks and was nearly always "closer".
+
+In both, only a check ends the wait after a not sure. Reads and searches
+are never asked: they complete no work. Each answer logs a
+``goal_check`` event, the turn's record of how its steps went. Plan mode,
+unattended runs and delegate children are left alone.
 
 ``loop.enforcement`` (TD-5459) decides how much runs: ``enforce`` has all
 of it; ``end_check`` keeps the goal gate but asks no step or item
@@ -38,22 +50,23 @@ question; ``remind`` and ``off`` have neither.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .after_write import WRITE_TOOLS
-from .config import LoopEnforcement
+from .config import GoalCheckMode, LoopEnforcement
 from .file_rewind import apply_rewind, plan_rewind
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage
 from .step_undo import StepPreimages
 from .task_list import next_open, set_task_list
-from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note, is_change
+from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note, is_change, is_check
 
 if TYPE_CHECKING:
     from .session import Session
+    from .tools.dispatch import ToolDispatcher
     from .tools.results import ToolResult
 
 log = get_logger(__name__)
@@ -71,6 +84,10 @@ _UNDO_NOTE_CHARS = 300
 
 #: Calls that wait while a "not sure" step is checked. Shell can run the check.
 EDIT_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
+
+#: Writing whose check is a re-read against the request (TD-5481). Not
+#: HTML: a page is visual, so its check is a screenshot.
+DOC_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc", ".tex", ".org"})
 
 _NOTE_CHARS = 500
 _REASON_CHARS = 500
@@ -91,6 +108,22 @@ CHECK_FIRST = (
     NOTE_PREFIX + " Not run: you answered not sure, so run the check first{check}, before any "
     "more edits."
 )
+
+#: Per item (TD-5481): what a "yes" rests on.
+CHECK_KINDS = (
+    "a command such as the tests, a build or the app, or a screenshot; for writing, a re-read "
+    "of what you edited"
+)
+
+#: Per item: an edit while a "yes" with no check behind it waits for one.
+NO_CHECK_YET = (
+    NOTE_PREFIX + " Not run: no check has run since your last edit. Run the check first{check}, "
+    "before any more edits."
+)
+
+#: What the record says of a "yes" with no check behind it, and the item's note.
+_UNCHECKED = "Yes, with no check after the last edit"
+_NO_CHECK_NOTE = "No check ran after the last edit"
 
 
 def goal_line(goal: WorkGoal | None) -> str:
@@ -120,6 +153,27 @@ def item_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
         "reply: yes, no, or not sure, and why. An item that falls short, or that you are not "
         "sure of, is reopened."
     )
+
+
+def item_check_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
+    """Per item (TD-5481): the one question for items marked done."""
+    names = "; ".join(f'"{name}"' for name in items)
+    return (
+        f"{NOTE_PREFIX} You marked {names} done. {goal_line(goal)} Does it meet that bar? "
+        "Answer on the first line of your next reply: yes, no, or not sure, then the check you "
+        f"ran and what it showed. Yes needs a check run after your last edit ({CHECK_KINDS}). "
+        "No, or not sure, reopens it."
+    )
+
+
+def parallel_first(dispatcher: ToolDispatcher | None) -> Callable[[str], bool]:
+    """Which calls *dispatcher* runs at the start of a batch: the parallel-safe ones (TD-607)."""
+
+    def first(name: str) -> bool:
+        tool = dispatcher.registry.get(name) if dispatcher is not None else None
+        return tool is not None and tool.parallel_safe
+
+    return first
 
 
 #: Dashes a model may put after a label or a word: hyphen, en and em dash.
@@ -186,14 +240,34 @@ def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
     return any(name == "task_list" and arguments.get("goal") for name, arguments in calls)
 
 
+def _doc_path(name: str, arguments: Mapping[str, Any], root: Path | None) -> Path | None:
+    """The document file a file tool call names, resolved, or None."""
+    path = arguments.get("path")
+    if name not in ("fs_write", "fs_edit", "fs_read") or not isinstance(path, str):
+        return None
+    resolved = Path(root, path).resolve() if root is not None else Path(path).resolve()
+    return resolved if resolved.suffix.lower() in DOC_SUFFIXES else None
+
+
 class TurnGoalSteps:
     """One interactive turn's goal gate and step comparisons."""
 
-    def __init__(self, session: Session, turn_id: str, mode: LoopEnforcement = "enforce") -> None:
+    def __init__(
+        self,
+        session: Session,
+        turn_id: str,
+        mode: LoopEnforcement = "enforce",
+        goal_check: GoalCheckMode = "per_item",
+        *,
+        runs_first: Callable[[str], bool] = lambda _name: False,
+    ) -> None:
         self.session = session
         self.turn_id = turn_id
         self.gate = mode in ("enforce", "end_check")
         self.asks_steps = mode == "enforce"
+        # TD-5481: ``per_item`` asks only when items are marked done.
+        self.per_change = goal_check == "per_change"
+        self._runs_first = runs_first
         self.pending: Scope | None = None
         self.pending_items: list[str] = []
         self.deferred_items: list[str] = []
@@ -202,6 +276,12 @@ class TurnGoalSteps:
         self.acted = False
         self.undone_this_reply = False
         self.needs_check = False
+        self._check_first = CHECK_FIRST
+        # An edit ran and no check since: a "yes" per item needs one.
+        self.unchecked = False
+        # The documents the latest edits since a check wrote, or None when
+        # one was not a document: re-reading one of them is their check.
+        self._docs: set[Path] | None = set()
         self.step_seq: int | None = None
         self._batch_seq: int | None = None
         self._before: list[TaskListItem] = []
@@ -209,7 +289,9 @@ class TurnGoalSteps:
         # in: a message between a call and its result breaks the request.
         self._held: list[str] = []
         # TD-5478: outside git, the step's own copies of the files it wrote.
-        self.preimages = StepPreimages(session, lambda: self.active() and self.asks_steps)
+        self.preimages = StepPreimages(
+            session, lambda: self.active() and self.asks_steps and self.per_change
+        )
         session.goal_steps = self
 
     def active(self) -> bool:
@@ -273,9 +355,10 @@ class TurnGoalSteps:
         if not self.active() or not self.asks_steps or self.pending is None:
             return None
         if self.pending == "item":
+            why = "and why" if self.per_change else "then the check you ran and what it showed"
             return (
                 f"{NOTE_PREFIX} Still to answer, on the first line of your reply: do the items "
-                "you marked done meet the goal's bar? yes, no, or not sure, and why."
+                f"you marked done meet the goal's bar? yes, no, or not sure, {why}."
             )
         return (
             f"{NOTE_PREFIX} Still to answer, on the first line of your reply: did your last "
@@ -287,7 +370,9 @@ class TurnGoalSteps:
         """The pending question, worded for its scope."""
         goal = self.session.work_goal
         if self.pending == "item":
-            return item_question(goal, self.pending_items)
+            if self.per_change:
+                return item_question(goal, self.pending_items)
+            return item_check_question(goal, self.pending_items)
         return step_question(goal)
 
     def refusal(
@@ -307,7 +392,7 @@ class TurnGoalSteps:
         if self.undone_this_reply:
             return UNDONE
         if self.needs_check and name in EDIT_TOOLS:
-            return CHECK_FIRST.format(check=self._check_hint())
+            return self._check_first.format(check=self._check_hint())
         return None
 
     def before_batch(self) -> None:
@@ -334,9 +419,8 @@ class TurnGoalSteps:
             for (name, arguments), result in zip(calls, results, strict=False)
             if result.error_code != GATE_CODE
         ]
-        if self.needs_check and any(name not in EDIT_TOOLS for name, _, _ in ran):
-            self.needs_check = False
         root = self._root()
+        self._track_checks(ran, root)
         changed = any(
             result.status == "success" and is_change(name, arguments, root)
             for name, arguments, result in ran
@@ -358,7 +442,7 @@ class TurnGoalSteps:
             if changed
             else None
         )
-        if changed:
+        if changed and self.per_change:
             self.pending = "step"
             self.step_seq = self._batch_seq
             self.deferred_items.extend(newly_done)
@@ -370,6 +454,26 @@ class TurnGoalSteps:
             return
         self.asks = 0
         await self._note(messages, self.question())
+
+    def _track_checks(
+        self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
+    ) -> None:
+        """Whether a check ran after the batch's last edit; only a check ends a wait for one."""
+        # The dispatcher runs the parallel-safe calls first, then the rest in order.
+        for name, arguments, result in sorted(ran, key=lambda call: not self._runs_first(call[0])):
+            if result.status != "success":
+                continue
+            if name in EDIT_TOOLS:
+                if not self.unchecked:
+                    self._docs = set()
+                self.unchecked = True
+                doc = _doc_path(name, arguments, root)
+                self._docs = None if doc is None or self._docs is None else {*self._docs, doc}
+            elif is_check(name, arguments, root) or (
+                name == "fs_read" and self._docs and _doc_path(name, arguments, root) in self._docs
+            ):
+                self.unchecked = False
+                self.needs_check = False
 
     async def at_turn_end(self, messages: list[ChatMessage]) -> Literal["end", "retry"]:
         """The reply that ended the turn: ask again, or go on after acting on its answer."""
@@ -395,6 +499,7 @@ class TurnGoalSteps:
             return
         if answer == "not_sure":
             self.needs_check = True
+            self._check_first = CHECK_FIRST
             self.acted = True
             await self._record("step", answer, reason)
             self._held.append(
@@ -428,13 +533,23 @@ class TurnGoalSteps:
         self, answer: GoalAnswer, reason: str, messages: list[ChatMessage]
     ) -> None:
         names = list(self.pending_items)
+        # TD-5481: per item, a yes needs a check run after the last edit.
+        unchecked = answer == "closer" and not self.per_change and self.unchecked
+        if unchecked:
+            answer = "not_sure"
+            reason = f"{_UNCHECKED}: {reason}"[:_REASON_CHARS] if reason else _UNCHECKED
         await self._record("item", answer, reason, item="; ".join(names)[:200])
         if answer == "closer":
             return
         label = "Fell short" if answer == "not_closer" else "Not sure it meets the bar"
-        note = f"{label}: {reason}" if reason else label
+
+        def note(item: TaskListItem) -> str:
+            if unchecked:
+                return f"{_NO_CHECK_NOTE}. Check: {item.check}" if item.check else _NO_CHECK_NOTE
+            return f"{label}: {reason}" if reason else label
+
         reopened = [
-            _with_note(item.model_copy(update={"status": "in_progress"}), note)
+            _with_note(item.model_copy(update={"status": "in_progress"}), note(item))
             if item.content in names and item.status == "done"
             else item
             for item in self.session.task_list
@@ -442,10 +557,19 @@ class TurnGoalSteps:
         await set_task_list(self.session, reopened, self.session.work_goal)
         if answer == "not_sure":
             self.needs_check = True
+            self._check_first = NO_CHECK_YET if unchecked else CHECK_FIRST
         self.acted = True
-        self._held.append(
-            f"{NOTE_PREFIX} Reopened: {'; '.join(names)}. Run its check, then finish it."
-        )
+        text = f"{NOTE_PREFIX} Reopened: {'; '.join(names)}."
+        if unchecked:
+            checks = [i.check for i in reopened if i.content in names and i.check]
+            run = f"its check ({checks[0]})" if len(names) == 1 and checks else "the check"
+            text += (
+                f" Yes needs a check run after your last edit, and none ran ({CHECK_KINDS}). "
+                f"Run {run} now."
+            )
+        else:
+            text += " Run its check, then finish it."
+        self._held.append(text)
 
     async def _undo(self) -> tuple[list[str], str | None]:
         """Put back the files the step changed: from its copies, or from the session branch.

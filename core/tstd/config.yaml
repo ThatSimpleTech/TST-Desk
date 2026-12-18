@@ -230,10 +230,13 @@ consult:
 # stops with what it has. Its calls also count against the session's own
 # caps, so a larger number here cannot outrun them.
 # How a long turn is held to its plan (TD-5459): enforce (the default),
-# remind, off or end_check. review (TD-5482): punch_list (the default) or
-# basic. See docs/configuration.md.
+# remind, off or end_check. With enforce, goal_check picks when the work is
+# compared with the goal: per_item (once per todo item, the default) or
+# per_change (after every change). review (TD-5482): punch_list (the default)
+# or basic. See docs/configuration.md.
 loop:
   enforcement: enforce
+  goal_check: per_item
   review: punch_list
 
 # Which tools every request carries (TD-5483). true: the core tools (files,

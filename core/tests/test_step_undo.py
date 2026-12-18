@@ -17,10 +17,20 @@ import pytest
 
 from tests.test_checkpoint import make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
-from tests.test_goal_steps import FINISH, _checks, _list, _notes, _results, _say, _write
+from tests.test_goal_steps import (
+    FINISH,
+    RUN_IT,
+    _call,
+    _checks,
+    _list,
+    _notes,
+    _results,
+    _say,
+    _write,
+)
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tstd import step_undo
-from tstd.config import LoopConfig
+from tstd.config import GoalCheckMode, LoopConfig
 from tstd.goal_steps import UNDONE
 from tstd.mock import MockProvider, Script
 from tstd.router import TierRouter
@@ -55,12 +65,17 @@ def _plain(tmp_path: Path) -> Path:
 
 
 async def _run(
-    workspace: Path, data: Path | None, mock: MockProvider, message: str = "Write notes.txt."
+    workspace: Path,
+    data: Path | None,
+    mock: MockProvider,
+    message: str = "Write notes.txt.",
+    goal_check: GoalCheckMode = "per_change",
 ) -> Session:
     session = Session(str(workspace))
     session.persist_dir = data
     dispatcher = make_shell_dispatcher(workspace)
-    config = make_config().model_copy(update={"loop": LoopConfig(enforcement="enforce")})
+    loop = LoopConfig(enforcement="enforce", goal_check=goal_check)
+    config = make_config().model_copy(update={"loop": loop})
     await start_loop(
         session, TierRouter(lead_turns=80), mock, config, dispatcher.registry, dispatcher
     )
@@ -250,6 +265,28 @@ async def test_a_git_workspace_keeps_no_copies(tmp_path: Path) -> None:
     assert seen == [False]
     assert _checks(session)[0].undone == ["notes.txt"]
     assert (repo / "notes.txt").read_text() == "hello\n"
+
+
+async def test_per_item_keeps_no_copies(tmp_path: Path) -> None:
+    """Per item (TD-5481) nothing is undone, so a write keeps no copy."""
+    workspace = _plain(tmp_path)
+    data = tmp_path / "data"
+    seen: list[bool] = []
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _write("HELLO!!\n"),
+        _call("shell", command=RUN_IT),
+        _list(("Write the notes", "done")),
+        _say("Yes: the script printed it."),
+        _call("fs_read", path="notes.txt"),
+        _say("Checked."),
+    ]
+    mock = _EditsByHand(brain, 3, lambda: seen.append((data / FOLDER).exists()))
+    session = await _run(workspace, data, mock, goal_check="per_item")
+    await wait_for_turn(session, 1, 6.0)
+
+    assert seen == [False]
+    assert (workspace / "notes.txt").read_text() == "HELLO!!\n"
 
 
 # ── The store ────────────────────────────────────────────────────────────
