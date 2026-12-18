@@ -90,6 +90,24 @@ class DataDirLock:
             os.close(fd)
 
 
+def held_by_another(data_dir: Path) -> bool:
+    """Whether another process holds the data dir's lock right now. Never blocks.
+
+    ``tst`` asks while it waits for a daemon (TD-5477). Finding out takes the
+    lock for an instant; a daemon starting meanwhile retries for
+    ``LOCK_WAIT_SECONDS``, so that instant costs it nothing. A lock file that
+    cannot be opened is no daemon's either.
+    """
+    lock = DataDirLock(data_dir)
+    try:
+        if not lock.try_acquire():
+            return True
+    except OSError:
+        return False
+    lock.release()
+    return False
+
+
 def acquire_data_dir_lock(
     data_dir: Path,
     *,

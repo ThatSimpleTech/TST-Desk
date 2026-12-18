@@ -24,11 +24,10 @@ import contextlib
 import json
 import math
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
@@ -42,7 +41,8 @@ from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
 from .ws import read_port_file
 
-_PORT_FILE_TIMEOUT_SECS = 15.0
+if TYPE_CHECKING:
+    from .cli_start import SpawnedDaemon
 
 
 class CliError(Exception):
@@ -144,15 +144,15 @@ def daemon_argv(data_dir: Path) -> list[str]:
     return [sys.executable, "-m", "tstd.daemon", "--data-dir", str(data_dir)]
 
 
-def spawn_daemon(data_dir: Path) -> None:
-    """Start ``tstd`` and return immediately. The daemon outlives this CLI."""
-    data_dir.mkdir(parents=True, exist_ok=True)
-    subprocess.Popen(
-        daemon_argv(data_dir),
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+def spawn_daemon(data_dir: Path) -> SpawnedDaemon:
+    """Start ``tstd`` and return immediately. The daemon outlives this CLI.
+
+    Its stderr goes to ``logs/tstd.stderr.log``, as the host's does, so a
+    start that fails can say why (TD-5477).
+    """
+    from .cli_start import start_daemon
+
+    return start_daemon(daemon_argv(data_dir), data_dir)
 
 
 def _pid_is_alive(pid: int) -> bool:
@@ -189,26 +189,20 @@ def live_port_info(data_dir: Path) -> dict[str, Any] | None:
     return info
 
 
-async def wait_for_live_port_file(
-    data_dir: Path, timeout_secs: float = _PORT_FILE_TIMEOUT_SECS
-) -> dict[str, Any]:
-    """Poll until a live daemon has written the port file."""
-    deadline = time.monotonic() + timeout_secs
-    while time.monotonic() < deadline:
-        info = await asyncio.to_thread(live_port_info, data_dir)
-        if info is not None:
-            return info
-        await asyncio.sleep(0.05)
-    raise CliError(f"daemon did not write a live port file under {data_dir}")
-
-
 async def resolve_daemon(data_dir: Path) -> dict[str, Any]:
-    """Attach to a running daemon, or start one and wait for the port file."""
+    """Attach to a running daemon, or start one and wait until it is up.
+
+    Every command that needs a daemon comes through here (``run``,
+    ``attach``, ``pair``, ``devices``, ``machines``, ``audit``,
+    ``support-bundle``). The wait lasts until the port file is live or the
+    daemon exits, not a fixed time (TD-5477, ``cli_start``).
+    """
     info = await asyncio.to_thread(live_port_info, data_dir)
     if info is not None:
         return info
-    spawn_daemon(data_dir)
-    return await wait_for_live_port_file(data_dir)
+    from .cli_start import wait_for_start
+
+    return await wait_for_start(data_dir, spawn_daemon(data_dir))
 
 
 async def _send(ws: Any, message: dict[str, Any]) -> None:

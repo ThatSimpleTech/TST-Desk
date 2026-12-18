@@ -24,7 +24,8 @@ from urllib.parse import urlsplit
 # Rotating daemon log. ``--data-dir`` relocates this with the rest of that
 # tree (TD-4842); the default data dir keeps today's platform path.
 LOG_FILE_NAME = "tstd.log"
-# Written by the host from the daemon's stderr (shell/src/daemon/log_files.rs).
+# The daemon's stderr, written there by whoever starts it: the host
+# (shell/src/daemon/log_files.rs) or ``tst`` (cli_start.py).
 STDERR_LOG_NAME = "tstd.stderr.log"
 
 #: What each secret-shaped match becomes in every output path.

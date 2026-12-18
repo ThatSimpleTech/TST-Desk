@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from tstd import cli, cli_run
+from tstd import cli, cli_run, cli_start
 from tstd.daemon import Daemon
 from tstd.e2e_harness import run as harness_run
 from tstd.mock import MockProvider, Script
@@ -104,7 +104,7 @@ class TestHelloAndSpawn:
             seen["kwargs"] = kwargs
             return object()
 
-        monkeypatch.setattr(cli.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(cli_start.subprocess, "Popen", fake_popen)
         cli.spawn_daemon(tmp_path)
         assert "--parent-pid" not in seen["argv"]
         assert "--data-dir" in seen["argv"]
@@ -229,10 +229,17 @@ class TestRunAgainstMockDaemon:
         )
         run_task: asyncio.Task[None] | None = None
 
-        def fake_spawn(path: Path) -> None:
+        class _Starting:
+            pid = os.getpid()
+
+            def poll(self) -> int | None:
+                return None
+
+        def fake_spawn(path: Path) -> cli_start.SpawnedDaemon:
             nonlocal run_task
             assert path == data_dir
             run_task = asyncio.get_running_loop().create_task(daemon.run())
+            return cli_start.SpawnedDaemon(_Starting(), None)  # type: ignore[arg-type]
 
         monkeypatch.setattr(cli, "spawn_daemon", fake_spawn)
         try:
