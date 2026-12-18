@@ -16508,82 +16508,82 @@ A benchmark of long unattended runs (`tst run`, four kinds of task, three runs e
 
 ### TD-5475 — The progress guard warns the model and keeps going
 
-- [ ] The same tool call repeated four times in a row no longer pauses the turn. The model gets a note that it repeated the same call with the same result, and to change approach or move to the next open item, and the turn goes on.
-- [ ] An app turn with someone who can answer still pauses as a last resort if the model keeps repeating after the warning. An unattended run (nobody can answer an ask) never pauses on this; its time and spending limits still apply.
+- [x] The same tool call repeated four times in a row no longer pauses the turn. The model gets a note that it repeated the same call with the same result, and to change approach or move to the next open item, and the turn goes on.
+- [x] An app turn with someone who can answer still pauses as a last resort if the model keeps repeating after the warning. An unattended run (nobody can answer an ask) never pauses on this; its time and spending limits still apply.
 
 Two of nine long benchmark runs ended this way, after 2 h and 4.6 h, with "approval_needed: the turn paused (progress guard: the same tool call repeated 4 times)".
 
-**Size:** 2 · **Status:** Planned
+**Size:** 2 · **Status:** Done
 
 ### TD-5476 — Retry the provider hiccups that ended runs
 
-- [ ] Cloudflare's 520–524 answers are retried like other 5xx answers, with growing waits, before the turn ends.
-- [ ] A provider's intermittent 400 "The `reasoning_content` in the thinking mode must be passed back to the API", which the same provider accepts unchanged on the next send, is retried too.
+- [x] Cloudflare's 520–524 answers are retried like other 5xx answers, with growing waits, before the turn ends.
+- [x] A provider's intermittent 400 "The `reasoning_content` in the thinking mode must be passed back to the API", which the same provider accepts unchanged on the next send, is retried too, and the chat then sends that model's thinking back on its tool-call steps for the rest of the session.
 
 One run ended after 125 s on a single 520 page; another needed 12 re-sends of the same request.
 
-**Size:** 2 · **Status:** Planned
+**Size:** 2 · **Status:** Done
 
 ### TD-5477 — The `tst` command waits for its engine to start
 
-- [ ] `tst` waits until the engine it started has written its port file, or has exited, instead of a fixed 15 s. An engine that exits is reported at once with its exit code and the last lines of its log; a safety limit of a few minutes remains.
+- [x] `tst` waits until the engine it started has written its port file, or has exited, instead of a fixed 15 s. An engine that exits is reported at once with its exit code and the last lines of its log; a safety limit of a few minutes remains.
 
 Six runs launched together on a busy machine all ended at 23 s with "daemon did not write a live port file".
 
-**Size:** 1 · **Status:** Planned
+**Size:** 1 · **Status:** Done
 
 ### TD-5478 — Undo works without git, and says when it did nothing
 
-- [ ] Outside a git repository, the goal gate's undo of a "not closer" step puts back the files the step changed and removes the ones it created, from copies kept for that step in the app's own data folder.
-- [ ] When nothing was undone, the model is told so and is not refused as if it had been.
+- [x] Outside a git repository, the goal gate's undo of a "not closer" step puts back the files the step changed and removes the ones it created, from copies kept for that step in the app's own data folder.
+- [x] When nothing was undone, the model is told so and is not refused as if it had been.
 
 Across the benchmark, 31 "not closer" answers in folders without git undid nothing, and the model was then refused with "the last step was just undone".
 
-**Size:** 3 · **Status:** Planned
+**Size:** 3 · **Status:** Done
 
 ### TD-5479 — A scratch folder for throwaway files
 
-- [ ] Each chat has a scratch folder the file tools and the shell can write, and the system prompt names it. A write to a temp folder outside the workspace is still refused, and the refusal names the scratch folder.
+- [x] Each chat has a scratch folder the file tools and the shell can write, and the system prompt names it. A write to a temp folder outside the workspace is still refused, and the refusal names the scratch folder.
 
 Two runs tried to write test scripts to `/tmp`, were refused, and finished with a failing exit code.
 
-**Size:** 1 · **Status:** Planned
+**Size:** 1 · **Status:** Done
 
 ### TD-5480 — After a "too big" refusal, keep two screenshots and make them smaller
 
-- [ ] After the provider refuses a request as too big, requests keep at least the newest two images, so the model can compare before and after.
-- [ ] Images are shrunk (scaled down and re-encoded, oldest first) before any is dropped, and the chat learns a size budget rather than a count of one.
+- [x] After the provider refuses a request as too big, requests keep at least the newest two images, so the model can compare before and after.
+- [x] Images are shrunk (scaled down and re-encoded, oldest first) before any is dropped, and the chat learns a size budget rather than a count of one.
 
 One run kept a single screenshot for its last 1 h 50 m after one refusal of a 32 MB request carrying 14 screenshots.
 
-**Size:** 3 · **Status:** Planned
+**Size:** 3 · **Status:** Done
 
 ## Long unattended runs: experiments, measured again on the benchmark (2026-12-17)
 
 ### TD-5481 — A cheaper goal check
 
-- [ ] The goal gate asks once per todo item instead of after every change, and accepts "closer" only with a check result behind it (a test, build or screenshot it ran).
+- [x] The goal gate asks once per todo item instead of after every change, and accepts "yes" only with a check run after the last edit (a test, build, script or screenshot; for writing, a re-read). `loop.goal_check: per_change` keeps the question after every change.
 
 On small tasks the per-change question roughly doubled the calls and output tokens while every run already scored full marks; one run answered "closer" while saying it had not run the tests.
 
-**Size:** 3 · **Status:** Planned
+**Size:** 3 · **Status:** Done
 
 ### TD-5482 — Review against a punch list
 
-- [ ] Every concrete item in the request becomes a todo the review round checks.
-- [ ] For visual and 3D work the review takes close-ups from several angles, compares before and after screenshots, and runs a measuring check for gaps and contacts between objects. Code work runs its tests; apps run their acceptance checks.
+- [x] Every concrete item in the request becomes a todo the review round checks.
+- [x] For visual and 3D work the review takes close-ups from several angles, compares before and after screenshots, and runs a measuring check for gaps and contacts between objects. Code work runs its tests; apps run their acceptance checks.
 
 In a blind review of twelve 3D pages built by every harness, eleven had parts that did not touch what they should and eleven had trees with no real shape; no harness caught them.
 
-**Size:** 5 · **Status:** Planned
+**Size:** 5 · **Status:** Done
 
 ### TD-5483 — Fewer tools in each request
 
-- [ ] Requests carry a core set of tools, and the rest are loaded when the model needs them.
+- [x] Requests carry a core set of tools, and the rest are loaded when the model needs them. TST Desk's own browser tools are in the core set whenever the app's browser is there. `tools.core_set: false` sends every tool, as before.
 
 Each request sends 57 tools today; the two other harnesses send 12 and 23.
 
-**Size:** 5 · **Status:** Planned
+**Size:** 5 · **Status:** Done
 
 ### TD-5484 — Read replies aloud
 
