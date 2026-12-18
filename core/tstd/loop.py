@@ -169,6 +169,7 @@ from .reply_retry import (
     stream_reply,
 )
 from .router import TierName, TierRouter
+from .scratch import ensure_scratch
 from .session import QueuedUserMessage, Session, SessionEventLog
 from .session_goal import (
     answer_goal_command,
@@ -1511,6 +1512,7 @@ def _assembler_for(
         manifest_config=brain_manifest_config(
             session.config if session.config is not None else config, calibration
         ),
+        scratch_id=session.scratch_id,
     )
 
 
@@ -2493,6 +2495,9 @@ async def agent_loop(
         # in it even if that turn ended inside the map's debounce.
         turn_prompts = TurnPrompts()
         assembler.invalidate_manifest()
+        # TD-5479: the scratch folder the prompt names is there to write in,
+        # even if a command removed it last turn.
+        await asyncio.to_thread(ensure_scratch, session.scratch_path)
 
         # TD-5124: ``/goal`` alone, ``/goal clear`` or a goal over the
         # limit is answered here, with no model call.

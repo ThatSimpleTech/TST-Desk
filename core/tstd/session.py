@@ -68,6 +68,7 @@ from .protocol import WorkerJobs as WorkerJobsEvent
 from .provider import ChatMessage
 from .questions import PendingQuestion, resolve_all
 from .reply_limit import ReplyLimits
+from .scratch import scratch_dir
 from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
@@ -881,6 +882,16 @@ class Session:
     def project_path(self) -> str:
         """The folder the user opened; the worktree's is ``workspace_path`` (TD-5126)."""
         return self.worktree.project if self.worktree is not None else self.workspace_path
+
+    @property
+    def scratch_id(self) -> str:
+        """Whose scratch folder this is: a delegate worker uses its chat's (TD-5479)."""
+        return self.parent_id or self.id
+
+    @property
+    def scratch_path(self) -> Path:
+        """This chat's folder for throwaway files, in the root it works in (TD-5479)."""
+        return scratch_dir(self.workspace_path, self.scratch_id)
 
     def reassign_workspace(self, workspace_path: str) -> None:
         """Point the session at another workspace (TD-1715 move to project).
