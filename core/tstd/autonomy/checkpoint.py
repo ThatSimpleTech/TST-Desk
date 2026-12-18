@@ -243,6 +243,11 @@ class Checkpointer:
 
     # ── Public entry point ────────────────────────────────────────────
 
+    @property
+    def disabled(self) -> bool:
+        """True once a probe found no repository, or no git: there are no checkpoints."""
+        return self._disabled
+
     async def checkpoint(
         self,
         paths: Sequence[Path],
