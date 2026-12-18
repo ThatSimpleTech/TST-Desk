@@ -103,12 +103,17 @@ def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> boo
 
 
 def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
-    """True when the call runs the work or looks at it (TD-5482): a shell command
-    the read-only list does not cover (tests, a build, a script), or a browser or
-    desktop tool. Reading, searching and editing files are not checks."""
-    if name == "shell":
-        return is_change(name, arguments, root)
-    return name.startswith(("browser_", "desktop_"))
+    """True when the call runs the work or looks at it (TD-5481, TD-5482): a shell
+    command the read-only list does not cover (tests, a build, a script), or a
+    browser or desktop tool.
+
+    File reads, searches, edits, the todo list, web tools, MCP tools,
+    delegate and consult are not checks: they show what was written, not
+    what it does.
+    """
+    if name.startswith(("browser_", "desktop_")):
+        return True
+    return name == "shell" and is_change(name, arguments, root)
 
 
 def sent_back_text(items: Sequence[TaskListItem]) -> str:

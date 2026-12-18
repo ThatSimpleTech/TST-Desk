@@ -101,6 +101,11 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         "are listed by name and load when the agent asks for them. Off: every tool goes in "
         "every request."
     ),
+    "LoopConfig.goal_check": (
+        "With enforce: per_item asks once per todo item, when it is marked done, and takes "
+        "yes only with a check run after the last edit. per_change asks after every change "
+        "and undoes one that is not closer."
+    ),
     "DelegateConfig.background": (
         "Limits for a child started in the background. The turn waits for it."
     ),

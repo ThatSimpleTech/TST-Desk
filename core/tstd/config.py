@@ -1990,14 +1990,16 @@ class AuditConfig(BaseModel):
 LoopEnforcement = Literal["enforce", "remind", "off", "end_check"]
 LoopReview = Literal["punch_list", "basic"]
 
+GoalCheckMode = Literal["per_item", "per_change"]
+
 
 class LoopConfig(BaseModel):
     """How the native loop holds a long turn to its plan (TD-5459, TD-5466).
 
     ``enforce``: the todo list is asked for, pinned to every request and
     worked to the end, with review rounds until one adds nothing; with
-    TD-5466, the goal comes first and each changing step is compared with
-    it. ``remind``: nothing is blocked; a one-line reminder rides on the
+    TD-5466, the goal comes first and the work is compared with it.
+    ``remind``: nothing is blocked; a one-line reminder rides on the
     next request when work has begun with no list or the list has gone
     stale. ``off``: the ``task_list`` tool is offered, nothing more.
     ``end_check``: the list is asked for and pinned, and the work is
@@ -2010,12 +2012,17 @@ class LoopConfig(BaseModel):
     and the review checks each one by the kind of work; a round counts as
     checked only when it ran something or looked at the work. ``basic``:
     the wording and counting from before, so the two can be compared.
+    ``goal_check`` (TD-5481, ``enforce`` only): ``per_item`` asks once per
+    todo item, when the model marks it done, and takes "yes" only when a
+    check ran after the last edit. ``per_change`` asks after every step
+    that changed the work and undoes a "not closer" step.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     enforcement: LoopEnforcement = "enforce"
     review: LoopReview = "punch_list"
+    goal_check: GoalCheckMode = "per_item"
 
 
 class ToolsConfig(BaseModel):

@@ -93,7 +93,7 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
-from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
+from .goal_steps import GATE_CODE, TurnGoalSteps, parallel_first, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
@@ -2677,9 +2677,15 @@ async def agent_loop(
         # request, sent back to when the model stops early, then reviewed.
         todo = TurnTodoLoop(session, config.loop.enforcement, config.loop.review)
         session.todo_loop = todo
-        # TD-5466: the goal comes first, and each changing step is compared
-        # with it.
-        steps = TurnGoalSteps(session, queued.id, config.loop.enforcement)
+        # TD-5466: the goal comes first, and the work is compared with it,
+        # once per item or after every change (TD-5481).
+        steps = TurnGoalSteps(
+            session,
+            queued.id,
+            config.loop.enforcement,
+            config.loop.goal_check,
+            runs_first=parallel_first(tool_dispatcher),
+        )
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
