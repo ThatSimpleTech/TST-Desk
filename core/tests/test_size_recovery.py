@@ -2,9 +2,11 @@
 
 A host refuses a request as too big with an HTTP 413 (``context_length_exceeded``)
 or a window-naming HTTP 400 (``context_overflow``). The loop shrinks the request
-and sends it again, twice at most; the session keeps an image cap and a smaller
-window per model; and the shrunk conversation is the one saved, so the next
-message does not hit the same refusal. Every loop test uses MockProvider.
+and sends it again, twice at most; the session keeps an image byte budget and a
+smaller window per model; and the shrunk conversation is the one saved, so the
+next message does not hit the same refusal. Images are made smaller before any
+is dropped, and the newest two always stay (TD-5480). Every loop test uses
+MockProvider.
 """
 
 from __future__ import annotations
@@ -13,12 +15,14 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
+from tests.test_image_fit import png_url, screenshot_png
 from tests.test_loop import mock_factory, wait_for_turn
 from tests.test_read_tools import make_dispatcher
 from tstd.compaction import budget_threshold, estimate_tokens
 from tstd.config import CompactionConfig, ModelConfig, Preset, TierConfig
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.context_fit import SHRUNK_NOTE
+from tstd.image_fit import KEEP_NEWEST, image_bytes
 from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
 from tstd.protocol import AssistantDelta, ContextCompacted
@@ -33,7 +37,6 @@ from tstd.provider import ToolCall as ProviderToolCall
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
 from tstd.size_recovery import (
-    IMAGES_AFTER_REFUSAL,
     LEARNED_SHARE,
     MIN_LEARNED_BUDGET,
     SizeLimits,
@@ -71,16 +74,30 @@ def _config(context_window: int = 1_048_576, max_output_tokens: int = 32768) -> 
     )
 
 
-def _image_result(call_id: str, name: str) -> ChatMessage:
+def _image_result(call_id: str, name: str, url: str = _PNG) -> ChatMessage:
     content: list[dict[str, Any]] = [
         {"type": "text", "text": f"Image: {name} (image/png)"},
-        {"type": "image_url", "image_url": {"url": _PNG}},
+        {"type": "image_url", "image_url": {"url": url}},
     ]
     return ChatMessage(role="tool", content=content, tool_call_id=call_id)
 
 
-def _screenshot_turn(shots: int) -> list[ChatMessage]:
-    """An earlier turn that read *shots* screenshots, as the failing chats did."""
+def _urls(messages: list[ChatMessage]) -> list[str]:
+    return [
+        part["image_url"]["url"]
+        for message in messages
+        if isinstance(message.content, list)
+        for part in message.content
+        if part.get("type") == "image_url"
+    ]
+
+
+def _screenshot_turn(shots: int, url: str = _PNG) -> list[ChatMessage]:
+    """An earlier turn that read *shots* screenshots, as the failing chats did.
+
+    The default image cannot be decoded, so it can only be dropped; pass a
+    real one (``png_url()``) for images that can be made smaller.
+    """
     calls = [
         ProviderToolCall(
             id=f"shot{index}",
@@ -93,7 +110,7 @@ def _screenshot_turn(shots: int) -> list[ChatMessage]:
         ChatMessage(role="user", content="Build the page and check how it looks"),
         ChatMessage(role="assistant", content=None, tool_calls=calls),
     ]
-    messages += [_image_result(f"shot{index}", f"s{index}.png") for index in range(shots)]
+    messages += [_image_result(f"shot{index}", f"s{index}.png", url) for index in range(shots)]
     messages.append(ChatMessage(role="assistant", content="The page looks right."))
     return messages
 
@@ -120,12 +137,16 @@ class _Recording(MockProvider):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.sent_images: list[int] = []
+        self.sent_bytes: list[int] = []
+        self.sent_urls: list[list[str]] = []
         self.sent_tokens: list[int] = []
 
     async def chat_completion_stream(
         self, request: ChatCompletionRequest
     ) -> AsyncIterator[StreamChunk | ProviderError]:
         self.sent_images.append(count_images(request.messages))
+        self.sent_bytes.append(image_bytes(request.messages))
+        self.sent_urls.append(_urls(list(request.messages)))
         self.sent_tokens.append(estimate_tokens(list(request.messages), _COUNTER)[0])
         async for item in super().chat_completion_stream(request):
             yield item
@@ -206,50 +227,77 @@ def test_a_window_belongs_to_one_model() -> None:
     assert limits.tier(other) is other
 
 
-def test_learned_image_cap_replaces_unlimited_but_never_raises_a_cap() -> None:
+def test_learned_image_budget_is_a_share_of_the_refused_images_and_only_goes_down() -> None:
+    tier = _tier()
     limits = SizeLimits()
-    assert limits.images(-1) == -1
-    limits.image_cap = IMAGES_AFTER_REFUSAL
-    assert limits.images(-1) == IMAGES_AFTER_REFUSAL
-    assert limits.images(3) == IMAGES_AFTER_REFUSAL
-    assert limits.images(0) == 0
+    assert limits.image_budget(tier) is None
+    first = limits.learn_image_budget(tier, 32_000_000)
+    assert first == int(32_000_000 * LEARNED_SHARE)
+    assert limits.image_budget(tier) == first
+    assert limits.learn_image_budget(tier, 64_000_000) == first
+    assert limits.learn_image_budget(tier, 1_000_000) < first
+    assert limits.image_budget(_tier(slug="another-model")) is None
 
 
 # ── Shrink steps ────────────────────────────────────────────────────────
 
 
-def test_first_shrink_keeps_only_the_newest_image() -> None:
-    messages = _screenshot_turn(3)
+async def test_a_refusal_with_many_screenshots_keeps_them_all_and_shrinks_the_oldest() -> None:
+    # The measured case: 14 full-size screenshots refused as too big.
+    messages = _screenshot_turn(14, png_url())
+    before = _urls(messages)
+    sent = image_bytes(messages)
     limits = SizeLimits()
-    step = shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
-    assert step.images_removed == 2
+    step = await shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
+    after = _urls(messages)
+    assert step.images_removed == 0
+    assert step.images_shrunk > 0
     assert step.learned_window is None
-    assert count_images(messages) == 1
-    newest = messages[-2]
-    assert isinstance(newest.content, list)
-    assert any(part.get("type") == "image_url" for part in newest.content)
-    assert limits.image_cap == 1
     assert limits.windows == {}
+    assert len(after) == 14
+    assert image_bytes(messages) <= sent * LEARNED_SHARE
+    assert step.image_budget == limits.image_budget(_tier()) == int(sent * LEARNED_SHARE)
+    shrunk = step.images_shrunk
+    assert all(url.startswith("data:image/jpeg") for url in after[:shrunk])
+    # Oldest first: the newest, a before and an after, stay full size.
+    assert after[shrunk:] == before[shrunk:]
+    assert after[-KEEP_NEWEST:] == before[-KEEP_NEWEST:]
 
 
-def test_second_shrink_drops_every_image_and_learns_a_window() -> None:
+async def test_a_refusal_with_images_that_cannot_shrink_keeps_the_newest_two() -> None:
     messages = _screenshot_turn(3)
     limits = SizeLimits()
-    shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
-    step = shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=2)
-    assert step.images_removed == 1
-    assert count_images(messages) == 0
+    first = await shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
+    assert first.images_removed == 1
+    assert first.learned_window is None
+    assert count_images(messages) == 2
+    second = await shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=2)
+    assert second.images_removed == 0
+    assert count_images(messages) == KEEP_NEWEST
+    assert second.learned_window is not None
+    assert limits.tier(_tier()).context_window == second.learned_window
+    # The oldest went; the newest two, a before and an after, stayed.
+    assert isinstance(messages[2].content, str)
+    assert isinstance(messages[3].content, list)
+    assert isinstance(messages[4].content, list)
+
+
+async def test_a_refusal_with_one_image_that_cannot_shrink_learns_a_window() -> None:
+    messages = _screenshot_turn(1)
+    limits = SizeLimits()
+    step = await shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
+    assert step.images_removed == 0
+    assert count_images(messages) == 1
     assert step.learned_window is not None
-    assert limits.tier(_tier()).context_window == step.learned_window
 
 
-def test_a_text_only_refusal_learns_a_window_first() -> None:
+async def test_a_text_only_refusal_learns_a_window_first() -> None:
     messages = _long_history(3, 4000)
     limits = SizeLimits()
-    step = shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
+    step = await shrink_after_refusal(messages, _tier(), _COUNTER, None, limits, attempt=1)
     assert step.images_removed == 0
     assert step.learned_window is not None
-    assert limits.image_cap is None
+    assert limits.image_budgets == {}
 
 
 # ── Loop ────────────────────────────────────────────────────────────────
@@ -267,7 +315,7 @@ async def test_a_413_with_screenshots_recovers_and_the_next_message_fits(tmp_pat
         }
     )
     session = Session(str(tmp_path))
-    session.conversation.extend(_screenshot_turn(4))
+    session.conversation.extend(_screenshot_turn(4, png_url()))
     runner = await _run(session, mock, config, tmp_path)
     try:
         await session.add_user_message("Continue")
@@ -279,14 +327,81 @@ async def test_a_413_with_screenshots_recovers_and_the_next_message_fits(tmp_pat
 
     assert first.failed is False
     assert second.failed is False
-    assert mock.sent_images[0] == 4
-    assert mock.sent_images[1] <= 1
-    assert mock.sent_images[2] <= 1
+    # Every screenshot is still sent, smaller: none was dropped.
+    assert mock.sent_images == [4, 4, 4]
+    budget = int(mock.sent_bytes[0] * LEARNED_SHARE)
+    assert session.size_limits.image_budget(_tier()) == budget
+    assert mock.sent_bytes[1] <= budget
+    assert mock.sent_bytes[2] <= budget
     rows = _size_rows(session)
     assert len(rows) == 1
-    assert rows[0].dropped_messages == 3
-    assert count_images(session.conversation) <= 1
-    assert session.size_limits.image_cap == 1
+    assert rows[0].dropped_messages == 0
+    assert count_images(session.conversation) == 4
+    assert image_bytes(session.conversation) <= budget
+
+
+async def test_the_learned_budget_shrinks_a_new_screenshot_instead_of_dropping_one(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "after.png").write_bytes(screenshot_png())
+    config = _config()
+    mock = _Recording(
+        sequences={
+            "gateway-model": [
+                _refusal(),
+                Script(kind="stream", content="Done."),
+                Script(
+                    kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "after.png"}'
+                ),
+                Script(kind="stream", content="The page looks right."),
+            ]
+        }
+    )
+    session = Session(str(tmp_path))
+    session.conversation.extend(_screenshot_turn(4, png_url()))
+    runner = await _run(session, mock, config, tmp_path)
+    try:
+        await session.add_user_message("Continue")
+        await wait_for_turn(session, 1, 15.0)
+        await session.add_user_message("Take another screenshot and compare")
+        turn = await wait_for_turn(session, 2, 15.0)
+    finally:
+        await runner.cancel()
+
+    assert turn.failed is False
+    budget = session.size_limits.image_budget(_tier())
+    assert budget is not None
+    # The new full-size screenshot would put the request over the budget:
+    # an older one was made smaller, nothing was dropped, and the request
+    # went without a second refusal.
+    assert mock.sent_bytes[2] + len(png_url()) > budget
+    assert mock.sent_images[3] == 5
+    assert mock.sent_bytes[3] <= budget
+    assert len(_size_rows(session)) == 1
+    shrunk_before = sum(url.startswith("data:image/jpeg") for url in mock.sent_urls[2])
+    shrunk_after = sum(url.startswith("data:image/jpeg") for url in mock.sent_urls[3])
+    assert shrunk_after > shrunk_before
+    # The newest, the one the model just took, is sent as it was read.
+    assert mock.sent_urls[3][-1] == png_url()
+
+
+async def test_a_chat_with_no_refusal_sends_its_images_as_they_are(tmp_path: Path) -> None:
+    config = _config()
+    mock = _Recording(sequences={"gateway-model": [Script(kind="stream", content="Done.")]})
+    session = Session(str(tmp_path))
+    session.conversation.extend(_screenshot_turn(14, png_url()))
+    before = _urls(session.conversation)
+    runner = await _run(session, mock, config, tmp_path)
+    try:
+        await session.add_user_message("Continue")
+        turn = await wait_for_turn(session, 1, 15.0)
+    finally:
+        await runner.cancel()
+
+    assert turn.failed is False
+    assert mock.sent_urls == [before]
+    assert session.size_limits.image_budgets == {}
+    assert _urls(session.conversation) == before
 
 
 async def test_a_text_only_400_compacts_to_the_learned_window(tmp_path: Path) -> None:
@@ -323,8 +438,8 @@ async def test_a_text_only_400_compacts_to_the_learned_window(tmp_path: Path) ->
 
 
 async def test_a_refusal_that_never_clears_fails_after_two_shrinks(tmp_path: Path) -> None:
-    # Screenshots read in this turn: unanswered, so the first shrink keeps
-    # the newest one for the model to see, and the second drops it too.
+    # Screenshots read in this turn that cannot be made smaller: the first
+    # shrink drops the oldest, the second keeps the newest two.
     for index in range(3):
         (tmp_path / f"s{index}.png").write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(range(256)) * 8)
     batch = tuple(("fs_read", f'{{"path": "s{index}.png"}}') for index in range(3))
@@ -349,22 +464,22 @@ async def test_a_refusal_that_never_clears_fails_after_two_shrinks(tmp_path: Pat
 
     assert turn.failed is True
     assert turn.error_code == "context_length_exceeded"
-    assert mock.sent_images == [0, 3, 1, 0]
+    assert mock.sent_images == [0, 3, 2, 2]
     assert len(_size_rows(session)) == 2
     assert SHRUNK_NOTE in _shown(session)
-    assert count_images(session.conversation) == 0
+    assert count_images(session.conversation) == KEEP_NEWEST
 
 
-async def test_an_answered_screenshot_goes_once_a_refusal_set_the_cap(tmp_path: Path) -> None:
-    # A capped session shows a tool's image once, in the request right
-    # after it (TD-4705 behaviour), so screenshots the model already
-    # answered in an earlier turn go too.
+async def test_answered_screenshots_stay_after_a_refusal(tmp_path: Path) -> None:
+    # Before TD-5480 a refusal capped the session at one image, which also
+    # showed a tool's image only once, so screenshots the model had already
+    # answered went and it could never set a before beside an after.
     config = _config()
     mock = _Recording(
         sequences={"gateway-model": [_refusal(), Script(kind="stream", content="Done.")]}
     )
     session = Session(str(tmp_path))
-    session.conversation.extend(_screenshot_turn(3))
+    session.conversation.extend(_screenshot_turn(3, png_url()))
     runner = await _run(session, mock, config, tmp_path)
     try:
         await session.add_user_message("Continue")
@@ -373,4 +488,5 @@ async def test_an_answered_screenshot_goes_once_a_refusal_set_the_cap(tmp_path: 
         await runner.cancel()
 
     assert turn.failed is False
-    assert mock.sent_images == [3, 0]
+    assert mock.sent_images == [3, 3]
+    assert mock.sent_bytes[1] < mock.sent_bytes[0]
