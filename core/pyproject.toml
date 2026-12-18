@@ -7,6 +7,10 @@ dependencies = [
     "httpx>=0.28.1",
     "httpx-sse>=0.4.3",
     "jsonschema>=4.26.0",
+    # Shrinks a request's images to the size a host took after it refused
+    # a bigger one (TD-5480). The same pin the sidecar group carries, so the
+    # shipped binary, which already bundles it, is unchanged. HPND licence.
+    "pillow==13.0.0",
     "pydantic>=2",
     # PDF text for attachments (TD-5131), and for fs_read (TD-5130). Apache-2.0
     # / BSD-3 bindings over PDFium (BSD-3); wheels carry the library for every

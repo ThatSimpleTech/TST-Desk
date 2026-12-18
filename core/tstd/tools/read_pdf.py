@@ -7,8 +7,8 @@ when the model reads files in parallel, so every call into it holds
 ``PDFIUM_LOCK`` — the one in ``tstd.pdfium_lock``, shared with attachment
 extraction, which calls into the same library from its own threads.
 
-Page images are PNG, encoded here with zlib: the daemon has no imaging
-library (Pillow ships only with the computer-use sidecar).
+Page images are PNG, encoded here with zlib, which needs no imaging
+library for this.
 """
 
 from __future__ import annotations

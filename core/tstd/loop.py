@@ -95,6 +95,7 @@ from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
 from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
+from .image_fit import fit_images
 from .keychain import KeychainError
 from .local_worker import (
     effective_tier,
@@ -1653,12 +1654,13 @@ async def _shrink_after_refusal(
 ) -> None:
     """Shrink the conversation after a "too big" refusal, and say so (TD-5456).
 
-    The images go first, then the window the refusal taught; the
-    ``_fit_prompt`` before the resend compacts and trims to it. The
-    trimmed conversation is saved now, so a turn that still fails leaves
-    the next message a request that fits.
+    The images go first, made smaller to the budget the refusal taught
+    (TD-5480), then the window it taught; the ``_fit_prompt`` before the
+    resend compacts and trims to it. The trimmed conversation is saved
+    now, so a turn that still fails leaves the next message a request
+    that fits.
     """
-    step = shrink_after_refusal(
+    step = await shrink_after_refusal(
         messages, tier_cfg, counter, tool_definitions, session.size_limits, attempt
     )
     tokens_after, _ = estimate_tokens(messages, counter, tool_definitions)
@@ -1681,10 +1683,11 @@ async def _shrink_after_refusal(
                 "session_id": session.id,
                 "tier": tier,
                 "attempt": attempt,
+                "images_shrunk": step.images_shrunk,
                 "images_removed": step.images_removed,
                 "images_left": count_images(messages),
+                "image_budget": step.image_budget,
                 "learned_window": step.learned_window,
-                "image_cap": session.size_limits.image_cap,
                 "tokens_before": step.tokens_before,
             }
         },
@@ -1708,16 +1711,14 @@ async def _fit_prompt(
 
     Stale tool results first (TD-5115), then compaction (TD-405), then
     the fold of a long turn's older steps (TD-5460), then in-turn elision
-    (TD-4839), each announced on the timeline, then the gauge and the
-    image cap. Run before every model call, and again when
-    a message sent mid-turn has just joined the prompt (TD-5112), so its
-    tokens are counted too.
+    (TD-4839), each announced on the timeline, then the gauge, the
+    image cap, and the image budget a size refusal taught (TD-5480).
+    Run before every model call, and again when a message sent mid-turn
+    has just joined the prompt (TD-5112), so its tokens are counted too.
     """
     # TD-5456: after a host refused a request as too big, every budget
-    # below works to the window it taught, and the image cap it taught
-    # applies even when the configured cap is unlimited.
+    # below works to the window it taught.
     tier_cfg = session.size_limits.tier(tier_cfg)
-    max_prompt_images = session.size_limits.images(max_prompt_images)
     # Old tool results go before whole turns do (TD-5115): over the
     # same budget, earlier turns' results become one-line placeholders
     # in one batch that must land at 70% of it or under, so the turns
@@ -1847,6 +1848,26 @@ async def _fit_prompt(
                 }
             },
         )
+    # TD-5480: the images also fit the size the host's refusal taught:
+    # made smaller first, so a new screenshot does not push the request
+    # over again and the newest two always stay.
+    image_budget = session.size_limits.image_budget(tier_cfg)
+    if image_budget is not None:
+        shrunk = await fit_images(messages, image_budget)
+        if shrunk.changed:
+            log.info(
+                "prompt images fitted to the learned size",
+                extra={
+                    "extra_fields": {
+                        "session_id": session.id,
+                        "shrunk": shrunk.shrunk,
+                        "dropped": shrunk.dropped,
+                        "bytes_before": shrunk.bytes_before,
+                        "bytes_after": shrunk.bytes_after,
+                        "image_budget": image_budget,
+                    }
+                },
+            )
 
 
 async def agent_loop(

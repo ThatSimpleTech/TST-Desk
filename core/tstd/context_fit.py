@@ -521,6 +521,6 @@ def transcript_failure_text(
 
 #: Said after a "too big" failure the loop already tried to shrink (TD-5456).
 SHRUNK_NOTE = (
-    "Older images were removed and the conversation was shortened, "
-    "and the request was still too big."
+    "Older images were made smaller or removed and the conversation was "
+    "shortened, and the request was still too big."
 )
