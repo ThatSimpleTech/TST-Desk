@@ -50,6 +50,7 @@ from ..policy import (
 from ..protocol import AfterWriteRun, RunPermissions, WorkerStep
 from ..protocol import DecisionLogged as DecisionLoggedEvent
 from ..sandbox import current_status
+from ..scratch import refusal_hint
 from ..session import Session
 from ..step_undo import keep_before_write
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
@@ -577,11 +578,17 @@ class ToolDispatcher:
                 # table classified the call differently.
                 decision_class = DecisionClass.C
                 self._record_class_c(e.reason)
+                output = f"Refused: {e.reason}"
+                # TD-5479: a throwaway file aimed at /tmp has a place to go.
+                if e.code == "outside_workspace" and tool.mutates:
+                    hint = refusal_hint(e.path, getattr(session, "scratch_path", None))
+                    if hint is not None:
+                        output = f"{output}. {hint}"
                 return ToolResult(
                     tool_call_id=tool_call_id,
                     name=name,
                     status="error",
-                    output=f"Refused: {e.reason}",
+                    output=output,
                     error_code="boundary_refusal",
                     decision_class=decision_class,
                 )

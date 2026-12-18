@@ -479,6 +479,29 @@ def _pins(real_ws: Path) -> list[Path]:
     return out
 
 
+def _writable_binds(real_ws: Path, folders: Sequence[Path]) -> list[Path]:
+    """The *folders* safe to bind writable over the read-only pins.
+
+    Only a real directory inside ``.tst`` whose path has no symlink in it:
+    a bind follows a symlink, so a link planted there could otherwise turn
+    ``.git`` or a steering file writable again. Anything else stays as read-only
+    as the rest of ``.tst``.
+    """
+    tst = real_ws / ".tst"
+    out: list[Path] = []
+    for folder in folders:
+        path = Path(os.path.abspath(folder))
+        if (
+            path.is_relative_to(tst)
+            and path != tst
+            and path.is_dir()
+            and path.resolve() == path
+            and path not in out
+        ):
+            out.append(path)
+    return out
+
+
 # The mode of a mask over a directory the workspace is inside (TD-5261):
 # search only, so the path to the workspace resolves and nothing is listed.
 _PASS_THROUGH = "0111"
@@ -518,6 +541,7 @@ def build_plan(
     seccomp: Path | None = None,
     bridge: Sequence[str] = (),
     pass_fds: tuple[int, ...] = (),
+    writable: Sequence[Path] = (),
 ) -> SandboxPlan:
     """The ``bwrap`` argv that runs *command* in *workspace*.
 
@@ -533,6 +557,9 @@ def build_plan(
     then bound into it. Everything else that was in it is still gone.
     *seccomp* defaults to ``seccomp_file()``. *bridge* is the egress
     bridge's argv (TD-5306): it runs first and execs the command.
+    *writable* names folders inside a pinned one that are bound back
+    writable, the chat's scratch folder in ``.tst/`` (TD-5479); see
+    :func:`_writable_binds`.
     """
     real_ws = Path(workspace).resolve()
     filter_path = seccomp if seccomp is not None else seccomp_file()
@@ -570,6 +597,8 @@ def build_plan(
     argv += ["--bind", str(real_ws), str(real_ws)]
     for pin in _pins(real_ws):
         argv += ["--ro-bind", str(pin), str(pin)]
+    for folder in _writable_binds(real_ws, writable):
+        argv += ["--bind", str(folder), str(folder)]
     # Once the workspace is bound into it, the mask itself is closed to
     # writes: nothing can be put beside the workspace or re-moded (TD-5278).
     for path in around:

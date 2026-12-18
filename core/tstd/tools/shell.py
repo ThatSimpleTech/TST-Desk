@@ -78,6 +78,7 @@ from ..proc_lifecycle import (
 )
 from ..protocol import ShellOutput
 from ..sandbox import Enforcement, current_status, egress, reprobe
+from ..scratch import ensure_scratch
 from ..session import Session
 from ..shell_read_only import run_env
 from . import shell_memory
@@ -665,6 +666,7 @@ def _open_shell_process(
                 command,
                 section,
                 extra_hidden=[persist.parent.parent] if persist is not None else [],
+                writable=[session.scratch_path],
                 bridge=channel.bridge if channel is not None else (),
                 pass_fds=pass_fds,
             )
@@ -773,6 +775,9 @@ async def run_shell(
 
     # A background job runs in the sandbox too: it is the same call.
     sandboxed = _sandbox_for(session, command, tool_call_id)
+    # TD-5479: the chat's scratch folder exists before the guard looks at
+    # ``.tst`` and before the sandbox binds the folder writable.
+    await asyncio.to_thread(ensure_scratch, session.scratch_path)
     if background:
         from .shell_background import start_job
 

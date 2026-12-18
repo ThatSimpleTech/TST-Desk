@@ -390,6 +390,21 @@ class TestRealSandbox:
         finally:
             shutil.rmtree(host_dir, ignore_errors=True)
 
+    async def test_the_chats_scratch_folder_is_writable_and_the_rest_of_tst_is_not(
+        self, tmp_path: Path
+    ) -> None:
+        """TD-5479: ``.tst`` stays read-only; its scratch folder is bound back writable."""
+        ws = tmp_path / "ws"
+        ws.mkdir()
+        session = _session(ws, ON)
+        rel = session.scratch_path.relative_to(ws.resolve()).as_posix()
+        out = await run_shell(
+            session, f"echo s > {rel}/a.txt && echo OK; echo x > .tst/other.txt || echo BLOCKED"
+        )
+        assert "OK" in out and "BLOCKED" in out
+        assert (session.scratch_path / "a.txt").read_text() == "s\n"
+        assert not (ws / ".tst" / "other.txt").exists()
+
     async def test_a_worktree_inside_the_data_dir_is_still_the_workspace(self) -> None:
         """TD-5261: a session's worktree lives under the data dir by default.
 

@@ -5,6 +5,7 @@ Assembles the system prompt in the stable-prefix order from spec §4.5:
     [1]  TST Desk base system prompt  ← never changes
     [1b] Workspace root (absolute)    ← constant for the session (TD-1810)
     [2]  Steering block (resolved)    ← changes only when files change
+    [2b] Scratch folder (one line)    ← constant for the chat (TD-5479)
     [3]  Memory block (relevant)      ← changes between sessions
     [4]  Workspace manifest           ← changes as files change
     [5]  Conversation                 ← appended by the loop, per turn
@@ -38,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..router import TierName
+from ..scratch import prompt_line, scratch_dir
 from .assembler import AssembledSteering, newly_matched_rules
 from .manifest import ManifestConfig, WorkspaceManifest
 from .skills import list_workspace_skills, render_loaded_skills, render_skill_catalog
@@ -204,6 +206,7 @@ class PromptAssembler:
         manifest_config: ManifestConfig | None = None,
         tier_config: TierContextConfig | None = None,
         claude_global_fallback: bool = False,
+        scratch_id: str | None = None,
     ) -> None:
         """Create an assembler bound to *workspace_path*.
 
@@ -214,8 +217,11 @@ class PromptAssembler:
             tier_config: Optional per-tier context config override.
             claude_global_fallback: Pass ``config.steering`` through.
                 Default false matches the shipped config (TD-4845).
+            scratch_id: The chat whose scratch folder the prompt names
+                (TD-5479), or ``None`` for no such line.
         """
         self._workspace = Path(workspace_path)
+        self._scratch_id = scratch_id
         self._home_dir = home_dir
         self._manifest = WorkspaceManifest(manifest_config or ManifestConfig())
         self._tier_config = tier_config
@@ -233,6 +239,7 @@ class PromptAssembler:
             home_dir=self._home_dir,
             tier_config=self._tier_config,
             claude_global_fallback=self._claude_global_fallback,
+            scratch_id=self._scratch_id,
         )
         twin._manifest = self._manifest
         return twin
@@ -362,8 +369,14 @@ class PromptAssembler:
             if bodies:
                 skill_parts.append(bodies)
 
+        # The scratch line (TD-5479) is constant for the chat but differs
+        # between chats, so it follows the prefix that chats in one
+        # workspace share.
+        scratch_parts: list[str] = []
+        if self._scratch_id is not None:
+            scratch_parts.append(prompt_line(scratch_dir(self._workspace, self._scratch_id)))
         after_prefix = [block for key, block in context.blocks.items() if key != "steering"]
-        parts = prefix_parts + skill_parts + after_prefix
+        parts = prefix_parts + scratch_parts + skill_parts + after_prefix
         text = "\n\n".join(parts)
         prefix_hash = hashlib.sha256(prefix.encode("utf-8")).hexdigest()
 

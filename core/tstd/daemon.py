@@ -8260,6 +8260,7 @@ class Daemon:
             manifest_config=brain_manifest_config(
                 _session_model_config(found, self.config), process_calibration_store()
             ),
+            scratch_id=found.scratch_id,
         ).assemble(
             tier,
             matched_paths=set(found.touched_paths),
