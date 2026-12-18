@@ -34,6 +34,15 @@ nothing more) and ``end_check`` (the list is asked for and pinned, and the
 work is checked once, the first time the model ends the turn). The tool's
 description is worded for the mode, so none promises what it does not do.
 
+``loop.review`` (TD-5482) picks how the list is written and checked where
+a mode asks for one. ``punch_list`` (the default): every concrete thing
+the request names, down to a detail or a placement, is its own item with
+a check, and the review re-reads the request, then checks each item by
+the kind of work (close-ups and a measured scene for visual and 3D work,
+tests for code, a real run for an app). Only a call that runs the work or
+looks at it (:func:`is_check`) counts as a review round's check. ``basic``
+keeps the wording and counting from before, so the two can be compared.
+
 A note that follows a step's tool results is added to the last result
 rather than sent as its own message: a steer or the next step can then
 follow the results directly, and no chat template sees two user messages
@@ -47,13 +56,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from .config import LoopEnforcement
+from .config import LoopEnforcement, LoopReview
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .task_list import next_open, open_items, pinned_text
+from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
+from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
+from .todo_notes import PAUSE_REASON, REMIND_NO_LIST, REMIND_STALE, REVIEW_TEXTS
 
 if TYPE_CHECKING:
     from .session import Session
@@ -76,64 +88,6 @@ CHANGING_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
 #: The fixed read-only list as the matcher takes it.
 _READ_ONLY = frozenset(READ_ONLY_ENTRIES)
 
-#: Every note this module adds starts so, so the model can tell it from the user.
-NOTE_PREFIX = "[TST Desk]"
-
-#: How to check each kind of work, sent once rather than on every request.
-CHECK_GUIDE = (
-    "Give each item the real check that shows it works. Code, library or service: the tests, "
-    "build, type-check or lint that cover it, with a failing test first where it fits. App "
-    "(desktop, mobile, CLI or server): launch it, use the changed flow, read its output and "
-    "logs. Website, UI, visual or 3D: render it, take screenshots at the sizes that matter, "
-    "and look at each item. R&D, experiment or data: run it on the real data and compare the "
-    "result with the question and any baseline, recording the numbers. Docs or writing: "
-    "re-read it against the request, point by point."
-)
-
-LIST_ASK = (
-    f"{NOTE_PREFIX} This turn is doing real work and has no todo list yet. Before the next "
-    "step, write it with task_list: first every deliverable or requirement the user's message "
-    "names, so nothing named is dropped, then your own steps. " + CHECK_GUIDE
-)
-
-REVIEW = (
-    f"{NOTE_PREFIX} Review round {{round}}: every todo item is done or blocked. Before you "
-    "finish:\n"
-    "1. Run each item's check on the work as it is now. Actually run the tests, take fresh "
-    "screenshots or rerun the experiment; do not rely on earlier results.\n"
-    "2. Compare what you see with the user's request, item by item.\n"
-    "3. Add a todo item for each problem you find, then work them.\n"
-    "If this round finds nothing to fix, end with your final reply: how each item was checked, "
-    "and anything not done."
-)
-
-RUN_CHECKS = (
-    f"{NOTE_PREFIX} This review round ran no checks. Run each item's check now on the work as it "
-    "is, rather than recalling earlier results. Then add an item for any problem, or give your "
-    "final reply."
-)
-
-REMIND_NO_LIST = (
-    f"{NOTE_PREFIX} Reminder: this task has several steps. Keep a todo list with task_list."
-)
-
-REMIND_STALE = (
-    f"{NOTE_PREFIX} Reminder: your todo list has not changed in a while. Update it with "
-    "task_list if it no longer matches the work."
-)
-
-END_CHECK = (
-    f"{NOTE_PREFIX} Before you finish, check the work once against the user's request: run "
-    "each item's check on the work as it is now and compare the result with the request. Fix "
-    "what falls short, then give your final reply: how each item was checked, and anything "
-    "not done."
-)
-
-PAUSE_REASON = (
-    "The model stopped twice with {open} todo item{s} still open and did nothing in between. "
-    "Resume to send it back to the next item, or Stop to end the turn."
-)
-
 
 def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
     """True when the call changes the work: a write, an edit, a delegate, or a shell
@@ -146,6 +100,15 @@ def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> boo
     if not isinstance(command, str) or not command.strip():
         return True
     return not read_only_match(command, _READ_ONLY, root)
+
+
+def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+    """True when the call runs the work or looks at it (TD-5482): a shell command
+    the read-only list does not cover (tests, a build, a script), or a browser or
+    desktop tool. Reading, searching and editing files are not checks."""
+    if name == "shell":
+        return is_change(name, arguments, root)
+    return name.startswith(("browser_", "desktop_"))
 
 
 def sent_back_text(items: Sequence[TaskListItem]) -> str:
@@ -232,14 +195,16 @@ async def add_note(session: Session, messages: list[ChatMessage], text: str) -> 
 
 
 def worded_for(
-    definitions: list[ToolDefinition] | None, mode: LoopEnforcement
+    definitions: list[ToolDefinition] | None,
+    mode: LoopEnforcement,
+    review: LoopReview = "punch_list",
 ) -> list[ToolDefinition] | None:
-    """*definitions* with ``task_list`` described for *mode*."""
-    from .tools.task_list import TASK_LIST_DESCRIPTIONS
+    """*definitions* with ``task_list`` described for *mode* and *review*."""
+    from .tools.task_list import task_list_description
 
     if definitions is None:
         return None
-    description = TASK_LIST_DESCRIPTIONS[mode]
+    description = task_list_description(mode, review)
     return [
         replace(d, function=replace(d.function, description=description))
         if d.function is not None
@@ -253,9 +218,16 @@ def worded_for(
 class TurnTodoLoop:
     """One interactive turn's todo loop: what it asked, sent back and reviewed."""
 
-    def __init__(self, session: Session, mode: LoopEnforcement = "enforce") -> None:
+    def __init__(
+        self,
+        session: Session,
+        mode: LoopEnforcement = "enforce",
+        review: LoopReview = "punch_list",
+    ) -> None:
         self.session = session
         self.mode: LoopEnforcement = mode
+        self.review: LoopReview = review
+        self.texts = REVIEW_TEXTS[review]
         self.tool_calls = 0
         self.list_asked = False
         # The model wrote or changed its list this turn (TD-5459): only then
@@ -265,6 +237,8 @@ class TurnTodoLoop:
         self.calls_since_end = 0
         self.review_round = 0
         self.round_items: tuple[str, ...] = ()
+        # Calls this round that count as checks: any call for ``basic``,
+        # only :func:`is_check` calls for ``punch_list``.
         self.round_calls = 0
         self.round_nudged = False
         # An item opened during the round, new or reopened: once the list
@@ -293,17 +267,21 @@ class TurnTodoLoop:
         """Count a batch the dispatcher ran; ask for a list when work began without one."""
         if not self.active() or not calls:
             return
+        root = Path(self.session.workspace_path) if self.session.workspace_path else None
         self.tool_calls += len(calls)
         self.calls_since_end += len(calls)
         if self.review_round:
-            self.round_calls += len(calls)
+            self.round_calls += (
+                len(calls)
+                if self.review == "basic"
+                else sum(1 for name, arguments in calls if is_check(name, arguments, root))
+            )
         self.calls_since_list += len(calls)
         if any(name == "task_list" for name, _ in calls):
             self.touched = True
             self.calls_since_list = 0
             if self.review_round and open_items(self.session.task_list):
                 self.round_dirty = True
-        root = Path(self.session.workspace_path) if self.session.workspace_path else None
         changed = any(is_change(name, arguments, root) for name, arguments in calls)
         if changed or self.tool_calls >= LIST_ASK_AFTER_CALLS:
             self.work_began = True
@@ -312,7 +290,7 @@ class TurnTodoLoop:
         if not self.work_began:
             return
         self.list_asked = True
-        await self._note(messages, LIST_ASK)
+        await self._note(messages, self.texts.list_ask)
         await self._event("list_asked")
 
     def reminder(self) -> str | None:
@@ -336,7 +314,7 @@ class TurnTodoLoop:
                 return "end"
             self.end_checked = True
             self.review_round = 1
-            await self._note(messages, END_CHECK)
+            await self._note(messages, self.texts.end_check)
             await self._event("review_started")
             return "retry"
         if open_items(items):
@@ -355,12 +333,12 @@ class TurnTodoLoop:
             self.round_dirty = False
             self.sent_back = False
             self.calls_since_end = 0
-            await self._note(messages, REVIEW.format(round=self.review_round))
+            await self._note(messages, self.texts.review.format(round=self.review_round))
             await self._event("review_started")
             return "retry"
         if self.round_calls == 0 and not self.round_nudged:
             self.round_nudged = True
-            await self._note(messages, RUN_CHECKS)
+            await self._note(messages, self.texts.run_checks)
             return "retry"
         await self._event("review_clean")
         return "end"
