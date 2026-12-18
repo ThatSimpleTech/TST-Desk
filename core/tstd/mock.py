@@ -61,7 +61,8 @@ class Script:
         reasoning: Thinking emitted before ``content`` on the ``stream``
             kind, word by word, each chunk carrying ``content=""`` beside
             it — the shape Ollama actually sends for a reasoning model
-            (TD-1901).  Empty by default, so every existing script is a
+            (TD-1901). On the ``tool_call`` kind, one chunk ahead of the
+            calls. Empty by default, so every existing script is a
             non-reasoning provider and stays byte-identical.
         reasoning_details: OpenRouter array echoed on the next assistant
             message after tools (TD-1903). Empty by default.
@@ -335,6 +336,15 @@ class MockProvider:
                 yield StreamChunk(
                     id=chunk_id,
                     delta=Delta(content=script.narration),
+                    finish_reason=None,
+                )
+            if script.reasoning and not script.reasoning_details:
+                # Plaintext thinking ahead of the calls, as DeepSeek-style
+                # hosts stream it: what an echo sends back (TD-5174, TD-5476).
+                await _maybe_delay()
+                yield StreamChunk(
+                    id=chunk_id,
+                    delta=Delta(content="", reasoning=script.reasoning),
                     finish_reason=None,
                 )
             if script.reasoning_details:

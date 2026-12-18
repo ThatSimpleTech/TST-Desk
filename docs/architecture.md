@@ -263,7 +263,7 @@ window. Exit codes:
 | 1 | `error` | The turn failed, the daemon refused the message, or the run timed out or lost the daemon |
 | 2 | — | Usage error (argparse, or no message) |
 | 3 | `refused` | The turn completed, but a gate refused a tool call: `boundary_refusal`, `policy_denied`, `approval_denied`, `plan_mode` or `hook_blocked` (a `--deny` rule, a `--on-ask deny-and-continue` refusal, and a `before_tool` hook's block count here), or a `user_prompt` hook blocked the message (`hook_blocked` on `turn_complete`) |
-| 4 | `approval_needed` | A call is waiting for approval that this run could not give, or the turn paused for a person (the progress guard or a spend cap, TD-5161); the turn waits for the window |
+| 4 | `approval_needed` | A call is waiting for approval that this run could not give, or the turn paused for a person (the progress guard or a spend cap, TD-5161; the progress guard never pauses a `--on-ask deny-and-continue` turn, TD-5475); the turn waits for the window |
 
 **Per-run permissions (TD-5118).** `--allow RULE` and `--deny RULE` (each
 repeatable; a rule is `TOOL` or `TOOL:ARGS`, the globs of a `policy.rules`

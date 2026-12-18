@@ -67,6 +67,7 @@ from .protocol import ShellJobs as ShellJobsEvent
 from .protocol import WorkerJobs as WorkerJobsEvent
 from .provider import ChatMessage
 from .questions import PendingQuestion, resolve_all
+from .reasoning_echo import ReasoningEcho
 from .reply_limit import ReplyLimits
 from .scratch import scratch_dir
 from .shell_jobs import ShellJobs
@@ -552,6 +553,9 @@ class Session:
         # TD-5461: a raised output cap that came back with an answer, per
         # model; later calls to that model start there.
         self.reply_limits = ReplyLimits()
+        # TD-5476: models whose host asked for their thinking back; their
+        # tool-call steps carry it from then on.
+        self.reasoning_echo = ReasoningEcho()
 
         # TD-5460: how far the running turn has folded its older steps.
         # The loop starts a fresh one with each turn.

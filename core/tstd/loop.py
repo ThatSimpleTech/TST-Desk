@@ -123,7 +123,7 @@ from .output_cap import (
 from .plan_mode import with_plan_note
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
-from .progress_guard import ProgressGuard, tool_note
+from .progress_guard import ProgressGuard, ToolNote, tool_note
 from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
@@ -149,6 +149,7 @@ from .provider import (
     ProviderError,
     StreamChunk,
     Usage,
+    asks_for_reasoning,
     content_as_text,
     flatten_reasoning_details,
     merge_reasoning_details,
@@ -186,8 +187,9 @@ from .size_recovery import (
 )
 from .steer import inject_steers
 from .stop_check import TurnStopCheck
-from .todo_loop import TurnTodoLoop, request_messages, worded_for
+from .todo_loop import TurnTodoLoop, add_note, request_messages, worded_for
 from .tools import ToolDispatcher, ToolRegistry
+from .tools.ask_user import denies_every_ask
 from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
 from .tools.delegate_named import with_named_workers, with_worker_mentions
@@ -353,22 +355,45 @@ async def _show_progress_note(session: Session, messages: list[ChatMessage], tex
     await session.event_log.add(AssistantDelta(session_id=session.id, delta=text, seq=1))
 
 
+def _nobody_can_resume(session: Session) -> bool:
+    """True for a turn no person can resume: deny-and-continue or a scheduled job (TD-5475)."""
+    return session.scheduled_run or denies_every_ask(session)
+
+
 async def _interactive_guard(
     guard: ProgressGuard,
     session: Session,
+    messages: list[ChatMessage],
     tracker: CostTracker,
     tier: TierName,
     turn_start: float,
 ) -> bool:
     """True when the loop should call the model. False ends this turn.
 
-    Pauses for the user when the same tool batch repeats (TD-5464).
-    Autonomy sessions keep their own breakers. A delegate child is not
-    a session the user can resume, so it skips the guard too.
+    The same tool batch repeated gets the model a note and the turn goes
+    on (TD-5475). Only a turn a person can resume pauses, and only when
+    the model keeps repeating after the note. Autonomy sessions keep
+    their own breakers. A delegate child is not a session the user can
+    resume, so it skips the guard too.
     """
     if session.autonomy or session.delegate_depth >= 1:
         return True
-    if guard.before_model_call() == "pause":
+    unattended = _nobody_can_resume(session)
+    gate = guard.before_model_call(unattended=unattended)
+    if gate == "warn":
+        log.warning(
+            "progress guard warning",
+            extra={
+                "extra_fields": {
+                    "session_id": session.id,
+                    "repeats": guard.identical_streak,
+                    "unattended": unattended,
+                }
+            },
+        )
+        await add_note(session, messages, guard.warning)
+        return True
+    if gate == "pause":
         log.warning(
             "progress guard pause",
             extra={"extra_fields": {"session_id": session.id, "summary": guard.pause_reason}},
@@ -470,6 +495,7 @@ def _stream_turn(
     *,
     max_tokens: int | None = None,
     extra_body: dict[str, Any] | None = None,
+    on_retry: Callable[[ProviderError], None] | None = None,
 ) -> AsyncIterator[StreamChunk | ProviderError]:
     """Open a stream from the provider.
 
@@ -479,7 +505,8 @@ def _stream_turn(
 
     If *tools* is provided, it is passed as the ``tools`` parameter to
     the chat completion request. *max_tokens* and *extra_body* come
-    from the tier (TD-5008).
+    from the tier (TD-5008). *on_retry* hears each error the provider
+    retries (TD-5476).
     """
     request = ChatCompletionRequest(
         model=model,
@@ -488,6 +515,7 @@ def _stream_turn(
         stream=True,
         max_tokens=max_tokens,
         extra_body=extra_body,
+        on_retry=on_retry,
     )
     return provider.chat_completion_stream(request)
 
@@ -509,6 +537,8 @@ async def _emit_turn_complete(
     can key tailored copy off the provider's typed code (TD-1008).
     """
     await session.workers.stop_all("the turn ended")
+    # TD-5476: thinking held for the running turn goes with it.
+    session.reasoning_echo.end_turn()
     duration = time.time() - turn_start
     await session.event_log.add(
         TurnComplete(
@@ -662,6 +692,7 @@ async def _stream_and_parse(
     on_usage: Callable[[Usage], None] | None = None,
     response_id: str | None = None,
     guard: ReplyGuard | None = None,
+    on_retry: Callable[[ProviderError], None] | None = None,
 ) -> StreamResult:
     """Call the provider, stream deltas, and accumulate tool calls.
 
@@ -734,6 +765,7 @@ async def _stream_and_parse(
             ),
             session.router.fast_extra_body if session.router is not None else None,
         ),
+        on_retry=on_retry,
     )
     try:
         # ERR2A-05: Stop and Cancel end the wait for the next chunk too,
@@ -882,7 +914,9 @@ async def _stream_turn_reply(
     is made once more under ``provider_retry`` (TD-5159, reply_retry.py).
     A reply that spent the output cap thinking is asked once more with a
     larger cap, when the window has room for one (TD-5233); every later
-    attempt of this call keeps the larger cap.
+    attempt of this call keeps the larger cap. A host that asks for the
+    model's thinking back teaches the session to send it, and the call is
+    made once more (TD-5476, reasoning_echo.py).
     """
 
     guard_cfg = tier_cfg.reply_guard
@@ -910,6 +944,12 @@ async def _stream_turn_reply(
     # max_retries 0 turns this off, as it does the stall retry.
     cap_retries = min(1, config.provider_retry.max_retries) if raised is not None else 0
     ate_cap = [False]
+    echoing = session.reasoning_echo.echoes(tier_cfg)
+
+    def heard(error: ProviderError) -> None:
+        # A refusal a provider retry got past still teaches (TD-5476).
+        if asks_for_reasoning(error.status_code, error.message, error.detail):
+            _learn_echo(session, tier_cfg, model_slug, messages)
 
     def attempt(response_id: str) -> Awaitable[StreamResult]:
         cfg = tier_cfg
@@ -952,6 +992,7 @@ async def _stream_turn_reply(
                 on_usage=_calibration_observer(counter, request, tool_definitions),
                 response_id=response_id,
                 guard=guard,
+                on_retry=heard,
             )
             last_trip[0] = (
                 result.error_msg.rsplit(": ", 1)[-1] if result.error_code == GUARDED_CODE else None
@@ -999,7 +1040,50 @@ async def _stream_turn_reply(
             counter,
             config,
         )
+    if (
+        result.failed
+        and not result.began
+        and asks_for_reasoning(result.status_code, result.error_msg, result.raw_detail)
+        and not (session.cancel_requested or session.stop_turn_requested)
+    ):
+        _learn_echo(session, tier_cfg, model_slug, messages)
+        if not echoing:
+            # Once: the session echoes now, so this call does not come back here.
+            return await _stream_turn_reply(
+                provider,
+                model_slug,
+                messages,
+                session,
+                tool_definitions,
+                tracker,
+                tier,
+                tier_cfg,
+                counter,
+                config,
+            )
     return result
+
+
+def _learn_echo(
+    session: Session, tier_cfg: TierConfig, model_slug: str, messages: list[ChatMessage]
+) -> None:
+    """Send this model's thinking back for the rest of the session (TD-5476).
+
+    The running turn's held thinking goes on its steps now, so the resend
+    carries all of it.
+    """
+    if session.reasoning_echo.learn(tier_cfg):
+        filled = session.reasoning_echo.fill(messages)
+        log.info(
+            "the model's host asked for its thinking back; sending it from now on",
+            extra={
+                "extra_fields": {
+                    "session_id": session.id,
+                    "model": model_slug,
+                    "steps_filled": filled,
+                }
+            },
+        )
 
 
 def _learn_reply_limit(session: Session, tier_cfg: TierConfig, model_slug: str, cap: int) -> None:
@@ -1377,7 +1461,7 @@ async def _dispatch_and_append_results(
     *,
     refused: Mapping[str, str] | None = None,
     collected: list[DispatchResult] | None = None,
-) -> list[tuple[str, str, bool]]:
+) -> list[ToolNote]:
     """Execute tool calls and append their results to the conversation.
 
     Emits ``ToolResult`` events for each dispatch result. Returns one
@@ -1431,7 +1515,7 @@ async def _dispatch_and_append_results(
     if collected is not None:
         collected.extend(results)
     by_id = {item[0]: item for item in dispatch_items}
-    notes: list[tuple[str, str, bool]] = []
+    notes: list[ToolNote] = []
 
     # Append results as tool role messages and emit events
     for r in results:
@@ -1483,7 +1567,7 @@ async def _dispatch_and_append_results(
         note_tool_result(session, r.name, r.status, diff=r.diff, output=r.output)
         item = by_id.get(r.tool_call_id)
         args: Mapping[str, Any] = item[2] if item is not None else {}
-        notes.append(tool_note(r.name, args, status=r.status))
+        notes.append(tool_note(r.name, args, status=r.status, output=r.output))
     record_autonomy_round(session, dispatch_items, results)
     await session.conversation_changed()
     return notes
@@ -2474,6 +2558,7 @@ async def agent_loop(
         # consult's per-turn cap (TD-5119) counts from here.
         session.consult_tally.used = 0
         clear_turn_writes(session)
+        session.reasoning_echo.end_turn()
         turn_start = time.time()
         # PERF2-07: a chat's call and clock caps count per turn. Counted from
         # the loop's start they were a lifetime limit, and the clock was the
@@ -3016,9 +3101,9 @@ async def agent_loop(
             if session.delegate_runtime is not None:
                 session.delegate_runtime.iterations = _iterations
 
-            # Interactive turns pause when the same tool batch repeats
-            # (TD-5464). Autonomy keeps the charter breakers.
-            if not await _interactive_guard(guard, session, tracker, tier, turn_start):
+            # The same tool batch repeated gets a note, and the turn goes
+            # on (TD-5475). Autonomy keeps the charter breakers.
+            if not await _interactive_guard(guard, session, messages, tracker, tier, turn_start):
                 break
 
             # 2c.6 A message sent while the last batch ran (or while the
@@ -3348,9 +3433,11 @@ async def agent_loop(
                         tool_calls=provider_tool_calls,
                         reasoning_details=reasoning_details,
                         reasoning_content=(
-                            reply.reasoning or None
-                            if tier_cfg.echo_reasoning and not reasoning_details
-                            else None
+                            None
+                            if reasoning_details
+                            else session.reasoning_echo.step(
+                                tier_cfg, reply.reasoning, provider_tool_calls
+                            )
                         ),
                     )
                 )

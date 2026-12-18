@@ -45,7 +45,7 @@ async def fleet(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Fleet]:
 
 
 def _same_read(work: Path) -> MockProvider:
-    """Every call reads the same file: the progress guard pauses on the third."""
+    """Every call reads the same file: the progress guard warns, then pauses."""
     (work / "a.txt").write_text("a\n", encoding="utf-8")
     arguments = json.dumps({"path": str(work / "a.txt")})
     return MockProvider(

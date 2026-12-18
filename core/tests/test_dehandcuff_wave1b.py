@@ -11,7 +11,7 @@ from tstd.autonomy.classifier import DecisionClass, DecisionClassifier, Decision
 from tstd.config import ModelConfig, Preset, SearchConfig, TierConfig
 from tstd.logging import redact_secrets, register_secret_value
 from tstd.loop import session_boundary
-from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard
+from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard, tool_note
 from tstd.session import Session
 from tstd.tools import web_search as search_mod
 
@@ -19,20 +19,23 @@ from tstd.tools import web_search as search_mod
 def test_progress_guard_lets_long_runs_go_while_catching_loops() -> None:
     guard = ProgressGuard()
     for i in range(170):
-        guard.note_tools([("fs_read", f'{{"path":"f{i}.py"}}', False)])
+        guard.note_tools([tool_note("fs_read", {"path": f"f{i}.py"}, status="success")])
     assert guard.before_model_call() == "proceed"
 
     # Parallel batches count as one round, not len(calls).
     batched = ProgressGuard()
-    batched.note_tools([("fs_read", f'{{"path":"p{i}.py"}}', False) for i in range(30)])
+    batched.note_tools(
+        [tool_note("fs_read", {"path": f"p{i}.py"}, status="success") for i in range(30)]
+    )
     assert batched.identical_streak == 1
     assert batched.before_model_call() == "proceed"
 
-    # Identical call loops still pause (skip-all and plan mode do not change it).
+    # Identical call loops are still caught (skip-all and plan mode do not
+    # change it): a warning first, the turn goes on (TD-5475).
     stuck = ProgressGuard()
     for _ in range(IDENTICAL_ROUNDS):
-        stuck.note_tools([("shell", '{"command":"ls"}', False)])
-    assert stuck.before_model_call() == "pause"
+        stuck.note_tools([tool_note("shell", {"command": "ls"}, status="success")])
+    assert stuck.before_model_call() == "warn"
 
 
 @pytest.mark.parametrize(
