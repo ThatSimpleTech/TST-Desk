@@ -55,7 +55,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .after_write import WRITE_TOOLS
-from .config import GoalCheckMode, LoopEnforcement
+from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .file_rewind import apply_rewind, plan_rewind
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
@@ -63,6 +63,7 @@ from .provider import ChatMessage
 from .step_undo import StepPreimages
 from .task_list import next_open, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note, is_change, is_check
+from .todo_notes import PUNCH_CHECK_GUIDE
 
 if TYPE_CHECKING:
     from .session import Session
@@ -97,6 +98,16 @@ NO_GOAL = (
     "user's request in your words; quality: what top quality means for this task; check: how "
     "it will be checked) and your todo list, starting with every item the user's message "
     "names. " + CHECK_GUIDE + " Then make this call again."
+)
+
+#: ``NO_GOAL`` under ``loop.review: punch_list`` (TD-5482): the list asks for
+#: every concrete thing the request names, as the todo loop's own ask does.
+PUNCH_NO_GOAL = (
+    f"{NOTE_PREFIX} Not run: write the goal first. Call task_list with goal (request: the "
+    "user's request in your words; quality: what top quality means for this task; check: how "
+    "it will be checked) and your todo list: first every concrete thing the user's message "
+    "names, each as its own item with its check (each deliverable, detail and placement), then "
+    "your own steps. " + PUNCH_CHECK_GUIDE + " Then make this call again."
 )
 
 UNDONE = (
@@ -259,9 +270,11 @@ class TurnGoalSteps:
         mode: LoopEnforcement = "enforce",
         goal_check: GoalCheckMode = "per_item",
         *,
+        review: LoopReview = "punch_list",
         runs_first: Callable[[str], bool] = lambda _name: False,
     ) -> None:
         self.session = session
+        self._no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
         self.turn_id = turn_id
         self.gate = mode in ("enforce", "end_check")
         self.asks_steps = mode == "enforce"
@@ -388,7 +401,7 @@ class TurnGoalSteps:
         if self.unanswered:
             return f"Not run: answer the question first.\n{self.question()}"
         if self.session.work_goal is None and not goal_in_batch:
-            return NO_GOAL
+            return self._no_goal
         if self.undone_this_reply:
             return UNDONE
         if self.needs_check and name in EDIT_TOOLS:
