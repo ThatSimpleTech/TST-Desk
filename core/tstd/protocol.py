@@ -3674,9 +3674,10 @@ class GoalCheck(DaemonEvent):
     it marked an item done. ``answer`` is ``closer`` (for an item: it meets
     the goal's bar), ``not_closer``, ``not_sure``, or ``unanswered`` when
     the model did not answer after being asked again. ``reason`` is the
-    model's why. A ``not_closer`` step is undone from its checkpoint unless
-    ``kept`` (the model said why it stays): ``undone`` lists the files put
-    back, and ``undo_note`` says why nothing was undone (no checkpoints).
+    model's why. A ``not_closer`` step is undone from its checkpoint, or
+    outside git from its copies (TD-5478), unless ``kept`` (the model said
+    why it stays): ``undone`` lists the files put back, and ``undo_note``
+    says why nothing was undone, or, from copies, what was not.
     """
 
     type: Literal["goal_check"] = "goal_check"
