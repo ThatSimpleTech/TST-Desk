@@ -128,6 +128,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `compaction` | mapping | see below | How compaction writes its summary and what it brings back (TD-5128): a worker-written structured summary, written ahead in the background, and the recent files read again. Omitted in an older user copy is filled from the shipped file at load, which turns the worker summary on. A config with the block but no `summary` key is `extractive`. |
 | `consult` | mapping | see below | Which tiers get the `consult` tool, which asks the brain or the validator one question mid-task, and how many consults one turn may make (TD-5119). Omitted in an older user copy is filled from the shipped file at load: the worker only, two a turn. |
 | `delegate` | mapping | see below | How many model calls one `delegate` child may make (TD-5265). Omitted in an older user copy defaults to 8, what it was before the key existed. |
+| `tools` | mapping | see below | Which tools every request carries (TD-5483, §2 `tools`). Omitted in an older user copy means the default: the core set, the rest loaded on demand. |
 | `model_concurrency` | mapping | no limits | How many calls one model server answers at once, across the whole daemon (TD-5269). Omitted in an older user copy means no limit, as before. A new install's `config.yaml` sets `loopback_default: 2` (TD-5282). |
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
@@ -1076,6 +1077,25 @@ does, so one build can compare the ways of running a turn.
 loop:
   enforcement: enforce
   review: punch_list
+```
+
+### `tools`
+
+Which tools go in every request to the model (TD-5483). TST Desk has about 57 builtin tools,
+about 42,000 characters of definitions. Most turns use a few of them, and the rest still cost
+prompt tokens on every call. With the core set on, a request carries only the core tools, TST Desk's own browser tools while
+the browser is there, and `tool_search`; every other tool is named in `tool_search`'s description
+with a one-line summary, and the agent loads the ones it needs. One setting picks the behaviour, so one build can compare
+the two.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `core_set` | bool | `true` | `true`: every request carries `fs_read`, `fs_list`, `fs_grep`, `fs_write`, `fs_edit`, `shell`, `shell_job_output`, `shell_job_stop`, `web_search`, `web_fetch`, `task_list`, `ask_user`, `load_skill` and `tool_search`, and the `browser_*` tools whenever TST Desk's own browser is there (the app is running), so the agent uses it rather than writing a browser script of its own. With no browser (`tst run` with no window) they are left out, as before; if the browser comes mid-session, its tools go at the end of the list. Every other tool (the desktop tools, `delegate`, `workflow`, `consult`, the GitHub tools, `send_file`, `show_artifact`, `session_search`, the schedule and steering tools, language-server and plugin tools) is listed by name and first sentence in `tool_search`'s description; the agent loads one with `tool_search` (keywords, or `select:<name>`), or by calling it by name. A loaded tool goes at the end of the list and stays for the rest of the session, through compaction and a restart, so the earlier definitions never change and the provider's prompt cache holds. Plan mode loads `exit_plan_mode`; Ultracode loads `workflow` and `delegate` with `delegate_output` and `delegate_stop`; a message that names a worker as `@name` loads `delegate` and its two job tools. Computer use still hides the desktop tools when it is off or stopped, loaded or not. `false`: every tool goes in every request, as before. A tier's `deferred_tools` (§2 "A tier") applies either way, the browser tools included. On a coding turn in `tst run` the request goes from 41 tools (about 32,000 characters, 8,000 tokens) to 14 (about 17,000 characters, 4,200 tokens); in the app with the browser there, from 49 tools (about 34,500 characters, 8,650 tokens) to 22 (about 19,400 characters, 4,850 tokens), and with computer use on as well, from 55 to 22. |
+
+<!-- verify: model -->
+```yaml
+tools:
+  core_set: true
 ```
 
 ### `model_concurrency`
@@ -2489,7 +2509,7 @@ loaded five tools.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `mode` | `auto`, `always` or `off` | `auto` | `auto` leaves MCP tool schemas out of a tier's requests once they would take more than `threshold_percent` of its `context_window`. `always` leaves them out whatever their size. `off` sends every schema on every call, as before TD-5127, and never offers `tool_search`. An unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`); an unquoted `on`, `yes` or `true` is refused, since it names neither `auto` nor `always`. |
+| `mode` | `auto`, `always` or `off` | `auto` | `auto` leaves MCP tool schemas out of a tier's requests once they would take more than `threshold_percent` of its `context_window`. `always` leaves them out whatever their size. `off` sends every MCP schema on every call, as before TD-5127; `tool_search` is then offered only for the builtins that wait behind it (§2 `tools`, a tier's `deferred_tools`). An unquoted `off` works too (YAML reads it, like `no` or `false`, as false, which counts as `off`); an unquoted `on`, `yes` or `true` is refused, since it names neither `auto` nor `always`. |
 | `threshold_percent` | number > 0, ≤ 100 | `10` | The share of a tier's `context_window` the MCP tool definitions may take before `auto` leaves them out. Read when the tier makes its first call of the session. |
 
 #### `mcp.servers.<id>`
@@ -2787,7 +2807,7 @@ for a session with the `set_tier` message.
 | `free` | bool | `false` | This model costs nothing: your own server on a public address, or a free tier (TD-5458). A remote tier whose prices are all `0` and whose host reports no cost (`usage.cost`) has its calls counted as unpriced, and the cost meter shows its figure as a floor (`$1.20+`) naming the model, never a silent `$0.00`. `true` says `0` is the truth. Loopback and private-network hosts (LAN, Tailscale, `.local`) are taken as free without it. A cost the host reports always wins over the prices. |
 | `extra_body` | map | none | Extra JSON fields added to every chat request the tier makes: the turn, a delegated worker, the after-write review (validator tier), memory distillation (worker tier), and (on the worker tier) the tool-call classifier, DoD polls and judgment calls that run on the worker. They fill in only fields the request did not set itself. For provider-specific settings such as a llama.cpp server's `chat_template_kwargs` — see §3.6. It cannot set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens` or `max_completion_tokens`, and its values must be plain JSON; a load error names the problem. Sent as written: never put a key or token here. |
 | `verdict_extra_body` | map | none | Merged over `extra_body` on the worker tier's one-word verdict calls only: the tool-call classifier, DoD polls and judgment calls that run on the worker. Nested maps merge and this map wins a clash. The turn, a delegated worker and memory distillation never send it. Same rules as `extra_body`; it does nothing on the brain and validator tiers. Use it to turn a reasoning model's thinking off for an 8-token answer — see §3.6. |
-| `deferred_tools` | list of patterns | `[]` | Builtin tools this tier's model sees by name only, inside `tool_search`'s description, the way MCP tools are deferred. fnmatch patterns such as `github_*`. The model loads one with `tool_search` (`select:<name>`) and it stays in the request for the rest of the session; a tool the conversation already called stays offered. For small or heavily quantized models that lose the tool-call format when the tool list is long: a 1-bit DeepSeek V4.1 breaks past about 18k characters of definitions, and the full builtin set is about 31k. `tool_search` and MCP tools never match. |
+| `deferred_tools` | list of patterns | `[]` | Builtin tools this tier's model sees by name and first sentence only, inside `tool_search`'s description, the way MCP tools are deferred. fnmatch patterns such as `github_*`. The model loads one with `tool_search` (`select:<name>`) and it stays in the request for the rest of the session; a tool the conversation already called stays offered. For small or heavily quantized models that lose the tool-call format when the tool list is long: a 1-bit DeepSeek V4.1 breaks past about 18k characters of definitions, and the full builtin set is about 42k. `tool_search` and MCP tools never match. It adds to `tools.core_set` (§2 `tools`): with both, a core tool that matches a pattern waits too. |
 | `echo_reasoning` | bool | `false` | Send the model's plaintext thinking back as `reasoning_content` on the assistant tool-call step it led to. For interleaved-thinking models served by llama.cpp or vLLM (DeepSeek V4.1, Qwen3): without it every step sees an empty think block and plans again from scratch. Skipped when the reply carried OpenRouter `reasoning_details`, which are echoed on their own. |
 | `reply_guard` | map | none | Watch each streamed reply and cut it at the first sign it has turned to junk: characters from a script nobody in the conversation writes (`junk`, `junk_ratio` default 0.06), one pattern repeated far past real text (`repetition`), tool-call markup in the visible text of a call that offered tools (`leaked_markup`), or thinking past `max_reasoning_chars` (0 = no cap). The partial reply is withdrawn like a stall and the request is sent again up to `retries` times (default 2); after a thinking-cap cut the retry merges `retry_extra_body` (e.g. `chat_template_kwargs: {enable_thinking: false}`). For small or heavily quantized local models. |
 | `connect_timeout` | float > 0 | `30` | Seconds to open the connection to `base_url`. |

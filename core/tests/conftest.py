@@ -107,6 +107,24 @@ def _goal_gate(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) 
 
 
 @pytest.fixture(autouse=True)
+def _core_tools(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The core tool set (TD-5483) is on only in tests marked ``core_tools``.
+
+    Every other test's requests carry every tool, as they did before the
+    set, whatever ``tools.core_set`` says.
+    """
+    if request.node.get_closest_marker("core_tools") is None:
+        from tstd.mcp.deferral import McpToolDeferral
+
+        real = McpToolDeferral.__init__
+
+        def _every_tool(self: McpToolDeferral, *args: Any, **kwargs: Any) -> None:
+            real(self, *args, **{**kwargs, "core_set": False})
+
+        monkeypatch.setattr(McpToolDeferral, "__init__", _every_tool)
+
+
+@pytest.fixture(autouse=True)
 def _cu_gate_unbound() -> Iterator[None]:
     """No daemon's computer-use gate (CU-01) outlives its test."""
     yield
