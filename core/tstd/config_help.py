@@ -42,6 +42,7 @@ SECTION_TITLES: dict[str, str] = {
     "consult": "Consult",
     "delegate": "Delegate",
     "loop": "Long turns",
+    "tools": "Tools in each request",
     "model_concurrency": "Calls at once per model server",
     "workflow": "Workflow",
     "model_refresh": "Model refresh",
@@ -92,6 +93,13 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         "work: close-ups and measured gaps for visual and 3D work, tests for code, a real run "
         "for apps. Reading files does not count as a check. basic: the review from before this "
         "setting. Used by enforce and end_check."
+    ),
+    "ModelConfig.tools": "Which tools go in every request to the model.",
+    "ToolsConfig.core_set": (
+        "On: each request carries the core tools (files, shell, web, todo list, ask_user, "
+        "load_skill) and, while the app's browser is there, the browser tools; the others "
+        "are listed by name and load when the agent asks for them. Off: every tool goes in "
+        "every request."
     ),
     "DelegateConfig.background": (
         "Limits for a child started in the background. The turn waits for it."

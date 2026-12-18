@@ -23,7 +23,7 @@ import base64
 import functools
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -107,7 +107,7 @@ from .local_worker import (
     titlebar_slugs,
 )
 from .logging import get_logger, redact_secrets
-from .mcp.deferral import McpToolDeferral
+from .mcp.deferral import McpToolDeferral, flow_tools
 from .memory_commit import MemoryCommitter
 from .model_vision import ImageSupport, image_support, takes_images
 from .output_cap import (
@@ -1057,12 +1057,14 @@ def _reoffer(
     session: Session,
     tier: TierName,
     messages: list[ChatMessage],
+    wanted: Sequence[str] = (),
 ) -> _Reoffer:
     """The step's tool list as one model's call should send it.
 
     Called for the tier's own model and again for each backup it moves
     to, so a backup with a smaller window defers MCP tools on its first
-    call as on every later one (TD-5161).
+    call as on every later one (TD-5161). *wanted* are the tools the
+    loop's notes ask for (TD-5483).
     """
 
     def offer(
@@ -1077,6 +1079,7 @@ def _reoffer(
             tier_cfg=tier_cfg,
             counter=counter,
             messages=messages,
+            wanted=wanted,
         )
 
     return offer
@@ -2205,7 +2208,9 @@ async def agent_loop(
             for d in tool_registry.to_provider_definitions()
             if d.function is None or d.function.name not in unusable
         ]
-        mcp_deferral = McpToolDeferral(tool_registry, config.mcp.tool_search)
+        mcp_deferral = McpToolDeferral(
+            tool_registry, config.mcp.tool_search, core_set=config.tools.core_set
+        )
 
     _read_tool_definitions()
 
@@ -2407,12 +2412,13 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.review,
         )
+        # TD-5483: workers the message names; delegate is loaded for them.
+        named_workers: tuple[str, ...] = ()
         if turn_tool_definitions is not None and any(
             d.function is not None and d.function.name == "delegate" for d in turn_tool_definitions
         ):
-            provider_content = with_worker_mentions(
-                provider_content, mentioned_workers(queued.display, workers)
-            )
+            named_workers = mentioned_workers(queued.display, workers)
+            provider_content = with_worker_mentions(provider_content, named_workers)
         if goal_command is not None and goal_command.kind == "set":
             # The goal is the task: the model gets it as a directive.
             provider_content = goal_provider_content(goal_command.text, queued.provider)
@@ -2422,7 +2428,8 @@ async def agent_loop(
             provider_content = with_plan_note(provider_content)
         # TD-5195: with Ultracode on, the message carries the workflow note.
         # Read once here, so a switch flipped mid-turn applies from the next
-        # turn; the tool list and system prompt stay the same either way.
+        # turn; the system prompt stays the same either way, and the tool
+        # list at most gains workflow and delegate at its end (TD-5483).
         if router.ultracode and session.delegate_depth < 1:
             from .tools.workflow import with_ultracode_note
 
@@ -2859,7 +2866,13 @@ async def agent_loop(
             model_slug = tier_cfg.require_slug()
             counter = counter_for(tier_cfg)
             # TD-5161: a backup decides for itself too, from the same list.
-            reoffer = _reoffer(mcp_deferral, tool_definitions, session, tier, messages)
+            # TD-5483: what plan mode, Ultracode or an @worker asks for loads.
+            wanted = flow_tools(
+                plan_mode=router.plan_mode,
+                ultracode=router.ultracode,
+                workers_named=bool(named_workers),
+            )
+            reoffer = _reoffer(mcp_deferral, tool_definitions, session, tier, messages, wanted)
             tool_definitions = reoffer(tier_cfg, counter)
             session.context_meter = ContextMeter(
                 tier, tier_cfg, counter, tool_definitions, fallback=backup_chain.position

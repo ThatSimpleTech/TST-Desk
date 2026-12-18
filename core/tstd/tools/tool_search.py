@@ -1,12 +1,14 @@
-"""The ``tool_search`` tool: load deferred MCP tools on demand (TD-5127).
+"""The ``tool_search`` tool: load deferred tools on demand (TD-5127).
 
 When MCP tool schemas would take too much of a tier's window, the loop
 leaves them out of the request (:mod:`tstd.mcp.deferral`) and offers this
-tool instead. It ranks the MCP tools against the model's words and adds
-the matches to ``session.loaded_mcp_tools``; from the next model call on,
-their full definitions are in the ``tools`` array like any other tool's.
-Nothing here depends on a provider feature, so it works on any
-OpenAI-compatible endpoint.
+tool instead; builtins outside the core set (TD-5483) or a tier's
+``deferred_tools`` (TD-5173) wait here the same way. It ranks those tools
+against the model's words and adds the matches to
+``session.loaded_mcp_tools``; from the next model call on, their full
+definitions are in the ``tools`` array like any other tool's. Nothing here
+depends on a provider feature, so it works on any OpenAI-compatible
+endpoint.
 
 Searching reads only the daemon's own registry: the classifier's
 ``tool-search`` rule puts the call in Class A. Loading a tool grants it
@@ -32,7 +34,7 @@ RESULT_DESCRIPTION_CHARS = 160
 SELECT_PREFIX = "select:"
 
 TOOL_SEARCH_DESCRIPTION = (
-    "Load MCP tools that are not in your tool list yet. Their names are listed below. "
+    "Load tools that are not in your tool list yet. Their names are listed below. "
     "query is a few keywords (e.g. 'create issue') or select:<name>[,<name>...] for exact "
     "names. The best matches load for the rest of the session: call them by name from "
     "your next step. Search again with other words if nothing fits."
@@ -167,7 +169,7 @@ def _one_line(text: str) -> str:
 
 
 def load_tools(session: object, names: Sequence[str]) -> list[str]:
-    """Add *names* to the session's loaded MCP tools; return the new ones."""
+    """Add *names* to the session's loaded tools; return the new ones."""
     loaded = getattr(session, "loaded_mcp_tools", None)
     if not isinstance(loaded, list):
         return []
@@ -184,7 +186,7 @@ async def tool_search(
     query: str,
     max_results: int | None = None,
 ) -> str:
-    """Rank MCP tools against *query* and load the best matches."""
+    """Rank the deferred tools against *query* and load the best matches."""
     if not isinstance(getattr(session, "loaded_mcp_tools", None), list):
         raise HandlerRefusal(
             "tool_search_unavailable", "Tool search is not available in this session."
@@ -193,7 +195,7 @@ async def tool_search(
     builtins = set(getattr(session, "deferred_builtin_tools", None) or ())
     candidates = [t for t in registry.list_tools() if is_mcp_tool(t) or t.name in builtins]
     if not candidates:
-        return "No MCP tools are configured, so there is nothing to load."
+        return "There are no tools waiting to be loaded."
     picks = query.strip().lower().startswith(SELECT_PREFIX)
     # Named picks load up to the cap, not the keyword default (TD-5161).
     default = MAX_RESULTS_CAP if picks else DEFAULT_MAX_RESULTS
@@ -205,7 +207,7 @@ async def tool_search(
         found, left = search_tools(candidates, query, limit), []
     if not found:
         return (
-            f"No MCP tool matched {query.strip()!r}. Try other keywords, or "
+            f"No tool matched {query.strip()!r}. Try other keywords, or "
             "select:<name> with a name from this tool's description."
         )
     added = set(load_tools(session, [t.name for t in found]))

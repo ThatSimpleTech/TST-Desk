@@ -397,9 +397,9 @@ async def test_the_handler_loads_matches_once() -> None:
 async def test_the_handler_says_when_nothing_matches() -> None:
     session = Session("/tmp/ws")
     out = await tool_search(registry=_registry(), session=session, query="zebra")
-    assert "No MCP tool matched" in out and session.loaded_mcp_tools == []
+    assert "No tool matched" in out and session.loaded_mcp_tools == []
     none = await tool_search(registry=create_registry(), session=session, query="issue")
-    assert "No MCP tools are configured" in none
+    assert "There are no tools waiting to be loaded" in none
 
 
 async def test_without_a_session_the_handler_refuses() -> None:

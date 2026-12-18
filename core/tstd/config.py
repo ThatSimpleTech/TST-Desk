@@ -342,7 +342,8 @@ class TierConfig(BaseModel):
     # patterns, e.g. ``github_*``. A small or heavily quantized model loses
     # the tool-call format once the tool list passes its limit (the 1-bit
     # DeepSeek V4.1 on a local server: about 18k characters of definitions; the full builtin
-    # set is about 31k). Empty keeps every builtin in every request.
+    # set is about 42k). Empty defers none by pattern; ``tools.core_set``
+    # (TD-5483) defers the builtins outside the core set either way.
     deferred_tools: list[str] = Field(default_factory=list)
     # Send the model's plaintext thinking back as ``reasoning_content`` on
     # the tool-call steps it led to (TD-5174). For interleaved-thinking
@@ -2016,6 +2017,23 @@ class LoopConfig(BaseModel):
     review: LoopReview = "punch_list"
 
 
+class ToolsConfig(BaseModel):
+    """Which tools every request carries (TD-5483).
+
+    ``core_set`` on: the core builtins (files, shell and its jobs, the web,
+    the todo list, ask_user, load_skill) go in every request, and the
+    browser tools while the browser is there; every other tool is named in
+    ``tool_search``'s description and loads when the model asks for it, or
+    when plan mode, Ultracode or an ``@worker`` message needs it. Off sends
+    every tool, as before. A tier's ``deferred_tools`` applies either way.
+    One build can run each, so they can be compared.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    core_set: bool = True
+
+
 class ModelConfig(BaseModel):
     """Top-level model configuration loaded from config.yaml."""
 
@@ -2103,6 +2121,8 @@ class ModelConfig(BaseModel):
     delegate: DelegateConfig = Field(default_factory=DelegateConfig)
     # TD-5459: how a long turn is held to its plan.
     loop: LoopConfig = Field(default_factory=LoopConfig)
+    # TD-5483: a core tool set in every request, the rest on demand.
+    tools: ToolsConfig = Field(default_factory=ToolsConfig)
     workflow: WorkflowConfig = Field(default_factory=WorkflowConfig)
     # How many calls one model server answers at once, daemon-wide (TD-5269).
     model_concurrency: ModelConcurrencyConfig = Field(default_factory=ModelConcurrencyConfig)

@@ -236,6 +236,15 @@ loop:
   enforcement: enforce
   review: punch_list
 
+# Which tools every request carries (TD-5483). true: the core tools (files,
+# shell, the web, the todo list, ask_user, load_skill), and the browser
+# tools while TST Desk's own browser is there; the others are named in
+# tool_search's description and load when the agent asks for them, or when
+# plan mode, Ultracode or an @worker message needs them. false: every tool
+# in every request, as before.
+tools:
+  core_set: true
+
 delegate:
   max_iterations: 24
   # A worker started with background: true (TD-5299). The turn waits for
