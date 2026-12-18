@@ -15,13 +15,14 @@ import pytest
 from tests.test_checkpoint import make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
-from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement
+from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement, LoopReview
 from tstd.goal_steps import (
     CHECK_FIRST,
     GATE_CODE,
     MAX_ASKS,
     NO_CHECK_YET,
     NO_GOAL,
+    PUNCH_NO_GOAL,
     UNDONE,
     TurnGoalSteps,
     parallel_first,
@@ -108,11 +109,12 @@ async def _run(
     message: str = "Write notes.txt saying hello.",
     mode: LoopEnforcement = "enforce",
     goal_check: GoalCheckMode = "per_change",
+    review: LoopReview = "basic",
 ) -> tuple[Session, MockProvider]:
     session = Session(str(workspace))
     dispatcher = make_shell_dispatcher(workspace)
     mock = MockProvider(sequences={"test-brain": brain})
-    loop = LoopConfig(enforcement=mode, goal_check=goal_check)
+    loop = LoopConfig(enforcement=mode, goal_check=goal_check, review=review)
     config = make_config().model_copy(update={"loop": loop})
     await start_loop(
         session, TierRouter(lead_turns=80), mock, config, dispatcher.registry, dispatcher
@@ -721,3 +723,25 @@ def test_per_item_is_the_default() -> None:
     assert LoopConfig(goal_check="per_change").goal_check == "per_change"
     with pytest.raises(ValueError):
         LoopConfig.model_validate({"goal_check": "per_step"})
+
+
+async def test_the_goal_note_asks_for_a_punch_list_by_default(tmp_path: Path) -> None:
+    """Under ``loop.review: punch_list`` the first write's refusal asks for every
+    concrete thing the request names, as the todo loop's own ask does (TD-5482)."""
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
+        [
+            _write("hello\n"),
+            _list(("Write the notes", "in_progress")),
+            _write("hello\n"),
+            _say("Closer: I read it back and it says hello."),
+            *FINISH,
+        ],
+        review="punch_list",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert _results(session)[0].output == PUNCH_NO_GOAL
+    assert "every concrete thing" in PUNCH_NO_GOAL and "placement" in PUNCH_NO_GOAL
+    assert PUNCH_NO_GOAL != NO_GOAL

@@ -2684,6 +2684,7 @@ async def agent_loop(
             queued.id,
             config.loop.enforcement,
             config.loop.goal_check,
+            review=config.loop.review,
             runs_first=parallel_first(tool_dispatcher),
         )
         # Model calls this turn has made, and the last tool batch: where a
