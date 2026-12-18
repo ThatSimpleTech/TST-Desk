@@ -1448,7 +1448,17 @@ retried before the turn is failed. Delays back off exponentially from
 `initial_delay`, are capped per-wait at `max_delay`, and honour a
 `Retry-After` header when the provider sends one.
 
-The defaults spend four attempts in roughly eight seconds. That covers a
+Retried, before any of the reply has streamed: HTTP 408, 429, 500, 502, 503, 504 and 529,
+Cloudflare's 520 to 524 pages (its own page for a server behind it that failed or did not
+answer), a refused or dropped connection, and one 400: "The `reasoning_content` in the thinking
+mode must be passed back to the API." A provider sends that one now and then and takes the same
+request unchanged on the next send (TD-5476). Any other 400 is the request's fault and is sent
+once. That 400 also turns on the tier's `echo_reasoning` for that model, for the rest of the
+session (see there).
+
+The default, `max_retries: 5`, spends six attempts in about half a minute (waits of 1, 2, 4, 8
+and 16 seconds, each up to a quarter longer). A config file that still says `max_retries: 3`
+spends four attempts in about eight seconds. That covers a
 blip. It does not cover a gateway serving a shared upstream pool, which
 answers `429` with "temporarily rate-limited upstream, please retry
 shortly" and no `Retry-After` — free and preview model slugs do this
@@ -2808,7 +2818,7 @@ for a session with the `set_tier` message.
 | `extra_body` | map | none | Extra JSON fields added to every chat request the tier makes: the turn, a delegated worker, the after-write review (validator tier), memory distillation (worker tier), and (on the worker tier) the tool-call classifier, DoD polls and judgment calls that run on the worker. They fill in only fields the request did not set itself. For provider-specific settings such as a llama.cpp server's `chat_template_kwargs` — see §3.6. It cannot set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens` or `max_completion_tokens`, and its values must be plain JSON; a load error names the problem. Sent as written: never put a key or token here. |
 | `verdict_extra_body` | map | none | Merged over `extra_body` on the worker tier's one-word verdict calls only: the tool-call classifier, DoD polls and judgment calls that run on the worker. Nested maps merge and this map wins a clash. The turn, a delegated worker and memory distillation never send it. Same rules as `extra_body`; it does nothing on the brain and validator tiers. Use it to turn a reasoning model's thinking off for an 8-token answer — see §3.6. |
 | `deferred_tools` | list of patterns | `[]` | Builtin tools this tier's model sees by name and first sentence only, inside `tool_search`'s description, the way MCP tools are deferred. fnmatch patterns such as `github_*`. The model loads one with `tool_search` (`select:<name>`) and it stays in the request for the rest of the session; a tool the conversation already called stays offered. For small or heavily quantized models that lose the tool-call format when the tool list is long: a 1-bit DeepSeek V4.1 breaks past about 18k characters of definitions, and the full builtin set is about 42k. `tool_search` and MCP tools never match. It adds to `tools.core_set` (§2 `tools`): with both, a core tool that matches a pattern waits too. |
-| `echo_reasoning` | bool | `false` | Send the model's plaintext thinking back as `reasoning_content` on the assistant tool-call step it led to. For interleaved-thinking models served by llama.cpp or vLLM (DeepSeek V4.1, Qwen3): without it every step sees an empty think block and plans again from scratch. Skipped when the reply carried OpenRouter `reasoning_details`, which are echoed on their own. |
+| `echo_reasoning` | bool | `false` | Send the model's plaintext thinking back as `reasoning_content` on the assistant tool-call step it led to. For interleaved-thinking models served by llama.cpp or vLLM (DeepSeek V4.1, Qwen3): without it every step sees an empty think block and plans again from scratch. Skipped when the reply carried OpenRouter `reasoning_details`, which are echoed on their own. A host that refuses a request with "The `reasoning_content` in the thinking mode must be passed back to the API." turns it on for that model (endpoint and slug) for the rest of the session, and the refused call is sent once more (TD-5476); a refusal that a `provider_retry` resend got past counts too. It is logged once. While this is off, each step's thinking is held in memory for the running turn only, never sent or saved, and dropped when the turn ends; the refusal puts it on that turn's steps, so the resend carries all of it. What the session learned is not saved: a restarted session starts off again. |
 | `reply_guard` | map | none | Watch each streamed reply and cut it at the first sign it has turned to junk: characters from a script nobody in the conversation writes (`junk`, `junk_ratio` default 0.06), one pattern repeated far past real text (`repetition`), tool-call markup in the visible text of a call that offered tools (`leaked_markup`), or thinking past `max_reasoning_chars` (0 = no cap). The partial reply is withdrawn like a stall and the request is sent again up to `retries` times (default 2); after a thinking-cap cut the retry merges `retry_extra_body` (e.g. `chat_template_kwargs: {enable_thinking: false}`). For small or heavily quantized local models. |
 | `connect_timeout` | float > 0 | `30` | Seconds to open the connection to `base_url`. |
 | `read_timeout` | float > 0 | `120` | Longest wait for any bytes from the server, the response headers included. A local model reading a long prompt sends nothing until its first token, so this is the knob for slow prefill — see §3.5. |
@@ -3774,13 +3784,19 @@ has its own cap; two commands running at once can each use it. A value above hal
 the default, so a repo's config that sets one waits for your trust (§4.8). Skip-all does not
 lift it: the cap is applied by the shell tool, not by an approval.
 
-**Interactive turns also pause when they go round in circles.** This is not a cap and it is
-not in this file. Skip-all still skips the three caps above. It does not skip the progress
-guard. An interactive turn pauses when the same tool batch (the same tools with the same
-arguments) comes back four times in a row; a successful `fs_write` or `fs_edit` clears the
-streak. Resume, on the banner, clears it too and continues the same turn. Nothing else pauses a
-long turn: there is no tool-free progress question and no ceiling on calls without a write
-(TD-5464). Unattended autonomy runs keep the charter breakers and do not take this check.
+**A turn that goes round in circles is warned, and goes on.** This is not a cap and it is not
+in this file. Skip-all still skips the three caps above. It does not skip the progress guard.
+When the same tool batch (the same tools with the same arguments) comes back four times in a
+row, the model gets a note: it has made the same call four times (with the same result, when it
+was), so change approach, or move on to the next open todo item. The turn goes on (TD-5475). A
+successful `fs_write` or `fs_edit`, or a different batch, clears the streak. If the model makes
+the same call four more times after the note, a turn you can resume pauses as a last resort;
+Resume, on the banner, clears the streak and continues the same turn. A turn nobody can resume,
+a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
+gets the note again after every four more, and its own time and budget limits still apply.
+Nothing else pauses a long turn: there is no tool-free progress question and no ceiling on calls
+without a write (TD-5464). Unattended autonomy runs keep the charter breakers and do not take
+this check.
 
 **A delegated child runs inside these caps too.** The `delegate` tool starts a one-level child
 on the worker tier. It gets at most 8 model calls. Its calls count on the session's `max_iterations` together with

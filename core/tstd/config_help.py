@@ -244,7 +244,8 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "TierConfig.deferred_tools": "Builtin tools this tier sees by name only, behind "
     "tool_search (fnmatch patterns such as github_*).",
     "TierConfig.echo_reasoning": "Send the model's plaintext thinking back as "
-    "reasoning_content on the tool-call steps it led to.",
+    "reasoning_content on the tool-call steps it led to. A host that asks for it turns it on "
+    "for that model until the session ends.",
     "TierConfig.reply_guard": "Cut a streamed reply that turned to junk, looped or leaked "
     "markup, and ask again. Off when not set.",
     "TierConfig.connect_timeout": ("Time to open the connection.", S),

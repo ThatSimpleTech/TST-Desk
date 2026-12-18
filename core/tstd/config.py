@@ -781,8 +781,9 @@ DEFAULT_MAX_RUN_SECONDS = 900
 class ProviderRetryConfig(BaseModel):
     """How long to keep trying a retryable provider failure (429, 5xx).
 
-    The shipped default spends four attempts inside roughly eight seconds,
-    which covers a blip and nothing longer. A gateway serving a shared
+    The shipped default, 5 retries, spends six attempts in about half a
+    minute. 3 spends four attempts inside roughly eight seconds, which
+    covers a blip and nothing longer. A gateway serving a shared
     upstream pool answers "temporarily rate-limited upstream, please retry
     shortly" and sends no ``Retry-After``, so eight seconds of patience ends
     the turn while the capacity it needed was still a minute out. The cost of

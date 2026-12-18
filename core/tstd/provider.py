@@ -39,6 +39,9 @@ _STATUS_CODE_MAP: dict[int, str] = {
     402: "insufficient_credits",
     403: "forbidden",
     404: "not_found",
+    # The server gave up waiting: a timeout, so an off-turn call does not
+    # resend it either (TD-5146).
+    408: "timeout",
     413: "context_length_exceeded",
     429: "rate_limited",
     500: "server_error",
@@ -48,8 +51,24 @@ _STATUS_CODE_MAP: dict[int, str] = {
     529: "overloaded",
 }
 
-# 529 is Anthropic-style "overloaded": as transient as a 503.
-_RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504, 529})
+# 529 is Anthropic-style "overloaded": as transient as a 503. 520-524 are
+# Cloudflare's own pages for an origin that failed, refused, could not be
+# reached or timed out (TD-5476); 408 is a server that gave up waiting.
+_RETRYABLE_STATUS = frozenset({408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529})
+
+# TD-5476: a provider that answers this 400 now and then, and takes the same
+# request unchanged on the next send. Matched narrowly: any other 400 is the
+# request's fault and is not resent. It also teaches the session to send the
+# model's thinking back (reasoning_echo.py).
+_FLAKY_400 = re.compile(
+    r"reasoning_content\W{0,3}\s*in the thinking mode must be passed back", re.IGNORECASE
+)
+
+
+def asks_for_reasoning(status_code: int, *texts: str) -> bool:
+    """True for the 400 that says the thinking must be passed back (TD-5476)."""
+    return status_code == 400 and any(_FLAKY_400.search(text) for text in texts if text)
+
 
 _NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})
 
@@ -411,6 +430,11 @@ class ChatCompletionRequest:
     # (TD-5146): an off-turn call that already waited a full read timeout
     # holds the session busy for another one on every retry.
     retry_on_timeout: bool = True
+    # Not sent. Told of each error the provider retries, so a refusal a
+    # retry got past can still teach the session (TD-5476).
+    on_retry: Callable[[ProviderError], None] | None = field(
+        default=None, compare=False, repr=False
+    )
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the OpenAI-compatible JSON request body."""
@@ -810,6 +834,7 @@ async def retry_call(
     call: Callable[[], Awaitable[ChatCompletionResponse | ProviderError]],
     config: RetryConfig,
     retry_if: Callable[[ProviderError], bool] | None = None,
+    on_retry: Callable[[ProviderError], None] | None = None,
 ) -> ChatCompletionResponse | ProviderError:
     """Call *call* and retry retryable errors with exponential backoff + jitter.
 
@@ -826,6 +851,8 @@ async def retry_call(
     retry_if:
         Optional narrower test. A retryable error it rejects is returned
         as-is (TD-5146: a timed-out off-turn call is not resent).
+    on_retry:
+        Told of each error before it is retried.
 
     Returns
     -------
@@ -844,6 +871,8 @@ async def retry_call(
         if not _should_retry(result, attempts, config, retry_if):
             return result
 
+        if on_retry is not None:
+            on_retry(result)
         attempts += 1
         delay = retry_delay(attempts, config, result.retry_after)
         log.warning(
@@ -865,6 +894,7 @@ async def retry_stream(
     open_stream: Callable[[], AsyncIterator[StreamChunk | ProviderError]],
     config: RetryConfig,
     retry_if: Callable[[ProviderError], bool] | None = None,
+    on_retry: Callable[[ProviderError], None] | None = None,
 ) -> AsyncIterator[StreamChunk | ProviderError]:
     """Open a stream, retrying retryable errors on the **first** item only.
 
@@ -880,6 +910,8 @@ async def retry_stream(
         Retry policy.
     retry_if:
         Optional narrower test, as for :func:`retry_call`.
+    on_retry:
+        Told of each error before it is retried, as for :func:`retry_call`.
 
     Yields
     ------
@@ -900,6 +932,8 @@ async def retry_stream(
             if isinstance(first, ProviderError) and _should_retry(
                 first, attempts, config, retry_if
             ):
+                if on_retry is not None:
+                    on_retry(first)
                 attempts += 1
                 delay = retry_delay(attempts, config, first.retry_after)
                 log.warning(
@@ -1412,7 +1446,9 @@ class ProviderClient:
             # Handle error responses
             return self._parse_error(response)
 
-        return await retry_call(_attempt, self.retry_config, _retry_filter(request))
+        return await retry_call(
+            _attempt, self.retry_config, _retry_filter(request), request.on_retry
+        )
 
     async def chat_completion_stream(
         self,
@@ -1674,7 +1710,9 @@ class ProviderClient:
                     raise
                 yield _closed_client_error()
 
-        attempts = retry_stream(_stream_once, self.retry_config, _retry_filter(request))
+        attempts = retry_stream(
+            _stream_once, self.retry_config, _retry_filter(request), request.on_retry
+        )
         try:
             async for chunk in attempts:
                 yield chunk
@@ -1819,6 +1857,9 @@ class ProviderClient:
         )
         if not yielded_any:
             return error
+        # A 4xx partway through is the request's fault, even the one 400 that
+        # is resent before output (TD-5476). A 429 is the endpoint's.
+        endpoint = error.retryable and error.status_code != 400
         reason = error.message.strip()
         # An event with no message of its own leaves the raw JSON here; the
         # chat would then show a generic rejection instead of this sentence.
@@ -1832,8 +1873,8 @@ class ProviderClient:
             status_code=error.status_code,
             retryable=False,
             detail=error.detail,
-            endpoint_failed=error.retryable,
-            resendable=error.retryable,
+            endpoint_failed=endpoint,
+            resendable=endpoint,
         )
 
     @contextlib.asynccontextmanager
@@ -1990,6 +2031,8 @@ class ProviderClient:
             code = "context_length_exceeded"
 
         retryable = status in _RETRYABLE_STATUS and code not in _NOT_RETRIED
+        if status == 400 and code == "bad_request":
+            retryable = asks_for_reasoning(status, provider_msg, body_text)
         retry_after = _parse_retry_after(response.headers.get("retry-after"))
 
         # Build actionable messages for known error types. Overflow copy

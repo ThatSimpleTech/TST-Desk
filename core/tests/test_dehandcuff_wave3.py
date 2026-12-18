@@ -384,7 +384,7 @@ def test_unlimited_interactive_turns_and_charter_cap_defaults(tmp_path: Path) ->
         CapsSection,
     )
     from tstd.loop import _cap_violation
-    from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard
+    from tstd.progress_guard import IDENTICAL_ROUNDS, ProgressGuard, tool_note
 
     class _BigTracker:
         def session_cost(self) -> float:
@@ -422,11 +422,11 @@ def test_unlimited_interactive_turns_and_charter_cap_defaults(tmp_path: Path) ->
     assert charter.caps.wall_clock_hours == DEFAULT_WALL_CLOCK_HOURS
     assert charter.caps.max_iterations == DEFAULT_MAX_ITERATIONS
 
-    # ProgressGuard allows unlimited distinct tool/model rounds and only pauses identical loops.
+    # ProgressGuard allows unlimited distinct tool/model rounds and only warns on identical loops.
     guard = ProgressGuard()
     for i in range(200):
-        guard.note_tools([("fs_read", f'{{"path":"f{i}.py"}}', False)])
+        guard.note_tools([tool_note("fs_read", {"path": f"f{i}.py"}, status="success")])
         assert guard.before_model_call() == "proceed"
     for _ in range(IDENTICAL_ROUNDS):
-        guard.note_tools([("shell", '{"command":"ls"}', False)])
-    assert guard.before_model_call() == "pause"
+        guard.note_tools([tool_note("shell", {"command": "ls"}, status="success")])
+    assert guard.before_model_call() == "warn"
