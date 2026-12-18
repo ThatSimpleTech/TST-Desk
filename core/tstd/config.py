@@ -1986,6 +1986,7 @@ class AuditConfig(BaseModel):
 
 
 LoopEnforcement = Literal["enforce", "remind", "off", "end_check"]
+LoopReview = Literal["punch_list", "basic"]
 
 
 class LoopConfig(BaseModel):
@@ -2000,11 +2001,19 @@ class LoopConfig(BaseModel):
     ``end_check``: the list is asked for and pinned, and the work is
     checked once before the turn ends. One build can run each, so they can
     be compared.
+
+    ``review`` (TD-5482) picks how the list is written and checked in the
+    modes that ask for one (``enforce``, ``end_check``). ``punch_list``:
+    every concrete thing the request names is its own item with a check,
+    and the review checks each one by the kind of work; a round counts as
+    checked only when it ran something or looked at the work. ``basic``:
+    the wording and counting from before, so the two can be compared.
     """
 
     model_config = ConfigDict(extra="forbid")
 
     enforcement: LoopEnforcement = "enforce"
+    review: LoopReview = "punch_list"
 
 
 class ModelConfig(BaseModel):

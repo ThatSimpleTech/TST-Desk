@@ -15,7 +15,7 @@ import pytest
 
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import make_shell_dispatcher
-from tstd.config import LoopConfig, LoopEnforcement
+from tstd.config import LoopConfig, LoopEnforcement, LoopReview
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.protocol import TaskListItem, TodoLoop
@@ -31,21 +31,33 @@ from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.task_list import carry_text, pinned_text, render_tasks, saved_text
 from tstd.todo_loop import (
-    END_CHECK,
-    LIST_ASK,
     LIST_ASK_AFTER_CALLS,
-    NOTE_PREFIX,
-    REMIND_NO_LIST,
-    REMIND_STALE,
     REMIND_STALE_CALLS,
-    RUN_CHECKS,
     TurnTodoLoop,
     is_change,
+    is_check,
     request_messages,
     sent_back_text,
     worded_for,
 )
-from tstd.tools.task_list import TASK_LIST_DESCRIPTIONS, TASK_LIST_TOOL
+from tstd.todo_notes import (
+    END_CHECK,
+    LIST_ASK,
+    NOTE_PREFIX,
+    PUNCH_END_CHECK,
+    PUNCH_LIST_ASK,
+    PUNCH_REVIEW,
+    PUNCH_RUN_CHECKS,
+    REMIND_NO_LIST,
+    REMIND_STALE,
+    REVIEW,
+    RUN_CHECKS,
+)
+from tstd.tools.task_list import (
+    PUNCH_LIST_DESCRIPTIONS,
+    TASK_LIST_DESCRIPTIONS,
+    TASK_LIST_TOOL,
+)
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -95,7 +107,10 @@ async def _run(
     plan: bool = False,
     seed: list[TaskListItem] | None = None,
     mode: LoopEnforcement = "enforce",
+    review: LoopReview = "basic",
 ) -> tuple[Session, MockProvider]:
+    """Run one turn. The tests before ``loop.review`` (TD-5482) pin the review
+    as it was, which ``basic`` keeps; the ``loop.review`` tests pass ``punch_list``."""
     session = Session(str(tmp_path))
     if seed is not None:
         session.task_list = list(seed)
@@ -103,7 +118,7 @@ async def _run(
     mock = MockProvider(sequences={"test-brain": brain})
     router = TierRouter(lead_turns=80)
     router.set_plan(plan)
-    config = make_config().model_copy(update={"loop": LoopConfig(enforcement=mode)})
+    config = make_config().model_copy(update={"loop": LoopConfig(enforcement=mode, review=review)})
     await start_loop(session, router, mock, config, dispatcher.registry, dispatcher)
     await session.add_user_message(message)
     return session, mock
@@ -553,13 +568,16 @@ def test_the_tool_offers_blocked_check_and_note() -> None:
     assert set(item["properties"]) == {"content", "status", "check", "note"}
     assert item["required"] == ["content", "status"]
     description = TASK_LIST_TOOL.description
-    assert "first every item the user's message names" in description
+    assert "first every concrete thing the user's message names" in description
     assert "Give each item a check" in description
     # The full guide rides once, on the ask, not on every request.
     for kind in ("Code, library or service", "App (desktop", "Website, UI, visual or 3D"):
-        assert kind in LIST_ASK
+        for ask in (LIST_ASK, PUNCH_LIST_ASK):
+            assert kind in ask
         assert kind not in description
+        assert kind not in TASK_LIST_DESCRIPTIONS["enforce"]
     assert "R&D, experiment or data" in LIST_ASK
+    assert "R&D, experiment or data" in PUNCH_LIST_ASK
 
 
 # ── loop.enforcement ─────────────────────────────────────────────────────
@@ -654,7 +672,7 @@ def test_the_tool_is_worded_for_each_mode() -> None:
         function=FunctionDefinition(name="task_list", description=TASK_LIST_TOOL.description)
     )
     for mode in ("enforce", "remind", "off", "end_check"):
-        worded = worded_for([plain, tool], mode)  # type: ignore[arg-type]
+        worded = worded_for([plain, tool], mode, "basic")  # type: ignore[arg-type]
         assert worded is not None
         assert worded[0] is plain
         assert worded[1].function is not None
@@ -664,3 +682,166 @@ def test_the_tool_is_worded_for_each_mode() -> None:
         assert "You cannot end the turn" not in TASK_LIST_DESCRIPTIONS[mode]
     assert "review round" not in TASK_LIST_DESCRIPTIONS["off"]
     assert worded_for(None, "off") is None
+
+
+# ── loop.review (TD-5482) ────────────────────────────────────────────────
+
+
+def test_punch_list_is_the_default_review() -> None:
+    assert LoopConfig().review == "punch_list"
+    assert LoopConfig(review="basic").review == "basic"
+    with pytest.raises(ValueError):
+        LoopConfig.model_validate({"review": "strict"})
+
+
+async def test_punch_list_asks_for_every_concrete_thing(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [_call("fs_write", path="index.html", content="<h1>hi</h1>"), _say("Written.")],
+        review="punch_list",
+    )
+    await wait_for_turn(session, 1)
+
+    assert _notes(session) == [PUNCH_LIST_ASK]
+    assert "every concrete thing the user's message names, each as its own item" in PUNCH_LIST_ASK
+    assert "detail and placement" in PUNCH_LIST_ASK
+    assert "close-ups of each named part" in PUNCH_LIST_ASK
+    assert "script the scene to measure the gaps and contacts" in PUNCH_LIST_ASK
+
+
+async def test_punch_list_review_checks_each_item_by_kind(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done"), ("Footer", "done")),
+            _say("All done."),
+            _call("shell", command="echo measured"),
+            _say("Checked each item: nothing to fix."),
+        ],
+        review="punch_list",
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_clean"]
+    review = _notes(session)[0]
+    assert review == PUNCH_REVIEW.format(round=1)
+    assert review.startswith(f"{NOTE_PREFIX} Review round 1:")
+    # Missing details are added first, then each item is checked by its kind.
+    assert "Re-read the user's request" in review
+    assert "add any that are missing" in review
+    assert "close-ups of each named part from several angles" in review
+    assert "compared with your earlier screenshots" in review
+    assert "gaps and contacts between objects (bounding boxes)" in review
+    assert "run the tests that cover each item" in review
+    assert "launch it, use each flow and read its output" in review
+    assert "how each item was checked, and anything not done" in review
+
+
+async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:
+    script = [
+        _list(("Header", "done")),
+        _say("All done."),
+        _call("fs_list", path="."),
+        _say("Looked at the files: all good."),
+        _call("browser_screenshot"),
+        _say("Checked the screenshot: all good."),
+    ]
+    (tmp_path / "punch").mkdir()
+    (tmp_path / "basic").mkdir()
+    session, mock = await _run(tmp_path / "punch", list(script), review="punch_list")
+    await wait_for_turn(session, 1)
+
+    # The read did not count, so the round was asked to run its checks.
+    assert _notes(session)[1:] == [PUNCH_RUN_CHECKS]
+    assert "Reading files is not a check" in PUNCH_RUN_CHECKS
+    assert _kinds(session) == ["review_started", "review_clean"]
+    assert len(_brain(mock)) == 6
+
+    # ``basic`` counts any call, as before: the read ends the round.
+    basic, basic_mock = await _run(tmp_path / "basic", list(script), review="basic")
+    await wait_for_turn(basic, 1)
+    assert _notes(basic) == [REVIEW.format(round=1)]
+    assert len(_brain(basic_mock)) == 4
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "checks"),
+    [
+        ("shell", {"command": "pytest -q"}, True),
+        ("shell", {"command": "node measure.js"}, True),
+        ("shell", {"command": "cat index.html"}, False),
+        ("shell", {"command": "ls"}, False),
+        ("browser_screenshot", {}, True),
+        ("browser_navigate", {"url": "http://127.0.0.1:8000"}, True),
+        ("desktop_screenshot", {}, True),
+        ("desktop_launch", {"app": "Notes"}, True),
+        ("fs_read", {"path": "a"}, False),
+        ("fs_list", {"path": "."}, False),
+        ("fs_grep", {"pattern": "x"}, False),
+        ("fs_write", {"path": "a"}, False),
+        ("fs_edit", {"path": "a"}, False),
+        ("task_list", {"tasks": []}, False),
+        ("web_fetch", {"url": "https://example.com"}, False),
+    ],
+)
+def test_what_counts_as_a_check(
+    tmp_path: Path, name: str, arguments: dict[str, Any], checks: bool
+) -> None:
+    assert is_check(name, arguments, tmp_path) is checks
+
+
+async def test_punch_list_end_check_goes_through_the_request(tmp_path: Path) -> None:
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done")),
+            _say("Done for now."),
+            _call("fs_list", path="."),
+            _say("Checked: the header works."),
+        ],
+        mode="end_check",
+        review="punch_list",
+    )
+    await wait_for_turn(session, 1)
+
+    assert _notes(session) == [PUNCH_END_CHECK]
+    assert "Re-read the user's request" in PUNCH_END_CHECK
+    assert "gaps and contacts between objects" in PUNCH_END_CHECK
+    assert _kinds(session) == ["review_started", "review_clean"]
+
+
+async def test_the_tool_is_worded_for_the_review(tmp_path: Path) -> None:
+    tool = ToolDefinition(
+        function=FunctionDefinition(name="task_list", description=TASK_LIST_TOOL.description)
+    )
+    for mode in ("enforce", "end_check"):
+        [punch] = worded_for([tool], mode, "punch_list") or []  # type: ignore[arg-type]
+        assert punch.function is not None
+        assert punch.function.description == PUNCH_LIST_DESCRIPTIONS[mode]
+        assert PUNCH_LIST_DESCRIPTIONS[mode] != TASK_LIST_DESCRIPTIONS[mode]
+        assert "every concrete thing the user's message names" in PUNCH_LIST_DESCRIPTIONS[mode]
+        assert "measured gaps and contacts for 3D" in PUNCH_LIST_DESCRIPTIONS[mode]
+    # The modes with no list to check read the same under either review.
+    for mode in ("off", "remind"):
+        [same] = worded_for([tool], mode, "punch_list") or []  # type: ignore[arg-type]
+        assert same.function is not None
+        assert same.function.description == TASK_LIST_DESCRIPTIONS[mode]
+
+    # The setting reaches the request the model is sent.
+    for review, expected in (
+        ("punch_list", PUNCH_LIST_DESCRIPTIONS["enforce"]),
+        ("basic", TASK_LIST_DESCRIPTIONS["enforce"]),
+    ):
+        (tmp_path / review).mkdir()
+        session, mock = await _run(
+            tmp_path / review,
+            [_say("Hello.")],
+            message="Hi",
+            review=review,  # type: ignore[arg-type]
+        )
+        await wait_for_turn(session, 1)
+        [offered] = [
+            d for d in _brain(mock)[0].tools or [] if d.function and d.function.name == "task_list"
+        ]
+        assert offered.function is not None
+        assert offered.function.description == expected

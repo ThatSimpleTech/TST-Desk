@@ -2403,6 +2403,7 @@ async def agent_loop(
         turn_tool_definitions = worded_for(
             with_named_workers(_cu_offered(all_tool_definitions, browser=browser_here), workers),
             config.loop.enforcement,
+            config.loop.review,
         )
         if turn_tool_definitions is not None and any(
             d.function is not None and d.function.name == "delegate" for d in turn_tool_definitions
@@ -2577,7 +2578,7 @@ async def agent_loop(
         stop_check = TurnStopCheck(session, tool_dispatcher, _worker_completion)
         # TD-5459: the todo list drives the turn: asked for, pinned to each
         # request, sent back to when the model stops early, then reviewed.
-        todo = TurnTodoLoop(session, config.loop.enforcement)
+        todo = TurnTodoLoop(session, config.loop.enforcement, config.loop.review)
         session.todo_loop = todo
         # TD-5466: the goal comes first, and each changing step is compared
         # with it.
@@ -2621,6 +2622,7 @@ async def agent_loop(
                     _cu_offered(all_tool_definitions, browser=browser_here), workers
                 ),
                 config.loop.enforcement,
+                config.loop.review,
             )
             tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)

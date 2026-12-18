@@ -48,8 +48,30 @@ _CHECKS = (
     "re-read for writing). Note what you did or found; a blocked item needs its reason. "
 )
 
+#: ``loop.review: punch_list`` (TD-5482): each concrete thing the request
+#: names is its own item.
+_PUNCH_PLAN_FIRST = (
+    "Keep a todo list for work with three or more steps; TST Desk keeps it at the end of every "
+    "request. Write it before you start: first every concrete thing the user's message names, "
+    'each its own item (each deliverable, detail and placement, such as "the sign hangs above '
+    'the door"), then your own steps. Send the whole list each time; keep one item in_progress '
+    "and mark it done when finished. "
+)
+
+_PUNCH_CHECKS = (
+    "Give each item a check: the real check that shows it works (tests or a build for code, "
+    "using it for an app, screenshots and close-ups of each named part for anything visual, "
+    "measured gaps and contacts for 3D, a run on real data for R&D, a re-read for writing). "
+    "Note what you did or found; a blocked item needs its reason. "
+)
+
+_STEP_ANSWER = (
+    "After a change, answer on your next reply's first line whether it brought the project "
+    "closer to the goal: closer, not closer or not sure, and why. "
+)
+
 #: The tool's description for each ``loop.enforcement`` (TD-5459): none
-#: promises what its mode does not do.
+#: promises what its mode does not do. This is ``loop.review: basic``.
 TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     "off": _PLAIN,
     "remind": _PLAIN
@@ -58,8 +80,7 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     "enforce": _GOAL_FIRST
     + _PLAN_FIRST
     + _CHECKS
-    + "After a change, answer on your next reply's first line whether it brought the project "
-    "closer to the goal: closer, not closer or not sure, and why. "
+    + _STEP_ANSWER
     + "You cannot end the turn with items open; when all are done, review rounds re-run the "
     "checks until one finds nothing.",
     "end_check": _GOAL_FIRST
@@ -68,7 +89,30 @@ TASK_LIST_DESCRIPTIONS: dict[str, str] = {
     + "When you first end the turn, you are asked once to check the work against the request.",
 }
 
-TASK_LIST_DESCRIPTION = TASK_LIST_DESCRIPTIONS["enforce"]
+#: ``loop.review: punch_list`` for the modes that ask for a list (TD-5482);
+#: ``off`` and ``remind`` read the same under either review.
+PUNCH_LIST_DESCRIPTIONS: dict[str, str] = {
+    "enforce": _GOAL_FIRST
+    + _PUNCH_PLAN_FIRST
+    + _PUNCH_CHECKS
+    + _STEP_ANSWER
+    + "You cannot end the turn with items open; when all are done, review rounds check every "
+    "item against the request until one finds nothing.",
+    "end_check": _GOAL_FIRST
+    + _PUNCH_PLAN_FIRST
+    + _PUNCH_CHECKS
+    + "When you first end the turn, you are asked once to check each item against the request.",
+}
+
+
+def task_list_description(mode: str, review: str) -> str:
+    """The tool's description for ``loop.enforcement`` *mode* and ``loop.review`` *review*."""
+    if review == "punch_list" and mode in PUNCH_LIST_DESCRIPTIONS:
+        return PUNCH_LIST_DESCRIPTIONS[mode]
+    return TASK_LIST_DESCRIPTIONS[mode]
+
+
+TASK_LIST_DESCRIPTION = task_list_description("enforce", "punch_list")
 
 TASK_LIST_TOOL = Tool(
     name="task_list",

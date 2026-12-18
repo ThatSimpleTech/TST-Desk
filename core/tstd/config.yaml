@@ -230,9 +230,11 @@ consult:
 # stops with what it has. Its calls also count against the session's own
 # caps, so a larger number here cannot outrun them.
 # How a long turn is held to its plan (TD-5459): enforce (the default),
-# remind, off or end_check. See docs/configuration.md.
+# remind, off or end_check. review (TD-5482): punch_list (the default) or
+# basic. See docs/configuration.md.
 loop:
   enforcement: enforce
+  review: punch_list
 
 delegate:
   max_iterations: 24

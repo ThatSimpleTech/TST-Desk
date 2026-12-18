@@ -86,6 +86,13 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         "nothing more. end_check: list and goal required, and the work is checked once "
         "before the turn ends."
     ),
+    "LoopConfig.review": (
+        "punch_list: every concrete thing the request names (each part, detail and placement) "
+        "is its own todo item with a check, and the review checks each one by the kind of "
+        "work: close-ups and measured gaps for visual and 3D work, tests for code, a real run "
+        "for apps. Reading files does not count as a check. basic: the review from before this "
+        "setting. Used by enforce and end_check."
+    ),
     "DelegateConfig.background": (
         "Limits for a child started in the background. The turn waits for it."
     ),
