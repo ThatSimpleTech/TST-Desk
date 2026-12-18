@@ -221,7 +221,14 @@ not this — it discovers model slugs from a local OpenAI-compatible endpoint.)
 **`tst run` (TD-3101)** is a second client of that same file. It checks the pid is live,
 presents the token in `hello` at `PROTOCOL_VERSION`, and never binds a socket. If the file is
 missing or the pid is dead it spawns `python -m tstd.daemon --data-dir <dir>` — not
-`--parent-pid` — and leaves the daemon up. A turn is `open_workspace` → `user_message` → print
+`--parent-pid` — and leaves the daemon up. Every command that needs a daemon (`run`, `attach`,
+`pair`, `devices`, `machines`, `audit`, `support-bundle`) then waits until the port file is live
+or that daemon exits, not a fixed time (TD-5477). An exit fails at once with the exit code and
+the last lines of the daemon's stderr, which goes to `logs/tstd.stderr.log` as the host's does.
+A daemon that exits because another one owns the data dir (TD-5022) is not a failure while that
+one holds the lock: runs started together on one data dir wait for the winner. A daemon that
+neither opens its port nor exits within five minutes is given up on, with a message naming
+`tstd.log` and `tstd.stderr.log`. A turn is `open_workspace` → `user_message` → print
 `assistant_delta` text → exit 1 if `turn_complete.failed`. An
 `approval_request` on a TTY is the same card as attach (TD-3103); without a
 TTY, `tst run` prints copy to use the window and exits rather than hanging
