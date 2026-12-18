@@ -22979,3 +22979,71 @@ login for the page's site, or the one the model names on any page; the page's si
 whether to ask, as for any browser action (the owner removed the "only its own site" rule).
 `browser_import_file_delete` deletes only a file this daemon imported, so the message cannot
 delete any other file. A delegated worker gets its own tab, closed with the app.
+
+## 2026-12-17 — TD-5475..TD-5480: what lost or cut short long unattended runs (Class B)
+
+A benchmark of long unattended runs (`tst run`) found six harness faults; the owner approved
+fixing them as one release.
+
+**Decision (TD-5475):** the progress guard warns instead of pausing. Four identical tool batches
+in a row give the model a note (it says "same result" only when the results matched) and the turn
+goes on. A turn a person can resume pauses only after four more identical batches following the
+note. A run nobody can resume never pauses on it: `--on-ask deny-and-continue`, and scheduled
+jobs, whose waiter notices an approval but not a pause. Their own time and spending limits stay.
+
+**Decision (TD-5476):** 408 and Cloudflare's 520–524 join the retried statuses, before any output.
+`provider_retry.max_retries` already defaults to 5 (six attempts); installs whose config.yaml still
+says 3 keep 3. A host's 400 asking for `reasoning_content` to be passed back is retried, and teaches
+the session to echo that model's thinking (keyed by endpoint and model, like a learned window) for
+the rest of the session, not saved across a restart. To make the first resend complete, each
+tool-call step's thinking is held in memory for the running turn whatever the echo setting, never
+sent or saved unless echoing, and dropped at turn end. `echo_reasoning` still defaults to off.
+
+**Decision (TD-5477):** `tst` waits for its daemon's live port file or its exit, with a 5-minute
+safety limit (a constant). The CLI now keeps the process handle and sends the daemon's stderr to
+`logs/tstd.stderr.log`, as the host does. A daemon that lost the data dir's lock exits 1; while
+another process holds the lock, the wait continues for that one.
+
+**Decision (TD-5478):** outside git, the goal gate's undo works from copies kept in the chat's
+data folder (never the workspace), only for the latest step, only when the gate asks about steps
+and there are no checkpoints. Files over 5 MB get no copy and are named; a file changed since the
+step's write (SHA-256) is left alone and named. A "not closer" that undid nothing no longer refuses
+the reply's other calls.
+
+**Decision (TD-5479):** the scratch folder is `<workspace>/.tst/scratch/<chat id>/`, inside the
+workspace wall, so no boundary, classifier or container change was needed. A `.gitignore` of `*` in
+`.tst/scratch/` keeps it out of git status without touching the person's ignore files. The shell
+sandbox binds that one folder writable inside the read-only `.tst/`, and only when it is a real
+folder with no symlink in its path. Folders are not cleaned up. `tst run` still exits 3 when any
+call was refused, recovered or not.
+
+**Decision (TD-5480):** a "too big" refusal teaches an image budget per model, 75% of the bytes
+the refused request's images took, and it only goes down. Images over it are made smaller oldest
+first (long side 1280 px, JPEG quality 75, with a note giving the old and new size, since computer
+use clicks by pixel), then dropped oldest first; the newest two always stay. Pillow becomes a
+daemon dependency at the pin the sidecar already ships, so the app does not grow.
+
+## 2026-12-17 — TD-5481..TD-5483: experiments to measure on the benchmark (Class B)
+
+Each is a setting, so one build can run both ways, and the new behaviour is the default.
+
+**Decision (TD-5481):** `loop.goal_check: per_item` asks once per todo item, when it is marked done,
+and takes "yes" only when a check ran after the last edit: a shell command off the read-only list,
+a browser or desktop tool, or, when only documents (`.md`, `.txt`, `.rst`, `.adoc`, `.tex`, `.org`)
+were edited since, a re-read of one of them. Consult is not a check: its images came from an
+earlier call. An item-level "no" reopens the item and undoes nothing: an item spans many steps and
+only the latest step can be undone. In both modes, a "not sure" wait is cleared only by a check.
+
+**Decision (TD-5482):** `loop.review: punch_list` asks for every concrete thing the request names
+as its own item with a check, and each review round re-reads the request first. A review round
+counts as checked only with the same kind of check as TD-5481 (one `is_check`). The example in the
+texts is neutral ("the sign hangs above the door"), not the benchmark's own prompt. `basic` keeps
+the earlier texts byte for byte. The todo loop's notes moved to `todo_notes.py` (size rule).
+
+**Decision (TD-5483):** `tools.core_set` sends a core set (file tools, shell and its job tools, web
+search and fetch, task_list, ask_user, load_skill, tool_search) and the browser tools whenever the
+app's browser is there, since the owner wants the model to use TST Desk's own browser rather than
+write its own. Every other tool, desktop tools included, is named in `tool_search`'s catalog and
+loads on demand; loaded tools join the end of the list and stay, so the prompt cache holds. It is a
+top-level setting because many existing configs already write each tier's `deferred_tools: []`.
+Tests not marked `core_tools` run with the set off, as `goal_gate` does for the goal gate.
