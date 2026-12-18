@@ -141,6 +141,11 @@ class StepUndo:
         return clauses
 
 
+def uncopied_labels(names: Iterable[str]) -> tuple[str, ...]:
+    """What the note calls the changes of the tools *names*, which no copy covers."""
+    return tuple(dict.fromkeys(_UNCOPIED.get(name, f"the {name} calls") for name in names))
+
+
 def _was(names: Sequence[str]) -> str:
     return "was" if len(names) == 1 else "were"
 
@@ -203,9 +208,7 @@ class StepPreimages:
             await self._drop_step()
             if batch:
                 self._step = await asyncio.to_thread(_settle, batch)
-                self._uncopied = tuple(
-                    dict.fromkeys(_UNCOPIED.get(name, f"the {name} calls") for name in uncopied)
-                )
+                self._uncopied = uncopied_labels(uncopied)
 
     async def undo(self) -> StepUndo:
         """Put the step's files back as they were before it, then drop its copies."""

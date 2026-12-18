@@ -217,6 +217,58 @@ async def test_with_no_copies_nothing_is_undone_and_the_calls_run(tmp_path: Path
     assert (workspace / "notes.txt").read_text() == "hello\n"
 
 
+async def test_a_step_that_only_ran_shell_names_the_shell_not_checkpoints(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A shell-only step kept no copies: the note says the shell cannot be undone here."""
+    workspace = _plain(tmp_path)
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _write("hello there\n"),
+        _call("shell", "Closer: it says hello.", command=RUN_IT),
+        _say("Not closer: the run showed nothing new."),
+        *FINISH,
+    ]
+    session = await _run(
+        workspace, tmp_path / "data", MockProvider(sequences={"test-brain": brain})
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    closer, shell_step = _checks(session)[:2]
+    assert closer.answer == "closer"
+    shell_only = "what the shell commands changed cannot be undone here"
+    assert (shell_step.answer, shell_step.undone) == ("not_closer", [])
+    assert shell_step.undo_note == shell_only
+    # The write answered closer before it stays.
+    assert (workspace / "notes.txt").read_text() == "hello there\n"
+    assert any(
+        note.startswith(f"[TST Desk] Nothing was undone ({shell_only}): revert that step")
+        for note in _notes(session)
+    )
+    assert "goal step undo failed" not in caplog.text
+
+
+async def test_with_no_copies_a_step_with_writes_and_shell_says_checkpoints_are_off(
+    tmp_path: Path,
+) -> None:
+    """Its file writes got no copy either: the shell alone is not the reason."""
+    workspace = _plain(tmp_path)
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _batch(
+            ("fs_write", {"path": "notes.txt", "content": "HELLO!!\n"}),
+            ("shell", {"command": RUN_IT}),
+        ),
+        _say("Not closer: shouting is not the style asked for."),
+        *FINISH,
+    ]
+    session = await _run(workspace, None, MockProvider(sequences={"test-brain": brain}))
+    await wait_for_turn(session, 1, 6.0)
+
+    check = _checks(session)[0]
+    assert (check.undone, check.undo_note) == ([], "checkpoints are off here")
+
+
 async def test_shell_changes_in_the_step_are_named_as_not_undone(tmp_path: Path) -> None:
     workspace = _plain(tmp_path)
     shell = _python("open('made.txt', 'w').write('x')")

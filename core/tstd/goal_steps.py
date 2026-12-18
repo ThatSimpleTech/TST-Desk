@@ -57,10 +57,11 @@ from typing import TYPE_CHECKING, Any, Literal
 from .after_write import WRITE_TOOLS
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .file_rewind import apply_rewind, plan_rewind
+from .file_rewind_log import RewindError
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage
-from .step_undo import StepPreimages
+from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import next_open, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note, is_change, is_check
 from .todo_notes import PUNCH_CHECK_GUIDE
@@ -296,6 +297,8 @@ class TurnGoalSteps:
         # one was not a document: re-reading one of them is their check.
         self._docs: set[Path] | None = set()
         self.step_seq: int | None = None
+        # The change tools the step ran, for the note when nothing can undo it.
+        self._step_tools: list[str] = []
         self._batch_seq: int | None = None
         self._before: list[TaskListItem] = []
         # Notes made while reading a reply wait until its tool results are
@@ -434,10 +437,12 @@ class TurnGoalSteps:
         ]
         root = self._root()
         self._track_checks(ran, root)
-        changed = any(
-            result.status == "success" and is_change(name, arguments, root)
+        tools = [
+            name
             for name, arguments, result in ran
-        )
+            if result.status == "success" and is_change(name, arguments, root)
+        ]
+        changed = bool(tools)
         done_before = {item.content for item in self._before if item.status == "done"}
         newly_done = [
             item.content
@@ -445,19 +450,12 @@ class TurnGoalSteps:
             if item.status == "done" and item.content not in done_before
         ]
         await self.preimages.end_batch(
-            [
-                name
-                for name, arguments, result in ran
-                if result.status == "success"
-                and name not in WRITE_TOOLS
-                and is_change(name, arguments, root)
-            ]
-            if changed
-            else None
+            [name for name in tools if name not in WRITE_TOOLS] if changed else None
         )
         if changed and self.per_change:
             self.pending = "step"
             self.step_seq = self._batch_seq
+            self._step_tools = tools
             self.deferred_items.extend(newly_done)
         elif newly_done or self.deferred_items:
             self.pending = "item"
@@ -610,6 +608,8 @@ class TurnGoalSteps:
                 log_seq=self.session.event_log.last_seq,
             )
         except Exception as e:
+            if isinstance(e, RewindError) and e.code == "rewind_unavailable":
+                return [], self._no_checkpoints()
             log.warning(
                 "goal step undo failed",
                 extra={"extra_fields": {"session_id": self.session.id, "error": str(e)}},
@@ -619,6 +619,18 @@ class TurnGoalSteps:
         if not undone and result.left_alone:
             return [], "the files were also edited by hand, so they were left alone"
         return undone, None
+
+    def _no_checkpoints(self) -> str:
+        """Why nothing was undone in a workspace that is not a git repository.
+
+        The step kept no copies: it made no file-tool write, so only what
+        its shell commands (or other calls) changed is to name; or its
+        writes got no copy, and there are no checkpoints either.
+        """
+        others = [name for name in self._step_tools if name not in WRITE_TOOLS]
+        if others and len(others) == len(self._step_tools):
+            return StepUndo(uncopied=uncopied_labels(others)).why() or ""
+        return "checkpoints are off here"
 
     async def _note_on_open_item(self, text: str) -> None:
         items = self.session.task_list
