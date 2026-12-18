@@ -16536,8 +16536,9 @@ Six runs launched together on a busy machine all ended at 23 s with "daemon did 
 
 - [x] Outside a git repository, the goal gate's undo of a "not closer" step puts back the files the step changed and removes the ones it created, from copies kept for that step in the app's own data folder.
 - [x] When nothing was undone, the model is told so and is not refused as if it had been.
+- [x] A step that only ran shell commands is told so: what they changed cannot be undone here. The note no longer says checkpoints are off, and no warning is logged.
 
-Across the benchmark, 31 "not closer" answers in folders without git undid nothing, and the model was then refused with "the last step was just undone".
+Across the benchmark, 31 "not closer" answers in folders without git undid nothing, and the model was then refused with "the last step was just undone". In the re-test (2026-12-18), the file copies undid a step; the three "not closer" answers that undid nothing were all about steps that only ran shell commands (test runs and a search), and their note blamed checkpoints.
 
 **Size:** 3 · **Status:** Done
 
