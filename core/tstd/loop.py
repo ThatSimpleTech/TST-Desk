@@ -3578,7 +3578,7 @@ async def agent_loop(
             if await steps.at_turn_end(messages) == "retry":
                 continue
             # TD-5459: open items send the model back; a finished list
-            # starts a review round; only a round that adds nothing ends.
+            # starts a review round; only a round that changed nothing ends.
             todo_end = await todo.at_turn_end(messages)
             if todo_end == "pause":
                 await todo.on_pause()
