@@ -22870,8 +22870,13 @@ so the model sees it and can pick it up or clear it.
 **Decision:** No count ends the review loop, as the owner asked. Two guards keep it from going
 round with nothing happening: a model that ends twice with items open and no tool call between
 pauses the turn for the user, and a review round with no tool call is asked once to run its
-checks, then accepted. A round whose list changed (an item added, reopened or reworded) earns
-another round.
+checks, then accepted. A round that changed the work (a file write or edit outside the chat's
+scratch folder, a delegate or a workflow) earns another round. Until 2026-12-19 it was a round
+whose list changed: on a benchmark re-run, models added an item for the review itself each round
+("Review round N: re-verify every item"), so every round earned another, and 6 of 12 runs went
+round until the 8-hour limit with their own checks passing. Most of those rounds also wrote a new
+check script to the scratch folder, so those writes do not count. A fix made only with the shell
+does not earn a round.
 
 **Decision:** `blocked` needs a reason, and counts as closed: the review round runs once every
 item is done or blocked, and the final reply names what is not done. The owner chose to add it

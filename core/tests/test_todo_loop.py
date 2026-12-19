@@ -34,6 +34,7 @@ from tstd.todo_loop import (
     LIST_ASK_AFTER_CALLS,
     REMIND_STALE_CALLS,
     TurnTodoLoop,
+    changes_the_work,
     is_change,
     is_check,
     request_messages,
@@ -332,15 +333,16 @@ async def test_a_finished_list_starts_a_review_and_a_clean_round_ends(tmp_path: 
     assert "review round 1" in _tail(_brain(mock)[2])
 
 
-async def test_a_round_that_adds_items_starts_another(tmp_path: Path) -> None:
+async def test_a_round_that_changes_the_work_starts_another(tmp_path: Path) -> None:
     session, _ = await _run(
         tmp_path,
         [
             _list(("Header", "done"), ("Footer", "done")),
             _say("All done."),
-            # Round 1 finds a problem and adds it.
+            # Round 1 finds a problem, adds it and fixes it.
             _call("fs_list", path="."),
             _list(("Header", "done"), ("Footer", "done"), ("Fix footer spacing", "in_progress")),
+            _call("fs_write", path="footer.html", content="<footer></footer>"),
             _list(("Header", "done"), ("Footer", "done"), ("Fix footer spacing", "done")),
             _say("Fixed the spacing."),
             # Round 2 finds nothing.
@@ -358,7 +360,7 @@ async def test_a_round_that_adds_items_starts_another(tmp_path: Path) -> None:
     ]
 
 
-async def test_a_reopened_item_earns_another_round(tmp_path: Path) -> None:
+async def test_a_reopened_item_fixed_earns_another_round(tmp_path: Path) -> None:
     session, _ = await _run(
         tmp_path,
         [
@@ -366,15 +368,78 @@ async def test_a_reopened_item_earns_another_round(tmp_path: Path) -> None:
             _say("All done."),
             _call("fs_list", path="."),
             _list(("Header", "in_progress")),
+            _call("fs_edit", path="header.html", old_string="<h1>", new_string="<h1 class=x>"),
             _list(("Header", "done")),
             _say("Fixed it."),
             _call("fs_list", path="."),
             _say("Checked again."),
         ],
     )
+    (tmp_path / "header.html").write_text("<h1>hi</h1>")
     await wait_for_turn(session, 1)
 
     assert _kinds(session) == ["review_started", "review_started", "review_clean"]
+
+
+async def test_a_round_that_changed_no_file_ends_whatever_it_did_to_the_list(
+    tmp_path: Path,
+) -> None:
+    """A model may add an item for the review itself each round: that alone earns no round."""
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done")),
+            _say("All done."),
+            _list(("Header", "done"), ("Review round 1: re-verify every item", "in_progress")),
+            _call("fs_list", path="."),
+            _list(("Header", "done"), ("Review round 1: re-verify every item", "done")),
+            _say("Checked again: the header matches the request."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_clean"]
+
+
+async def test_a_round_that_only_wrote_a_check_script_in_scratch_ends(tmp_path: Path) -> None:
+    """A new check script in the scratch folder every round is checking, not changing the work."""
+    session, _ = await _run(
+        tmp_path,
+        [
+            _list(("Header", "done")),
+            _say("All done."),
+            _call("fs_write", path=".tst/scratch/chat/r1-check.py", content="print('ok')\n"),
+            _call("fs_list", path="."),
+            _say("Checked again: the header matches the request."),
+        ],
+    )
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", "review_clean"]
+
+
+@pytest.mark.parametrize(
+    ("name", "arguments", "changes"),
+    [
+        ("fs_write", {"path": "index.html"}, True),
+        ("fs_edit", {"path": "src/app.js"}, True),
+        ("fs_write", {"path": ".tst/scratch/chat/check.py"}, False),
+        ("fs_edit", {"path": "ABS/.tst/scratch/chat/check.js"}, False),
+        ("fs_write", {"path": ".tst/scratch/../../index.html"}, True),
+        ("fs_write", {"path": ".tst/scratchy/a.txt"}, True),
+        ("delegate", {"task": "fix it"}, True),
+        ("workflow", {}, True),
+        ("shell", {"command": "python3 -m pytest -q"}, False),
+        ("fs_read", {"path": "index.html"}, False),
+        ("task_list", {"tasks": []}, False),
+    ],
+)
+def test_what_changes_the_work_for_a_review_round(
+    tmp_path: Path, name: str, arguments: dict[str, Any], changes: bool
+) -> None:
+    if isinstance(arguments.get("path"), str):
+        arguments = {**arguments, "path": arguments["path"].replace("ABS", str(tmp_path))}
+    assert changes_the_work(name, arguments, tmp_path) is changes
 
 
 async def test_a_round_that_runs_no_check_is_asked_to(tmp_path: Path) -> None:
