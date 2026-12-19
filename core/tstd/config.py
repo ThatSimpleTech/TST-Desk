@@ -1997,7 +1997,7 @@ class LoopConfig(BaseModel):
     """How the native loop holds a long turn to its plan (TD-5459, TD-5466).
 
     ``enforce``: the todo list is asked for, pinned to every request and
-    worked to the end, with review rounds until one adds nothing; with
+    worked to the end, with review rounds until one changes nothing; with
     TD-5466, the goal comes first and the work is compared with it.
     ``remind``: nothing is blocked; a one-line reminder rides on the
     next request when work has begun with no list or the list has gone

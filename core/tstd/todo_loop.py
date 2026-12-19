@@ -17,9 +17,12 @@ was looking. This module makes the list steer the turn:
 - **Review rounds.** Once every item is done or blocked, a review round
   asks the model to run each item's check on the work as it is now,
   compare it with the request, and add an item for each problem. A round
-  that adds items is followed by another once they are done. A round
-  that adds nothing ends the turn. No count ends the loop: the user's Stop
-  does, or the pause above.
+  that changed the work (a file write or edit outside the scratch folder,
+  a delegate or a workflow) is followed by another once the list is
+  finished again. A round that changed nothing ends the turn, whatever it
+  did to the list or its scratch folder: a model may add an item for the
+  review itself, and write a new check script, every round. No count ends
+  the loop: the user's Stop does, or the pause above.
 
 The loop acts only on a list the model wrote or changed this turn, so a
 later question in the same chat is not sent back to an old plan. Plan
@@ -51,6 +54,7 @@ in a row.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -60,6 +64,7 @@ from .config import LoopEnforcement, LoopReview
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
+from .scratch import SCRATCH_PARTS
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .task_list import next_open, open_items, pinned_text
@@ -100,6 +105,26 @@ def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> boo
     if not isinstance(command, str) or not command.strip():
         return True
     return not read_only_match(command, _READ_ONLY, root)
+
+
+def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+    """True for a call whose change a review round must check again: a file write or
+    edit outside the chat's scratch folder, a delegate or a workflow.
+
+    A check script the model writes to its scratch folder is how it checks,
+    not a change to the work. The shell is left out: a test run is a check.
+    """
+    if name not in CHANGING_TOOLS:
+        return False
+    path = arguments.get("path")
+    if name not in ("fs_write", "fs_edit") or root is None or not isinstance(path, str):
+        return True
+    target = os.path.normpath(os.path.join(root, path))
+    scratch = os.path.normpath(os.path.join(root, *SCRATCH_PARTS))
+    try:
+        return os.path.commonpath([target, scratch]) != scratch
+    except ValueError:  # another drive
+        return True
 
 
 def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
@@ -241,14 +266,13 @@ class TurnTodoLoop:
         self.sent_back = False
         self.calls_since_end = 0
         self.review_round = 0
-        self.round_items: tuple[str, ...] = ()
         # Calls this round that count as checks: any call for ``basic``,
         # only :func:`is_check` calls for ``punch_list``.
         self.round_calls = 0
         self.round_nudged = False
-        # An item opened during the round, new or reopened: once the list
-        # is finished again, another round follows.
-        self.round_dirty = False
+        # Calls this round that changed the work (:func:`changes_the_work`):
+        # once the list is finished again, another round checks what they did.
+        self.round_edits = 0
         # ``remind``: work began (a change or the third call), and calls
         # since the list last changed.
         self.work_began = False
@@ -281,12 +305,13 @@ class TurnTodoLoop:
                 if self.review == "basic"
                 else sum(1 for name, arguments in calls if is_check(name, arguments, root))
             )
+            self.round_edits += sum(
+                1 for name, arguments in calls if changes_the_work(name, arguments, root)
+            )
         self.calls_since_list += len(calls)
         if any(name == "task_list" for name, _ in calls):
             self.touched = True
             self.calls_since_list = 0
-            if self.review_round and open_items(self.session.task_list):
-                self.round_dirty = True
         changed = any(is_change(name, arguments, root) for name, arguments in calls)
         if changed or self.tool_calls >= LIST_ASK_AFTER_CALLS:
             self.work_began = True
@@ -323,19 +348,15 @@ class TurnTodoLoop:
             await self._event("review_started")
             return "retry"
         if open_items(items):
-            if self.review_round:
-                self.round_dirty = True
             if self.sent_back and self.calls_since_end == 0:
                 return "pause"
             await self.send_back(messages)
             return "retry"
-        current = tuple(item.content for item in items)
-        if self.review_round == 0 or self.round_dirty or current != self.round_items:
+        if self.review_round == 0 or self.round_edits:
             self.review_round += 1
-            self.round_items = current
             self.round_calls = 0
             self.round_nudged = False
-            self.round_dirty = False
+            self.round_edits = 0
             self.sent_back = False
             self.calls_since_end = 0
             await self._note(messages, self.texts.review.format(round=self.review_round))
