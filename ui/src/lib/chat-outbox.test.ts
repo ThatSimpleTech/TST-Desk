@@ -349,6 +349,20 @@ describe("a chat that is not open", () => {
   });
 });
 
+it.each(["hello", "hello again"])("Retry and Edit keep one row for a message sent here (%s)", (text) => {
+  const p = opened();
+  p.store.sendUserMessage("hello");
+  const id = p.messages()[0].message_id as string;
+  p.apply({ type: "user_message_accepted", message_id: id });
+  turn(p, id, "hello");
+  p.apply({ type: "session_state", state: "idle" });
+
+  expect(p.store.forkFrom(0, text)).toBe(true);
+  p.apply({ type: "conversation_reset", user_index: 0, sibling_index: 1, sibling_count: 2, content: text });
+  turn(p, "0b0b0b0b-1111-4222-8333-444444444444", text);
+  expect(p.bubbles()).toEqual([text]);
+});
+
 it("goes with its chat, files too, when the person deletes the chat", () => {
   const on = disk();
   const p = opened(on);
