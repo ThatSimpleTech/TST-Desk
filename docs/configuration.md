@@ -3792,6 +3792,13 @@ can set. Writes to `/dev`, `nul` or `$null`, `$TMPDIR` (also `${TMPDIR:-/tmp}`),
 (`/tmp/...`, `~/...`, `../...`) get no note. Input redirects (`< file`, `<<<`) are reads. In an
 autonomous session the container's `/workspace` counts as the workspace.
 
+A file that `fs_edit` or `fs_write` changes keeps its permission bits (a script stays
+runnable) and its line endings (TD-5492). A new file's permissions follow the umask. The model
+writes plain `\n`: in a CRLF file its lines are matched and written as CRLF, and in a file with
+mixed endings the lines a call doesn't touch keep theirs. A call that writes `\r\n` out itself
+gets exactly that, which is how it changes the endings on purpose. When `fs_write` had to
+convert, its result says which endings the file kept.
+
 **Restore files to here** (TD-5125). Every message you sent offers it, in the window and on
 the phone. It puts back the files the agent changed after that message, from the session's
 checkpoint branch `tst/session/<id>`, and leaves the conversation as it is. First it shows each

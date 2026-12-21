@@ -565,6 +565,8 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
             "inside an existing file, use fs_edit. "
             "Creates parent directories if they do not exist. "
             "By default, overwrites the file; use append=True to append. "
+            "A file that exists keeps its permissions and, unless content "
+            "has \\r\\n in it, its line endings. "
             "File contents are written with fs_write or fs_edit, not the "
             "shell, so the change shows in the diff.",
             parameters={

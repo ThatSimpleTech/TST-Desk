@@ -2,6 +2,7 @@
 
 Writes are atomic — a temp file in the target's directory plus
 ``os.replace`` — so a failed write never leaves a partial file behind.
+The file keeps its permission bits and its line endings (TD-5492).
 Handlers consume paths the boundary guard (TD-602) has already
 canonicalized and checked, and fail loudly by raising: dispatch turns
 the exception into a structured ``handler_error`` result, which also
@@ -17,10 +18,13 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import tempfile
+import secrets
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from .line_endings import EndedText
 
 
 def _atomic_write(target: Path, content: str) -> None:
@@ -29,20 +33,50 @@ def _atomic_write(target: Path, content: str) -> None:
     The temp file is created in the target's own directory so the rename
     is guaranteed to be atomic (same filesystem).  Parent directories are
     created as needed.  On any failure the temp file is removed and the
-    previous target is left untouched.
+    previous target is left untouched.  Line endings are written as they
+    are in *content*, and a file that was there keeps its permission bits
+    (TD-5492).
     """
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
+        before = target.stat()
+    except FileNotFoundError:
+        before = None
+    # A new file takes 0666 less the umask, which the kernel applies here.
+    # A replaced file's text stays private until its own bits are copied.
+    created_as = 0o666 if before is None else 0o600
+    tmp = target.with_name(f".{target.name}.{secrets.token_hex(4)}.tmp")
+    try:
+        with open(
+            tmp,
+            "x",
+            encoding="utf-8",
+            newline="",
+            opener=lambda name, flags: os.open(name, flags, created_as),
+        ) as f:
             f.write(content)
             f.flush()
             os.fsync(f.fileno())
+        if before is not None:
+            _keep_access(tmp, before)
         os.replace(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
+
+
+def _keep_access(tmp: Path, before: os.stat_result) -> None:
+    """Give *tmp* the group and the permission bits the file had.
+
+    The group first: read access for a web server's group means nothing if
+    the group is now the user's own. It can only be kept when the user is in
+    it, so a refusal is no reason to fail the write.
+    """
+    if sys.platform != "win32":
+        with contextlib.suppress(OSError):
+            os.chown(tmp, -1, before.st_gid)
+    os.chmod(tmp, before.st_mode & 0o777)
 
 
 def _workspace_root(session: object | None) -> Path | None:
@@ -64,16 +98,34 @@ def _enforce_memory_cap(path: Path, proposed: str, session: object | None) -> No
 # so a prompt injection cannot make itself load in the next session.
 
 
+def _raw_text(path: Path) -> str:
+    """The file's text with its line endings exactly as they are on disk."""
+    return path.read_bytes().decode("utf-8")
+
+
 def _fs_write(path: Path, content: str, append: bool, session: object | None) -> str:
     existed = path.exists()
-    old = ""
+    before = ""
     if append and existed:
-        old = path.read_text(encoding="utf-8")
-    proposed = old + content
+        before = _raw_text(path)
+    elif existed:
+        # Read only for its line endings; a file that isn't text has none.
+        with contextlib.suppress(OSError, UnicodeDecodeError):
+            before = _raw_text(path)
+    file = EndedText.of(before)
+    if "\r" in content:
+        written = content  # endings the call wrote out are what it asked for
+    elif append:
+        written = content.replace("\n", file.main)
+    else:
+        written = file.rewritten(content).raw()
+    proposed = before + written if append else written
     _enforce_memory_cap(path, proposed, session)
     _atomic_write(path, proposed)
     verb = "appended to" if append else ("overwrote" if existed else "created")
-    return f"wrote {len(content.encode('utf-8'))} bytes; {verb} {path}"
+    # The bytes on disk are not the ones the call sent, so say why.
+    kept = f"; kept its {file.kind} line endings" if existed and written != content else ""
+    return f"wrote {len(written.encode('utf-8'))} bytes; {verb} {path}{kept}"
 
 
 #: Most replacements one ``fs_edit`` call may carry (TD-5270).
@@ -126,12 +178,14 @@ def apply_edits(content: str, edits: list[Edit], where: str) -> tuple[str, list[
 
     Each edit sees the text the one before it left. The first that cannot
     apply stops everything, and names its place in the list when there is
-    more than one, so the caller writes nothing.
+    more than one, so the caller writes nothing. Edits match whatever line
+    endings *content* uses, and lines they don't touch keep theirs (TD-5492).
     """
     counts: list[int] = []
+    text = EndedText.of(content)
     for index, edit in enumerate(edits, start=1):
         which = f"edit {index}: " if len(edits) > 1 else ""
-        found = content.count(edit.old_string)
+        changed, found = text.replace(edit.old_string, edit.new_string)
         if found == 0:
             raise ValueError(f"{which}target string not found in '{where}' — nothing was changed")
         if found > 1 and not edit.replace_all:
@@ -140,9 +194,9 @@ def apply_edits(content: str, edits: list[Edit], where: str) -> tuple[str, list[
                 "include more surrounding context so exactly one matches, or set "
                 "replace_all — nothing was changed"
             )
-        content = content.replace(edit.old_string, edit.new_string)
+        text = changed
         counts.append(found)
-    return content, counts
+    return text.raw(), counts
 
 
 def _fs_edit(path: Path, edits: list[Edit], session: object | None) -> str:
@@ -150,7 +204,7 @@ def _fs_edit(path: Path, edits: list[Edit], session: object | None) -> str:
         raise FileNotFoundError(f"'{path}' does not exist — use fs_write to create it")
     if path.is_dir():
         raise ValueError(f"'{path}' is a directory, not a file")
-    proposed, counts = apply_edits(path.read_text(encoding="utf-8"), edits, str(path))
+    proposed, counts = apply_edits(_raw_text(path), edits, str(path))
     _enforce_memory_cap(path, proposed, session)
     # One write for the whole call: a batch is one change to the file.
     _atomic_write(path, proposed)
