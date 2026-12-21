@@ -515,9 +515,20 @@ How the tools map onto DeskDive:
 - TST Desk's Stop, the Settings → Computer use switch and the denied-apps
   check on the app in front apply as usual. The checks that live inside
   tst-cu-mcp do not: a denied app's window behind the front one, and
-  blacking out denied windows in screenshots. DeskDive does not read the
-  stop-file, so Stop halts what TST Desk sends it, not DeskDive itself.
-  DeskDive draws its own overlay instead of the ring and cursors, asks for
+  blacking out denied windows in screenshots.
+- Stop (the button, the shortcut, or a stop-file made by anything) also
+  stops DeskDive itself: TST Desk sends it `session_stop`, which ends what
+  it was doing and lets go of any held keys or buttons. DeskDive does not
+  read the stop-file, so this needs TST Desk running. While stopped, the
+  model is told computer use is stopped, as with tst-cu-mcp. A stopped
+  DeskDive cannot be resumed over MCP, so after Resume the next desktop tool
+  starts a new `deskdive mcp`, and the model takes a new screenshot before
+  it points at anything. If DeskDive runs in the background
+  (`deskdive daemon start`), every `deskdive mcp` shares its session, which
+  stays stopped after TST Desk's Resume: resume it in DeskDive too
+  (`deskdive session resume`). Until then the model is told DeskDive is
+  stopped.
+- DeskDive draws its own overlay instead of the ring and cursors, asks for
   its own screen and input permissions, and has no hit test for Design mode.
 
 #### `computer_use.grounding`

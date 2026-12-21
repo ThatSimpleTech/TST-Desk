@@ -13,6 +13,11 @@ after each one, and the model looks for itself, as with tst-cu-mcp.
 
 DeskDive draws its own overlay and has no accessibility hit test, so the
 ring, per-session cursors and Design mode's hit test do nothing here.
+
+TST Desk's Stop also stops DeskDive's own session (``session_stop``). Over
+MCP that session cannot be resumed (``session_resume`` only reads), but a
+new ``deskdive mcp`` without a resident DeskDive starts a fresh one, so the
+first call after Resume starts a new child.
 """
 
 from __future__ import annotations
@@ -26,14 +31,18 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..cu_agents import CuAgent
+from ..logging import get_logger
 from .deskdive_wire import act_outcome, chord, jpeg_to_png, norm_point, refusal, tool_body
 from .permissions import normalize_cu_platform
 from .protocol import DesktopError, is_system_surface, unchanged_screenshot, window_matches
 from .stdio_mcp import StdioMcpClient
 
+log = get_logger("tstd.desktop.deskdive")
+
 #: The capture's long edge, the same as tst-cu-mcp's, so both show the model one size.
 MAX_EDGE = 1568
 DEFAULT_ARGV = ("deskdive", "mcp")
+KILLED = "computer-use kill-switch is engaged"
 
 
 @dataclass(frozen=True)
@@ -71,9 +80,61 @@ class DeskDiveDesktopDriver:
         self._shown_current = False
         self._window: dict[str, Any] | None = None
         self._pointer: dict[str, float] | None = None
+        # Our Stop sent session_stop to the running child; after Resume the
+        # next call replaces that child, whose session stays stopped.
+        self._stop_task: asyncio.Task[None] | None = None
+        self._stopped_child = False
+        self._restart = False
+        self._restart_lock = asyncio.Lock()
 
     def set_killed(self, killed: bool) -> None:
-        self.killed = bool(killed)
+        killed = bool(killed)
+        if killed and not self.killed:
+            self._restart = False
+            self._stop_child()
+        elif self.killed and not killed and self._stopped_child:
+            self._restart = True
+            self._forget_view()
+        self.killed = killed
+
+    def _stop_child(self) -> None:
+        """Send ``session_stop`` on the running loop. Never raises: Stop holds without it."""
+        if not self._client.running:
+            return  # nothing started, so nothing to stop
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            log.warning("DeskDive was not stopped: no event loop to send session_stop on")
+            return
+        self._stopped_child = True
+        self._stop_task = loop.create_task(self._session_stop(), name="deskdive-session-stop")
+
+    async def _session_stop(self) -> None:
+        try:
+            await self._client.call_tool("session_stop", {})
+        except Exception:
+            log.warning("DeskDive session_stop failed; TST Desk still refuses", exc_info=True)
+
+    def _forget_view(self) -> None:
+        """Drop what the old child showed: points need a screenshot from the new one."""
+        self._frame = None
+        self._monitors = []
+        self._latest = None
+        self._shown = None
+        self._shown_current = False
+        self._window = None
+        self._pointer = None
+
+    async def _replace_stopped_child(self) -> None:
+        """Close the child our Stop ended; the client starts a new one on its next call."""
+        async with self._restart_lock:
+            if not self._restart:
+                return
+            if self._stop_task is not None and not self._stop_task.done():
+                self._stop_task.cancel()
+            self._stop_task = None
+            await self._client.aclose()
+            self._restart = self._stopped_child = False
 
     async def set_overlay_session(self, active: bool, session: str = "") -> None:
         return
@@ -190,6 +251,9 @@ class DeskDiveDesktopDriver:
         raise DesktopError("unsupported", "DeskDive has no accessibility hit test.")
 
     async def aclose(self) -> None:
+        if self._stop_task is not None and not self._stop_task.done():
+            # Closing ends the child anyway; a pending stop must not start a new one.
+            self._stop_task.cancel()
         await self._client.aclose()
 
     def _capture_args(self, monitor: str | None) -> dict[str, Any]:
@@ -250,7 +314,7 @@ class DeskDiveDesktopDriver:
     async def _guard(self, expect_window: str | None) -> None:
         """Kill-switch, then the focus guard against a fresh read of the window in front."""
         if self.killed:
-            raise DesktopError("cu_killed", "computer-use kill-switch is engaged")
+            raise DesktopError("cu_killed", KILLED)
         if expect_window is None or is_system_surface(expect_window):
             return
         window = await self.foreground_window()
@@ -287,10 +351,16 @@ class DeskDiveDesktopDriver:
         self._shown_current = False
 
     async def _call(self, name: str, arguments: dict[str, Any]) -> Any:
+        if self._restart:
+            await self._replace_stopped_child()
         try:
             return await self._client.call_tool(name, arguments)
         except DesktopError as exc:
-            raise refusal(exc, self._away) from exc
+            refused = refusal(exc, self._away)
+            if self.killed and refused.code == "deskdive_terminated":
+                # Stopped from TST Desk: the model hears TST Desk's Stop, not DeskDive's.
+                raise DesktopError("cu_killed", KILLED) from exc
+            raise refused from exc
         except (FileNotFoundError, PermissionError) as exc:
             raise DesktopError(
                 "cu_error",

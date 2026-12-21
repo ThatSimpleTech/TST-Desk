@@ -6,6 +6,7 @@ the live driver talks JSON-RPC without binding a socket.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import sys
@@ -657,6 +658,40 @@ class TestInternalToolEnvPlumbing:
             _config_with_cu_command(""), CuIndicatorPrefs(show_on_real_display=True)
         )
         assert isinstance(driver, MockDesktopDriver)
+
+    async def test_two_calls_at_once_start_one_child(self, tmp_path: Path) -> None:
+        """A second call while the first is starting waits for it, and nothing
+        goes out before the handshake."""
+        from tstd.desktop.stdio_mcp import StdioMcpClient
+
+        spawns = tmp_path / "spawns.log"
+        script = tmp_path / "slow_start_mcp.py"
+        script.write_text(
+            "import json, os, sys, time\n"
+            f"open({str(spawns)!r}, 'a').write(str(os.getpid()) + '\\n')\n"
+            "ready = False\n"
+            "for line in sys.stdin:\n"
+            "    msg = json.loads(line)\n"
+            "    method, mid = msg.get('method'), msg.get('id')\n"
+            "    if method == 'initialize':\n"
+            "        time.sleep(0.3)\n"
+            "        print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {}}))\n"
+            "    elif method == 'notifications/initialized':\n"
+            "        ready = True\n"
+            "    elif method == 'tools/call':\n"
+            "        text = 'ok' if ready else 'too early'\n"
+            "        print(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {\n"
+            "            'content': [{'type': 'text', 'text': text}]}}))\n"
+            "    sys.stdout.flush()\n",
+            encoding="utf-8",
+        )
+        client = StdioMcpClient([sys.executable, str(script)])
+        try:
+            results = await asyncio.gather(client.call_tool("a"), client.call_tool("b"))
+            assert [r["content"][0]["text"] for r in results] == ["ok", "ok"]
+            assert len(spawns.read_text().split()) == 1
+        finally:
+            await client.aclose()
 
     async def test_sidecar_child_receives_the_env(self, tmp_path: Path) -> None:
         """End to end: a spawned sidecar actually sees the merged env."""

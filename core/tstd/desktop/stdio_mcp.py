@@ -63,43 +63,67 @@ class StdioMcpClient:
         self._proc: asyncio.subprocess.Process | None = None
         self._next_id = 1
         self._lock = asyncio.Lock()
+        # One start at a time: two calls at once must not spawn two children,
+        # and no call goes out before the handshake has.
+        self._start_lock = asyncio.Lock()
+        self._ready = False
         self._stderr_task: asyncio.Task[None] | None = None
 
+    @property
+    def running(self) -> bool:
+        """True while the child is started and has not exited."""
+        return self._proc is not None and self._proc.returncode is None
+
     async def start(self) -> None:
-        if self._proc is not None:
+        if self._ready and self._proc is not None:
             return
-        self._proc = await asyncio.create_subprocess_exec(
-            *self._command,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            limit=_STREAM_LIMIT,
-            env=self._env,
-        )
-        assert self._proc.stderr is not None
-        self._stderr_task = asyncio.create_task(self._drain_stderr())
-        await self.request(
-            "initialize",
-            {
-                "protocolVersion": _PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": {"name": "tstd", "version": "0.5.16"},
-            },
-        )
-        await self.notify("notifications/initialized")
+        async with self._start_lock:
+            if self._ready and self._proc is not None:
+                return
+            self._proc = await asyncio.create_subprocess_exec(
+                *self._command,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                limit=_STREAM_LIMIT,
+                env=self._env,
+            )
+            assert self._proc.stderr is not None
+            self._stderr_task = asyncio.create_task(self._drain_stderr())
+            try:
+                await self._send(
+                    "initialize",
+                    {
+                        "protocolVersion": _PROTOCOL_VERSION,
+                        "capabilities": {},
+                        "clientInfo": {"name": "tstd", "version": "0.5.16"},
+                    },
+                )
+                await self._send("notifications/initialized", None, with_id=False)
+            except BaseException:
+                # A child that never finished its handshake is not reused.
+                await self.aclose()
+                raise
+            self._ready = True
 
     async def request(self, method: str, params: dict[str, Any] | None = None) -> Any:
         await self.start()
+        return await self._send(method, params)
+
+    async def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
+        await self.start()
+        await self._send(method, params, with_id=False)
+
+    async def _send(
+        self, method: str, params: dict[str, Any] | None, *, with_id: bool = True
+    ) -> Any:
         async with self._lock:
+            if not with_id:
+                return await self._exchange(method, params, with_id=False)
             return await asyncio.wait_for(
                 self._exchange(method, params, with_id=True),
                 timeout=_CALL_TIMEOUT,
             )
-
-    async def notify(self, method: str, params: dict[str, Any] | None = None) -> None:
-        await self.start()
-        async with self._lock:
-            await self._exchange(method, params, with_id=False)
 
     async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
         return await self.request(
@@ -110,6 +134,7 @@ class StdioMcpClient:
     async def aclose(self) -> None:
         proc = self._proc
         self._proc = None
+        self._ready = False
         if self._stderr_task is not None:
             self._stderr_task.cancel()
             self._stderr_task = None

@@ -1,14 +1,22 @@
 """A stand-in for ``deskdive mcp``: its stdio wire format, no desktop.
 
-Line-delimited JSON-RPC, the tools ``desktop_observe``, ``desktop_act`` and
-``session_status``, the -32001 (blocked) / -32002 (busy) / -32602 (invalid)
-errors, and ``since_observation_id`` answered with ``status: unchanged``,
-all as DeskDive 0.4.2's ``src/mcp.rs`` has them.
+Line-delimited JSON-RPC, the tools ``desktop_observe``, ``desktop_act``,
+``session_status``, ``session_stop`` and ``session_resume``, the -32001
+(blocked) / -32002 (busy) / -32602 (invalid) errors, and
+``since_observation_id`` answered with ``status: unchanged``, all as
+DeskDive 0.4.2's ``src/mcp.rs`` has them.
+
+``session_stop`` ends the session for good on this process: nothing over
+MCP resumes it, and a new process starts a fresh one. With ``resident`` in
+the state, it stands for a resident DeskDive that every ``deskdive mcp``
+shares, so the stop is written to the state file and outlives the process.
+``stop_fails`` makes ``session_stop`` fail.
 
 Arguments: a state file (JSON, read again on every request, so a test can
 pause the session or change the screen between calls) and a log file that
-gets one JSON line per tool call, with the desktop pixel a point resolved to
-by DeskDive's rule: ``bounds.x + round(v * (bounds.width - 1))``.
+gets one JSON line per tool call, with this process's id and the desktop
+pixel a point resolved to by DeskDive's rule:
+``bounds.x + round(v * (bounds.width - 1))``.
 """
 
 from __future__ import annotations
@@ -17,6 +25,7 @@ import base64
 import io
 import json
 import math
+import os
 import sys
 from typing import Any
 
@@ -31,17 +40,20 @@ next_id = 0
 # With ``stale_after_act`` set, an executed action moves the screen on, and
 # the next action is stale until a capture catches up, as DeskDive does.
 fresh = True
+stopped = False
 
 
 def state() -> dict[str, Any]:
     with open(state_path, encoding="utf-8") as f:
         loaded: dict[str, Any] = json.load(f)
+    if stopped:
+        loaded["state"] = "terminated"
     return loaded
 
 
 def log(entry: dict[str, Any]) -> None:
     with open(log_path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(entry) + "\n")
+        f.write(json.dumps({**entry, "pid": os.getpid()}) + "\n")
 
 
 class RpcError(Exception):
@@ -182,6 +194,31 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
     return tool_result({"status": "executed", "observation_id": last["id"] if last else None})
 
 
+def stop() -> None:
+    global stopped
+    s = state()
+    if s.get("stop_fails"):
+        raise RpcError(-32000, "Desktop unavailable")
+    if s.get("resident"):
+        s["state"] = "terminated"
+        with open(state_path, "w", encoding="utf-8") as f:
+            json.dump(s, f)
+    else:
+        stopped = True
+
+
+def session(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    if args:
+        raise RpcError(-32602, "This tool takes no arguments")
+    if name == "session_stop":
+        stop()
+    s = state()
+    # Read-only: it never clears a pause or a stop.
+    if name == "session_resume":
+        refuse_if_blocked(s)
+    return tool_result({"state": s["state"], "observation_id": next_id})
+
+
 def call(params: dict[str, Any]) -> dict[str, Any]:
     name = params.get("name")
     args = params.get("arguments") or {}
@@ -191,8 +228,8 @@ def call(params: dict[str, Any]) -> dict[str, Any]:
         return observe(args)
     if name == "desktop_act":
         return act(args)
-    if name == "session_status":
-        return tool_result({"state": state()["state"], "observation_id": next_id})
+    if name in ("session_status", "session_stop", "session_resume"):
+        return session(name, args)
     raise RpcError(-32602, "Unknown tool")
 
 

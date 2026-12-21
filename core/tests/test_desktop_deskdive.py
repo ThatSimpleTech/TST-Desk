@@ -8,6 +8,7 @@ the driver sends, without the real binary.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import sys
@@ -19,7 +20,9 @@ import pydantic
 import pytest
 
 from tstd.config import ComputerUseConfig, ModelConfig
+from tstd.daemon import Daemon
 from tstd.desktop import DeskDiveDesktopDriver, DesktopError, McpDesktopDriver, MockDesktopDriver
+from tstd.desktop.deskdive import KILLED
 from tstd.desktop.deskdive_wire import chord
 from tstd.desktop.factory import desktop_driver_from_config
 from tstd.peer_policy import classify
@@ -269,6 +272,115 @@ async def test_kill_switch_refuses_actions_but_not_screenshots(
 
 async def test_foreground_window_comes_from_deskdive(driver: DeskDiveDesktopDriver) -> None:
     assert await driver.foreground_window() == {"app": "Notes", "title": "Notes - todo"}
+
+
+# ── TST Desk's Stop stops DeskDive too; Resume starts a fresh one ──────
+
+
+async def _stopped(driver: DeskDiveDesktopDriver) -> None:
+    """Wait for the session_stop that set_killed(True) sent."""
+    assert driver._stop_task is not None
+    await driver._stop_task
+
+
+async def test_stop_sends_session_stop_once(fake: FakeDeskDive, tmp_path: Path) -> None:
+    daemon = Daemon(data_dir=tmp_path / "data")
+    drv = DeskDiveDesktopDriver(fake.argv(), platform="linux")
+    daemon.desktop_driver = drv
+    try:
+        await drv.screenshot()
+        daemon.set_computer_use_killed(True, write_file=False)
+        await _stopped(drv)
+        first = drv._stop_task
+        daemon.set_computer_use_killed(True, write_file=False)
+        drv.set_killed(True)
+        assert drv._stop_task is first
+        for attempt in (drv.click(5, 5), drv.screenshot()):
+            with pytest.raises(DesktopError) as exc:
+                await attempt
+            # DeskDive refuses the capture as stopped; the model hears TST Desk's Stop.
+            assert (exc.value.code, exc.value.message) == ("cu_killed", KILLED)
+        assert len(fake.calls("session_stop")) == 1
+    finally:
+        await drv.aclose()
+
+
+async def test_stop_before_deskdive_started_starts_nothing(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver
+) -> None:
+    driver.set_killed(True)
+    assert driver._stop_task is None
+    driver.set_killed(False)
+    await driver.screenshot()
+    assert fake.calls("session_stop") == []
+
+
+async def test_a_failed_session_stop_still_refuses(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake.set(stop_fails=True)
+    await driver.screenshot()
+    driver.set_killed(True)
+    await _stopped(driver)
+    assert "session_stop failed" in caplog.text
+    assert len(fake.calls("session_stop")) == 1
+    with pytest.raises(DesktopError) as exc:
+        await driver.click(5, 5)
+    assert exc.value.code == "cu_killed"
+    assert fake.calls("desktop_act") == []
+
+
+async def test_resume_starts_a_fresh_deskdive(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver
+) -> None:
+    await driver.screenshot()
+    driver.set_killed(True)
+    await _stopped(driver)
+    driver.set_killed(False)
+    with pytest.raises(DesktopError) as early:
+        await driver.click(5, 5)  # the frame from before Stop no longer places points
+    assert early.value.code == "bad_point"
+    await driver.screenshot()
+    out = json.loads(await driver.click(783.5, 490))
+    assert out["deskdive"]["status"] == "executed"
+    before, after = (call["pid"] for call in fake.calls("desktop_observe"))
+    assert before != after
+    assert fake.calls("desktop_act")[0]["pid"] == after
+
+
+async def test_resume_with_a_resident_deskdive_says_resume_it_there(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver
+) -> None:
+    fake.set(resident=True)
+    await driver.screenshot()
+    driver.set_killed(True)
+    await _stopped(driver)
+    driver.set_killed(False)
+    with pytest.raises(DesktopError) as exc:
+        await driver.screenshot()
+    assert exc.value.code == "deskdive_terminated"
+    assert "press Resume in DeskDive" in exc.value.message
+
+
+async def test_other_drivers_send_nothing_on_stop() -> None:
+    sent: list[str] = []
+
+    class _Client:
+        running = True
+
+        async def call_tool(self, name: str, arguments: dict[str, Any] | None = None) -> Any:
+            sent.append(name)
+            return {}
+
+    mcp = McpDesktopDriver(["tst-cu-mcp"], platform="linux", client=_Client())  # type: ignore[arg-type]
+    mock = MockDesktopDriver()
+    for drv in (mcp, mock):
+        drv.set_killed(True)
+        drv.set_killed(False)
+        drv.set_killed(True)
+    await asyncio.sleep(0)
+    assert sent == []
+    assert mock.calls == []
 
 
 # ── DeskDive's states reach the model as plain refusals ────────────────
