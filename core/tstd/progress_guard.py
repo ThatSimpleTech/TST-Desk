@@ -35,6 +35,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from .full_output import without_names
 from .todo_loop import NOTE_PREFIX
 
 if TYPE_CHECKING:
@@ -79,7 +80,7 @@ def tool_note(
     """One dispatched call as the guard compares it."""
     canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
     wrote = status == "success" and name in PROGRESS_WRITE_TOOLS
-    result = hashlib.sha256(f"{status}\0{output}".encode()).hexdigest()
+    result = hashlib.sha256(f"{status}\0{without_names(output)}".encode()).hexdigest()
     return ToolNote(name, canonical, wrote, result, waiting)
 
 

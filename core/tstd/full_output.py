@@ -20,6 +20,7 @@ import asyncio
 import contextlib
 import errno
 import os
+import re
 import secrets
 from pathlib import Path
 
@@ -36,6 +37,17 @@ _LONGEST_LINE_CHARS = 1024 * 1024
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 #: Open each folder from the one before it. Windows has no ``dir_fd``.
 _WALK = bool(_NOFOLLOW) and hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd
+#: The end of a name :class:`FullOutput` gives a file.
+_MADE_NAME = re.compile(r"((?:shell-stdout|shell-stderr|job-\d+)-)[0-9a-f]{8}(?=\.txt\b)")
+
+
+def without_names(text: str) -> str:
+    """*text* with the random part of any file name made here left out.
+
+    The same command with the same output saves to a new file each time, and
+    what compares two results must not take that for a difference.
+    """
+    return _MADE_NAME.sub(r"\1", text)
 
 
 class FullOutput:

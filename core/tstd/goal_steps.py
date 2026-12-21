@@ -56,7 +56,7 @@ question; ``remind`` and ``off`` have neither.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -76,7 +76,6 @@ from .worker_jobs import STOPPED_CODE
 
 if TYPE_CHECKING:
     from .session import Session
-    from .tools.dispatch import ToolDispatcher
     from .tools.results import ToolResult
 
 log = get_logger(__name__)
@@ -192,16 +191,6 @@ def item_check_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
     )
 
 
-def parallel_first(dispatcher: ToolDispatcher | None) -> Callable[[str], bool]:
-    """Which calls *dispatcher* runs at the start of a batch: the parallel-safe ones (TD-607)."""
-
-    def first(name: str) -> bool:
-        tool = dispatcher.registry.get(name) if dispatcher is not None else None
-        return tool is not None and tool.parallel_safe
-
-    return first
-
-
 #: Dashes a model may put after a label or a word: hyphen, en and em dash.
 _DASHES = "\\-\u2013\u2014"
 _LEAD = re.compile(
@@ -314,7 +303,6 @@ class TurnGoalSteps:
         goal_check: GoalCheckMode = "per_item",
         *,
         review: LoopReview = "punch_list",
-        runs_first: Callable[[str], bool] = lambda _name: False,
     ) -> None:
         self.session = session
         self._no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
@@ -323,7 +311,6 @@ class TurnGoalSteps:
         self.asks_steps = mode == "enforce"
         # TD-5481: ``per_item`` asks only when items are marked done.
         self.per_change = goal_check == "per_change"
-        self._runs_first = runs_first
         self.pending: Scope | None = None
         self.pending_items: list[str] = []
         self.deferred_items: list[str] = []
@@ -530,8 +517,7 @@ class TurnGoalSteps:
         self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
     ) -> None:
         """Whether a check ran after the batch's last edit; only a check ends a wait for one."""
-        # The dispatcher runs the parallel-safe calls first, then the rest in order.
-        for name, arguments, result in sorted(ran, key=lambda call: not self._runs_first(call[0])):
+        for name, arguments, result in ran:  # in the order they ran (TD-5496)
             if not _took_effect(result):
                 continue
             if name in EDIT_TOOLS:

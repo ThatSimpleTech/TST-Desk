@@ -25,7 +25,6 @@ from tstd.goal_steps import (
     PUNCH_NO_GOAL,
     UNDONE,
     TurnGoalSteps,
-    parallel_first,
     read_answer,
     step_question,
 )
@@ -818,26 +817,21 @@ async def test_per_item_a_re_read_checks_writing_only(
     assert answers == (["closer"] if accepted else ["not_sure", "closer"])
 
 
-@pytest.mark.parametrize(("runs_first", "unchecked"), [(True, True), (False, False)])
+@pytest.mark.parametrize("check_first", [True, False])
 async def test_a_check_counts_only_when_it_ran_after_the_edit(
-    tmp_path: Path, runs_first: bool, unchecked: bool
+    tmp_path: Path, check_first: bool
 ) -> None:
-    """The dispatcher runs parallel-safe calls first: such a check saw the work before the edit."""
-    steps = TurnGoalSteps(
-        Session(str(tmp_path)),
-        "turn",
-        runs_first=lambda name: runs_first and name == "browser_screenshot",
-    )
+    """A batch runs in the model's order (TD-5496): a check ahead of the edit saw the old work."""
+    calls = [("fs_edit", {"path": "a.txt"}), ("browser_screenshot", {})]
+    if check_first:
+        calls.reverse()
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
     steps.before_batch()
-    await steps.after_batch(
-        [],
-        [("fs_edit", {"path": "a.txt"}), ("browser_screenshot", {})],
-        [
-            ToolResult(tool_call_id="1", name="fs_edit", status="success", output="ok"),
-            ToolResult(tool_call_id="2", name="browser_screenshot", status="success", output=""),
-        ],
-    )
-    assert steps.unchecked is unchecked
+    results = [
+        ToolResult(tool_call_id=name, name=name, status="success", output="ok") for name, _ in calls
+    ]
+    await steps.after_batch([], calls, results)
+    assert steps.unchecked is check_first
 
 
 #: A check that fails while the notes shout, and passes once they do not.
@@ -985,12 +979,6 @@ async def test_a_cut_reply_passes_on_what_its_first_line_led_to(
     text = content_as_text(sent[-1].content)
     assert says in text
     assert "go on from where it stopped" in text
-
-
-def test_parallel_first_follows_the_registry(tmp_path: Path) -> None:
-    first = parallel_first(make_shell_dispatcher(tmp_path))
-    assert first("fs_read") and not first("shell") and not first("fs_edit")
-    assert not first("no_such_tool") and not parallel_first(None)("fs_read")
 
 
 @pytest.mark.parametrize(

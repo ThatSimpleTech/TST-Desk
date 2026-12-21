@@ -93,7 +93,7 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
-from .goal_steps import GATE_CODE, TurnGoalSteps, parallel_first, sets_goal
+from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
@@ -2704,7 +2704,6 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.goal_check,
             review=config.loop.review,
-            runs_first=parallel_first(tool_dispatcher),
         )
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).

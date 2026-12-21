@@ -28,7 +28,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
@@ -61,6 +60,7 @@ from ..protocol import ApprovalWorker, WorkerStep
 from ..provider import (
     ChatCompletionRequest,
     ChatMessage,
+    FunctionCall,
     ProviderClient,
     ProviderError,
     ToolCall,
@@ -70,6 +70,8 @@ from ..reply_retry import goes_on, text_cut
 from ..session import Session
 from ..worker_jobs import STOPPED_CODE
 from ..worktree import SessionWorktree
+from .aliases import real_call
+from .arguments import parse_arguments
 from .consult import _unless_stopped as unless_stopped
 from .delegate_child import (
     CHILD_TOOLS,
@@ -802,6 +804,14 @@ async def _child_loop(
                 return stop(f"its reply was cut off at max_output_tokens ({cap})")
             return finish(last_text.strip() or "Worker finished with no summary.")
 
+        # TD-5494: as in the main loop, before anything looks at the names.
+        for tc in tool_calls:
+            if tc.function is not None:
+                real = real_call(
+                    child_dispatcher.registry, tc.id, tc.function.name, tc.function.arguments
+                )
+                tc.function = FunctionCall(*real)
+
         if cut:
             record.add("note", f"{len(cut)} tool call(s) cut at the output cap and not run.")
             stubs = [stub_call(tc.id, tc.function.name if tc.function else "") for tc in cut]
@@ -813,16 +823,10 @@ async def _child_loop(
         for tc in tool_calls:
             name = tc.function.name if tc.function is not None else ""
             raw = tc.function.arguments if tc.function is not None else "{}"
-            parsed: dict[str, Any]
-            try:
-                loaded = json.loads(raw) if raw else {}
-                parsed = loaded if isinstance(loaded, dict) else {"_raw": raw}
-            except json.JSONDecodeError:
-                parsed = {"_raw": raw}
             # TD-5195: two children on one model both say ``call_0``; the
             # run's id in front keeps their cards, results and rows apart,
             # even under one parent id (TD-5423).
-            items.append((child_call_id(tag, tc.id), name, parsed))
+            items.append((child_call_id(tag, tc.id), name, parse_arguments(raw)))
             record.add("tool_call", raw or "{}", tool=name)
 
         relay = CallRelay(parent, child_dispatcher, tag)

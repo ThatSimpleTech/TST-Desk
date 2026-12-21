@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 from tests.test_cap_enforcement import make_echo_session, wait_for_state
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
+from tests.test_shell_tools import make_shell_dispatcher
 from tstd.mock import MockProvider, Script
 from tstd.progress_guard import (
     IDENTICAL_ROUNDS,
@@ -48,6 +50,19 @@ def _reads(n: int, key: str = "k") -> list[ToolNote]:
 
 def _ls(output: str = "a.txt") -> list[ToolNote]:
     return [tool_note("shell", {"command": "ls"}, status="success", output=output)]
+
+
+async def test_a_long_output_saved_again_is_still_the_same_result(tmp_path: Path) -> None:
+    """TD-5495: each run saves to a new file, and its name is no news."""
+    session, shell = Session(str(tmp_path)), make_shell_dispatcher(tmp_path)
+    arguments = {"command": f'"{sys.executable}" -c "print(8 * chr(120) * 9000)"'}
+    outputs = [await shell.dispatch(f"c{n}", "shell", arguments, session) for n in range(2)]
+    assert "the full output is in " in outputs[0].output
+    assert outputs[0].output != outputs[1].output
+    first, second = (
+        tool_note("shell", arguments, status=o.status, output=o.output) for o in outputs
+    )
+    assert first == second
 
 
 def _gates(guard: ProgressGuard, batches: int, *, unattended: bool = False) -> list[str]:

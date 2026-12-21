@@ -182,30 +182,36 @@ def resolve_call(
     return real, _real_arguments(tool, arguments)
 
 
-def rename_calls(registry: ToolRegistry, tool_calls: Mapping[int, dict[str, str | int]]) -> None:
-    """Give each streamed call its real names, in place; its id stays.
+def real_call(registry: ToolRegistry, call_id: str, name: str, raw: str) -> tuple[str, str]:
+    """A call the model sent, name and arguments as text, under its real names.
 
-    A call that already has them keeps the text the model sent.
+    One that already has them keeps the text the model sent.
     """
+    sent = parse_arguments(raw)
+    real, arguments = resolve_call(registry, name, sent)
+    if real != name or arguments != sent:
+        log.info(
+            "tool call renamed",
+            extra={
+                "extra_fields": {
+                    "tool_call_id": call_id,
+                    "sent": name,
+                    "tool": real,
+                    "arguments": sorted(set(sent) - set(arguments)),
+                }
+            },
+        )
+    if arguments != sent or _is_other_json(raw, sent):
+        raw = json.dumps(arguments, ensure_ascii=False)
+    return real, raw
+
+
+def rename_calls(registry: ToolRegistry, tool_calls: Mapping[int, dict[str, str | int]]) -> None:
+    """Give each streamed call its real names, in place; its id stays."""
     for call in tool_calls.values():
-        name, raw = str(call["name"]), str(call["arguments"])
-        sent = parse_arguments(raw)
-        real, arguments = resolve_call(registry, name, sent)
-        if real != name or arguments != sent:
-            log.info(
-                "tool call renamed",
-                extra={
-                    "extra_fields": {
-                        "tool_call_id": call["id"],
-                        "sent": name,
-                        "tool": real,
-                        "arguments": sorted(set(sent) - set(arguments)),
-                    }
-                },
-            )
-        call["name"] = real
-        if arguments != sent or _is_other_json(raw, sent):
-            call["arguments"] = json.dumps(arguments, ensure_ascii=False)
+        call["name"], call["arguments"] = real_call(
+            registry, str(call["id"]), str(call["name"]), str(call["arguments"])
+        )
 
 
 def _is_other_json(raw: str, sent: Mapping[str, Any]) -> bool:
