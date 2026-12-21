@@ -471,7 +471,7 @@ class TestDispatchManyOrdering:
         assert [r.name for r in results] == ["par_tool", "seq_tool", "par_tool"]
 
     async def test_mixed_batch_still_parallelises_the_safe_tools(self) -> None:
-        """Restoring input order must not serialise the parallel batch."""
+        """Restoring input order must not serialise neighbouring safe calls."""
         import asyncio
         import gc
 
@@ -486,8 +486,8 @@ class TestDispatchManyOrdering:
             start = asyncio.get_running_loop().time()
             results = await dispatcher.dispatch_many(
                 [
-                    ("c1", "par_tool", {"delay": 0.05}),
-                    ("c2", "seq_tool", {"delay": 0.05}),
+                    ("c1", "seq_tool", {"delay": 0.05}),
+                    ("c2", "par_tool", {"delay": 0.05}),
                     ("c3", "par_tool", {"delay": 0.05}),
                     ("c4", "par_tool", {"delay": 0.05}),
                 ]
@@ -496,7 +496,8 @@ class TestDispatchManyOrdering:
         finally:
             gc.enable()
 
-        # 3 parallel (~0.05s together) + 1 sequential (0.05s) ≈ 0.10s.
+        # 1 alone (0.05s) + its 3 parallel-safe neighbours (~0.05s together,
+        # TD-5496) ≈ 0.10s.
         # Fully serialised would be ~0.20s.
         assert elapsed < 0.16
         assert [r.tool_call_id for r in results] == ["c1", "c2", "c3", "c4"]

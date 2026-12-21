@@ -2,7 +2,8 @@
 
 The dispatcher resolves tool names against the registry, validates
 arguments against each tool's JSON Schema, executes handlers, and
-returns structured results.  Parallel-safe tools run concurrently.
+returns structured results.  A batch runs in order; neighbouring calls to
+parallel-safe tools run at the same time.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ import inspect
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import replace
+from itertools import groupby
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import urlsplit
@@ -1114,7 +1116,7 @@ class ToolDispatcher:
         *,
         on_result: Callable[[ToolResult], Awaitable[None]] | None = None,
     ) -> list[ToolResult]:
-        """Dispatch multiple tool calls, parallelising where safe.
+        """Dispatch multiple tool calls in order, neighbours together where safe.
 
         Args:
             tool_calls: List of ``(tool_call_id, name, arguments)`` tuples.
@@ -1125,72 +1127,78 @@ class ToolDispatcher:
                 ran.
 
         Returns:
-            Results in the same order as the input tool calls.  Order is
-            keyed on each call's *position* in ``tool_calls`` — never on
-            ``tool_call_id``, which the client supplies and may repeat.
+            Results in the same order as the input tool calls: by *position*
+            in ``tool_calls``, never by ``tool_call_id``, which the client
+            supplies and may repeat.
         """
-        # Partition into parallel-safe and sequential, carrying each call's
-        # input position so the two partitions reassemble into the caller's
-        # order (TD-607).  Concatenating the partitions returned the batch
-        # in partition order, which is not the order the model asked for.
-        parallel_calls: list[tuple[int, str, str]] = []
-        parallel_coros: list[Coroutine[Any, Any, ToolResult]] = []
-        sequential_calls: list[tuple[int, str, str, dict[str, Any]]] = []
-
-        for index, (tc_id, sent, args) in enumerate(tool_calls):
+        # In the model's order (TD-5496): neighbouring parallel-safe calls run
+        # together, every other call runs alone at its own place, so a read
+        # after an edit sees the edit.  The groups are consecutive, so their
+        # results are already in the caller's order (TD-607).
+        calls: list[tuple[str, str, dict[str, Any], bool]] = []
+        for tc_id, sent, args in tool_calls:
             name, args = resolve_call(self.registry, sent, args)
             tool = self.registry.get(name)
-            if tool is not None and tool.parallel_safe:
-                parallel_calls.append((index, tc_id, name))
-                parallel_coros.append(
-                    _reported(self.dispatch(tc_id, name, args, session), on_result)
+            calls.append((tc_id, name, args, tool is not None and tool.parallel_safe))
+
+        results: list[ToolResult] = []
+        for together, group in groupby(calls, key=lambda call: call[3]):
+            if together:
+                results += await self._run_together(
+                    [(tc_id, name, args) for tc_id, name, args, _ in group], session, on_result
                 )
-            else:
-                sequential_calls.append((index, tc_id, name, args))
+                continue
+            for tc_id, name, args, _ in group:
+                call = self.dispatch(tc_id, name, args, session)
+                results.append(await _reported(call, on_result))
+        return results
 
-        by_index: dict[int, ToolResult] = {}
+    async def _run_together(
+        self,
+        calls: list[tuple[str, str, dict[str, Any]]],
+        session: Any,
+        on_result: Callable[[ToolResult], Awaitable[None]] | None,
+    ) -> list[ToolResult]:
+        """Run parallel-safe *calls* at the same time; their results, in order.
 
-        # Run parallel batch concurrently.  ``return_exceptions`` governs
-        # what ``gather`` *returns*, so the outcomes are read from its
-        # result list; ``task.result()`` would re-raise and take the whole
-        # batch down with one failing call.
-        if parallel_coros:
-            outcomes: list[ToolResult | BaseException] = await asyncio.gather(
-                *parallel_coros, return_exceptions=True
+        ``return_exceptions`` governs what ``gather`` *returns*, so the
+        outcomes are read from its result list; ``task.result()`` would
+        re-raise and take the whole batch down with one failing call.
+        """
+        outcomes: list[ToolResult | BaseException] = await asyncio.gather(
+            *(
+                _reported(self.dispatch(tc_id, name, args, session), on_result)
+                for tc_id, name, args in calls
+            ),
+            return_exceptions=True,
+        )
+        results: list[ToolResult] = []
+        for (tc_id, name, _), outcome in zip(calls, outcomes, strict=True):
+            if not isinstance(outcome, BaseException):
+                results.append(outcome)
+                continue
+            # A chokepoint bypass (prime §2.6) and anything that is not an
+            # ordinary error stay loud, exactly as they do for a call that
+            # runs alone.  A dispatch that failed for one call must not
+            # decide the fate of its siblings.
+            if isinstance(outcome, UnclassifiedToolCall) or not isinstance(outcome, Exception):
+                raise outcome
+            log.exception(
+                "concurrent dispatch failed",
+                exc_info=outcome,
+                extra={"extra_fields": {"tool_call_id": tc_id, "tool": name}},
             )
-            for (index, tc_id, name), outcome in zip(parallel_calls, outcomes, strict=True):
-                if isinstance(outcome, BaseException):
-                    # A chokepoint bypass (prime §2.6) and anything that is
-                    # not an ordinary error stay loud, exactly as they do on
-                    # the sequential path.  A dispatch that failed for one
-                    # call must not decide the fate of its siblings.
-                    if isinstance(outcome, UnclassifiedToolCall) or not isinstance(
-                        outcome, Exception
-                    ):
-                        raise outcome
-                    log.exception(
-                        "concurrent dispatch failed",
-                        exc_info=outcome,
-                        extra={"extra_fields": {"tool_call_id": tc_id, "tool": name}},
-                    )
-                    failed = ToolResult(
-                        tool_call_id=tc_id,
-                        name=name,
-                        status="error",
-                        output=f"Concurrent dispatch failed: {outcome}",
-                        error_code="concurrent_error",
-                    )
-                    if on_result is not None:
-                        await on_result(failed)
-                    by_index[index] = failed
-                else:
-                    by_index[index] = outcome
-
-        # Run sequential batch one at a time
-        for index, tc_id, name, args in sequential_calls:
-            by_index[index] = await _reported(self.dispatch(tc_id, name, args, session), on_result)
-
-        return [by_index[index] for index in range(len(tool_calls))]
+            failed = ToolResult(
+                tool_call_id=tc_id,
+                name=name,
+                status="error",
+                output=f"Concurrent dispatch failed: {outcome}",
+                error_code="concurrent_error",
+            )
+            if on_result is not None:
+                await on_result(failed)
+            results.append(failed)
+        return results
 
     # ── Validation ────────────────────────────────────────────────────
 
