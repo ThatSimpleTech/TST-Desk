@@ -33,6 +33,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 	attachToSession: () => {},
 	detachFromSession: () => {},
 	ws: { state: "disconnected" },
+	resendToDaemon: () => false,
 	sendToDaemon: (msg: ClientMessageUnion) => {
 		mocks.sent.push(msg);
 		return true;

@@ -26,8 +26,9 @@ import { daemonWsUrl } from "./remote-connect";
  * folder_trust_local (TD-5401: sent after the replay, seq 1, so taken as
  * sequenced it was always dropped and the window never had the card's own
  * text, packaged check of 0.5.13), session_job_source and autonomy_start
- * (TD-5416: the same, found in review of that fix), and replay_done
- * (TD-5411), whose seq is the last one replayed: already seen.
+ * (TD-5416: the same, found in review of that fix), replay_done
+ * (TD-5411), whose seq is the last one replayed: already seen, and
+ * user_message_accepted (TD-5504).
  *
  * core/tests/test_connection_scoped.py walks every event the daemon sends
  * with a fixed seq and fails on one that names a chat but is not here.
@@ -45,6 +46,7 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "session_job_source",
   "autonomy_start",
   "replay_done",
+  "user_message_accepted",
 ]);
 
 /**
@@ -139,6 +141,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "usage_report", // TD-1706: was missing; the usage panel never loaded
   "folder_trust_local", // TD-5401
   "replay_done", // TD-5411
+  "user_message_accepted", // TD-5504
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
   "usage_exported", // TD-1706
@@ -343,14 +346,17 @@ export class ProtocolClient {
    * at the closed socket — so a `handshake`-only guard would throw on a dead
    * socket mid-reconnect.
    */
-  send(msg: ClientMessageUnion): boolean {
+  send(msg: ClientMessageUnion, attachFirst = true): boolean {
     if (!this.socket || this.state !== "connected") return false;
     // Attach-before-send invariant (TD-1713): the daemon fans events out only
     // to attached connections, so a user_message sent unattached is consumed
     // with nothing ever streaming back — the silent stall of 2026-08-14.
     // Attach on the same socket first; the daemon processes frames in order,
     // so the attach (and its replay) lands before the message is enqueued.
-    if (msg.type === "user_message" && !this.attachedSessions.has(msg.session_id)) {
+    // TD-5504 passes false to send an unconfirmed message of a chat that is
+    // not open again: nothing shows its stream, and the daemon answers the
+    // send itself on this socket.
+    if (attachFirst && msg.type === "user_message" && !this.attachedSessions.has(msg.session_id)) {
       this.attach(msg.session_id);
     }
     this.socket.send(JSON.stringify(msg));

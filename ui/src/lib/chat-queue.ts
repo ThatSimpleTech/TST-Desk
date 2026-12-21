@@ -72,6 +72,9 @@ export interface MessageQueue {
   settle(text: string): QueuedMessage | undefined;
   /** Whether any sent row still waits for the daemon to take it. */
   hasWaiting(): boolean;
+  /** Show a sent row again after a reload (TD-5504): the daemon has not
+   *  confirmed it, or has not reached its next step. */
+  restoreSent(text: string, attachments: readonly NewAttachment[]): void;
   /** The session ended with rows still waiting: no turn will take them, so
    *  they are ordinary rows again, to copy or remove. */
   release(): void;
@@ -155,6 +158,11 @@ export function createMessageQueue(
 
     hasWaiting(): boolean {
       return state.queued.some((row) => row.waiting === true);
+    },
+
+    restoreSent(text: string, attachments: readonly NewAttachment[]): void {
+      nextId += 1;
+      state.queued.push({ id: `q${nextId}`, text, attachments: [...attachments], waiting: true });
     },
 
     release(): void {

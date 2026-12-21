@@ -33,6 +33,7 @@ from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .hooks import HookRunner
 from .logging import KeyStreams, get_logger, redact_structure
+from .message_ids import AcceptedMessages
 from .plan_review import PendingPlan, carry_for
 from .plan_review import resolve_all as resolve_plans
 from .policy import (
@@ -537,6 +538,9 @@ class Session:
         self.held_messages: list[QueuedUserMessage] = []
         self._queue_hook: Callable[[list[QueuedUserMessage]], Awaitable[None]] | None = None
         self._queue_lock = asyncio.Lock()
+        # TD-5504: the ids of the messages accepted, so a copy the window
+        # sends after a reconnect is not a second turn.
+        self.accepted = AcceptedMessages()
         # TD-5112: the running turn a new message can steer. The native
         # loop opens it when a turn starts; ``turn_complete`` closes it.
         self._steer_turn: str | None = None

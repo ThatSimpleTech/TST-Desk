@@ -9,17 +9,18 @@
 // replays the session's event log, so full conversation history rebuilds
 // through the same reducer as live events: there is no separate history path.
 
-import { toChips, toWireAttachments, type NewAttachment } from "./attachments";
+import type { NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
+import { createDelivery } from "./chat-delivery";
 import type { ChatMessage, ReplyAuthor } from "./chat-message";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
-import { nextUserIndex } from "./chat-history";
 import { createMessageQueue, type QueuedMessage, type SendMode } from "./chat-queue";
 import { createDraftStore, noteSent, type DraftStore } from "./draft-store";
-import { noteSentFiles, type SentFiles } from "./sent-files-held";
+import type { SentFiles } from "./sent-files-held";
 import { createFirstTokenWait } from "./first-token-wait";
+import { createMessageOutbox, type MessageOutbox } from "./message-outbox";
 import { resetDisclosures } from "./reasoning-disclosure.svelte.js";
 import { applyBind } from "./session-binding";
 import type { SentFileRef } from "./sent-files";
@@ -28,6 +29,7 @@ import type {
   DaemonEventUnion,
   SessionState,
   SessionSummary,
+  SetPlan,
   UserMessage,
 } from "./protocol";
 
@@ -84,6 +86,9 @@ export interface ChatState {
    *  its files and the reason, shown under the composer. The composer takes
    *  it and sets this back to null. */
   refusedSend: RefusedSend | null;
+  /** TD-5504: a message of this chat went out and the daemon has not said it
+   *  has it. Nothing is working on it, so the pane must not say so. */
+  undelivered: boolean;
   /** An after-write review is running (TD-5158): `verify_started` with no
    *  `verify_result` yet. It runs after turn_complete, so the turn state
    *  says idle, but it holds the loop and Stop ends it (TD-5151). */
@@ -103,6 +108,14 @@ export interface RefusedSend {
 
 export interface ChatDeps {
   send(msg: ClientMessageUnion): boolean;
+  /** Send an unconfirmed message again (TD-5504), without attaching its
+   *  chat. Defaults to `send`. */
+  resend?(msg: UserMessage | SetPlan): boolean;
+  /** The daemon said it confirms message ids (TD-5504). Defaults to no. */
+  engineKnowsIds?(): boolean;
+  /** Messages sent and not confirmed (TD-5504). Defaults to this window's
+   *  storage. */
+  outbox?: MessageOutbox;
   attach(sessionId: string): void;
   detach(sessionId: string): void;
   /** The pane now shows this session, or nothing (TD-1009). Views that scope
@@ -123,8 +136,9 @@ export interface ChatStore {
   applyEvent(event: DaemonEventUnion): void;
   /** Send, or queue while a turn holds the loop. Attachments ride along
    *  either way; the daemon vets them and refuses the whole message if any
-   *  one fails its caps or its text test (TD-1709). */
-  sendUserMessage(text: string, attachments?: readonly NewAttachment[]): boolean;
+   *  one fails its caps or its text test (TD-1709). `plan` says the text
+   *  was given with `/plan`, whose switch the caller sent first (TD-5504). */
+  sendUserMessage(text: string, attachments?: readonly NewAttachment[], plan?: boolean): boolean;
   retryLastUserMessage(): boolean;
   /** Pick up a turn a restart cut off (TD-5019): an ordinary "Continue"
    *  message the user clicked, through the same path as any other send. */
@@ -152,6 +166,8 @@ export interface ChatStore {
    *  restarted hub lists no other computer's rows until its links report,
    *  so a followed remote session is held until a list names it (TD-5015). */
   reconnected(): void;
+  /** Another window changed the stored unconfirmed messages (TD-5504). */
+  outboxChanged(): void;
   refreshSessions(): boolean;
   /** Hand one queued row to the daemon now, ahead of the rows before it
    *  (TD-1704) — the steer. It leaves the local queue either way. */
@@ -187,6 +203,7 @@ export function createChatState(): ChatState {
     caughtUp: false,
     draft: "",
     refusedSend: null,
+    undelivered: false,
     reviewRunning: false,
     userTurnBase: 0,
   };
@@ -234,6 +251,24 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   // The files of each send on its way, newest last (COMPOSER-04), so a
   // refused send gives them back. Bounded like `sending`.
   const sendingFiles: SentFiles[] = [];
+  function allocateId(): string {
+    nextId += 1;
+    return `m${nextId}`;
+  }
+  // TD-5504: what the daemon has not confirmed, and sending it again.
+  const delivery = createDelivery({
+    state,
+    outbox: deps.outbox ?? createMessageOutbox(),
+    wait,
+    queue: () => queue,
+    sending,
+    sendingFiles,
+    allocateId,
+    turnLive: () => showCancel(state.turnState),
+    send: (message) => deps.send(message),
+    resend: (message) => (deps.resend ?? deps.send)(message),
+    engineKnowsIds: () => deps.engineKnowsIds?.() ?? false,
+  });
   // COMPOSER-05: each chat's queued rows while another chat is on screen,
   // with the last seq this window saw for it. Only a turn_complete newer
   // than that drains them, so a replayed old turn never sends one.
@@ -258,36 +293,13 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     text: string,
     mode: SendMode = "turn",
     attachments: readonly NewAttachment[] = [],
+    plan = false,
   ): boolean {
     const content = text.trim();
     // TD-1709: attachments alone are a message. Empty-and-empty is not.
     if (state.sessionId === null || (content === "" && attachments.length === 0)) return false;
-    // Omitted rather than sent empty when there are none (TD-1709): an
-    // attachment-free send stays byte-identical to what it was before this
-    // story, which is what "additive" is supposed to mean. `steer` is the
-    // same: only a steer carries it.
-    const message: UserMessage = { type: "user_message", session_id: state.sessionId, content };
-    if (attachments.length > 0) message.attachments = toWireAttachments(attachments);
-    if (mode === "steer") message.steer = true;
-    const sent = deps.send(message);
-    if (!sent) return false;
-    noteSent(sending, content);
-    noteSentFiles(sendingFiles, content, attachments);
-    if (mode === "steer") return true;
-    nextId += 1;
-    const userIndex = nextUserIndex(state);
-    state.messages.push({
-      id: `m${nextId}`,
-      role: "user",
-      text: content,
-      complete: true,
-      at: Date.now(),
-      attachments: attachments.length === 0 ? undefined : toChips(attachments),
-      userIndex,
-      siblingIndex: 0,
-      siblingCount: 1,
-    });
-    if (mode === "behind") return true;
+    if (!delivery.send(content, mode, attachments, plan)) return false;
+    if (mode !== "turn") return true;
     // A fresh send restarts the wait and its watchdog even atop one already
     // in flight — the honest clock is from the latest send.
     wait.end();
@@ -320,10 +332,14 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   }
 
   /** Queue or send, depending on whether a turn owns the loop (TD-1704). */
-  function sendUserMessage(text: string, attachments: readonly NewAttachment[] = []): boolean {
+  function sendUserMessage(
+    text: string,
+    attachments: readonly NewAttachment[] = [],
+    plan = false,
+  ): boolean {
     const content = text.trim();
     if (state.sessionId === null || (content === "" && attachments.length === 0)) return false;
-    if (!showCancel(state.turnState)) return sendUserMessageToWire(content, "turn", attachments);
+    if (!showCancel(state.turnState)) return sendUserMessageToWire(content, "turn", attachments, plan);
     queue.add(content, attachments);
     return true;
   }
@@ -359,6 +375,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.draft = sessionId === null ? "" : drafts.restore(sessionId, back === undefined);
       state.queued = back?.rows ?? [];
       drainFloor = back?.seq ?? -1;
+      delivery.bound();
     }
     // A session on another computer that the last list didn't name (a new
     // one made there just now) is held until a list does (TD-5015).
@@ -394,10 +411,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     wait,
     queue,
     forks,
-    allocateId: () => {
-      nextId += 1;
-      return `m${nextId}`;
-    },
+    allocateId,
+    delivery,
     switchSession,
     onAutoBind: (session: SessionSummary) => deps.onAutoBind?.(session),
     hold,
@@ -480,6 +495,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       // "Verify stopped." result follows (TD-5158).
       if (sent) {
         wait.end();
+        delivery.stopped();
         state.reviewRunning = false;
       }
       return sent;
@@ -498,7 +514,10 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       // A Send or Remove may have died with the old socket (TD-5155): the
       // rows can be clicked again, and the daemon refuses one it settled.
       clearHeldPending(state.held);
+      delivery.reconnected();
     },
+
+    outboxChanged: delivery.changedElsewhere,
 
     refreshSessions(): boolean {
       return deps.send({ type: "list_sessions" });
