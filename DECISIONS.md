@@ -23066,3 +23066,21 @@ write its own. Every other tool, desktop tools included, is named in `tool_searc
 loads on demand; loaded tools join the end of the list and stay, so the prompt cache holds. It is a
 top-level setting because many existing configs already write each tier's `deferred_tools: []`.
 Tests not marked `core_tools` run with the set off, as `goal_gate` does for the goal gate.
+
+**Decision (TD-5487):** DeskDive is a second desktop backend for comparison, chosen by
+`computer_use.backend`; TST Desk does not ship it. No envelope is sent (DeskDive fills one from
+the connection's last observation, which stays current; one built here would go stale after every
+action), and point actions are `client_managed` so DeskDive does not capture after each one and
+make the next click stale. Points are `x / (width - 1)`, DeskDive's own rule. Its blocked and busy
+states are refusals that start "Nothing was done"; an action held for a local Confirm is a result
+marked not run, since it may still run. TST Desk's Stop refuses what it sends DeskDive but does not
+call DeskDive's `session_stop`. Its JPEG is turned into PNG so nothing downstream changes.
+
+**Decision (TD-5488):** a takeover or a double Escape engages the existing machine-wide stop-file,
+with a one-line reason inside it, so the person resumes with the Resume they already have and no
+new resume rule exists. Only the two known reasons reach the model as text; any other content
+reads as a plain stop. Takeover is armed from an action's start until 30 s after the last one
+ended (the ring's linger), never for screenshots, reads or the background tools, so the person can
+keep using the computer then. On X11 the person's input is told from ours by device, as DeskDive
+does: our input comes through the XTEST devices. A person driving over x11vnc also comes through
+XTEST, so it does not pause the agent. Linux X11 only for now.

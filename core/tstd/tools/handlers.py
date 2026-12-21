@@ -574,6 +574,7 @@ def register_builtin_handlers(
     data_dir: Path | None = None,
     browser_logins: LoginStore | None = None,
     browser_site_grants: SiteGrants | None = None,
+    skip_unchanged_frames: bool = True,
 ) -> None:
     """Register the built-in tool handlers on *dispatcher*.
 
@@ -597,6 +598,7 @@ def register_builtin_handlers(
     ``browser_logins`` are the saved logins ``browser_sign_in`` types and
     ``browser_site_grants`` the always-allowed sites (TD-5471, TD-5472);
     omitted, sign-in refuses and no site asks.
+    ``skip_unchanged_frames`` is ``computer_use.skip_unchanged_frames``.
     """
     dispatcher.register_handler("fs_read", _fs_read_handler(dispatcher))
     dispatcher.register_handler("fs_list", fs_list)
@@ -616,6 +618,7 @@ def register_builtin_handlers(
         dispatcher,
         desktop_driver if desktop_driver is not None else MockDesktopDriver(),
         grounding_client=grounding_client,
+        skip_unchanged_frames=skip_unchanged_frames,
     )
     register_browser_handlers(
         dispatcher,

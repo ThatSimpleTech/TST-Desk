@@ -15,6 +15,7 @@ from ..cu_indicators import hide_real_display_for_screenshot
 from ..desktop import DesktopDriver, DesktopError
 from ..desktop.denied import refuse_if_denied
 from ..desktop.grounding_client import GroundingLocator, GroundingResult
+from ..desktop.protocol import unchanged_note
 from ..desktop.settle import (
     AFTER_MS_SCHEMA,
     SETTLE_MS_SCHEMA,
@@ -252,6 +253,7 @@ async def desktop_screenshot(
     display: int | None = None,
     tool_call_id: str = "",
     after_ms: int | None = None,
+    skip_unchanged: bool = False,
 ) -> str:
     # Pause before the ring hides. Forwarding after_ms as well would
     # wait twice — the sidecar tool has its own after_ms (TD-4847).
@@ -259,7 +261,11 @@ async def desktop_screenshot(
     await pause(wait_ms)
     await refuse_if_denied(driver)  # CU-02
     with hide_real_display_for_screenshot():
-        raw = await driver.screenshot(display=display)
+        raw = await driver.screenshot(display=display, unchanged_ok=skip_unchanged)
+    note = unchanged_note(raw)
+    if note is not None:
+        # No pixels: nothing to save or show, and the driver keeps the last frame.
+        return note
     png = _png_from_driver_json(raw)
     if png is not None:
         frame = await persist_screen_frame(session, png, tool_call_id=tool_call_id or None)
@@ -446,9 +452,17 @@ def register_desktop_handlers(
     dispatcher: ToolDispatcher,
     driver: DesktopDriver,
     grounding_client: GroundingLocator | None = None,
+    skip_unchanged_frames: bool = True,
 ) -> None:
-    """Bind the five desktop tools to *driver*."""
-    dispatcher.register_handler("desktop_screenshot", partial(desktop_screenshot, driver=driver))
+    """Bind the five desktop tools to *driver*.
+
+    ``skip_unchanged_frames`` lets the model's screenshot come back as a
+    short note when the screen is the same as its last one.
+    """
+    dispatcher.register_handler(
+        "desktop_screenshot",
+        partial(desktop_screenshot, driver=driver, skip_unchanged=skip_unchanged_frames),
+    )
     dispatcher.register_handler("desktop_move", partial(desktop_move, driver=driver))
     dispatcher.register_handler(
         "desktop_click",

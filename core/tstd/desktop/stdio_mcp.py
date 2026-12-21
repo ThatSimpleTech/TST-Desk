@@ -159,7 +159,11 @@ class StdioMcpClient:
             if "error" in parsed:
                 err = parsed["error"]
                 text = err.get("message", str(err)) if isinstance(err, dict) else str(err)
-                raise map_mcp_error(str(text))
+                code = err.get("code") if isinstance(err, dict) else None
+                data = err.get("data") if isinstance(err, dict) else None
+                raise McpRpcError(
+                    map_mcp_error(str(text)), code if isinstance(code, int) else None, data
+                )
             return parsed.get("result")
 
     async def _drain_stderr(self) -> None:
@@ -176,12 +180,37 @@ class StdioMcpClient:
             return
 
 
+class McpRpcError(DesktopError):
+    """A JSON-RPC error reply: the mapped refusal, plus the server's code and data.
+
+    Callers that only know ``DesktopError`` see the same code and message
+    as before; a driver for a server with its own codes (DeskDive's
+    -32001 blocked, -32002 busy) reads ``rpc_code`` and ``data``.
+    """
+
+    def __init__(self, mapped: DesktopError, rpc_code: int | None, data: Any) -> None:
+        super().__init__(mapped.code, mapped.message)
+        self.rpc_code = rpc_code
+        self.data = data
+
+
+#: How a sidecar says computer use is stopped. The last two are the person
+#: pausing it, or pressing Escape twice, on the sidecar's own overlay.
+_STOP_MARKERS = (
+    "kill-switch",
+    "actuation halted",
+    "actuation is disabled",
+    "paused by the person:",
+    "stopped by the person (escape twice)",
+)
+
+
 def map_mcp_error(message: str) -> DesktopError:
     """Translate a sidecar error string into a typed ``DesktopError``."""
     lower = message.casefold()
     if "expected the foreground window" in lower:
         return DesktopError("focus_mismatch", message)
-    if "kill-switch" in lower or "actuation halted" in lower or "actuation is disabled" in lower:
+    if any(marker in lower for marker in _STOP_MARKERS):
         return DesktopError("cu_killed", message)
     if "e20" in lower or "no computer-use backend" in lower:
         return DesktopError("e20", message)

@@ -144,6 +144,11 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "or one starting with ~. Empty is code-feed/ in the data folder. TST Desk only reads it.",
     "ComputerUseConfig.command": "Command for the computer-use sidecar. Empty is mock-only: "
     "no real pointer.",
+    "ComputerUseConfig.backend": "Which desktop server runs the desktop tools: tst-cu-mcp, or "
+    "deskdive to compare an outside one. With deskdive, an empty command runs deskdive mcp. "
+    "Restart to apply.",
+    "ComputerUseConfig.skip_unchanged_frames": "When the screen has not changed since the "
+    "model's last screenshot, send a short note instead of the same image again.",
     "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own, in "
     "the side panel; playwright is headless Chromium, if installed; mock is for tests.",
     "ComputerUseConfig.browser_asks": "Ask before each browser action (open, click, type, "

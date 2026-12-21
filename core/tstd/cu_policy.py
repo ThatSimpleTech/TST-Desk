@@ -140,6 +140,9 @@ def save_cu_policy(policy: CuPolicy, path: Path | None = None) -> None:
     }
     if killswitch.get("stop_file"):
         body["killswitch"] = {"stop_file": killswitch["stop_file"]}
+    # The person-takes-over switches are tst-cu-mcp's own; kept as written.
+    if "takeover" in existing:
+        body["takeover"] = existing["takeover"]
     fd, tmp = tempfile.mkstemp(dir=target.parent, prefix=".config.", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:

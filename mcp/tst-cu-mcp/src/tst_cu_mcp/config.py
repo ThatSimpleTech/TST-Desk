@@ -35,6 +35,10 @@ class Config:
     # background: AX-tree tools, no pointer. full_control: screenshot + click.
     mode: CuMode = "background"
     unhide_on_finish: bool = True
+    # The person's own mouse or keyboard pauses a driving agent (takeover).
+    takeover_enabled: bool = True
+    # Escape twice within 350 ms stops it.
+    takeover_double_escape: bool = True
 
 
 def _default_config_path() -> Path:
@@ -92,6 +96,10 @@ def save_config(cfg: Config, path: Path | None = None) -> None:
             "denied_apps": list(cfg.denied_apps),
             "unhide_on_finish": cfg.unhide_on_finish,
         },
+        "takeover": {
+            "enabled": cfg.takeover_enabled,
+            "double_escape": cfg.takeover_double_escape,
+        },
     }
     if cfg.stop_file:
         body["killswitch"] = {"stop_file": cfg.stop_file}
@@ -122,6 +130,9 @@ def load_config(path: Path | None = None) -> Config:
     killswitch = raw.get("killswitch") or {}
     overlay = raw.get("overlay") or {}
     scoping = raw.get("scoping") or {}
+    takeover = raw.get("takeover") or {}
+    if not isinstance(takeover, dict):
+        takeover = {}
     return Config(
         actuation_enabled=_actuation_flag(actuation.get("enabled", True), target),
         stop_file=killswitch.get("stop_file"),
@@ -133,7 +144,16 @@ def load_config(path: Path | None = None) -> Config:
         unhide_on_finish=_bool_flag(
             scoping.get("unhide_on_finish", True), target, "scoping.unhide_on_finish"
         ),
+        takeover_enabled=_on_unless_off(takeover.get("enabled", True)),
+        takeover_double_escape=_on_unless_off(takeover.get("double_escape", True)),
     )
+
+
+def _on_unless_off(value: object) -> bool:
+    """A safety switch that only a clear false turns off; anything unclear leaves it on."""
+    if isinstance(value, str):
+        return value.strip().lower() not in _FLAG_FALSE
+    return value is not False
 
 
 def _string_tuple(value: object) -> tuple[str, ...]:

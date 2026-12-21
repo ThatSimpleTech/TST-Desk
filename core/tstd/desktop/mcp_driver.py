@@ -14,7 +14,7 @@ from typing import Any, TypeVar
 
 from ..cu_agents import CuAgent, current_cu_agent
 from .permissions import parse_mcp_permissions_result
-from .protocol import DesktopError
+from .protocol import DesktopError, unchanged_screenshot
 from .stdio_mcp import StdioMcpClient, map_mcp_error
 
 LIVE_PLATFORMS = frozenset({"darwin", "win32", "linux"})
@@ -55,6 +55,11 @@ class McpDesktopDriver:
         self._agent_lock = asyncio.Lock()
         # CU-10: the last screenshot's pixel size and the screen region it covered.
         self._frame: dict[str, Any] | None = None
+        # Skip unchanged frames: the sidecar's last frame_id, the model's last
+        # image (frame_id, display), and whether the sidecar takes since_id.
+        self._last_frame_id: int | None = None
+        self._shown: tuple[int | None, int | None] | None = None
+        self._since_ok = True
         self._announced: tuple[str, str] | None = None
         self._colors: dict[str, str] = {}
 
@@ -128,15 +133,45 @@ class McpDesktopDriver:
             return {"all_granted": False, "timed_out": True}
         return parse_mcp_permissions_result(result)
 
-    async def screenshot(self, display: int | None = None) -> str:
+    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
         # Capture is allowed on a live path even when the kill-switch is on.
         self._refuse_if_no_live_path()
         arguments: dict[str, Any] = {}
         if display is not None:
             arguments["display"] = display
-        result = await self._client.call_tool(MCP_TOOLS["screenshot"], arguments)
+        since = self._since_for(display) if unchanged_ok else None
+        if since is not None:
+            arguments["since_id"] = since
+        try:
+            result = await self._client.call_tool(MCP_TOOLS["screenshot"], arguments)
+            _content_blocks(result)
+        except DesktopError as exc:
+            if since is None or not _rejects_since(exc):
+                raise
+            # An older sidecar that refuses the argument: never send it again.
+            self._since_ok = False
+            since = None
+            del arguments["since_id"]
+            result = await self._client.call_tool(MCP_TOOLS["screenshot"], arguments)
+        meta = _meta_of(result)
+        if since is not None and meta.get("status") == "unchanged" and not _has_image(result):
+            # The model's last image still holds, and so does its coordinate frame.
+            return unchanged_screenshot(since)
         self._frame = _frame_of(result)
-        return _screenshot_json(result)
+        frame_id = meta.get("frame_id")
+        self._last_frame_id = frame_id if isinstance(frame_id, int) else None
+        if unchanged_ok:
+            self._shown = (self._last_frame_id, display)
+        return _screenshot_json(result, self._last_frame_id if unchanged_ok else None)
+
+    def _since_for(self, display: int | None) -> int | None:
+        """The frame to compare against: the model's last image, if still the sidecar's last."""
+        if not self._since_ok or self._shown is None:
+            return None
+        frame_id, shown_display = self._shown
+        if frame_id is None or frame_id != self._last_frame_id or display != shown_display:
+            return None
+        return frame_id
 
     async def move(self, x: float, y: float, expect_window: str | None = None) -> str:
         self._refuse_if_no_live_path()
@@ -283,15 +318,44 @@ def _frame_of(result: Any) -> dict[str, Any] | None:
     return None
 
 
-def _screenshot_json(result: Any) -> str:
+def _screenshot_json(result: Any, frame: int | None = None) -> str:
     """Pull a PNG out of an MCP ``tools/call`` result."""
     content = _content_blocks(result)
     for block in content:
         if not isinstance(block, dict):
             continue
         if block.get("type") == "image" and isinstance(block.get("data"), str):
-            return json.dumps({"png_base64": block["data"]})
+            body: dict[str, Any] = {"png_base64": block["data"]}
+            if frame is not None:
+                body["frame"] = frame
+            return json.dumps(body)
     raise map_mcp_error(f"screenshot returned no image: {result!r}")
+
+
+def _meta_of(result: Any) -> dict[str, Any]:
+    """The first JSON object among the result's text blocks, or empty."""
+    for block in _content_blocks(result):
+        if not isinstance(block, dict) or block.get("type") != "text":
+            continue
+        try:
+            meta = json.loads(str(block.get("text", "")))
+        except json.JSONDecodeError:
+            continue
+        if isinstance(meta, dict):
+            return meta
+    return {}
+
+
+def _has_image(result: Any) -> bool:
+    return any(
+        isinstance(block, dict) and block.get("type") == "image"
+        for block in _content_blocks(result)
+    )
+
+
+def _rejects_since(exc: DesktopError) -> bool:
+    """A sidecar from before ``since_id`` refusing it as an unknown argument."""
+    return "since_id" in exc.message or getattr(exc, "rpc_code", None) == -32602
 
 
 def _hit_json(result: Any) -> dict[str, Any]:

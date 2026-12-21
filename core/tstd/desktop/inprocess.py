@@ -15,7 +15,7 @@ import os
 from typing import Any
 
 from ..cu_agents import CuAgent
-from .protocol import DesktopError
+from .protocol import DesktopError, unchanged_screenshot
 
 _STOP_ENV = "TST_CU_MCP_STOP"
 # Match standard 1568px VLM capture edge so UI text stays crisp and readable.
@@ -44,6 +44,9 @@ class InProcessDesktopDriver:
         self.platform = "linux"
         # CU-10: (region points, image width, image height) of the last screenshot.
         self._frame: tuple[tuple[int, int, int, int], int, int] | None = None
+        # The model's last image (display, PNG bytes) and its frame number.
+        self._shown: tuple[int | None, bytes] | None = None
+        self._shown_frame = 0
 
     def set_killed(self, killed: bool) -> None:
         self.killed = bool(killed)
@@ -72,7 +75,7 @@ class InProcessDesktopDriver:
         except Exception:
             return
 
-    async def screenshot(self, display: int | None = None) -> str:
+    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
         from tst_cu_mcp.capture import capture
 
         try:
@@ -83,13 +86,20 @@ class InProcessDesktopDriver:
             raise _map_error(exc) from exc
         # CU-10: the model answers in this image's pixels; keep what maps them.
         self._frame = (result.region_points, result.image_px_width, result.image_px_height)
-        return json.dumps(
-            {
-                "png_base64": base64.b64encode(result.png_bytes).decode("ascii"),
-                "width": result.image_px_width,
-                "height": result.image_px_height,
-            }
-        )
+        png = bytes(result.png_bytes)
+        body: dict[str, Any] = {
+            "png_base64": base64.b64encode(png).decode("ascii"),
+            "width": result.image_px_width,
+            "height": result.image_px_height,
+        }
+        if unchanged_ok:
+            # Same display, same bytes as the model's last image: nothing new to show.
+            if self._shown == (display, png):
+                return unchanged_screenshot(self._shown_frame)
+            self._shown = (display, png)
+            self._shown_frame += 1
+            body["frame"] = self._shown_frame
+        return json.dumps(body)
 
     def _to_points(self, x: float, y: float) -> tuple[float, float]:
         """A point in the last screenshot's pixels as a global logical point (CU-10)."""

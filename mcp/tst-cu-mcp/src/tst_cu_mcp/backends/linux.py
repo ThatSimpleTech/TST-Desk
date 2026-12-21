@@ -12,8 +12,10 @@ without opening a Display. The backend still constructs without OS calls.
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from typing import Any
 
+from tst_cu_mcp import takeover
 from tst_cu_mcp.backends.base import Rect
 from tst_cu_mcp.backends.linux_keys import (
     KEYCODES,
@@ -111,6 +113,25 @@ def order_displays(
     ]
 
 
+def _tap(keysyms: Sequence[int]) -> None:
+    """Press *keysyms* in order, then release them in reverse.
+
+    Whatever is down is released even when the press is cut short, by the
+    person taking over or by a key the keymap lacks.
+    """
+    from tst_cu_mcp.backends import linux_x11
+
+    down: list[int] = []
+    try:
+        for sym in keysyms:
+            takeover.checkpoint()
+            linux_x11.press_keysym(sym, down=True)
+            down.append(sym)
+    finally:
+        for sym in reversed(down):
+            linux_x11.press_keysym(sym, down=False)
+
+
 class LinuxBackend:
     """X11 eyes and hands."""
 
@@ -139,35 +160,24 @@ class LinuxBackend:
         from tst_cu_mcp.backends import linux_x11
 
         self.move_mouse(x, y)
+        takeover.checkpoint()
         linux_x11.click_button(BUTTONS[button], count)
 
     def type_text(self, text: str) -> None:
         require_native_x11()
-        from tst_cu_mcp.backends import linux_x11
 
         for ch in text:
             keysym, needs_shift = char_to_keysym(ch)
-            if needs_shift:
-                linux_x11.press_keysym(XK_SHIFT_L, down=True)
-            linux_x11.press_keysym(keysym, down=True)
-            linux_x11.press_keysym(keysym, down=False)
-            if needs_shift:
-                linux_x11.press_keysym(XK_SHIFT_L, down=False)
+            _tap((XK_SHIFT_L, keysym) if needs_shift else (keysym,))
 
     def parse_key_combo(self, combo: str) -> tuple[tuple[int, ...], int]:
         return parse_key_combo(combo)
 
     def press_keys(self, combo: str) -> None:
         require_native_x11()
-        from tst_cu_mcp.backends import linux_x11
 
         mod_syms, base = parse_key_combo(combo)
-        for sym in mod_syms:
-            linux_x11.press_keysym(sym, down=True)
-        linux_x11.press_keysym(base, down=True)
-        linux_x11.press_keysym(base, down=False)
-        for sym in reversed(mod_syms):
-            linux_x11.press_keysym(sym, down=False)
+        _tap((*mod_syms, base))
 
     def scroll(self, dx: int, dy: int) -> None:
         require_native_x11()

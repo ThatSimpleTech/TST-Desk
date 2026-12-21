@@ -10,11 +10,17 @@ safety net. Actuation is refused if any of these hold:
 
 Every public actuation function calls :func:`ensure_actuation_allowed` first, so
 dropping the stop-file (or ``touch``-ing it) halts input immediately.
+
+The stop-file may hold one line saying why it exists. Takeover writes
+:data:`PAUSED_REASON` or :data:`STOPPED_REASON` there, and the refusal then
+tells the model the person did it. Any other content reads as a plain stop.
 """
 
 from __future__ import annotations
 
 import os
+import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 from tst_cu_mcp.config import Config
@@ -23,6 +29,27 @@ STOP_ENV = "TST_CU_MCP_STOP"
 STOP_FILE_ENV = "TST_CU_MCP_STOP_FILE"
 DEFAULT_STOP_FILE = Path.home() / ".tst-cu-mcp" / "STOP"
 _TRUTHY = {"1", "true", "yes", "on"}
+
+
+#: Stop-file reasons written by takeover (the person's own input).
+PAUSED_REASON = "paused: the person used the mouse or keyboard"
+STOPPED_REASON = "stopped: the person pressed Escape twice"
+
+_RESUME = "It resumes when they press Resume in TST Desk."
+_END = "End the desktop task and tell them what you were doing."
+#: What the model reads for each reason: before an action, and when one is cut short.
+_MESSAGES = {
+    PAUSED_REASON: (
+        f"Paused by the person: they used the mouse or keyboard. Nothing was done. {_RESUME}",
+        "Paused by the person: they used the mouse or keyboard while this action ran, "
+        f"so it stopped partway. {_RESUME}",
+    ),
+    STOPPED_REASON: (
+        f"Stopped by the person (Escape twice). {_END}",
+        "Stopped by the person (Escape twice) while this action ran, "
+        f"so it stopped partway. {_END}",
+    ),
+}
 
 
 class KillSwitchEngaged(RuntimeError):
@@ -134,8 +161,62 @@ def ensure_actuation_allowed() -> None:
     if path.exists():
         notify_blocked()
         raise KillSwitchEngaged(
-            f"actuation halted by kill-switch stop-file {path}; delete it to resume"
+            person_message(stop_reason(path))
+            or f"actuation halted by kill-switch stop-file {path}; delete it to resume"
         )
+
+
+def stop_reason(path: Path | None = None) -> str | None:
+    """The stop-file's first line, or None when it is absent, empty or unreadable."""
+    target = path if path is not None else stop_file_path()
+    try:
+        with target.open("r", encoding="utf-8", errors="replace") as handle:
+            line = handle.readline(200).strip()
+    except OSError:
+        return None
+    return line or None
+
+
+def person_message(reason: str | None, *, partway: bool = False) -> str | None:
+    """The model-facing text for a takeover reason; None for any other content.
+
+    Only the known reasons map: the file can be written by anyone, so its
+    text never reaches the model as-is.
+    """
+    messages = _MESSAGES.get(reason or "")
+    if messages is None:
+        return None
+    return messages[1] if partway else messages[0]
+
+
+def engage_stop(reason: str, *, replace: bool = False) -> Path:
+    """Create the stop-file holding *reason*.
+
+    An existing stop-file is kept as it is unless *replace* is set, so a
+    pause never overwrites a Stop. With *replace* the new file is swapped in
+    whole, so the file never disappears in between.
+    """
+    path = stop_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = f"{reason}\n"
+    if replace:
+        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".STOP.", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(line)
+            Path(tmp).replace(path)
+        except Exception:
+            with suppress(OSError):
+                Path(tmp).unlink()
+            raise
+        return path
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+    except FileExistsError:
+        return path
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(line)
+    return path
 
 
 def ensure_capture_allowed() -> None:

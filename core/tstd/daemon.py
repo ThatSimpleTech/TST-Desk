@@ -1642,7 +1642,7 @@ class Daemon:
         # Shared across sessions so the kill-switch is process-wide.
         # Empty computer_use.command is the mock; a command is stdio MCP.
         self.desktop_driver: DesktopDriver = desktop_driver_from_config(
-            self.config, self.cu_indicators
+            self.config, self.cu_indicators, person_away=self.ws_server.everyone_elsewhere
         )
         # Element-level desktop tools (TD-5220); None while the feature is
         # off. Built once, like the driver above: a change needs a restart.
@@ -6992,6 +6992,7 @@ class Daemon:
             ax_driver=self.ax_driver,
             browser_logins=self.browser_logins,
             browser_site_grants=self.browser_site_grants,
+            skip_unchanged_frames=self.config.computer_use.skip_unchanged_frames,
         )
         from .tools.plugins import bind_plugin_handlers
 

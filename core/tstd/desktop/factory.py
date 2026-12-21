@@ -3,18 +3,21 @@
 Empty ``computer_use.command`` is mock-only in checkout/CI. Packaged
 Linux runs the X11/Wayland backends in-process (TD-1727). Packaged
 macOS/Windows still spawn ``tstd --cu-mcp``. A non-empty command is
-stdio argv for ``mcp/tst-cu-mcp``.
+stdio argv for ``mcp/tst-cu-mcp``. ``computer_use.backend: deskdive``
+spawns DeskDive instead: the command if set, else ``deskdive mcp``.
 """
 
 from __future__ import annotations
 
 import shlex
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from .ax_cli import AgentDesktopCli, bundled_binary, resolve_binary
 from .ax_driver import AccessibilityDriver
+from .deskdive import DEFAULT_ARGV, DeskDiveDesktopDriver
 from .mcp_driver import McpDesktopDriver
 from .mock import MockDesktopDriver
 from .protocol import DesktopDriver
@@ -64,10 +67,15 @@ def driver_for_command(
 
 
 def desktop_driver_from_config(
-    config: ModelConfig, cu_prefs: CuIndicatorPrefs | None = None
+    config: ModelConfig,
+    cu_prefs: CuIndicatorPrefs | None = None,
+    person_away: Callable[[], bool] | None = None,
 ) -> DesktopDriver:
+    """The process-wide driver. ``person_away`` is only for DeskDive's confirm text."""
     command: str | list[str] = config.computer_use.command
     argv = argv_from_command(command)
+    if config.computer_use.backend == "deskdive":
+        return DeskDiveDesktopDriver(argv or list(DEFAULT_ARGV), person_away=person_away)
     if not argv and _linux_inprocess():
         from .inprocess import InProcessDesktopDriver
 

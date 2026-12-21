@@ -1,6 +1,7 @@
 """Desktop computer-use drivers for tstd (TD-3301)."""
 
 from .ax_driver import AccessibilityDriver
+from .deskdive import DeskDiveDesktopDriver
 from .factory import (
     accessibility_driver_from_config,
     argv_from_command,
@@ -26,6 +27,7 @@ __all__ = [
     "SCREEN_RECORDING_URL",
     "TINY_PNG",
     "AccessibilityDriver",
+    "DeskDiveDesktopDriver",
     "DesktopDriver",
     "DesktopError",
     "McpDesktopDriver",

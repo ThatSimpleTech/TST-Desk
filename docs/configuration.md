@@ -122,7 +122,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `local_servers` | list of `{ name, base_url }` | Ollama, LM Studio, vLLM and llama.cpp on their usual ports | Servers on this computer that **Find models on this computer** in the "Add a model" walkthrough asks for `/models`, only when the user clicks it (TD-5180). Each `base_url` must be loopback (`127.0.0.1`, `::1`, `localhost`); anything else fails the load. No key is sent, proxy settings are ignored, and nothing is written until the user picks a model. Add your own server's port, or set `[]` to turn the search off. Omitted in an older user copy is filled from the shipped file at load. |
 | `search` | mapping | see below | Destination for the `web_search` tool. Omitted in an older user copy is filled from the shipped file at load. |
 | `embeddings` | mapping | see below | Local embeddings sidecar for memory ranking, off unless `enabled: true`. Omitted in an older user copy is filled from the shipped file at load. Empty `base_url` disables the client. Empty `command` is attach-only — the host never spawns on `base_url` alone. |
-| `computer_use` | mapping | see below | Desktop computer-use sidecar, and the browser the model drives. Omitted in an older user copy is filled from the shipped file at load. Empty `command` is mock-only — the daemon never spawns `mcp/tst-cu-mcp`. Empty `grounding.base_url` leaves click targeting on the intended (x, y). |
+| `computer_use` | mapping | see below | Desktop computer-use sidecar, and the browser the model drives. Omitted in an older user copy is filled from the shipped file at load. Empty `command` is mock-only — the daemon never spawns `mcp/tst-cu-mcp` (with `backend: deskdive` it runs `deskdive mcp`). Empty `grounding.base_url` leaves click targeting on the intended (x, y). |
 | `session` | mapping | see below | On-disk session event-log window. Omitted in an older user copy is filled from the shipped file at load. Zero is invalid, not unbounded. |
 | `clear_tool_results` | mapping | see below | Clear stale tool results before whole turns are compacted (TD-5115). Omitted in an older user copy is filled from the shipped file at load, which turns it on. |
 | `compaction` | mapping | see below | How compaction writes its summary and what it brings back (TD-5128): a worker-written structured summary, written ahead in the background, and the recent files read again. Omitted in an older user copy is filled from the shipped file at load, which turns the worker summary on. A config with the block but no `summary` key is `extractive`. |
@@ -296,7 +296,8 @@ background app-scoped tools (`list_apps`, `ui_snapshot`, `ui_action`,
 `launch_app`) that do not take the pointer (TD-4829). Empty `command`
 is the in-process mock (CI, no display). A non-empty value is the argv
 for `mcp/tst-cu-mcp` over stdio — the daemon owns the child and does
-not bind a socket. Linux X11 is a live path (TD-2001): first-run
+not bind a socket. `backend: deskdive` runs DeskDive there instead (see
+[Comparing with DeskDive](#comparing-with-deskdive)). Linux X11 is a live path (TD-2001): first-run
 onboarding is the same kind of honesty as Windows (no grant dialog). A
 Wayland session is unsupported (TD-2002); `health` reports
 `supported: false` and `session_type: "wayland"`.
@@ -309,6 +310,16 @@ exists, including ones TST Desk did not start, and the host's
 `cu-agent.sock` refuses too. Capture keeps working. Resume removes it. A
 stop-file created by another tool shows in TST Desk as stopped within a
 second (TD-5223).
+
+**Taking over** (Linux X11). While an agent drives the pointer or keyboard
+(from an action until 30 s after the last one), the person's own mouse move
+past 6 px, click, wheel or key press creates the same stop-file with the line
+`paused: the person used the mouse or keyboard`, and Escape twice within
+350 ms writes `stopped: the person pressed Escape twice`. The model is told
+the person paused or stopped it; Resume carries on as usual. Two keys in
+`~/.tst-cu-mcp/config.yaml` turn the parts off: `takeover.enabled` and
+`takeover.double_escape` (both default `true`). Settings → Computer use keeps
+them as they are when it saves.
 
 Settings → Computer use (TD-4830) writes `~/.tst-cu-mcp/config.yaml`
 (or `$TST_CU_MCP_CONFIG`): `actuation.enabled`, `mode` (`background` or
@@ -419,7 +430,9 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. |
+| `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. With `backend: deskdive`, empty runs `deskdive mcp` from `PATH`. |
+| `backend` | `tst-cu-mcp` or `deskdive` | `tst-cu-mcp` | Which desktop server runs the `desktop_*` tools: TST Desk's own, or DeskDive, an outside one, for comparing the two. See [Comparing with DeskDive](#comparing-with-deskdive). Read at start. |
+| `skip_unchanged_frames` | bool | `true` | When a screenshot finds the screen the same as in the model's last one, the model gets a short note ("The screen has not changed since your last screenshot (frame N); no new image.") instead of the same image again. Works with both backends. A chat reads it when it opens. |
 | `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
 | `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
@@ -427,6 +440,78 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 | `stop_shortcut` | string | `Ctrl+Alt+Super+Period` | System-wide shortcut that stops computer use on the whole machine, even while TST Desk is in the background (TD-5224): ⌃⌥⌘. on macOS, Ctrl+Alt+Super+. elsewhere. It creates the same stop-file as the title-bar Stop, so every computer-use client halts. It only engages: resume is a click in TST Desk, because an agent can press key combos. Modifiers `Ctrl`, `Alt`/`Option`, `Super`/`Cmd`, `Shift` joined with `+`, then one key (`Period`, `F12`, `KeyS`, …). Empty turns it off. Read at launch. Not available in a Wayland session. |
 | `local_worker_preset` | string | *empty* | After this session has used a `desktop_` or `browser_` tool, the worker *client* uses that named preset's worker tier (loopback URL + optional slug). Brain stays on the active preset. Empty never remaps. The name is a preset key, not a model slug. Lead-turns, `set_tier`, and escalation are unchanged. |
 | `max_prompt_images` | int ≥ -1 | `-1` | How many `image_url` parts a completion may keep; `-1` is unlimited. Oldest images (screenshots, and images `fs_read` returned) are dropped first. `1` matches gateway-model (`--limit-mm-per-prompt image:1`). After a host refuses a request as too big, this cap stays as set: the session instead learns how many bytes of images that host took and fits later requests to it, making the oldest images smaller (long side 1280 px, JPEG) before it drops any, and it never drops the newest two (TD-5456, TD-5480). It also caps the page images one PDF read returns (at most 5), and `0` makes `fs_read` treat every tier as text-only (TD-5130). |
+
+#### Comparing with DeskDive
+
+`backend: deskdive` runs the desktop tools on
+[DeskDive](https://github.com/lymvista/DeskDive) (MIT OR Apache-2.0), an
+outside open-source computer-use MCP server, so the two can be compared on
+the same task. TST Desk does not ship it: install DeskDive yourself. The
+daemon starts `deskdive mcp` as its child over stdio, as it does tst-cu-mcp,
+and nothing listens on a socket. A change takes effect when the daemon
+restarts.
+
+<!-- verify: model -->
+```yaml
+computer_use:
+  backend: deskdive
+```
+
+When TST Desk cannot find `deskdive` on its `PATH` (an app started from the
+Dock or Finder sees a short one), give the full path:
+
+<!-- verify: model -->
+```yaml
+computer_use:
+  backend: deskdive
+  command: /usr/local/bin/deskdive mcp
+```
+
+Back to TST Desk's own server (the default; `command` empty uses the
+bundled one, as before):
+
+<!-- verify: model -->
+```yaml
+computer_use:
+  backend: tst-cu-mcp
+```
+
+Turn off skipping unchanged screenshots, for example to compare runs with
+and without it:
+
+<!-- verify: model -->
+```yaml
+computer_use:
+  skip_unchanged_frames: false
+```
+
+How the tools map onto DeskDive:
+
+- A screenshot is DeskDive's capture, at most 1568 px on the long side like
+  tst-cu-mcp's, turned from JPEG into PNG. `display` picks the monitor in
+  the order DeskDive lists them; without it DeskDive captures its default,
+  the whole desktop.
+- Points are pixels of the last screenshot, as with tst-cu-mcp. A point
+  before any screenshot is refused. Scrolling is up and down only, at `x`,
+  `y` or where the pointer was last seen.
+- Key names are the same as with tst-cu-mcp: `cmd` is Command on macOS and
+  Ctrl elsewhere, and `delete` is the key that erases to the left.
+- `expect_window` is checked against the window in front in a fresh DeskDive
+  capture, right before the action.
+- DeskDive keeps its own checks. When it holds an action until someone at
+  that computer's screen presses Confirm, the model is told the action has
+  not run and not to send it again; when everyone using TST Desk is on a
+  phone or another computer, it is told nobody may be there to press it.
+  When DeskDive is paused, stopped, taking a typed command or busy with
+  another controller, nothing is done and the model is told why and to tell
+  you.
+- TST Desk's Stop, the Settings → Computer use switch and the denied-apps
+  check on the app in front apply as usual. The checks that live inside
+  tst-cu-mcp do not: a denied app's window behind the front one, and
+  blacking out denied windows in screenshots. DeskDive does not read the
+  stop-file, so Stop halts what TST Desk sends it, not DeskDive itself.
+  DeskDive draws its own overlay instead of the ring and cursors, asks for
+  its own screen and input permissions, and has no hit test for Design mode.
 
 #### `computer_use.grounding`
 

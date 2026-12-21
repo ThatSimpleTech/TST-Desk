@@ -16,7 +16,7 @@ from typing import Any
 from mcp.server import MCPServer
 from mcp.types import ContentBlock, ImageContent, TextContent
 
-from tst_cu_mcp import input_control, waiting
+from tst_cu_mcp import frames, input_control, waiting
 from tst_cu_mcp._version import __version__
 from tst_cu_mcp.capture import DEFAULT_MAX_LONG_EDGE, capture, parse_region_dict
 from tst_cu_mcp.coordinates import resolve_point
@@ -217,6 +217,8 @@ def build_server() -> MCPServer:
             "a corner. `max_long_edge` bounds the returned image's longer side. The "
             "returned text block carries coordinate metadata: click/move coordinates "
             "must be given in the RETURNED IMAGE's pixel space (origin top-left). "
+            "Pass `since_id` (the last screenshot's frame_id): if the screen has not "
+            'changed, only the metadata comes back, with "status": "unchanged". '
             + _permission_hint()
             + AFTER_NOTE
         ),
@@ -227,6 +229,7 @@ def build_server() -> MCPServer:
         region: dict[str, int] | None = None,
         max_long_edge: int = DEFAULT_MAX_LONG_EDGE,
         after_ms: AfterMs = 0,
+        since_id: int | None = None,
     ) -> list[ContentBlock]:
         # Bound before the wait so an illegal after_ms never captures.
         pause(bound_ms(after_ms, name="after_ms"))
@@ -236,13 +239,17 @@ def build_server() -> MCPServer:
             region=region_tuple,
             max_long_edge=max_long_edge,
         )
+        metadata, unchanged = frames.observe(result, max_long_edge=max_long_edge, since_id=since_id)
+        text = TextContent(type="text", text=json.dumps(metadata))
+        if unchanged:
+            return [text]
         return [
             ImageContent(
                 type="image",
                 data=base64.b64encode(result.png_bytes).decode("ascii"),
                 mime_type="image/png",
             ),
-            TextContent(type="text", text=json.dumps(result.metadata())),
+            text,
         ]
 
     _COORD_HELP = (
