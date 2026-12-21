@@ -23094,3 +23094,64 @@ and a resident DeskDive (one shared session) is left for the person to resume th
 Escape twice stops computer use any time tst-cu-mcp runs, not only while an agent drives; the
 owner chose it knowing it watches key presses all the time, and that Escape twice in any app (two
 dialogs, vim) then needs Resume. While no agent drives, only key events are selected.
+
+
+## 2026-12-21 — TD-5492..TD-5504: results a model can trust, and no silent chats (Class B)
+
+**Decision (TD-5493):** a batch edit applies every edit that matches and names the ones that did
+not, with the closest text and its line. The result is a success whose first line is a warning with
+the counts, since files did change; when no edit matches it is an error and nothing is written. Four
+of five edits landing and one being resent costs less than resending all five.
+
+**Decision (TD-5494):** a call under a name other harnesses use (`read`, `bash`, `file_path`) is
+given its real name before anything looks at it: approval rules, hooks, the log and the
+conversation all see the real one, so an alias can never get around a rule. An argument that is
+unknown and has no alias is still an error, and now names the good ones.
+
+**Decision (TD-5495):** a long command output is cut in the middle, keeping more of the end, and
+error output has its own share. All of it, with secrets removed, goes to a file in the session's
+own folder that the read tools may open. That file has no size limit, and
+TST Desk does not delete it. The stuck guard ignores the random part of that file's name.
+
+**Decision (TD-5496):** a reply's tool calls run in the order the model gave them. Neighbouring
+calls that only read still run together; a read after a write waits for it. So the goal check no
+longer sorts reads ahead of edits.
+
+**Decision (TD-5497):** a read, listing, search or fetch that failed is an error, not a success
+whose text says it failed. In the audit log such a call is `error`, never `refused`: `refused`
+means a rule or a person said no.
+
+**Decision (TD-5498):** a reply cut at the output limit is told once to go on, at the larger limit
+the thinking retry already uses, which is one more model call. `provider_retry.max_retries: 0`
+turns it off, as it does the other retries.
+
+**Decision (TD-5499):** a command reads end of file instead of the engine's own input. The shell
+stays `/bin/sh`, and the tool's text says so. In bash, `compgen -C` and `mapfile -C` run a string
+as a command and the approval scanner does not read them, so a switch would let a command past a
+"never" rule on Debian and Ubuntu.
+
+**Decision (TD-5500):** a poll of a job that is still running is neither a repeat nor progress. It
+leaves the streak where it is.
+
+**Decision (TD-5501):** a page is unpacked 64 KB at a time and reading stops at the limit, so the
+request asks for gzip or deflate only. The limit counts bytes of the unpacked page, so a page in a
+script of several bytes a character is cut sooner than when characters were counted.
+
+**Decision (TD-5502):** a helper of a contained session gets a container set up the same way for its
+own worktree, and a path under the container's own `/workspace` or `/tmp` is judged as what it is
+there. A misspelled key in the approval rules is an error that names the key. Until it is
+fixed the ask and never rules in that file hold and its auto rules do not load: a rule whose
+key could not be read must not widen what runs unasked, and dropping them all would lift a
+"never".
+
+**Decision (TD-5503):** every channel sends one alert when a chat pauses, with the reason, and none
+when the person pressed Stop. Email goes to the owner's own mailbox: always for a pause, and for an
+approval, question or plan only when the work is unattended, since a mailbox would otherwise fill
+with the owner's own clicks. With no channel on, the window says so beside the start button and
+the start goes ahead. A key no header can carry is `invalid_api_key`, not `auth_failed`, because no
+server has seen it, and the message gives the character's place and never the character.
+
+**Decision (TD-5504):** the window makes an id per message and the engine answers
+`user_message_accepted` once it is on disk; the same id again is only confirmed. The text is kept in
+the browser's own storage, files included, until then. An engine that does not know ids is never
+sent a second copy, since it would run it as a new message.
