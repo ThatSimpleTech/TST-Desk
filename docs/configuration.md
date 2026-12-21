@@ -268,6 +268,11 @@ has its `<` escaped as `&lt;`, so the page cannot end the wrapper early.
 Each call is still a `web_fetch` the classifier and your policy judge,
 cached or not.
 
+`web_fetch` opens `localhost` and addresses on your own network when the
+call names them, so the agent can look at a dev server. It refuses
+link-local addresses (`169.254.x.x`), cloud metadata hosts, and any other
+name or redirect that leads to this computer.
+
 ### `embeddings`
 
 Memory ranking (TD-2202). Off unless `enabled` is `true` (ENT2-03): when
@@ -4134,6 +4139,15 @@ not its name. The tier that reads the result decides what comes back:
 | PNG, JPEG, GIF, WebP (up to 4 MB) | The image, as an image the model sees, after one line naming it | A refusal that says the model does not take images |
 | PDF | Page text under `── page N ──` markers. `page_images: true` adds images of the pages read (at most 5, and at most `computer_use.max_prompt_images`) | Page text; asking for page images says why there are none |
 | `.ipynb` (nbformat 4) | Each cell's source, then its stream, result and error outputs as text (colour codes stripped). Image and HTML-only outputs are named, not shown | Same |
+
+**What a list or a search left out is named (TD-5497).** `fs_list` shows folders with a
+trailing `/`. By name, folders come first, and a recursive list puts each folder above what is
+in it. An empty folder says it is empty, and one holding nothing but ignored folders says that.
+`fs_grep` ends a folder search with a note naming what it did not search, up to five names a
+reason: files over 2 MB, binary files, unreadable files, and ignored files and folders
+(`include_ignored: true` searches those). A file given as `path` is searched line by line at
+any size, up to the 30 second limit every search has. A read, list, search or fetch that
+fails is an error result, the red one in the window, not a success whose text says "Error".
 
 An image a tool returns (`fs_read`, a screenshot) is sent to the model in a user message right
 after that step's tool results, in the order the calls were made, each under a line naming its

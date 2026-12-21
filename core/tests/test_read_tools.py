@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from tests.refusals import refused
 from tests.test_dispatch import attach_auto_approver
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClass, DecisionClassifier
 from tstd.tools import (
@@ -79,24 +80,24 @@ class TestFsRead:
         assert out == "(no lines in range)"
 
     async def test_missing_file_reports_error(self, tmp_path: Path) -> None:
-        out = await fs_read(None, str(tmp_path / "nope.txt"))
+        out = await refused(fs_read(None, str(tmp_path / "nope.txt")))
         assert out.startswith("Error: file not found")
 
     async def test_directory_reports_error(self, tmp_path: Path) -> None:
-        out = await fs_read(None, str(tmp_path))
+        out = await refused(fs_read(None, str(tmp_path)))
         assert "is a directory" in out
 
     async def test_binary_file_refused(self, tmp_path: Path) -> None:
         f = tmp_path / "bin.dat"
         f.write_bytes(b"PK\x03\x04\x00\x00\x00\x00nul\x00\x00")
-        out = await fs_read(None, str(f))
+        out = await refused(fs_read(None, str(f)))
         assert "binary" in out.lower()
         assert "\x00" not in out  # never dumped
 
     async def test_encoding_error_handled_without_crash(self, tmp_path: Path) -> None:
         f = tmp_path / "legacy.txt"
         f.write_bytes(b"\xff\xfe\x80\x81 not utf8")
-        out = await fs_read(None, str(f))
+        out = await refused(fs_read(None, str(f)))
         assert "not valid UTF-8" in out
 
     async def test_large_file_truncated_with_totals(self, tmp_path: Path) -> None:
@@ -160,13 +161,13 @@ class TestFsList:
         assert out == "(no matches)"
 
     async def test_missing_directory_reports_error(self, tmp_path: Path) -> None:
-        out = await fs_list(None, str(tmp_path / "nope"))
+        out = await refused(fs_list(None, str(tmp_path / "nope")))
         assert out.startswith("Error: directory not found")
 
     async def test_file_path_reports_error(self, tmp_path: Path) -> None:
         f = tmp_path / "a.txt"
         f.write_text("a")
-        out = await fs_list(None, str(f))
+        out = await refused(fs_list(None, str(f)))
         assert "not a directory" in out
 
 
