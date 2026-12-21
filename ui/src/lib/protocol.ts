@@ -3570,6 +3570,9 @@ export interface CuKillState extends DaemonEvent {
   killed: boolean;
   /** CU-05: Stop held here, but the machine-wide stop-file could not be written. */
   file_error?: string | null;
+  /** Why, when the stop-file holds a known takeover line: "paused" (the person
+   *  used the mouse or keyboard) or "stopped" (Escape twice). Null: a plain stop. */
+  reason?: "paused" | "stopped" | null;
 }
 
 /** Computer-use episode open/close (TD-3407). Glow follows this tag. */

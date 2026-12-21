@@ -3535,7 +3535,8 @@
     "type": "cu_kill_state",
     "seq": 1,
     "killed": true,
-    "file_error": null
+    "file_error": null,
+    "reason": "paused"
   },
   "cu_session": {
     "type": "cu_session",

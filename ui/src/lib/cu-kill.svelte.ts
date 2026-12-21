@@ -8,6 +8,10 @@
 // TD-5223: the latch is machine-wide now (the tst-cu-mcp stop-file). A
 // `cu_kill_state` can arrive unasked, when another tool creates or removes
 // the file, or on connect while it exists; this store takes it the same way.
+//
+// While stopped, `reason` says why when tst-cu-mcp's takeover wrote the file:
+// the person used the mouse or keyboard, or pressed Escape twice. The daemon
+// sends only those two codes, never the file's text.
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import { notify } from "./notifications.svelte.js";
@@ -16,15 +20,33 @@ import type { DaemonEventUnion } from "./protocol";
 /** Sent by the host when the stop shortcut could not write the stop-file (CU-05). */
 export const STOP_FALLBACK_EVENT = "cu-stop-fallback";
 
+export type CuStopReason = "paused" | "stopped";
+
 export const cuKill = $state({
 	killed: false,
+	reason: null as CuStopReason | null,
 });
+
+const REASON_TEXT: Record<CuStopReason, string> = {
+	paused: "Paused: you used the mouse or keyboard",
+	stopped: "Stopped: you pressed Escape twice",
+};
+
+/** The one-line reason beside "CU stopped", or null for a plain stop. */
+export function stopReasonText(reason: CuStopReason | null): string | null {
+	return reason === null ? null : REASON_TEXT[reason];
+}
+
+function knownReason(reason: unknown): CuStopReason | null {
+	return reason === "paused" || reason === "stopped" ? reason : null;
+}
 
 let started = false;
 
 function reduce(event: DaemonEventUnion): void {
 	if (event.type === "cu_kill_state") {
 		cuKill.killed = event.killed;
+		cuKill.reason = event.killed ? knownReason(event.reason) : null;
 		// CU-05: Stop held in TST Desk; the machine-wide file did not.
 		if (event.killed && event.file_error) {
 			notify("cu:stop-file", {
@@ -79,5 +101,6 @@ export function setCuKill(killed: boolean): void {
 
 export function resetCuKill(): void {
 	cuKill.killed = false;
+	cuKill.reason = null;
 	started = false;
 }

@@ -1691,6 +1691,8 @@ class Daemon:
         # (every tst-cu-mcp client reads it); this is what the drivers and
         # the windows were last told.
         self._cu_killed = False
+        # Why, while stopped: a known takeover line in the file, else None.
+        self._cu_reason: cu_stopfile.StopReason | None = None
 
     def set_computer_use_killed(self, killed: bool, *, write_file: bool = True) -> None:
         """Stop or resume computer use, capture included (CU-07).
@@ -1705,6 +1707,7 @@ class Daemon:
             self.ax_driver.set_killed(killed)
         if not killed:
             self._cu_file_error = None
+            self._cu_reason = None
         if not write_file:
             return
         try:
@@ -1770,10 +1773,17 @@ class Daemon:
         while not self._shutdown_event.is_set():
             await asyncio.sleep(interval)
             try:
-                engaged = await asyncio.to_thread(cu_stopfile.stop_engaged)
+                engaged, reason = await asyncio.to_thread(cu_stopfile.stop_state)
             except OSError:
                 continue
             if engaged == self._cu_killed:
+                # Still stopped, but why changed: a pause became Escape twice,
+                # or the line landed after the file did.
+                if engaged and reason != self._cu_reason:
+                    self._cu_reason = reason
+                    await self.ws_server.broadcast(
+                        CuKillState(killed=True, reason=reason).model_dump_json()
+                    )
                 continue
             # CU-05: the file is missing because writing it failed, not
             # because someone cleared it: Stop stays on.
@@ -1783,7 +1793,10 @@ class Daemon:
                 "computer-use stop-file %s outside TST Desk", "engaged" if engaged else "cleared"
             )
             await self._apply_cu_kill(engaged, write_file=False)
-            await self.ws_server.broadcast(CuKillState(killed=engaged).model_dump_json())
+            self._cu_reason = reason
+            await self.ws_server.broadcast(
+                CuKillState(killed=engaged, reason=reason).model_dump_json()
+            )
 
     async def _build_client(self, tier_cfg: TierConfig) -> ProviderClient:
         """Build a client for *tier_cfg*'s endpoint.
@@ -3754,8 +3767,10 @@ class Daemon:
         )
         # TD-5223: a stop-file left from before (or made by another tool)
         # stops this daemon too, and later changes to it are followed.
-        if await asyncio.to_thread(cu_stopfile.stop_engaged):
+        engaged, reason = await asyncio.to_thread(cu_stopfile.stop_state)
+        if engaged:
             self.set_computer_use_killed(True, write_file=False)
+            self._cu_reason = reason
         self._tasks.append(asyncio.create_task(self._cu_stop_watch(), name="cu-stop-watch"))
         self._tasks.append(
             asyncio.create_task(self._code_feed.run(self._shutdown_event), name="code-feed")
@@ -6495,10 +6510,14 @@ class Daemon:
             killed = msg.killed or cu_stopfile.env_stop_engaged()
             if killed != msg.killed:
                 self.set_computer_use_killed(killed, write_file=False)
+            if killed:
+                self._cu_reason = await asyncio.to_thread(cu_stopfile.stop_reason)
             # Connection-scoped: the switch is process-wide, so this is
             # not written to any session log (TD-3404).
             return CuKillState(
-                killed=killed, file_error=self._cu_file_error if killed else None
+                killed=killed,
+                file_error=self._cu_file_error if killed else None,
+                reason=self._cu_reason if killed else None,
             ).model_dump_json()
 
         return None
@@ -9357,7 +9376,9 @@ class Daemon:
         if self._cu_killed:
             # TD-5223: a window that opens while stopped shows it at once.
             with contextlib.suppress(Exception):
-                await self.ws_server.push(connection, CuKillState(killed=True).model_dump_json())
+                await self.ws_server.push(
+                    connection, CuKillState(killed=True, reason=self._cu_reason).model_dump_json()
+                )
 
     async def _on_connection_closed(self, connection: Any) -> None:
         """Clean up all subscriptions for a disconnected client."""

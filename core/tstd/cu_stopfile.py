@@ -11,6 +11,10 @@ The path resolves exactly as ``tst_cu_mcp.safety.stop_file_path`` does:
 ``$TST_CU_MCP_STOP_FILE``, else ``~/.tst-cu-mcp/STOP``. This module does
 not import that package (the daemon and the server do not share an
 install); the file shape is the contract, as for ``cu_policy``.
+
+The file may hold one line saying why it exists. tst-cu-mcp's takeover
+writes one of two known lines (``tst_cu_mcp.safety.PAUSED_REASON`` and
+``STOPPED_REASON``, mirrored below); anything else is a plain stop.
 """
 
 from __future__ import annotations
@@ -18,7 +22,7 @@ from __future__ import annotations
 import os
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -27,6 +31,15 @@ from .cu_policy import cu_policy_path
 STOP_ENV = "TST_CU_MCP_STOP"
 STOP_FILE_ENV = "TST_CU_MCP_STOP_FILE"
 _TRUTHY = {"1", "true", "yes", "on"}
+
+#: The stop-file lines tst-cu-mcp's takeover writes (the person's own input).
+PAUSED_REASON = "paused: the person used the mouse or keyboard"
+STOPPED_REASON = "stopped: the person pressed Escape twice"
+
+StopReason = Literal["paused", "stopped"]
+# Only these exact lines map: anyone can write the file, so its text is
+# never passed on as-is.
+_REASONS: dict[str, StopReason] = {PAUSED_REASON: "paused", STOPPED_REASON: "stopped"}
 
 
 def _configured_stop_file(config: Path) -> str | None:
@@ -66,6 +79,26 @@ def stop_engaged(config: Path | None = None) -> bool:
     if env_stop_engaged():
         return True
     return stop_file_path(config).exists()
+
+
+def stop_reason(config: Path | None = None) -> StopReason | None:
+    """Why the stop-file exists: a known takeover line, else None.
+
+    Reads the first line the way ``tst_cu_mcp.safety.stop_reason`` does.
+    Absent, empty, unreadable or any other text is None (a plain stop).
+    """
+    try:
+        with stop_file_path(config).open("r", encoding="utf-8", errors="replace") as handle:
+            line = handle.readline(200).strip()
+    except OSError:
+        return None
+    return _REASONS.get(line)
+
+
+def stop_state() -> tuple[bool, StopReason | None]:
+    """Whether computer use is stopped, and why (None while not stopped)."""
+    engaged = stop_engaged()
+    return engaged, stop_reason() if engaged else None
 
 
 def engage(config: Path | None = None) -> Path:

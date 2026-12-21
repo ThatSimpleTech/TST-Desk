@@ -1988,6 +1988,11 @@ describe("Artifact messages match TypeScript types (TD-3201)", () => {
     expect("session_id" in m).toBe(false);
   });
 
+  it("cu_kill_state carries why it stopped as a code", () => {
+    const m = fixtures.cu_kill_state as CuKillState;
+    expect(m.reason).toBe("paused");
+  });
+
   it("cu_session is the open/close tag (TD-3407)", () => {
     const m = fixtures.cu_session as CuSession;
     expect(m.type).toBe("cu_session");

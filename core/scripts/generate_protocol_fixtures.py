@@ -2247,7 +2247,7 @@ FIXTURES = {
         seq=23,
     ),
     # TD-3404: process-wide kill-switch. Connection-scoped; no session_id.
-    "cu_kill_state": CuKillState(killed=True),
+    "cu_kill_state": CuKillState(killed=True, reason="paused"),
     # TD-3407: episode open/close. Session-scoped; it lives in the session log.
     "cu_session": CuSession(session_id="sess-1", active=True, seq=24),
     "focus_window": FocusWindow(reason="cu_session_closed"),
