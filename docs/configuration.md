@@ -3799,6 +3799,14 @@ mixed endings the lines a call doesn't touch keep theirs. A call that writes `\r
 gets exactly that, which is how it changes the endings on purpose. When `fs_write` had to
 convert, its result says which endings the file kept.
 
+When `fs_edit` gets several edits in one call and some don't match, the ones that do are
+written (TD-5493). The result starts with `WARNING: 2 of 5 edits were NOT applied (edits 2, 4)`
+and gives each one's reason: the closest text in the file with its line number, the lines an
+ambiguous target is on, or that only indentation, trailing space or a pasted line number is in
+the way. The file did change, so the call counts as a success: it gets its diff and checkpoint,
+and it counts as a file change for the progress guard. When no edit matches, the call fails
+and nothing is written.
+
 **Restore files to here** (TD-5125). Every message you sent offers it, in the window and on
 the phone. It puts back the files the agent changed after that message, from the session's
 checkpoint branch `tst/session/<id>`, and leaves the conversation as it is. First it shows each

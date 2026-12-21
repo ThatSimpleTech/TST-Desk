@@ -631,8 +631,10 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
                         "minItems": 1,
                         "maxItems": MAX_EDITS,
                         "description": "Several replacements in this file, applied in "
-                        "order; nothing is written if one fails. Use instead of "
-                        "old_string and new_string.",
+                        "order. If some don't match, the ones that match are written "
+                        "and the result names the others with the closest text, so "
+                        "send only those again. Use instead of old_string and "
+                        "new_string.",
                         "items": {
                             "type": "object",
                             "properties": {
