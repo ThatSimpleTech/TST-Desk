@@ -16632,3 +16632,22 @@ Found while checking TD-5478: "not sure", then the check (tests count as a chang
 `takeover.enabled` and `takeover.double_escape` in `~/.tst-cu-mcp/config.yaml` turn the parts off for comparison runs.
 
 **Size:** 5 · **Status:** Done (Linux X11)
+
+### TD-5489 — The window shows why computer use stopped
+
+- [x] When a takeover wrote the stop-file, the title bar shows one short line next to "CU stopped": "Paused: you used the mouse or keyboard" or "Stopped: you pressed Escape twice". Only those two exact lines map; a plain stop looks as before.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5490 — TST Desk's Stop also stops DeskDive
+
+- [x] Stop sends DeskDive `session_stop` once, and the first desktop call after Resume starts a fresh `deskdive mcp` (DeskDive cannot resume a stopped session over MCP). With a resident DeskDive, the model is told to resume it there.
+- [x] The stdio client starts its child under a lock, so two calls at once no longer start two children.
+
+**Size:** 2 · **Status:** Done
+
+### TD-5491 — Escape twice works any time
+
+- [x] On Linux X11, Escape twice within 350 ms stops computer use whether or not an agent is driving, from the moment tst-cu-mcp (or the packaged Linux driver) starts. While no agent drives, only key events are watched.
+
+**Size:** 1 · **Status:** Done (Linux X11)

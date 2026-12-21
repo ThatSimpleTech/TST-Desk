@@ -23084,3 +23084,13 @@ ended (the ring's linger), never for screenshots, reads or the background tools,
 keep using the computer then. On X11 the person's input is told from ours by device, as DeskDive
 does: our input comes through the XTEST devices. A person driving over x11vnc also comes through
 XTEST, so it does not pause the agent. Linux X11 only for now.
+
+**Decision (TD-5489, TD-5490, TD-5491, 2026-12-21, the owner's picks):** the title bar shows the
+takeover reason beside "CU stopped", mapped from the two known lines only, so the file's own text
+never reaches the window. TST Desk's Stop also sends DeskDive `session_stop`; DeskDive keeps resume
+away from MCP clients (`session_resume` only reads), so after Resume the driver replaces the child,
+and a resident DeskDive (one shared session) is left for the person to resume there: running
+`deskdive session resume` from TST Desk would also clear a stop the person made in DeskDive.
+Escape twice stops computer use any time tst-cu-mcp runs, not only while an agent drives; the
+owner chose it knowing it watches key presses all the time, and that Escape twice in any app (two
+dialogs, vim) then needs Resume. While no agent drives, only key events are selected.
