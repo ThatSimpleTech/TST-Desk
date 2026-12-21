@@ -16667,3 +16667,11 @@ In a comparison run, models that got "no new image" could not get the picture ba
 - [x] When the copy cannot be made, no path is reported.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5494 — Stop ends a listing
+
+- [x] Stopping the turn ends `fs_list` at once, as it does `fs_grep`, and the walk itself ends at its next folder. There is no time limit.
+
+A listing of a very large folder held a stopped turn until the walk finished.
+
+**Size:** 1 · **Status:** Done

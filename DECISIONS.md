@@ -23106,3 +23106,7 @@ reported. The alternative was to let the file tools read the session's folder in
 which would open a hole in the workspace wall, the shell sandbox and an autonomy run's container
 for one kind of file. The scratch folder is inside all three already. The window still reads the
 session's own file. The cost is a second copy of each picture in the workspace, ignored by git.
+
+**Decision (TD-5494):** `fs_grep` and `fs_list` share one helper (`tools/stoppable.py`) that returns
+when the turn is stopped and tells the thread to end. No time limit: a long listing is the
+person's to stop.
