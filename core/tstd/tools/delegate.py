@@ -50,6 +50,7 @@ from ..model_vision import takes_images
 from ..output_cap import (
     LENGTH_FINISH,
     cut_call_reply,
+    cut_text_note,
     log_output_cap,
     split_cut_calls,
     stub_call,
@@ -65,6 +66,7 @@ from ..provider import (
     ToolCall,
     complete_streamed,
 )
+from ..reply_retry import goes_on, text_cut
 from ..session import Session
 from ..worktree import SessionWorktree
 from .consult import _unless_stopped as unless_stopped
@@ -626,6 +628,8 @@ async def _child_loop(
     relay_decisions(child, parent, tag)
 
     last_text = ""
+    # The report so far, when its last reply was cut at the output cap.
+    cut_text = ""
     # The child's results go back to its tier: an image fs_read opens is
     # sent only if that tier takes images (TD-5130).
     max_images = runtime.config.computer_use.max_prompt_images
@@ -743,8 +747,10 @@ async def _child_loop(
         tool_calls = resp.message.tool_calls or []
         content = resp.message.content or ""
         if content.strip():
-            last_text = content
+            # A reply that goes on from a cut one makes one report with it.
+            last_text = f"{cut_text}\n{content}" if cut_text else content
             record.add("reply", content)
+        went_on, cut_text = bool(cut_text), ""
 
         # Stopped at max_output_tokens (TD-5008): a cut call is not run,
         # and goes back to the worker with empty arguments and a note.
@@ -760,7 +766,16 @@ async def _child_loop(
             )
 
         if not tool_calls and not cut:
-            return finish(content.strip() or last_text or "Worker finished with no summary.")
+            if text_cut(content, resp.finish_reason) and goes_on(
+                runtime.config.provider_retry, went_on=went_on
+            ):
+                # TD-5498: as in the main loop, cut text is kept and gone on from.
+                cut_text = last_text
+                record.add("note", "The reply was cut at the output cap; asked to go on.")
+                note = cut_text_note(worker_cfg.max_output_tokens)
+                messages += [resp.message, ChatMessage(role="user", content=note)]
+                continue
+            return finish(last_text.strip() or "Worker finished with no summary.")
 
         if cut:
             record.add("note", f"{len(cut)} tool call(s) cut at the output cap and not run.")

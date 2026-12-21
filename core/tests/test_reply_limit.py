@@ -23,7 +23,7 @@ from tests.test_thinking_cap_retry import _CAP, _RAISED, _WINDOW, _config, _thin
 from tstd.boundary_config import BoundaryConfig
 from tstd.config import TierConfig
 from tstd.mock import MockProvider, Script
-from tstd.output_cap import cut_call_note, reply_room
+from tstd.output_cap import cut_call_note, cut_text_note, reply_room
 from tstd.protocol import AssistantRetract, ToolResult
 from tstd.reply_limit import ReplyLimits
 from tstd.router import TierRouter
@@ -180,3 +180,77 @@ async def test_a_call_cut_again_at_the_raised_cap_gets_the_note(tmp_path: Path) 
     tool_replies = [m.content for m in session.conversation if m.role == "tool"]
     assert tool_replies == [cut_call_note(_RAISED)]
     assert session.reply_limits.learned == {}
+
+
+# ── Plain text cut at the cap (TD-5498) ─────────────────────────────────
+
+
+def _texts(session: Session) -> list[Any]:
+    return [m.content for m in session.conversation if m.role == "assistant"]
+
+
+def _go_on_notes(session: Session) -> list[str]:
+    return [str(m.content) for m in session.conversation if m.role == "user" and m.check]
+
+
+_CUT_TEXT = Script(kind="stream", content="The plan is to first", finish_reason="length")
+
+
+async def test_cut_text_is_kept_and_the_model_goes_on_at_the_raised_cap(tmp_path: Path) -> None:
+    session, mock = await _turns(tmp_path, [_CUT_TEXT, _ECHO, _DONE], ["write it up"])
+
+    # Before TD-5498 the turn ended, complete, at "The plan is to first".
+    assert _caps(mock) == [_CAP, _RAISED, _RAISED]
+    assert _of(session, AssistantRetract) == []
+    assert _texts(session) == ["The plan is to first", None, "Done."]
+    assert _go_on_notes(session) == [cut_text_note(_CAP)]
+    assert f"({_CAP})" in cut_text_note(_CAP)
+    assert [r.tool_call_id for r in _of(session, ToolResult)] == ["call_mock_1"]
+
+
+async def test_text_cut_twice_in_a_row_ends_the_turn(tmp_path: Path) -> None:
+    session, mock = await _turns(tmp_path, [_CUT_TEXT, _CUT_TEXT, _DONE], ["one", "two"])
+
+    # One more ask per cut-off reply, as for one that spent the cap thinking.
+    assert len(_go_on_notes(session)) == 1
+    assert _texts(session) == ["The plan is to first", "The plan is to first", "Done."]
+    assert len(mock.calls) == 3
+
+
+async def test_a_later_cut_text_gets_its_own_go_on(tmp_path: Path) -> None:
+    session, _ = await _turns(tmp_path, [_CUT_TEXT, _ECHO, _CUT_TEXT, _DONE], ["write it up"])
+
+    assert len(_go_on_notes(session)) == 2
+    assert _texts(session)[-1] == "Done."
+
+
+async def test_the_go_on_falls_back_when_the_larger_cap_is_refused(tmp_path: Path) -> None:
+    session, mock = await _turns(tmp_path, [_CUT_TEXT, _REFUSED, _DONE], ["write it up"])
+
+    assert _caps(mock) == [_CAP, _RAISED, _CAP]
+    assert _texts(session) == ["The plan is to first", "Done."]
+
+
+async def test_the_go_on_that_thinks_to_the_raised_cap_is_not_asked_a_third_time(
+    tmp_path: Path,
+) -> None:
+    _, mock = await _turns(tmp_path, [_CUT_TEXT, _thinks_to_cap()], ["write it up"])
+
+    # It already had the larger cap; the same cap again buys a second failure.
+    assert _caps(mock) == [_CAP, _RAISED]
+
+
+async def test_max_retries_zero_leaves_a_cut_text_as_the_reply(tmp_path: Path) -> None:
+    session, dispatcher = make_echo_session(tmp_path, BoundaryConfig())
+    mock = MockProvider(sequences={"test-brain": [_CUT_TEXT, _DONE]})
+    config = _config()
+    config.provider_retry.max_retries = 0
+    runner = await start_dispatch_loop(
+        session, TierRouter(lead_turns=80), mock, config, None, dispatcher
+    )
+    try:
+        await session.add_user_message("write it up")
+        await wait_for_turn(session, 1)
+    finally:
+        await runner.cancel()
+    assert _texts(session) == ["The plan is to first"]

@@ -32,7 +32,11 @@ closer to the stated goal, at top quality? On top of the todo loop
 ``per_item`` (TD-5481, the default) asks only the item question, worded
 to name the check run and what it showed, and takes "yes" only when a
 check (``todo_loop.is_check``: a command off the read-only list, or a
-browser or desktop tool) ran after the last edit. When every edit since
+browser or desktop tool) ran after the last edit. A command that exited
+non-zero is no such check, nor is one still running as a background job
+until ``shell_job_output`` shows it ended with 0 (TD-5498): the item
+reopens with the exit code in its note. It does end the wait after a not
+sure, so the model can fix what the check found. When every edit since
 the last check was to a document, re-reading one of them is the check:
 "re-read it against the request" is how writing is checked. A "yes"
 without a check counts as not sure. Nothing is undone: an item spans many steps, and
@@ -57,6 +61,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .after_write import WRITE_TOOLS
+from .autonomy.dod import shell_exit_code
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .file_rewind import apply_rewind, plan_rewind
 from .file_rewind_log import RewindError
@@ -139,6 +144,12 @@ NO_CHECK_YET = (
 _UNCHECKED = "Yes, with no check after the last edit"
 _NO_CHECK_NOTE = "No check ran after the last edit"
 
+#: How a check that runs as a background job fell short so far.
+_NOT_ENDED = "has not finished"
+
+#: The job a shell result says it started, or moved the command to (TD-5137).
+_JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
+
 
 def goal_line(goal: WorkGoal | None) -> str:
     if goal is None:
@@ -151,10 +162,10 @@ def step_question(goal: WorkGoal | None) -> str:
     return (
         f"{NOTE_PREFIX} {goal_line(goal)} Does the work you just did bring the project closer "
         "to it, at top quality? Answer on the first line of your next reply: closer, not "
-        "closer, or not sure, and why. Rest it on something you saw after the change: a test "
-        "result, a fresh screenshot compared with the one before, a number. If you have not "
-        "checked yet, the answer is not sure. A step that is not closer is undone; to keep it, "
-        'write "not closer, keep: <why>".'
+        "closer, or not sure, then a comma and why. Rest it on something you saw after the "
+        "change: a test result, a fresh screenshot compared with the one before, a number. If "
+        "you have not checked yet, the answer is not sure. A step that is not closer is undone; "
+        'to keep it, write "not closer, keep: <why>".'
     )
 
 
@@ -164,8 +175,8 @@ def item_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
     return (
         f"{NOTE_PREFIX} You marked {names} done. {goal_line(goal)} Does it, as it stands, meet "
         "the goal's quality bar, with its check run? Answer on the first line of your next "
-        "reply: yes, no, or not sure, and why. An item that falls short, or that you are not "
-        "sure of, is reopened."
+        "reply: yes, no, or not sure, then a comma and why. An item that falls short, or that "
+        "you are not sure of, is reopened."
     )
 
 
@@ -174,9 +185,9 @@ def item_check_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
     names = "; ".join(f'"{name}"' for name in items)
     return (
         f"{NOTE_PREFIX} You marked {names} done. {goal_line(goal)} Does it meet that bar? "
-        "Answer on the first line of your next reply: yes, no, or not sure, then the check you "
-        f"ran and what it showed. Yes needs a check run after your last edit ({CHECK_KINDS}). "
-        "No, or not sure, reopens it."
+        "Answer on the first line of your next reply: yes, no, or not sure, a comma, then the "
+        "check you ran and what it showed. Yes needs a check that passed after your last edit "
+        f"({CHECK_KINDS}). No, or not sure, reopens it."
     )
 
 
@@ -196,8 +207,14 @@ _LEAD = re.compile(
     r"^[\s>*_`#\u2022" + _DASHES + r"]*(?:(?:answer|step|item)\s*[:" + _DASHES + r"]\s*)?[\s*_`]*",
     re.IGNORECASE,
 )
+#: The word is the answer only when a comma, colon, dash, full stop or the
+#: line's end follows it (TD-5498): "No problem, the tests pass" is not a no.
+#: A hyphen inside a word ("No-op") is not a dash.
 _WORD = re.compile(
-    r"^(not\s+closer|closer|not\s+sure|unsure|yes|no)\b[\s*_`]*[:,.;!" + _DASHES + r"]*\s*(.*)$",
+    r"^(not\s+closer|closer|not\s+sure|unsure|yes|no)\b[\s*_`]*"
+    r"(?:(?:[:,.\u2013\u2014]|(?<!\w)-|-(?!\w))[:,.;!" + _DASHES + r"]*"
+    # The mark that closes "**Yes:** ...", not one that opens the reason.
+    r"(?:(?:\*{1,2}|_{1,2})(?=\s|$))?|$)\s*(.*)$",
     re.IGNORECASE | re.DOTALL,
 )
 _KEEP = re.compile(r"^keep\b\s*[:" + _DASHES + r"]?\s*(.*)$", re.IGNORECASE | re.DOTALL)
@@ -241,6 +258,22 @@ def read_answer(text: str, scope: Scope) -> tuple[GoalAnswer, str, bool] | None:
             kept = True
             reason = keep.group(1).strip()
     return answer, reason[:_REASON_CHARS], kept
+
+
+def _yes_needs(run: str, shortfall: str | None) -> str:
+    """What a "yes" with no passed check behind it is told; *run* names the check."""
+    if shortfall is None:
+        return (
+            f" Yes needs a check run after your last edit, and none ran ({CHECK_KINDS}). "
+            f"Run {run} now."
+        )
+    text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
+    if shortfall == _NOT_ENDED:
+        return text + "Read it with shell_job_output until it ends, or run it again."
+    return (
+        text + f"Fix what it found, then run {run} again. If it cannot pass, mark the item "
+        "blocked with the reason in note."
+    )
 
 
 def _with_note(item: TaskListItem, text: str) -> TaskListItem:
@@ -293,8 +326,14 @@ class TurnGoalSteps:
         self.undone_this_reply = False
         self.needs_check = False
         self._check_first = CHECK_FIRST
-        # An edit ran and no check since: a "yes" per item needs one.
+        # An edit ran and no check has passed since: a "yes" per item needs one.
         self.unchecked = False
+        # How the check that ran since that edit fell short, as the notes say
+        # it, or None when none ran (TD-5498).
+        self.shortfall: str | None = None
+        # The background jobs that are checks begun since the last edit.
+        self._check_jobs: set[str] = set()
+        self._edited = False
         # The documents the latest edits since a check wrote, or None when
         # one was not a document: re-reading one of them is their check.
         self._docs: set[Path] | None = set()
@@ -376,15 +415,19 @@ class TurnGoalSteps:
         if not self.active() or not self.asks_steps or self.pending is None:
             return None
         if self.pending == "item":
-            why = "and why" if self.per_change else "then the check you ran and what it showed"
+            why = (
+                "then a comma and why"
+                if self.per_change
+                else "a comma, then the check you ran and what it showed"
+            )
             return (
                 f"{NOTE_PREFIX} Still to answer, on the first line of your reply: do the items "
                 f"you marked done meet the goal's bar? yes, no, or not sure, {why}."
             )
         return (
             f"{NOTE_PREFIX} Still to answer, on the first line of your reply: did your last "
-            "change bring the project closer to the goal? closer, not closer, or not sure, and "
-            "why."
+            "change bring the project closer to the goal? closer, not closer, or not sure, then "
+            "a comma and why."
         )
 
     def question(self) -> str:
@@ -487,25 +530,61 @@ class TurnGoalSteps:
             if name in EDIT_TOOLS:
                 if not self.unchecked:
                     self._docs = set()
-                self.unchecked = True
+                self.unchecked = self._edited = True
+                self.shortfall = None
+                self._check_jobs = set()
                 doc = _doc_path(name, arguments, root)
                 self._docs = None if doc is None or self._docs is None else {*self._docs, doc}
-            elif is_check(name, arguments, root) or (
-                name == "fs_read" and self._docs and _doc_path(name, arguments, root) in self._docs
-            ):
-                self.unchecked = False
+            elif is_check(name, arguments, root):
                 self.needs_check = False
+                self._checked(self._exit_code(result) if name == "shell" else 0)
+            elif name == "shell_job_output" and arguments.get("job_id") in self._check_jobs:
+                job = self.session.shell_jobs.get(str(arguments["job_id"]))
+                self._checked(job.exit_code if job is not None else None)
+            elif name == "fs_read" and self._docs:
+                if _doc_path(name, arguments, root) in self._docs:
+                    self.needs_check = False
+                    self._checked(0)
+
+    def _checked(self, code: int | None) -> None:
+        """A check ran and ended with *code*, or has not ended (None) (TD-5498).
+
+        The latest to end counts: tests that fail after a build that passed
+        leave the edit unchecked again. One that has not ended says nothing
+        yet, so a dev server started after the tests passed takes nothing back.
+        """
+        if code == 0:
+            self.unchecked = False
+            self.shortfall = None
+        elif code is not None:
+            self.unchecked = self._edited
+            self.shortfall = f"exited with code {code}"
+        elif self.unchecked:
+            self.shortfall = _NOT_ENDED
+
+    def _exit_code(self, result: ToolResult) -> int | None:
+        """A shell check's exit code, or None with its background job kept to read later."""
+        code = shell_exit_code(result.output)
+        started = _JOB_STARTED.search(result.output) if code is None else None
+        if started is not None:
+            self._check_jobs.add(started.group(1))
+        return code
+
+    async def at_cut(self, messages: list[ChatMessage]) -> None:
+        """The reply was cut and the turn goes on: pass on what it led to, or ask again."""
+        if not self.active():
+            return
+        await self._flush(messages)
+        if self.unanswered:
+            await self._note(messages, self.question())
 
     async def at_turn_end(self, messages: list[ChatMessage]) -> Literal["end", "retry"]:
         """The reply that ended the turn: ask again, or go on after acting on its answer."""
         if not self.active():
             await self.preimages.clear()
             return "end"
-        await self._flush(messages)
-        if self.unanswered:
-            await self._note(messages, self.question())
-            return "retry"
-        if self.acted:
+        await self.at_cut(messages)
+        if self.unanswered or self.acted:
             return "retry"
         await self.preimages.clear()
         return "end"
@@ -555,11 +634,14 @@ class TurnGoalSteps:
         self, answer: GoalAnswer, reason: str, messages: list[ChatMessage]
     ) -> None:
         names = list(self.pending_items)
-        # TD-5481: per item, a yes needs a check run after the last edit.
+        # TD-5481: per item, a yes needs a check run after the last edit,
+        # and one that passed (TD-5498).
         unchecked = answer == "closer" and not self.per_change and self.unchecked
+        shortfall = self.shortfall if unchecked else None
         if unchecked:
             answer = "not_sure"
-            reason = f"{_UNCHECKED}: {reason}"[:_REASON_CHARS] if reason else _UNCHECKED
+            said = f"Yes, but the last check {shortfall}" if shortfall else _UNCHECKED
+            reason = f"{said}: {reason}"[:_REASON_CHARS] if reason else said
         await self._record("item", answer, reason, item="; ".join(names)[:200])
         if answer == "closer":
             return
@@ -567,7 +649,8 @@ class TurnGoalSteps:
 
         def note(item: TaskListItem) -> str:
             if unchecked:
-                return f"{_NO_CHECK_NOTE}. Check: {item.check}" if item.check else _NO_CHECK_NOTE
+                why = f"The last check {shortfall}" if shortfall else _NO_CHECK_NOTE
+                return f"{why}. Check: {item.check}" if item.check else why
             return f"{label}: {reason}" if reason else label
 
         reopened = [
@@ -577,7 +660,8 @@ class TurnGoalSteps:
             for item in self.session.task_list
         ]
         await set_task_list(self.session, reopened, self.session.work_goal)
-        if answer == "not_sure":
+        # After a check that fell short, edits run: they fix what it found.
+        if answer == "not_sure" and shortfall is None:
             self.needs_check = True
             self._check_first = NO_CHECK_YET if unchecked else CHECK_FIRST
         self.acted = True
@@ -585,10 +669,7 @@ class TurnGoalSteps:
         if unchecked:
             checks = [i.check for i in reopened if i.content in names and i.check]
             run = f"its check ({checks[0]})" if len(names) == 1 and checks else "the check"
-            text += (
-                f" Yes needs a check run after your last edit, and none ran ({CHECK_KINDS}). "
-                f"Run {run} now."
-            )
+            text += _yes_needs(run, shortfall)
         else:
             text += " Run its check, then finish it."
         self._held.append(text)

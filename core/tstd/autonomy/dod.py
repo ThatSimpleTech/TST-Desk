@@ -82,9 +82,24 @@ def parse_dod_verdict(text: str) -> bool | None:
     return None
 
 
+def shell_exit_code(output: str) -> int | None:
+    """The exit code a shell result reports, or None for a command still running.
+
+    Only the lines ahead of the streams are read: what the command printed
+    may hold the same words.
+    """
+    for line in output.splitlines():
+        if line.startswith("── "):
+            return None
+        label, _, code = line.partition("exit code: ")
+        if not label and code.strip().lstrip("-").isdigit():
+            return int(code)
+    return None
+
+
 def shell_exit_zero(output: str) -> bool:
     """True only when the shell result reports exit code 0 as its own line."""
-    return any(line.strip() == "exit code: 0" for line in output.splitlines())
+    return shell_exit_code(output) == 0
 
 
 #: A runner's verdict on one item: green, red, or ``None`` when it could

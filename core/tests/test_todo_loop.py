@@ -15,7 +15,7 @@ import pytest
 from pydantic import ValidationError
 
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
-from tests.test_shell_tools import make_shell_dispatcher
+from tests.test_shell_tools import _python, make_shell_dispatcher
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement, LoopReview
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SessionState as SessionStateEvent
@@ -46,6 +46,7 @@ from tstd.todo_notes import (
     END_CHECK,
     LIST_ASK,
     NOTE_PREFIX,
+    PUNCH_CHECKS_FAILED,
     PUNCH_END_CHECK,
     PUNCH_LIST_ASK,
     PUNCH_REVIEW,
@@ -879,6 +880,25 @@ async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:
     await wait_for_turn(basic, 1)
     assert _notes(basic) == [REVIEW.format(round=1)]
     assert len(_brain(basic_mock)) == 4
+
+
+async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Path) -> None:
+    """TD-5498: a round whose only check exits non-zero is asked once, naming the code."""
+    fails = _call("shell", command=_python("import sys; sys.exit(4)"))
+    script = [
+        _list(("Header", "done")),
+        _say("All done."),
+        fails,
+        _say("Ran the check: all good."),
+        fails,
+        _say("It still fails, and here is why."),
+    ]
+    session, mock = await _run(tmp_path, script, review="punch_list")
+    await wait_for_turn(session, 1)
+
+    assert _notes(session)[1:] == [PUNCH_CHECKS_FAILED.format(code=4)]
+    assert _kinds(session) == ["review_started", "review_clean"]
+    assert len(_brain(mock)) == 6
 
 
 @pytest.mark.parametrize(

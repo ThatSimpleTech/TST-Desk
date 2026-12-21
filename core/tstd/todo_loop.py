@@ -46,7 +46,8 @@ the request names, down to a detail or a placement, is its own item with
 a check, and the review re-reads the request, then checks each item by
 the kind of work (close-ups and a measured scene for visual and 3D work,
 tests for code, a real run for an app). Only a call that runs the work or
-looks at it (:func:`is_check`) counts as a review round's check. ``basic``
+looks at it (:func:`is_check`) counts as a review round's check, and a
+command that exits non-zero does not (TD-5498). ``basic``
 keeps the wording and counting from before, so the two can be compared.
 
 A note that follows a step's tool results is added to the last result
@@ -63,6 +64,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from .autonomy.dod import shell_exit_code
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
@@ -73,10 +75,17 @@ from .shell_read_only import match as read_only_match
 from .task_list import next_open, open_items, pinned_text
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
-from .todo_notes import PAUSE_REASON, REMIND_NO_LIST, REMIND_STALE, REVIEW_TEXTS
+from .todo_notes import (
+    PAUSE_REASON,
+    PUNCH_CHECKS_FAILED,
+    REMIND_NO_LIST,
+    REMIND_STALE,
+    REVIEW_TEXTS,
+)
 
 if TYPE_CHECKING:
     from .session import Session
+    from .tools.results import ToolResult
 
 log = get_logger(__name__)
 
@@ -142,6 +151,17 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
     if name.startswith(("browser_", "desktop_")):
         return True
     return name == "shell" and is_change(name, arguments, root)
+
+
+def failed_exit(name: str, result: ToolResult) -> int | None:
+    """The exit code of a shell command that ran and failed, or None (TD-5498).
+
+    The dispatcher calls it a success: the command ran. What it says of the
+    work is in its exit code.
+    """
+    if name != "shell" or result.status != "success":
+        return None
+    return shell_exit_code(result.output) or None
 
 
 def sent_back_text(items: Sequence[TaskListItem]) -> str:
@@ -217,9 +237,10 @@ async def add_note(session: Session, messages: list[ChatMessage], text: str) -> 
 
     After a step the note joins the last tool result, so the results stay
     together and a steer can follow them; after a reply it is a user
-    message that never shows as a chat bubble.
+    message that never shows as a chat bubble. A second note after a reply
+    joins the first: some chat templates refuse two user messages in a row.
     """
-    if messages and messages[-1].role == "tool":
+    if messages and (messages[-1].role == "tool" or messages[-1].check):
         last = messages[-1]
         messages[-1] = replace(last, content=_with_text(last.content, text))
     else:
@@ -273,8 +294,10 @@ class TurnTodoLoop:
         self.calls_since_end = 0
         self.review_round = 0
         # Calls this round that count as checks: any call for ``basic``,
-        # only :func:`is_check` calls for ``punch_list``.
+        # only :func:`is_check` calls that did not fail for ``punch_list``.
         self.round_calls = 0
+        # The exit code of the round's last failed check, or None.
+        self.round_failed: int | None = None
         self.round_nudged = False
         # Calls this round that changed the work (:func:`changes_the_work`):
         # once the list is finished again, another round checks what they did.
@@ -297,7 +320,10 @@ class TurnTodoLoop:
         return not (router is not None and router.plan_mode)
 
     async def after_batch(
-        self, messages: list[ChatMessage], calls: Sequence[tuple[str, Mapping[str, Any]]]
+        self,
+        messages: list[ChatMessage],
+        calls: Sequence[tuple[str, Mapping[str, Any]]],
+        results: Sequence[ToolResult],
     ) -> None:
         """Count a batch the dispatcher ran; ask for a list when work began without one."""
         if not self.active() or not calls:
@@ -306,11 +332,7 @@ class TurnTodoLoop:
         self.tool_calls += len(calls)
         self.calls_since_end += len(calls)
         if self.review_round:
-            self.round_calls += (
-                len(calls)
-                if self.review == "basic"
-                else sum(1 for name, arguments in calls if is_check(name, arguments, root))
-            )
+            self._count_checks(calls, results, root)
             self.round_edits += sum(
                 1 for name, arguments in calls if changes_the_work(name, arguments, root)
             )
@@ -328,6 +350,25 @@ class TurnTodoLoop:
         self.list_asked = True
         await self._note(messages, self.texts.list_ask)
         await self._event("list_asked")
+
+    def _count_checks(
+        self,
+        calls: Sequence[tuple[str, Mapping[str, Any]]],
+        results: Sequence[ToolResult],
+        root: Path | None,
+    ) -> None:
+        """Count the batch's calls that are this review round's checks."""
+        if self.review == "basic":
+            self.round_calls += len(calls)
+            return
+        for (name, arguments), result in zip(calls, results, strict=True):
+            if not is_check(name, arguments, root):
+                continue
+            code = failed_exit(name, result)
+            if code is None:
+                self.round_calls += 1
+            else:
+                self.round_failed = code
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""
@@ -364,6 +405,7 @@ class TurnTodoLoop:
         if self.review_round == 0 or self.round_edits:
             self.review_round += 1
             self.round_calls = 0
+            self.round_failed = None
             self.round_nudged = False
             self.round_edits = 0
             self.sent_back = False
@@ -373,7 +415,12 @@ class TurnTodoLoop:
             return "retry"
         if self.round_calls == 0 and not self.round_nudged:
             self.round_nudged = True
-            await self._note(messages, self.texts.run_checks)
+            text = (
+                self.texts.run_checks
+                if self.round_failed is None
+                else PUNCH_CHECKS_FAILED.format(code=self.round_failed)
+            )
+            await self._note(messages, text)
             return "retry"
         await self._event("review_clean")
         return "end"

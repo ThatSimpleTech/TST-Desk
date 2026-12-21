@@ -99,6 +99,13 @@ PUNCH_RUN_CHECKS = (
     "Then add an item for any problem, or give your final reply."
 )
 
+#: ``punch_list``: every check the round ran exited non-zero (TD-5498).
+PUNCH_CHECKS_FAILED = (
+    f"{NOTE_PREFIX} No check this review round ran has passed: the last one exited with code "
+    "{code}. Fix what it found and run it again, or add an item for the problem. If it cannot "
+    "pass, say so in your final reply."
+)
+
 REMIND_NO_LIST = (
     f"{NOTE_PREFIX} Reminder: this task has several steps. Keep a todo list with task_list."
 )
