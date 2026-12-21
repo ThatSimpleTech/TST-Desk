@@ -1222,7 +1222,9 @@ The fields that are easy to get wrong:
   `path_fields` become write targets: checked against `writable_paths`, snapshotted for a diff,
   and checkpointed to a revertable commit.
 - `parallel_safe` is True because two counts cannot conflict. Anything that writes, or that
-  shells out, is not parallel-safe.
+  shells out, is not parallel-safe. A reply's calls run in the order the model gave them:
+  neighbouring parallel-safe calls run together, and every other call runs alone at its own
+  place, so a read after an edit sees the edit (TD-5496).
 
 ### Step 2 — write the handler
 

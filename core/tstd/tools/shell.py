@@ -65,12 +65,13 @@ import signal
 import subprocess
 import sys
 from collections.abc import Awaitable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from .. import shell_sandbox
 from ..autonomy.sandbox import WORKSPACE_DEST as _AUTONOMY_WORKSPACE
+from ..full_output import FullOutput
 from ..proc_lifecycle import (
     kill_left_leader_running,
     reap_subprocess,
@@ -83,6 +84,7 @@ from ..session import Session
 from ..shell_read_only import run_env
 from . import shell_memory
 from .shell_memory import ShellMemoryCap
+from .shell_output import StreamCapture, format_result
 from .shell_writes import SHELL_WRITE_NOTE, writes_workspace_files
 
 if TYPE_CHECKING:
@@ -92,8 +94,6 @@ OnTimeout = Literal["kill", "background"]
 
 # Read chunk size for draining stdout/stderr.
 _READ_CHUNK = 4096
-# How much of a stream's end is kept past the capture cap (for OOM notes and tail preservation).
-_TAIL_CHARS = 16_000
 # How long to wait for drains to settle after killing the process group.
 _KILL_GRACE_SECS = 5.0
 # Cap on how long the Windows taskkill helper may stall the event loop.
@@ -198,8 +198,9 @@ class ShellPolicy:
         allowed_commands: When not None, only these binaries may run
             (matched on the basename of the ``which``-resolved path).
             None means unrestricted.
-        max_stream_chars: Per-stream capture cap.  Sized so stdout +
-            stderr + headers stay under the dispatcher's result cap.
+        max_stream_chars: How much of each stream's start is kept in
+            memory and streamed to the timeline.  The result shows less
+            when the call's result cap is smaller (TD-5495).
     """
 
     allowed_commands: tuple[str, ...] | None = None
@@ -346,47 +347,6 @@ def check_allowed(command: str, policy: ShellPolicy) -> None:
             )
 
 
-@dataclass
-class _StreamCapture:
-    """Bounded capture buffer for one output stream.
-
-    ``tail`` keeps the stream's last ``_TAIL_CHARS`` even past the cap so
-    build/test errors and out-of-memory notes at the end of long output are
-    preserved rather than dropped.
-    """
-
-    cap: int
-    parts: list[str] = field(default_factory=list)
-    total: int = 0
-    seen: int = 0
-    truncated: bool = False
-    tail: str = ""
-
-    def offer(self, text: str) -> str | None:
-        """Accept *text*; return the slice to keep/emit, or None past cap.
-
-        Reading continues past the cap (the pipe must drain or the child
-        blocks); only buffering and event emission stop.
-        """
-        self.seen += len(text)
-        self.tail = (self.tail + text)[-_TAIL_CHARS:]
-        if self.truncated:
-            return None
-        room = self.cap - self.total
-        if len(text) > room:
-            self.truncated = True
-            if room <= 0:
-                return None
-            self.total = self.cap
-            return text[:room]
-        self.total += len(text)
-        return text
-
-    @property
-    def text(self) -> str:
-        return "".join(self.parts)
-
-
 def _kill_windows_tree(pid: int) -> str | None:
     """Kill *pid* and its descendants with ``taskkill /T /F`` (TD-1406).
 
@@ -514,7 +474,7 @@ async def _drain(
     stream_name: Literal["stdout", "stderr"],
     session: Session,
     tool_call_id: str,
-    capture: _StreamCapture,
+    capture: StreamCapture,
     route: _Route | None = None,
 ) -> None:
     """Read *stream* to EOF, streaming chunks to the timeline.
@@ -529,22 +489,18 @@ async def _drain(
         if route is not None and route.job is not None:
             text = decoder.decode(raw, final=not raw)
             if text:
-                route.job.append(text)
+                await route.job.add(text, stream_name)
             if not raw:
                 return
             continue
         if not raw:
             tail = decoder.decode(b"", final=True)
             if tail:
-                kept = capture.offer(tail)
-                if kept is not None:
-                    capture.parts.append(kept)
+                await capture.add(tail)
             return
-        text = decoder.decode(raw)
-        kept = capture.offer(text)
+        kept = await capture.add(decoder.decode(raw))
         if kept is None:
             continue
-        capture.parts.append(kept)
         await session.event_log.add(
             ShellOutput(
                 session_id=session.id,
@@ -554,45 +510,6 @@ async def _drain(
                 seq=1,  # overwritten by the event log
             )
         )
-
-
-def _format_result(
-    header: str,
-    exit_code: int | None,
-    out: _StreamCapture,
-    err: _StreamCapture,
-    note: str = "",
-) -> str:
-    """Build the model-facing result string.
-
-    *note* sits under the exit code, ahead of the streams, so a result
-    the dispatcher caps for a small window still carries it (TD-5009).
-    A command that is still running as a job has no exit code yet.
-    """
-    lines: list[str] = []
-    if header:
-        lines.append(header)
-    if exit_code is not None:
-        lines.append(f"exit code: {exit_code}")
-    if note:
-        lines.append(note)
-    for label, capture in (("stdout", out), ("stderr", err)):
-        lines.append(f"── {label} ──")
-        text = capture.text
-        if capture.truncated:
-            tail_keep = min(_TAIL_CHARS, max(0, capture.cap // 3))
-            head_keep = max(0, capture.cap - tail_keep)
-            head = text[:head_keep]
-            tail = capture.tail[-tail_keep:] if tail_keep > 0 else ""
-            omitted = max(0, capture.seen - len(head) - len(tail))
-            if tail and omitted > 0:
-                text = (
-                    f"{head}\n… [truncated: {omitted} chars omitted; showing head and tail]\n{tail}"
-                )
-            else:
-                text += "\n… [truncated: stream output exceeds cap]"
-        lines.append(text or "(empty)")
-    return "\n".join(lines)
 
 
 def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
@@ -877,8 +794,9 @@ async def _run_foreground(
         retain_subprocess_transport(proc)
         raise ValueError("shell pipes were not created")
 
-    out = _StreamCapture(cap=pol.max_stream_chars)
-    err = _StreamCapture(cap=pol.max_stream_chars)
+    scratch = session.scratch_path
+    out = StreamCapture(pol.max_stream_chars, FullOutput(scratch, "shell-stdout"))
+    err = StreamCapture(pol.max_stream_chars, FullOutput(scratch, "shell-stderr"))
     work_task: asyncio.Task[None] | None = None
     cancel_task: asyncio.Task[None] | None = None
     header = ""
@@ -965,7 +883,7 @@ async def _run_foreground(
 
     if adopted:
         adopted_note = sandbox_note(session) if sandboxed else ""
-        return _format_result(header, None, out, err, adopted_note)
+        return await format_result(header, None, out, err, adopted_note)
     # A cancelled process may have no returncode; -9 is the conventional
     # "killed by SIGKILL" sentinel (SIGKILL itself is absent on Windows).
     exit_code = proc.returncode if proc.returncode is not None else -9
@@ -984,4 +902,4 @@ async def _run_foreground(
     notes = "\n".join(
         n for n in (sandbox, *guard_notes, memory, SHELL_WRITE_NOTE if wrote else "") if n
     )
-    return _format_result(header, exit_code, out, err, notes)
+    return await format_result(header, exit_code, out, err, notes)

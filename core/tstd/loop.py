@@ -192,6 +192,8 @@ from .steer import inject_steers
 from .stop_check import TurnStopCheck
 from .todo_loop import TurnTodoLoop, add_note, request_messages, worded_for
 from .tools import ToolDispatcher, ToolRegistry
+from .tools.aliases import rename_calls
+from .tools.arguments import parse_arguments
 from .tools.ask_user import denies_every_ask
 from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
@@ -1490,16 +1492,7 @@ async def _dispatch_and_append_results(
         tc_sorted = tool_calls[idx]
         tc_id = str(tc_sorted["id"])
         tc_name = str(tc_sorted["name"])
-        tc_args_str = str(tc_sorted["arguments"])
-
-        parsed_args: dict[str, Any] = {}
-        if tc_args_str:
-            try:
-                parsed_args = json.loads(tc_args_str)
-            except json.JSONDecodeError:
-                parsed_args = {"_raw": tc_args_str}
-
-        dispatch_items.append((tc_id, tc_name, parsed_args))
+        dispatch_items.append((tc_id, tc_name, parse_arguments(str(tc_sorted["arguments"]))))
 
     # Skip dispatch if the session was cancelled during streaming
     if session.cancel_requested:
@@ -3455,6 +3448,11 @@ async def agent_loop(
                     max_output_tokens=reply_cap,
                     cut_calls=len(cut_calls),
                 )
+
+            # TD-5494: a call under another tool's name gets its real one here,
+            # so the log, the conversation, the goal gate and the rules agree.
+            if tool_dispatcher is not None:
+                rename_calls(tool_dispatcher.registry, tool_calls)
 
             # 2f. Append assistant response to conversation
             if tool_calls or cut_calls:

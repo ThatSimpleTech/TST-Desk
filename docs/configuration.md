@@ -19,7 +19,7 @@ suite rather than quietly mislead you.
 | `config.yaml` in your user data directory | You | **Yes.** This is the one the daemon loads. |
 | `.tst/config.yaml` in a workspace | You, per project | **Yes.** Git-tracked if you want the team to share it. |
 | `.tst/memory/*.md` in a workspace | Distill writes; you correct | **Yes.** Git-tracked on purpose. Standing rules stay in `AGENTS.md`. |
-| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
+| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for the full output of a command that printed more than a result holds (TD-5495) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
 | `.tst/autonomy/CHARTER.md` | You, from the Charter column | **Yes.** Human path only — the agent cannot write it. Spec §12.4. |
 | `.tst/agents/*.md`, `~/.tstdesk/agents/*.md` | You | **Yes.** Named workers for `delegate` (§4.11). Human path only — the agent cannot write either tree. |
 | `policy.yaml` in a machine folder (`/etc/tst-desk/`, `/Library/Application Support/TST Desk/`, `%ProgramData%\TST Desk\`) | Your organisation | **Only an administrator.** Pins keys of `config.yaml` and limits what may be used; see [managed-policy.md](managed-policy.md). |
@@ -1215,6 +1215,17 @@ tools:
   core_set: true
 ```
 
+**Names from other tools (TD-5494).** Models learn other apps' tool names, so a call to `read`,
+`write`, `edit`, `grep`, `glob`, `bash` or `todo_write` runs as `fs_read`, `fs_write`, `fs_edit`,
+`fs_grep`, `fs_list`, `shell` or `task_list`, and `file_path`, `start_line`, `context_lines` or
+`timeout` as `path`, `offset`, `context` or `timeout_secs`. On a tool that only reads, a
+whole-number argument with a word added (`limit_by`) is read as that argument. The call gets its
+real name before anything judges it, so your `policy` rules, the approval card, the goal gate, the
+audit log and the transcript all show the tool that runs, and a rule for `fs_write` covers `write`.
+A tool that really has that name, such as an MCP server's, always wins. Any other unknown tool or
+argument is refused with the nearest real name and the arguments the tool takes, and arguments
+that are not valid JSON are refused with where they broke. Nothing has run in either case.
+
 ### `model_concurrency`
 
 One count per model server, shared by every chat, delegated worker,
@@ -1402,6 +1413,23 @@ editing it.
 |---|---|---|---|
 | `read_only` | mapping | see below | The read-only command list. |
 | `sanitize_env` | bool | `false` | When `false` (default), interactive shells keep user developer environment variables while stripping `TSTD_*`/`TST_DESK_*` daemon secrets. Set `true` to strip all secret-shaped environment variables from interactive shells. |
+
+**Long output (TD-5495).** When a command prints more than the result has room for (at most
+50,000 characters, fewer on a small tier), the model gets the start and the end of each stream
+instead of the start alone. Standard output and standard error each get half of the room, and
+what one does not need goes to the other, so the exit code, the last lines of the output and the
+last lines of standard error always show. The line where text was left out names a file with
+everything the command printed:
+
+```text
+… [truncated: 156421 of 200184 characters are left out here; the full output is in /work/app/.tst/scratch/<chat id>/shell-stdout-1f0c9a2b.txt]
+```
+
+`fs_read` and `fs_grep` open that file like any workspace file. `fs_grep` skips files over 2 MB,
+and the line says so when the file is that big. Tokens, keys and passwords in the file are masked
+as they are in the logs. There is no limit on the file's size and nothing deletes it: it lasts as
+long as the chat's scratch folder. An output that fits is not saved. If the file cannot be
+written, the line says why.
 
 #### `shell.read_only`
 
@@ -3071,7 +3099,9 @@ own slash commands and don't show the gauge.
 
 **The task list outlives compaction (TD-5122).** On the native engine the agent can keep a task
 list with its `task_list` tool: each call sends the whole list, every item `pending`,
-`in_progress` or `done`, and replaces the last one. Every compaction, by the budget or by any of
+`in_progress` or `done`, and replaces the last one. An item's text longer than fits (200
+characters, 300 for its check, 500 for its note) is saved cut, and the reply names it, so the
+status changes in the call are kept (TD-5494). Every compaction, by the budget or by any of
 the three ways above, ends its summary with the list as it stands, under
 `[Kept across compaction]`, so the plan stays in front of the model after the turns that made it
 are summarized. A later compaction carries only the newest list. The Plan pane shows the list,
@@ -4229,14 +4259,17 @@ read-only list, or is refused in plan mode exactly as the same command would in 
 `on_timeout: "background"` keeps a command that reaches `timeout_secs` running as a job instead of
 killing it; the result carries what it printed so far, with no exit code yet. The default,
 `"kill"`, kills the process group as before. `shell_job_output` returns what a job printed since
-the last read (stdout and stderr together, at most 20,000 characters a call; `wait_secs` up to 30
-waits for new output first; no `job_id` lists the jobs), and `shell_job_stop` kills the job's whole
+the last read (stdout and stderr together, at most 20,000 characters a call, fewer on a small
+tier; `wait_secs` up to 30 waits for new output first; no `job_id` lists the jobs). When there is
+more than that, the read shows its start and its end, with the end of each stream, and names
+the file in the chat's scratch folder that has all of the job's output (§2 `shell`, TD-5495).
+`shell_job_stop` kills the job's whole
 process group. Both touch only this session's own jobs, so they are Class A by a fixed rule
 (`shell-job`); plan mode still runs `shell_job_output` but refuses `shell_job_stop`. A policy rule
 naming either still wins, and an MCP or plugin tool with either name gets no such grant. The
 daemon owns the jobs, not the window: closing the window leaves them running, and ending the
 session (cancel, delete, quitting TST Desk) kills them. A session holds at most 8 running jobs, and
-a job keeps the last 200,000 characters nobody has read (a read says how many it dropped). The
+a job keeps the last 200,000 characters nobody has read in memory (older ones are in its file). The
 Plan pane lists every job with its state. A delegated worker and an unattended run (an autonomy
 run, a scheduled job's turn, or `tst run --on-ask deny-and-continue`) cannot start jobs; their
 commands run in the foreground. After a daemon restart the old daemon's running jobs
