@@ -35,6 +35,8 @@ _TAIL_BYTES = 64 * 1024
 _CONVERSATION = "conversation.json"
 # Messages the daemon accepted that no turn has started yet (TD-5155).
 _QUEUED = "queued.json"
+# The ids of the messages the daemon accepted, one a line (TD-5504).
+_ACCEPTED = "accepted_ids.txt"
 # MCP tools ``tool_search`` loaded (TD-5127). The conversation alone loses
 # them: compaction folds the calls that used them into a summary.
 _MCP_TOOLS = "mcp_tools.json"
@@ -428,6 +430,38 @@ class SessionPersist:
             )
             return []
         return [row for row in raw if isinstance(row, dict)]
+
+    def append_accepted(self, session_id: str, message_id: str) -> None:
+        """Add one accepted message's id to the session's file (TD-5504).
+
+        The newline goes first, so a line a crash cut short stays a line of
+        its own and spoils no other id.
+
+        Raises:
+            OSError: The file could not be written.
+        """
+        path = self.dir_for(session_id)
+        path.mkdir(parents=True, exist_ok=True)
+        with self._write_lock:
+            fd = os.open(path / _ACCEPTED, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            try:
+                _write_all(fd, f"\n{message_id}")
+            finally:
+                os.close(fd)
+
+    def load_accepted(self, session_id: str) -> list[str]:
+        """The accepted messages' ids on disk, or [] when there are none (TD-5504)."""
+        path = self.dir_for(session_id) / _ACCEPTED
+        try:
+            return path.read_text(encoding="utf-8", errors="replace").split()
+        except FileNotFoundError:
+            return []
+        except OSError as e:
+            log.warning(
+                "accepted message ids unreadable",
+                extra={"extra_fields": {"session_id": session_id, "error": str(e)}},
+            )
+            return []
 
     def save_loaded_tools(self, session_id: str, names: list[str]) -> None:
         """Replace the loaded-MCP-tool list; an empty list removes it (TD-5127)."""

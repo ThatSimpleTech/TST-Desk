@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -581,6 +582,7 @@ from .protocol import (
     UsageReport,
     UsageRollup,
     UserMessage,
+    UserMessageAccepted,
     UserTurn,
     ValidateApiKey,
     VerifyResult,
@@ -909,6 +911,20 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
         return kind, None
     ids = [c["id"] for c in comments if isinstance(c, dict) and isinstance(c.get("id"), str)]
     return kind, ids
+
+
+def _name_refused(reply: str | None, message_id: str) -> str | None:
+    """*reply* to a user_message, naming the message when it is a refusal (TD-5504).
+
+    Here rather than at each refusal: every way a send is refused, the paired
+    computer that is out of reach included, answers through one place.
+    """
+    if reply is None:
+        return None
+    frame = json.loads(reply)
+    if frame.get("type") != "error":
+        return reply
+    return json.dumps({**frame, "message_id": message_id})
 
 
 def _name_log_hosts(config: ModelConfig) -> None:
@@ -4706,6 +4722,25 @@ class Daemon:
         if isinstance(sid, str) and self._restore_waiting(sid):
             await self._ensure_restored(sid)
 
+        # TD-5504: a copy of a message this session already took is only
+        # confirmed again. Before every refusal below: they are for a new
+        # message, and this one was accepted.
+        if isinstance(msg, UserMessage) and msg.message_id is not None:
+            target = self.session_registry.get(msg.session_id)
+            if target is None:
+                return _name_refused(await self._dispatch_parsed(msg, _connection), msg.message_id)
+            async with target.accepted.arriving(msg.message_id):
+                if msg.message_id in target.accepted:
+                    return UserMessageAccepted(
+                        session_id=msg.session_id, message_id=msg.message_id
+                    ).model_dump_json()
+                return _name_refused(await self._dispatch_parsed(msg, _connection), msg.message_id)
+        return await self._dispatch_parsed(msg, _connection)
+
+    async def _dispatch_parsed(self, msg: ClientMessageT, _connection: Any) -> str | None:
+        """Route one parsed message whose session is revived (TD-5504 split it off)."""
+        sid = getattr(msg, "session_id", None)
+
         # UPGRADE-02: a newer version's data folder is read-only here. What
         # reads, quits or stops still works; anything that would change the
         # folder (or start a turn that would) is refused, before the hub.
@@ -4971,18 +5006,16 @@ class Daemon:
             ]
             display = render_user_content(msg.content, decoded)
             provider = build_provider_user_content(msg.content, decoded)
+            queued = QueuedUserMessage(
+                display=display,
+                provider=provider,
+                id=msg.message_id or str(uuid.uuid4()),
+                run_permissions=msg.run_permissions,
+                typed=msg.content if decoded else None,
+                attachments=turn_attachments(decoded),
+            )
             try:
-                await found.add_user_message(
-                    QueuedUserMessage(
-                        display=display,
-                        provider=provider,
-                        run_permissions=msg.run_permissions,
-                        typed=msg.content if decoded else None,
-                        attachments=turn_attachments(decoded),
-                    ),
-                    refuse_unsaved=True,
-                    steer=msg.steer,
-                )
+                await found.add_user_message(queued, refuse_unsaved=True, steer=msg.steer)
             except OSError as e:
                 # Accepted means saved (TD-5155): a send that cannot reach
                 # the queue file is refused, and the window puts the text
@@ -5003,6 +5036,8 @@ class Daemon:
                     session_id=msg.session_id,
                     in_reply_to=msg.type,
                 )
+            if msg.message_id is not None:
+                await found.accepted.add(msg.message_id)
             # Title from the user's text, not the rendered body — an
             # attachment-only message must stay untitled (TD-3001).
             await self._session_store.maybe_set_title(msg.session_id, msg.content)
@@ -5022,7 +5057,11 @@ class Daemon:
                     }
                 },
             )
-            return None
+            if msg.message_id is None:
+                return None
+            return UserMessageAccepted(
+                session_id=msg.session_id, message_id=msg.message_id
+            ).model_dump_json()
 
         if isinstance(msg, SendQueued | RemoveQueued):
             return await self._held_message_action(msg)
@@ -6584,6 +6623,13 @@ class Daemon:
         # TD-5155: messages accepted before the stop come back held.
         rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
         await restore_queue(sess, rows, loaded.events)
+        # TD-5504: and are known by their ids, as is every message before
+        # them. The queue and the log cover an id whose own line was not saved.
+        sess.accepted.restore(
+            await asyncio.to_thread(self._session_persist.load_accepted, session_id)
+        )
+        sess.accepted.restore(m.id for m in sess.held_messages)
+        sess.accepted.restore(e.turn_id for e in loaded.events if isinstance(e, UserTurn))
         # TD-5122: the task list is the newest one the log kept.
         restore_task_list(sess, loaded.events)
         # TD-5124: so is the goal.
@@ -6933,6 +6979,11 @@ class Daemon:
             await write_off_loop(self._session_persist.save_queue, sess.id, queue_rows(messages))
 
         sess._queue_hook = _save_queue
+
+        async def _save_accepted(message_id: str) -> None:
+            await write_off_loop(self._session_persist.append_accepted, sess.id, message_id)
+
+        sess.accepted.save_hook = _save_accepted
         sess._overlay_session = self.desktop_driver.set_overlay_session
         router = sess.router
         if router is None:
@@ -7994,7 +8045,9 @@ class Daemon:
         if peer.replay_done:
             await self.ws_server.push(
                 connection,
-                ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json(),
+                ReplayDone(
+                    session_id=session_id, seq=max(replayed, 0), message_ids=True
+                ).model_dump_json(),
             )
         # The card's own text, after the replay's logged copy (TD-5401).
         await self._send_local_card(connection, peer, session)

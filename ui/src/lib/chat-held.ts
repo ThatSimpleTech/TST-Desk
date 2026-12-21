@@ -7,7 +7,7 @@
 // the daemon, which answers with the next list. Nothing here sends by itself.
 
 import type { ChatMessage } from "./chat-message";
-import { takeSentText } from "./draft-store";
+import { dropSent, takeSentText } from "./draft-store";
 import type { QueuedMessages } from "./protocol";
 
 export interface HeldMessage {
@@ -35,6 +35,8 @@ export function droppedNote(imagesDropped: number): string | null {
  *  the daemon's copy. Only a row new to this list can be such a send: one
  *  already held was held before the send, so a fresh send with the same
  *  text keeps its echo when a later list names that row again (TD-5158).
+ *  A daemon that knows message ids names the row by the id it was sent with,
+ *  and then nothing is left to the text (TD-5504).
  *  Returns the texts of those sends, so a Send now row still waiting for
  *  its turn (TD-5112) can leave the queue strip too. */
 export function applyHeldList(
@@ -51,6 +53,13 @@ export function applyHeldList(
   }));
   const taken: string[] = [];
   for (const entry of event.messages) {
+    const own = state.messages.findIndex((row) => row.sentId === entry.queued_id && row.turnId === undefined);
+    if (own >= 0) {
+      const [row] = state.messages.splice(own, 1);
+      dropSent(sending, row.text);
+      taken.push(row.text);
+      continue;
+    }
     if (before.has(entry.queued_id)) continue;
     const sent = takeSentText(sending, entry.content);
     if (sent === null) continue;

@@ -9,7 +9,9 @@
 // Plain text on this device only. Attachment bytes are never stored, and a
 // queued row comes back as draft text, never as a send: nothing the user did
 // not click goes out (AGENTS §2.3). Every storage access is guarded, so the
-// pane works the same with storage missing, full or throwing.
+// pane works the same with storage missing, full or throwing. A message that
+// did go out is kept apart, files and all, until the daemon confirms it
+// (message-outbox.ts, TD-5504).
 
 import type { QueuedMessage } from "./chat-queue";
 import type { ChatState } from "./chat-store";

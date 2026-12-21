@@ -26,6 +26,7 @@
 		sendUserMessage,
 		teardownChat,
 	} from "../../chat-store.svelte.js";
+	import { undeliveredLine } from "../../chat-delivery";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
 	import { localWorkspacePath, session, setPlan } from "../../session-status.svelte.js";
@@ -135,9 +136,16 @@
 		} else {
 			// Plan mode first, on the same connection, so the task's turn plans.
 			if (!session.planMode) setPlan(true);
-			sendUserMessage(plan.text, attachments);
+			sendUserMessage(plan.text, attachments, true);
 		}
 	}
+
+	// TD-5504: said while the socket is down, and over a live one only once the
+	// wait has gone long: an engine that is up confirms within moments.
+	const undelivered = $derived.by(() => {
+		const up = ws.state === "connected";
+		return chat.undelivered && (!up || chat.turnStalled) ? undeliveredLine(up) : null;
+	});
 
 	// One sentence per turn for a screen reader: "Reply ready", or what went
 	// wrong, when a turn ends with this chat on screen (TD-5411, A11Y-05).
@@ -149,6 +157,7 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			error: chat.lastTurnError,
+			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});
 	});
@@ -205,7 +214,11 @@
 		     what a reader needs, once per turn (TD-5411). -->
 		<p class="sr-only" role="status">{announcement}</p>
 		<div class="turn-status">
-			{#if chat.turnStalled}
+			{#if undelivered !== null}
+				<!-- TD-5504: the engine does not have the message, so nothing is
+				     working on it. It goes out again on the reconnect. -->
+				<span class="stalled">{undelivered}</span>
+			{:else if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->
 				<span class="stalled">No response yet — the model may be slow or unreachable.</span>
