@@ -19,7 +19,7 @@ suite rather than quietly mislead you.
 | `config.yaml` in your user data directory | You | **Yes.** This is the one the daemon loads. |
 | `.tst/config.yaml` in a workspace | You, per project | **Yes.** Git-tracked if you want the team to share it. |
 | `.tst/memory/*.md` in a workspace | Distill writes; you correct | **Yes.** Git-tracked on purpose. Standing rules stay in `AGENTS.md`. |
-| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for the full output of a command that printed more than a result holds (TD-5499) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
+| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for its screenshots and for the full output of a command that printed more than a result holds (TD-5499) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. The screenshots the agent takes are copied to `screens/` in it, so its file tools can open them. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
 | `.tst/autonomy/CHARTER.md` | You, from the Charter column | **Yes.** Human path only — the agent cannot write it. Spec §12.4. |
 | `.tst/agents/*.md`, `~/.tstdesk/agents/*.md` | You | **Yes.** Named workers for `delegate` (§4.11). Human path only — the agent cannot write either tree. |
 | `policy.yaml` in a machine folder (`/etc/tst-desk/`, `/Library/Application Support/TST Desk/`, `%ProgramData%\TST Desk\`) | Your organisation | **Only an administrator.** Pins keys of `config.yaml` and limits what may be used; see [managed-policy.md](managed-policy.md). |
@@ -448,7 +448,7 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 |---|---|---|---|
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. With `backend: deskdive`, empty runs `deskdive mcp` from `PATH`. |
 | `backend` | `tst-cu-mcp` or `deskdive` | `tst-cu-mcp` | Which desktop server runs the `desktop_*` tools: TST Desk's own, or DeskDive, an outside one, for comparing the two. See [Comparing with DeskDive](#comparing-with-deskdive). Read at start. |
-| `skip_unchanged_frames` | bool | `true` | When a screenshot finds the screen the same as in the model's last one, the model gets a short note ("The screen has not changed since your last screenshot (frame N); no new image.") instead of the same image again. Works with both backends. A chat reads it when it opens. |
+| `skip_unchanged_frames` | bool | `false` | `true`: when a screenshot finds the screen the same as in the model's last one, the model gets a short note instead of the same image again. The note says the screen was just captured and is the same, and that `desktop_screenshot` with `fresh: true` sends the picture anyway. `false`: every screenshot has its picture. Works with both backends. A chat reads it when it opens. |
 | `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
 | `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
@@ -492,13 +492,13 @@ computer_use:
   backend: tst-cu-mcp
 ```
 
-Turn off skipping unchanged screenshots, for example to compare runs with
+Turn on skipping unchanged screenshots, for example to compare runs with
 and without it:
 
 <!-- verify: model -->
 ```yaml
 computer_use:
-  skip_unchanged_frames: false
+  skip_unchanged_frames: true
 ```
 
 How the tools map onto DeskDive:
@@ -524,7 +524,8 @@ How the tools map onto DeskDive:
   phone or another computer, it is told nobody may be there to press it.
   When DeskDive is paused, stopped, taking a typed command or busy with
   another controller, nothing is done and the model is told why and to tell
-  you.
+  you. For a pause, the why is the cause DeskDive itself gives (someone used
+  the mouse, a check of its own, a window that changed), or that it gave none.
 - TST Desk's Stop, the Settings → Computer use switch and the denied-apps
   check on the app in front apply as usual. The checks that live inside
   tst-cu-mcp do not: a denied app's window behind the front one, and

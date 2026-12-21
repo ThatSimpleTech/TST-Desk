@@ -8,6 +8,7 @@ honours for artifacts.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import struct
 import uuid
@@ -16,6 +17,7 @@ from typing import Any
 
 from ..data_writes import write_off_loop
 from ..protocol import ScreenFrame
+from ..scratch import ensure_scratch
 
 _SCREENS = "screens"
 
@@ -74,3 +76,31 @@ async def persist_screen_frame(
                 )
             )
     return {"path": path, "width": width, "height": height, "mime": "image/png"}
+
+
+def _write_copy(scratch: Path, name: str, png: bytes) -> str | None:
+    if not ensure_scratch(scratch):
+        return None
+    target = scratch / _SCREENS / name
+    try:
+        target.parent.mkdir(exist_ok=True)
+        target.write_bytes(png)
+    except OSError:
+        return None
+    # ``<workspace>/.tst/scratch/<chat id>`` is the folder's fixed shape.
+    return target.relative_to(scratch.parents[2]).as_posix()
+
+
+async def save_for_model(session: object, frame: dict[str, Any], png: bytes) -> str | None:
+    """Copy a saved screenshot to where the model's tools can open it.
+
+    The saved file is in the session's own folder, outside the workspace, so
+    ``fs_read`` could never open the path the tool used to report. The copy
+    goes in the chat's scratch folder and the path is relative to the
+    workspace. ``None`` when there is no such folder: no path is better than
+    one that does not open.
+    """
+    scratch = getattr(session, "scratch_path", None)
+    if not isinstance(scratch, Path) or not frame["path"]:
+        return None
+    return await asyncio.to_thread(_write_copy, scratch, Path(frame["path"]).name, png)

@@ -133,13 +133,15 @@ class McpDesktopDriver:
             return {"all_granted": False, "timed_out": True}
         return parse_mcp_permissions_result(result)
 
-    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
+    async def screenshot(
+        self, display: int | None = None, *, unchanged_ok: bool = False, fresh: bool = False
+    ) -> str:
         # Capture is allowed on a live path even when the kill-switch is on.
         self._refuse_if_no_live_path()
         arguments: dict[str, Any] = {}
         if display is not None:
             arguments["display"] = display
-        since = self._since_for(display) if unchanged_ok else None
+        since = self._since_for(display) if unchanged_ok and not fresh else None
         if since is not None:
             arguments["since_id"] = since
         try:

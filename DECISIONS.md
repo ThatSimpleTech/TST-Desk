@@ -23095,6 +23095,26 @@ Escape twice stops computer use any time tst-cu-mcp runs, not only while an agen
 owner chose it knowing it watches key presses all the time, and that Escape twice in any app (two
 dialogs, vim) then needs Resume. While no agent drives, only key events are selected.
 
+**Decision (TD-5492, 2026-12-21, the owner's pick):** skipping unchanged screenshots is off by
+default. It saves tokens, but the model could not get a picture back that had left its context.
+With it on, `fresh: true` asks for the picture. It is a separate argument from the driver's
+`unchanged_ok` because a fresh picture must still become the one later screenshots are compared
+with; otherwise a later note could be about an older screen.
+
+**Decision (TD-5493):** a screenshot is copied to the chat's scratch folder and that copy's path is
+reported. The alternative was to let the file tools read the session's folder in the data dir,
+which would open a hole in the workspace wall, the shell sandbox and an autonomy run's container
+for one kind of file. The scratch folder is inside all three already. The window still reads the
+session's own file. The cost is a second copy of each picture in the workspace, ignored by git.
+
+**Decision (TD-5494):** `fs_grep` and `fs_list` share one helper (`tools/stoppable.py`) that returns
+when the turn is stopped and tells the thread to end. No time limit: a long listing is the
+person's to stop.
+
+**Decision (TD-5495):** DeskDive's error for a paused call carries only the state, so the driver
+asks `session_status` for `pause_cause`, on that error only. The known causes are put in plain
+words; a new one is passed on by name when it is a plain identifier, and anything else reads as
+"it did not say why", so no free text from outside reaches the model.
 
 ## 2026-12-21 — TD-5496..TD-5508: results a model can trust, and no silent chats (Class B)
 
@@ -23111,19 +23131,19 @@ edit of a batch. `limit_lines` is read as `limit`, but a name that ends in a uni
 (`limit_chars`, `offset_bytes`) is not: its number would mean another amount.
 
 **Decision (TD-5499):** a long command output is cut in the middle, half of the room for its start
-and half for its end, and error output has its own share. All of it, with secrets removed, goes to a file in the session's
-own folder that the read tools may open. That file has no size limit, and
-TST Desk does not delete it. The stuck guard ignores the random part of that file's name.
+and half for its end, and error output has its own share. All of it, with secrets removed, goes to a
+file in the session's own folder that the read tools may open. That file has no size limit, and TST
+Desk does not delete it. The stuck guard ignores the random part of that file's name.
 
 **Decision (TD-5500):** a reply's tool calls run in the order the model gave them. Neighbouring
 calls that only read still run together; a read after a write waits for it. So the goal check no
 longer sorts reads ahead of edits.
 
 **Decision (TD-5501):** a read, listing, search or fetch that failed is an error, not a success
-whose text says it failed. So is a search or a question about a page that Stop ended. A folder
-that cannot be opened is named in the search's note, or is the error when it was the one asked
-for. In the audit log such a call is `error`, never `refused`: `refused`
-means a rule or a person said no.
+whose text says it failed. So is a search, a listing or a question about a page that Stop ended. A
+folder that cannot be opened is named in the search's note, or is the error when it was the one
+asked for. In the audit log such a call is `error`, never `refused`: `refused` means a rule or a
+person said no.
 
 **Decision (TD-5502):** a reply cut at the output limit is told once to go on, at the larger limit
 the thinking retry already uses, which is one more model call. `provider_retry.max_retries: 0`
@@ -23148,9 +23168,9 @@ bytes received.
 
 **Decision (TD-5506):** a helper of a contained session gets a container set up the same way for its
 own worktree, and a path under the container's own `/workspace`, `/tmp` or home, `$PWD` included, is
-judged as what it is there. A misspelled key in the approval rules is an error that names the key. Until it is
-fixed the ask and never rules in that file hold and its auto rules do not load: a rule whose
-key could not be read must not widen what runs unasked, and dropping them all would lift a
+judged as what it is there. A misspelled key in the approval rules is an error that names the key.
+Until it is fixed the ask and never rules in that file hold and its auto rules do not load: a rule
+whose key could not be read must not widen what runs unasked, and dropping them all would lift a
 "never".
 
 **Decision (TD-5507):** every channel sends one alert when a chat pauses, with the reason, and none

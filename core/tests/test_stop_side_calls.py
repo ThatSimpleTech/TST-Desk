@@ -8,6 +8,7 @@ held a stopped turn for the call's whole timeout.
 from __future__ import annotations
 
 import asyncio
+import threading
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -31,7 +32,7 @@ from tstd.provider import (
 )
 from tstd.router import TierRouter
 from tstd.session import Session
-from tstd.tools import web_search
+from tstd.tools import handlers, web_search
 from tstd.tools.web_extract import STOPPED_BEFORE_ANSWER
 from tstd.tools.web_page import FetchedPage
 
@@ -217,7 +218,7 @@ async def test_stop_ends_a_web_fetch_question_waiting_on_the_worker() -> None:
     await asyncio.wait_for(worker.cancelled.wait(), 2)
 
 
-async def test_a_stopped_question_and_a_stopped_search_are_not_answers(
+async def test_a_stopped_question_search_or_listing_is_not_an_answer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """TD-5501: what the stop left out is told as a failed call, not as a result."""
@@ -235,9 +236,15 @@ async def test_a_stopped_question_and_a_stopped_search_are_not_answers(
     monkeypatch.setattr(web_search, "_check_address", allowed)
     monkeypatch.setattr(web_search, "_download", fetched)
     monkeypatch.setattr(web_search, "extract_answer", stopped)
+
+    def until_told(*_args: object, stop: threading.Event, **_kwargs: object) -> str:
+        stop.wait(5)
+        return "too late to matter"
+
+    monkeypatch.setattr(handlers, "grep", until_told)
+    monkeypatch.setattr(handlers, "_list_dir", until_told)
     session = Session(str(tmp_path))
     session._stop_turn_event.set()
-    (tmp_path / "a.txt").write_text("needle\n")
     dispatcher = make_shell_dispatcher(tmp_path)
 
     asked = await dispatcher.dispatch(
@@ -251,3 +258,7 @@ async def test_a_stopped_question_and_a_stopped_search_are_not_answers(
     )
     assert (searched.status, searched.error_code) == ("error", "search_failed")
     assert "stopped" in searched.output
+
+    listed = await dispatcher.dispatch("c3", "fs_list", {"path": "."}, session)
+    assert (listed.status, listed.error_code) == ("error", "list_failed")
+    assert "stopped" in listed.output

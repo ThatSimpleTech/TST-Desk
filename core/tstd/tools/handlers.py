@@ -17,7 +17,6 @@ through the event loop's native subprocess support instead (see
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import os
 import threading
 from collections.abc import Awaitable, Callable
@@ -54,6 +53,7 @@ from .shell import OnTimeout, ShellPolicy, run_shell
 from .shell_job_tools import shell_job_output, shell_job_stop
 from .show_artifact import show_artifact
 from .steering_edit import propose_steering_edit
+from .stoppable import run_stoppable
 from .task_list import task_list
 from .tool_search import register_tool_search_handler
 from .web_search import web_fetch, web_search
@@ -330,6 +330,7 @@ def _read_file(target: Path, limit: int, offset: int) -> str:
 
 #: Entries fs_list returns before it says it truncated (TD-5102).
 FS_LIST_MAX_ENTRIES = 1000
+LIST_STOPPED = "Listing stopped: the user stopped the turn."
 
 
 def _list_dir(
@@ -339,6 +340,7 @@ def _list_dir(
     sort: str = "name",
     limit: int = FS_LIST_MAX_ENTRIES,
     include_ignored: bool = False,
+    stop: threading.Event | None = None,
 ) -> str:
     """List entries under *root*, filtered by a glob *pattern*.
 
@@ -352,6 +354,7 @@ def _list_dir(
     and implies *recursive*.  *sort* is ``name``, where folders come first
     and a recursive list goes folder by folder, or ``modified`` (newest
     first).  More than *limit* entries are cut, and the cut is stated.
+    *stop* is looked at before each folder.
     """
     if not root.exists():
         raise _list_failed(f"directory not found: {root}")
@@ -375,6 +378,8 @@ def _list_dir(
     skip = frozenset({".git"}) if include_ignored else _FALLBACK_IGNORE
     results: list[str] = []
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        if stop is not None and stop.is_set():
+            return LIST_STOPPED
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
         for name, end in [(d, "/") for d in dirnames] + [(f, "") for f in filenames]:
             rel = (Path(dirpath) / name).relative_to(root).as_posix()
@@ -501,10 +506,17 @@ async def fs_list(
     include_ignored: bool = False,
     tool_call_id: str = "",
 ) -> str:
-    """List entries under *path*, filtered by a glob *pattern* (TD-603, TD-5102)."""
-    return await asyncio.to_thread(
-        _list_dir, Path(path), pattern, recursive, sort, include_ignored=include_ignored
-    )
+    """List entries under *path*, filtered by a glob *pattern* (TD-603, TD-5102).
+
+    Stopping the turn ends the listing, as it ends a search.
+    """
+
+    def work(stop: threading.Event) -> str:
+        return _list_dir(
+            Path(path), pattern, recursive, sort, include_ignored=include_ignored, stop=stop
+        )
+
+    return await run_stoppable(session, work, LIST_STOPPED)
 
 
 async def fs_grep(
@@ -525,38 +537,30 @@ async def fs_grep(
     result comes back at once, and the search thread ends at its next
     line (one line's match is bounded by ``LINE_MATCH_SECONDS``).
     """
-    stop = threading.Event()
-    search = asyncio.ensure_future(
-        asyncio.to_thread(
-            partial(
-                grep,
-                Path(path),
-                pattern,
-                glob=glob,
-                case_insensitive=case_insensitive,
-                context=context,
-                output_mode=output_mode,
-                max_results=max_results,
-                include_ignored=include_ignored,
-                stop=stop,
-            )
+
+    def work(stop: threading.Event) -> str:
+        return grep(
+            Path(path),
+            pattern,
+            glob=glob,
+            case_insensitive=case_insensitive,
+            context=context,
+            output_mode=output_mode,
+            max_results=max_results,
+            include_ignored=include_ignored,
+            stop=stop,
         )
-    )
-    try:
-        wait_for_abort = getattr(session, "wait_for_turn_abort", None)
-        if wait_for_abort is None:
-            return await search
-        abort = asyncio.ensure_future(wait_for_abort())
-        try:
-            await asyncio.wait({search, abort}, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            abort.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await abort
-        return search.result() if search.done() else STOPPED
-    finally:
-        # Also on cancellation: a thread cannot be cancelled, only told.
-        stop.set()
+
+    return await run_stoppable(session, work, STOPPED)
+
+
+@wraps(fs_list)
+async def _fs_list_tool(*args: Any, **kwargs: Any) -> str:
+    """:func:`fs_list` for the dispatcher: a listing that was stopped is an error."""
+    out = await fs_list(*args, **kwargs)
+    if out == LIST_STOPPED:
+        raise HandlerRefusal("list_failed", out)
+    return out
 
 
 @wraps(fs_grep)
@@ -605,7 +609,7 @@ def register_builtin_handlers(
     data_dir: Path | None = None,
     browser_logins: LoginStore | None = None,
     browser_site_grants: SiteGrants | None = None,
-    skip_unchanged_frames: bool = True,
+    skip_unchanged_frames: bool = False,
 ) -> None:
     """Register the built-in tool handlers on *dispatcher*.
 
@@ -632,7 +636,7 @@ def register_builtin_handlers(
     ``skip_unchanged_frames`` is ``computer_use.skip_unchanged_frames``.
     """
     dispatcher.register_handler("fs_read", _fs_read_handler(dispatcher))
-    dispatcher.register_handler("fs_list", fs_list)
+    dispatcher.register_handler("fs_list", _fs_list_tool)
     dispatcher.register_handler("fs_grep", _fs_grep_tool)
     dispatcher.register_handler("web_search", web_search)
     dispatcher.register_handler("web_fetch", web_fetch)

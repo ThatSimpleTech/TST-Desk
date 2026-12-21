@@ -31,7 +31,7 @@ from ..browser.candidates import candidate_from_node, select_candidate
 from ..browser.logins import LoginStore
 from ..browser.sites import SiteAsks, SiteGrants, site_of_url
 from ..cu_indicators import hide_real_display_for_screenshot
-from ..screen.frames import persist_screen_frame
+from ..screen.frames import persist_screen_frame, save_for_model
 from .browser_defs import register_browser_tools
 from .browser_sign_in import browser_sign_in
 from .results import HandlerRefusal
@@ -125,8 +125,10 @@ async def browser_screenshot(
             png = await _page(session, driver).screenshot_png()
     except BrowserError as exc:
         raise _refuse(exc) from exc
-    body = await persist_screen_frame(session, png, tool_call_id=tool_call_id or None)
-    return json.dumps(body)
+    frame = await persist_screen_frame(session, png, tool_call_id=tool_call_id or None)
+    path = await save_for_model(session, frame, png)
+    size = {key: value for key, value in frame.items() if key != "path"}
+    return json.dumps(size if path is None else {"path": path, **size})
 
 
 async def browser_navigate(

@@ -148,7 +148,8 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "deskdive to compare an outside one. With deskdive, an empty command runs deskdive mcp. "
     "Restart to apply.",
     "ComputerUseConfig.skip_unchanged_frames": "When the screen has not changed since the "
-    "model's last screenshot, send a short note instead of the same image again.",
+    "model's last screenshot, send a short note instead of the same image again. The model can "
+    "still ask for the image. Off, every screenshot has one.",
     "ComputerUseConfig.browser": "Which browser the model drives: panel is TST Desk's own, in "
     "the side panel; playwright is headless Chromium, if installed; mock is for tests.",
     "ComputerUseConfig.browser_asks": "Ask before each browser action (open, click, type, "

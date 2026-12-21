@@ -16618,7 +16618,7 @@ Found while checking TD-5478: "not sure", then the check (tests count as a chang
 ### TD-5487 — DeskDive as a desktop backend
 
 - [x] `computer_use.backend: deskdive` runs the desktop tools on DeskDive (an outside open-source computer-use MCP server, MIT OR Apache-2.0) instead of tst-cu-mcp, so the two can be compared on the same task. The default stays tst-cu-mcp. Points stay in the last screenshot's pixels; DeskDive's paused, stopped, busy and awaiting-Confirm states reach the model as plain words that say nothing ran and not to keep trying.
-- [x] `computer_use.skip_unchanged_frames` (on by default): a screenshot of a screen that has not changed since the model's last one comes back as a one-line note instead of the same image, with tst-cu-mcp, DeskDive and the packaged Linux driver.
+- [x] `computer_use.skip_unchanged_frames` (on by default until TD-5492): a screenshot of a screen that has not changed since the model's last one comes back as a one-line note instead of the same image, with tst-cu-mcp, DeskDive and the packaged Linux driver.
 
 **Size:** 5 · **Status:** Done
 
@@ -16651,6 +16651,38 @@ Found while checking TD-5478: "not sure", then the check (tests count as a chang
 - [x] On Linux X11, Escape twice within 350 ms stops computer use whether or not an agent is driving, from the moment tst-cu-mcp (or the packaged Linux driver) starts. While no agent drives, only key events are watched.
 
 **Size:** 1 · **Status:** Done (Linux X11)
+
+### TD-5492 — Every screenshot has its picture
+
+- [x] `computer_use.skip_unchanged_frames` is off by default. Each `desktop_screenshot` sends its picture, whether or not the screen changed.
+- [x] With it on, `desktop_screenshot` takes `fresh: true` to send the picture anyway, and the note says so. The note also says the screen was just captured, so a check of the screen counts as done.
+
+In a comparison run, models that got "no new image" could not get the picture back once it had left their context, and took the note for a check that had not happened. 7 of 12 runs passed with skipping on and 11 of 12 with it off: too few to be sure of the size, enough to stop it being the default.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5493 — Screenshot paths the model can open
+
+- [x] `desktop_screenshot` and `browser_screenshot` report a path `fs_read` opens: a copy in the chat's scratch folder, named relative to the workspace. Before, they reported the saved file in the session's own folder, which is outside the workspace and refused.
+- [x] When the copy cannot be made, no path is reported.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5494 — Stop ends a listing
+
+- [x] Stopping the turn ends `fs_list` at once, as it does `fs_grep`, and the walk itself ends at its next folder. There is no time limit.
+
+A listing of a very large folder held a stopped turn until the walk finished.
+
+**Size:** 1 · **Status:** Done
+
+### TD-5495 — DeskDive's own reason for a pause
+
+- [x] When DeskDive refuses a call because it is paused, the model is told the cause DeskDive gives in `session_status`. A person is named only when DeskDive names one; without a cause the model is told there was none.
+
+Before, every pause was put down to a person using the mouse or keyboard, including the ones DeskDive's own checks made.
+
+**Size:** 1 · **Status:** Done
 
 ## Stop losing work in everyday use (2026-12-21)
 

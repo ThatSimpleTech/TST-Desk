@@ -25,6 +25,7 @@ from tstd.browser import (
 from tstd.config import ComputerUseConfig, ModelConfig, Preset, TierConfig
 from tstd.policy import ApprovalOutcome, PolicyConfig
 from tstd.protocol import ScreenFrame, parse_daemon_event
+from tstd.scratch import scratch_dir
 from tstd.tools import ToolDispatcher, UnclassifiedToolCall, create_registry
 from tstd.tools.boundary import PathGuard
 from tstd.tools.handlers import register_builtin_handlers
@@ -43,6 +44,7 @@ class _Session:
     def __init__(self, persist: Path) -> None:
         self.id = "sess-browser"
         self.persist_dir = persist
+        self.scratch_path = scratch_dir(persist.parent, self.id)
         self.event_log = _Log()
 
 
@@ -104,15 +106,17 @@ class TestSixVerbsAndGate:
         assert result.status == "success"
         assert result.decision_class is DecisionClass.A
         body = json.loads(result.output)
-        assert body["path"].startswith("screens/")
-        assert body["path"].endswith(".png")
-        assert (session.persist_dir / body["path"]).read_bytes().startswith(b"\x89PNG")
-        sidecar = session.persist_dir / body["path"].replace(".png", ".dataurl")
-        assert sidecar.read_text(encoding="utf-8").startswith("data:image/png;base64,")
         assert driver.actuations == []
         frames = [e for e in session.event_log.events if isinstance(e, ScreenFrame)]
         assert len(frames) == 1
-        assert frames[0].path == body["path"]
+        saved = frames[0].path
+        assert saved.startswith("screens/")
+        assert saved.endswith(".png")
+        assert (session.persist_dir / saved).read_bytes().startswith(b"\x89PNG")
+        sidecar = session.persist_dir / saved.replace(".png", ".dataurl")
+        assert sidecar.read_text(encoding="utf-8").startswith("data:image/png;base64,")
+        # The model gets a copy its own tools can open (test_screenshot_path.py).
+        assert body["path"] == f".tst/scratch/{session.id}/{saved}"
         dumped = json.loads(frames[0].model_dump_json())
         assert "png" not in dumped or dumped.get("mime") == "image/png"
         assert "content" not in dumped
