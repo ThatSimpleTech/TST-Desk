@@ -19,7 +19,7 @@ suite rather than quietly mislead you.
 | `config.yaml` in your user data directory | You | **Yes.** This is the one the daemon loads. |
 | `.tst/config.yaml` in a workspace | You, per project | **Yes.** Git-tracked if you want the team to share it. |
 | `.tst/memory/*.md` in a workspace | Distill writes; you correct | **Yes.** Git-tracked on purpose. Standing rules stay in `AGENTS.md`. |
-| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
+| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for its screenshots | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. The screenshots the agent takes are copied to `screens/` in it, so its file tools can open them. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
 | `.tst/autonomy/CHARTER.md` | You, from the Charter column | **Yes.** Human path only — the agent cannot write it. Spec §12.4. |
 | `.tst/agents/*.md`, `~/.tstdesk/agents/*.md` | You | **Yes.** Named workers for `delegate` (§4.11). Human path only — the agent cannot write either tree. |
 | `policy.yaml` in a machine folder (`/etc/tst-desk/`, `/Library/Application Support/TST Desk/`, `%ProgramData%\TST Desk\`) | Your organisation | **Only an administrator.** Pins keys of `config.yaml` and limits what may be used; see [managed-policy.md](managed-policy.md). |

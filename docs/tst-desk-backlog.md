@@ -16660,3 +16660,10 @@ Found while checking TD-5478: "not sure", then the check (tests count as a chang
 In a comparison run, models that got "no new image" could not get the picture back once it had left their context, and took the note for a check that had not happened. 7 of 12 runs passed with skipping on and 11 of 12 with it off: too few to be sure of the size, enough to stop it being the default.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5493 — Screenshot paths the model can open
+
+- [x] `desktop_screenshot` and `browser_screenshot` report a path `fs_read` opens: a copy in the chat's scratch folder, named relative to the workspace. Before, they reported the saved file in the session's own folder, which is outside the workspace and refused.
+- [x] When the copy cannot be made, no path is reported.
+
+**Size:** 1 · **Status:** Done

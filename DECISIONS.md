@@ -23100,3 +23100,9 @@ default. It saves tokens, but the model could not get a picture back that had le
 With it on, `fresh: true` asks for the picture. It is a separate argument from the driver's
 `unchanged_ok` because a fresh picture must still become the one later screenshots are compared
 with; otherwise a later note could be about an older screen.
+
+**Decision (TD-5493):** a screenshot is copied to the chat's scratch folder and that copy's path is
+reported. The alternative was to let the file tools read the session's folder in the data dir,
+which would open a hole in the workspace wall, the shell sandbox and an autonomy run's container
+for one kind of file. The scratch folder is inside all three already. The window still reads the
+session's own file. The cost is a second copy of each picture in the workspace, ignored by git.
