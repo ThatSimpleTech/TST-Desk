@@ -25,7 +25,7 @@ from tstd.autonomy import DecisionClass
 from tstd.autonomy.classifier import DecisionRequest
 from tstd.boundary_config import BoundarySection, CapsSection
 from tstd.hooks import HookEntry
-from tstd.loop import session_boundary
+from tstd.loop import rebind_config, session_boundary
 from tstd.lsp import target_for
 from tstd.mock import Script
 from tstd.provider import ChatCompletionRequest
@@ -104,6 +104,7 @@ def _unattended(ws: Path, runtime: Path, provider: object, **kw: Any) -> Session
     parent.autonomy = True
     parent.config = _runtime(parent).config
     parent.config.autonomy.runtime = str(runtime)
+    rebind_config(parent, dispatcher)  # the daemon builds these rules for an unattended run
     return parent
 
 
@@ -128,6 +129,22 @@ async def test_a_helpers_shell_runs_as_its_parents_does(
     assert childs["argv"][:3] == ["run", "--rm", "--network=none"]
     assert _bind_mount(childs) == f"type=bind,src={ws.resolve()},dst=/workspace"
     _assert_clean(childs)
+
+
+@pytest.mark.parametrize(
+    ("command", "runs"),
+    [("rm -rf /workspace/build", True), ("echo x > /workspace/AGENTS.md", False)],
+)
+async def test_a_helpers_commands_are_judged_by_the_containers_paths(
+    tmp_path: Path, host_keys: None, command: str, runs: bool
+) -> None:
+    """TD-5502, through the helper's own dispatcher and not only its rules."""
+    ws = _workspace(tmp_path)
+    parent = _unattended(ws, _fake_podman(tmp_path), _Provider(_shell_then_done(command)))
+
+    await run_worker_child(parent=parent, task="run it")
+
+    assert len(_runs(tmp_path)) == int(runs)
 
 
 async def test_the_charters_network_and_memory_cap_reach_the_helper(
@@ -304,6 +321,7 @@ def _unattended_session(ws: Path) -> Session:
         "find /workspace -name '*.o' -delete",
         "mv /tmp/a.py ~/a.py",
         "rm -f ~/.cache/x $HOME/y ${HOME}/z",
+        "rm -rf $PWD/build ${PWD}/dist",
         "echo x > /tmp/AGENTS.md",
         "echo x > /workspace/src/a.py",
     ],
@@ -326,6 +344,8 @@ def test_the_containers_own_folders_are_inside(tmp_path: Path, make: Any, comman
         ("echo x > ~/AGENTS.md", "shell-steering-write"),
         ("echo x > $HOME/AGENTS.md", "shell-steering-write"),
         ("echo x > ${HOME}/AGENTS.md", "shell-steering-write"),
+        ("echo x > $PWD/AGENTS.md", "shell-steering-write"),
+        ("rm -rf $PWD/../etc", "shell-dangerous"),
         ("echo x > /workspace/.git/hooks/pre-commit", "shell-exec-later-write"),
         ("rm -rf /workspace/../etc", "shell-dangerous"),
         ("rm -rf ../etc", "shell-dangerous"),

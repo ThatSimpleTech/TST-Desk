@@ -59,6 +59,7 @@ in a row.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -74,14 +75,17 @@ from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .task_list import next_open, open_items, pinned_text
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
-from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
 from .todo_notes import (
+    CHECK_NOT_RUN,
+    CHECK_STILL_RUNS,
     PAUSE_REASON,
     PUNCH_CHECKS_FAILED,
+    PUNCH_CHECKS_UNENDED,
     REMIND_NO_LIST,
     REMIND_STALE,
     REVIEW_TEXTS,
 )
+from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
 
 if TYPE_CHECKING:
     from .session import Session
@@ -153,15 +157,48 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
     return name == "shell" and is_change(name, arguments, root)
 
 
-def failed_exit(name: str, result: ToolResult) -> int | None:
-    """The exit code of a shell command that ran and failed, or None (TD-5498).
+#: The job a shell result says it started, or moved the command to (TD-5137).
+_JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
 
-    The dispatcher calls it a success: the command ran. What it says of the
-    work is in its exit code.
+
+class ShellChecks:
+    """How shell checks ended, also those that run as background jobs (TD-5498).
+
+    The dispatcher calls a command that exits with 1 a success: it ran. What it
+    says of the work is in its exit code, which a job only has later.
     """
-    if name != "shell" or result.status != "success":
-        return None
-    return shell_exit_code(result.output) or None
+
+    def __init__(self, session: Session) -> None:
+        self._session = session
+        self._jobs: set[str] = set()
+
+    def forget(self) -> None:
+        """Checks started so far no longer count: the work has changed since."""
+        self._jobs.clear()
+
+    def exit_code(self, result: ToolResult) -> int | None:
+        """The check's exit code, or None with its background job kept to read later."""
+        job = self.started(result)
+        if job is not None:
+            self._jobs.add(job)
+        return shell_exit_code(result.output)
+
+    @staticmethod
+    def started(result: ToolResult) -> str | None:
+        """The background job the command became, or None."""
+        if shell_exit_code(result.output) is not None:
+            return None
+        started = _JOB_STARTED.search(result.output)
+        return started.group(1) if started is not None else None
+
+    def reads(self, name: str, arguments: Mapping[str, Any]) -> bool:
+        """Whether the call reads the output of a check that went to the background."""
+        return name == "shell_job_output" and arguments.get("job_id") in self._jobs
+
+    def job_exit_code(self, arguments: Mapping[str, Any]) -> int | None:
+        """The exit code of the job :meth:`reads` found, or None while it runs."""
+        job = self._session.shell_jobs.get(str(arguments["job_id"]))
+        return job.exit_code if job is not None else None
 
 
 def sent_back_text(items: Sequence[TaskListItem]) -> str:
@@ -293,11 +330,13 @@ class TurnTodoLoop:
         self.sent_back = False
         self.calls_since_end = 0
         self.review_round = 0
-        # Calls this round that count as checks: any call for ``basic``,
-        # only :func:`is_check` calls that did not fail for ``punch_list``.
+        # Calls this round that count as checks: any call for ``basic``, only
+        # :func:`is_check` calls that passed for ``punch_list``. One that fails
+        # after them starts the count over.
         self.round_calls = 0
-        # The exit code of the round's last failed check, or None.
-        self.round_failed: int | None = None
+        # What to say when no check counted; None when none was tried.
+        self.round_shortfall: str | None = None
+        self._shell_checks = ShellChecks(session)
         self.round_nudged = False
         # Calls this round that changed the work (:func:`changes_the_work`):
         # once the list is finished again, another round checks what they did.
@@ -357,18 +396,36 @@ class TurnTodoLoop:
         results: Sequence[ToolResult],
         root: Path | None,
     ) -> None:
-        """Count the batch's calls that are this review round's checks."""
+        """Count the batch's calls that are this review round's checks.
+
+        The latest to end counts, as in the goal gate (goal_steps.py).
+        """
         if self.review == "basic":
             self.round_calls += len(calls)
             return
+        checks = self._shell_checks
         for (name, arguments), result in zip(calls, results, strict=True):
-            if not is_check(name, arguments, root):
+            polled = checks.reads(name, arguments)
+            if not polled and not is_check(name, arguments, root):
                 continue
-            code = failed_exit(name, result)
-            if code is None:
-                self.round_calls += 1
+            state = CHECK_STILL_RUNS
+            if polled:
+                code = checks.job_exit_code(arguments)
+            elif result.status != "success":
+                code, state = None, CHECK_NOT_RUN
             else:
-                self.round_failed = code
+                code = checks.exit_code(result) if name == "shell" else 0
+                if not checks.started(result):
+                    state = CHECK_NOT_RUN  # it timed out
+            if code is not None and code < 0:
+                code, state = None, CHECK_NOT_RUN  # killed, by its time limit say
+            if code == 0:
+                self.round_calls += 1
+            elif code is not None:
+                self.round_calls = 0
+                self.round_shortfall = PUNCH_CHECKS_FAILED.format(code=code)
+            elif self.round_calls == 0:
+                self.round_shortfall = PUNCH_CHECKS_UNENDED.format(state=state)
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""
@@ -405,7 +462,8 @@ class TurnTodoLoop:
         if self.review_round == 0 or self.round_edits:
             self.review_round += 1
             self.round_calls = 0
-            self.round_failed = None
+            self.round_shortfall = None
+            self._shell_checks.forget()
             self.round_nudged = False
             self.round_edits = 0
             self.sent_back = False
@@ -415,12 +473,7 @@ class TurnTodoLoop:
             return "retry"
         if self.round_calls == 0 and not self.round_nudged:
             self.round_nudged = True
-            text = (
-                self.texts.run_checks
-                if self.round_failed is None
-                else PUNCH_CHECKS_FAILED.format(code=self.round_failed)
-            )
-            await self._note(messages, text)
+            await self._note(messages, self.round_shortfall or self.texts.run_checks)
             return "retry"
         await self._event("review_clean")
         return "end"

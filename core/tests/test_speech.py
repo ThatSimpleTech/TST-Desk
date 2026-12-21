@@ -197,3 +197,17 @@ async def test_moving_the_base_url_moves_the_destination() -> None:
     )
     assert result.ok is True
     assert str(transport.requests[0].url) == f"{moved}/audio/transcriptions"
+
+
+async def test_a_key_no_header_can_carry_is_never_sent() -> None:
+    """TD-5503: httpx would raise on it, outside every error this call answers."""
+    transport = _ScriptedTransport()
+    result = await transcribe(
+        _config(enabled=True, base_url=LOCAL_STT, credential="whisper"),
+        AUDIO_B64,
+        "audio/webm",
+        transport=transport,
+        api_key="sk-test\nspeech",
+    )
+    assert (result.ok, result.detail) == (False, "speech_auth")
+    assert transport.requests == []

@@ -304,6 +304,20 @@ class TestSessionRunner:
         assert [e.type for e in s.event_log.all_events][-2:] == ["turn_complete", "session_state"]
         assert turn_outcome(s) == ("loop_crashed", True, "loop_crashed")
 
+    @pytest.mark.parametrize("state", ["paused", "awaiting_approval"])
+    async def test_loop_that_raises_while_it_waits_leaves_a_failed_chat(self, state: str) -> None:
+        """TD-5503: the crash was hidden by a chat that could not leave "paused"."""
+        s = Session("/tmp/test")
+
+        async def failing_loop(sess: Session) -> None:
+            await sess.set_state(state)
+            raise ValueError("something went wrong")
+
+        runner = SessionRunner(s, loop_factory=failing_loop)
+        await runner.start()
+        await asyncio.sleep(0.05)
+        assert s.state == "failed"
+
     async def test_loop_that_raises_after_a_failed_turn_adds_no_second_one(self) -> None:
         s = Session("/tmp/test")
 

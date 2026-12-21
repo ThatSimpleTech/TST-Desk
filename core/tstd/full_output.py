@@ -24,7 +24,7 @@ import re
 import secrets
 from pathlib import Path
 
-from .logging import KeyStreams, get_logger
+from .logging import KeyStreams, get_logger, redact_secrets
 from .scratch import SCRATCH_PARTS, ensure_scratch
 
 log = get_logger("tstd.full_output")
@@ -34,6 +34,9 @@ _BLOCK_CHARS = 64 * 1024
 #: Blocks end where a line does, so a secret is never split between two. Text
 #: with no line end at all is cut here instead of being held for ever.
 _LONGEST_LINE_CHARS = 1024 * 1024
+#: How much of a line that is cut waits for what comes next: more than any
+#: secret but a private key, which ``KeyStreams`` holds together itself.
+_HELD_CHARS = 4096
 _NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
 #: Open each folder from the one before it. Windows has no ``dir_fd``.
 _WALK = bool(_NOFOLLOW) and hasattr(os, "O_DIRECTORY") and os.open in os.supports_dir_fd
@@ -48,6 +51,23 @@ def without_names(text: str) -> str:
     what compares two results must not take that for a difference.
     """
     return _MADE_NAME.sub(r"\1", text)
+
+
+def _cut_in_line(text: str) -> int:
+    """Where to cut *text*, a line with no end yet, so that no secret is split.
+
+    A cut is safe when both sides are scrubbed to what the whole is. One that
+    is not moves back past the secret. When there is none, *text* is one long
+    secret from its start and all of it is scrubbed as one.
+    """
+    whole = redact_secrets(text)
+    held = _HELD_CHARS
+    while held < len(text):
+        cut = len(text) - held
+        if redact_secrets(text[:cut]) + redact_secrets(text[cut:]) == whole:
+            return cut
+        held *= 2
+    return len(text)
 
 
 class FullOutput:
@@ -78,7 +98,9 @@ class FullOutput:
         """Put all of it in the file. Returns why that failed, or None.
 
         While the command still runs (*ended* False), the start of a line
-        waits for the rest of it.
+        waits for the rest of it, or its last few thousand characters do when
+        it is a long one. The file is there either way: the model is told its
+        name now.
         """
         self._named = True
         await self._write(ended=ended)
@@ -100,12 +122,14 @@ class FullOutput:
             end = len(text)
             if not ended:
                 end = max(text.rfind("\n"), text.rfind("\r")) + 1
-                if not end and len(text) >= _LONGEST_LINE_CHARS:
-                    end = len(text)
+                longest = 2 * _HELD_CHARS if self._named else _LONGEST_LINE_CHARS
+                if not end and len(text) >= longest:
+                    end = await asyncio.to_thread(_cut_in_line, text)
             rest = text[end:]
             self._waiting = [rest] if rest and self._problem is None else []
             self._waiting_chars = len(rest)
-            if self._problem is not None or not (end or ended):
+            unmade = self._named and self._file is None
+            if self._problem is not None or not (end or ended or unmade):
                 return
             try:
                 await asyncio.to_thread(self._append, text[:end], ended)

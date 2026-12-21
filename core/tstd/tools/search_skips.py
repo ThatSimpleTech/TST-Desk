@@ -31,6 +31,7 @@ class LeftOut:
     def __init__(self) -> None:
         self._files: dict[str, list[str]] = defaultdict(list)
         self.ignored: list[str] = []
+        self.shut: list[str] = []
 
     def add(self, why: str, name: str) -> None:
         self._files[why].append(name)
@@ -47,6 +48,8 @@ class LeftOut:
             parts.append(f"{_count(binary, 'binary file')} ({_names(binary)})")
         if unreadable := self._files[UNREADABLE]:
             parts.append(f"{_count(unreadable, 'unreadable file')} ({_names(unreadable)})")
+        if self.shut:
+            parts.append(f"{_count(self.shut, 'unreadable folder')} ({_names(self.shut)})")
         if self.ignored:
             # Folders nearest the root say the most.
             nearest = sorted(self.ignored, key=lambda name: (name.rstrip("/").count("/"), name))

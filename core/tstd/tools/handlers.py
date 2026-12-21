@@ -21,9 +21,9 @@ import contextlib
 import os
 import threading
 from collections.abc import Awaitable, Callable
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..attachments import DEFAULT_MAX_FILE_BYTES, detect_image_mime, format_bytes
 from ..browser import BrowserBackend, MockBrowserDriver
@@ -559,6 +559,15 @@ async def fs_grep(
         stop.set()
 
 
+@wraps(fs_grep)
+async def _fs_grep_tool(*args: Any, **kwargs: Any) -> str:
+    """:func:`fs_grep` for the dispatcher: a search that was stopped is an error."""
+    out = await fs_grep(*args, **kwargs)
+    if out == STOPPED:
+        raise HandlerRefusal("search_failed", out)
+    return out
+
+
 async def _shell_under_live_allowlist(
     session: Session | None,
     command: str,
@@ -624,7 +633,7 @@ def register_builtin_handlers(
     """
     dispatcher.register_handler("fs_read", _fs_read_handler(dispatcher))
     dispatcher.register_handler("fs_list", fs_list)
-    dispatcher.register_handler("fs_grep", fs_grep)
+    dispatcher.register_handler("fs_grep", _fs_grep_tool)
     dispatcher.register_handler("web_search", web_search)
     dispatcher.register_handler("web_fetch", web_fetch)
     dispatcher.register_handler("fs_write", fs_write)

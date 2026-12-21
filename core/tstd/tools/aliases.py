@@ -20,8 +20,15 @@ from typing import Any
 from ..logging import get_logger
 from .arguments import RAW, parse_arguments
 from .registry import Tool, ToolRegistry
+from .write import EDIT_ITEM_KEYS
 
 log = get_logger("tstd.tools.aliases")
+
+
+def _key(name: str) -> str:
+    """*name* as letters and digits, so ``TodoWrite`` and ``todo_write`` are one."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
 
 #: Our tool to the names it goes by elsewhere, as :func:`_key` writes them.
 _TOOL_NAMES: dict[str, str] = {
@@ -38,7 +45,9 @@ _TOOL_NAMES: dict[str, str] = {
 }
 _TOOLS = {alias: real for real, names in _TOOL_NAMES.items() for alias in names.split()}
 
-_PATHS = dict.fromkeys(("file_path", "filepath", "file", "filename", "file_name"), "path")
+_PATHS = dict.fromkeys(
+    ("file_path", "filePath", "filepath", "file", "filename", "file_name"), "path"
+)
 _FOLDERS = dict.fromkeys(("directory", "dir", "dir_path", "folder"), "path")
 
 #: Each tool's arguments by the names they go by elsewhere.
@@ -54,8 +63,9 @@ _ARGUMENTS: dict[str, dict[str, str]] = {
     },
     "fs_edit": {
         **_PATHS,
-        **dict.fromkeys(("old_str", "old_text"), "old_string"),
-        **dict.fromkeys(("new_str", "new_text"), "new_string"),
+        **dict.fromkeys(("old_str", "old_text", "oldString"), "old_string"),
+        **dict.fromkeys(("new_str", "new_text", "newString"), "new_string"),
+        "replaceAll": "replace_all",
     },
     "fs_grep": {
         **_PATHS,
@@ -82,6 +92,11 @@ _ARGUMENTS: dict[str, dict[str, str]] = {
     "web_fetch": {"prompt": "question"},
 }
 
+#: What an item of ``edits`` holds, by every spelling of it.
+_EDIT_ITEM = {_key(real): real for real in EDIT_ITEM_KEYS} | {
+    _key(alias): real for alias, real in _ARGUMENTS["fs_edit"].items() if real in EDIT_ITEM_KEYS
+}
+
 #: A to-do item's ``status`` by the word other harnesses use.
 _STATUSES = {"completed": "done"}
 
@@ -89,14 +104,16 @@ _STATUSES = {"completed": "done"}
 #: one shows every line that was asked for.
 _WIDEST = frozenset({"-C", "-A", "-B", "context_before", "context_after"})
 
+#: What a number counts when its name says so: ``limit_chars`` is not ``limit``,
+#: which is lines. The call gets the names there are, and nothing is guessed.
+_UNITS = frozenset(
+    {"byte", "bytes", "kb", "mb", "char", "chars", "character", "characters"}
+    | {"word", "words", "token", "tokens", "ms", "secs", "seconds", "page", "pages"}
+)
+
 #: ``timeout`` is milliseconds in the tool that name comes from. From here up
 #: it cannot be told apart from seconds, so the call is asked to say which.
 _CLEARLY_SECONDS = 1000
-
-
-def _key(name: str) -> str:
-    """*name* as letters and digits, so ``TodoWrite`` and ``todo_write`` are one."""
-    return re.sub(r"[^a-z0-9]", "", name.lower())
 
 
 def _real_name(registry: ToolRegistry, name: str) -> str:
@@ -127,7 +144,8 @@ def _by_first_part(tool: Tool, argument: str) -> str | None:
         return None
     for name, schema in tool.parameters.get("properties", {}).items():
         if schema.get("type") == "integer" and argument.startswith(f"{name}_"):
-            return str(name)
+            added = argument.removeprefix(f"{name}_").lower().split("_")
+            return None if _UNITS.intersection(added) else str(name)
     return None
 
 
@@ -158,6 +176,8 @@ def _real_arguments(tool: Tool, arguments: Mapping[str, Any]) -> dict[str, Any]:
     real = {renamed.get(sent, sent): value for sent, value in arguments.items()} | widest
     if tool.name == "task_list":
         return _real_statuses(real)
+    if tool.name == "fs_edit":
+        return _real_edits(real)
     return _line_range(real) if tool.name == "fs_read" else real
 
 
@@ -174,6 +194,24 @@ def _real_status(item: object) -> object:
     if not isinstance(item, dict) or not isinstance(status, str) or status not in _STATUSES:
         return item
     return item | {"status": _STATUSES[status]}
+
+
+def _real_edits(arguments: dict[str, Any]) -> dict[str, Any]:
+    """Each item of ``edits`` under the names a single edit goes by."""
+    edits = arguments.get("edits")
+    if not isinstance(edits, list):
+        return arguments
+    return arguments | {"edits": [_real_edit(item) for item in edits]}
+
+
+def _real_edit(item: object) -> object:
+    if not isinstance(item, dict):
+        return item
+    real: dict[str, Any] = {}
+    for sent, value in item.items():
+        name = _EDIT_ITEM.get(_key(str(sent)))
+        real[sent if name is None or name in item or name in real else name] = value
+    return real
 
 
 def _line_range(arguments: dict[str, Any]) -> dict[str, Any]:

@@ -14,6 +14,10 @@ sentence as an unchanged key: the provider's own ``auth_failed`` would
 put the generic 401 banner in the window. There is no third try. The
 digest is compared in memory and never logged: it is still an oracle
 for a low-entropy secret.
+
+A stored key that no HTTP header can carry (a pasted line break, say) is
+never sent, so no server rejects it. It is read again the same way, and its
+own message stays when it has not changed.
 """
 
 from __future__ import annotations
@@ -28,6 +32,7 @@ from urllib.parse import urlsplit
 from .keychain import KeychainError
 from .logging import get_logger
 from .provider import (
+    INVALID_API_KEY,
     ChatCompletionRequest,
     ChatCompletionResponse,
     ProviderError,
@@ -70,6 +75,11 @@ Rebuild = Callable[[], Awaitable[_ChatClient]]
 def is_auth_failure(error: ProviderError) -> bool:
     """True for the status and code ``provider.py`` uses for a 401."""
     return error.status_code in _AUTH_STATUS or error.code in _AUTH_CODES
+
+
+def _key_is_bad(error: ProviderError) -> bool:
+    """The key was rejected, or no header can carry it, so it was never sent."""
+    return is_auth_failure(error) or error.code == INVALID_API_KEY
 
 
 def auth_status(error: ProviderError) -> int:
@@ -225,7 +235,7 @@ class RefreshingProvider:
             result = await client.chat_completion(request)
         finally:
             await self._release(client)
-        if not isinstance(result, ProviderError) or not is_auth_failure(result):
+        if not isinstance(result, ProviderError) or not _key_is_bad(result):
             return result
         outcome = await self._after_auth(digest, result)
         if isinstance(outcome, ProviderError):
@@ -251,7 +261,7 @@ class RefreshingProvider:
         stream = client.chat_completion_stream(request)
         try:
             async for item in stream:
-                if not yielded and isinstance(item, ProviderError) and is_auth_failure(item):
+                if not yielded and isinstance(item, ProviderError) and _key_is_bad(item):
                     auth = item
                     break
                 yielded = True
@@ -365,7 +375,7 @@ class RefreshingProvider:
                     "extra_fields": {
                         "credential": self._credential_id,
                         "host": host_label(self._base_url),
-                        "status_code": auth_status(error),
+                        "status_code": auth_status(error) if is_auth_failure(error) else None,
                         "key_changed": changed,
                     }
                 },
@@ -373,7 +383,7 @@ class RefreshingProvider:
             if not changed:
                 # Same key: keep the client the other chats are using.
                 await _close_client(new)
-                return _rejected(self._credential_name, self._base_url, error)
+                return _or_rejected(self._credential_name, self._base_url, error)
             old = self._inner
             self._inner = new
             self._digest = new_digest

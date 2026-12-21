@@ -23,6 +23,7 @@ from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
 from tstd.protocol import AssistantDelta, TurnComplete
 from tstd.provider import (
+    INVALID_API_KEY,
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatMessage,
@@ -237,6 +238,30 @@ class TestHandleRefresh:
         assert second.closed is False
         await handle.close()
         assert second.closed is True
+
+    @pytest.mark.parametrize("streamed", [False, True])
+    async def test_a_key_no_header_can_carry_is_read_again(self, streamed: bool) -> None:
+        """TD-5503: such a key is never sent, so no server says 401; the fix still counts."""
+        bad = ProviderError(code=INVALID_API_KEY, message="This key has a line break in it.")
+        first = _Box(OLD, [bad] if streamed else bad)
+        fixed = _Box(NEW, [_ok_chunk()] if streamed else _ok_response())
+        same = _Box(OLD, _ok_response())
+
+        async def ask(handle: RefreshingProvider) -> object:
+            if not streamed:
+                return await handle.chat_completion(_request())
+            return [item async for item in handle.chat_completion_stream(_request())][-1]
+
+        mended = _handle(first, [fixed])
+        assert not isinstance(await ask(mended), ProviderError)
+        assert fixed.calls == 1
+        await mended.close()
+
+        # Not fixed yet: its own message says what is wrong with it.
+        unmended = _handle(_Box(OLD, [bad] if streamed else bad), [same])
+        assert await ask(unmended) == bad
+        assert same.calls == 0
+        await unmended.close()
 
     @pytest.mark.parametrize(
         ("status", "code", "sentence"),

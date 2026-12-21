@@ -164,14 +164,57 @@ async def test_a_sandboxed_command_saves_its_output_too(session: Session) -> Non
     assert [len(p.read_text().splitlines()) for p in _files(output)] == [4001, 4001]
 
 
-async def test_a_file_fs_grep_would_skip_says_so(session: Session) -> None:
-    """fs_grep passes over a file above its size limit without a word."""
-    command = _script(session, "print(('z' * 99 + '\\n') * 25000)")
-    output = await _shell(session, _dispatcher(session), command)
-    assert _files(output)[0].stat().st_size > MAX_FILE_BYTES
-    assert "too big for fs_grep" in output
-    small = await _shell(session, _dispatcher(session), _script(session, LONG_RUN))
-    assert "too big" not in small
+async def test_a_big_file_can_be_searched_by_its_name(session: Session) -> None:
+    """fs_grep passes over a big file it comes across, not one it is asked for."""
+    command = _script(session, "print(('z' * 99 + '\\n') * 25000 + 'the needle')")
+    dispatcher = _dispatcher(session)
+    (saved,) = _files(await _shell(session, dispatcher, command))
+    assert saved.stat().st_size > MAX_FILE_BYTES
+    found = await dispatcher.dispatch(
+        "c2", "fs_grep", {"pattern": "needle", "path": str(saved)}, session
+    )
+    assert found.status == "success"
+    assert saved.name in found.output
+
+
+_KEY = "sk-ant-api03-" + "Ab3dE5fG7h" * 9
+
+
+@pytest.mark.parametrize("named", [False, True], ids=["a long line", "a file being read"])
+async def test_a_key_is_not_split_where_a_line_is_cut(session: Session, named: bool) -> None:
+    """TD-5495: the two halves of a key are not a key to the scrubber."""
+    full = FullOutput(session.scratch_path, "shell-stdout")
+    if named:
+        await full.save(ended=False)
+    before = "x " * ((10_000 if named else 1024 * 1024) // 2)
+    await full.add(before + _KEY[:19])
+    await full.add(_KEY[19:] + " and more")
+    assert await full.save(ended=True) is None
+    text = full.path.read_text()
+    assert _KEY[19:] not in text and _KEY[:19] not in text
+    assert text.startswith(before) and text.endswith(" and more")
+
+
+async def test_a_line_that_never_ends_is_saved_as_it_grows(session: Session) -> None:
+    full = FullOutput(session.scratch_path, "job-1")
+    assert await full.save(ended=False) is None
+    assert full.path.read_text() == ""  # its name was given out
+    for _ in range(5):
+        await full.add("." * 10_000)
+    assert 40_000 < len(full.path.read_text()) < 50_000
+    await full.finish()
+    assert full.path.read_text() == "." * 50_000
+
+
+async def test_a_file_named_before_its_first_line_ends_is_complete_later(
+    session: Session,
+) -> None:
+    full = FullOutput(session.scratch_path, "job-1")
+    await full.add("no line end yet")
+    assert await full.save(ended=False) is None
+    assert full.path.exists()
+    await full.finish()
+    assert full.path.read_text() == "no line end yet"
 
 
 async def test_a_reader_that_is_cancelled_leaves_no_gap(session: Session) -> None:

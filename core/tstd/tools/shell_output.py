@@ -11,7 +11,6 @@ from dataclasses import dataclass, field
 
 from ..full_output import FullOutput
 from .results import call_result_chars
-from .search import MAX_FILE_BYTES
 
 #: How much of a stream's end is kept, at most.
 TAIL_CHARS = 16_000
@@ -80,8 +79,6 @@ def cut_marker(left_out: int, total: int, full: FullOutput | None, problem: str 
         where = f"the full output could not be saved: {problem or 'no scratch folder'}"
     else:
         where = f"the full output is in {full.path.as_posix()}"
-        if full.size > MAX_FILE_BYTES:
-            where += ", too big for fs_grep: use fs_read with an offset, or grep in the shell"
     return f"… [truncated: {left_out} of {total} characters are left out here; {where}]"
 
 

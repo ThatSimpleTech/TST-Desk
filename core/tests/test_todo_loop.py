@@ -43,10 +43,13 @@ from tstd.todo_loop import (
     worded_for,
 )
 from tstd.todo_notes import (
+    CHECK_NOT_RUN,
+    CHECK_STILL_RUNS,
     END_CHECK,
     LIST_ASK,
     NOTE_PREFIX,
     PUNCH_CHECKS_FAILED,
+    PUNCH_CHECKS_UNENDED,
     PUNCH_END_CHECK,
     PUNCH_LIST_ASK,
     PUNCH_REVIEW,
@@ -899,6 +902,63 @@ async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Pa
     assert _notes(session)[1:] == [PUNCH_CHECKS_FAILED.format(code=4)]
     assert _kinds(session) == ["review_started", "review_clean"]
     assert len(_brain(mock)) == 6
+
+
+def _quick(code: int, **extra: Any) -> Script:
+    return _call("shell", command=_python(f"import sys; sys.exit({code})"), **extra)
+
+
+_SLOW = _python("import time; time.sleep(20)")
+_POLL = _call("shell_job_output", job_id="job-1", wait_secs=10)
+
+
+@pytest.mark.parametrize(
+    ("checks", "note"),
+    [
+        # It never ran: there is no such folder.
+        ([_quick(0, cwd="gone")], PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN)),
+        # Stopped at its time limit.
+        (
+            [_call("shell", command=_SLOW, timeout_secs=1)],
+            PUNCH_CHECKS_UNENDED.format(state=CHECK_NOT_RUN),
+        ),
+        # Started in the background, and nobody looked.
+        (
+            [_call("shell", command=_SLOW, background=True)],
+            PUNCH_CHECKS_UNENDED.format(state=CHECK_STILL_RUNS),
+        ),
+        # Looked at, and it failed.
+        ([_quick(3, background=True), _POLL], PUNCH_CHECKS_FAILED.format(code=3)),
+        # The last word on the work is that it fails.
+        ([_quick(0), _quick(5)], PUNCH_CHECKS_FAILED.format(code=5)),
+    ],
+    ids=["no-such-folder", "timed-out", "still-running", "failed-in-background", "failed-last"],
+)
+async def test_punch_list_a_round_needs_a_check_that_passed(
+    tmp_path: Path, checks: list[Script], note: str
+) -> None:
+    """TD-5498: a check that did not end, or did not pass, leaves the round without one."""
+    script = [_list(("Header", "done")), _say("All done."), *checks, _say("All good."), _quick(0)]
+    session, _ = await _run(tmp_path, [*script, _say("Checked.")], review="punch_list")
+    await wait_for_turn(session, 1)
+    await session.shell_jobs.stop_all()
+
+    assert _notes(session)[1:] == [note]
+    assert _kinds(session) == ["review_started", "review_clean"]
+
+
+@pytest.mark.parametrize(
+    "checks", [[_quick(0, background=True), _POLL], [_quick(5), _quick(0)]], ids=["job", "rerun"]
+)
+async def test_punch_list_a_check_that_passed_in_the_end_is_the_rounds_check(
+    tmp_path: Path, checks: list[Script]
+) -> None:
+    script = [_list(("Header", "done")), _say("All done."), *checks, _say("All good.")]
+    session, _ = await _run(tmp_path, script, review="punch_list")
+    await wait_for_turn(session, 1)
+
+    assert _notes(session)[1:] == []
+    assert _kinds(session) == ["review_started", "review_clean"]
 
 
 @pytest.mark.parametrize(

@@ -42,8 +42,8 @@ from ..net import direct_transport
 from ..net_log import REQUEST_HOOKS
 from .results import HandlerRefusal
 from .search_bind import bind_search, current_search, reset_search
-from .unpack import ACCEPTED, Unpacker
-from .web_extract import extract_answer
+from .unpack import ACCEPTED, PIECE, Unpacker
+from .web_extract import STOPPED_BEFORE_ANSWER, extract_answer
 from .web_page import PAGE_CACHE, FetchedPage, render_page, strip_hidden, window_size
 
 _MAX_BODY = 512_000
@@ -574,7 +574,10 @@ async def web_fetch(
         )
     result_cap = _result_cap(session)
     if question.strip():
-        return await extract_answer(session, page, question.strip(), offset, result_cap)
+        answer = await extract_answer(session, page, question.strip(), offset, result_cap)
+        if answer == STOPPED_BEFORE_ANSWER:
+            raise HandlerRefusal("web_fetch_failed", answer)
+        return answer
     return render_page(page, offset, window_size(page_chars, result_cap), result_cap)
 
 
@@ -655,11 +658,16 @@ async def _read_body(response: httpx.Response, limit: int) -> tuple[str, bool]:
     """The first *limit* bytes of the body as text, and whether there was more.
 
     The bytes are counted unpacked, or a small compressed page could still
-    fill the memory.
+    fill the memory. They are counted as they arrive too: a stream of empty
+    blocks unpacks to nothing for as long as the server likes to send it. Real
+    compression adds a few bytes at most, so twice the limit is never a page
+    that fits.
     """
     body = bytearray()
+    arrived, most = 0, 2 * limit + PIECE
     unpacker = Unpacker(response.headers.get_list("content-encoding", split_commas=True))
     async for chunk in response.aiter_raw():
+        arrived += len(chunk)
         try:
             for piece in unpacker.feed(chunk):
                 body += piece
@@ -667,9 +675,9 @@ async def _read_body(response: httpx.Response, limit: int) -> tuple[str, bool]:
                     break
         except zlib.error as exc:
             raise httpx.DecodingError(str(exc)) from exc
-        if len(body) > limit:
+        if len(body) > limit or arrived > most:
             break
-    cut = len(body) > limit
+    cut = len(body) > limit or arrived > most
     decoder = codecs.getincrementaldecoder(response.encoding or "utf-8")(errors="replace")
     # Not the last of the text when it is cut: half a letter at the end is
     # held back, not turned into a replacement character.

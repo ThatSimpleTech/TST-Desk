@@ -90,6 +90,26 @@ class TestPermissionBits:
         assert os.listdir(tmp_path) == ["f.txt"]
         assert target.read_bytes() == b"one\n"
 
+    async def test_so_is_that_of_a_read_only_file_where_windows_would_keep_it(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        target = _file(tmp_path, b"one\n", 0o444)
+        unlink = os.unlink
+
+        def fail(*_: object) -> None:
+            raise PermissionError("read-only")
+
+        def windows_unlink(path: Path) -> None:
+            if not _mode(path) & stat.S_IWUSR:
+                raise PermissionError("read-only")
+            unlink(path)
+
+        monkeypatch.setattr("tstd.tools.write.os.replace", fail)
+        monkeypatch.setattr("tstd.tools.write.os.unlink", windows_unlink)
+        with pytest.raises(PermissionError):
+            await fs_edit(None, str(target), "one", "two")
+        assert os.listdir(tmp_path) == ["f.txt"]
+
 
 class TestOneKindOfEnding:
     async def test_an_edit_of_a_crlf_file_changes_only_its_line(self, tmp_path: Path) -> None:

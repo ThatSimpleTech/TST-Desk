@@ -122,6 +122,19 @@ class TestGuardRules:
                 assert guard.before_model_call() == "proceed"
                 assert guard.identical_streak == 0
 
+    def test_a_sleep_before_each_poll_is_waiting_too(self) -> None:
+        """TD-5500: ``sleep 60`` and then a poll, in one batch or in two."""
+        guard = ProgressGuard()
+        sleep = tool_note("shell", {"command": "sleep 60"}, status="success", output="exit code: 0")
+        poll = tool_note(
+            "shell_job_output", {"job_id": "job-1"}, status="success", output="(none)", waiting=True
+        )
+        for rounds in ([[sleep], [poll]], [[sleep, poll]]):
+            for _ in range(LONG_RUN):
+                for batch in rounds:
+                    guard.note_tools(batch)
+                    assert guard.before_model_call() == "proceed"
+
     def test_reading_a_finished_job_over_and_over_is_a_repeat(self) -> None:
         guard = ProgressGuard()
         ended = tool_note(
@@ -444,6 +457,32 @@ class TestLoop:
         assert text.count("job-1: running") >= polls
         assert "You have made the same call" not in text
         assert _pause_reason(session) == ""
+        await runner.cancel()
+
+    async def test_a_poll_that_is_refused_is_not_waiting(self, tmp_path: Path) -> None:
+        """TD-5500: a call that fails the same way each time shows nothing of the job."""
+        session, dispatcher = make_echo_session(tmp_path, session_boundary())
+        register_shell_job_tools(dispatcher.registry)
+        dispatcher.register_handler("shell_job_output", shell_job_output)
+
+        async def kill() -> str | None:
+            return None
+
+        await session.shell_jobs.add(session.shell_jobs.new_job("make", kill))
+        bad = json.dumps({"job_id": "job-1", "wait_secs": "a while"})
+        poll = Script(kind="tool_call", tool_name="shell_job_output", tool_arguments=bad)
+        mock = MockProvider(
+            sequences={
+                "test-brain": [poll] * IDENTICAL_ROUNDS
+                + [Script(kind="stream", content="It cannot be read.")]
+            }
+        )
+        runner = await start_loop(
+            session, TierRouter(lead_turns=200), mock, make_config(), None, dispatcher
+        )
+        await session.add_user_message("wait for the build")
+        await wait_for_turn(session, 1)
+        assert "You have made the same call" in _request_text(_brain_calls(mock)[-1])
         await runner.cancel()
 
     async def test_a_deny_and_continue_turn_is_never_paused(self, tmp_path: Path) -> None:

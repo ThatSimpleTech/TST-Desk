@@ -32,6 +32,8 @@ from .web_page import FetchedPage, defang, page_footer, shown_url, strip_hidden,
 
 log = get_logger("tstd.web_extract")
 
+#: What comes back in place of an answer when the turn is stopped first.
+STOPPED_BEFORE_ANSWER = "web_fetch: stopped before the worker answered the question."
 #: Cap on the answer that goes back to the brain.
 ANSWER_CHAR_CAP = 4_000
 ANSWER_TRUNCATION = "\n… [truncated: the page answer was capped]"
@@ -190,7 +192,7 @@ async def extract_answer(
         try:
             response = await call_until_abort(call, session)
         except TurnAborted:
-            return "web_fetch: stopped before the worker answered the question."
+            return STOPPED_BEFORE_ANSWER
     else:
         response = await call
     if isinstance(response, ProviderError):

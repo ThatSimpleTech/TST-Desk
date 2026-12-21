@@ -440,6 +440,8 @@ class SessionPersist:
         Raises:
             OSError: The file could not be written.
         """
+        if read_only() is not None:  # UPGRADE-02: a newer version's folder
+            return
         path = self.dir_for(session_id)
         path.mkdir(parents=True, exist_ok=True)
         with self._write_lock:

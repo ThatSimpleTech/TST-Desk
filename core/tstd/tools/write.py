@@ -63,6 +63,8 @@ def _atomic_write(target: Path, content: str) -> None:
         os.replace(tmp, target)
     except BaseException:
         with contextlib.suppress(OSError):
+            os.chmod(tmp, 0o600)  # Windows removes no file that is read-only
+        with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
 
@@ -131,6 +133,8 @@ def _fs_write(path: Path, content: str, append: bool, session: object | None) ->
 
 #: Most replacements one ``fs_edit`` call may carry (TD-5270).
 MAX_EDITS = 20
+#: What each of them holds.
+EDIT_ITEM_KEYS = ("old_string", "new_string", "replace_all")
 
 
 @dataclass(frozen=True)
@@ -170,6 +174,11 @@ def edits_from_arguments(
         old, new = item.get("old_string"), item.get("new_string")
         if not isinstance(old, str) or not old or not isinstance(new, str):
             raise ValueError(f"edit {index} needs old_string (not empty) and new_string")
+        if unknown := sorted(set(item) - set(EDIT_ITEM_KEYS)):
+            raise ValueError(
+                f"edit {index} has no {', '.join(map(repr, unknown))}: "
+                f"an edit takes {', '.join(EDIT_ITEM_KEYS)}"
+            )
         out.append(Edit(old, new, bool(item.get("replace_all", False))))
     return out
 

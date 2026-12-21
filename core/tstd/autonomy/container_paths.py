@@ -19,7 +19,8 @@ _MOUNT = WORKSPACE_DEST.strip("/")
 _SCRATCH = "tmp"
 #: The container user's home. Podman makes it the working folder, which is the
 #: mount, so ``~/AGENTS.md`` can be the workspace's own and is judged as that.
-_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\})(?=/|\Z)")
+#: ``$PWD`` is the working folder by definition.
+_HOME = re.compile(r"(?:~|\$HOME|\$\{HOME\}|\$PWD|\$\{PWD\})(?=/|\Z)")
 #: Where the kernel gives up on a chain of links (ELOOP).
 _MAX_LINKS = 40
 

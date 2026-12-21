@@ -98,8 +98,12 @@ def forward_classifier_judgment(
 #: Error codes only a tool that ran can give: it was allowed, and it failed.
 _RAN_AND_FAILED = frozenset(
     {
+        "concurrent_error",
+        "delegate_stopped",
         "handler_error",
         "list_failed",
+        "lsp_failed",
+        "lsp_unreadable",
         "read_failed",
         "search_failed",
         "web_fetch_failed",

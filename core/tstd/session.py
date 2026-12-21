@@ -505,8 +505,9 @@ class Session:
     VALID_TRANSITIONS: ClassVar[dict[str, set[str]]] = {
         "idle": {"running"},
         "running": {"awaiting_approval", "paused", "complete", "failed", "cancelled"},
-        "awaiting_approval": {"running", "cancelled"},
-        "paused": {"running", "cancelled"},
+        # A loop can also crash while it waits for a person.
+        "awaiting_approval": {"running", "failed", "cancelled"},
+        "paused": {"running", "failed", "cancelled"},
         "complete": set(),
         "failed": set(),
         "cancelled": set(),

@@ -232,7 +232,9 @@ def grep(
         candidates: Iterator[str] = iter([root.name])
     else:
         base, walled = root, real_root
-        candidates = iter_files(root, left_out.ignored, include_ignored=include_ignored)
+        candidates = iter_files(
+            root, left_out.ignored, left_out.shut, include_ignored=include_ignored
+        )
 
     content = output_mode == "content"
     search = _Search(
@@ -264,7 +266,11 @@ def grep(
         if not _inside(path.resolve(), walled):
             left_out.add(OUTSIDE, rel)
             continue
-        if not path.is_file():
+        try:
+            if not path.is_file():
+                continue
+        except OSError:  # in a folder that can't be entered
+            left_out.add(UNREADABLE, rel)
             continue
         scanned += 1
         try:
@@ -285,6 +291,8 @@ def grep(
                 lines.append(f"{rel}:{count}" if output_mode == "count" else rel)
     if halt == STOPPED:
         return STOPPED
+    if "./" in left_out.shut:
+        raise _failed(f"'{root}' cannot be opened, so it was not searched")
 
     out = "\n".join(lines) if lines else "(no matches)"
     notes: list[str] = []

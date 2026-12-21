@@ -191,6 +191,10 @@ def test_a_call_is_renamed(
         ("fs_read", {"path": "a", "limit_a": 3, "limit_b": 9}),
         # A guess by the first part of the name is for whole numbers on a read.
         ("fs_read", {"path": "a", "limit_unit": "lines"}),
+        # A number of something else is not a number of lines.
+        ("fs_read", {"path": "a", "limit_chars": 2000}),
+        ("fs_read", {"path": "a", "offset_bytes": 4096}),
+        ("fs_read", {"path": "a", "limit_max_tokens": 500}),
         ("fs_write", {"path": "a", "content_type": "text"}),
         # 120000 is milliseconds to the tool this name comes from, and 33 hours here.
         ("shell", {"command": "ls", "timeout": 120000}),
@@ -372,6 +376,31 @@ def test_renaming_leaves_other_calls_byte_for_byte() -> None:
     assert calls[0] == {"index": 0, "id": "a", "name": "fs_read", "arguments": '{ "path":"a" }'}
     assert calls[1] == {"index": 1, "id": "b", "name": "fs_read", "arguments": '{"path":"a"}'}
     assert calls[2] == {"index": 2, "id": "c", "name": "fs_read", "arguments": '{"path":'}
+
+
+async def test_each_edit_of_a_batch_goes_by_the_same_other_names(ws: Path) -> None:
+    """TD-5494: ``replaceAll`` in an item was dropped, and one of the lines changed."""
+    edits = [
+        {"old_str": "line 1\n", "new_str": "first\n"},
+        {"oldString": "line", "newString": "row", "replaceAll": True},
+    ]
+    result = await _dispatch(ws, "fs_edit", {"path": "a.txt", "edits": edits})
+    assert result.status == "success", result.output
+    assert (ws / "a.txt").read_text() == LINES.replace("line 1\n", "first\n", 1).replace(
+        "line", "row"
+    )
+
+
+async def test_an_edit_of_a_batch_with_an_unknown_name_says_which(ws: Path) -> None:
+    edits = [
+        {"old_string": "line 1\n", "new_string": "first\n"},
+        {"old_string": "line 2\n", "new_string": "second\n", "line_no": 2},
+    ]
+    result = await _dispatch(ws, "fs_edit", {"path": "a.txt", "edits": edits})
+    assert result.status == "error"
+    assert "edit 2 has no 'line_no'" in result.output
+    assert "old_string, new_string, replace_all" in result.output
+    assert (ws / "a.txt").read_text() == LINES
 
 
 async def test_the_whole_batch_sees_real_names(ws: Path) -> None:

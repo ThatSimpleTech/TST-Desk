@@ -24,8 +24,9 @@ from tests.machine_helpers import FakeKeychain, Fleet, ask, recv_until, window
 from tests.test_queued_restart import SID, _restored, _row, _stop, paused_session
 from tests.test_queued_restart import _same_read as same_read
 from tests.test_two_daemons import VIEWER, _for, _open, _pair, _until
-from tstd import attachments
+from tstd import attachments, data_version
 from tstd.daemon import Daemon
+from tstd.data_version import NewerData
 from tstd.mock import MockProvider, Script
 from tstd.protocol import TurnComplete, UserTurn
 from tstd.session_persist import SessionPersist
@@ -313,3 +314,12 @@ async def test_the_handshake_says_the_engine_knows_ids(tmp_path: Path, fleet: Fl
     async with connect(f"ws://127.0.0.1:{daemon.ws_server.port}/") as ws:
         await ws.send(hello(daemon.ws_server.token, None))
         assert json.loads(await ws.recv())["message_ids"] is True
+
+
+def test_a_newer_versions_folder_gets_no_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    persist = SessionPersist(tmp_path)
+    monkeypatch.setattr(data_version, "_read_only", NewerData(format=9, written_by="9.9.9"))
+    persist.append_accepted("s1", "m1")
+    assert list(tmp_path.iterdir()) == []

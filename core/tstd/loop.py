@@ -1200,6 +1200,7 @@ async def _reply_with_backups(
     client_for: Callable[[TierConfig], Awaitable[ProviderLike]],
     counter_for: Callable[[TierConfig], CalibratedTokenCounter],
     overflow_retried: bool,
+    raise_cap: bool,
     on_switch: Callable[[TierConfig], Awaitable[None]],
 ) -> _BackupReply:
     """Send the turn's request down the tier's backups until one answers.
@@ -1209,8 +1210,10 @@ async def _reply_with_backups(
     window with its own calibrated counter, through its own client, and
     its own ``provider_retry`` budget (TD-5120). The chain stays where it
     stopped, so the rest of the turn uses that backup. When the last one
-    fails too, its failure is the turn's. *tool_definitions* gives each
-    backup the tool list for its own window (MCP deferral, TD-5161).
+    fails too, its failure is the turn's. *raise_cap* goes to each backup's
+    call: the request goes on from a reply that was cut (TD-5498).
+    *tool_definitions* gives each backup the tool list for its own window
+    (MCP deferral, TD-5161).
     """
     tier_cfg = chain.current
     while backup_wanted(reply) and not (session.cancel_requested or session.stop_turn_requested):
@@ -1254,6 +1257,7 @@ async def _reply_with_backups(
             tier_cfg,
             counter,
             config,
+            raise_cap=raise_cap,
         )
     return _BackupReply(reply, tier_cfg, counter, provider)
 
@@ -1581,7 +1585,7 @@ async def _dispatch_and_append_results(
                 args,
                 status=r.status,
                 output=r.output,
-                waiting=polls_running(session, r.name, args),
+                waiting=r.status == "success" and polls_running(session, r.name, args),
             )
         )
     record_autonomy_round(session, dispatch_items, results)
@@ -3230,6 +3234,7 @@ async def agent_loop(
                     client_for=client_for,
                     counter_for=counter_for,
                     overflow_retried=overflow_retried,
+                    raise_cap=went_on,
                     on_switch=functools.partial(
                         report_tier_state, tier, cu_heavy=cu_heavy, backups=backups
                     ),

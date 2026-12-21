@@ -179,6 +179,25 @@ async def test_a_page_packed_over_and_over_cannot_fill_the_memory(
     assert peak < 5_000_000
 
 
+async def test_a_stream_that_unpacks_to_nothing_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
+    """TD-5501: empty deflate blocks never reach a limit on the unpacked text."""
+    sent = 0
+
+    class Blocks(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            nonlocal sent
+            for _ in range(500):
+                block = b"\x00\x00\x00\xff\xff" * 13_107
+                sent += len(block)
+                yield block
+
+    headers = {"content-type": "text/plain", "content-encoding": "deflate"}
+    _answer(monkeypatch, lambda _r: httpx.Response(200, stream=Blocks(), headers=headers))
+    page = await search_mod._download("https://docs.example.com/x", 5.0, CAP)
+    assert (page.text, page.cut) == ("", True)
+    assert sent < 2 * CAP + 200_000
+
+
 _WORDS = " ".join(str(n) for n in range(40_000)).encode()
 
 

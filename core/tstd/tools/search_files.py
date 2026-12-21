@@ -136,8 +136,9 @@ def _ignored_folder(rel: str) -> str | None:
 # nobody approved. git_command pins core.fsmonitor off and bare repos to
 # explicit only (TD-5108); an embedded bare repo makes git fail instead,
 # and the search falls back to the walk.
-def _git_names(root: Path, *which: str) -> list[str] | None:
-    """What ``git ls-files`` lists under *root* for the *which* flags, or None."""
+def _git_names(root: Path, *which: str) -> tuple[list[str] | None, bool]:
+    """What ``git ls-files`` lists under *root* for the *which* flags, or None,
+    and whether it had something to complain about."""
     try:
         result = subprocess.run(
             git_command("-C", str(root), "ls-files", *which, "--exclude-standard", "-z"),
@@ -145,16 +146,22 @@ def _git_names(root: Path, *which: str) -> list[str] | None:
             timeout=30,
         )
     except (subprocess.TimeoutExpired, FileNotFoundError, OSError):
-        return None
+        return None, False
     if result.returncode != 0:
-        return None
+        return None, False
     names = result.stdout.decode("utf-8", errors="surrogateescape").split("\0")
-    return sorted({n for n in names if n})
+    return sorted({n for n in names if n}), bool(result.stderr)
 
 
-def _walk_files(root: Path, ignored: list[str], *, include_ignored: bool = False) -> Iterator[str]:
+def _walk_files(
+    root: Path, ignored: list[str], shut: list[str], *, include_ignored: bool = False
+) -> Iterator[str]:
     skip = frozenset({".git"}) if include_ignored else _FALLBACK_IGNORE
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+
+    def failed(error: OSError) -> None:
+        shut.append(f"{Path(error.filename).relative_to(root).as_posix()}/")
+
+    for dirpath, dirnames, filenames in os.walk(root, onerror=failed, followlinks=False):
         base = Path(dirpath)
         ignored += [
             f"{(base / d).relative_to(root).as_posix()}/"
@@ -166,26 +173,39 @@ def _walk_files(root: Path, ignored: list[str], *, include_ignored: bool = False
             yield (base / name).relative_to(root).as_posix()
 
 
-def iter_files(root: Path, ignored: list[str], *, include_ignored: bool = False) -> Iterator[str]:
+def _shut_folders(root: Path) -> Iterator[str]:
+    """The folders under *root* that can't be opened, but for ones never searched."""
+    shut: list[str] = []
+    for _file in _walk_files(root, [], shut):
+        pass
+    yield from shut
+
+
+def iter_files(
+    root: Path, ignored: list[str], shut: list[str], *, include_ignored: bool = False
+) -> Iterator[str]:
     """Relative POSIX paths under *root*, honouring gitignore unless *include_ignored*.
 
-    What the ignore rules keep out goes in *ignored* by the time the last
-    path is read, a whole folder as its name with a ``/``.
+    What the ignore rules keep out goes in *ignored* and a folder that can't be
+    opened in *shut*, both as they are found: from git before the first path,
+    from a walk by the time the last one is read. A whole folder is its name
+    with a ``/``; *root* itself is ``./``.
     """
     # Tracked plus untracked, non-ignored files.
-    listed = None if include_ignored else _git_names(root, "--cached", "--others")
+    listed, complained = (None, False)
+    if not include_ignored:
+        listed, complained = _git_names(root, "--cached", "--others")
     if listed is None:
-        yield from _walk_files(root, ignored, include_ignored=include_ignored)
+        yield from _walk_files(root, ignored, shut, include_ignored=include_ignored)
         return
-    folders: set[str] = set()
-    for rel in listed:
-        if (folder := _ignored_folder(rel)) is not None:
-            folders.add(folder)
-        else:
-            yield rel
-    for name in _git_names(root, "--others", "--ignored", "--directory") or []:
+    if complained:
+        # Git names such a folder only in a warning, in the user's language.
+        shut += _shut_folders(root)
+    folders = {folder for rel in listed if (folder := _ignored_folder(rel)) is not None}
+    for name in _git_names(root, "--others", "--ignored", "--directory")[0] or []:
         folders.add(_ignored_folder(name) or name)
     # Git also lists a folder that merely has nothing but ignored files in
     # it, next to those files; the files say it better.
     holding = {f"{parent}/" for name in folders for parent in PurePosixPath(name).parents}
     ignored += sorted(folders - holding)
+    yield from (rel for rel in listed if _ignored_folder(rel) is None)

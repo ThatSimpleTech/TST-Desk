@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -286,6 +287,61 @@ class TestSlowPatterns:
         out = await fs_grep(session, _BACKTRACKS, str(tmp_path))
         assert time.monotonic() - started < 1.0
         assert out.startswith("Search stopped")
+
+
+# ── folders that can't be opened ─────────────────────────────────────────
+
+
+def _git(root: Path, *arguments: str) -> None:
+    subprocess.run(["git", "-C", str(root), *arguments], check=True)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that can be shut"
+)
+class TestShutFolders:
+    """TD-5497: "no matches" was said of a folder nobody had looked into."""
+
+    @pytest.fixture(params=["plain", "git"])
+    def root(self, request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Path]:
+        _tree(tmp_path, {"open/a.txt": "needle\n", "shut/b.txt": "needle\n"})
+        if request.param == "git":
+            _git(tmp_path, "init", "-q")
+        (tmp_path / "shut").chmod(0)
+        yield tmp_path
+        (tmp_path / "shut").chmod(0o755)
+
+    async def test_a_search_above_one_names_it(self, root: Path) -> None:
+        out = await fs_grep(None, "needle", str(root))
+        assert "open/a.txt" in out
+        assert "1 unreadable folder (shut/)" in out
+
+    async def test_a_search_of_one_is_an_error(self, root: Path) -> None:
+        out = await refused(fs_grep(None, "needle", str(root / "shut")))
+        assert "cannot be opened" in out
+
+    async def test_a_tracked_file_in_one_is_named(self, root: Path) -> None:
+        if not (root / ".git").exists():
+            pytest.skip("only git lists a file it cannot reach")
+        (root / "shut").chmod(0o755)
+        await asyncio.to_thread(_git, root, "add", ".")
+        (root / "shut").chmod(0)
+        out = await fs_grep(None, "needle", str(root))
+        assert "open/a.txt" in out
+        assert "shut/" in out
+
+
+async def test_a_search_cut_short_still_says_what_git_ignores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ignored paths are known before the first file is read."""
+    monkeypatch.setattr(search, "MAX_FILES_SCANNED", 1)
+    _tree(tmp_path, {"a.txt": "needle\n", "b.txt": "needle\n", "x.log": "needle\n"})
+    _tree(tmp_path, {".gitignore": "*.log\n"})
+    await asyncio.to_thread(_git, tmp_path, "init", "-q")
+    out = await fs_grep(None, "needle", str(tmp_path))
+    assert "stopped after scanning 1 files" in out
+    assert "1 ignored path (x.log" in out
 
 
 # ── registry, classification, dispatch ───────────────────────────────────

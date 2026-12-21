@@ -17,6 +17,7 @@ import pytest
 from tests.test_compaction import tiny_tier
 from tests.test_compaction_model import COUNTER, _access, conversation, model_config
 from tests.test_loop import make_config, start_loop, wait_for_turn
+from tests.test_shell_tools import make_shell_dispatcher
 from tstd.abortable import TurnAborted, call_until_abort
 from tstd.compaction_model import compact_auto
 from tstd.config import TierConfig
@@ -30,6 +31,9 @@ from tstd.provider import (
 )
 from tstd.router import TierRouter
 from tstd.session import Session
+from tstd.tools import web_search
+from tstd.tools.web_extract import STOPPED_BEFORE_ANSWER
+from tstd.tools.web_page import FetchedPage
 
 
 async def _in_a_turn(session: Session) -> Session:
@@ -211,3 +215,39 @@ async def test_stop_ends_a_web_fetch_question_waiting_on_the_worker() -> None:
     assert time.monotonic() - started < 2.0
     assert "stopped before the worker answered" in answer
     await asyncio.wait_for(worker.cancelled.wait(), 2)
+
+
+async def test_a_stopped_question_and_a_stopped_search_are_not_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5497: what the stop left out is told as a failed call, not as a result."""
+    page = FetchedPage(url="https://a.test/", text="the answer is 42")
+
+    async def fetched(*_args: object, **_kwargs: object) -> FetchedPage:
+        return page
+
+    async def stopped(*_args: object, **_kwargs: object) -> str:
+        return STOPPED_BEFORE_ANSWER
+
+    async def allowed(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(web_search, "_check_address", allowed)
+    monkeypatch.setattr(web_search, "_download", fetched)
+    monkeypatch.setattr(web_search, "extract_answer", stopped)
+    session = Session(str(tmp_path))
+    session._stop_turn_event.set()
+    (tmp_path / "a.txt").write_text("needle\n")
+    dispatcher = make_shell_dispatcher(tmp_path)
+
+    asked = await dispatcher.dispatch(
+        "c1", "web_fetch", {"url": "https://a.test/", "question": "what is it?"}, session
+    )
+    assert (asked.status, asked.error_code) == ("error", "web_fetch_failed")
+    assert STOPPED_BEFORE_ANSWER in asked.output
+
+    searched = await dispatcher.dispatch(
+        "c2", "fs_grep", {"pattern": "needle", "path": "."}, session
+    )
+    assert (searched.status, searched.error_code) == ("error", "search_failed")
+    assert "stopped" in searched.output

@@ -61,7 +61,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .after_write import WRITE_TOOLS
-from .autonomy.dod import shell_exit_code
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .file_rewind import apply_rewind, plan_rewind
 from .file_rewind_log import RewindError
@@ -70,7 +69,7 @@ from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import next_open, set_task_list
-from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note, is_change, is_check
+from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, ShellChecks, add_note, is_change, is_check
 from .todo_notes import PUNCH_CHECK_GUIDE
 from .worker_jobs import STOPPED_CODE
 
@@ -146,9 +145,6 @@ _NO_CHECK_NOTE = "No check ran after the last edit"
 
 #: How a check that runs as a background job fell short so far.
 _NOT_ENDED = "has not finished"
-
-#: The job a shell result says it started, or moved the command to (TD-5137).
-_JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
 
 
 def goal_line(goal: WorkGoal | None) -> str:
@@ -326,7 +322,7 @@ class TurnGoalSteps:
         # it, or None when none ran (TD-5498).
         self.shortfall: str | None = None
         # The background jobs that are checks begun since the last edit.
-        self._check_jobs: set[str] = set()
+        self._shell_checks = ShellChecks(session)
         self._edited = False
         # The documents the latest edits since a check wrote, or None when
         # one was not a document: re-reading one of them is their check.
@@ -525,15 +521,14 @@ class TurnGoalSteps:
                     self._docs = set()
                 self.unchecked = self._edited = True
                 self.shortfall = None
-                self._check_jobs = set()
+                self._shell_checks.forget()
                 doc = _doc_path(name, arguments, root)
                 self._docs = None if doc is None or self._docs is None else {*self._docs, doc}
             elif is_check(name, arguments, root):
                 self.needs_check = False
-                self._checked(self._exit_code(result) if name == "shell" else 0)
-            elif name == "shell_job_output" and arguments.get("job_id") in self._check_jobs:
-                job = self.session.shell_jobs.get(str(arguments["job_id"]))
-                self._checked(job.exit_code if job is not None else None)
+                self._checked(self._shell_checks.exit_code(result) if name == "shell" else 0)
+            elif self._shell_checks.reads(name, arguments):
+                self._checked(self._shell_checks.job_exit_code(arguments))
             elif name == "fs_read" and self._docs:
                 if _doc_path(name, arguments, root) in self._docs:
                     self.needs_check = False
@@ -554,14 +549,6 @@ class TurnGoalSteps:
             self.shortfall = f"exited with code {code}"
         elif self.unchecked:
             self.shortfall = _NOT_ENDED
-
-    def _exit_code(self, result: ToolResult) -> int | None:
-        """A shell check's exit code, or None with its background job kept to read later."""
-        code = shell_exit_code(result.output)
-        started = _JOB_STARTED.search(result.output) if code is None else None
-        if started is not None:
-            self._check_jobs.add(started.group(1))
-        return code
 
     async def at_cut(self, messages: list[ChatMessage]) -> None:
         """The reply was cut and the turn goes on: pass on what it led to, or ask again."""
