@@ -104,7 +104,7 @@ export function nextUserIndex(state: ChatState): number | undefined {
 }
 
 /** Sent from here and not in the engine's record yet (TD-5504). */
-function unconfirmed(row: ChatMessage): boolean {
+export function unconfirmed(row: ChatMessage): boolean {
   return row.sentId !== undefined && row.turnId === undefined;
 }
 
