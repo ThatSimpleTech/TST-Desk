@@ -8,8 +8,9 @@ from typing import cast
 import pytest
 
 from tests.platform_helpers import outside_workspace_path
-from tstd.protocol import AssistantDelta
+from tstd.protocol import AssistantDelta, CostUpdate, TurnComplete, UserTurn
 from tstd.protocol import SessionState as SessionStateEvent
+from tstd.scheduler.runner import turn_outcome
 from tstd.session import Session, SessionError, SessionEventLog, SessionRegistry, SessionRunner
 
 # ── SessionEventLog ────────────────────────────────────────────────────
@@ -275,8 +276,61 @@ class TestSessionRunner:
         await asyncio.sleep(0.05)
         assert s.state == "failed"
         events = s.event_log.events_from(2)
-        failure_event = cast(SessionStateEvent, events[0])
+        failure_event = cast(SessionStateEvent, events[-1])
         assert "something went wrong" in (failure_event.reason or "")
+
+    async def test_loop_that_raises_ends_its_turn_once(self) -> None:
+        """TD-5503: alerts and the scheduler both wait for a turn_complete."""
+        s = Session("/tmp/test")
+
+        async def failing_loop(sess: Session) -> None:
+            await sess.event_log.add(
+                UserTurn(session_id=sess.id, turn_id="t1", content="go", seq=1)
+            )
+            await sess.event_log.add(
+                CostUpdate(session_id=sess.id, turn_cost=0.25, session_cost=1, total_cost=1, seq=1)
+            )
+            raise ValueError("something went wrong")
+
+        runner = SessionRunner(s, loop_factory=failing_loop)
+        await runner.start()
+        await asyncio.sleep(0.05)
+        ended = [e for e in s.event_log.all_events if isinstance(e, TurnComplete)]
+        assert len(ended) == 1
+        assert ended[0].failed is True
+        assert ended[0].error_code == "loop_crashed"
+        assert ended[0].cost == 0.25
+        # Before the state: a viewer that stops at a dead chat has seen it.
+        assert [e.type for e in s.event_log.all_events][-2:] == ["turn_complete", "session_state"]
+        assert turn_outcome(s) == ("loop_crashed", True, "loop_crashed")
+
+    async def test_loop_that_raises_after_a_failed_turn_adds_no_second_one(self) -> None:
+        s = Session("/tmp/test")
+
+        async def failing_loop(sess: Session) -> None:
+            await sess.event_log.add(
+                UserTurn(session_id=sess.id, turn_id="t1", content="go", seq=1)
+            )
+            await sess.event_log.add(
+                TurnComplete(
+                    session_id=sess.id,
+                    tokens=1,
+                    cost=0,
+                    tier="brain",
+                    duration=1,
+                    failed=True,
+                    error_code="auth_failed",
+                    seq=1,
+                )
+            )
+            raise ValueError("something went wrong")
+
+        runner = SessionRunner(s, loop_factory=failing_loop)
+        await runner.start()
+        await asyncio.sleep(0.05)
+        assert s.state == "failed"
+        ended = [e for e in s.event_log.all_events if isinstance(e, TurnComplete)]
+        assert [e.error_code for e in ended] == ["auth_failed"]
 
     async def test_runner_lifecycle_events(self) -> None:
         """Verify the runner emits the expected state transition events."""

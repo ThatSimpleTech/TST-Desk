@@ -37,6 +37,7 @@
 	import { findOrFetchSession, selectRow } from '../sessions.svelte.js';
 	import { visibleRecents, workspaces } from '../workspaces.svelte.js';
 	import { workspaceName } from '../session-status.svelte.js';
+	import AlertChannelNote from './AlertChannelNote.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import ScheduledCalendarField from './ScheduledCalendarField.svelte';
 	import ScheduledGraceField from './ScheduledGraceField.svelte';
@@ -170,6 +171,9 @@
 									Delete
 								</button>
 							</div>
+							{#if row.paused}
+								<AlertChannelNote />
+							{/if}
 						</div>
 					</li>
 				{/each}
@@ -280,6 +284,9 @@
 				<button class="action" type="button" onclick={() => cancelEdit()}>Cancel</button>
 			{/if}
 		</div>
+		{#if !editing}
+			<AlertChannelNote />
+		{/if}
 	</section>
 </div>
 

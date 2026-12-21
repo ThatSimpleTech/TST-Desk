@@ -2875,6 +2875,9 @@ export interface SetupState extends DaemonEvent {
   microsoft?: MicrosoftConnectorState;
   /** Google sign-in (TD-4854). Additive. Never a token, secret, or auth code. */
   google?: GoogleConnectorState;
+  /** The channels an alert would leave on now (TD-5503). Additive: absent is an
+   *  engine that did not say, empty is one that says none is on. */
+  alert_channels?: AlertChannel[];
 }
 
 export type GithubPhase = "off" | "idle" | "pending" | "connected" | "expired" | "denied" | "error";
@@ -2927,6 +2930,9 @@ export interface GoogleConnectorState {
   /** Presence probe for the desktop client secret. */
   client_secret_stored?: boolean;
 }
+
+/** Where an alert can go (TD-5503). */
+export type AlertChannel = "slack" | "ntfy" | "discord" | "telegram" | "email";
 
 /** Mail form on setup_state. password_stored is presence only. */
 export interface EmailNotifyState {

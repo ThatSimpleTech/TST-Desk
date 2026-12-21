@@ -80,7 +80,8 @@
 </script>
 
 <p class="hint">
-	Email reports from scheduled jobs. Credentials are stored in the OS keychain.
+	Email reports from scheduled jobs, and an alert to your own mailbox when work pauses or needs
+	you. Credentials are stored in the OS keychain.
 	{#if method === 'smtp' && settings.emailPasswordStored}
 		Leave password blank to keep the stored one.
 	{:else if method === 'google' && settings.googleClientSecretStored}

@@ -195,7 +195,7 @@ def require_graph_ready(enabled: bool, to: str) -> None:
     """Shared refusal for a Graph or Gmail send that is off or has no recipient."""
     if not enabled:
         raise EmailNotifyError("EmailNotifyError", "email notify is disabled")
-    if not _ADDRESS.fullmatch(to.strip()):
+    if not is_address(to):
         raise EmailNotifyError("EmailNotifyError", "recipient is not one email address")
 
 
@@ -207,9 +207,9 @@ def _require_ready(enabled: bool, host: str, username: str, from_address: str, t
         raise EmailNotifyError("EmailNotifyError", "notify.email.host is not a hostname")
     if not username.strip():
         raise EmailNotifyError("EmailNotifyError", "notify.email.username is empty")
-    if not _ADDRESS.fullmatch(from_address.strip()):
+    if not is_address(from_address):
         raise EmailNotifyError("EmailNotifyError", "notify.email.from_address is not one address")
-    if not _ADDRESS.fullmatch(to.strip()):
+    if not is_address(to):
         raise EmailNotifyError("EmailNotifyError", "recipient is not one email address")
 
 
@@ -221,6 +221,11 @@ async def _load_password() -> str:
         return await get_smtp_password()
     except KeychainError:
         return ""
+
+
+def is_address(text: str) -> bool:
+    """Whether *text* is one email address this module would send to."""
+    return _ADDRESS.fullmatch(text.strip()) is not None
 
 
 def _domain(address: str) -> str:

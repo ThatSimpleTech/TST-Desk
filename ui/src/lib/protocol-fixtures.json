@@ -2669,7 +2669,11 @@
       "account": null,
       "message": "",
       "client_secret_stored": false
-    }
+    },
+    "alert_channels": [
+      "ntfy",
+      "email"
+    ]
   },
   "pairing_code": {
     "type": "pairing_code",

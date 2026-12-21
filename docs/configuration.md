@@ -167,9 +167,13 @@ Settings → API keys has a Host field that writes this key (TD-1722); blank
 keeps the preset URL. Add as
 many as you need — OpenRouter, a keyed local server, a second remote. A tier's
 `credential` field picks which one that model sends. The secret must be
-printable ASCII (space through `~`). On macOS, `security -w` prints
-anything else as hex, so save refuses it. An empty or whitespace-only
-item is treated as missing.
+printable ASCII (space through `~`) and cannot end in a space: an HTTP
+header takes nothing else, and on macOS `security -w` prints anything else
+as hex. Save refuses it and names the character's position, never the key
+(TD-5503). A key already stored with such a character is not sent: the
+turn fails with `invalid_api_key` and says the key isn't valid and which
+character to look at. An empty or whitespace-only item is treated as
+missing.
 
 A saved key goes only to its own server (TD-5182): the `base_url` saved
 with it, or, for a key saved without one, the model URL of a tier or a
@@ -650,19 +654,32 @@ default. Destination URLs are keychain secrets (`tst-slack-webhook`,
 file, never the audit log. `host` is the only host a notifier may reach;
 the keychain URL's host must match it or the send is dropped.
 
+What each channel sends comes from one table, `tstd/alert_text.py`
+(TD-5503): a chat that pauses until you lift it (a spend cap, open list
+items, repeated calls) sends one alert that starts with `Paused:` and gives
+the reason, on every channel that is on. An approval, a question, a plan to
+review and a finished or failed turn send as before. A turn you stopped
+yourself sends nothing. A chat whose loop crashed ends its turn with
+`loop_crashed`, so it alerts as a failed turn.
+
+A channel counts as on when `enabled` is true, `host` is set and its secret
+is stored (for email: what a send with that `method` needs). With none on,
+the window says so beside a charter's Start, a scheduled job's Create and
+Resume, and a job the agent proposes. The start is not held back.
+
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `slack` | mapping | see below | Slack incoming webhook. Default channel. |
 | `ntfy` | mapping | see below | ntfy topic POST. |
 | `discord` | mapping | see below | Discord incoming webhook. |
 | `telegram` | mapping | see below | Telegram Bot API `sendMessage`. |
-| `email` | mapping | see below | SMTP report for a scheduled job (TD-3820). |
+| `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5503). |
 
 #### `notify.slack`
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | When false, approval-needed and turn-complete never POST. |
+| `enabled` | bool | `false` | When false, no alert is POSTed. |
 | `host` | string | *empty* | Allowed destination hostname. Empty disables even if `enabled` is true. |
 | `timeout_seconds` | float > 0 | `5` | How long a webhook POST may run. Failures are logged and never fail the turn. |
 
@@ -670,7 +687,7 @@ the keychain URL's host must match it or the send is dropped.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | When false, approval-needed and turn-complete never POST. |
+| `enabled` | bool | `false` | When false, no alert is POSTed. |
 | `host` | string | *empty* | Allowed destination hostname. Empty disables even if `enabled` is true. Typical public instance is ntfy.sh. |
 | `timeout_seconds` | float > 0 | `5` | How long a topic POST may run. Failures are logged and never fail the turn. |
 
@@ -706,15 +723,21 @@ label as the subject. A job with no preset names the active preset.
 HTML in the report is escaped, links are http or https only, and images
 are left out. Send test email uses a short sample of that layout.
 
+With email enabled, alerts go to your own mailbox too (TD-5503):
+`from_address`, or the signed-in Microsoft or Google mailbox when that is
+blank. Every pause is mailed. An approval, a question or a plan to review is
+mailed only from unattended work (a scheduled job or a charter run), and so
+is a charter run's stop. A finished turn is never mailed.
+
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | When false, a job set to email does not send. |
+| `enabled` | bool | `false` | When false, a job set to email does not send, and no alert is mailed. |
 | `host` | string | *empty* | SMTP hostname. Empty refuses the send. |
 | `port` | int 1–65535 | `587` | SMTP port. 587 with `starttls`, 465 with `tls`. |
 | `security` | `starttls` or `tls` | `starttls` | `starttls` upgrades on port 587. `tls` is implicit TLS. |
 | `username` | string | *empty* | SMTP AUTH username. Empty refuses the send. |
 | `method` | `smtp`, `microsoft`, or `google` | `smtp` | `smtp` uses the fields below. `microsoft` sends the same report through Graph (TD-4853). `google` sends it through Gmail after Settings → Email signs in (TD-4854). |
-| `from_address` | string | *empty* | One mailbox address in the From header. Graph and Gmail use it when it is an address; otherwise the signed-in mailbox. |
+| `from_address` | string | *empty* | One mailbox address in the From header, and where alerts go. Graph and Gmail use it when it is an address; otherwise the signed-in mailbox. |
 | `timeout_seconds` | float > 0 | `30` | How long the SMTP conversation may run. |
 
 ### `connectors`

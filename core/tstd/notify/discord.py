@@ -13,33 +13,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from ..alert_text import message_for
 from ..keychain import KeychainError, get_discord_webhook_url
 from ..logging import get_logger
-from ..plan_review import plan_review_text
-from ..protocol import ApprovalRequest, DaemonEvent, PlanReview, QuestionRequest, TurnComplete
-from ..questions import question_text
+from ..protocol import DaemonEvent
 
 if TYPE_CHECKING:
     from ..config import ModelConfig
 
 log = get_logger("tstd.notify.discord")
-
-
-def message_for(event: DaemonEvent) -> str | None:
-    """Discord text for an approval, question or turn-complete event, or ``None``."""
-    if isinstance(event, ApprovalRequest):
-        body = event.summary or f"The agent wants to run {event.tool_name}"
-        return f"Approval needed: {body}"
-    if isinstance(event, QuestionRequest):
-        return f"Question: {question_text(event)}"
-    if isinstance(event, PlanReview):
-        return f"Plan ready for review: {plan_review_text(event)}"
-    if isinstance(event, TurnComplete):
-        if event.failed:
-            detail = event.error_code or "The turn did not finish"
-            return f"Turn failed: {detail}"
-        return "Turn complete: The agent finished a turn"
-    return None
 
 
 def _destination_url(config: ModelConfig, webhook_url: str) -> str | None:
@@ -113,7 +95,7 @@ def schedule(
     *,
     webhook_url: str | None = None,
 ) -> asyncio.Task[None] | None:
-    """Fire-and-forget Discord delivery for approval or turn-complete.
+    """Fire-and-forget Discord delivery for an event ``alert_text`` has words for.
 
     Returns the task so a caller can keep it alive; ``None`` when this
     event is not a notify or Discord is off.

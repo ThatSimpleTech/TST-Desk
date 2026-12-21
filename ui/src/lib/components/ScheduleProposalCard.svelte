@@ -3,6 +3,7 @@
 	// Schedule proposal card (TD-5263): a job the agent proposed. Save, or
 	// Edit then Save, is the only thing that creates it, and the daemon does
 	// the write; Dismiss schedules nothing.
+	import AlertChannelNote from './AlertChannelNote.svelte';
 	import { dismissProposal, forget, save } from '../schedule-proposal-store.svelte.js';
 	import {
 		nextRunsCopy,
@@ -92,6 +93,9 @@
 			<button class="btn btn--quiet" type="button" onclick={() => (editing = null)}>Cancel</button>
 		{/if}
 	</footer>
+	{#if proposal.open}
+		<AlertChannelNote />
+	{/if}
 </article>
 
 <style>

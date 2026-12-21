@@ -43,6 +43,7 @@ from . import (
     support_bundle,
 )
 from .abortable import TurnAborted, call_until_abort
+from .alert_channels import channels_on, schedule_email_alert, send_email_alert
 from .approval_record import TST_DESK, Approver, Via, approver_of
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -219,6 +220,7 @@ from .keychain import (
     KeychainError,
     KeychainLockedError,
     api_key_is_stored,
+    check_api_key,
     delete_api_key,
     get_api_key,
     store_api_key,
@@ -605,6 +607,7 @@ from .protocol import (
     ToolResult as ToolResultEvent,
 )
 from .provider import (
+    INVALID_API_KEY,
     ChatCompletionRequest,
     ChatMessage,
     ProviderClient,
@@ -2064,6 +2067,7 @@ class Daemon:
             github=await self._github_connector_state(),
             microsoft=await self._microsoft_connector_state(),
             google=await self._google_connector_state(),
+            alert_channels=await channels_on(self.config),
         )
 
     def _github_coordinator(self) -> GithubCoordinator:
@@ -2554,6 +2558,8 @@ class Daemon:
         else:
             catalog_name = cred_id
         host = self._host_to_persist(cred_id, catalog_name, base_url)
+        # Before the row: a refused key must not leave a name with no key.
+        check_api_key(api_key)
         save_credential(cred_id, catalog_name, path=self.config_path, base_url=host)
         await store_api_key(api_key, cred_id)
         self._reload_user_config()
@@ -3017,6 +3023,16 @@ class Daemon:
                     fix=fix_key,
                 ),
                 DiagnosticCheck(name="provider", status="ok", detail=f"reachable at {base_url}"),
+            ]
+        if err.code == INVALID_API_KEY:
+            # Nothing was sent, so this says nothing about the provider (TD-5503).
+            return [
+                DiagnosticCheck(name="api_key", status="fail", detail=err.message, fix=fix_key),
+                DiagnosticCheck(
+                    name="provider",
+                    status="skip",
+                    detail="not checked — the stored key cannot be sent",
+                ),
             ]
         # Any other error still means the provider answered.
         return [
@@ -4594,6 +4610,14 @@ class Daemon:
         if task is not None:
             self._tasks.append(task)
         task = schedule_telegram_notify(self.config, event)
+        if task is not None:
+            self._tasks.append(task)
+        waiting = self.session_registry.get(session_id) if isinstance(session_id, str) else None
+        task = schedule_email_alert(
+            self.config,
+            event,
+            unattended=waiting is not None and (waiting.scheduled_run or waiting.autonomy),
+        )
         if task is not None:
             self._tasks.append(task)
         # TD-4832: a closing CU episode may be the last actuation — bring
@@ -9321,10 +9345,7 @@ class Daemon:
         sess.autonomy = True
         sess.charter = charter
 
-        async def _notify(message: str) -> None:
-            await notify_autonomy_stop(self.config, message)
-
-        sess.autonomy_notify = _notify
+        sess.autonomy_notify = self._notify_unattended_stop
         sess.engine = self.config.preset_engine(self.config.active_preset)
         self._bind_session_preset(sess, self.config.active_preset)
         await self._session_store.upsert(
@@ -9335,6 +9356,15 @@ class Daemon:
         await self._emit_working_context(sess, "charter")
         await sess.add_user_message(first_prompt(charter))
         return sess.id
+
+    async def _notify_unattended_stop(self, message: str) -> None:
+        """The wake-up text of a charter run, on every channel that is on.
+
+        An unattended run ends where a chat would pause, so email carries it
+        too (TD-5503).
+        """
+        await notify_autonomy_stop(self.config, message)
+        await send_email_alert(self.config, message)
 
     async def _handle_create_rule(self, msg: CreateRule) -> str:
         """Create a ``.tst/rules/`` file on the human path (TD-2802)."""

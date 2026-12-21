@@ -75,6 +75,7 @@ from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .turn_fold import FoldState
+from .turn_seal import crashed_turn
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
@@ -2158,7 +2159,29 @@ class SessionRunner:
                 },
             )
             if self.session.state not in ("complete", "failed", "cancelled"):
+                await self._seal_crashed_turn()
                 await self.session.set_state("failed", reason=str(e))
+
+    async def _seal_crashed_turn(self) -> None:
+        """Log the failed ``turn_complete`` the loop did not live to write (TD-5503)."""
+        session = self.session
+        sealed = crashed_turn(
+            session.event_log.all_events,
+            session_id=session.id,
+            tier=session.router.active_tier if session.router is not None else "brain",
+            now=time.time(),
+        )
+        if sealed is None:
+            return
+        try:
+            await session.event_log.add(sealed)
+        except Exception:
+            # The log may be what broke the loop. The chat still has to be
+            # marked failed.
+            log.exception(
+                "could not log the failed turn",
+                extra={"extra_fields": {"session_id": session.id}},
+            )
 
     async def cancel(self, reason: str = "cancelled by user") -> None:
         """Cancel the session and its loop."""

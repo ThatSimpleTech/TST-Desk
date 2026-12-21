@@ -1737,6 +1737,7 @@ FIXTURES = {
         cu_show_on_real_display=False,
         remote_attach_enabled=False,
         remote_bind=None,
+        alert_channels=["ntfy", "email"],
         # TD-5441: one paired phone with full trust.
         remote_devices=[
             RemoteDeviceSummary(

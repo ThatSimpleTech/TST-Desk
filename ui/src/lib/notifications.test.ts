@@ -292,6 +292,21 @@ describe("notification routing", () => {
     expect(toasts[0].title).not.toContain("daemon_draining");
   });
 
+  it("a saved key no header can carry says so and where to fix it (TD-5503)", () => {
+    notifyEvent(turnComplete("invalid_api_key"));
+    expect(banners).toHaveLength(1);
+    expect(banners[0].title).toBe("This key isn't valid");
+    expect(banners[0].body).toContain("Settings → API keys");
+  });
+
+  it("a chat whose loop died shows the failed session once, not twice (TD-5503)", () => {
+    notifyEvent(turnComplete("loop_crashed"));
+    expect(toasts).toHaveLength(0);
+    expect(banners).toHaveLength(0);
+    notifyEvent({ type: "session_state", session_id: "s1", state: "failed", seq: 9 } as DaemonEventUnion);
+    expect(banners.map((banner) => banner.title)).toEqual(["Session failed"]);
+  });
+
   it("a turn a restart cut off says so instead of 'unrecognised' (TD-5018)", () => {
     notifyEvent(turnComplete("interrupted_by_restart"));
     expect(banners).toHaveLength(0);
