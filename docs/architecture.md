@@ -446,8 +446,8 @@ drift.
 |---|---|
 | `idle` | `running` |
 | `running` | `awaiting_approval`, `cancelled`, `complete`, `failed`, `paused` |
-| `awaiting_approval` | `cancelled`, `running` |
-| `paused` | `cancelled`, `running` |
+| `awaiting_approval` | `cancelled`, `failed`, `running` |
+| `paused` | `cancelled`, `failed`, `running` |
 | `complete` | *(terminal)* |
 | `failed` | *(terminal)* |
 | `cancelled` | *(terminal)* |
