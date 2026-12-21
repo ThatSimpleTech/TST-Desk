@@ -32,6 +32,7 @@ from tstd.desktop import (
 from tstd.desktop.protocol import TINY_PNG_B64
 from tstd.policy import ApprovalOutcome, PolicyConfig
 from tstd.protocol import ScreenFrame
+from tstd.scratch import scratch_dir
 from tstd.tools import ToolDispatcher, UnclassifiedToolCall, create_registry
 from tstd.tools.boundary import PathGuard
 from tstd.tools.handlers import register_builtin_handlers
@@ -105,6 +106,7 @@ class _Session:
     def __init__(self, persist: Path) -> None:
         self.id = "sess-desktop"
         self.persist_dir = persist
+        self.scratch_path = scratch_dir(persist.parent, self.id)
         self.event_log = _Log()
 
 
@@ -205,8 +207,9 @@ class TestScreenFrame:
         assert len(frames) == 1
         assert frames[0].path.startswith("screens/")
         assert frames[0].path.endswith(".png")
-        # The tool text names the saved file, like browser_screenshot (TD-1903).
-        assert body["path"] == frames[0].path
+        # The tool text names a copy the model's own tools can open
+        # (test_screenshot_path.py); the window reads the session's file.
+        assert body["path"] == f".tst/scratch/{session.id}/{frames[0].path}"
         assert body["mime"] == "image/png"
         assert (session.persist_dir / frames[0].path).read_bytes().startswith(b"\x89PNG")
         sidecar = session.persist_dir / frames[0].path.replace(".png", ".dataurl")

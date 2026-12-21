@@ -23,7 +23,7 @@ from ..desktop.settle import (
     pause,
     with_foreground,
 )
-from ..screen.frames import persist_screen_frame
+from ..screen.frames import persist_screen_frame, save_for_model
 from .registry import Tool, ToolRegistry
 
 if TYPE_CHECKING:
@@ -274,10 +274,11 @@ async def desktop_screenshot(
     png = _png_from_driver_json(raw)
     if png is not None:
         frame = await persist_screen_frame(session, png, tool_call_id=tool_call_id or None)
-        if frame["path"]:
+        path = await save_for_model(session, frame, png)
+        if path is not None:
             # Like browser_screenshot, the text names the saved file (TD-1903).
             body = json.loads(raw)
-            body.setdefault("path", frame["path"])
+            body.setdefault("path", path)
             raw = json.dumps(body)
     return raw
 
