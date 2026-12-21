@@ -16675,3 +16675,11 @@ In a comparison run, models that got "no new image" could not get the picture ba
 A listing of a very large folder held a stopped turn until the walk finished.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5495 — DeskDive's own reason for a pause
+
+- [x] When DeskDive refuses a call because it is paused, the model is told the cause DeskDive gives in `session_status`. A person is named only when DeskDive names one; without a cause the model is told there was none.
+
+Before, every pause was put down to a person using the mouse or keyboard, including the ones DeskDive's own checks made.
+
+**Size:** 1 · **Status:** Done

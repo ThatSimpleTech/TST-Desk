@@ -10,7 +10,8 @@ DeskDive 0.4.2's ``src/mcp.rs`` has them.
 MCP resumes it, and a new process starts a fresh one. With ``resident`` in
 the state, it stands for a resident DeskDive that every ``deskdive mcp``
 shares, so the stop is written to the state file and outlives the process.
-``stop_fails`` makes ``session_stop`` fail.
+``stop_fails`` makes ``session_stop`` fail, ``status_fails`` makes
+``session_status`` fail, and ``pause_cause`` is what ``session_status`` adds.
 
 Arguments: a state file (JSON, read again on every request, so a test can
 pause the session or change the screen between calls) and a log file that
@@ -216,7 +217,13 @@ def session(name: str, args: dict[str, Any]) -> dict[str, Any]:
     # Read-only: it never clears a pause or a stop.
     if name == "session_resume":
         refuse_if_blocked(s)
-    return tool_result({"state": s["state"], "observation_id": next_id})
+    if name == "session_status" and s.get("status_fails"):
+        raise RpcError(-32000, "Desktop unavailable")
+    status = {"state": s["state"], "observation_id": next_id}
+    if s.get("pause_cause") is not None:
+        # DeskDive leaves the key out when there is no cause.
+        status["pause_cause"] = s["pause_cause"]
+    return tool_result(status)
 
 
 def call(params: dict[str, Any]) -> dict[str, Any]:

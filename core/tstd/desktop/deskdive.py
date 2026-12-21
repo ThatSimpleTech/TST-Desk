@@ -32,7 +32,15 @@ from typing import Any
 
 from ..cu_agents import CuAgent
 from ..logging import get_logger
-from .deskdive_wire import act_outcome, chord, jpeg_to_png, norm_point, refusal, tool_body
+from .deskdive_wire import (
+    act_outcome,
+    chord,
+    is_paused,
+    jpeg_to_png,
+    norm_point,
+    refusal,
+    tool_body,
+)
 from .permissions import normalize_cu_platform
 from .protocol import DesktopError, is_system_surface, unchanged_screenshot, window_matches
 from .stdio_mcp import StdioMcpClient
@@ -359,7 +367,8 @@ class DeskDiveDesktopDriver:
         try:
             return await self._client.call_tool(name, arguments)
         except DesktopError as exc:
-            refused = refusal(exc, self._away)
+            cause = await self._pause_cause() if is_paused(exc) else None
+            refused = refusal(exc, self._away, cause)
             if self.killed and refused.code == "deskdive_terminated":
                 # Stopped from TST Desk: the model hears TST Desk's Stop, not DeskDive's.
                 raise DesktopError("cu_killed", KILLED) from exc
@@ -370,6 +379,16 @@ class DeskDiveDesktopDriver:
                 f"DeskDive could not be started ({exc.strerror or exc}). Install it, or set "
                 "computer_use.command to its full path.",
             ) from exc
+
+    async def _pause_cause(self) -> Any:
+        """What paused DeskDive, from ``session_status``; ``None`` when it does not say."""
+        try:
+            status, _image, failed = tool_body(await self._client.call_tool("session_status", {}))
+        except Exception:
+            # The refusal already stands; it goes to the model without a reason.
+            log.warning("DeskDive session_status failed", exc_info=True)
+            return None
+        return None if failed else status.get("pause_cause")
 
     def _away(self) -> str:
         """A sentence for when nobody using TST Desk is at this computer."""

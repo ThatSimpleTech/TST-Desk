@@ -4,7 +4,8 @@ Read from DeskDive 0.4.2 (MIT OR Apache-2.0); no code of it is copied here.
 A point is 0..1 of the observation it captured, each axis running from the
 first pixel to the last (``x / (width - 1)``). A key chord is a list of
 names, modifiers first. A call it will not run comes back as JSON-RPC error
--32001 (``data.state`` says why) or -32002 (another controller has it).
+-32001 (``data.state`` says why) or -32002 (another controller has it). What
+paused it is not in that error: ``session_status`` has it as ``pause_cause``.
 """
 
 from __future__ import annotations
@@ -133,12 +134,57 @@ def _nobody_away() -> str:
 
 Away = Callable[[], str]
 
+#: DeskDive's ``pause_cause`` in plain words. Only the first two are a person's doing.
+_PAUSE_CAUSES: dict[str, str] = {
+    "operator": "the person paused it, or canceled an action it was holding",
+    "physical_takeover": "the person used the mouse or keyboard",
+    "external_input": "it saw mouse or keyboard input from another program",
+    "monitor_lost": "it lost its watch on the mouse and keyboard; no person paused it",
+    "no_progress": "its own check found that recent actions changed nothing; no person paused it",
+}
+#: The reasons inside ``{"review": ...}``: an action it held for a Confirm, then dropped.
+_REVIEW_CAUSES: dict[str, str] = {
+    "focus_changed": "the app or window in front changed",
+    "display_changed": "the display's size or layout changed",
+    "target_changed": "what the action pointed at changed",
+    "evidence_unavailable": "it could not get a fresh picture of the screen",
+    "expired": "nobody answered in time",
+    "withdrawn": "the action was withdrawn",
+    "authority_lost": "the permission it was given no longer held",
+    "entry_blocked": "it does not type into a protected field",
+}
 
-def refusal(exc: DesktopError, away: Away = _nobody_away) -> DesktopError:
+
+def pause_reason(cause: Any) -> str:
+    """Why DeskDive is paused, for the model. Never blames a person it did not name."""
+    if isinstance(cause, str) and cause in _PAUSE_CAUSES:
+        return _PAUSE_CAUSES[cause]
+    if isinstance(cause, dict) and "review" in cause:
+        held = "it was holding an action for someone to confirm and dropped it"
+        why = _REVIEW_CAUSES.get(str(cause["review"]))
+        return f"{held}: {why}" if why is not None else held
+    if isinstance(cause, str) and cause.isidentifier():
+        # A cause newer than this list: DeskDive's own word for it.
+        return f"the reason it gives is {cause.replace('_', ' ')!r}"
+    return "it did not say why"
+
+
+def is_paused(exc: DesktopError) -> bool:
+    """Whether *exc* is DeskDive refusing a call because it is paused."""
+    return (
+        isinstance(exc, McpRpcError)
+        and exc.rpc_code == BLOCKED
+        and isinstance(exc.data, dict)
+        and exc.data.get("state") == "paused"
+    )
+
+
+def refusal(exc: DesktopError, away: Away = _nobody_away, cause: Any = None) -> DesktopError:
     """DeskDive's blocked and busy replies as plain refusals the model can act on.
 
     Nothing ran in any of these. *away* gives a sentence to add where a
     person has to be at that computer's screen (empty when that is fine).
+    *cause* is DeskDive's ``pause_cause``, when it is paused and gave one.
     """
     code = exc.rpc_code if isinstance(exc, McpRpcError) else None
     data = exc.data if isinstance(exc, McpRpcError) else None
@@ -155,9 +201,8 @@ def refusal(exc: DesktopError, away: Away = _nobody_away) -> DesktopError:
     state = data.get("state") if isinstance(data, dict) else None
     if state == "paused":
         text = (
-            "Nothing was done: DeskDive is paused on this computer (the person took over the "
-            "mouse or keyboard, or paused it). Do not try again. Tell the person, and go on "
-            "only after they resume DeskDive."
+            f"Nothing was done: DeskDive is paused on this computer ({pause_reason(cause)}). "
+            "Do not try again. Tell the person, and go on only after they resume DeskDive."
         )
     elif state == "terminated":
         text = (
