@@ -5688,6 +5688,11 @@ class CuKillState(DaemonEvent):
     # be written, so other agents on this computer may not have stopped. None
     # when the file is in place (or the switch is off).
     file_error: str | None = None
+    # Why it is stopped, when the stop-file holds a known takeover line:
+    # "paused" (the person used the mouse or keyboard while an agent drove
+    # the screen) or "stopped" (they pressed Escape twice). None is a plain
+    # stop. Never the file's own text.
+    reason: Literal["paused", "stopped"] | None = None
 
 
 class CuSession(DaemonEvent):

@@ -10,13 +10,17 @@
 	// CU-01: with "Enable computer use" Off (or a damaged policy, which the
 	// daemon reads as Off) there is nothing to stop, so the control says so
 	// instead of offering a live-looking Stop.
-	import { cuKill, setCuKill } from '../cu-kill.svelte.js';
+	//
+	// When the person stopped it by taking over (their own mouse or keys, or
+	// Escape twice), one short line beside the button says so.
+	import { cuKill, setCuKill, stopReasonText } from '../cu-kill.svelte.js';
 	import { followingRemoteSession } from '../session-status.svelte.js';
 	import { settings } from '../settings.svelte.js';
 	import Icon from './Icon.svelte';
 
 	let remote = $derived(followingRemoteSession());
 	let off = $derived(!remote && !cuKill.killed && (!settings.cuEnabled || !!settings.cuPolicyDamaged));
+	let reasonText = $derived(cuKill.killed ? stopReasonText(cuKill.reason) : null);
 	let label = $derived(
 		off ? 'Computer use is off' : cuKill.killed ? 'Resume computer use' : 'Stop computer use',
 	);
@@ -45,6 +49,9 @@
 		<Icon name="stop" size={12} />
 		{cuKill.killed ? 'CU stopped' : 'Stop CU'}
 	</button>
+	{#if reasonText}
+		<span class="kill-reason" role="status" title={reasonText}>{reasonText}</span>
+	{/if}
 {/if}
 
 <style>
@@ -83,5 +90,14 @@
 
 	.kill--engaged:hover:not(:disabled) {
 		background: color-mix(in srgb, var(--color-err) 20%, transparent);
+	}
+
+	.kill-reason {
+		min-width: 0;
+		font-size: var(--text-xs);
+		color: var(--color-ink-secondary);
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 </style>

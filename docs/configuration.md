@@ -316,7 +316,10 @@ second (TD-5223).
 past 6 px, click, wheel or key press creates the same stop-file with the line
 `paused: the person used the mouse or keyboard`, and Escape twice within
 350 ms writes `stopped: the person pressed Escape twice`. The model is told
-the person paused or stopped it; Resume carries on as usual. Two keys in
+the person paused or stopped it, and the title bar says why beside CU
+stopped ("Paused: you used the mouse or keyboard" or "Stopped: you pressed
+Escape twice"); any other file content is a plain stop and is never shown.
+Resume carries on as usual. Two keys in
 `~/.tst-cu-mcp/config.yaml` turn the parts off: `takeover.enabled` and
 `takeover.double_escape` (both default `true`). Settings → Computer use keeps
 them as they are when it saves.
