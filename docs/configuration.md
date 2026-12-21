@@ -3907,9 +3907,12 @@ lift it: the cap is applied by the shell tool, not by an approval.
 **A turn that goes round in circles is warned, and goes on.** This is not a cap and it is not
 in this file. Skip-all still skips the three caps above. It does not skip the progress guard.
 When the same tool batch (the same tools with the same arguments) comes back four times in a
-row, the model gets a note: it has made the same call four times (with the same result, when it
-was), so change approach, or move on to the next open todo item. The turn goes on (TD-5475). A
-successful `fs_write` or `fs_edit`, or a different batch, clears the streak. If the model makes
+row with the same results, the model gets a note: it has made the same call four times and got
+the same result, so change approach, or move on to the next open todo item. The turn goes on
+(TD-5475). A successful `fs_write` or `fs_edit`, a different batch, or a result that changed
+clears the streak. Waiting is not a loop: a batch that reads a background job
+(`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
+polls show nothing new (TD-5500). If the model makes
 the same call four more times after the note, a turn you can resume pauses as a last resort;
 Resume, on the banner, clears the streak and continues the same turn. A turn nobody can resume,
 a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it

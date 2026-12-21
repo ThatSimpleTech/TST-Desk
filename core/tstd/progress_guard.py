@@ -1,10 +1,13 @@
 """Warn a turn that goes round in circles, and let it carry on.
 
-One check: the same tool batch (same tools, same arguments)
-``IDENTICAL_ROUNDS`` times in a row. The model then gets a note: it has
-made the same call that many times (and got the same result, when it
-did), so change approach. The turn goes on. A successful ``fs_write`` or
-``fs_edit``, or any different batch, clears the streak.
+One check: the same tool batch (same tools, same arguments) with the same
+results ``IDENTICAL_ROUNDS`` times in a row. The model then gets a note:
+it has made the same call that many times and got the same result, so
+change approach. The turn goes on. A successful ``fs_write`` or
+``fs_edit``, any different batch, or a result that changed clears the
+streak (TD-5500). So does a batch that polls a background job or worker
+still running: a quiet build answers every poll the same, and waiting for
+it is not a loop.
 
 A turn nobody can resume (a ``tst run --on-ask deny-and-continue`` turn or
 a scheduled job's turn) is never paused for this: it is warned again
@@ -30,9 +33,12 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
 from .todo_loop import NOTE_PREFIX
+
+if TYPE_CHECKING:
+    from .session import Session
 
 GuardGate = Literal["proceed", "warn", "pause"]
 
@@ -47,30 +53,59 @@ IDENTICAL_ROUNDS = 4
 #: the first warning, so the model gets as many tries after it as before.
 REPEATS_AFTER_WARNING = 4
 
-#: One dispatched call: name, canonical arguments, whether it wrote a file,
-#: and a digest of its result.
-ToolNote = tuple[str, str, bool, str]
+
+class ToolNote(NamedTuple):
+    """What the guard keeps of one dispatched call."""
+
+    name: str
+    #: The arguments as canonical JSON.
+    arguments: str
+    #: It wrote a file.
+    wrote: bool
+    #: A digest of its status and output.
+    result: str
+    #: It read a background job or worker that is still running.
+    waiting: bool = False
 
 
 def tool_note(
-    name: str, arguments: Mapping[str, Any], *, status: str, output: str = ""
+    name: str,
+    arguments: Mapping[str, Any],
+    *,
+    status: str,
+    output: str = "",
+    waiting: bool = False,
 ) -> ToolNote:
-    """One dispatched call: name, canonical args, whether it wrote a file, its result."""
+    """One dispatched call as the guard compares it."""
     canonical = json.dumps(arguments, sort_keys=True, separators=(",", ":"), default=str)
     wrote = status == "success" and name in PROGRESS_WRITE_TOOLS
     result = hashlib.sha256(f"{status}\0{output}".encode()).hexdigest()
-    return (name, canonical, wrote, result)
+    return ToolNote(name, canonical, wrote, result, waiting)
 
 
-def warning_text(names: Sequence[str], count: int, *, same_result: bool) -> str:
+def polls_running(session: Session, name: str, arguments: Mapping[str, Any]) -> bool:
+    """Whether the call read a job or worker of *session* that is still running (TD-5500).
+
+    With no id the call lists them all, and one still running is enough.
+    """
+    if name == "shell_job_output":
+        jobs = session.shell_jobs.list()
+        wanted = arguments.get("job_id")
+        return any(j.status == "running" for j in jobs if wanted is None or j.job_id == wanted)
+    if name == "delegate_output":
+        wanted = arguments.get("worker_id")
+        return any(w.live for w in session.workers.all() if wanted is None or w.id == wanted)
+    return False
+
+
+def warning_text(names: Sequence[str], count: int) -> str:
     """The note the model reads when it repeats the same call."""
     unique = list(dict.fromkeys(names))
     call = f"call to {unique[0]}" if len(unique) == 1 else f"calls ({', '.join(unique)})"
-    result = ", and got the same result each time" if same_result else ""
     return (
         f"{NOTE_PREFIX} You have made the same {call} {count} times in a row with the same "
-        f"arguments{result}. Change approach: read the result you have, try something "
-        "different, or move on to the next open todo item."
+        "arguments, and got the same result each time. Change approach: read the result you "
+        "have, try something different, or move on to the next open todo item."
     )
 
 
@@ -78,33 +113,27 @@ def warning_text(names: Sequence[str], count: int, *, same_result: bool) -> str:
 class ProgressGuard:
     """The identical-batch streak. One instance per user message."""
 
-    last_fingerprint: tuple[tuple[str, str], ...] | None = None
-    last_results: tuple[str, ...] | None = None
+    last_batch: tuple[ToolNote, ...] | None = None
     identical_streak: int = 0
-    same_results: bool = True
     #: The streak when the model was last warned; 0 when it has not been.
     warned_at: int = 0
     pause_reason: str = ""
     warning: str = ""
 
     def note_tools(self, calls: Sequence[ToolNote]) -> None:
-        """Record one dispatched batch. A successful write clears the streak."""
+        """Record one dispatched batch. A write, or waiting on a job, clears the streak."""
         if not calls:
             return
-        if any(wrote for _name, _args, wrote, _result in calls):
+        if any(call.wrote or call.waiting for call in calls):
             self._clear()
             return
-        fingerprint = tuple((name, args) for name, args, _wrote, _result in calls)
-        results = tuple(result for _name, _args, _wrote, result in calls)
-        if fingerprint == self.last_fingerprint:
+        batch = tuple(calls)
+        if batch == self.last_batch:
             self.identical_streak += 1
-            self.same_results = self.same_results and results == self.last_results
         else:
             self.identical_streak = 1
-            self.same_results = True
             self.warned_at = 0
-        self.last_fingerprint = fingerprint
-        self.last_results = results
+        self.last_batch = batch
 
     def on_resume(self) -> None:
         """The user let the same turn continue. Start the streak over."""
@@ -128,13 +157,10 @@ class ProgressGuard:
             self.pause_reason = f"progress guard: the same tool call repeated {streak} times"
             return "pause"
         self.warned_at = streak
-        names = [name for name, _args in self.last_fingerprint or ()]
-        self.warning = warning_text(names, streak, same_result=self.same_results)
+        self.warning = warning_text([call.name for call in self.last_batch or ()], streak)
         return "warn"
 
     def _clear(self) -> None:
-        self.last_fingerprint = None
-        self.last_results = None
+        self.last_batch = None
         self.identical_streak = 0
-        self.same_results = True
         self.warned_at = 0

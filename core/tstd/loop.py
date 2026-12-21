@@ -124,7 +124,7 @@ from .output_cap import (
 from .plan_mode import with_plan_note
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
-from .progress_guard import ProgressGuard, ToolNote, tool_note
+from .progress_guard import ProgressGuard, ToolNote, polls_running, tool_note
 from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
@@ -1480,7 +1480,7 @@ async def _dispatch_and_append_results(
     """Execute tool calls and append their results to the conversation.
 
     Emits ``ToolResult`` events for each dispatch result. Returns one
-    progress-guard note per result (name, canonical args, wrote a file).
+    progress-guard note per result (:class:`ToolNote`).
     A call in *refused* comes back unrun with its text (TD-5466).
     *collected* receives the results in call order.
     """
@@ -1582,7 +1582,15 @@ async def _dispatch_and_append_results(
         note_tool_result(session, r.name, r.status, diff=r.diff, output=r.output)
         item = by_id.get(r.tool_call_id)
         args: Mapping[str, Any] = item[2] if item is not None else {}
-        notes.append(tool_note(r.name, args, status=r.status, output=r.output))
+        notes.append(
+            tool_note(
+                r.name,
+                args,
+                status=r.status,
+                output=r.output,
+                waiting=polls_running(session, r.name, args),
+            )
+        )
     record_autonomy_round(session, dispatch_items, results)
     await session.conversation_changed()
     return notes
