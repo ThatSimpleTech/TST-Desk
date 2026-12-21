@@ -19,6 +19,7 @@ widen it.
 
 from __future__ import annotations
 
+import copy
 import fnmatch
 import json
 import os
@@ -29,10 +30,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .autonomy.classifier import DecisionClass
 from .config import ConfigError
+from .data_version import tolerated
 from .policy_shell import split_command
 from .protocol import PolicyRuleSummary, RunPermissions
 
@@ -56,7 +58,12 @@ class PolicyRule(BaseModel):
         args: Glob over the argument summary (see :func:`summarize_arguments`).
             ``"**"`` (the default) matches any call of the tool.
         effect: What the policy allows without asking.
+
+    Unknown keys are refused (TD-5502): with ``match:`` for ``args:`` the rule
+    kept the default ``args`` and covered every call of the tool.
     """
+
+    model_config = ConfigDict(extra="forbid")
 
     tool: str
     args: str = "**"
@@ -64,7 +71,13 @@ class PolicyRule(BaseModel):
 
 
 class PolicyConfig(BaseModel):
-    """The ``policy:`` section of ``.tst/config.yaml``."""
+    """The ``policy:`` section of ``.tst/config.yaml``.
+
+    Unknown keys are refused, as in ``boundary``: ``rule:`` for ``rules:``
+    dropped a ``never`` rule without a word (TD-5502).
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     rules: list[PolicyRule] = Field(default_factory=list)
     class_c_default: Literal["ask", "never"] = Field(
@@ -535,9 +548,33 @@ def policy_from_mapping(path: Path, data: dict[str, Any] | None) -> PolicyConfig
     try:
         return PolicyConfig.model_validate(section)
     except ValidationError as e:
-        first = e.errors()[0]
-        loc = ".".join(str(p) for p in first["loc"])
-        raise ConfigError(f"Invalid policy config in {path}: policy.{loc}: {first['msg']}") from e
+        unknown: list[tuple[int | str, ...]] = []
+        for error in e.errors():
+            loc = ".".join(str(p) for p in error["loc"])
+            if error["type"] != "extra_forbidden" or not tolerated(f"policy.{loc}"):
+                raise ConfigError(
+                    f"Invalid policy config in {path}: policy.{loc}: {error['msg']}"
+                ) from e
+            unknown.append(error["loc"])
+        return _closed(section, unknown)
+
+
+def _closed(section: Any, unknown: list[tuple[int | str, ...]]) -> PolicyConfig:
+    """A newer version's section without the *unknown* keys, and nothing unasked.
+
+    TD-5399's rule for a safety section: what this build cannot read may be
+    what narrowed an ``auto`` rule, so those go. The ``ask`` and ``never``
+    rules stay; refusing the section would have dropped them too.
+    """
+    known = copy.deepcopy(section)
+    for *parents, key in unknown:
+        part = known
+        for parent in parents:
+            part = part[parent]
+        del part[key]
+    config = PolicyConfig.model_validate(known)
+    config.rules = [rule for rule in config.rules if rule.effect != "auto"]
+    return config
 
 
 def save_policy(workspace: str | Path, config: PolicyConfig) -> None:

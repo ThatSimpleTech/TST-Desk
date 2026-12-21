@@ -1077,7 +1077,7 @@ class ToolDispatcher:
         command = arguments.get("command")
         section = session.boundary_config.sandbox
         if (
-            not session.autonomy
+            not session.contained
             and isinstance(command, str)
             and shell_sandbox.applies(section, command, autonomy=False)
         ):
@@ -1093,7 +1093,7 @@ class ToolDispatcher:
             arguments.get("command"),
             decision,
             gate_class,
-            autonomy=session.autonomy,
+            autonomy=session.contained,
         )
         if promoted is None:
             return decision

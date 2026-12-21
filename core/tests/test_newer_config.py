@@ -17,6 +17,7 @@ import pytest
 from tstd import data_version
 from tstd.config import ConfigError, default_config_yaml, load_config
 from tstd.data_version import NewerData
+from tstd.policy import load_policy
 
 
 @pytest.fixture(autouse=True)
@@ -151,6 +152,40 @@ def test_a_new_typo_in_a_carried_on_folder_is_an_error_again(tmp_path: Path) -> 
     data_version.set_continued_from("0.9.0", frozenset({"remote.future_switch"}))
     with pytest.raises(ConfigError):
         load_config(_with(tmp_path, "remote", key="bnid"))
+
+
+_WORKSPACE_POLICY = """\
+policy:
+  future_switch: true
+  class_c_default: never
+  rules:
+    - {tool: shell, args: "git push*", effect: never, future_field: x}
+    - {tool: fs_write, effect: ask}
+    - {tool: shell, args: "npm test*", effect: auto, future_field: x}
+    - {tool: shell, args: "ls*", effect: auto}
+"""
+
+
+def test_a_workspaces_rules_close_when_a_newer_version_wrote_them(tmp_path: Path) -> None:
+    # TD-5502: a rule's unknown key is an error, but a newer version's must
+    # not cost the workspace its ask and never rules. Its auto rules go: the
+    # key may be what narrowed them.
+    path = tmp_path / ".tst" / "config.yaml"
+    path.parent.mkdir()
+    path.write_text(_WORKSPACE_POLICY, encoding="utf-8")
+    with pytest.raises(ConfigError, match="future_"):
+        load_policy(tmp_path)
+    _newer()
+    policy = load_policy(tmp_path)
+    assert policy.class_c_default == "never"
+    assert [(r.tool, r.args, r.effect) for r in policy.rules] == [
+        ("shell", "git push*", "never"),
+        ("fs_write", "**", "ask"),
+    ]
+    # A wrong value is still an error, whoever wrote it.
+    path.write_text(_WORKSPACE_POLICY.replace("effect: ask", "effect: yolo"), encoding="utf-8")
+    with pytest.raises(ConfigError, match=r"policy\.rules\.1\.effect"):
+        load_policy(tmp_path)
 
 
 async def test_grok_cannot_be_switched_to_run_unasked_while_policy_is_closed(

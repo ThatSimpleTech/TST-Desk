@@ -393,7 +393,7 @@ class HookRunner:
         # the host. There the workspace is ``/workspace``.
         from .autonomy.sandbox import WORKSPACE_DEST
 
-        sandboxed = bool(getattr(session, "autonomy", False))
+        sandboxed = bool(getattr(session, "contained", False))
         folder = self.cwd or session.workspace_path
         workspace = WORKSPACE_DEST if sandboxed else folder
         body = {
@@ -417,7 +417,7 @@ class HookRunner:
             argv: list[str] | None = None
             if sandboxed:
                 try:
-                    argv = await sandboxed_argv(session, hook.entry.command, hook_env)
+                    argv = await sandboxed_argv(session, hook.entry.command, hook_env, folder)
                 except ValueError as e:
                     outcome = HookOutcome("error", None, reason=f"could not start: {e}")
                     await self._record(hook, outcome, tool_name, tool_call_id)
@@ -474,10 +474,11 @@ class HookRunner:
         )
 
 
-async def sandboxed_argv(session: Any, command: str, env: dict[str, str]) -> list[str]:
+async def sandboxed_argv(session: Any, command: str, env: dict[str, str], folder: str) -> list[str]:
     """The container argv an autonomous session's hook runs under.
 
-    The same container its shell calls get: only the workspace bound in,
+    The same container its shell calls get: only *folder* bound in (the
+    workspace, or a helper's worktree, TD-5502),
     the charter's network, and the session's memory cap, with stdin kept
     open for the payload. Raises ``ValueError`` when it cannot be built.
     """
@@ -494,7 +495,7 @@ async def sandboxed_argv(session: Any, command: str, env: dict[str, str]) -> lis
     cap = await shell_memory.plan_cap(session, sanitized_env())
     try:
         return autonomy_shell_argv(
-            Path(session.workspace_path),
+            Path(folder),
             command,
             runtime=cfg.autonomy.runtime,
             image=cfg.autonomy.image,

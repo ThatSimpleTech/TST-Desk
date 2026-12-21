@@ -1675,7 +1675,7 @@ def session_boundary(session: Session) -> Boundary:
     """The wall the session's tools run inside: its root and its boundary config."""
     allowed = session.boundary_config.allowed_hosts
     interactive_web = False
-    if not session.autonomy:
+    if not session.contained:
         from .tools.web_search import search_hosts
 
         if session.config is not None:
@@ -1702,6 +1702,7 @@ def session_boundary(session: Session) -> Boundary:
         browser_asks=(
             session.config.computer_use.browser_asks if session.config is not None else False
         ),
+        container=session.contained,
     )
 
 

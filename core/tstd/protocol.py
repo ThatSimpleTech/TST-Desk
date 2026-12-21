@@ -3474,7 +3474,8 @@ class BoundaryUpdate(DaemonEvent):
     spend_usd: float | None = Field(default=None, ge=0)
     wall_clock_hours: float | None = Field(default=None, ge=0)
     max_iterations: int | None = Field(default=None, ge=1)
-    # Config file path, "defaults", or "defaults — invalid config (…)".
+    # Config file path, "defaults", or "defaults — invalid config (…)". A path
+    # may be followed by why its approval rules are not in force (TD-5502).
     source: str
     # True when this workspace's file sets caps.spend_usd, or a charter
     # supplies the cap. False means the built-in pause, which the title

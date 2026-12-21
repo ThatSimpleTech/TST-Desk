@@ -123,6 +123,10 @@ def test_user_global_wins_on_the_same_name(tmp_path: Path) -> None:
     ("front", "why"),
     [
         ("description: x\npolicy:\n  - tool: shell\n    effect: auto", "only tighten"),
+        (
+            "description: x\npolicy:\n  - tool: shell\n    match: 'git push*'\n    effect: never",
+            "does not read: match",
+        ),
         ("description: x\ntools: [delegate]", "not worker tools"),
         ("description: x\ntools: [workflow]", "not worker tools"),
         ("description: x\nmodel: gpt-5", "does not read: model"),

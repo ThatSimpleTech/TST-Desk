@@ -239,11 +239,11 @@ def shell_env(session: Session | None = None) -> dict[str, str]:
     By default (``shell.sanitize_env: false``) interactive host commands keep
     the user's own developer env vars (``AWS_*``, ``GITHUB_TOKEN``,
     ``DATABASE_URL``, ``DOCKER_AUTH_CONFIG``, etc.), stripping only internal
-    ``TSTD_*`` secret-shaped variables. Autonomy runs and ``shell.sanitize_env: true``
-    still run through :func:`sanitized_env`.
+    ``TSTD_*`` secret-shaped variables. Unattended runs, their helpers and
+    ``shell.sanitize_env: true`` still run through :func:`sanitized_env`.
     """
     if session is not None:
-        if session.autonomy:
+        if session.contained:
             return sanitized_env()
         cfg = session.config
         if cfg is not None and getattr(getattr(cfg, "shell", None), "sanitize_env", False):
@@ -607,7 +607,7 @@ def _sandbox_for(session: Session, command: str, tool_call_id: str) -> bool:
     promised = tool_call_id in session.bwrap_promised
     session.bwrap_promised.discard(tool_call_id)
     sandboxed = shell_sandbox.applies(
-        session.boundary_config.sandbox, command, autonomy=session.autonomy
+        session.boundary_config.sandbox, command, autonomy=session.contained
     )
     if promised and not sandboxed:
         raise ValueError(
@@ -633,13 +633,14 @@ def _open_shell_process(
     sandboxed: bool = False,
     tool_call_id: str = "",
 ) -> Awaitable[asyncio.subprocess.Process]:
-    """Host shell for interactive sessions; container argv when autonomous.
+    """Host shell for interactive sessions; container argv for an unattended
+    run and its helpers (TD-5502).
 
     *cap* is the memory cap the command runs under (TD-5116). *sandboxed*
     wraps the interactive command in bubblewrap (TD-5138).
     """
     env = shell_env(session)
-    if not session.autonomy:
+    if not session.contained:
         # A git command the read-only list reads runs with git's command
         # hooks pinned off (TD-5103). The container needs none of this.
         ro_entries = (
@@ -971,7 +972,7 @@ async def _run_foreground(
     # Read from the command text only, after it ran: the nudge never
     # changes how or whether a command runs (TD-5009).  An autonomous
     # command ran in a container that sees the workspace at its mount.
-    mount = _AUTONOMY_WORKSPACE if session.autonomy else None
+    mount = _AUTONOMY_WORKSPACE if session.contained else None
     wrote = writes_workspace_files(command, session.workspace_path, mount=mount)
     # A command this tool killed (timeout, cancel, stop) already says why.
     memory = "" if header else await shell_memory.cap_note(cap, exit_code, err.tail)

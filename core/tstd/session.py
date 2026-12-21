@@ -768,6 +768,10 @@ class Session:
         # TD-4101: unattended runs iterate without a user message.
         # Interactive sessions leave this false and wait on the queue.
         self.autonomy = False
+        # TD-5502: a helper an unattended run started. It has no loop of its
+        # own, so ``autonomy`` stays false; read ``contained`` for where its
+        # commands run.
+        self.parent_contained = False
         # TD-5137: True while a scheduled job's turn runs in this session
         # (scheduler ``run_turn_on_daemon``). Nobody watches that turn, so
         # it cannot start background shell jobs. Cleared when the run
@@ -896,6 +900,17 @@ class Session:
     def scratch_path(self) -> Path:
         """This chat's folder for throwaway files, in the root it works in (TD-5479)."""
         return scratch_dir(self.workspace_path, self.scratch_id)
+
+    @property
+    def contained(self) -> bool:
+        """Its commands run in the unattended container, never on this computer.
+
+        True for an unattended run and for every helper under it (TD-5502).
+        Anything that starts a process, hands one an environment or judges a
+        shell path asks this; ``autonomy`` is only whether the session has
+        the unattended loop, its caps and its breakers.
+        """
+        return self.autonomy or self.parent_contained
 
     def reassign_workspace(self, workspace_path: str) -> None:
         """Point the session at another workspace (TD-1715 move to project).

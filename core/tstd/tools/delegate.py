@@ -591,6 +591,10 @@ async def _child_loop(
     child.hooks = parent.hooks
     child.cost_tracker = tracker
     child.touched_paths = parent.touched_paths
+    # TD-5502: an unattended run's helper works in the same container, with
+    # the charter's network. Set before the child's own wall is built below.
+    child.parent_contained = parent.contained
+    child.charter = parent.charter
     # TD-5195: Stop reaches the child's own tools. Its shell and web_search
     # watch the child session, which shares the parent's abort events. A
     # child is never registered, so nothing stops or cancels it by itself.

@@ -51,10 +51,12 @@ the path is fixed. `tstd --data-dir <dir>` and `tst --data-dir <dir>` read and w
 `<dir>/config.yaml` along with the rest of that daemon's files. With no flag, this file
 stays in the platform directory above. The OS keychain does not move.
 
-**Unknown keys are ignored, in both files.** A misspelled key is not an error — it is dropped,
-and the default applies. `writeable_paths` (with the extra `e`) leaves you with the default
-`["**"]` and no warning. Check spelling against the tables below when a setting seems to have
-no effect.
+**An unknown key is ignored in most sections and an error in the ones that guard something.**
+Ignored means dropped, with the default applied and no warning, so check spelling against the
+tables below when a setting seems to have no effect. It is an error naming the key in the
+workspace file's `boundary`, `caps`, `policy` (each rule included, TD-5502), `worktree`,
+`stop_check` and `hooks`, and in `config.yaml`'s `shell`, `sandbox` and `remote`: a misspelt
+`args` in an approval rule would otherwise widen it to every call of the tool.
 
 **Going back a version (UPGRADE-02).** `data_version.json` in the data folder names the
 data format and the TST Desk version that last ran on it. A build that finds a newer
@@ -1829,8 +1831,8 @@ What happens after each write:
 The hook is your own command, not a tool call the model made, so it runs without an approval card.
 It sees only files a classified and approved write already changed. A workspace can add its own
 hooks in `.tst/config.yaml` (§4.12), after yours, once you trust that file. A Grok-engine session
-has its own loop and runs no hooks, and an autonomous session runs no `after_write` hook: its
-commands run only in its container, and these have no container path yet. `after_write` is not one of the five events below: it has its
+has its own loop and runs no hooks, and an autonomous session and its helpers run no `after_write`
+hook: their commands run only in the container, and these have no container path yet. `after_write` is not one of the five events below: it has its
 own keys, its runs show on the write's `tool_result`, not as `hook_run` events, and **More →
 Hooks** does not list it.
 
@@ -1913,9 +1915,9 @@ What it does:
   `after_write` hooks.
 
 Only this file can list a server: a workspace's `.tst/config.yaml` cannot, trusted or not, since its
-command would start as soon as the agent wrote a file. An autonomous session starts no server (its
-commands run only in its container, and a server has no container path yet), so it gets no
-diagnostics and the tools refuse. A Grok-engine session has its own loop and uses none of this.
+command would start as soon as the agent wrote a file. An autonomous session and its helpers start no
+server (their commands run only in the container, and a server has no container path yet), so they
+get no diagnostics and the tools refuse. A Grok-engine session has its own loop and uses none of this.
 
 ### `network`
 
@@ -2469,6 +2471,21 @@ host allowlist omits that flag so Podman slirp can work, and never
 TD-5160). The argv never bind-mounts `$HOME`, `~/.ssh`, cloud
 creds, the OS keychain, or the user-data-dir; there is no extra-mount
 API. Firecracker is a follow-up, not this key.
+
+A helper the run starts (`delegate`, and every `workflow` task and
+checker) is under the same wall (TD-5502): its shell and its hooks run in
+the same kind of container, with the same clean environment, network and
+memory cap, and none of this computer's variables. It starts no
+unattended loop of its own. With no working runtime its commands are
+refused, never run on this computer. A helper in its own worktree gets
+that folder as `/workspace`, so `git` in its shell cannot reach the main
+checkout's `.git`; TST Desk itself commits what the helper changed.
+
+Paths in these commands are judged as the container sees them.
+`/workspace` is the workspace folder, so `/workspace/AGENTS.md` is the
+protected steering file and `/workspace/../etc` is outside. The
+container's home is the workspace folder too, and its own `/tmp` counts
+as inside: it goes with the container.
 
 `verify` is the unused validator call for *interactive* mode (spec §12.6
 first sentence, TD-4204). It is not the autonomy supervisor. A write
@@ -4070,8 +4087,10 @@ what it guards (TD-5158).
   opened with. After the save the session runs under the file as saved. A hand edit to a file
   that loosens anything waits on the trust card first (§4.8), and nothing is saved into it
   until then, so your edit is kept that way too. If the `policy:`
-  section can't be read (bad YAML or a bad value), nothing is written: Always allow runs the
-  call once and Revoke fails, both saying why, until you fix the file.
+  section can't be read (bad YAML, a bad value or a misspelt key), nothing is written: Always
+  allow runs the call once and Revoke fails, both saying why, until you fix the file. Until then
+  the chat runs on the default policy, without the file's `ask` and `never` rules, and the
+  config source in the title bar's tooltip says so and names the key (TD-5502).
 - A wider `ask` or `never` rule, such as `*.env*`, still applies to the file Always allow saved
   a rule for, because rules are deny first (below).
 
@@ -4211,6 +4230,21 @@ policy:
     - tool: consult
       effect: ask
 ```
+
+A rule has `tool`, `args` and `effect` and nothing else. Any other key, in a rule or beside
+`rules`, is an error naming it (TD-5502), so this file does not load:
+
+<!-- verify: workspace-invalid -->
+```yaml
+policy:
+  rules:
+    - tool: shell
+      match: "npm test*"   # the key is args
+      effect: auto
+```
+
+In data a newer TST Desk wrote, a key this version doesn't know is dropped instead, and the
+section closes: its `ask` and `never` rules hold and its `auto` rules are ignored.
 
 - `effect: ask` asks instead, but an unattended (autonomy) run treats `ask` as `auto`, so only
   `never` holds there.
@@ -4852,7 +4886,7 @@ write.
 | A price is negative, or a window is zero | The key, and the constraint it broke |
 | Off-box tier with no `slug` | The message in §3.4, naming the endpoint |
 | `network` is any string but `deny` | The message in §4.7 |
-| A misspelled key | **Nothing.** It is ignored and the default applies. |
+| A misspelled key | In a section that guards something (§1), the key's name. Elsewhere **nothing**: it is ignored and the default applies. |
 
 Model configuration errors surface at load, which means at daemon start. Workspace boundary
 errors surface when the workspace opens; on *resume* specifically, an invalid file is logged and
@@ -4867,7 +4901,7 @@ the previous caps are kept rather than dropping the wall.
 1. Every YAML example here is loaded through the real loader — `load_config` for model examples,
    the workspace loaders for `.tst/config.yaml` examples — and must validate. Examples shown as
    mistakes must actually be rejected.
-2. Every key used in an example must exist in the schema. Unknown keys are ignored at load, so
+2. Every key used in an example must exist in the schema. Most unknown keys are ignored at load, so
    without this check a stale example would keep passing while documenting nothing.
 3. Every field of every configuration model must appear in this document. Adding a key to the
    schema fails the suite until it is documented here.

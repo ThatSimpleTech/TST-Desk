@@ -309,7 +309,7 @@ async def plan_cap(session: Session, env: dict[str, str]) -> ShellMemoryCap | No
     mb = session.boundary_config.caps.shell_memory_cap()
     if mb is None:
         return None
-    if session.autonomy:
+    if session.contained:
         return ShellMemoryCap(mb=mb, method="container")
     if not _is_linux():
         return None
