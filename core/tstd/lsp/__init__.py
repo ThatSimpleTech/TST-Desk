@@ -96,12 +96,12 @@ async def untrusted_workspace(session: object) -> bool:
 async def target_for(session: object, path: Path) -> Target | None:
     """The configured server for *path* in *session*, or None.
 
-    An autonomous session gets None: its commands run only in its
-    container, and a language server has no container path yet, so it
+    An autonomous session or its helper gets None: their commands run only in
+    the container, and a language server has no container path yet, so it
     does not run at all rather than run on the host. So does a session
     in a workspace whose config is not trusted (:func:`untrusted_workspace`).
     """
-    if getattr(session, "autonomy", False):
+    if getattr(session, "autonomy", False) or getattr(session, "contained", False):
         return None
     config = lsp_config(session)
     root = await session_root(session)

@@ -51,10 +51,12 @@ the path is fixed. `tstd --data-dir <dir>` and `tst --data-dir <dir>` read and w
 `<dir>/config.yaml` along with the rest of that daemon's files. With no flag, this file
 stays in the platform directory above. The OS keychain does not move.
 
-**Unknown keys are ignored, in both files.** A misspelled key is not an error — it is dropped,
-and the default applies. `writeable_paths` (with the extra `e`) leaves you with the default
-`["**"]` and no warning. Check spelling against the tables below when a setting seems to have
-no effect.
+**An unknown key is ignored in most sections and an error in the ones that guard something.**
+Ignored means dropped, with the default applied and no warning, so check spelling against the
+tables below when a setting seems to have no effect. It is an error naming the key in the
+workspace file's `boundary`, `caps`, `policy` (each rule included, TD-5502), `worktree`,
+`stop_check` and `hooks`, and in `config.yaml`'s `shell`, `sandbox` and `remote`: a misspelt
+`args` in an approval rule would otherwise widen it to every call of the tool.
 
 **Going back a version (UPGRADE-02).** `data_version.json` in the data folder names the
 data format and the TST Desk version that last ran on it. A build that finds a newer
@@ -1176,8 +1178,8 @@ compare the ways of running a turn.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work, and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names; the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more. `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
-| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check ran after the last edit (a write, an edit, a delegate or a workflow). A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool; reading, listing or searching files is not, except that when every edit since the last check was to a document (`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.tex` or `.org`), re-reading one of those files is its check. A yes with no such check counts as not sure. No or not sure reopens the item with the reason in its note; nothing is undone. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
-| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) first re-reads the request and adds any missing item, then checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check: a round with none (reading files alone) is asked once to run its checks. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
+| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5498). A check sent to the background counts once `shell_job_output` shows it ended with 0. A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool; reading, listing or searching files is not, except that when every edit since the last check was to a document (`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.tex` or `.org`), re-reading one of those files is its check. A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note; nothing is undone. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
+| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) first re-reads the request and adds any missing item, then checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5498): a round with none (reading files alone, or a command that failed) is asked once to run its checks or fix what the command found. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
 | `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. `0` means no limit. |
 
 <!-- verify: model -->
@@ -1656,7 +1658,7 @@ that stopped there inside a tool call (TD-5461).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `max_retries` | int 0–20 | `3` | Retries after the initial attempt. `0` disables retrying; the first failure ends the turn, and a reply that stalls partway is not asked for again (TD-5159), nor is a reply that spent the output cap thinking (TD-5233). |
+| `max_retries` | int 0–20 | `3` | Retries after the initial attempt. `0` disables retrying; the first failure ends the turn, and a reply that stalls partway is not asked for again (TD-5159), nor is a reply that spent the output cap thinking (TD-5233), and one cut there in plain text is not gone on from (TD-5498). |
 | `initial_delay` | float > 0 | `1.0` | Base delay before the first retry, in seconds. Each subsequent wait doubles. |
 | `max_delay` | float > 0 | `60.0` | Ceiling on any single wait, in seconds. Bounds the worst case when `max_retries` is high. |
 
@@ -1829,8 +1831,8 @@ What happens after each write:
 The hook is your own command, not a tool call the model made, so it runs without an approval card.
 It sees only files a classified and approved write already changed. A workspace can add its own
 hooks in `.tst/config.yaml` (§4.12), after yours, once you trust that file. A Grok-engine session
-has its own loop and runs no hooks, and an autonomous session runs no `after_write` hook: its
-commands run only in its container, and these have no container path yet. `after_write` is not one of the five events below: it has its
+has its own loop and runs no hooks, and an autonomous session and its helpers run no `after_write`
+hook: their commands run only in the container, and these have no container path yet. `after_write` is not one of the five events below: it has its
 own keys, its runs show on the write's `tool_result`, not as `hook_run` events, and **More →
 Hooks** does not list it.
 
@@ -1913,9 +1915,9 @@ What it does:
   `after_write` hooks.
 
 Only this file can list a server: a workspace's `.tst/config.yaml` cannot, trusted or not, since its
-command would start as soon as the agent wrote a file. An autonomous session starts no server (its
-commands run only in its container, and a server has no container path yet), so it gets no
-diagnostics and the tools refuse. A Grok-engine session has its own loop and uses none of this.
+command would start as soon as the agent wrote a file. An autonomous session and its helpers start no
+server (their commands run only in the container, and a server has no container path yet), so they
+get no diagnostics and the tools refuse. A Grok-engine session has its own loop and uses none of this.
 
 ### `network`
 
@@ -2470,6 +2472,21 @@ TD-5160). The argv never bind-mounts `$HOME`, `~/.ssh`, cloud
 creds, the OS keychain, or the user-data-dir; there is no extra-mount
 API. Firecracker is a follow-up, not this key.
 
+A helper the run starts (`delegate`, and every `workflow` task and
+checker) is under the same wall (TD-5502): its shell and its hooks run in
+the same kind of container, with the same clean environment, network and
+memory cap, and none of this computer's variables. It starts no
+unattended loop of its own. With no working runtime its commands are
+refused, never run on this computer. A helper in its own worktree gets
+that folder as `/workspace`, so `git` in its shell cannot reach the main
+checkout's `.git`; TST Desk itself commits what the helper changed.
+
+Paths in these commands are judged as the container sees them.
+`/workspace` is the workspace folder, so `/workspace/AGENTS.md` is the
+protected steering file and `/workspace/../etc` is outside. The
+container's home is the workspace folder too, and its own `/tmp` counts
+as inside: it goes with the container.
+
 `verify` is the unused validator call for *interactive* mode (spec §12.6
 first sentence, TD-4204). It is not the autonomy supervisor. A write
 turn may enqueue one validator review of the diff and tests. Write-less
@@ -2970,7 +2987,8 @@ fail the same way. So:
 - `max_output_tokens` caps generation, and the provider counts a reasoning model's thinking
   inside that cap. Size it for the thinking plus the answer, or turn the thinking down with
   `extra_body` (§3.6). A reply cut off at the cap ends with `finish_reason: length`: cut text
-  is kept and the cap is logged. A cut tool call is asked once more at a larger cap (TD-5461,
+  is kept, the cap is logged, and the model is told once to go on from there (TD-5498, below).
+  A cut tool call is asked once more at a larger cap (TD-5461,
   below); one cut again is not run, and the model gets the call back with empty arguments and a
   note to send smaller pieces. Raising the cap also shrinks the
   compaction budget, so on a small window it is a trade. The tool-call classifier, DoD polls
@@ -2999,6 +3017,16 @@ one (TD-5465). Either line suggests a new chat only
 when the conversation has reached the point where it would be compacted. There is one such
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. A delegated worker, the after-write review and memory distillation do not retry this way.
+
+**A reply cut in plain text goes on (TD-5498).** A reply that stopped at the cap with text and no
+tool call is kept as it is, and the turn does not end there: the model gets a note that names the
+limit and asks it to go on from where it stopped, so a next step it had announced still happens.
+That call asks for the larger cap above when the window has room for one, and is made at the
+usual cap when it has not or the host refuses the larger one. There is one such call per cut-off
+reply: when the reply that goes on is cut in plain text too, it ends the turn as the answer. The
+same holds for a delegated worker, at its own cap, and both parts are its report; when the second
+is cut too, the report comes back marked as stopped before finishing (TD-5497).
+`provider_retry.max_retries: 0` turns it off.
 
 **A raised cap that worked is kept; a cut tool call is retried (TD-5461).** A reply that stopped
 at the cap inside a tool call gets the same one retry at the larger cap (`assistant_retract`
@@ -3897,9 +3925,12 @@ lift it: the cap is applied by the shell tool, not by an approval.
 **A turn that goes round in circles is warned, and goes on.** This is not a cap and it is not
 in this file. Skip-all still skips the three caps above. It does not skip the progress guard.
 When the same tool batch (the same tools with the same arguments) comes back four times in a
-row, the model gets a note: it has made the same call four times (with the same result, when it
-was), so change approach, or move on to the next open todo item. The turn goes on (TD-5475). A
-successful `fs_write` or `fs_edit`, or a different batch, clears the streak. If the model makes
+row with the same results, the model gets a note: it has made the same call four times and got
+the same result, so change approach, or move on to the next open todo item. The turn goes on
+(TD-5475). A successful `fs_write` or `fs_edit`, a different batch, or a result that changed
+clears the streak. Waiting is not a loop: a batch that reads a background job
+(`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
+polls show nothing new (TD-5500). If the model makes
 the same call four more times after the note, a turn you can resume pauses as a last resort;
 Resume, on the banner, clears the streak and continues the same turn. A turn nobody can resume,
 a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
@@ -3924,6 +3955,10 @@ Only that summary enters the conversation; the child's steps show in the window 
 `delegate` call (expand it in the chat or the Activity panel), cut to 4,000 characters a step.
 A child that fails partway (an error that ends the call) keeps the steps it took on the failed
 result too (TD-5160).
+A child cut off before it finished (its call limit, a cap, a model error, its report cut at the
+output cap twice, or Stop) comes back as a failed call that begins "Stopped before finishing:"
+with the reason, then what the child had said so far (TD-5497). Its edits stay, and the goal gate
+asks for a check of them as after any edit.
 The child reads the session's own config, as the session's tools do: a research child's
 `web_search` goes to the session's `search.base_url` and fallbacks, the hosts `network` and the
 host allowlist judged, and a worker child's shell keeps the session's read-only list. In plan
@@ -4057,8 +4092,10 @@ what it guards (TD-5158).
   opened with. After the save the session runs under the file as saved. A hand edit to a file
   that loosens anything waits on the trust card first (§4.8), and nothing is saved into it
   until then, so your edit is kept that way too. If the `policy:`
-  section can't be read (bad YAML or a bad value), nothing is written: Always allow runs the
-  call once and Revoke fails, both saying why, until you fix the file.
+  section can't be read (bad YAML, a bad value or a misspelt key), nothing is written: Always
+  allow runs the call once and Revoke fails, both saying why, until you fix the file. Until then
+  the chat runs on the default policy, without the file's `ask` and `never` rules, and the
+  config source in the title bar's tooltip says so and names the key (TD-5502).
 - A wider `ask` or `never` rule, such as `*.env*`, still applies to the file Always allow saved
   a rule for, because rules are deny first (below).
 
@@ -4198,6 +4235,21 @@ policy:
     - tool: consult
       effect: ask
 ```
+
+A rule has `tool`, `args` and `effect` and nothing else. Any other key, in a rule or beside
+`rules`, is an error naming it (TD-5502), so this file does not load:
+
+<!-- verify: workspace-invalid -->
+```yaml
+policy:
+  rules:
+    - tool: shell
+      match: "npm test*"   # the key is args
+      effect: auto
+```
+
+In data a newer TST Desk wrote, a key this version doesn't know is dropped instead, and the
+section closes: its `ask` and `never` rules hold and its `auto` rules are ignored.
 
 - `effect: ask` asks instead, but an unattended (autonomy) run treats `ask` as `auto`, so only
   `never` holds there.
@@ -4839,7 +4891,7 @@ write.
 | A price is negative, or a window is zero | The key, and the constraint it broke |
 | Off-box tier with no `slug` | The message in §3.4, naming the endpoint |
 | `network` is any string but `deny` | The message in §4.7 |
-| A misspelled key | **Nothing.** It is ignored and the default applies. |
+| A misspelled key | In a section that guards something (§1), the key's name. Elsewhere **nothing**: it is ignored and the default applies. |
 
 Model configuration errors surface at load, which means at daemon start. Workspace boundary
 errors surface when the workspace opens; on *resume* specifically, an invalid file is logged and
@@ -4854,7 +4906,7 @@ the previous caps are kept rather than dropping the wall.
 1. Every YAML example here is loaded through the real loader — `load_config` for model examples,
    the workspace loaders for `.tst/config.yaml` examples — and must validate. Examples shown as
    mistakes must actually be rejected.
-2. Every key used in an example must exist in the schema. Unknown keys are ignored at load, so
+2. Every key used in an example must exist in the schema. Most unknown keys are ignored at load, so
    without this check a stale example would keep passing while documenting nothing.
 3. Every field of every configuration model must appear in this document. Adding a key to the
    schema fails the suite until it is documented here.

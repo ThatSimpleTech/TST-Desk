@@ -265,9 +265,7 @@ class TestBeforeTool:
         session = _hooked_session(tmp_path, before_tool=[HookEntry(command=command)])
         asked: list[str] = []
         dispatcher = _dispatcher(tmp_path, asked)
-        dispatcher.policy = PolicyConfig(
-            rules=[PolicyRule(id="ask-reads", tool="fs_read", effect="ask")]
-        )
+        dispatcher.policy = PolicyConfig(rules=[PolicyRule(tool="fs_read", effect="ask")])
         (tmp_path / "a.txt").write_text("x", encoding="utf-8")
         await dispatcher.dispatch("c1", "fs_read", {"path": "a.txt"}, session)
         assert len(asked) == 1
@@ -276,9 +274,7 @@ class TestBeforeTool:
         command = _answer(tmp_path, "allow", {"decision": "allow"})
         session = _hooked_session(tmp_path, before_tool=[HookEntry(command=command)])
         dispatcher = _dispatcher(tmp_path, [])
-        dispatcher.policy = PolicyConfig(
-            rules=[PolicyRule(id="no-reads", tool="fs_read", effect="never")]
-        )
+        dispatcher.policy = PolicyConfig(rules=[PolicyRule(tool="fs_read", effect="never")])
         (tmp_path / "a.txt").write_text("x", encoding="utf-8")
         result = await dispatcher.dispatch("c1", "fs_read", {"path": "a.txt"}, session)
         assert result.error_code == "policy_denied"

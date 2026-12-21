@@ -2,8 +2,10 @@
 
 Every turn request carries ``max_tokens`` from the tier's
 ``max_output_tokens``, so a reply that runs long stops mid-stream with
-``finish_reason: "length"``. Text cut there is still an answer: it is
-kept and the cap is logged. A tool call cut there is not. Its arguments
+``finish_reason: "length"``. Text cut there is kept, the cap is logged, and
+the model is told once to go on from where it stopped, with the larger cap
+below when the window has room for one (TD-5498): the text may name a next
+step the cut kept it from taking. A tool call cut there is not. Its arguments
 are the front of a JSON object, so running it would act on half a
 command, and replaying it would put invalid JSON into the transcript,
 which some chat templates refuse to render. The reply is first asked
@@ -74,6 +76,15 @@ def cut_call_note(max_output_tokens: int) -> str:
         f"Your output hit the max_output_tokens limit ({max_output_tokens}) before this "
         "tool call was complete, so it was not run. Split large writes into smaller "
         "pieces (fs_write a skeleton, then fs_edit), and keep shell commands short."
+    )
+
+
+def cut_text_note(max_output_tokens: int) -> str:
+    """What a reply cut off in plain text is told (TD-5498)."""
+    return (
+        f"[TST Desk] Your reply was cut off at the max_output_tokens limit ({max_output_tokens}). "
+        "What you wrote is kept: go on from where it stopped, without repeating it. If you were "
+        "about to call a tool, call it now."
     )
 
 

@@ -4,13 +4,15 @@ The same tool batch repeated ``IDENTICAL_ROUNDS`` times in a row gets the
 model a note and the turn goes on. A turn a person can resume pauses only
 after ``REPEATS_AFTER_WARNING`` more; one nobody can resume (``tst run
 --on-ask deny-and-continue``, a scheduled job) is warned again and never
-paused. A write, a different batch, or Resume clears the streak. A long
+paused. A write, a different batch, a changed result, a poll of a job that
+is still running, or Resume clears the streak. A long
 turn with varied calls is never warned, paused or asked a tool-free
 question. Autonomy sessions and delegate children are left alone.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -28,6 +30,8 @@ from tstd.protocol import ApprovalRequest, AssistantDelta, RunPermissions, TurnC
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.router import TierRouter
 from tstd.session import QueuedUserMessage, Session
+from tstd.tools.delegate_background import delegate_output, register_delegate_job_tools
+from tstd.tools.shell_job_tools import register_shell_job_tools, shell_job_output
 
 #: More distinct tool rounds than the old 12-call window and 52-call budget.
 LONG_RUN = 60
@@ -74,13 +78,43 @@ class TestGuardRules:
         # Asked again before another batch (a retried model call): no second note.
         assert guard.before_model_call() == "proceed"
 
-    def test_a_changing_result_is_not_called_the_same(self) -> None:
+    def test_a_changing_result_is_not_a_repeat(self) -> None:
+        """TD-5500: the same call that shows something new each time is going somewhere."""
         guard = ProgressGuard()
-        for i in range(IDENTICAL_ROUNDS):
+        for i in range(LONG_RUN):
             guard.note_tools(_ls(output=f"build {i}% done"))
+            assert guard.before_model_call() == "proceed"
+            assert guard.identical_streak == 1
+
+    def test_a_new_result_after_a_warning_starts_over(self) -> None:
+        guard = ProgressGuard()
+        assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
+        guard.note_tools(_ls(output="b.txt"))
+        assert guard.before_model_call() == "proceed"
+        # A fresh repeat is warned first, not paused.
+        assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
+
+    def test_a_poll_of_something_running_is_never_counted(self) -> None:
+        """TD-5500: a quiet build answers every poll with the same empty output."""
+        guard = ProgressGuard()
+        poll = tool_note(
+            "shell_job_output", {"job_id": "job-1"}, status="success", output="(none)", waiting=True
+        )
+        read = tool_note("fs_read", {"path": "build.log"}, status="success", output="")
+        for batch in ([poll], [poll, read]):
+            for _ in range(LONG_RUN):
+                guard.note_tools(batch)
+                assert guard.before_model_call() == "proceed"
+                assert guard.identical_streak == 0
+
+    def test_reading_a_finished_job_over_and_over_is_a_repeat(self) -> None:
+        guard = ProgressGuard()
+        ended = tool_note(
+            "shell_job_output", {"job_id": "job-1"}, status="success", output="exited with code 0"
+        )
+        for _ in range(IDENTICAL_ROUNDS):
+            guard.note_tools([ended])
         assert guard.before_model_call() == "warn"
-        assert "4 times in a row with the same arguments." in guard.warning
-        assert "same result" not in guard.warning
 
     def test_an_attended_turn_pauses_only_after_more_repeats(self) -> None:
         guard = ProgressGuard()
@@ -349,6 +383,52 @@ class TestLoop:
         assert _pause_reason(session) == "progress guard: the same tool call repeated 8 times"
         assert len(_brain_calls(mock)) == repeats
         assert _warnings(mock) == [IDENTICAL_ROUNDS + 1]
+        await runner.cancel()
+
+    async def test_waiting_on_a_quiet_job_is_never_paused(self, tmp_path: Path) -> None:
+        """TD-5500: forty polls of a running build and of a worker, all with the same answer."""
+        polls = 40
+        session, dispatcher = make_echo_session(tmp_path, session_boundary())
+        register_shell_job_tools(dispatcher.registry)
+        dispatcher.register_handler("shell_job_output", shell_job_output)
+        register_delegate_job_tools(dispatcher.registry)
+        dispatcher.register_handler("delegate_output", delegate_output)
+
+        async def kill() -> str | None:
+            return None
+
+        build = session.shell_jobs.new_job("make", kill)
+        await session.shell_jobs.add(build)
+        worker = session.workers.new(
+            call_id="c", label="Look", kind="explore", task="Look around", agent=None
+        )
+        worker.state = "running"
+
+        def poll(tool: str, **arguments: str) -> Script:
+            return Script(kind="tool_call", tool_name=tool, tool_arguments=json.dumps(arguments))
+
+        mock = MockProvider(
+            sequences={
+                "test-brain": [
+                    *[poll("shell_job_output", job_id=build.job_id)] * polls,
+                    *[poll("shell_job_output")] * polls,
+                    *[poll("delegate_output", worker_id=worker.id)] * polls,
+                    Script(kind="stream", content="Still building."),
+                ]
+            }
+        )
+        runner = await start_loop(
+            session, TierRouter(lead_turns=200), mock, make_config(), None, dispatcher
+        )
+        await session.add_user_message("wait for the build")
+        async with asyncio.timeout(8.0):
+            while len(_brain_calls(mock)) <= 3 * polls:
+                assert _pause_reason(session) == ""
+                await asyncio.sleep(0.01)
+        text = _request_text(_brain_calls(mock)[-1])
+        assert text.count("job-1: running") >= polls
+        assert "You have made the same call" not in text
+        assert _pause_reason(session) == ""
         await runner.cancel()
 
     async def test_a_deny_and_continue_turn_is_never_paused(self, tmp_path: Path) -> None:

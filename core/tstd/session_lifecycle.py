@@ -313,13 +313,20 @@ def config_source(session: Session) -> str:
     """Where the session's wall came from, for ``boundary_update.source``.
 
     An untrusted config says so instead of naming a file whose settings
-    are not in force (TD-5113).
+    are not in force (TD-5113). So does one whose ``policy:`` section did
+    not load (TD-5502): its ``never`` rules are not in force either.
     """
     view = session.config_view
     if view is not None and not view.applies:
         why = "declined" if view.state == "declined" else "not trusted yet"
         return f"defaults — workspace config {why}"
-    return boundary_source(session.workspace_path)
+    source = boundary_source(session.workspace_path)
+    try:
+        if view is not None:
+            policy_from_mapping(view.path, view.effective)
+    except ConfigError as e:
+        return f"{source}; approval rules are the defaults — invalid config ({e})"
+    return source
 
 
 def boundary_update_event(session: Session, source: str) -> BoundaryUpdateEvent:

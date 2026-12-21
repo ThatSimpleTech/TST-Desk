@@ -50,6 +50,7 @@ from ..model_vision import takes_images
 from ..output_cap import (
     LENGTH_FINISH,
     cut_call_reply,
+    cut_text_note,
     log_output_cap,
     split_cut_calls,
     stub_call,
@@ -65,7 +66,9 @@ from ..provider import (
     ToolCall,
     complete_streamed,
 )
+from ..reply_retry import goes_on, text_cut
 from ..session import Session
+from ..worker_jobs import STOPPED_CODE
 from ..worktree import SessionWorktree
 from .consult import _unless_stopped as unless_stopped
 from .delegate_child import (
@@ -368,7 +371,24 @@ async def handle_delegate(
 
         return HandlerOutput(text=await spawn(parent, spec))
     done = await run_child_task(parent, spec)
+    if done.stopped is not None:
+        raise HandlerRefusal(STOPPED_CODE, _cut_off_text(done.stopped, done.summary), done.steps)
     return HandlerOutput(text=done.summary, transcript=done.steps)
+
+
+def _stopped_line(why: str) -> str:
+    return f"Worker stopped: {why}."
+
+
+def _cut_off_text(why: str, summary: str) -> str:
+    """What the parent model reads for a child that did not finish (TD-5497).
+
+    The reason comes first: half a report read as a whole one passed for
+    work that was done.
+    """
+    head = f"Stopped before finishing: {why.strip().rstrip('.')}."
+    had = summary.removeprefix(_stopped_line(why)).strip()
+    return f"{head} What it had:\n{had}" if had else head
 
 
 def bound_runtime(session: object, tool: str) -> tuple[Session, DelegateRuntime]:
@@ -589,6 +609,10 @@ async def _child_loop(
     child.hooks = parent.hooks
     child.cost_tracker = tracker
     child.touched_paths = parent.touched_paths
+    # TD-5502: an unattended run's helper works in the same container, with
+    # the charter's network. Set before the child's own wall is built below.
+    child.parent_contained = parent.contained
+    child.charter = parent.charter
     # TD-5195: Stop reaches the child's own tools. Its shell and web_search
     # watch the child session, which shares the parent's abort events. A
     # child is never registered, so nothing stops or cancels it by itself.
@@ -626,6 +650,8 @@ async def _child_loop(
     relay_decisions(child, parent, tag)
 
     last_text = ""
+    # The report so far, when its last reply was cut at the output cap.
+    cut_text = ""
     # The child's results go back to its tier: an image fs_read opens is
     # sent only if that tier takes images (TD-5130).
     max_images = runtime.config.computer_use.max_prompt_images
@@ -642,7 +668,7 @@ async def _child_loop(
         return _ChildEnd(cap_worker_summary(text, counter=counter), stopped)
 
     def stop(why: str) -> _ChildEnd:
-        line = f"Worker stopped: {why}."
+        line = _stopped_line(why)
         record.add("note", line)
         return finish(last_text or line, why)
 
@@ -743,8 +769,10 @@ async def _child_loop(
         tool_calls = resp.message.tool_calls or []
         content = resp.message.content or ""
         if content.strip():
-            last_text = content
+            # A reply that goes on from a cut one makes one report with it.
+            last_text = f"{cut_text}\n{content}" if cut_text else content
             record.add("reply", content)
+        went_on, cut_text = bool(cut_text), ""
 
         # Stopped at max_output_tokens (TD-5008): a cut call is not run,
         # and goes back to the worker with empty arguments and a note.
@@ -760,7 +788,19 @@ async def _child_loop(
             )
 
         if not tool_calls and not cut:
-            return finish(content.strip() or last_text or "Worker finished with no summary.")
+            if text_cut(content, resp.finish_reason) and goes_on(
+                runtime.config.provider_retry, went_on=went_on
+            ):
+                # TD-5498: as in the main loop, cut text is kept and gone on from.
+                cut_text = last_text
+                record.add("note", "The reply was cut at the output cap; asked to go on.")
+                note = cut_text_note(worker_cfg.max_output_tokens)
+                messages += [resp.message, ChatMessage(role="user", content=note)]
+                continue
+            if resp.finish_reason == LENGTH_FINISH:
+                cap = worker_cfg.max_output_tokens
+                return stop(f"its reply was cut off at max_output_tokens ({cap})")
+            return finish(last_text.strip() or "Worker finished with no summary.")
 
         if cut:
             record.add("note", f"{len(cut)} tool call(s) cut at the output cap and not run.")

@@ -71,6 +71,7 @@ from ..shell_read_only import match as read_only_match
 from ..shell_read_only import probe_repo_config
 from .charter import CHARTER_RELATIVE_PARTS
 from .cmd_targets import cmd_write_targets
+from .container_paths import host_path
 from .destructive import read_danger, unplaceable
 
 # ── Decision classes (spec §12.2) ─────────────────────────────────────
@@ -244,6 +245,9 @@ class Boundary:
         browser_asks: ``computer_use.browser_asks`` (TD-5471). Off, the
             default, acting in the agent's own browser is Class A; on, it
             asks like desktop actuation.
+        container: Shell commands run in the unattended container
+            (TD-5502), so the paths they name are its paths: the workspace
+            is at ``/workspace``, and its own ``/tmp`` and home are inside.
     """
 
     workspace_root: Path | None
@@ -255,6 +259,7 @@ class Boundary:
     plan_mode: Callable[[], bool] = field(default=lambda: False, compare=False)
     interactive_web: bool = False
     browser_asks: bool = False
+    container: bool = False
 
 
 @dataclass(frozen=True)
@@ -651,6 +656,14 @@ def _shell_write_targets(command: str) -> list[str]:
     return targets
 
 
+def _shell_path(token: str, boundary: Boundary, root: Path) -> Path | None:
+    """The file a shell word names, or None for the container's own scratch."""
+    target = Path(token)
+    if boundary.container and not (target.is_absolute() and is_in_workspace(boundary, target)):
+        return host_path(token, root)
+    return target if target.is_absolute() else root / target
+
+
 def _shell_target_paths(req: DecisionRequest, boundary: Boundary) -> list[Path]:
     """The shell call's redirect and ``tee`` targets, workspace-joined."""
     if req.tool_name != "shell" or boundary.workspace_root is None:
@@ -663,11 +676,8 @@ def _shell_target_paths(req: DecisionRequest, boundary: Boundary) -> list[Path]:
     if "cmd" in host_dialects():
         # Windows runs it through cmd /c, where \ separates folders (TD-5157).
         tokens += cmd_write_targets(command)
-    targets: list[Path] = []
-    for token in dict.fromkeys(tokens):
-        target = Path(token)
-        targets.append(target if target.is_absolute() else root / target)
-    return targets
+    places = (_shell_path(token, boundary, root) for token in dict.fromkeys(tokens))
+    return [place for place in places if place is not None]
 
 
 def _rule_shell_steering_write(req: DecisionRequest, boundary: Boundary) -> bool:
@@ -686,7 +696,8 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     It still asks, as every shell command does; Class C makes the card
     show it as dangerous and withholds Always allow. Deleting the
     workspace itself counts, and a target only the shell can place
-    (``~``, ``$VAR``) counts as outside.
+    (``~``, ``$VAR``) counts as outside. In the unattended container the
+    container's own ``/tmp`` and home are not outside (TD-5502).
     """
     command = req.arguments.get("command")
     if req.tool_name != "shell" or not isinstance(command, str):
@@ -699,15 +710,18 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
         return bool(danger.targets or danger.search_roots)
 
     def outside(token: str) -> bool:
-        target = Path(token)
-        target = target if target.is_absolute() else root / target
-        return unplaceable(token) or not is_in_workspace(boundary, target)
+        if unplaceable(token) and not boundary.container:
+            return True
+        place = _shell_path(token, boundary, root)
+        return place is not None and not is_in_workspace(boundary, place)
+
+    def whole_workspace(token: str) -> bool:
+        place = _shell_path(token, boundary, root)
+        return place is not None and canonical_path(place) == canonical_path(root)
 
     if any(outside(t) for t in danger.search_roots):
         return True
-    return any(
-        outside(t) or canonical_path(root / t) == canonical_path(root) for t in danger.targets
-    )
+    return any(outside(t) or whole_workspace(t) for t in danger.targets)
 
 
 def _read_only_entries(req: DecisionRequest, boundary: Boundary) -> tuple[str, ...]:
