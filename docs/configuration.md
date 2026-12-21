@@ -492,7 +492,11 @@ How the tools map onto DeskDive:
   the order DeskDive lists them; without it DeskDive captures its default,
   the whole desktop.
 - Points are pixels of the last screenshot, as with tst-cu-mcp. A point
-  before any screenshot is refused. Scrolling is up and down only, at `x`,
+  before any screenshot is refused. DeskDive refuses a move, click or scroll
+  when the screen changed after its last capture (a click opened a window),
+  and the model is told to take a new screenshot. Typing and keys are not
+  aimed at the screen, so then the driver takes a capture the model is not
+  shown and sends them once more. Scrolling is up and down only, at `x`,
   `y` or where the pointer was last seen.
 - Key names are the same as with tst-cu-mcp: `cmd` is Command on macOS and
   Ctrl elsewhere, and `delete` is the key that erases to the left.
