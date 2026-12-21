@@ -95,10 +95,26 @@ export function nextUserIndex(state: ChatState): number | undefined {
   let folded = 0;
   for (let i = state.messages.length - 1; i >= 0; i--) {
     const row = state.messages[i];
-    if (row.role === "user" && row.userIndex !== undefined) return row.userIndex + 1 + folded;
+    if (row.role === "user" && row.userIndex !== undefined && !unconfirmed(row)) {
+      return row.userIndex + 1 + folded;
+    }
     if (row.notice === "summarized") folded += row.foldedTurns ?? 0;
   }
   return state.userTurnBase;
+}
+
+/** Sent from here and not in the engine's record yet (TD-5504). */
+function unconfirmed(row: ChatMessage): boolean {
+  return row.sentId !== undefined && row.turnId === undefined;
+}
+
+/** The engine numbers a message when its turn begins, and another window's
+ *  can begin first. So these rows stand after every numbered one, and move
+ *  up when one lands: Edit, Retry and Restore go by the number. */
+export function numberUnconfirmed(state: ChatState): void {
+  let next = nextUserIndex(state);
+  if (next === undefined) return;
+  for (const row of state.messages) if (unconfirmed(row)) row.userIndex = next++;
 }
 
 /** What a notice row says. The summary's own text sits behind its fold. */

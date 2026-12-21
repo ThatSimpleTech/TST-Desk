@@ -19,10 +19,9 @@
 
 import { sendToDaemon } from "./connection-status.svelte.js";
 import { isBridged } from "./bridged-id";
-import { forgetChat } from "./message-outbox";
 import { openSessionWindow } from "./open-session-window";
 import { openScheduledFromSession } from "./scheduled.svelte.js";
-import { closeRowMenus, sessions } from "./sessions.svelte.js";
+import { closeRowMenus, noteDeleting, sessions } from "./sessions.svelte.js";
 import { workspaces } from "./workspaces.svelte.js";
 
 /** Swap the history section between the live shelf and the archived one. */
@@ -116,7 +115,7 @@ export function confirmDelete(): boolean {
 	const sent = sendToDaemon({ type: "delete_session", session_id: sessionId });
 	if (sent) {
 		sessions.confirmDeleteFor = null;
-		forgetChat(sessionId);
+		noteDeleting(sessionId);
 	}
 	return sent;
 }

@@ -17,7 +17,7 @@
 
 import { toWireAttachments, type NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
-import { nextUserIndex } from "./chat-history";
+import { numberUnconfirmed } from "./chat-history";
 import type { MessageQueue, SendMode } from "./chat-queue";
 import type { ChatState } from "./chat-store";
 import { dropSent, noteSent, prependDraft } from "./draft-store";
@@ -109,8 +109,9 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
   const { state, outbox, wait, sending, sendingFiles } = deps;
 
   let ownerKnows = false;
-  // Being read back for one `again`: another must not send them twice.
-  const reading = new Set<string>();
+  // To send again, by message id, and the chats being served right now.
+  const owed = new Set<string>();
+  const serving = new Set<string>();
 
   function refresh(): void {
     state.undelivered = state.sessionId !== null && outbox.waiting(state.sessionId);
@@ -124,11 +125,11 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       complete: true,
       at: message.at,
       attachments: message.files.length === 0 ? undefined : [...message.files],
-      userIndex: nextUserIndex(state),
       siblingIndex: 0,
       siblingCount: 1,
       sentId: message.id,
     });
+    numberUnconfirmed(state);
   }
 
   /** Put an unconfirmed message this pane does not show back where it was:
@@ -171,28 +172,42 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
     }
   }
 
-  /** Send these again, in order. Runs through at once unless a page reload
-   *  left files to read back first. */
-  async function again(messages: readonly OutboxMessage[]): Promise<void> {
-    for (const message of messages) {
+  /** Send these again. Runs through at once unless a page reload left files
+   *  to read back first. A chat's messages go out in the order they were
+   *  written, whoever asks and however often: the handshake and the end of
+   *  the replay can both ask while one is still being read. */
+  function again(messages: readonly OutboxMessage[]): void {
+    for (const { id } of messages) owed.add(id);
+    for (const sessionId of new Set(messages.map((m) => m.sessionId))) void sendOwed(sessionId);
+  }
+
+  async function sendOwed(sessionId: string): Promise<void> {
+    if (serving.has(sessionId)) return;
+    serving.add(sessionId);
+    for (;;) {
+      const message = outbox
+        .list(sessionId)
+        .find((m) => owed.has(m.id) && m.refused === undefined && m.stopped !== true);
+      if (message === undefined) break;
       let files = outbox.filesNow(message.id);
       if (files === null) {
-        if (reading.has(message.id)) continue;
-        reading.add(message.id);
         files = await outbox.loadFiles(message.id);
-        reading.delete(message.id);
         // Confirmed meanwhile, by this window or another.
-        if (!outbox.list().some((m) => m.id === message.id)) continue;
+        if (outbox.get(message.id) === undefined) continue;
+        const here = message.sessionId === state.sessionId && state.caughtUp;
         if (files === null) {
           // Never sent without them: that would be another message.
+          owed.delete(message.id);
           outbox.refuse(message.id, "attachments_not_kept", "This message was not delivered.");
-          if (message.sessionId === state.sessionId && state.caughtUp) await giveBack(message.id);
+          if (here) await giveBack(message.id);
           continue;
         }
-        if (message.sessionId === state.sessionId && state.caughtUp) show(message);
+        if (here) show(message);
       }
+      owed.delete(message.id);
       put(message, files);
     }
+    serving.delete(sessionId);
     refresh();
   }
 
@@ -255,7 +270,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       const due = outbox
         .list()
         .filter((m) => !isBridged(m.sessionId) && m.refused === undefined && m.stopped !== true);
-      void again(due);
+      again(due);
     },
 
     caughtUp(ownerKnowsIds) {
@@ -266,7 +281,9 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       const due: OutboxMessage[] = [];
       const back: string[] = [];
       for (const message of outbox.list(sid)) {
-        const here = outbox.sentHere(message.id);
+        // The link to a paired computer can drop with this socket up, and
+        // its replay then comes again: "sent here" says nothing there.
+        const here = outbox.sentHere(message.id) && !(knows && isBridged(sid));
         if (message.refused !== undefined) {
           back.push(message.id);
         } else if (knows && message.stopped === true && !here) {
@@ -274,12 +291,12 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
           back.push(message.id);
         } else if (knows) {
           show(message);
-          // The link to a paired computer can drop with this socket up, and
-          // its replay then comes again: "sent here" says nothing there.
-          if (!here || isBridged(sid)) due.push(message);
+          if (!here) due.push(message);
+        } else if (outbox.isStarted(message.id)) {
+          outbox.done(message.id);
         } else if (here) {
           show(message);
-        } else if (message.mode !== "turn" || message.text === "" || outbox.isStarted(message.id)) {
+        } else if (message.mode !== "turn" || message.text === "") {
           // Waiting behind a turn, or files alone: an older engine gives no
           // sign to tell a lost one by, so it is treated as arrived.
           outbox.done(message.id);
@@ -290,7 +307,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       }
       // Newest first: each goes in front of the last.
       for (const id of back.reverse()) void giveBack(id);
-      void again(due);
+      again(due);
       refresh();
     },
 
@@ -314,9 +331,12 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
               (text === m.text || text.startsWith(`${m.text}\n\n`)) &&
               (at === null || at >= m.at - CLOCK_SLACK_MS),
           );
-        // Marked, not dropped: from an engine that knows ids this is another
-        // window's message with the same words, and ours is still owed.
-        if (match !== undefined) outbox.markStarted(match.id);
+        // An older engine has no other way to say it arrived. Until the
+        // replay is over there is no telling which engine this is, and from
+        // one that knows ids this is another window's message with the same
+        // words, so it is only marked: ours is still owed.
+        if (match !== undefined && state.caughtUp && !ownerKnows) outbox.done(match.id);
+        else if (match !== undefined) outbox.markStarted(match.id);
       }
       refresh();
     },

@@ -311,6 +311,38 @@ describe("a page reload while a message is unconfirmed", () => {
   });
 });
 
+it("reads files back once, and keeps the order, when the replay ends meanwhile", async () => {
+  const on = disk();
+  const p = opened(on);
+  p.store.sendUserMessage("one", [png]);
+  p.store.sendUserMessage("two");
+  const q = page(on);
+  q.back();
+  q.open();
+  q.replayDone();
+  await settle();
+  await settle();
+  expect(q.again.map((m) => m.content)).toEqual(["one", "two"]);
+  expect(q.again[0].attachments).toHaveLength(1);
+  expect(q.bubbles()).toEqual(["one", "two"]);
+});
+
+it("numbers a message by when its turn began, not by when it was sent", () => {
+  const p = opened();
+  p.store.sendUserMessage("mine");
+  turn(p, "0a0a0a0a-1111-4222-8333-444444444444", "from the phone");
+  const numbers = () => p.state.messages.filter((m) => m.role === "user").map((m) => [m.text, m.userIndex]);
+  expect(numbers()).toEqual([
+    ["mine", 1],
+    ["from the phone", 0],
+  ]);
+  turn(p, p.messages()[0].message_id as string, "mine");
+  expect(numbers()).toEqual([
+    ["from the phone", 0],
+    ["mine", 1],
+  ]);
+});
+
 describe("a chat that is not open", () => {
   it("gets its message without being opened, and a refusal waits for it", () => {
     const p = opened();
@@ -346,6 +378,16 @@ describe("a chat that is not open", () => {
     // The link between the computers dropped, not this socket.
     p.replayDone(true);
     expect(p.again).toHaveLength(2);
+  });
+
+  it("on a paired computer is not sent after Stop when only that link drops", () => {
+    const p = opened(disk(), { ids: true }, "s1:mch_0123456789ab");
+    p.store.sendUserMessage("far away");
+    p.store.cancelTurn();
+    p.replayDone(true);
+    expect(p.again).toEqual([]);
+    expect(p.state.draft).toBe("far away");
+    expect(p.state.refusedSend?.message).toBe(STOPPED_UNSENT);
   });
 });
 
@@ -424,6 +466,46 @@ describe("an engine that knows nothing of ids", () => {
     p.replayDone(false);
     expect(p.again).toEqual([]);
     expect(p.state.draft).toBe("far away");
+  });
+});
+
+describe("a message an older engine answered", () => {
+  const answered = (on: Disk): Page => {
+    const p = opened(on, { ids: false });
+    p.store.sendUserMessage("hello", [png]);
+    turn(p, "t1", "hello");
+    p.apply({ type: "turn_complete", turn_id: "t1", stop_reason: "stop" });
+    return p;
+  };
+
+  it("is not kept any longer, nor its files", () => {
+    const on = disk();
+    answered(on);
+    expect(on.kv.size).toBe(0);
+    expect(on.files.size).toBe(0);
+  });
+
+  it("shows once when the chat is left and opened again", () => {
+    const p = answered(disk());
+    p.apply({ type: "session_list", sessions: [row("s1"), row("s2")] });
+    p.store.selectSession("s2", "idle");
+    p.store.selectSession("s1", "idle");
+    turn(p, "t1", "hello");
+    p.replayDone(false);
+    expect(p.bubbles()).toEqual(["hello"]);
+    expect(p.state.undelivered).toBe(false);
+  });
+
+  it("does not come back to the composer when the log no longer has its turn", async () => {
+    const on = disk();
+    answered(on);
+    const q = page(on, { ids: false });
+    q.open();
+    q.apply({ type: "log_trimmed" });
+    q.replayDone(false);
+    await settle();
+    expect(q.state.draft).toBe("");
+    expect(q.state.refusedSend ?? null).toBeNull();
   });
 });
 

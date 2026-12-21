@@ -7,7 +7,7 @@
 import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
-import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
+import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
 import type { Delivery } from "./chat-delivery";
 import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
@@ -372,6 +372,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         row.turnId = event.turn_id;
         row.userIndex = nextUserIndex(state);
         state.messages.push(row);
+        numberUnconfirmed(state);
         return;
       }
       const last = state.messages[state.messages.length - 1];
@@ -384,6 +385,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         !(last.sentId !== undefined && ctx.delivery.knowsIds()) &&
         (last.text === shown || (sentText !== null && last.text === sentText))
       ) {
+        last.userIndex = nextUserIndex(state);
         last.turnId = event.turn_id;
         return;
       }
@@ -402,6 +404,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         siblingCount: 1,
         turnId: event.turn_id,
       });
+      numberUnconfirmed(state);
       return;
     }
     case "queued_messages": {
