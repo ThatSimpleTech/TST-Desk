@@ -1,7 +1,7 @@
 """Shell execution — run commands in the workspace (TD-605).
 
 The shell tool runs a command through the system shell with the session's
-workspace as the working directory.  Three safety rails surround it:
+workspace as the working directory.  These rails surround it:
 
 - **Environment sanitization.**  The child inherits a copy of the daemon's
   environment with secret-shaped names removed (``sanitized_env``).  API
@@ -15,6 +15,9 @@ workspace as the working directory.  Three safety rails surround it:
   with ``CREATE_NEW_PROCESS_GROUP`` (and ``CREATE_NO_WINDOW``, so a
   console does not flash per command) and ``taskkill /T /F`` walks the
   tree (TD-1406).
+- **No input.**  Nobody can answer a command, so it gets end of file
+  rather than the daemon's own input, which would leave a question waiting
+  until the timeout (TD-5499).
 - **Memory cap.**  Each command runs under ``caps.shell_memory_mb``
   (TD-5116): a systemd user scope where one works, else ``RLIMIT_AS``,
   and Podman's ``--memory`` in a container.  A command killed for going
@@ -593,6 +596,7 @@ def _open_shell_process(
             shell_memory.host_command(cap, text),
             cwd=session.workspace_path,
             env=env,
+            stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             start_new_session=True,
@@ -624,6 +628,7 @@ def _open_shell_process(
     return asyncio.create_subprocess_exec(
         *argv,
         env=env,
+        stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         start_new_session=True,

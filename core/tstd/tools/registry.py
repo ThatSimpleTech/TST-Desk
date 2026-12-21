@@ -11,6 +11,7 @@ replace a builtin name.
 
 from __future__ import annotations
 
+import sys
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -284,6 +285,21 @@ class ToolRegistry:
 
 
 # ── Built-in tools ──────────────────────────────────────────────────────
+
+
+def _how_commands_run() -> str:
+    """What a model gets wrong about the shell unless it is told (TD-5499)."""
+    shell = (
+        "cmd /c (/bin/sh in an unattended run's container)"
+        if sys.platform == "win32"
+        else "/bin/sh, not bash: for [[ ]], source, arrays or pipefail use bash -c '...'"
+    )
+    return (
+        "Each call starts a fresh shell in the session's workspace directory, so cd and "
+        "exported variables do not carry over. "
+        f"The shell is {shell}. "
+        "Commands get no input: a prompt reads end of file, so pass flags such as --yes."
+    )
 
 
 def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = None) -> None:
@@ -663,7 +679,7 @@ def _register_builtins(registry: ToolRegistry, *, search: SearchConfig | None = 
         Tool(
             name="shell",
             description="Execute a shell command and return its output. "
-            "The command runs in the session's workspace directory. "
+            f"{_how_commands_run()} "
             "Use this for running scripts, compilers, tests, and other CLI tools. "
             "Do not write file contents with it (sed -i, redirects, heredocs, "
             "tee, inline scripts); use fs_edit or fs_write, which show the "

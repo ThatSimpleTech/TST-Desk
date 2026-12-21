@@ -1437,6 +1437,14 @@ editing it.
 | `read_only` | mapping | see below | The read-only command list. |
 | `sanitize_env` | bool | `false` | When `false` (default), interactive shells keep user developer environment variables while stripping `TSTD_*`/`TST_DESK_*` daemon secrets. Set `true` to strip all secret-shaped environment variables from interactive shells. |
 
+**How a command runs (TD-5499).** Each call starts a fresh shell in the session's workspace
+folder, so `cd` and exported variables do not carry over to the next call. On Linux and macOS the
+shell is `/bin/sh` (dash on Debian and Ubuntu, so `[[ ]]`, `source`, arrays and `set -o pipefail`
+need `bash -c '…'`), also in the sandbox and in an unattended run's container; on Windows it is
+`cmd /c`. A command gets no input, however TST Desk was started: `read` and a "Proceed? [y/N]"
+read end of file at once instead of waiting for the timeout. The tool's text tells the model all
+of this.
+
 **Long output (TD-5495).** When a command prints more than the result has room for (at most
 50,000 characters, fewer on a small tier), the model gets the start and the end of each stream
 instead of the start alone. Standard output and standard error each get half of the room, and
