@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests.streamed import StreamedTransport
 from tstd.autonomy.classifier import DecisionClass, DecisionClassifier, DecisionRequest
 from tstd.config import ModelConfig, Preset, SearchConfig, TierConfig
 from tstd.logging import redact_secrets, register_secret_value
@@ -131,7 +132,7 @@ async def test_web_fetch_extracts_html_body_past_large_head_scripts(
     def handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, text=html, headers={"content-type": "text/html"})
 
-    transport = httpx.MockTransport(handler)
+    transport = StreamedTransport(handler)
     real_client = httpx.AsyncClient
 
     def make_client(**kwargs: object) -> httpx.AsyncClient:

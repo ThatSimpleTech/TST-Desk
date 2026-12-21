@@ -13,6 +13,8 @@ import gzip
 import socket
 import threading
 import time
+import tracemalloc
+import zlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
@@ -22,6 +24,8 @@ import pytest
 
 import tstd.tools.web_search as search_mod
 from tests.refusals import refused
+from tests.streamed import Body, StreamedTransport
+from tstd.tools.unpack import Unpacker
 from tstd.tools.web_page import PAGE_CACHE
 
 CAP = 100_000
@@ -116,7 +120,7 @@ def _answer(
     asked: list[str] = []
 
     def client(*args: object, **kwargs: object) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(handler)
+        kwargs["transport"] = StreamedTransport(handler)
         return _RealAsyncClient(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(search_mod.httpx, "AsyncClient", client)
@@ -153,6 +157,65 @@ async def test_the_cap_counts_the_unpacked_body(monkeypatch: pytest.MonkeyPatch)
     _answer(monkeypatch, lambda _r: httpx.Response(200, content=packed, headers=headers))
     page = await search_mod._download("https://docs.example.com/x", 5.0, CAP)
     assert (len(page.text), page.cut) == (CAP, True)
+
+
+@pytest.mark.parametrize("times", [1, 2, 3])
+async def test_a_page_packed_over_and_over_cannot_fill_the_memory(
+    monkeypatch: pytest.MonkeyPatch, times: int
+) -> None:
+    """A page of under a kilobyte once took 286 MB: httpx unpacks whole chunks."""
+    packed = b"a" * 200_000_000
+    for _ in range(times):
+        packed = gzip.compress(packed, compresslevel=6)
+    headers = {"content-type": "text/plain", "content-encoding": ", ".join(["gzip"] * times)}
+    _answer(monkeypatch, lambda _r: httpx.Response(200, stream=Body(packed), headers=headers))
+    tracemalloc.start()
+    try:
+        page = await search_mod._download("https://docs.example.com/x", 5.0, CAP)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert (len(page.text), page.cut) == (CAP, True)
+    assert peak < 5_000_000
+
+
+_WORDS = " ".join(str(n) for n in range(40_000)).encode()
+
+
+def _bare_deflate(data: bytes) -> bytes:
+    stream = zlib.compressobj(wbits=-zlib.MAX_WBITS)
+    return stream.compress(data) + stream.flush()
+
+
+@pytest.mark.parametrize("chunk", [1, 7, 4096, 10**9])
+@pytest.mark.parametrize(
+    ("encoding", "packed"),
+    [
+        ("", _WORDS),
+        ("identity", _WORDS),
+        ("gzip", gzip.compress(_WORDS)),
+        ("GZip", gzip.compress(_WORDS)),
+        ("deflate", zlib.compress(_WORDS)),
+        ("deflate", _bare_deflate(_WORDS)),
+        ("deflate, gzip", gzip.compress(zlib.compress(_WORDS))),
+    ],
+)
+def test_a_page_unpacks_to_what_was_packed(encoding: str, packed: bytes, chunk: int) -> None:
+    if chunk == 1:
+        packed = packed[:3000]
+    unpacker = Unpacker(encoding.split(","))
+    parts = [packed[at : at + chunk] for at in range(0, len(packed), chunk)]
+    out = b"".join(piece for part in parts for piece in unpacker.feed(part))
+    assert out == _WORDS if chunk != 1 else out and _WORDS.startswith(out)
+
+
+async def test_a_page_that_does_not_unpack_is_a_failed_fetch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    headers = {"content-type": "text/plain", "content-encoding": "gzip"}
+    _answer(monkeypatch, lambda _r: httpx.Response(200, stream=Body(b"not gzip"), headers=headers))
+    said = await refused(search_mod.web_fetch(None, "https://docs.example.com/x"))
+    assert said.startswith("Error: fetch failed (")
 
 
 async def test_every_hop_and_the_last_address_are_checked(monkeypatch: pytest.MonkeyPatch) -> None:

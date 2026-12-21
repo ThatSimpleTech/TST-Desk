@@ -18,6 +18,7 @@ import httpx
 import pytest
 
 import tstd.tools.web_search as search_mod
+from tests.streamed import StreamedTransport
 from tests.test_delegate import _bind_runtime, _parent_dispatcher, _workspace
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tstd.config import SearchConfig
@@ -202,7 +203,7 @@ async def test_research_child_searches_with_the_sessions_config(
     real_client = httpx.AsyncClient
 
     def client(*args: object, **kwargs: object) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(handler)
+        kwargs["transport"] = StreamedTransport(handler)
         return real_client(*args, **kwargs)  # type: ignore[arg-type]
 
     monkeypatch.setattr(search_mod.httpx, "AsyncClient", client)
@@ -245,7 +246,7 @@ async def test_research_child_reads_a_page_through_the_extract_pass(
     real_client = httpx.AsyncClient
 
     def client(*args: object, **kwargs: object) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(handler)
+        kwargs["transport"] = StreamedTransport(handler)
         return real_client(*args, **kwargs)  # type: ignore[arg-type]
 
     fetch_search = SearchConfig(base_url="", fallback_base_urls=[], fetch_cache_seconds=0)

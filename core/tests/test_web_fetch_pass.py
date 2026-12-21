@@ -18,6 +18,7 @@ import pytest
 
 import tstd.tools.web_search as search_mod
 from tests.refusals import refused
+from tests.streamed import StreamedTransport
 from tests.test_dispatch import _stub_worker, make_config, start_loop, wait_for_turn
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.config import ModelConfig, Preset, SearchConfig, TierConfig
@@ -71,7 +72,7 @@ def _serve(
     max_bytes: int = 200_000,
 ) -> None:
     def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(site.handler)
+        kwargs["transport"] = StreamedTransport(site.handler)
         return _RealAsyncClient(*args, **kwargs)
 
     search = SearchConfig(

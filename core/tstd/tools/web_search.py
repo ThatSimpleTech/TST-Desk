@@ -27,6 +27,7 @@ import codecs
 import ipaddress
 import json
 import socket
+import zlib
 from collections.abc import Awaitable, Callable
 from html.parser import HTMLParser
 from typing import Any
@@ -41,6 +42,7 @@ from ..net import direct_transport
 from ..net_log import REQUEST_HOOKS
 from .results import HandlerRefusal
 from .search_bind import bind_search, current_search, reset_search
+from .unpack import ACCEPTED, Unpacker
 from .web_extract import extract_answer
 from .web_page import PAGE_CACHE, FetchedPage, render_page, strip_hidden, window_size
 
@@ -604,6 +606,7 @@ async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage:
             follow_redirects=False,
             transport=_pinned_transport(),
             event_hooks=REQUEST_HOOKS,
+            headers={"accept-encoding": ACCEPTED},
         ) as client:
             for hop in range(_MAX_REDIRECTS):
                 if (
@@ -655,8 +658,15 @@ async def _read_body(response: httpx.Response, limit: int) -> tuple[str, bool]:
     fill the memory.
     """
     body = bytearray()
-    async for chunk in response.aiter_bytes():
-        body += chunk
+    unpacker = Unpacker(response.headers.get_list("content-encoding", split_commas=True))
+    async for chunk in response.aiter_raw():
+        try:
+            for piece in unpacker.feed(chunk):
+                body += piece
+                if len(body) > limit:
+                    break
+        except zlib.error as exc:
+            raise httpx.DecodingError(str(exc)) from exc
         if len(body) > limit:
             break
     cut = len(body) > limit

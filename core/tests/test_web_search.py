@@ -13,13 +13,14 @@ import pytest
 
 import tstd.tools.web_search as search_mod
 from tests.refusals import refused
+from tests.streamed import StreamedTransport
 
 _RealAsyncClient = httpx.AsyncClient
 
 
 def _client_factory(handler: object) -> object:
     def factory(*args: object, **kwargs: object) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(handler)  # type: ignore[arg-type]
+        kwargs["transport"] = StreamedTransport(handler)  # type: ignore[arg-type]
         return _RealAsyncClient(*args, **kwargs)  # type: ignore[arg-type]
 
     return factory
