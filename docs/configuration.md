@@ -314,9 +314,11 @@ second (TD-5223).
 **Taking over** (Linux X11). While an agent drives the pointer or keyboard
 (from an action until 30 s after the last one), the person's own mouse move
 past 6 px, click, wheel or key press creates the same stop-file with the line
-`paused: the person used the mouse or keyboard`, and Escape twice within
-350 ms writes `stopped: the person pressed Escape twice`. The model is told
-the person paused or stopped it, and the title bar says why beside CU
+`paused: the person used the mouse or keyboard`. Escape twice within 350 ms
+writes `stopped: the person pressed Escape twice` any time tst-cu-mcp runs,
+not only while an agent drives: it watches key presses from the moment it
+starts, so Escape twice in any app stops computer use until Resume. The model
+is told the person paused or stopped it, and the title bar says why beside CU
 stopped ("Paused: you used the mouse or keyboard" or "Stopped: you pressed
 Escape twice"); any other file content is a plain stop and is never shown.
 Resume carries on as usual. Two keys in

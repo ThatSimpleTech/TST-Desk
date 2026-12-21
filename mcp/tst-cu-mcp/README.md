@@ -346,11 +346,15 @@ before any OS call.
 holding is let go, the stop-file is created with the line `paused: the person
 used the mouse or keyboard`, and the model is told you took over. Pressing
 Escape twice within 350 ms stops it instead (`stopped: the person pressed
-Escape twice`), and the model is told to end the desktop task. Delete the
-stop-file (TST Desk: Resume) to carry on. The server tells your input from its
-own by device: its input comes from the X server's XTEST devices. Screenshots,
-reads and the background tools never arm this. `health` reports `takeover`
-with `available` (or the `reason` it is off). Turn either part off in config:
+Escape twice`), and the model is told to end the desktop task. Double Escape
+works any time the server runs, not only while an agent drives, so the server
+watches key presses from the moment it starts (only key presses while no agent
+drives): Escape twice in any app, such as closing two dialogs, stops computer
+use until Resume. Delete the stop-file (TST Desk: Resume) to carry on. The
+server tells your input from its own by device: its input comes from the X
+server's XTEST devices. Screenshots, reads and the background tools never arm
+the pause. `health` reports `takeover` with `available` (or the `reason` it is
+off). Turn either part off in config:
 
 ```yaml
 takeover:

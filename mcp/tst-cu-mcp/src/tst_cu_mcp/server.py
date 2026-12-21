@@ -522,7 +522,7 @@ def build_server() -> MCPServer:
 
 def run() -> None:
     """Build the server and serve forever over stdio."""
-    from tst_cu_mcp import safety
+    from tst_cu_mcp import safety, takeover
     from tst_cu_mcp.config import load_config
     from tst_cu_mcp.logging_setup import configure_logging
     from tst_cu_mcp.overlay import get_overlay
@@ -535,6 +535,9 @@ def run() -> None:
     # The packaged helper takes seconds to start; begin now, not on the
     # agent's first action (TD-5230). A no-op where the overlay is off.
     get_overlay().prewarm()
+    # Double Escape stops computer use any time the server runs, not only
+    # while an agent drives. A no-op where it is off or cannot work.
+    takeover.start_watching()
     try:
         build_server().run(transport="stdio")
     finally:

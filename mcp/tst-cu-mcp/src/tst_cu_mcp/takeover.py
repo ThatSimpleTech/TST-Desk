@@ -1,13 +1,15 @@
 """The person takes the computer back: physical takeover and double Escape.
 
-Ported from DeskDive's owner/intervention logic. While an agent is driving
-the screen, the person's own input pauses it:
+Ported from DeskDive's owner/intervention logic. The person's own input
+engages the machine-wide stop-file:
 
-* a mouse move past :data:`DEADBAND_PX`, a mouse button or wheel, or a key
-  press engages the machine-wide stop-file with
+* while an agent is driving the screen, a mouse move past
+  :data:`DEADBAND_PX`, a mouse button or wheel, or a key press, with
   :data:`~tst_cu_mcp.safety.PAUSED_REASON` (``takeover.enabled``);
-* two Escape presses within :data:`DOUBLE_ESCAPE_SECONDS` replace it with
-  :data:`~tst_cu_mcp.safety.STOPPED_REASON` (``takeover.double_escape``).
+* at any time while the server runs, two Escape presses within
+  :data:`DOUBLE_ESCAPE_SECONDS`, with
+  :data:`~tst_cu_mcp.safety.STOPPED_REASON`, replacing a pause
+  (``takeover.double_escape``).
 
 The person resumes with TST Desk's Resume button (it removes the file).
 
@@ -21,7 +23,9 @@ The input source decides what is the agent's own input (marked
 ``synthetic``); this module never sees the OS. Only Linux X11 has a source
 today (:mod:`tst_cu_mcp.backends.linux_xinput`); elsewhere the feature is
 off and ``health`` says why. The watcher thread
-(:mod:`tst_cu_mcp.takeover_watch`) starts on the first action, never at import.
+(:mod:`tst_cu_mcp.takeover_watch`) starts with the server
+(:func:`start_watching`) while double Escape is on, else on the first action;
+never at import. While no agent drives, it receives key events only.
 """
 
 from __future__ import annotations
@@ -49,6 +53,9 @@ log = logging.getLogger("tst_cu_mcp.takeover")
 DEADBAND_PX = 6.0
 #: Two real Escape presses this close together stop the session.
 DOUBLE_ESCAPE_SECONDS = 0.35
+
+#: What the watcher receives: nothing, key events only, or all input.
+Listening = Literal["off", "keys", "all"]
 
 
 class TakeoverUnavailable(RuntimeError):
@@ -141,25 +148,22 @@ class TakeoverGuard:
     def switches(self) -> Config:
         return self._switches()
 
-    def listening(self) -> bool:
-        """Whether input matters now: armed, or a second Escape may still follow."""
+    def listening(self) -> Listening:
+        """What input matters now: all of it while armed, else keys for double Escape."""
         cfg = self._switches()
-        if not (cfg.takeover_enabled or cfg.takeover_double_escape):
-            return False
-        with self._lock:
-            if self._armed():
-                return True
-            last = self._last_escape
-            return (
-                cfg.takeover_double_escape
-                and last is not None
-                and self._clock() - last <= self._escape_window
-            )
+        if cfg.takeover_enabled and self.armed():
+            return "all"
+        return "keys" if cfg.takeover_double_escape else "off"
 
     def start_listening(self, held_keys: Iterable[int]) -> None:
         """A fresh listen: keys already down are not presses, motion starts at zero."""
         with self._lock:
             self._keys_down = set(held_keys)
+            self._moved = (0.0, 0.0)
+
+    def start_pointer(self) -> None:
+        """Pointer input joins a listen already under way: motion starts at zero."""
+        with self._lock:
             self._moved = (0.0, 0.0)
 
     def feed(self, event: RealInput, cfg: Config | None = None) -> str | None:
@@ -201,8 +205,7 @@ class TakeoverGuard:
                 if last is not None and self._clock() - last <= self._escape_window:
                     self._last_escape = None
                     return safety.STOPPED_REASON
-                if armed:
-                    self._last_escape = self._clock()
+                self._last_escape = self._clock()
             return safety.PAUSED_REASON if armed and cfg.takeover_enabled else None
         if not (armed and cfg.takeover_enabled):
             return None
@@ -281,6 +284,19 @@ def _ensure_watcher(g: TakeoverGuard) -> None:
     watcher.wake()
 
 
+def start_watching() -> None:
+    """Watch for double Escape from now on, if it is on and this session can.
+
+    The stdio server calls it at start; an embedder that drives in-process
+    calls it once when it sets up. Never raises.
+    """
+    try:
+        if safety.active_config().takeover_double_escape:
+            _ensure_watcher(guard())
+    except Exception:
+        log.warning("takeover watcher did not start", exc_info=True)
+
+
 @contextmanager
 def driving() -> Iterator[None]:
     """Bracket one action that drives the pointer or keyboard."""
@@ -339,6 +355,7 @@ def reset() -> None:
 __all__ = [
     "DEADBAND_PX",
     "DOUBLE_ESCAPE_SECONDS",
+    "Listening",
     "RealInput",
     "TakeoverGuard",
     "TakeoverUnavailable",
@@ -346,5 +363,6 @@ __all__ = [
     "driving",
     "guard",
     "reset",
+    "start_watching",
     "status",
 ]

@@ -69,6 +69,10 @@ def child_env(*, internal: bool = False) -> dict[str, str]:
     # The server starts its overlay helper at launch (TD-5230); a test child
     # must never put windows on the developer's screen.
     env["TST_CU_MCP_OVERLAY"] = "0"
+    # It also watches the keyboard for double Escape from launch on X11; a
+    # test child must never read the developer's keys.
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "XDG_SESSION_TYPE"):
+        env.pop(name, None)
     if internal:
         env[INTERNAL_ENV] = "1"
     return env
