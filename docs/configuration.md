@@ -244,9 +244,9 @@ primary only; all empty disables the tool with copy that names this key.
 |---|---|---|---|
 | `base_url` | string | *shipped* | The first search endpoint. Empty string skips it. |
 | `fallback_base_urls` | list of strings | *shipped* | Endpoints tried in order after `base_url` fails. Empty list disables fallback. Every host in the chain must be on the workspace `network` allowlist or the call stays Class C. |
-| `timeout_seconds` | float > 0 | `15` | How long a search or fetch request may run. |
+| `timeout_seconds` | float > 0 | `15` | How long a search or fetch request may run. In a `web_fetch`, a name lookup gets no longer than this either, and one that is slow holds up nothing else (TD-5501). |
 | `max_results` | int 1–20 | `8` | Default hit count when the tool call omits `max_results`. |
-| `fetch_max_bytes` | int ≥ 1 | `200000` | Cap on a `web_fetch` body. A page cut here says so at the end of its last window. The page cache is shared by every session, so a page another session cut at a smaller cap is downloaded again rather than read cut (TD-5160). |
+| `fetch_max_bytes` | int ≥ 1 | `200000` | Cap on a `web_fetch` body, counted unpacked. The download stops there, so a link to a huge file costs no more than this (TD-5501). An HTML page may be read up to 2,000,000 bytes, or this cap if it is higher, because its text can come after large scripts; the cap then applies to the text. A page cut here says so at the end of its last window. The page cache is shared by every session, so a page another session cut at a smaller cap is downloaded again rather than read cut (TD-5160). |
 | `fetch_page_chars` | int ≥ 1000 | `30000` | Characters of page text in one `web_fetch` window when no `question` is asked. A smaller result cap (a small model's window) shrinks it further; the result names the `offset` to read on from (TD-5114). |
 | `fetch_cache_seconds` | int 0–86400 | `900` | How long a fetched page stays in the daemon's memory, so the next window or question does not download it again. Never written to disk; a restart empties it. `0` turns the cache off. |
 
@@ -269,6 +269,11 @@ A copy of the wrapper tag written into the page (or the worker's answer)
 has its `<` escaped as `&lt;`, so the page cannot end the wrapper early.
 Each call is still a `web_fetch` the classifier and your policy judge,
 cached or not.
+
+`web_fetch` opens `localhost` and addresses on your own network when the
+call names them, so the agent can look at a dev server. It refuses
+link-local addresses (`169.254.x.x`), cloud metadata hosts, and any other
+name or redirect that leads to this computer.
 
 ### `embeddings`
 
@@ -3820,6 +3825,21 @@ can set. Writes to `/dev`, `nul` or `$null`, `$TMPDIR` (also `${TMPDIR:-/tmp}`),
 (`/tmp/...`, `~/...`, `../...`) get no note. Input redirects (`< file`, `<<<`) are reads. In an
 autonomous session the container's `/workspace` counts as the workspace.
 
+A file that `fs_edit` or `fs_write` changes keeps its permission bits (a script stays
+runnable) and its line endings (TD-5492). A new file's permissions follow the umask. The model
+writes plain `\n`: in a CRLF file its lines are matched and written as CRLF, and in a file with
+mixed endings the lines a call doesn't touch keep theirs. A call that writes `\r\n` out itself
+gets exactly that, which is how it changes the endings on purpose. When `fs_write` had to
+convert, its result says which endings the file kept.
+
+When `fs_edit` gets several edits in one call and some don't match, the ones that do are
+written (TD-5493). The result starts with `WARNING: 2 of 5 edits were NOT applied (edits 2, 4)`
+and gives each one's reason: the closest text in the file with its line number, the lines an
+ambiguous target is on, or that only indentation, trailing space or a pasted line number is in
+the way. The file did change, so the call counts as a success: it gets its diff and checkpoint,
+and it counts as a file change for the progress guard. When no edit matches, the call fails
+and nothing is written.
+
 **Restore files to here** (TD-5125). Every message you sent offers it, in the window and on
 the phone. It puts back the files the agent changed after that message, from the session's
 checkpoint branch `tst/session/<id>`, and leaves the conversation as it is. First it shows each
@@ -4157,6 +4177,15 @@ not its name. The tier that reads the result decides what comes back:
 | PNG, JPEG, GIF, WebP (up to 4 MB) | The image, as an image the model sees, after one line naming it | A refusal that says the model does not take images |
 | PDF | Page text under `── page N ──` markers. `page_images: true` adds images of the pages read (at most 5, and at most `computer_use.max_prompt_images`) | Page text; asking for page images says why there are none |
 | `.ipynb` (nbformat 4) | Each cell's source, then its stream, result and error outputs as text (colour codes stripped). Image and HTML-only outputs are named, not shown | Same |
+
+**What a list or a search left out is named (TD-5497).** `fs_list` shows folders with a
+trailing `/`. By name, folders come first, and a recursive list puts each folder above what is
+in it. An empty folder says it is empty, and one holding nothing but ignored folders says that.
+`fs_grep` ends a folder search with a note naming what it did not search, up to five names a
+reason: files over 2 MB, binary files, unreadable files, and ignored files and folders
+(`include_ignored: true` searches those). A file given as `path` is searched line by line at
+any size, up to the 30 second limit every search has. A read, list, search or fetch that
+fails is an error result, the red one in the window, not a success whose text says "Error".
 
 An image a tool returns (`fs_read`, a screenshot) is sent to the model in a user message right
 after that step's tool results, in the order the calls were made, each under a line naming its

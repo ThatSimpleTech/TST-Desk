@@ -27,6 +27,7 @@ from ..provider import (
     complete_streamed,
     content_as_text,
 )
+from .results import HandlerRefusal
 from .web_page import FetchedPage, defang, page_footer, shown_url, strip_hidden, wrap_window
 
 log = get_logger("tstd.web_extract")
@@ -106,10 +107,12 @@ async def _client_for(factory: Callable[..., Awaitable[Any]], cfg: TierConfig) -
         return await factory()
 
 
-def _no_worker(reason: str) -> str:
-    return (
+def _no_worker(reason: str) -> HandlerRefusal:
+    """No answer came: web_fetch's result is an error, not the answer (TD-5497)."""
+    return HandlerRefusal(
+        "web_fetch_failed",
         f"Error: {reason}, so the page could not be read with a question. "
-        "Call web_fetch without question to read the page text."
+        "Call web_fetch without question to read the page text.",
     )
 
 
@@ -155,15 +158,15 @@ async def extract_answer(
     factory = getattr(runtime, "provider_factory", None)
     config = getattr(runtime, "config", None)
     if factory is None or not isinstance(config, ModelConfig):
-        return _no_worker("this session has no worker model bound")
+        raise _no_worker("this session has no worker model bound")
     worker_cfg = config.tier("worker")
     try:
         model = worker_cfg.require_slug()
-    except ModelDiscoveryError:
-        return _no_worker("the worker tier has no model resolved")
+    except ModelDiscoveryError as exc:
+        raise _no_worker("the worker tier has no model resolved") from exc
     violation = _over_cap(session, runtime)
     if violation is not None:
-        return _no_worker(f"the session is over a cap ({violation})")
+        raise _no_worker(f"the session is over a cap ({violation})")
     end = window_end(page.text, offset, worker_window_tokens(worker_cfg, question))
     request = ChatCompletionRequest(
         model=model,
@@ -195,12 +198,12 @@ async def extract_answer(
             "web_fetch extract pass failed",
             extra={"extra_fields": {"error": response.message}},
         )
-        return _no_worker(f"the worker call failed ({response.message})")
+        raise _no_worker(f"the worker call failed ({response.message})")
     await _record_cost(session, response.usage, worker_cfg)
     answer, _hidden = strip_hidden(content_as_text(response.message.content))
     answer = defang(redact_secrets(answer)).strip()
     if not answer:
-        return _no_worker("the worker returned no answer")
+        raise _no_worker("the worker returned no answer")
     limit = ANSWER_CHAR_CAP
     if result_cap is not None:
         limit = min(limit, result_cap - len(_render_answer(page, offset, end, "")))

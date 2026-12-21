@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.refusals import refused
 from tests.test_context_fit import _tier
 from tests.test_loop import mock_factory, wait_for_turn
 from tests.test_read_tools import make_dispatcher
@@ -151,7 +152,7 @@ class TestImages:
     async def test_text_only_tier_is_told_it_cannot(self, tmp_path: Path) -> None:
         f = tmp_path / "shot.png"
         f.write_bytes(PNG)
-        out = await fs_read(text_only(), str(f))
+        out = await refused(fs_read(text_only(), str(f)))
         assert isinstance(out, str)
         assert "does not accept images" in out
         assert "binary" not in out
@@ -159,13 +160,13 @@ class TestImages:
     async def test_no_session_is_text_only(self, tmp_path: Path) -> None:
         f = tmp_path / "shot.png"
         f.write_bytes(PNG)
-        out = await fs_read(None, str(f))
+        out = await refused(fs_read(None, str(f)))
         assert isinstance(out, str) and "does not accept images" in out
 
     async def test_zero_image_cap_counts_as_no_vision(self, tmp_path: Path) -> None:
         f = tmp_path / "shot.png"
         f.write_bytes(PNG)
-        out = await fs_read(vision(max_images=0), str(f))
+        out = await refused(fs_read(vision(max_images=0), str(f)))
         assert isinstance(out, str) and "does not accept images" in out
 
     async def test_oversized_image_is_refused(
@@ -174,13 +175,13 @@ class TestImages:
         monkeypatch.setattr(handlers, "FS_READ_MAX_IMAGE_BYTES", 10)
         f = tmp_path / "big.png"
         f.write_bytes(PNG)
-        out = await fs_read(vision(), str(f))
+        out = await refused(fs_read(vision(), str(f)))
         assert isinstance(out, str) and "limit for an image read" in out
 
     async def test_other_binary_still_refused(self, tmp_path: Path) -> None:
         f = tmp_path / "blob.bin"
         f.write_bytes(b"\x00\x01\x02")
-        out = await fs_read(vision(), str(f))
+        out = await refused(fs_read(vision(), str(f)))
         assert isinstance(out, str) and "binary file" in out
 
 
@@ -260,13 +261,13 @@ class TestPdf:
     async def test_bad_range_is_an_error(self, tmp_path: Path, pages: str) -> None:
         f = tmp_path / "doc.pdf"
         f.write_bytes(make_pdf(["A", "B", "C"]))
-        out = await fs_read(text_only(), str(f), pages=pages)
+        out = await refused(fs_read(text_only(), str(f), pages=pages))
         assert isinstance(out, str) and out.startswith("Error:")
 
     async def test_damaged_pdf_is_an_error(self, tmp_path: Path) -> None:
         f = tmp_path / "bad.pdf"
         f.write_bytes(b"%PDF-1.4\n\x00garbage")
-        out = await fs_read(text_only(), str(f))
+        out = await refused(fs_read(text_only(), str(f)))
         assert isinstance(out, str) and out.startswith("Error: could not read PDF")
 
     async def test_a_page_pdfium_cannot_read_is_an_error_not_a_crash(
@@ -283,7 +284,7 @@ class TestPdf:
             raise pdfium.PdfiumError("Failed to load page.")
 
         monkeypatch.setattr(read_pdf_module, "_page_text", broken)
-        out = await fs_read(text_only(), str(f))
+        out = await refused(fs_read(text_only(), str(f)))
         assert isinstance(out, str) and out.startswith("Error: could not read PDF")
 
     async def test_page_images_on_vision_tier(self, tmp_path: Path) -> None:

@@ -18,12 +18,15 @@ from pathlib import Path
 
 import pytest
 
+from tests.refusals import refused
 from tests.test_read_tools import make_dispatcher
 from tstd.autonomy import Boundary, DecisionClass, DecisionClassifier
 from tstd.context.prompt import BASE_SYSTEM_PROMPT
 from tstd.tools import build_decision_request, create_registry, fs_grep, fs_list, search
 from tstd.tools.delegate import WORKER_CHILD_TOOLS
-from tstd.tools.search import MAX_FILE_BYTES, glob_matcher, grep
+from tstd.tools.results import HandlerRefusal
+from tstd.tools.search import MAX_FILE_BYTES, grep
+from tstd.tools.search_files import glob_matcher
 
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> None:
@@ -126,14 +129,19 @@ class TestGrep:
     def test_no_matches_and_bad_regex_and_bad_mode(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"a.txt": "x\n"})
         assert grep(tmp_path, "zzz") == "(no matches)"
-        assert grep(tmp_path, "(").startswith("Error: invalid regex")
-        assert grep(tmp_path, "x", output_mode="lines").startswith("Error: output_mode")
-        assert grep(tmp_path / "missing", "x").startswith("Error: path not found")
+        with pytest.raises(HandlerRefusal, match=r"^Error: invalid regex"):
+            grep(tmp_path, "(")
+        with pytest.raises(HandlerRefusal, match=r"^Error: output_mode"):
+            grep(tmp_path, "x", output_mode="lines")
+        with pytest.raises(HandlerRefusal, match=r"^Error: path not found"):
+            grep(tmp_path / "missing", "x")
 
     def test_binary_and_oversized_files_skipped(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"bin.dat": b"hit\0\x01\x02", "ok.txt": "hit\n"})
         (tmp_path / "big.log").write_text("hit\n" + "x" * MAX_FILE_BYTES)
-        assert grep(tmp_path, "hit") == "ok.txt"
+        out = grep(tmp_path, "hit").splitlines()
+        assert out[0] == "ok.txt" and len(out) == 2
+        assert "(big.log;" in out[1] and "(bin.dat)" in out[1]
 
     def test_long_lines_clipped(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"min.js": "hit" + "x" * 1000 + "\n"})
@@ -142,7 +150,9 @@ class TestGrep:
 
     def test_walk_skips_ignored_folders_outside_git(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"node_modules/x/a.js": "hit\n", ".venv/b.py": "hit\n", "c.py": "hit\n"})
-        assert grep(tmp_path, "hit") == "c.py"
+        out = grep(tmp_path, "hit").splitlines()
+        assert out[0] == "c.py" and len(out) == 2
+        assert "2 ignored paths (.venv/, node_modules/;" in out[1]
 
     @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
     def test_gitignore_honoured(self, tmp_path: Path) -> None:
@@ -157,7 +167,9 @@ class TestGrep:
             },
         )
         # Untracked but not ignored files are searched too.
-        assert grep(tmp_path, "hit") == "src/a.py"
+        out = grep(tmp_path, "hit").splitlines()
+        assert out[0] == "src/a.py" and len(out) == 2
+        assert "2 ignored paths (build/, x.log;" in out[1]
 
     @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
     @pytest.mark.skipif(os.name == "nt", reason="the hook below is a POSIX shell command")
@@ -385,7 +397,7 @@ class TestFsListGlobs:
         assert out == "new.txt\nmid.txt\nold.txt"
 
     async def test_bad_sort_is_an_error(self, tmp_path: Path) -> None:
-        assert (await fs_list(None, str(tmp_path), sort="size")).startswith("Error: sort")
+        assert (await refused(fs_list(None, str(tmp_path), sort="size"))).startswith("Error: sort")
 
     def test_truncation_is_stated(self, tmp_path: Path) -> None:
         from tstd.tools.handlers import _list_dir
