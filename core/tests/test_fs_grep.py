@@ -13,15 +13,25 @@ import asyncio
 import os
 import shutil
 import subprocess
+import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from tests.test_read_tools import make_dispatcher
 from tstd.autonomy import Boundary, DecisionClass, DecisionClassifier
 from tstd.context.prompt import BASE_SYSTEM_PROMPT
-from tstd.tools import build_decision_request, create_registry, fs_grep, fs_list, search
+from tstd.tools import (
+    build_decision_request,
+    create_registry,
+    fs_grep,
+    fs_list,
+    handlers,
+    search,
+)
 from tstd.tools.delegate import WORKER_CHILD_TOOLS
 from tstd.tools.search import MAX_FILE_BYTES, glob_matcher, grep
 
@@ -386,6 +396,50 @@ class TestFsListGlobs:
 
     async def test_bad_sort_is_an_error(self, tmp_path: Path) -> None:
         assert (await fs_list(None, str(tmp_path), sort="size")).startswith("Error: sort")
+
+    async def test_stopping_the_turn_ends_the_listing(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Both halves: the result comes back at once, and the walk really ends."""
+        _tree(tmp_path, {f"d{n:03}/f.txt": "" for n in range(300)})
+        walked: list[str] = []
+        ended = threading.Event()
+        real_walk = os.walk
+
+        def slow_walk(top: str, **kwargs: Any) -> Iterator[tuple[str, list[str], list[str]]]:
+            try:
+                for entry in real_walk(top, **kwargs):
+                    walked.append(entry[0])
+                    time.sleep(0.02)
+                    yield entry
+            finally:
+                ended.set()
+
+        monkeypatch.setattr(handlers.os, "walk", slow_walk)
+
+        class _Session:
+            def __init__(self) -> None:
+                self.stop = asyncio.Event()
+
+            async def wait_for_turn_abort(self) -> None:
+                await self.stop.wait()
+
+        session = _Session()
+        asyncio.get_running_loop().call_later(0.2, session.stop.set)
+        started = time.monotonic()
+        out = await fs_list(session, str(tmp_path), recursive=True)
+        assert time.monotonic() - started < 2.0  # the whole walk takes 6 s
+        assert out == "Listing stopped: the user stopped the turn."
+        assert await asyncio.to_thread(ended.wait, 2.0)
+        assert 0 < len(walked) < 300
+
+    async def test_a_listing_nobody_stops_is_whole(self, tmp_path: Path) -> None:
+        class _Session:
+            async def wait_for_turn_abort(self) -> None:
+                await asyncio.Event().wait()
+
+        _tree(tmp_path, {"a/x.txt": "", "b.txt": ""})
+        assert await fs_list(_Session(), str(tmp_path), recursive=True) == "a/x.txt\nb.txt"
 
     def test_truncation_is_stated(self, tmp_path: Path) -> None:
         from tstd.tools.handlers import _list_dir
