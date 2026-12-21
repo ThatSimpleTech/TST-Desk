@@ -23,6 +23,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import binascii
+import codecs
 import ipaddress
 import json
 import socket
@@ -47,6 +48,7 @@ _MAX_BODY = 512_000
 _MAX_RAW_HTML = 2_000_000
 _SCHEMES = ("http://", "https://")
 _MAX_REDIRECTS = 5
+_NO_ANSWER = "could not resolve host (no answer within search.timeout_seconds)"
 _BLOCKED_NAMES = frozenset({"metadata.google.internal"})
 _LOOPBACK_NAMES = frozenset(
     {
@@ -257,6 +259,21 @@ def _blocked_reason(url: str) -> str | None:
     return None
 
 
+async def _check_address(url: str, limit_seconds: float) -> None:
+    """Refuse *url* when :func:`_blocked_reason` does.
+
+    That looks the name up with a call that blocks for as long as the DNS
+    server likes, so it runs in a thread, and no longer than the fetch may
+    take: on the event loop it stopped every session at once (TD-5501).
+    """
+    try:
+        blocked = await asyncio.wait_for(asyncio.to_thread(_blocked_reason, url), limit_seconds)
+    except TimeoutError as exc:
+        raise _fetch_failed(_NO_ANSWER) from exc
+    if blocked is not None:
+        raise _fetch_failed(blocked)
+
+
 async def _system_resolve(host: str, port: int) -> list[tuple[Any, ...]]:
     """The resolver the guarded backend uses by default."""
     return list(await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM))
@@ -300,7 +317,9 @@ class _GuardedBackend(httpcore.AnyIOBackend):
             raise httpcore.ConnectError("that host cannot be fetched")
         direct_loopback = _is_explicit_loopback(host)
         try:
-            infos = await self._resolve(host, port)
+            infos = await asyncio.wait_for(self._resolve(host, port), timeout)
+        except TimeoutError as exc:  # before OSError, which it is a kind of
+            raise httpcore.ConnectTimeout(_NO_ANSWER) from exc
         except OSError as exc:
             raise httpcore.ConnectError(f"could not resolve host ({exc})") from exc
         allowed: list[tuple[Any, ...]] = []
@@ -534,15 +553,13 @@ async def web_fetch(
         raise _fetch_failed("url is empty")
     if offset < 0:
         raise _fetch_failed("offset must be 0 or more")
-    blocked = _blocked_reason(target)
-    if blocked is not None:
-        raise _fetch_failed(blocked)
     token = bind_search(_session_search(session))
     try:
         _base, timeout, _limit, cap = _endpoint()
         page_chars, cache_seconds = _fetch_window()
     finally:
         reset_search(token)
+    await _check_address(target, timeout)
     page = PAGE_CACHE.get(target, cache_seconds)
     if page is not None and not page.serves(cap):
         page = None
@@ -588,7 +605,6 @@ async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage:
             transport=_pinned_transport(),
             event_hooks=REQUEST_HOOKS,
         ) as client:
-            response: httpx.Response | None = None
             for hop in range(_MAX_REDIRECTS):
                 if (
                     hop > 0
@@ -596,43 +612,55 @@ async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage:
                     and _is_explicit_loopback(urlsplit(current).hostname or "")
                 ):
                     raise _fetch_failed("that host cannot be fetched")
-                blocked = _blocked_reason(current)
-                if blocked is not None:
-                    raise _fetch_failed(blocked)
-                response = await client.get(current)
-                if response.is_redirect:
-                    location = response.headers.get("location")
-                    if not location:
-                        raise _fetch_failed("redirect with no location")
-                    current = urljoin(current, location)
-                    continue
-                response.raise_for_status()
-                break
+                await _check_address(current, limit_seconds)
+                # Leaving the block hangs up, so what was not read of a
+                # body, a redirect's included, never arrives (TD-5501).
+                async with client.stream("GET", current) as response:
+                    if response.is_redirect:
+                        location = response.headers.get("location")
+                        if not location:
+                            raise _fetch_failed("redirect with no location")
+                        current = urljoin(current, location)
+                        continue
+                    response.raise_for_status()
+                    is_html = "html" in response.headers.get("content-type", "").lower()
+                    raw, cut = await _read_body(
+                        response, max(cap, _MAX_RAW_HTML) if is_html else cap
+                    )
+                    final = str(response.url)
+                    break
             else:
                 raise _fetch_failed("too many redirects")
-            assert response is not None
-            ctype = response.headers.get("content-type", "")
-            is_html = "html" in ctype.lower()
-            raw_limit = max(cap, _MAX_RAW_HTML) if is_html else cap
-            raw = response.text[: raw_limit + 1]
-            final = str(response.url)
     except httpx.HTTPError as exc:
         raise _fetch_failed(f"fetch failed ({_describe_error(exc)})") from exc
 
     if not origin_loopback and _is_explicit_loopback(urlsplit(final).hostname or ""):
         raise _fetch_failed("that host cannot be fetched")
-    blocked = _blocked_reason(final)
-    if blocked is not None:
-        raise _fetch_failed(blocked)
+    await _check_address(final, limit_seconds)
     if is_html:
-        raw_cut = len(raw) > raw_limit
-        extracted = _html_to_text(raw[:raw_limit])
-        cut = raw_cut or len(extracted) > cap
-        body = extracted[:cap]
-    else:
-        cut = len(raw) > cap
-        body = raw[:cap]
-    body, hidden = strip_hidden(body)
+        # In a thread: 2 MB of HTML takes about half a second to parse.
+        extracted = await asyncio.to_thread(_html_to_text, raw)
+        cut = cut or len(extracted) > cap
+        raw = extracted[:cap]
+    body, hidden = strip_hidden(raw)
     return FetchedPage(
         url=final, text=redact_secrets(body), hidden_removed=hidden, cut=cut, max_bytes=cap
     )
+
+
+async def _read_body(response: httpx.Response, limit: int) -> tuple[str, bool]:
+    """The first *limit* bytes of the body as text, and whether there was more.
+
+    The bytes are counted unpacked, or a small compressed page could still
+    fill the memory.
+    """
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body += chunk
+        if len(body) > limit:
+            break
+    cut = len(body) > limit
+    decoder = codecs.getincrementaldecoder(response.encoding or "utf-8")(errors="replace")
+    # Not the last of the text when it is cut: half a letter at the end is
+    # held back, not turned into a replacement character.
+    return decoder.decode(bytes(body[:limit]), final=not cut), cut

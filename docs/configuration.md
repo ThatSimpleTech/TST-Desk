@@ -242,9 +242,9 @@ primary only; all empty disables the tool with copy that names this key.
 |---|---|---|---|
 | `base_url` | string | *shipped* | The first search endpoint. Empty string skips it. |
 | `fallback_base_urls` | list of strings | *shipped* | Endpoints tried in order after `base_url` fails. Empty list disables fallback. Every host in the chain must be on the workspace `network` allowlist or the call stays Class C. |
-| `timeout_seconds` | float > 0 | `15` | How long a search or fetch request may run. |
+| `timeout_seconds` | float > 0 | `15` | How long a search or fetch request may run. In a `web_fetch`, a name lookup gets no longer than this either, and one that is slow holds up nothing else (TD-5501). |
 | `max_results` | int 1–20 | `8` | Default hit count when the tool call omits `max_results`. |
-| `fetch_max_bytes` | int ≥ 1 | `200000` | Cap on a `web_fetch` body. A page cut here says so at the end of its last window. The page cache is shared by every session, so a page another session cut at a smaller cap is downloaded again rather than read cut (TD-5160). |
+| `fetch_max_bytes` | int ≥ 1 | `200000` | Cap on a `web_fetch` body, counted unpacked. The download stops there, so a link to a huge file costs no more than this (TD-5501). An HTML page may be read up to 2,000,000 bytes, or this cap if it is higher, because its text can come after large scripts; the cap then applies to the text. A page cut here says so at the end of its last window. The page cache is shared by every session, so a page another session cut at a smaller cap is downloaded again rather than read cut (TD-5160). |
 | `fetch_page_chars` | int ≥ 1000 | `30000` | Characters of page text in one `web_fetch` window when no `question` is asked. A smaller result cap (a small model's window) shrinks it further; the result names the `offset` to read on from (TD-5114). |
 | `fetch_cache_seconds` | int 0–86400 | `900` | How long a fetched page stays in the daemon's memory, so the next window or question does not download it again. Never written to disk; a restart empties it. `0` turns the cache off. |
 
