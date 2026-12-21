@@ -529,8 +529,8 @@ computer_use:
   # Desktop server: tst-cu-mcp, or deskdive to compare an outside one
   # (empty command then runs `deskdive mcp` from PATH). Restart to apply.
   backend: tst-cu-mcp
-  # A screenshot of an unchanged screen comes back as a short note.
-  skip_unchanged_frames: true
+  # true: a screenshot of an unchanged screen comes back as a short note.
+  skip_unchanged_frames: false
   browser: panel
   browser_asks: false
   grounding:

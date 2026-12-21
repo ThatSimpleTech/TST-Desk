@@ -142,11 +142,14 @@ class DeskDiveDesktopDriver:
     async def agent_color(self, agent: CuAgent) -> str | None:
         return None
 
-    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
+    async def screenshot(
+        self, display: int | None = None, *, unchanged_ok: bool = False, fresh: bool = False
+    ) -> str:
         monitor = await self._monitor_for(display)
         args = self._capture_args(monitor)
         same_view = self._frame is not None and self._frame.monitor_id == monitor
-        if unchanged_ok and self._shown_current and same_view and self._latest is not None:
+        skip = unchanged_ok and not fresh
+        if skip and self._shown_current and same_view and self._latest is not None:
             args["since_observation_id"] = self._latest
         image = await self._observe(args)
         if image is None:

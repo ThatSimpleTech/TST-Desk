@@ -574,7 +574,7 @@ def register_builtin_handlers(
     data_dir: Path | None = None,
     browser_logins: LoginStore | None = None,
     browser_site_grants: SiteGrants | None = None,
-    skip_unchanged_frames: bool = True,
+    skip_unchanged_frames: bool = False,
 ) -> None:
     """Register the built-in tool handlers on *dispatcher*.
 

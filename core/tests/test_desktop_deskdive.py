@@ -30,7 +30,11 @@ from tstd.tools.desktop import desktop_click, desktop_screenshot
 from tstd.ws import WebSocketServer
 
 FAKE = Path(__file__).parent / "fixtures" / "fake_deskdive.py"
-NOTE_1 = "The screen has not changed since your last screenshot (frame 1); no new image."
+NOTE_1 = (
+    "The screen was captured again just now and is the same as your last screenshot (frame 1), "
+    "so the picture is not sent again. This counts as looking at the screen. To get the "
+    "picture anyway, call desktop_screenshot with fresh: true."
+)
 
 
 class FakeDeskDive:
@@ -87,7 +91,7 @@ def _config(**computer_use: Any) -> ModelConfig:
 
 def test_default_backend_is_unchanged() -> None:
     cu = ComputerUseConfig()
-    assert (cu.backend, cu.skip_unchanged_frames) == ("tst-cu-mcp", True)
+    assert (cu.backend, cu.skip_unchanged_frames) == ("tst-cu-mcp", False)
     assert isinstance(desktop_driver_from_config(_config()), MockDesktopDriver)
     live = desktop_driver_from_config(_config(command="tst-cu-mcp --stdio"))
     assert isinstance(live, McpDesktopDriver)
@@ -516,6 +520,21 @@ async def test_an_unchanged_screen_is_a_note_not_an_image(
     # The frame the model holds still places its points.
     await desktop_click(object(), 783.5, 490, driver)
     assert fake.calls("desktop_act")[0]["args"]["action"]["click"]["target"]["point"]["x"] == 0.5
+
+
+async def test_fresh_sends_the_image_of_an_unchanged_screen(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver
+) -> None:
+    await desktop_screenshot(object(), driver, skip_unchanged=True)
+    body = json.loads(await desktop_screenshot(object(), driver, fresh=True, skip_unchanged=True))
+    assert "png_base64" in body
+    note = await desktop_screenshot(object(), driver, skip_unchanged=True)
+    assert note == NOTE_1.replace("frame 1", f"frame {body['frame']}")
+    assert ["since_observation_id" in call["args"] for call in fake.calls("desktop_observe")] == [
+        False,
+        False,
+        True,
+    ]
 
 
 async def test_turned_off_every_screenshot_is_an_image(

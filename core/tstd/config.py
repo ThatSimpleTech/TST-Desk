@@ -1600,12 +1600,13 @@ class ComputerUseConfig(BaseModel):
 
     ``skip_unchanged_frames`` lets a screenshot of a screen that has not
     changed since the model's last one come back as a short note instead
-    of the same image again.
+    of the same image again; the model can still ask for the picture with
+    ``fresh``. Off by default: every screenshot has a picture.
     """
 
     command: str | list[str] = ""
     backend: Literal["tst-cu-mcp", "deskdive"] = "tst-cu-mcp"
-    skip_unchanged_frames: bool = True
+    skip_unchanged_frames: bool = False
     browser: Literal["panel", "playwright", "mock"] = "panel"
     browser_asks: bool = False
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)

@@ -437,7 +437,7 @@ Four guardrails hold whatever `browser_asks` says (TD-5471, TD-5472):
 |---|---|---|---|
 | `command` | string or list | *empty* | Argv for the computer-use MCP sidecar. A string is split with the shell; a list is used as-is. Empty or omitted is mock-only. With `backend: deskdive`, empty runs `deskdive mcp` from `PATH`. |
 | `backend` | `tst-cu-mcp` or `deskdive` | `tst-cu-mcp` | Which desktop server runs the `desktop_*` tools: TST Desk's own, or DeskDive, an outside one, for comparing the two. See [Comparing with DeskDive](#comparing-with-deskdive). Read at start. |
-| `skip_unchanged_frames` | bool | `true` | When a screenshot finds the screen the same as in the model's last one, the model gets a short note ("The screen has not changed since your last screenshot (frame N); no new image.") instead of the same image again. Works with both backends. A chat reads it when it opens. |
+| `skip_unchanged_frames` | bool | `false` | `true`: when a screenshot finds the screen the same as in the model's last one, the model gets a short note instead of the same image again. The note says the screen was just captured and is the same, and that `desktop_screenshot` with `fresh: true` sends the picture anyway. `false`: every screenshot has its picture. Works with both backends. A chat reads it when it opens. |
 | `browser` | `panel`, `playwright` or `mock` | `panel` | Which browser the model drives: TST Desk's own in the side panel, headless Playwright, or the test stand-in, which is never offered. See above. |
 | `browser_asks` | bool | `false` | `true` puts the approval card back on browser actions (open, click, type, scroll, `browser_pick`). Off, they run without asking. |
 | `grounding` | mapping | see below | Local vision model for click targeting (TD-3902). |
@@ -481,13 +481,13 @@ computer_use:
   backend: tst-cu-mcp
 ```
 
-Turn off skipping unchanged screenshots, for example to compare runs with
+Turn on skipping unchanged screenshots, for example to compare runs with
 and without it:
 
 <!-- verify: model -->
 ```yaml
 computer_use:
-  skip_unchanged_frames: false
+  skip_unchanged_frames: true
 ```
 
 How the tools map onto DeskDive:

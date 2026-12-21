@@ -57,6 +57,10 @@ def register_desktop_tools(registry: ToolRegistry) -> None:
                         "description": "Display index; omit for the main display",
                     },
                     "after_ms": AFTER_MS_SCHEMA,
+                    "fresh": {
+                        "type": "boolean",
+                        "description": "Send the picture even when the screen has not changed",
+                    },
                 },
             },
             side_effect_class="auto",
@@ -253,6 +257,7 @@ async def desktop_screenshot(
     display: int | None = None,
     tool_call_id: str = "",
     after_ms: int | None = None,
+    fresh: bool = False,
     skip_unchanged: bool = False,
 ) -> str:
     # Pause before the ring hides. Forwarding after_ms as well would
@@ -261,7 +266,7 @@ async def desktop_screenshot(
     await pause(wait_ms)
     await refuse_if_denied(driver)  # CU-02
     with hide_real_display_for_screenshot():
-        raw = await driver.screenshot(display=display, unchanged_ok=skip_unchanged)
+        raw = await driver.screenshot(display=display, unchanged_ok=skip_unchanged, fresh=fresh)
     note = unchanged_note(raw)
     if note is not None:
         # No pixels: nothing to save or show, and the driver keeps the last frame.
@@ -452,7 +457,7 @@ def register_desktop_handlers(
     dispatcher: ToolDispatcher,
     driver: DesktopDriver,
     grounding_client: GroundingLocator | None = None,
-    skip_unchanged_frames: bool = True,
+    skip_unchanged_frames: bool = False,
 ) -> None:
     """Bind the five desktop tools to *driver*.
 

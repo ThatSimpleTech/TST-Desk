@@ -89,7 +89,9 @@ class InProcessDesktopDriver:
         except Exception:
             return
 
-    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
+    async def screenshot(
+        self, display: int | None = None, *, unchanged_ok: bool = False, fresh: bool = False
+    ) -> str:
         from tst_cu_mcp.capture import capture
 
         try:
@@ -108,7 +110,7 @@ class InProcessDesktopDriver:
         }
         if unchanged_ok:
             # Same display, same bytes as the model's last image: nothing new to show.
-            if self._shown == (display, png):
+            if not fresh and self._shown == (display, png):
                 return unchanged_screenshot(self._shown_frame)
             self._shown = (display, png)
             self._shown_frame += 1
