@@ -122,7 +122,9 @@ def _tool_call_chunk(name: str, arguments: str) -> StreamChunk:
 # The ordering measured against Ollama 0.32.13 with
 # ``stream_options: {"include_usage": true}``: finish_reason lands first,
 # alone, and usage arrives on the chunk after it.
-SPLIT_STREAM: list[StreamChunk] = [_text("hello"), _finish("length"), _usage_only()]
+SPLIT_STREAM: list[StreamChunk] = [_text("hello"), _finish(), _usage_only()]
+# The same, cut at the output cap: the loop asks once more (TD-5498).
+CUT_STREAM: list[StreamChunk] = [_text("hello"), _finish("length"), _usage_only()]
 
 
 # ── Harness ────────────────────────────────────────────────────────────
@@ -218,6 +220,15 @@ class TestSplitOrdering:
         outcome = await _run_turn(ScriptedProvider(SPLIT_STREAM), store)
         assert outcome.turn.tokens == 1_680
         assert outcome.turn.cost > 0
+
+    async def test_a_cut_reply_and_the_rest_of_it_are_a_row_each(self, store: AuditStore) -> None:
+        """TD-5498: going on from a cut reply is a second call, and it costs."""
+        provider = ScriptedProvider(CUT_STREAM, SPLIT_STREAM)
+        outcome = await _run_turn(provider, store)
+        assert len(provider.calls) == 2
+        assert [(row[0], row[1]) for row in outcome.ledger_rows] == [(1_200, 480)] * 2
+        assert len(outcome.cost_updates) == 2
+        assert outcome.turn.tokens == 2 * 1_680
 
     async def test_cost_update_precedes_turn_complete(self, store: AuditStore) -> None:
         """TD-1006: the meter moves as cost accrues, not at turn end."""
