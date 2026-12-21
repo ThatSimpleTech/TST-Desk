@@ -268,10 +268,23 @@ class DeskDiveDesktopDriver:
         if pointer is not None:
             args["post_action"] = "client_managed"
         meta, _image, failed = tool_body(await self._call("desktop_act", args))
+        if pointer is None and meta.get("status") == "nack":
+            # DeskDive refuses an action when the screen moved on since its last
+            # capture (a click opened something). Typing and keys do not aim at
+            # what the model saw, so catch up with a capture the model is not
+            # shown and send it once more. A point action stays refused.
+            await self._catch_up()
+            meta, _image, failed = tool_body(await self._call("desktop_act", args))
         outcome = act_outcome(meta, failed, self._away)
         if pointer is not None and outcome.get("ran", True):
             self._pointer = pointer
         return outcome
+
+    async def _catch_up(self) -> None:
+        """A fresh observation for DeskDive's sake; the model's frame stays as it was."""
+        monitor = self._frame.monitor_id if self._frame is not None else None
+        await self._observe(self._capture_args(monitor))
+        self._shown_current = False
 
     async def _call(self, name: str, arguments: dict[str, Any]) -> Any:
         try:

@@ -345,6 +345,39 @@ async def test_stale_and_failed_actions_say_nothing_ran(
     assert "no longer a browser" in failed.value.message
 
 
+async def test_typing_after_a_click_catches_up_with_the_screen(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver
+) -> None:
+    fake.set(stale_after_act=True)
+    await driver.screenshot(unchanged_ok=True)
+    await driver.click(10, 10)
+    typed = json.loads(await driver.type_text("hello"))
+    assert typed["deskdive"]["status"] == "executed"
+    acts = fake.calls("desktop_act")
+    assert [("nack" in a, next(iter(a["args"]["action"]))) for a in acts] == [
+        (False, "click"),
+        (True, "text"),
+        (False, "text"),
+    ]
+    # The catch-up capture is never passed off as the model's frame.
+    assert json.loads(await driver.screenshot(unchanged_ok=True)).get("png_base64")
+    keys = json.loads(await driver.press_keys("return"))
+    assert keys["deskdive"]["status"] == "executed"
+
+
+async def test_a_click_on_a_screen_that_moved_on_is_still_refused(
+    fake: FakeDeskDive, driver: DeskDiveDesktopDriver
+) -> None:
+    fake.set(stale_after_act=True)
+    await driver.screenshot()
+    await driver.click(10, 10)
+    with pytest.raises(DesktopError) as stale:
+        await driver.click(20, 20)
+    assert stale.value.code == "deskdive_stale"
+    assert "Take a new screenshot" in stale.value.message
+    assert len(fake.calls("desktop_act")) == 2
+
+
 def test_everyone_elsewhere_is_only_phones_and_other_computers(tmp_path: Path) -> None:
     server = WebSocketServer(tmp_path)
     assert server.everyone_elsewhere() is False  # nobody connected

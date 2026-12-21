@@ -28,6 +28,9 @@ OBSERVE_KEYS = {"monitor_id", "max_size", "roi", "since_observation_id"}
 ACT_KEYS = {"envelope", "action", "update", "post_action", "return_observation"}
 last: dict[str, Any] | None = None
 next_id = 0
+# With ``stale_after_act`` set, an executed action moves the screen on, and
+# the next action is stale until a capture catches up, as DeskDive does.
+fresh = True
 
 
 def state() -> dict[str, Any]:
@@ -74,7 +77,7 @@ def jpeg(width: int, height: int, screen: str) -> str:
 
 
 def observe(args: dict[str, Any]) -> dict[str, Any]:
-    global last, next_id
+    global last, next_id, fresh
     if set(args) - OBSERVE_KEYS or any(v is None for v in args.values()):
         raise RpcError(-32602, "Invalid params")
     s = state()
@@ -93,6 +96,7 @@ def observe(args: dict[str, Any]) -> dict[str, Any]:
         width, height = max(1, round(width * scale)), max(1, round(height * scale))
     token = json.dumps([s["screen"], s["window"], monitor, args.get("max_size"), s["pointer"]])
     next_id += 1
+    fresh = True
     envelope = {"session_id": "s", "generation_id": 1, "seq": next_id, "command_id": "mcp-1"}
     since = args.get("since_observation_id")
     if last is not None and since == last["id"] and token == last["token"]:
@@ -135,6 +139,7 @@ def pixel(point: dict[str, float]) -> list[int]:
 
 
 def act(args: dict[str, Any]) -> dict[str, Any]:
+    global fresh
     if set(args) - ACT_KEYS:
         raise RpcError(-32602, "unknown field")
     s = state()
@@ -157,6 +162,9 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
         entry["pixel"] = pixel(body["target"]["point"])
     if kind == "scroll" and not (body["delta"] != 0 and -20 <= body["delta"] <= 20):
         raise RpcError(-32602, "scroll.delta must be a nonzero integer in [-20,20]")
+    if s.get("stale_after_act") and not fresh:
+        log({**entry, "nack": True})
+        return tool_result({"status": "nack", "reason": "Stale observation"}, failed=True)
     log(entry)
     status = s.get("act_status", "executed")
     reason = s.get("reason", "")
@@ -169,6 +177,8 @@ def act(args: dict[str, Any]) -> dict[str, Any]:
         return tool_result({"status": "failed", "reason": reason}, failed=True)
     if status == "planned":
         return tool_result({"status": "planned", "executed": False})
+    if s.get("stale_after_act"):
+        fresh = False
     return tool_result({"status": "executed", "observation_id": last["id"] if last else None})
 
 
