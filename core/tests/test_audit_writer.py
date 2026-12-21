@@ -166,6 +166,51 @@ async def test_tool_call_pairing_and_result_hash(store: AuditStore) -> None:
     await writer.close()
 
 
+@pytest.mark.parametrize(
+    ("error_code", "status"),
+    [
+        ("web_fetch_failed", "error"),
+        ("read_failed", "error"),
+        ("handler_error", "error"),
+        ("boundary_refusal", "refused"),
+        ("policy_denied", "refused"),
+        ("approval_denied", "refused"),
+    ],
+)
+async def test_a_class_c_call_that_ran_and_failed_was_not_refused(
+    store: AuditStore, error_code: str, status: str
+) -> None:
+    """TD-5497: an approved fetch that meets a 404 is a failure, not a refusal."""
+    session = Session("/tmp/ws")
+    writer = AuditWriter(store)
+    writer.start()
+    writer.attach_session(session)
+    await session.event_log.add(
+        ToolCallEvent(
+            session_id=session.id,
+            tool_call_id="tc9",
+            name="web_fetch",
+            arguments={"url": "https://example.com/gone"},
+            decision_class="C",
+            seq=1,
+        )
+    )
+    await session.event_log.add(
+        ToolResultEvent(
+            session_id=session.id,
+            tool_call_id="tc9",
+            status="error",
+            output="Error: it did not work",
+            error_code=error_code,
+            seq=1,
+        )
+    )
+    await writer._queue.join()
+    row = store._conn.execute("SELECT status FROM tool_calls WHERE tool_call_id='tc9'").fetchone()
+    assert row == (status,)
+    await writer.close()
+
+
 async def test_refused_boundary_violation_recorded_as_class_c(store: AuditStore) -> None:
     """TD-602: a guard refusal arrives as decision_class C + error result."""
     session = Session("/tmp/ws")
