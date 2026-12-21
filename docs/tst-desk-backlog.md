@@ -16651,3 +16651,103 @@ Found while checking TD-5478: "not sure", then the check (tests count as a chang
 - [x] On Linux X11, Escape twice within 350 ms stops computer use whether or not an agent is driving, from the moment tst-cu-mcp (or the packaged Linux driver) starts. While no agent drives, only key events are watched.
 
 **Size:** 1 · **Status:** Done (Linux X11)
+
+## Stop losing work in everyday use (2026-12-21)
+
+Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the owner on 2026-12-21. IDs in brackets are the audit's findings.
+
+### TD-5492 — Edits keep a file's permissions and line endings
+
+- [ ] `fs_edit`, `fs_write` and append keep the file's mode: a 0755 script stays 0755. A new file follows the umask (TOOLS-01)
+- [ ] A CRLF file stays CRLF after an edit and an append, and untouched lines of a mixed file stay as they were (TOOLS-14)
+
+**Size:** 1 · **Status:** Open
+
+### TD-5493 — A batch edit applies the edits that match
+
+- [ ] With one wrong edit out of six, five land and the answer's first line says one was not applied (TOOLS-28)
+- [ ] Each miss gives the closest text and its line number, and says so when only spacing or a pasted line number differs
+- [ ] When none match, nothing is written and the call is an error, as before
+
+**Size:** 2 · **Status:** Open
+
+### TD-5494 — Tool calls work with the names models use
+
+- [ ] Common names (`read`, `write`, `edit`, `grep`, `bash`, `todo_write`) run the real tool, under its real name, through the same classifier and policy. Any other unknown name gets "did you mean" (LEAD-03)
+- [ ] An unknown argument is named and the valid ones listed; arguments that are not valid JSON say so; no Python error text reaches the model (TOOLS-24)
+- [ ] A to-do text that is too long is saved shortened, the reply says which, and the status change is kept (TOOLS-34)
+
+**Size:** 3 · **Status:** Open
+
+### TD-5495 — The end of long command output reaches the model
+
+- [ ] A long failing test run shows its last line and its error output, at the default result cap and at a small one (TOOLS-02)
+- [ ] The full output is in a file the file tools can open, with secrets redacted, and the result names it
+
+**Size:** 3 · **Status:** Open
+
+### TD-5496 — A batch of steps runs in the order the model gave
+
+- [ ] `[fs_edit, fs_read]` in one batch returns the new text; neighbouring reads still run together (TOOLS-05)
+
+**Size:** 2 · **Status:** Open
+
+### TD-5497 — Tool results tell the truth
+
+- [ ] A helper that was cut off says "stopped before finishing" and why, and is not a success (TOOLS-08)
+- [ ] Failures of the read, list, search and web tools have status error (TOOLS-21)
+- [ ] `fs_list` shows folders (TOOLS-15); `fs_grep` names what it skipped, and searches one named file at any size (TOOLS-16)
+- [ ] The `web_fetch` text matches which addresses it allows (TOOLS-22)
+
+**Size:** 3 · **Status:** Open
+
+### TD-5498 — "Done" needs a check that passed
+
+- [ ] A check that exits non-zero does not count: "yes" after it reopens the item and quotes the exit code, and edits stay allowed (ENGINE-06)
+- [ ] A text reply cut at the length limit is kept and continued (ENGINE-12)
+- [ ] "No problem, all the tests pass" is not read as "no"; the app asks again (ENGINE-23)
+
+**Size:** 3 · **Status:** Open
+
+### TD-5499 — Commands never wait for typing
+
+- [ ] `read x` returns in under a second however the engine was started (TOOLS-19)
+- [ ] The tool text says there is no input, which shell runs, and that each call starts fresh in the workspace (TOOLS-30)
+
+**Size:** 1 · **Status:** Open
+
+### TD-5500 — Waiting on a long job is not being stuck
+
+- [ ] Forty polls of a running job bring no warning and no pause; eight identical calls with identical results are still caught (TOOLS-04)
+
+**Size:** 2 · **Status:** Open
+
+### TD-5501 — A web fetch cannot fill the memory or freeze other chats
+
+- [ ] A huge page is read only up to `fetch_max_bytes` and marked as cut (TOOLS-06)
+- [ ] Other chats keep moving during a slow name lookup (TOOLS-07)
+
+**Size:** 2 · **Status:** Open
+
+### TD-5502 — An unattended run's helpers stay in its container
+
+- [ ] A helper's shell command goes to the parent's container with the clean environment; without a container it is refused, never run on the host (BLOCKERS-01)
+- [ ] The container's `/workspace`, `/tmp` and home count as inside, and a write to `/workspace/AGENTS.md` is still refused (BLOCKERS-04)
+- [ ] A misspelled key in an approval rule is an error that names it (BLOCKERS-11)
+
+**Size:** 5 · **Status:** Open
+
+### TD-5503 — A paused chat tells you
+
+- [ ] Each pause that needs a person sends exactly one alert, with its reason, on every configured channel (ALWAYSON-11)
+- [ ] A pasted key with a character a header cannot carry is refused when saved; one already saved says "this key isn't valid"; a loop that dies ends its turn as failed (ALWAYSON-19)
+- [ ] With no alert channel on, starting unattended work says so and offers to set one up with a test message. It does not stop the start (LEAD-06)
+
+**Size:** 5 · **Status:** Open
+
+### TD-5504 — A message you send is never lost
+
+- [ ] Freeze the engine, send, kill it, restart: the message arrives once (UI-01)
+- [ ] The same message sent twice makes one turn, also across a restart; older clients and engines keep working
+
+**Size:** 5 · **Status:** Open
