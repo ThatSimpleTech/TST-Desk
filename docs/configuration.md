@@ -513,7 +513,8 @@ How the tools map onto DeskDive:
   phone or another computer, it is told nobody may be there to press it.
   When DeskDive is paused, stopped, taking a typed command or busy with
   another controller, nothing is done and the model is told why and to tell
-  you.
+  you. For a pause, the why is the cause DeskDive itself gives (someone used
+  the mouse, a check of its own, a window that changed), or that it gave none.
 - TST Desk's Stop, the Settings → Computer use switch and the denied-apps
   check on the app in front apply as usual. The checks that live inside
   tst-cu-mcp do not: a denied app's window behind the front one, and

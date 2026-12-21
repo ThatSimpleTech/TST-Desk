@@ -23110,3 +23110,8 @@ session's own file. The cost is a second copy of each picture in the workspace, 
 **Decision (TD-5494):** `fs_grep` and `fs_list` share one helper (`tools/stoppable.py`) that returns
 when the turn is stopped and tells the thread to end. No time limit: a long listing is the
 person's to stop.
+
+**Decision (TD-5495):** DeskDive's error for a paused call carries only the state, so the driver
+asks `session_status` for `pause_cause`, on that error only. The known causes are put in plain
+words; a new one is passed on by name when it is a plain identifier, and anything else reads as
+"it did not say why", so no free text from outside reaches the model.
