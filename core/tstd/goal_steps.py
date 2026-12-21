@@ -22,7 +22,9 @@ closer to the stated goal, at top quality? On top of the todo loop
   from the copies its file writes kept (TD-5478, :mod:`tstd.step_undo`),
   unless the model says why it stays ("not closer, keep: ..."), and the
   open item's note records what did not work. ``not sure``: edits wait
-  until a check runs.
+  until a check runs, and the step stays open: the check's batch joins
+  it, so the answer after the check is for both, and not closer undoes
+  both.
 - **Finishing an item is asked too.** Marking items done asks whether
   each, as it stands, meets the goal's bar with its check run: yes, no or
   not sure. No, or not sure, reopens it.
@@ -299,6 +301,9 @@ class TurnGoalSteps:
         self.step_seq: int | None = None
         # The change tools the step ran, for the note when nothing can undo it.
         self._step_tools: list[str] = []
+        # A step answered not sure: it stays open, with what can undo it,
+        # until the batch with its check joins it.
+        self._step_open = False
         self._batch_seq: int | None = None
         self._before: list[TaskListItem] = []
         # Notes made while reading a reply wait until its tool results are
@@ -443,6 +448,10 @@ class TurnGoalSteps:
             if result.status == "success" and is_change(name, arguments, root)
         ]
         changed = bool(tools)
+        joins = self._step_open and not self.needs_check
+        if joins:
+            self._step_open = False
+            tools = [*self._step_tools, *tools]
         done_before = {item.content for item in self._before if item.status == "done"}
         newly_done = [
             item.content
@@ -450,11 +459,12 @@ class TurnGoalSteps:
             if item.status == "done" and item.content not in done_before
         ]
         await self.preimages.end_batch(
-            [name for name in tools if name not in WRITE_TOOLS] if changed else None
+            [name for name in tools if name not in WRITE_TOOLS] if changed else None, join=joins
         )
-        if changed and self.per_change:
+        if (changed or joins) and self.per_change:
             self.pending = "step"
-            self.step_seq = self._batch_seq
+            if not joins:
+                self.step_seq = self._batch_seq
             self._step_tools = tools
             self.deferred_items.extend(newly_done)
         elif newly_done or self.deferred_items:
@@ -510,6 +520,7 @@ class TurnGoalSteps:
             return
         if answer == "not_sure":
             self.needs_check = True
+            self._step_open = True
             self._check_first = CHECK_FIRST
             self.acted = True
             await self._record("step", answer, reason)
@@ -652,8 +663,10 @@ class TurnGoalSteps:
         self.pending = None
         self.pending_items = []
         self.asks = 0
-        # The question is answered: the step can no longer be undone.
-        await self.preimages.clear()
+        # The question is answered: the step can no longer be undone, unless
+        # it stays open for its check.
+        if not self._step_open:
+            await self.preimages.clear()
 
     async def _record(
         self,

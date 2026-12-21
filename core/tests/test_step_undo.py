@@ -19,6 +19,7 @@ from tests.test_checkpoint import make_repo
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_goal_steps import (
     FINISH,
+    MAKES_A_FILE,
     RUN_IT,
     _call,
     _checks,
@@ -26,6 +27,8 @@ from tests.test_goal_steps import (
     _notes,
     _results,
     _say,
+    _step_questions,
+    _with_screenshot,
     _write,
 )
 from tests.test_shell_tools import _python, make_shell_dispatcher
@@ -36,6 +39,7 @@ from tstd.mock import MockProvider, Script
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.step_undo import FOLDER, StepPreimages
+from tstd.tools.dispatch import ToolDispatcher
 
 pytestmark = pytest.mark.goal_gate
 
@@ -70,10 +74,11 @@ async def _run(
     mock: MockProvider,
     message: str = "Write notes.txt.",
     goal_check: GoalCheckMode = "per_change",
+    dispatcher: ToolDispatcher | None = None,
 ) -> Session:
     session = Session(str(workspace))
     session.persist_dir = data
-    dispatcher = make_shell_dispatcher(workspace)
+    dispatcher = dispatcher or make_shell_dispatcher(workspace)
     loop = LoopConfig(enforcement="enforce", goal_check=goal_check)
     config = make_config().model_copy(update={"loop": loop})
     await start_loop(
@@ -341,6 +346,120 @@ async def test_per_item_keeps_no_copies(tmp_path: Path) -> None:
     assert (workspace / "notes.txt").read_text() == "HELLO!!\n"
 
 
+# ── A not sure step stays open until its check, with no git ──────────────
+
+#: The note's sentence when a step ran the shell too.
+ONLY_FILE_TOOLS = (
+    "Only the file tools' changes were undone, not what the shell commands changed: revert "
+    "that by hand."
+)
+
+
+async def test_not_closer_after_not_sure_and_its_check_undoes_the_edit_outside_git(
+    tmp_path: Path,
+) -> None:
+    workspace = _plain(tmp_path)
+    data = tmp_path / "data"
+    seen: list[int] = []
+
+    def look() -> None:
+        # Before the answer after the check: the edit's copy is still kept.
+        folder = data / FOLDER
+        seen.append(len(list(folder.iterdir())) if folder.exists() else 0)
+
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _write("HELLO!!\n"),
+        _call("shell", "Not sure: I have not run it yet.", command=RUN_IT),
+        _say("Not closer: the script shows it shouts."),
+        *FINISH,
+    ]
+    session = await _run(workspace, data, _EditsByHand(brain, 4, look))
+    await wait_for_turn(session, 1, 6.0)
+
+    assert seen == [1]
+    not_sure, not_closer = _checks(session)[:2]
+    assert (not_sure.answer, not_closer.answer) == ("not_sure", "not_closer")
+    assert (not_closer.undone, not_closer.undo_note) == (["notes.txt"], ONLY_FILE_TOOLS)
+    assert (workspace / "notes.txt").read_text() == "hello\n"
+    assert (
+        f"[TST Desk] Undone: notes.txt is back as before that step. {ONLY_FILE_TOOLS} The open "
+        "item's note records what did not work, so try something else."
+    ) in _notes(session)
+    assert not (data / FOLDER).exists()
+
+
+async def test_not_sure_twice_outside_git_undoes_every_file_tool_change(tmp_path: Path) -> None:
+    workspace = _plain(tmp_path)
+    data = tmp_path / "data"
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _batch(
+            ("fs_write", {"path": "notes.txt", "content": "HELLO!!\n"}),
+            ("fs_write", {"path": "drafts/new/idea.txt", "content": "draft\n"}),
+        ),
+        _call("shell", "Not sure: I have not run it yet.", command=RUN_IT),
+        _call("shell", "Not sure: the output is cut off.", command=MAKES_A_FILE),
+        _say("Not closer: the script shows it shouts."),
+        *FINISH,
+    ]
+    session = await _run(workspace, data, MockProvider(sequences={"test-brain": brain}))
+    await wait_for_turn(session, 1, 6.0)
+
+    assert [c.answer for c in _checks(session)[:3]] == ["not_sure", "not_sure", "not_closer"]
+    check = _checks(session)[2]
+    assert check.undone == ["notes.txt", "drafts/new/idea.txt"]
+    assert (workspace / "notes.txt").read_text() == "hello\n"
+    assert not (workspace / "drafts").exists()
+    # What the shell made is named as not undone, and stays.
+    assert check.undo_note == ONLY_FILE_TOOLS
+    assert (workspace / "made.txt").exists()
+
+
+async def test_a_check_that_changes_nothing_outside_git_still_undoes_the_edit(
+    tmp_path: Path,
+) -> None:
+    workspace = _plain(tmp_path)
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _write("HELLO!!\n"),
+        _call("desktop_screenshot", "Not sure: I have not looked yet."),
+        _say("Not closer: the screen shows it shouts."),
+        *FINISH,
+    ]
+    session = await _run(
+        workspace,
+        tmp_path / "data",
+        MockProvider(sequences={"test-brain": brain}),
+        dispatcher=_with_screenshot(workspace),
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert _step_questions(session) == 2
+    check = _checks(session)[1]
+    # The step ran no shell, so the note names nothing as not undone.
+    assert (check.answer, check.undone, check.undo_note) == ("not_closer", ["notes.txt"], None)
+    assert (workspace / "notes.txt").read_text() == "hello\n"
+
+
+async def test_a_joined_step_with_no_copies_says_checkpoints_are_off(tmp_path: Path) -> None:
+    """Its edit got no copy: the check's shell is not the only reason nothing was undone."""
+    workspace = _plain(tmp_path)
+    brain = [
+        _list(("Write the notes", "in_progress")),
+        _write("HELLO!!\n"),
+        _call("shell", "Not sure: I have not run it yet.", command=RUN_IT),
+        _say("Not closer: the script shows it shouts."),
+        *FINISH,
+    ]
+    session = await _run(workspace, None, MockProvider(sequences={"test-brain": brain}))
+    await wait_for_turn(session, 1, 6.0)
+
+    check = _checks(session)[1]
+    assert (check.undone, check.undo_note) == ([], "checkpoints are off here")
+    assert (workspace / "notes.txt").read_text() == "HELLO!!\n"
+
+
 # ── The store ────────────────────────────────────────────────────────────
 
 
@@ -407,3 +526,58 @@ async def test_no_copy_when_the_gate_asks_no_step(tmp_path: Path) -> None:
     await store.keep([workspace / "notes.txt"])
     await store.end_batch([])
     assert not store.holds_step() and not folder.exists()
+
+
+async def test_joined_batches_undo_together_from_the_oldest_copy(tmp_path: Path) -> None:
+    store, workspace, folder = _store(tmp_path)
+    a, b = workspace / "a.txt", workspace / "b.txt"
+    a.write_text("one\n")
+    await store.keep([a])
+    a.write_text("two\n")
+    await store.end_batch([])
+    await store.keep([a, b])
+    a.write_text("three\n")
+    b.write_text("new\n")
+    await store.end_batch(["shell"], join=True)
+    await store.keep([b])
+    b.write_text("newer\n")
+    await store.end_batch(["shell"], join=True)
+    # Only the copy of a.txt from before the step is kept.
+    assert len(list(folder.iterdir())) == 1
+
+    done = await store.undo()
+    assert (done.restored, done.removed) == (("a.txt",), ("b.txt",))
+    assert a.read_text() == "one\n" and not b.exists()
+    assert done.why() == (
+        "Only the file tools' changes were undone, not what the shell commands changed: "
+        "revert that by hand."
+    )
+
+
+async def test_a_file_changed_between_joined_batches_is_left_alone(tmp_path: Path) -> None:
+    store, workspace, _ = _store(tmp_path)
+    a = workspace / "a.txt"
+    a.write_text("one\n")
+    await store.keep([a])
+    a.write_text("two\n")
+    await store.end_batch([])
+    a.write_text("mine\n")  # by hand, before the next batch
+    await store.keep([a])
+    a.write_text("three\n")
+    await store.end_batch([], join=True)
+
+    done = await store.undo()
+    assert done.left_alone == ("a.txt",) and a.read_text() == "three\n"
+
+
+async def test_a_joined_batch_that_changed_nothing_keeps_the_step(tmp_path: Path) -> None:
+    store, workspace, _ = _store(tmp_path)
+    a = workspace / "a.txt"
+    a.write_text("one\n")
+    await store.keep([a])
+    a.write_text("two\n")
+    await store.end_batch([])
+    await store.end_batch(None, join=True)
+
+    assert (await store.undo()).undone == ["a.txt"]
+    assert a.read_text() == "one\n"
