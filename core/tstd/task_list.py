@@ -160,6 +160,10 @@ async def set_task_list(
     )
 
 
+#: What fits in each text of an item, as ``TaskListItem`` holds it.
+ITEM_MAX_CHARS = {"content": 200, "check": 300, "note": 500}
+
+
 def _one_line(value: object) -> str | None:
     """*value* as one line, or None when it is not text or is blank."""
     if not isinstance(value, str):
@@ -167,20 +171,39 @@ def _one_line(value: object) -> str | None:
     return " ".join(value.split()) or None
 
 
+def _fitted(field: str, value: object) -> str | None:
+    """*value* as one line, cut to what *field* holds."""
+    text, limit = _one_line(value), ITEM_MAX_CHARS[field]
+    return text if text is None or len(text) <= limit else text[: limit - 1] + "…"
+
+
 def item_from_call(task: dict[str, object]) -> TaskListItem:
     """One item as a ``task_list`` call sent it, each field on one line.
 
-    A newline would break the numbered rendering. Raises
+    A newline would break the numbered rendering. A field too long to hold is
+    cut (TD-5494): refusing the call lost the status changes in it, and
+    :func:`cut_text` tells the model which field it was. Raises
     ``ValidationError``, ``KeyError`` or ``TypeError`` for a bad item.
     """
     return TaskListItem.model_validate(
         {
-            "content": " ".join(str(task["content"]).split()),
+            "content": _fitted("content", str(task["content"])),
             "status": task["status"],
-            "check": _one_line(task.get("check")),
-            "note": _one_line(task.get("note")),
+            "check": _fitted("check", task.get("check")),
+            "note": _fitted("note", task.get("note")),
         }
     )
+
+
+def cut_text(tasks: Sequence[dict[str, object]]) -> str:
+    """The line naming each field of *tasks* that was cut; empty when none was."""
+    cut = [
+        f"item {n}'s {field} ({len(text)} characters, {limit} fit)"
+        for n, task in enumerate(tasks, start=1)
+        for field, limit in ITEM_MAX_CHARS.items()
+        if (text := _one_line(task.get(field))) is not None and len(text) > limit
+    ]
+    return f"Saved cut short: {', '.join(cut)}." if cut else ""
 
 
 def goal_from_call(goal: dict[str, object]) -> WorkGoal:

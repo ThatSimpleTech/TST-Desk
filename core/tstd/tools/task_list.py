@@ -15,9 +15,6 @@ from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
 
 TASK_LIST_MAX_ITEMS = 50
-TASK_CONTENT_MAX_CHARS = 200
-TASK_CHECK_MAX_CHARS = 300
-TASK_NOTE_MAX_CHARS = 500
 GOAL_PART_MAX_CHARS = 600
 
 #: ``off``: the description as it was before TD-5459, so that mode is today's app.
@@ -150,14 +147,16 @@ TASK_LIST_TOOL = Tool(
                 "type": "array",
                 "maxItems": TASK_LIST_MAX_ITEMS,
                 "description": "The whole list, in order.",
+                # A text's length is in its description, not a maxLength: the
+                # check of the arguments would refuse the whole call, and the
+                # status changes in it (TD-5494). item_from_call cuts it.
                 "items": {
                     "type": "object",
                     "properties": {
                         "content": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": TASK_CONTENT_MAX_CHARS,
-                            "description": "One short step.",
+                            "description": "One short step, up to 200 characters.",
                         },
                         "status": {
                             "type": "string",
@@ -165,13 +164,12 @@ TASK_LIST_TOOL = Tool(
                         },
                         "check": {
                             "type": "string",
-                            "maxLength": TASK_CHECK_MAX_CHARS,
-                            "description": "The real check for this item.",
+                            "description": "The real check for this item, up to 300 characters.",
                         },
                         "note": {
                             "type": "string",
-                            "maxLength": TASK_NOTE_MAX_CHARS,
-                            "description": "What was done or found; for a blocked item, why.",
+                            "description": "What was done or found; for a blocked item, "
+                            "why. Up to 500 characters.",
                         },
                     },
                     "required": ["content", "status"],
@@ -205,11 +203,13 @@ async def task_list(
     """Replace the session's task list with *tasks* and log it.
 
     *goal* replaces the goal (TD-5466); left out, the current one stays.
-    An empty list clears both.
+    An empty list clears both. An item's text that is too long is saved cut,
+    and the reply says which.
     """
     # Imported here: session -> tools would cycle.
     from ..session import Session
     from ..task_list import (
+        cut_text,
         goal_from_call,
         item_from_call,
         note_goal_change,
@@ -246,4 +246,6 @@ async def task_list(
     previous = session.work_goal
     await set_task_list(session, items, new_goal)
     await note_goal_change(session, previous, new_goal)
-    return saved_text(items, new_goal, changed=new_goal is not None and new_goal != previous)
+    saved = saved_text(items, new_goal, changed=new_goal is not None and new_goal != previous)
+    cut = cut_text(tasks)
+    return f"{saved}\n{cut}" if cut else saved

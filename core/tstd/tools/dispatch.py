@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Coroutine, Mapping
 from dataclasses import replace
@@ -53,6 +54,8 @@ from ..sandbox import current_status
 from ..scratch import refusal_hint
 from ..session import Session
 from ..step_undo import keep_before_write
+from .aliases import resolve_call, unknown_arguments, unknown_tool
+from .arguments import RAW, raw_problem
 from .boundary import PathGuard, RefusalError, windows_unsafe_reason
 from .desktop import peel_screenshot_png
 from .diff import render_diff, snapshot_text
@@ -420,20 +423,24 @@ class ToolDispatcher:
         Returns:
             A ``ToolResult`` with the execution output or error.
         """
-        # 1. Resolve tool in registry
+        # 1. Resolve tool in registry. TD-5494: under its real name, before
+        # anything judges the call. The loop has renamed its calls already;
+        # this covers a caller that comes here directly.
+        name, arguments = resolve_call(self.registry, name, arguments)
         tool = self.registry.get(name)
         if tool is None:
             return ToolResult(
                 tool_call_id=tool_call_id,
                 name=name,
                 status="error",
-                output=f"Unknown tool '{name}'. Available tools: "
-                f"{', '.join(t.name for t in self.registry.list_tools())}",
+                output=unknown_tool(self.registry, name, self.has_handler),
                 error_code="unknown_tool",
             )
 
         # 2. Validate arguments against schema
-        validation_error = self._validate_args(tool, arguments)
+        validation_error = self._unreadable_args(tool, arguments) or self._validate_args(
+            tool, arguments
+        )
         if validation_error is not None:
             return ToolResult(
                 tool_call_id=tool_call_id,
@@ -1130,7 +1137,8 @@ class ToolDispatcher:
         parallel_coros: list[Coroutine[Any, Any, ToolResult]] = []
         sequential_calls: list[tuple[int, str, str, dict[str, Any]]] = []
 
-        for index, (tc_id, name, args) in enumerate(tool_calls):
+        for index, (tc_id, sent, args) in enumerate(tool_calls):
+            name, args = resolve_call(self.registry, sent, args)
             tool = self.registry.get(name)
             if tool is not None and tool.parallel_safe:
                 parallel_calls.append((index, tc_id, name))
@@ -1186,6 +1194,25 @@ class ToolDispatcher:
 
     # ── Validation ────────────────────────────────────────────────────
 
+    def _unreadable_args(self, tool: Tool, arguments: dict[str, Any]) -> str | None:
+        """What is wrong with arguments the handler could not even be called with.
+
+        ``None`` when it can be. Without this, a name the tool does not have
+        reached the handler and came back as Python's own error (TD-5494).
+        """
+        known = tool.parameters.get("properties", {})
+        if RAW in arguments and RAW not in known:
+            return raw_problem(tool.name, str(arguments[RAW]))
+        unknown = [name for name in arguments if name not in known]
+        if not unknown or tool.parameters.get("additionalProperties"):
+            return None
+        if tool.provenance is not None:
+            # Someone else's schema may leave out what its tool takes: an MCP
+            # server judges its own, and a plugin's handler says what it takes.
+            handler = self._handlers.get(tool.name)
+            unknown = [name for name in unknown if handler and not _takes(handler, name)]
+        return unknown_arguments(tool, unknown) if unknown else None
+
     @staticmethod
     def _validate_args(tool: Tool, arguments: dict[str, Any]) -> str | None:
         """Validate *arguments* against the tool's JSON Schema.
@@ -1195,8 +1222,10 @@ class ToolDispatcher:
         if not tool.parameters:
             # No schema means no parameters expected
             if arguments:
-                return f"Tool '{tool.name}' accepts no arguments, "
-                f"but received: {json.dumps(arguments)}"
+                return (
+                    f"Tool '{tool.name}' accepts no arguments, "
+                    f"but received: {json.dumps(arguments)}"
+                )
             return None
 
         try:
@@ -1222,6 +1251,14 @@ async def _reported(
     if on_result is not None:
         await on_result(result)
     return result
+
+
+def _takes(handler: Callable[..., Any], argument: str) -> bool:
+    """Whether *handler* can be called with a keyword *argument*."""
+    parameters = inspect.signature(handler).parameters
+    return argument in parameters or any(
+        p.kind is inspect.Parameter.VAR_KEYWORD for p in parameters.values()
+    )
 
 
 def _hook_note(context: str) -> str:

@@ -1208,6 +1208,17 @@ tools:
   core_set: true
 ```
 
+**Names from other tools (TD-5494).** Models learn other apps' tool names, so a call to `read`,
+`write`, `edit`, `grep`, `glob`, `bash` or `todo_write` runs as `fs_read`, `fs_write`, `fs_edit`,
+`fs_grep`, `fs_list`, `shell` or `task_list`, and `file_path`, `start_line`, `context_lines` or
+`timeout` as `path`, `offset`, `context` or `timeout_secs`. On a tool that only reads, a
+whole-number argument with a word added (`limit_by`) is read as that argument. The call gets its
+real name before anything judges it, so your `policy` rules, the approval card, the goal gate, the
+audit log and the transcript all show the tool that runs, and a rule for `fs_write` covers `write`.
+A tool that really has that name, such as an MCP server's, always wins. Any other unknown tool or
+argument is refused with the nearest real name and the arguments the tool takes, and arguments
+that are not valid JSON are refused with where they broke. Nothing has run in either case.
+
 ### `model_concurrency`
 
 One count per model server, shared by every chat, delegated worker,
@@ -3038,7 +3049,9 @@ own slash commands and don't show the gauge.
 
 **The task list outlives compaction (TD-5122).** On the native engine the agent can keep a task
 list with its `task_list` tool: each call sends the whole list, every item `pending`,
-`in_progress` or `done`, and replaces the last one. Every compaction, by the budget or by any of
+`in_progress` or `done`, and replaces the last one. An item's text longer than fits (200
+characters, 300 for its check, 500 for its note) is saved cut, and the reply names it, so the
+status changes in the call are kept (TD-5494). Every compaction, by the budget or by any of
 the three ways above, ends its summary with the list as it stands, under
 `[Kept across compaction]`, so the plan stays in front of the model after the turns that made it
 are summarized. A later compaction carries only the newest list. The Plan pane shows the list,
