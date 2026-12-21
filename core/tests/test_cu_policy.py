@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 from tstd.cu_policy import CuPolicy, load_cu_policy, save_cu_policy
 
 
@@ -42,3 +44,22 @@ def test_save_preserves_overlay_flag(tmp_path: Path) -> None:
     assert reloaded.denied_apps == ("Notes",)
     # Overlay is not a policy field; the file still carries the previous bit.
     assert "enabled: false" in text
+
+
+def test_save_keeps_the_takeover_block_untouched(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        "actuation:\n  enabled: true\n"
+        "takeover:\n  enabled: false\n  double_escape: false\n  note: kept\n",
+        encoding="utf-8",
+    )
+    save_cu_policy(CuPolicy(mode="full_control"), path)
+    saved = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert saved["takeover"] == {"enabled": False, "double_escape": False, "note": "kept"}
+    assert saved["mode"] == "full_control"
+
+
+def test_save_adds_no_takeover_block_of_its_own(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    save_cu_policy(CuPolicy(), path)
+    assert "takeover" not in yaml.safe_load(path.read_text(encoding="utf-8"))

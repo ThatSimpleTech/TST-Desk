@@ -25,6 +25,10 @@ A refusal from the backend itself — the OS said no, as with a
 missing Accessibility grant — puts the glow out again
 (:func:`tst_cu_mcp.safety.notify_blocked`): nothing was driven.
 
+The backend act runs inside :func:`tst_cu_mcp.takeover.driving`, which arms
+physical takeover: from then until a while after the last action, the
+person's own mouse or keyboard pauses the agent.
+
 The order within it matters too. The kill-switch comes first because "stop"
 should not depend on anything else being well-formed. Argument validation comes
 before the focus check so a malformed call fails on its own merits rather than
@@ -41,7 +45,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from tst_cu_mcp import denied, safety
+from tst_cu_mcp import denied, safety, takeover
 from tst_cu_mcp.backends import get_backend
 from tst_cu_mcp.displays import list_displays
 from tst_cu_mcp.focus import assert_foreground
@@ -59,11 +63,12 @@ MAX_CLICK_COUNT = 100
 
 def _actuate(act: Callable[..., None], *args: Any) -> None:
     """Run one backend act; if the OS refuses it, the glow goes dark."""
-    try:
-        act(*args)
-    except Exception:
-        safety.notify_blocked()
-        raise
+    with takeover.driving():
+        try:
+            act(*args)
+        except Exception:
+            safety.notify_blocked()
+            raise
 
 
 def display_at(x: float, y: float) -> int | None:

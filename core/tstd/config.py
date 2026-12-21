@@ -1593,9 +1593,19 @@ class ComputerUseConfig(BaseModel):
     the whole machine, even with TST Desk in the background (TD-5224). It
     only engages; resume is a click in TST Desk. Empty turns it off. The
     app reads it at launch.
+
+    ``backend`` picks the desktop server: ``tst-cu-mcp`` (ours) or
+    ``deskdive``, an outside one, for comparing the two. With ``deskdive``,
+    an empty ``command`` runs ``deskdive mcp`` from PATH.
+
+    ``skip_unchanged_frames`` lets a screenshot of a screen that has not
+    changed since the model's last one come back as a short note instead
+    of the same image again.
     """
 
     command: str | list[str] = ""
+    backend: Literal["tst-cu-mcp", "deskdive"] = "tst-cu-mcp"
+    skip_unchanged_frames: bool = True
     browser: Literal["panel", "playwright", "mock"] = "panel"
     browser_asks: bool = False
     grounding: GroundingConfig = Field(default_factory=GroundingConfig)

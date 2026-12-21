@@ -48,3 +48,15 @@ scoping:
   denied_apps: []
   # After a full-control task that hid other apps, restore them.
   unhide_on_finish: true
+
+takeover:
+  # While an agent drives the pointer or keyboard (from an action until 30 s
+  # after the last one), your own mouse move (past 6 px), click, wheel or key
+  # press pauses it: the stop-file is created with the line "paused: the person
+  # used the mouse or keyboard". Delete it (TST Desk: Resume) to carry on.
+  # Linux X11 only today; `health` says whether this session supports it.
+  enabled: true
+  # Escape twice within 350 ms stops the agent: the stop-file then reads
+  # "stopped: the person pressed Escape twice" and the model is told to end
+  # the desktop task.
+  double_escape: true

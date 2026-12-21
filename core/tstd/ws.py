@@ -336,6 +336,11 @@ class WebSocketServer:
     def viewer_connections(self) -> list[ServerConnection]:
         return [conn for conn, peer in self._peers.items() if peer.viewer]
 
+    def everyone_elsewhere(self) -> bool:
+        """Someone is connected, and every connection is a phone or another computer."""
+        peers = list(self._peers.values())
+        return bool(peers) and all(peer.remote or peer.machine for peer in peers)
+
     def connected_device_ids(self) -> set[str]:
         """Paired devices with at least one live, handshaken connection."""
         return set(self._device_of.values())

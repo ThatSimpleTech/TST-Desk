@@ -107,6 +107,19 @@ class TestMcpPermissionMapping:
         err = map_mcp_error("sidecar exploded")
         assert err.code == "cu_error"
 
+    @pytest.mark.parametrize(
+        "message",
+        [
+            "Paused by the person: press Resume in TST Desk to go on. Nothing was sent.",
+            "Stopped by the person (Escape twice). Nothing was sent.",
+            "Error executing tool click: Paused by the person: resume to go on.",
+        ],
+    )
+    def test_a_person_pausing_or_stopping_is_a_stop(self, message: str) -> None:
+        err = map_mcp_error(message)
+        assert err.code == "cu_killed"
+        assert err.message == message  # the model is told what to do
+
     def test_wayland_xwayland_refuse_is_typed(self) -> None:
         err = map_mcp_error(
             "Linux computer-use is X11 only (TD-2002); "

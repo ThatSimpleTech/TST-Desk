@@ -155,7 +155,7 @@ needs nothing on the host app's `PATH`.
 | `get_screen_info` | List displays: bounds, scale, which is main. |
 | `get_foreground_window` | Which window is in front: title, process, pid, bounds. |
 | `get_cursor_position` | Where the pointer is now. |
-| `screenshot` | Capture a display (or a `region` of it) as PNG + coordinate metadata. |
+| `screenshot` | Capture a display (or a `region` of it) as PNG + coordinate metadata with a `frame_id`. Pass `since_id` to get only the metadata, `"status": "unchanged"`, when the screen has not changed. |
 | `wait` | Sleep (max 30s) to let the UI settle. |
 | `wait_for_window` | Poll until a named window is in front, or time out. |
 | `list_apps` | Running user-facing apps (name, pid, bundle id). Denied apps omitted. |
@@ -340,12 +340,30 @@ The **kill-switch** stops all actuation immediately (screenshots still work):
 The kill-switch is checked inside every actuation entry point, on every platform,
 before any OS call.
 
+**Taking over (Linux X11).** While an agent is driving the pointer or keyboard
+(from an action until 30 s after the last one), moving your own mouse more than
+6 px, clicking, scrolling or pressing any key pauses it at once: any key it is
+holding is let go, the stop-file is created with the line `paused: the person
+used the mouse or keyboard`, and the model is told you took over. Pressing
+Escape twice within 350 ms stops it instead (`stopped: the person pressed
+Escape twice`), and the model is told to end the desktop task. Delete the
+stop-file (TST Desk: Resume) to carry on. The server tells your input from its
+own by device: its input comes from the X server's XTEST devices. Screenshots,
+reads and the background tools never arm this. `health` reports `takeover`
+with `available` (or the `reason` it is off). Turn either part off in config:
+
+```yaml
+takeover:
+  enabled: false        # your mouse and keyboard no longer pause the agent
+  double_escape: false  # Escape twice no longer stops it
+```
+
 ## Configuration (optional)
 
 No config file is needed. To customize, copy `config.example.yaml` to
 `~/.tst-cu-mcp/config.yaml` (or point `TST_CU_MCP_CONFIG` at it). It exposes the
-master actuation switch, the stop-file path, and a reserved `scoping` section for
-future per-app restrictions.
+master actuation switch, the stop-file path, the `takeover` switches, and a
+reserved `scoping` section for future per-app restrictions.
 
 ## Using it from TST Desk
 

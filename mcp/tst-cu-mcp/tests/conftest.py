@@ -50,3 +50,20 @@ def isolate_policy_file(
 
     monkeypatch.setenv("TST_CU_MCP_CONFIG", str(tmp_path_factory.mktemp("policy") / "config.yaml"))
     monkeypatch.setattr(safety, "_file_cache", None)
+
+
+@pytest.fixture(autouse=True)
+def isolate_takeover(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """No test may start a real input watcher, and none inherits another's frames.
+
+    An action arms takeover, and on a Linux X11 runner that would open the
+    real display's input. Tests that exercise the watcher pass a fake source.
+    """
+    from tst_cu_mcp import frames, takeover
+
+    takeover.reset()
+    frames.reset()
+    monkeypatch.setattr(takeover, "_source_factory", lambda: None)
+    yield
+    takeover.reset()
+    frames.reset()

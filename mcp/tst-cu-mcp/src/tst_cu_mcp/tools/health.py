@@ -11,6 +11,7 @@ import platform
 import sys
 from typing import Any
 
+from tst_cu_mcp import takeover
 from tst_cu_mcp._version import __version__
 from tst_cu_mcp.backends import SUPPORTED_PLATFORMS, backend_name
 from tst_cu_mcp.backends.linux import linux_session_kind, linux_session_usable
@@ -31,6 +32,9 @@ def health_report() -> dict[str, Any]:
     Wayland session only when *both* ScreenCast and RemoteDesktop
     strategies are available (TD-4901). Capture-only compositors stay
     unsupported. An XWayland ``DISPLAY`` never flips the bit.
+
+    ``takeover`` reports the person-takes-over switches and whether this
+    session can honour them (``available``, else ``reason``).
     """
     if sys.platform.startswith("linux"):
         session = linux_session_kind()
@@ -50,6 +54,7 @@ def health_report() -> dict[str, Any]:
             "supported_platforms": list(SUPPORTED_PLATFORMS),
             "backend": backend,
             "permissions": "call check_permissions for this platform's capture/input status",
+            "takeover": takeover.status(),
         }
     return {
         "name": SERVER_NAME,
@@ -60,4 +65,5 @@ def health_report() -> dict[str, Any]:
         "supported_platforms": list(SUPPORTED_PLATFORMS),
         "backend": backend_name(),
         "permissions": "call check_permissions for this platform's capture/input status",
+        "takeover": takeover.status(),
     }

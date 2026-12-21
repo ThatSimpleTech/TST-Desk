@@ -16612,3 +16612,23 @@ After TD-5459's fix (a round earns another only when it changed the work), two o
 Found while checking TD-5478: "not sure", then the check (tests count as a change), then "not closer" undid only the check's batch and left the edit in place.
 
 **Size:** 2 · **Status:** Done
+
+## Comparing with DeskDive (2026-12-21)
+
+### TD-5487 — DeskDive as a desktop backend
+
+- [x] `computer_use.backend: deskdive` runs the desktop tools on DeskDive (an outside open-source computer-use MCP server, MIT OR Apache-2.0) instead of tst-cu-mcp, so the two can be compared on the same task. The default stays tst-cu-mcp. Points stay in the last screenshot's pixels; DeskDive's paused, stopped, busy and awaiting-Confirm states reach the model as plain words that say nothing ran and not to keep trying.
+- [x] `computer_use.skip_unchanged_frames` (on by default): a screenshot of a screen that has not changed since the model's last one comes back as a one-line note instead of the same image, with tst-cu-mcp, DeskDive and the packaged Linux driver.
+
+**Size:** 5 · **Status:** Done
+
+### TD-5488 — Three of DeskDive's safety and speed features in tst-cu-mcp
+
+- [x] Taking over (Linux X11): while an agent drives the pointer or keyboard, the person's own mouse move past 6 px, click, wheel or key press pauses it at once, releases what it holds, and creates the stop-file with the reason; the model is told the person paused it. Resume in TST Desk carries on.
+- [x] Escape twice within 350 ms stops it, and the model is told to end the desktop task.
+- [x] `screenshot` takes `since_id` and returns `"status": "unchanged"` with no image when the screen is the same.
+- [ ] macOS and Windows: telling the person's input from the agent's needs Input Monitoring on macOS or a low-level hook on Windows; not built.
+
+`takeover.enabled` and `takeover.double_escape` in `~/.tst-cu-mcp/config.yaml` turn the parts off for comparison runs.
+
+**Size:** 5 · **Status:** Done (Linux X11)

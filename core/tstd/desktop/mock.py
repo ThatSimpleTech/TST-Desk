@@ -143,7 +143,8 @@ class MockDesktopDriver:
         if actuating:
             self.actuations.append(name)
 
-    async def screenshot(self, display: int | None = None) -> str:
+    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
+        # Always a full image: the mock has no screen that could stay the same.
         # Capture is not actuation: the kill-switch must not blind the eyes.
         # Screen Recording still applies — a TCC deny is not a hang.
         self._refuse_if_denied()
