@@ -16,8 +16,9 @@ The rules follow the branch's:
   a workflow changed is named as not undone.
 
 Only the latest step is kept. Its copies go when the next step replaces
-it, when its question is answered, and when the turn ends. Copies a stopped
-turn left behind go at the next turn's first write.
+it, when its question is answered, and when the turn ends. A step answered
+not sure keeps them until its check, whose batch joins the step. Copies a
+stopped turn left behind go at the next turn's first write.
 """
 
 from __future__ import annotations
@@ -193,11 +194,13 @@ class StepPreimages:
             sweep, self._swept, self._used = not self._swept, True, True
             self._batch.update(await asyncio.to_thread(_keep_all, folder, fresh, sweep))
 
-    async def end_batch(self, uncopied: Iterable[str] | None) -> None:
+    async def end_batch(self, uncopied: Iterable[str] | None, *, join: bool = False) -> None:
         """The batch ran. With *uncopied* (the other change tools it ran) it is the step now.
 
         With None it changed nothing, and what it kept is dropped. The step
-        before is dropped either way once a new one replaces it.
+        before is dropped once a new one replaces it. With *join* the batch
+        joins that step instead (a not sure step's check), and *uncopied*
+        names the other change tools of the whole step.
         """
         async with self._lock:
             batch, self._batch = self._batch, {}
@@ -205,9 +208,14 @@ class StepPreimages:
                 if batch:
                     await asyncio.to_thread(_drop, batch)
                 return
-            await self._drop_step()
+            if not join:
+                await self._drop_step()
             if batch:
-                self._step = await asyncio.to_thread(_settle, batch)
+                settled = await asyncio.to_thread(_settle, batch)
+                if join:
+                    settled = await asyncio.to_thread(_join, self._step, settled)
+                self._step = settled
+            if self._step is not None:
                 self._uncopied = uncopied_labels(uncopied)
 
     async def undo(self) -> StepUndo:
@@ -317,6 +325,24 @@ def _settle(batch: dict[Path, _Kept]) -> dict[Path, _Kept]:
         kept.left = now
         step[path] = kept
     return step
+
+
+def _join(step: dict[Path, _Kept] | None, batch: dict[Path, _Kept]) -> dict[Path, _Kept]:
+    """*step* with a later batch joined: a file both wrote keeps the step's older copy.
+
+    The batch's copy is the file just before the batch wrote it. When that is
+    how the step left it, the step now ends where the batch left it. When it
+    is not, something else changed the file in between, so it is left alone.
+    """
+    joined = dict(step or {})
+    for path, kept in batch.items():
+        before = joined.setdefault(path, kept)
+        if before is kept:
+            continue
+        if before.no_copy is None and kept.copy is not None and _digest(kept.copy) == before.left:
+            before.left = kept.left
+        _drop({path: kept})
+    return joined
 
 
 def _restore(step: Mapping[Path, _Kept], root: Path, uncopied: tuple[str, ...]) -> StepUndo:

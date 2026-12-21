@@ -16603,3 +16603,12 @@ Each request sends 57 tools today; the two other harnesses send 12 and 23.
 After TD-5459's fix (a round earns another only when it changed the work), two of the six runs that went round until the 8-hour limit would still go on for about 35 and 50 rounds: each round made another small edit to the deliverable. The owner approved the limit on 2026-12-21.
 
 **Size:** 1 · **Status:** Done
+
+### TD-5486 — A "not sure" step stays open until its check
+
+- [x] In `per_change` mode, a step answered "not sure" stays open until its check, and the check's batch joins it, so "not closer" after the check undoes the edit too (with git and without), not just the check. "Closer" keeps both; a second "not sure" keeps the step open for the next check.
+- [x] A check that changes nothing (a screenshot, a browser look) now brings the step question back, so a "not sure" step is always answered.
+
+Found while checking TD-5478: "not sure", then the check (tests count as a change), then "not closer" undid only the check's batch and left the edit in place.
+
+**Size:** 2 · **Status:** Done

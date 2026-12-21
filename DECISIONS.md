@@ -23021,6 +23021,14 @@ the reply's other calls. A step with no file-tool write keeps no copies; outside
 what its shell commands changed cannot be undone here (2026-12-18), the same as a shell step's
 share of a step that did write files.
 
+**Decision (TD-5486):** a goal-gate step answered "not sure" stays open: it keeps its checkpoint
+(or its copies outside git) until the check, and the check's batch joins it, so the next answer
+judges the edit and the check together and "not closer" undoes both. A file both batches wrote
+keeps the step's older copy; when something else changed it in between, it is left alone and
+named, as for any file changed since the step. A check that changes nothing asks the step question
+again, so the step is answered. With git, a joined step's undo names only what it undid, as before;
+outside git the note says the shell's changes stay.
+
 **Decision (TD-5479):** the scratch folder is `<workspace>/.tst/scratch/<chat id>/`, inside the
 workspace wall, so no boundary, classifier or container change was needed. A `.gitignore` of `*` in
 `.tst/scratch/` keeps it out of git status without touching the person's ignore files. The shell

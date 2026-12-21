@@ -37,6 +37,7 @@ from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.task_list import carry_text, pinned_text
 from tstd.todo_loop import is_check
+from tstd.tools.dispatch import ToolDispatcher
 from tstd.tools.results import ToolResult
 
 pytestmark = pytest.mark.goal_gate
@@ -110,9 +111,10 @@ async def _run(
     mode: LoopEnforcement = "enforce",
     goal_check: GoalCheckMode = "per_change",
     review: LoopReview = "basic",
+    dispatcher: ToolDispatcher | None = None,
 ) -> tuple[Session, MockProvider]:
     session = Session(str(workspace))
-    dispatcher = make_shell_dispatcher(workspace)
+    dispatcher = dispatcher or make_shell_dispatcher(workspace)
     mock = MockProvider(sequences={"test-brain": brain})
     loop = LoopConfig(enforcement=mode, goal_check=goal_check, review=review)
     config = make_config().model_copy(update={"loop": loop})
@@ -399,6 +401,129 @@ async def test_not_sure_runs_the_check_before_more_edits(tmp_path: Path) -> None
     assert held == [CHECK_FIRST.format(check=" (read it back)")] * 2
     # After the script ran, the next write ran.
     assert (repo / "notes.py").read_text() == "hello, world\n"
+
+
+# ── A not sure step stays open until its check ───────────────────────────
+
+#: A check that also makes a file, as a test run can.
+MAKES_A_FILE = _python("open('made.txt', 'w').write('x')")
+
+_UNDONE_NOTES = (
+    "[TST Desk] Undone: notes.txt is back as before that step. The open item's note records "
+    "what did not work, so try something else."
+)
+
+
+def _step_questions(session: Session) -> int:
+    return sum("Does the work you just did" in note for note in _notes(session))
+
+
+async def test_not_closer_after_not_sure_and_its_check_undoes_the_edit(tmp_path: Path) -> None:
+    """The check joins the not sure step, so not closer after it undoes the edit too."""
+    repo = make_repo(tmp_path)
+    (repo / "notes.txt").write_text("hello\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _call("shell", "Not sure: I have not run it yet.", command=RUN_IT),
+            _say("Not closer: the script shows it shouts."),
+            *FINISH,
+        ],
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    not_sure, not_closer = _checks(session)[:2]
+    assert (not_sure.answer, not_closer.answer) == ("not_sure", "not_closer")
+    assert (not_closer.undone, not_closer.undo_note) == (["notes.txt"], None)
+    assert (repo / "notes.txt").read_text() == "hello\n"
+    assert _UNDONE_NOTES in _notes(session)
+
+
+async def test_closer_after_not_sure_keeps_both_and_closes_the_step(tmp_path: Path) -> None:
+    """Closer keeps the edit and what the check made; the next change is a step of its own."""
+    repo = make_repo(tmp_path)
+    (repo / "notes.txt").write_text("hello\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _call("shell", "Not sure: I have not run it yet.", command=MAKES_A_FILE),
+            _write("extra\n", "Closer: the script ran and made its file.", path="other.txt"),
+            _say("Not closer: other.txt is not needed."),
+            *FINISH,
+        ],
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    answers = [(c.answer, c.undone) for c in _checks(session)[:3]]
+    assert answers == [("not_sure", []), ("closer", []), ("not_closer", ["other.txt"])]
+    assert (repo / "notes.txt").read_text() == "HELLO!!\n"
+    assert (repo / "made.txt").exists()
+    assert not (repo / "other.txt").exists()
+
+
+async def test_not_sure_twice_keeps_the_step_open_for_the_next_check(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "notes.txt").write_text("hello\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _call("shell", "Not sure: I have not run it yet.", command=RUN_IT),
+            _call("shell", "Not sure: the output is cut off.", command=MAKES_A_FILE),
+            _say("Not closer: the script shows it shouts."),
+            *FINISH,
+        ],
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    answers = [c.answer for c in _checks(session)[:3]]
+    assert answers == ["not_sure", "not_sure", "not_closer"]
+    assert _checks(session)[2].undone == ["notes.txt"]
+    assert (repo / "notes.txt").read_text() == "hello\n"
+    # A shell command's change has no checkpoint, so it stays.
+    assert (repo / "made.txt").exists()
+    assert _UNDONE_NOTES in _notes(session)
+
+
+def _with_screenshot(workspace: Path) -> ToolDispatcher:
+    """The shell dispatcher, with a desktop screenshot: a check that changes nothing."""
+    dispatcher = make_shell_dispatcher(workspace)
+
+    async def screenshot(**_arguments: Any) -> str:
+        return "The screen shows HELLO!!"
+
+    dispatcher.register_handler("desktop_screenshot", screenshot)
+    return dispatcher
+
+
+async def test_a_check_that_changes_nothing_still_brings_the_question_back(
+    tmp_path: Path,
+) -> None:
+    repo = make_repo(tmp_path)
+    (repo / "notes.txt").write_text("hello\n")
+    session, _ = await _run(
+        repo,
+        [
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n"),
+            _call("desktop_screenshot", "Not sure: I have not looked yet."),
+            _say("Not closer: the screen shows it shouts."),
+            *FINISH,
+        ],
+        dispatcher=_with_screenshot(repo),
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    assert [c.answer for c in _checks(session)[:2]] == ["not_sure", "not_closer"]
+    # Asked after the edit, then again after the check.
+    assert _step_questions(session) == 2
+    assert _checks(session)[1].undone == ["notes.txt"]
+    assert (repo / "notes.txt").read_text() == "hello\n"
 
 
 async def test_marking_an_item_done_is_asked_and_no_reopens_it(tmp_path: Path) -> None:
