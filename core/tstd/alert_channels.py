@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 from typing import TYPE_CHECKING
 
-from .alert_text import waiting_text
+from .alert_text import message_for, waiting_text
 from .connectors import google_flow, google_tokens, microsoft_flow, microsoft_tokens
 from .keychain import (
     DISCORD_WEBHOOK_ACCOUNT,
@@ -24,8 +24,9 @@ from .keychain import (
 from .logging import get_logger
 from .notify.email import EmailNotifyError, is_address
 from .notify.email import send as send_email
-from .protocol import AlertChannel, DaemonEvent
+from .protocol import AlertChannel, DaemonEvent, TurnComplete
 from .protocol import SessionState as SessionStateEvent
+from .turn_seal import LOOP_CRASHED
 
 if TYPE_CHECKING:
     from .config import ModelConfig
@@ -85,17 +86,21 @@ async def _email_ready(config: ModelConfig) -> bool:
 
 
 def schedule_email_alert(
-    config: ModelConfig, event: DaemonEvent, *, unattended: bool
+    config: ModelConfig, event: DaemonEvent, *, unattended: bool, charter: bool = False
 ) -> asyncio.Task[None] | None:
     """Email a chat that waits on a person. ``None`` when *event* is no such thing.
 
     A pause is always mailed. An approval, a question or a plan is mailed
     only from unattended work: the person is sitting at any other chat, and
     a mailbox set up for job reports would fill with their own clicks. A
-    finished job already mails its report, so an ended turn never does.
+    finished job already mails its report, so an ended turn never does, but
+    for a *charter* run whose loop crashed: nothing else says that one ended.
     """
     if not config.notify.email.enabled:
         return None
+    if charter and isinstance(event, TurnComplete) and event.error_code == LOOP_CRASHED:
+        crashed = message_for(event) or LOOP_CRASHED
+        return asyncio.create_task(send_email_alert(config, crashed), name="email-alert")
     if not unattended and not isinstance(event, SessionStateEvent):
         return None
     text = waiting_text(event)

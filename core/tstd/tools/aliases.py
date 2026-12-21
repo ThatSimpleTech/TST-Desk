@@ -82,6 +82,9 @@ _ARGUMENTS: dict[str, dict[str, str]] = {
     "web_fetch": {"prompt": "question"},
 }
 
+#: A to-do item's ``status`` by the word other harnesses use.
+_STATUSES = {"completed": "done"}
+
 #: Lines before and lines after a match: ``context`` is both, so the larger
 #: one shows every line that was asked for.
 _WIDEST = frozenset({"-C", "-A", "-B", "context_before", "context_after"})
@@ -153,7 +156,24 @@ def _real_arguments(tool: Tool, arguments: Mapping[str, Any]) -> dict[str, Any]:
             renamed |= dict.fromkeys(names, target)
             widest[target] = max(arguments[n] for n in names)
     real = {renamed.get(sent, sent): value for sent, value in arguments.items()} | widest
+    if tool.name == "task_list":
+        return _real_statuses(real)
     return _line_range(real) if tool.name == "fs_read" else real
+
+
+def _real_statuses(arguments: dict[str, Any]) -> dict[str, Any]:
+    """The to-do list with each item's ``status`` under our word for it."""
+    tasks = arguments.get("tasks")
+    if not isinstance(tasks, list):
+        return arguments
+    return arguments | {"tasks": [_real_status(item) for item in tasks]}
+
+
+def _real_status(item: object) -> object:
+    status = item.get("status") if isinstance(item, dict) else None
+    if not isinstance(item, dict) or not isinstance(status, str) or status not in _STATUSES:
+        return item
+    return item | {"status": _STATUSES[status]}
 
 
 def _line_range(arguments: dict[str, Any]) -> dict[str, Any]:

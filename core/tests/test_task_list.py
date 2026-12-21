@@ -151,6 +151,14 @@ async def test_each_call_replaces_the_whole_list(tmp_path: Path) -> None:
     assert env.lists()[-1].items == []
 
 
+async def test_completed_is_saved_as_done(tmp_path: Path) -> None:
+    """TD-5494: the word most models know for it."""
+    env = _env(tmp_path)
+    result = await env.call({"tasks": [{"content": "Fix it", "status": "completed"}]})
+    assert result.output.startswith("Task list saved: all 1 done.")
+    assert env.session.task_list == [TaskListItem(content="Fix it", status="done")]
+
+
 async def test_one_item_is_one_line(tmp_path: Path) -> None:
     env = _env(tmp_path)
     await env.call({"tasks": [{"content": "  Fix\nthe   parser ", "status": "pending"}]})
@@ -160,7 +168,7 @@ async def test_one_item_is_one_line(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("arguments", "code"),
     [
-        ({"tasks": [{"content": "Fix it", "status": "completed"}]}, "invalid_arguments"),
+        ({"tasks": [{"content": "Fix it", "status": "almost"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "Fix it"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "", "status": "pending"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "x", "status": "pending"}] * 51}, "invalid_arguments"),

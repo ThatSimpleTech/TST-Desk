@@ -4617,6 +4617,7 @@ class Daemon:
             self.config,
             event,
             unattended=waiting is not None and (waiting.scheduled_run or waiting.autonomy),
+            charter=waiting is not None and waiting.autonomy,
         )
         if task is not None:
             self._tasks.append(task)

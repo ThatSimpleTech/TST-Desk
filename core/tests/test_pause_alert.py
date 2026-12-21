@@ -47,6 +47,7 @@ from tstd.protocol import (
 )
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.session import Session
+from tstd.turn_seal import LOOP_CRASHED
 
 REASON = "spend cap exceeded ($2.01 of $2.00)"
 WEBHOOKS = ("slack", "ntfy", "discord", "telegram")
@@ -227,6 +228,32 @@ async def test_an_unattended_run_that_stops_is_mailed_too(tmp_path: Path, sent: 
     daemon, session = await _open(tmp_path, "email")
     await daemon._notify_unattended_stop("Autonomy stopped: spend cap exceeded\n\nBranch: x")
     assert sent == [("email", "Autonomy stopped: spend cap exceeded\n\nBranch: x")]
+    await _close(daemon, session)
+
+
+async def test_a_charter_run_that_crashes_is_mailed(tmp_path: Path, sent: Sent) -> None:
+    """Nobody is there to see it, and it writes no report. A job does."""
+    daemon, session = await _open(tmp_path, "email")
+    crash = TurnComplete(
+        session_id=session.id,
+        tokens=0,
+        cost=0,
+        tier="worker",
+        duration=0.1,
+        failed=True,
+        error_code=LOOP_CRASHED,
+        seq=1,
+    )
+    await session.event_log.add(crash)
+    session.scheduled_run = True
+    await session.event_log.add(crash)
+    await _settle()
+    assert sent == []
+
+    session.scheduled_run, session.autonomy = False, True
+    await session.event_log.add(crash)
+    await _settle()
+    assert sent == [("email", f"Turn failed: {LOOP_CRASHED}")]
     await _close(daemon, session)
 
 

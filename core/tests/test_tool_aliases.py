@@ -166,6 +166,13 @@ async def test_a_benchmark_call_that_cannot_run_says_why(
         ),
         (("Glob", {"pattern": "*.py", "path": "."}), ("fs_list", {"pattern": "*.py", "path": "."})),
         (("TodoWrite", {"todos": []}), ("task_list", {"tasks": []})),
+        (
+            (
+                "TodoWrite",
+                {"todos": [{"content": "a", "status": "completed"}, {"status": []}, "c"]},
+            ),
+            ("task_list", {"tasks": [{"content": "a", "status": "done"}, {"status": []}, "c"]}),
+        ),
         (("WebFetch", {"url": "u", "prompt": "q"}), ("web_fetch", {"url": "u", "question": "q"})),
     ],
 )
