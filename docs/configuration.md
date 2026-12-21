@@ -4093,9 +4093,10 @@ what it guards (TD-5158).
   that loosens anything waits on the trust card first (§4.8), and nothing is saved into it
   until then, so your edit is kept that way too. If the `policy:`
   section can't be read (bad YAML, a bad value or a misspelt key), nothing is written: Always
-  allow runs the call once and Revoke fails, both saying why, until you fix the file. Until then
-  the chat runs on the default policy, without the file's `ask` and `never` rules, and the
-  config source in the title bar's tooltip says so and names the key (TD-5502).
+  allow runs the call once and Revoke fails, both saying why, until you fix the file. Until then,
+  a misspelt key leaves the file's `ask` and `never` rules holding and its `auto` rules off;
+  after a bad value or bad YAML the chat runs on the default policy, without any of them. The
+  config source in the title bar's tooltip says which, and names the key (TD-5502).
 - A wider `ask` or `never` rule, such as `*.env*`, still applies to the file Always allow saved
   a rule for, because rules are deny first (below).
 
@@ -4237,7 +4238,8 @@ policy:
 ```
 
 A rule has `tool`, `args` and `effect` and nothing else. Any other key, in a rule or beside
-`rules`, is an error naming it (TD-5502), so this file does not load:
+`rules`, is an error naming it (TD-5502). Until it is fixed, only the section's `ask` and
+`never` rules hold, so this file grants nothing:
 
 <!-- verify: workspace-invalid -->
 ```yaml

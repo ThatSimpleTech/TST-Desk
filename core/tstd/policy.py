@@ -534,13 +534,27 @@ def load_policy(workspace: str | Path) -> PolicyConfig:
     return policy_from_mapping(path, data)
 
 
+class UnknownPolicyKey(ConfigError):
+    """The ``policy:`` section has a key TST Desk does not read (TD-5502).
+
+    Attributes:
+        kept: What still holds: the section's ``ask`` and ``never`` rules.
+            One misspelled rule must not lift the limits beside it.
+    """
+
+    def __init__(self, message: str, kept: PolicyConfig) -> None:
+        super().__init__(message)
+        self.kept = kept
+
+
 def policy_from_mapping(path: Path, data: dict[str, Any] | None) -> PolicyConfig:
     """The ``policy:`` section of an already-parsed config; ``None`` is the defaults.
 
     Shared by :func:`load_policy` and the trust gate (TD-5113).
 
     Raises:
-        ConfigError: Naming the offending key.
+        ConfigError: Naming the offending key. :class:`UnknownPolicyKey` when
+            that is all that is wrong, with the rules that still hold.
     """
     if data is None:
         return PolicyConfig()
@@ -549,22 +563,27 @@ def policy_from_mapping(path: Path, data: dict[str, Any] | None) -> PolicyConfig
         return PolicyConfig.model_validate(section)
     except ValidationError as e:
         unknown: list[tuple[int | str, ...]] = []
+        refused: str | None = None
         for error in e.errors():
             loc = ".".join(str(p) for p in error["loc"])
-            if error["type"] != "extra_forbidden" or not tolerated(f"policy.{loc}"):
-                raise ConfigError(
-                    f"Invalid policy config in {path}: policy.{loc}: {error['msg']}"
-                ) from e
+            message = f"Invalid policy config in {path}: policy.{loc}: {error['msg']}"
+            if error["type"] != "extra_forbidden":
+                raise ConfigError(message) from e
+            if refused is None and not tolerated(f"policy.{loc}"):
+                refused = message
             unknown.append(error["loc"])
-        return _closed(section, unknown)
+        closed = _closed(section, unknown)
+        if refused is not None:
+            raise UnknownPolicyKey(refused, closed) from e
+        return closed
 
 
 def _closed(section: Any, unknown: list[tuple[int | str, ...]]) -> PolicyConfig:
-    """A newer version's section without the *unknown* keys, and nothing unasked.
+    """The section without the *unknown* keys, and nothing unasked.
 
-    TD-5399's rule for a safety section: what this build cannot read may be
-    what narrowed an ``auto`` rule, so those go. The ``ask`` and ``never``
-    rules stay; refusing the section would have dropped them too.
+    TD-5399's rule for a safety section, used for a newer version's keys and
+    for misspelled ones: what this build cannot read may be what narrowed an
+    ``auto`` rule, so those go. The ``ask`` and ``never`` rules stay.
     """
     known = copy.deepcopy(section)
     for *parents, key in unknown:

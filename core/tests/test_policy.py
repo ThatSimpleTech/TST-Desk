@@ -313,12 +313,53 @@ class TestPersistence:
         assert error is not None
         assert session.policy == PolicyConfig()
         shown = config_source(session)
-        assert "approval rules are the defaults" in shown and "policy.rule" in shown
+        assert "only the ask and never approval rules hold" in shown and "policy.rule" in shown
 
         config_path.write_text("policy:\n  rules: []\n", encoding="utf-8")
         assert reload_session_boundary(session, str(tmp_path)) is None
         assert reload_session_policy(session, str(tmp_path), view=session.config_view) is None
         assert config_source(session) == str(config_path)
+
+    def test_a_misspelled_key_leaves_the_other_never_and_ask_rules_holding(
+        self, tmp_path: Path
+    ) -> None:
+        """TD-5502: one typo must not lift the limits the person did write."""
+        session = Session(str(tmp_path))
+        config_path = tmp_path / ".tst" / "config.yaml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            "policy:\n"
+            "  class_c_default: never\n"
+            "  rules:\n"
+            '    - {tool: shell, args: "git push*", effect: never}\n'
+            '    - {tool: fs_write, args: "docs/*", effect: ask}\n'
+            '    - {tool: fs_edit, args: "src/*", effect: auto}\n'
+            '    - {tool: shell, match: "npm test*", effect: auto}\n',
+            encoding="utf-8",
+        )
+        assert reload_session_boundary(session, str(tmp_path)) is None
+        error = reload_session_policy(session, str(tmp_path), view=session.config_view)
+        assert error is not None and "policy.rules.3.match" in str(error)
+        assert session.policy.rules == [
+            _rule("shell", "git push*", "never"),
+            _rule("fs_write", "docs/*", "ask"),
+        ]
+        assert session.policy.class_c_default == "never"
+        shown = config_source(session)
+        assert "only the ask and never approval rules hold" in shown
+
+    def test_a_bad_value_still_gives_the_defaults(self, tmp_path: Path) -> None:
+        session = Session(str(tmp_path))
+        config_path = tmp_path / ".tst" / "config.yaml"
+        config_path.parent.mkdir(parents=True)
+        config_path.write_text(
+            "policy:\n  rules:\n    - {tool: shell, effect: sometimes, match: x}\n",
+            encoding="utf-8",
+        )
+        assert reload_session_boundary(session, str(tmp_path)) is None
+        assert reload_session_policy(session, str(tmp_path), view=session.config_view) is not None
+        assert session.policy == PolicyConfig()
+        assert "approval rules are the defaults" in config_source(session)
 
 
 # ── Always-allow rule generation and revocation (TD-803) ───────────────

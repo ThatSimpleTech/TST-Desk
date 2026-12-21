@@ -1304,7 +1304,7 @@ class Session:
         from .sandbox.backend import approval_view
 
         command = arguments.get("command")
-        if tool_name != "shell" or self.autonomy or not isinstance(command, str):
+        if tool_name != "shell" or self.contained or not isinstance(command, str):
             return None
         applies = shell_sandbox.applies(self.boundary_config.sandbox, command, autonomy=False)
         view = approval_view(cached_status(), applies=applies)
