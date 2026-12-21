@@ -6,14 +6,18 @@ server is exercised only by the opt-in desktop test at the bottom.
 
 from __future__ import annotations
 
+import ctypes
 import sys
 import time
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from tst_cu_mcp import safety
 from tst_cu_mcp.backends.linux_takeover import (
     RAW_EVENTS,
+    RAW_KEY_EVENTS,
     XI_HIERARCHY_CHANGED,
     XI_KEY_REPEAT,
     XI_RAW_BUTTON_PRESS,
@@ -28,8 +32,10 @@ from tst_cu_mcp.backends.linux_takeover import (
     event_mask,
     keycodes_down,
     present_values,
+    raw_events,
     synthetic_ids,
 )
+from tst_cu_mcp.backends.linux_xinput import X11RawInput
 from tst_cu_mcp.config import Config
 from tst_cu_mcp.takeover import RealInput, TakeoverGuard
 
@@ -75,6 +81,13 @@ class TestWireHelpers:
         assert event_mask(RAW_EVENTS) == bytes([0x00, 0xE0, 0x03, 0x00])
         assert event_mask((XI_HIERARCHY_CHANGED,)) == bytes([0x00, 0x08, 0x00, 0x00])
         assert event_mask(()) == bytes(4)
+
+    def test_keys_alone_when_no_agent_drives(self) -> None:
+        assert raw_events("all") == RAW_EVENTS
+        assert raw_events("keys") == RAW_KEY_EVENTS == (XI_RAW_KEY_PRESS, XI_RAW_KEY_RELEASE)
+        assert raw_events("off") == ()
+        # Raw key press and release are 13 and 14: bits 5-6 of byte 1.
+        assert event_mask(raw_events("keys")) == bytes([0x00, 0x60, 0x00, 0x00])
 
     def test_valuators_are_sparse(self) -> None:
         # On a y-only update the first value is y.
@@ -178,6 +191,94 @@ class TestWithTheGuard:
         assert engaged == [safety.PAUSED_REASON]
 
 
+class _XIEventMask(ctypes.Structure):
+    _fields_ = (
+        ("deviceid", ctypes.c_int),
+        ("mask_len", ctypes.c_int),
+        ("mask", ctypes.POINTER(ctypes.c_ubyte)),
+    )
+
+
+class FakeXlib:
+    """libX11 and libXi, as far as choosing what to receive uses them."""
+
+    def __init__(self) -> None:
+        #: (raw mask on the masters, mask on all devices, queued events dropped).
+        self.selects: list[tuple[bytes, bytes, bool]] = []
+        self._masks: tuple[bytes, bytes] = (b"", b"")
+        self.keymaps = 0
+
+    def XISelectEvents(self, _dpy: int, _root: int, masks: Any, _count: int) -> int:
+        self._masks = (bytes(masks[0].mask[:4]), bytes(masks[1].mask[:4]))
+        return 0
+
+    def XSync(self, _dpy: int, discard: int) -> None:
+        self.selects.append((*self._masks, bool(discard)))
+
+    def XQueryKeymap(self, _dpy: int, keys: Any) -> None:
+        self.keymaps += 1
+        keys[1] = b"\x02"  # keycode 9 is down
+
+    def XIQueryDevice(self, _dpy: int, _which: int, _count: Any) -> None:
+        return None
+
+    def XKeysymToKeycode(self, _dpy: int, _keysym: int) -> int:
+        return ESC
+
+
+def _fake_source() -> tuple[X11RawInput, FakeXlib]:
+    lib = FakeXlib()
+    source = X11RawInput.__new__(X11RawInput)
+    source._ns = SimpleNamespace(
+        ctypes=ctypes,
+        x11=lib,
+        xi=lib,
+        XIEventMask=_XIEventMask,
+        POINTER=ctypes.POINTER,
+        c_ubyte=ctypes.c_ubyte,
+        c_int=ctypes.c_int,
+    )
+    source._dpy = 1
+    source._root = 1
+    source._selected = "off"
+    source._classifier = Classifier([], escape_keycode=ESC, screen=(10, 10))
+    return source, lib
+
+
+class TestSelection:
+    """What the X11 source asks the server for at each level (no X server)."""
+
+    KEYS = event_mask(RAW_KEY_EVENTS)
+    ALL = event_mask(RAW_EVENTS)
+    HIERARCHY = event_mask((XI_HIERARCHY_CHANGED,))
+    NONE = bytes(4)
+
+    def test_a_fresh_listen_drops_the_queue_and_reads_held_keys(self) -> None:
+        source, lib = _fake_source()
+        assert source.listen("keys") == {ESC}
+        assert lib.selects == [(self.KEYS, self.HIERARCHY, True)]
+
+    def test_keys_to_all_and_back_keeps_the_queue(self) -> None:
+        source, lib = _fake_source()
+        source.listen("keys")
+        assert source.listen("all") == frozenset()
+        assert source.listen("keys") == frozenset()
+        assert lib.selects[1:] == [
+            (self.ALL, self.HIERARCHY, False),
+            (self.KEYS, self.HIERARCHY, False),
+        ]
+        assert lib.keymaps == 1
+
+    def test_off_selects_nothing_and_the_next_listen_is_fresh(self) -> None:
+        source, lib = _fake_source()
+        source.listen("all")
+        source.listen("off")
+        assert lib.selects[-1] == (self.NONE, self.NONE, True)
+        assert source.listen("all") == {ESC}
+        assert lib.selects[-1] == (self.ALL, self.HIERARCHY, True)
+        assert lib.keymaps == 2
+
+
 def _x11_session() -> bool:
     from tst_cu_mcp.backends.linux import linux_session_kind
 
@@ -200,7 +301,7 @@ class TestLiveX11:
 
         source = X11RawInput()
         try:
-            source.listen(True)
+            source.listen("all")
             x, y = linux_x11.cursor_position()
             linux_x11.move_mouse(x + 40, y)
             linux_x11.press_keysym(XK_SHIFT_L, down=True)
@@ -214,5 +315,5 @@ class TestLiveX11:
             assert seen, "no raw events came back from the X server"
             assert all(event.synthetic for event in seen), seen
         finally:
-            source.listen(False)
+            source.listen("off")
             source.close()

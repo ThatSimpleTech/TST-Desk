@@ -659,6 +659,23 @@ class TestInternalToolEnvPlumbing:
         )
         assert isinstance(driver, MockDesktopDriver)
 
+    def test_the_in_process_driver_watches_for_double_escape_from_the_start(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import types
+
+        from tstd.desktop.inprocess import InProcessDesktopDriver
+
+        calls: list[bool] = []
+        package = types.ModuleType("tst_cu_mcp")
+        takeover = types.ModuleType("tst_cu_mcp.takeover")
+        takeover.start_watching = lambda: calls.append(True)  # type: ignore[attr-defined]
+        package.takeover = takeover  # type: ignore[attr-defined]
+        monkeypatch.setitem(sys.modules, "tst_cu_mcp", package)
+        monkeypatch.setitem(sys.modules, "tst_cu_mcp.takeover", takeover)
+        InProcessDesktopDriver()
+        assert calls == [True]
+
     async def test_two_calls_at_once_start_one_child(self, tmp_path: Path) -> None:
         """A second call while the first is starting waits for it, and nothing
         goes out before the handshake."""

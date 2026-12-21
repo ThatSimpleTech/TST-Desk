@@ -58,5 +58,7 @@ takeover:
   enabled: true
   # Escape twice within 350 ms stops the agent: the stop-file then reads
   # "stopped: the person pressed Escape twice" and the model is told to end
-  # the desktop task.
+  # the desktop task. This works any time the server runs, not only while an
+  # agent drives, so the server watches key presses from the start: Escape
+  # twice in any app stops computer use until Resume.
   double_escape: true

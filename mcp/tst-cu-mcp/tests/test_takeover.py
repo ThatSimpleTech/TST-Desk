@@ -16,13 +16,16 @@ from pathlib import Path
 
 import pytest
 
-from tst_cu_mcp import input_control, safety, takeover
+from tst_cu_mcp import input_control, safety, server, takeover
 from tst_cu_mcp.backends import linux_x11
 from tst_cu_mcp.backends.linux_keys import XK_CONTROL_L, XK_SHIFT_L
 from tst_cu_mcp.config import Config, load_config, save_config
-from tst_cu_mcp.takeover import RealInput, TakeoverGuard, TakeoverUnavailable
+from tst_cu_mcp.takeover import Listening, RealInput, TakeoverGuard, TakeoverUnavailable
 from tst_cu_mcp.takeover_watch import Watcher
 from tst_cu_mcp.tools.health import health_report
+
+#: Taken before conftest swaps it out, for the tests that need the real choice.
+REAL_SOURCE_FACTORY = takeover._source_factory
 
 PAUSED = (
     "Paused by the person: they used the mouse or keyboard. Nothing was done. "
@@ -179,11 +182,11 @@ class TestOwnInput:
 
 
 class TestArming:
-    def test_nothing_counts_before_any_action(self, rig: Rig) -> None:
+    def test_no_pause_before_any_action(self, rig: Rig) -> None:
         rig.guard.start_listening(frozenset())
         assert rig.guard.armed() is False
         assert rig.key(38) is None
-        assert rig.guard.listening() is False
+        assert rig.guard.listening() == "keys"
 
     def test_an_action_in_flight_is_armed_however_long_it_runs(self, rig: Rig) -> None:
         rig.guard.action_started()
@@ -196,7 +199,7 @@ class TestArming:
         assert rig.guard.armed() is True
         rig.clock.now += 0.1
         assert rig.guard.armed() is False
-        assert rig.guard.listening() is False
+        assert rig.guard.listening() == "keys"
         assert rig.key(38) is None
         assert rig.guard.feed(RealInput("button", code=1)) is None
         assert rig.engaged == []
@@ -223,7 +226,27 @@ class TestArming:
     def test_both_switches_off_means_nothing_to_listen_for(self, rig: Rig) -> None:
         rig.switches.set(enabled=False, double_escape=False)
         rig.arm()
-        assert rig.guard.listening() is False
+        assert rig.guard.listening() == "off"
+
+    @pytest.mark.parametrize(
+        ("enabled", "double_escape", "armed", "expected"),
+        [
+            (True, True, True, "all"),
+            (True, True, False, "keys"),
+            (True, False, True, "all"),
+            (True, False, False, "off"),
+            (False, True, True, "keys"),
+            (False, True, False, "keys"),
+            (False, False, True, "off"),
+        ],
+    )
+    def test_what_the_watcher_receives(
+        self, rig: Rig, enabled: bool, double_escape: bool, armed: bool, expected: str
+    ) -> None:
+        rig.switches.set(enabled=enabled, double_escape=double_escape)
+        if armed:
+            rig.arm()
+        assert rig.guard.listening() == expected
 
 
 class TestDoubleEscape:
@@ -245,15 +268,9 @@ class TestDoubleEscape:
         rig.arm()
         rig.escape()
         rig.clock.now += 0.2
-        assert rig.guard.listening() is True
-        rig.clock.now += 0.2
-        assert rig.guard.listening() is False
-
-    def test_escape_while_not_armed_starts_nothing(self, rig: Rig) -> None:
-        rig.guard.start_listening(frozenset())
-        assert rig.escape() is None
-        assert rig.escape() is None
-        assert rig.engaged == []
+        assert rig.guard.listening() == "keys"
+        rig.clock.now += 60
+        assert rig.guard.listening() == "keys"
 
     def test_double_escape_works_with_takeover_off(self, rig: Rig) -> None:
         rig.switches.set(enabled=False)
@@ -272,6 +289,86 @@ class TestDoubleEscape:
         rig.clock.now += 0.1
         assert rig.escape() is None
         assert rig.engaged == [safety.PAUSED_REASON]
+
+
+class TestEscapeAnyTime:
+    """Double Escape counts whether or not an agent is driving."""
+
+    def test_twice_when_never_armed_stops(self, rig: Rig) -> None:
+        rig.guard.start_listening(frozenset())
+        assert rig.escape() is None
+        rig.clock.now += 0.3
+        assert rig.escape() == safety.STOPPED_REASON
+        assert rig.engaged == [safety.STOPPED_REASON]
+
+    def test_twice_long_after_the_last_action_stops(self, rig: Rig) -> None:
+        rig.arm()
+        rig.clock.now += 600
+        assert rig.guard.armed() is False
+        assert rig.escape() is None
+        rig.clock.now += 0.1
+        assert rig.escape() == safety.STOPPED_REASON
+        assert rig.engaged == [safety.STOPPED_REASON]
+
+    def test_twice_outside_the_window_does_nothing(self, rig: Rig) -> None:
+        rig.guard.start_listening(frozenset())
+        assert rig.escape() is None
+        rig.clock.now += 0.4
+        assert rig.escape() is None
+        assert rig.engaged == []
+        # That second press starts a new pair.
+        rig.clock.now += 0.1
+        assert rig.escape() == safety.STOPPED_REASON
+
+    @pytest.mark.parametrize("armed_long_ago", [False, True])
+    def test_other_input_when_not_armed_does_nothing(self, rig: Rig, armed_long_ago: bool) -> None:
+        if armed_long_ago:
+            rig.arm()
+            rig.clock.now += 600
+        else:
+            rig.guard.start_listening(frozenset())
+        events = [
+            RealInput("key", code=38),
+            RealInput("key", pressed=False, code=38),
+            RealInput("motion", dx=500, dy=500),
+            RealInput("button", code=1),
+            RealInput("wheel"),
+        ]
+        for event in events:
+            assert rig.guard.feed(event) is None
+        assert rig.engaged == []
+
+    def test_switched_off_escape_does_nothing_when_not_armed(self, rig: Rig) -> None:
+        rig.switches.set(double_escape=False)
+        rig.guard.start_listening(frozenset())
+        assert rig.guard.listening() == "off"
+        assert rig.escape() is None
+        rig.clock.now += 0.1
+        assert rig.escape() is None
+        assert rig.engaged == []
+
+    def test_our_own_escape_never_counts(self, rig: Rig) -> None:
+        rig.guard.start_listening(frozenset())
+        ours = RealInput("key", code=ESC, escape=True, synthetic=True)
+        assert rig.guard.feed(ours) is None
+        assert rig.guard.feed(ours) is None
+        assert rig.engaged == []
+
+    def test_auto_repeat_is_not_a_second_press(self, rig: Rig) -> None:
+        rig.guard.start_listening(frozenset())
+        assert rig.escape() is None
+        rig.clock.now += 0.1
+        assert rig.key(ESC, escape=True, repeat=True) is None
+        assert rig.engaged == []
+
+    def test_escape_held_when_listening_began_is_not_a_press(self, rig: Rig) -> None:
+        rig.guard.start_listening(frozenset({ESC}))
+        assert rig.escape() is None
+        rig.clock.now += 0.1
+        assert rig.escape() is None
+        assert rig.engaged == []
+        rig.clock.now += 0.1
+        assert rig.escape() == safety.STOPPED_REASON
 
 
 class TestStopFileReason:
@@ -324,15 +421,15 @@ class FakeSource:
         self._lock = threading.Lock()
         self._queue: list[RealInput] = []
         self.held = held
-        self.listens: list[bool] = []
+        self.listens: list[Listening] = []
         self.closed = False
 
     def fileno(self) -> int:
         return self._read_fd
 
-    def listen(self, on: bool) -> frozenset[int]:
-        self.listens.append(on)
-        return self.held if on else frozenset()
+    def listen(self, what: Listening) -> frozenset[int]:
+        self.listens.append(what)
+        return self.held if what != "off" else frozenset()
 
     def read(self) -> list[RealInput]:
         with self._lock:
@@ -373,7 +470,7 @@ def source(monkeypatch: pytest.MonkeyPatch) -> FakeSource:
 
 @pytest.mark.usefixtures("stop_file")
 class TestWatcher:
-    def test_nothing_starts_until_an_action(self, source: FakeSource) -> None:
+    def test_a_status_read_starts_nothing(self, source: FakeSource) -> None:
         takeover.status()
         takeover.guard()
         takeover.checkpoint()
@@ -384,12 +481,12 @@ class TestWatcher:
         with takeover.driving():
             pass
         assert len(takeover_threads()) == 1
-        wait_for(lambda: source.listens == [True])
+        wait_for(lambda: source.listens == ["all"])
 
     def test_real_input_engages_the_stop_file(self, source: FakeSource, stop_file: Path) -> None:
         with takeover.driving():
             pass
-        wait_for(lambda: source.listens == [True])
+        wait_for(lambda: source.listens == ["all"])
         source.push(RealInput("motion", dx=400, synthetic=True))
         source.push(RealInput("key", code=38))
         wait_for(stop_file.exists)
@@ -404,18 +501,30 @@ class TestWatcher:
         monkeypatch.setattr(takeover, "_source_factory", lambda: lambda: fake)
         with takeover.driving():
             pass
-        wait_for(lambda: fake.listens == [True])
+        wait_for(lambda: fake.listens == ["all"])
         fake.push(RealInput("key", code=38))
         time.sleep(0.3)
         assert not stop_file.exists()
 
-    def test_it_stops_listening_when_disarmed(self, source: FakeSource) -> None:
+    def test_disarmed_it_keeps_only_keys(self, source: FakeSource) -> None:
         g = takeover.guard()
         with takeover.driving():
             pass
-        wait_for(lambda: source.listens == [True])
+        wait_for(lambda: source.listens == ["all"])
         g.feed(RealInput("key", code=38))
-        wait_for(lambda: source.listens == [True, False])
+        wait_for(lambda: source.listens == ["all", "keys"])
+
+    def test_disarmed_with_double_escape_off_it_stops_listening(
+        self, source: FakeSource, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        pinned = Config(takeover_double_escape=False)
+        monkeypatch.setattr(safety, "active_config", lambda: pinned)
+        g = takeover.guard()
+        with takeover.driving():
+            pass
+        wait_for(lambda: source.listens == ["all"])
+        g.feed(RealInput("key", code=38))
+        wait_for(lambda: source.listens == ["all", "off"])
 
     def test_no_watcher_where_no_source_can_work(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(takeover, "_source_factory", lambda: None)
@@ -453,6 +562,157 @@ class TestWatcher:
         watcher.start()
         watcher.stop()
         assert fake.closed is True
+
+
+@pytest.mark.usefixtures("stop_file")
+class TestWatchFromStart:
+    """The server watches for double Escape from the moment it starts."""
+
+    def test_start_watches_keys_and_escape_twice_stops(
+        self, source: FakeSource, stop_file: Path
+    ) -> None:
+        takeover.start_watching()
+        assert len(takeover_threads()) == 1
+        wait_for(lambda: source.listens == ["keys"])
+        source.push(
+            RealInput("key", code=ESC, escape=True),
+            RealInput("key", pressed=False, code=ESC, escape=True),
+            RealInput("key", code=ESC, escape=True),
+        )
+        wait_for(stop_file.exists)
+        assert stop_file.read_text(encoding="utf-8") == safety.STOPPED_REASON + "\n"
+        with pytest.raises(safety.KillSwitchEngaged, match="Escape twice"):
+            safety.ensure_actuation_allowed()
+
+    def test_other_keys_and_the_pointer_do_nothing_at_start(
+        self, source: FakeSource, stop_file: Path
+    ) -> None:
+        takeover.start_watching()
+        wait_for(lambda: source.listens == ["keys"])
+        source.push(
+            RealInput("key", code=38),
+            RealInput("motion", dx=500),
+            RealInput("button", code=1),
+            RealInput("wheel"),
+        )
+        time.sleep(0.3)
+        assert not stop_file.exists()
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_double_escape_off_starts_nothing(
+        self, source: FakeSource, monkeypatch: pytest.MonkeyPatch, enabled: bool
+    ) -> None:
+        pinned = Config(takeover_enabled=enabled, takeover_double_escape=False)
+        monkeypatch.setattr(safety, "active_config", lambda: pinned)
+        takeover.start_watching()
+        assert takeover_threads() == []
+        assert source.listens == []
+
+    @pytest.mark.parametrize(
+        ("platform", "session"),
+        [
+            ("darwin", {}),
+            ("win32", {}),
+            ("linux", {"XDG_SESSION_TYPE": "wayland", "WAYLAND_DISPLAY": "wayland-0"}),
+            ("linux", {}),
+        ],
+    )
+    def test_nothing_starts_without_x11(
+        self, monkeypatch: pytest.MonkeyPatch, platform: str, session: dict[str, str]
+    ) -> None:
+        monkeypatch.setattr(takeover, "_source_factory", REAL_SOURCE_FACTORY)
+        monkeypatch.setattr(sys, "platform", platform)
+        for name in ("XDG_SESSION_TYPE", "WAYLAND_DISPLAY", "DISPLAY"):
+            monkeypatch.delenv(name, raising=False)
+        for name, value in session.items():
+            monkeypatch.setenv(name, value)
+        takeover.start_watching()
+        assert takeover_threads() == []
+        assert takeover.status()["available"] is False
+
+    def test_the_server_starts_it_before_serving(
+        self, source: FakeSource, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        seen: list[list[Listening]] = []
+
+        class Served:
+            def run(self, transport: str) -> None:
+                wait_for(lambda: source.listens == ["keys"])
+                seen.append(list(source.listens))
+
+        monkeypatch.setattr("tst_cu_mcp.logging_setup.configure_logging", lambda: None)
+        monkeypatch.setattr(server, "build_server", Served)
+        server.run()
+        assert seen == [["keys"]]
+
+    def test_importing_and_building_start_nothing(self, source: FakeSource) -> None:
+        server.build_server()
+        assert takeover_threads() == []
+        assert source.listens == []
+
+
+class TestListenLevels:
+    """The watcher moves between keys only and all input as arming changes."""
+
+    def test_keys_then_all_while_armed_then_keys_again(self, rig: Rig) -> None:
+        fake = FakeSource()
+        # A long poll: only a wake can switch it in time.
+        watcher = Watcher(rig.guard, lambda: fake, poll=30.0)
+        watcher.start()
+        try:
+            wait_for(lambda: fake.listens == ["keys"])
+            rig.guard.action_started()
+            watcher.wake()
+            wait_for(lambda: fake.listens == ["keys", "all"])
+            rig.guard.action_ended()
+            rig.clock.now += 31
+            watcher.wake()
+            wait_for(lambda: fake.listens == ["keys", "all", "keys"])
+        finally:
+            watcher.stop()
+        assert fake.closed is True
+
+    def test_a_key_pressed_as_it_arms_still_counts(self, rig: Rig) -> None:
+        fake = FakeSource()
+        watcher = Watcher(rig.guard, lambda: fake)
+        watcher.start()
+        try:
+            wait_for(lambda: fake.listens == ["keys"])
+            # Down when the agent arms, its press not read yet: still a press.
+            fake.held = frozenset({38})
+            rig.guard.action_started()
+            watcher.wake()
+            wait_for(lambda: fake.listens == ["keys", "all"])
+            fake.push(RealInput("key", code=38))
+            wait_for(lambda: rig.engaged == [safety.PAUSED_REASON])
+        finally:
+            watcher.stop()
+
+    def test_motion_restarts_from_zero_when_it_rearms(self, rig: Rig) -> None:
+        fake = FakeSource()
+        watcher = Watcher(rig.guard, lambda: fake)
+        watcher.start()
+        try:
+            wait_for(lambda: fake.listens == ["keys"])
+            rig.arm()
+            watcher.wake()
+            wait_for(lambda: fake.listens == ["keys", "all"])
+            assert rig.guard.feed(RealInput("motion", dx=5)) is None
+            rig.clock.now += 31
+            watcher.wake()
+            wait_for(lambda: fake.listens == ["keys", "all", "keys"])
+            rig.guard.action_started()
+            watcher.wake()
+            wait_for(lambda: fake.listens == ["keys", "all", "keys", "all"])
+            assert rig.guard.feed(RealInput("motion", dx=5)) is None
+            assert rig.engaged == []
+        finally:
+            watcher.stop()
+
+    def test_stop_before_start_closes_cleanly(self) -> None:
+        watcher = Watcher(TakeoverGuard(engage=lambda _r: None), FakeSource)
+        watcher.stop()
+        watcher.wake()
 
 
 def _linux_x11_reason() -> str | None:

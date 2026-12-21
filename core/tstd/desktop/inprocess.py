@@ -36,10 +36,24 @@ def _map_error(exc: BaseException) -> DesktopError:
     return DesktopError("cu_error", text or name)
 
 
+def _watch_for_double_escape() -> None:
+    """Escape twice stops computer use from the moment this driver exists (TD-5491).
+
+    The stdio server starts this watcher itself; in this process nothing else
+    would until the first action. It never raises, and does nothing off X11.
+    """
+    try:
+        from tst_cu_mcp import takeover
+    except ImportError:
+        return
+    takeover.start_watching()
+
+
 class InProcessDesktopDriver:
     """Linux X11/Wayland backends, no child process."""
 
     def __init__(self) -> None:
+        _watch_for_double_escape()
         self.killed = False
         self.platform = "linux"
         # CU-10: (region points, image width, image height) of the last screenshot.

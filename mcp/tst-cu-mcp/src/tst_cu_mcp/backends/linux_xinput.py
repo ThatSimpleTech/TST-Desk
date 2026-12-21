@@ -1,8 +1,9 @@
 """XInput2 over ctypes: the takeover source for an X11 session.
 
 A Display connection of its own, used only by the takeover thread, with raw
-key, button and motion events selected on the root window while takeover
-listens and deselected otherwise. Events are classified by
+events selected on the root window: key, button and motion while an agent
+drives, key events alone otherwise (double Escape), none when neither is on.
+Events are classified by
 :class:`~tst_cu_mcp.backends.linux_takeover.Classifier`.
 
 Nothing here touches X at import time, so the module imports anywhere.
@@ -31,8 +32,9 @@ from tst_cu_mcp.backends.linux_takeover import (
     event_mask,
     keycodes_down,
     present_values,
+    raw_events,
 )
-from tst_cu_mcp.takeover import RealInput, TakeoverUnavailable
+from tst_cu_mcp.takeover import Listening, RealInput, TakeoverUnavailable
 
 
 def _bind() -> SimpleNamespace:
@@ -196,6 +198,7 @@ class X11RawInput:
             self._classifier = Classifier(
                 self._devices(), escape_keycode=self._escape_keycode(), screen=size
             )
+            self._selected: Listening = "off"
         except BaseException:
             ns.x11.XCloseDisplay(self._dpy)
             raise
@@ -249,12 +252,12 @@ class X11RawInput:
             absolute=absolute,
         )
 
-    def _select(self, on: bool) -> None:
+    def _select(self, what: Listening, *, drop_queued: bool) -> None:
         ns = self._ns
         masks = (ns.XIEventMask * 2)()
-        raw = (ns.c_ubyte * MASK_BYTES).from_buffer_copy(event_mask(RAW_EVENTS if on else ()))
+        raw = (ns.c_ubyte * MASK_BYTES).from_buffer_copy(event_mask(raw_events(what)))
         hierarchy = (ns.c_ubyte * MASK_BYTES).from_buffer_copy(
-            event_mask((XI_HIERARCHY_CHANGED,) if on else ())
+            event_mask((XI_HIERARCHY_CHANGED,) if what != "off" else ())
         )
         for slot, (device, bits) in enumerate(
             ((XI_ALL_MASTER_DEVICES, raw), (XI_ALL_DEVICES, hierarchy))
@@ -263,15 +266,18 @@ class X11RawInput:
             masks[slot].mask_len = MASK_BYTES
             masks[slot].mask = ns.ctypes.cast(bits, ns.POINTER(ns.c_ubyte))
         ns.xi.XISelectEvents(self._dpy, self._root, masks, 2)
-        # Applied now, and anything queued from before is dropped.
-        ns.x11.XSync(self._dpy, 1)
+        # Applied now. Going from keys to all input or back keeps what is
+        # queued, so a key pressed at that moment still counts.
+        ns.x11.XSync(self._dpy, 1 if drop_queued else 0)
 
     def fileno(self) -> int:
         return int(self._ns.x11.XConnectionNumber(self._dpy))
 
-    def listen(self, on: bool) -> frozenset[int]:
-        self._select(on)
-        if not on:
+    def listen(self, what: Listening) -> frozenset[int]:
+        fresh = self._selected == "off"
+        self._select(what, drop_queued=fresh or what == "off")
+        self._selected = what
+        if what == "off" or not fresh:
             return frozenset()
         self._classifier.update(self._devices())
         self._classifier.escape_keycode = self._escape_keycode()

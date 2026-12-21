@@ -37,7 +37,7 @@ class Config:
     unhide_on_finish: bool = True
     # The person's own mouse or keyboard pauses a driving agent (takeover).
     takeover_enabled: bool = True
-    # Escape twice within 350 ms stops it.
+    # Escape twice within 350 ms stops computer use, whether or not an agent drives.
     takeover_double_escape: bool = True
 
 

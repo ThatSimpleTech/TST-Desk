@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
-from tst_cu_mcp.takeover import RealInput
+from tst_cu_mcp.takeover import Listening, RealInput
 
 XI_HIERARCHY_CHANGED = 11
 XI_RAW_KEY_PRESS = 13
@@ -25,9 +25,9 @@ XI_RAW_KEY_RELEASE = 14
 XI_RAW_BUTTON_PRESS = 15
 XI_RAW_BUTTON_RELEASE = 16
 XI_RAW_MOTION = 17
+RAW_KEY_EVENTS = (XI_RAW_KEY_PRESS, XI_RAW_KEY_RELEASE)
 RAW_EVENTS = (
-    XI_RAW_KEY_PRESS,
-    XI_RAW_KEY_RELEASE,
+    *RAW_KEY_EVENTS,
     XI_RAW_BUTTON_PRESS,
     XI_RAW_BUTTON_RELEASE,
     XI_RAW_MOTION,
@@ -68,6 +68,15 @@ def synthetic_ids(devices: Iterable[Device]) -> frozenset[int]:
         if (d.use == XI_SLAVE_POINTER and d.name.endswith(b" XTEST pointer"))
         or (d.use == XI_SLAVE_KEYBOARD and d.name.endswith(b" XTEST keyboard"))
     )
+
+
+def raw_events(what: Listening) -> tuple[int, ...]:
+    """The raw events to select: keys alone keep an idle session's traffic low."""
+    if what == "all":
+        return RAW_EVENTS
+    if what == "keys":
+        return RAW_KEY_EVENTS
+    return ()
 
 
 def event_mask(events: Iterable[int]) -> bytes:
@@ -179,5 +188,6 @@ __all__ = [
     "event_mask",
     "keycodes_down",
     "present_values",
+    "raw_events",
     "synthetic_ids",
 ]
