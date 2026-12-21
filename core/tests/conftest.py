@@ -297,6 +297,7 @@ def _redirect_windows_user_data(
 # modules own the backends and fake every spawn themselves.
 _KEYCHAIN_SEAMS = (
     "tstd.keychain.api_key_is_stored",
+    "tstd.keychain.secret_is_stored",
     "tstd.keychain.get_api_key",
     "tstd.keychain.store_api_key",
     "tstd.keychain.delete_api_key",

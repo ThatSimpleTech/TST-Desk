@@ -1,0 +1,329 @@
+"""A paused chat tells the person, once per channel (TD-5503).
+
+The four webhook channels and email read one mapping. A pause a person
+must lift is one alert that carries the reason; a Stop they clicked is
+none. ``setup_state`` names the channels an alert would go out on, so the
+window can say when there is none.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tstd import alert_channels
+from tstd.alert_text import message_for
+from tstd.config import (
+    DiscordNotifyConfig,
+    EmailNotifyConfig,
+    ModelConfig,
+    NotifyConfig,
+    NtfyNotifyConfig,
+    Preset,
+    SlackNotifyConfig,
+    TelegramNotifyConfig,
+    TierConfig,
+    cached_config,
+)
+from tstd.daemon import Daemon
+from tstd.keychain import (
+    DISCORD_WEBHOOK_ACCOUNT,
+    NTFY_TOPIC_ACCOUNT,
+    SLACK_WEBHOOK_ACCOUNT,
+    SMTP_PASSWORD_ACCOUNT,
+    TELEGRAM_BOT_ACCOUNT,
+)
+from tstd.notify import discord, ntfy, slack, telegram
+from tstd.protocol import (
+    ApprovalRequest,
+    DaemonEvent,
+    QuestionRequest,
+    TurnComplete,
+)
+from tstd.protocol import SessionState as SessionStateEvent
+from tstd.session import Session
+
+REASON = "spend cap exceeded ($2.01 of $2.00)"
+WEBHOOKS = ("slack", "ntfy", "discord", "telegram")
+Sent = list[tuple[str, str]]
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    cached_config.cache_clear()
+
+
+def _tier() -> TierConfig:
+    return TierConfig(
+        slug="t",
+        base_url="http://127.0.0.1:11434/v1",
+        input_price=0,
+        output_price=0,
+        cache_read_price=0,
+        context_window=8192,
+        max_output_tokens=256,
+    )
+
+
+def _config(*on: str) -> ModelConfig:
+    def hook(name: str) -> dict[str, Any]:
+        return {"enabled": name in on, "host": "127.0.0.1", "timeout_seconds": 1}
+
+    return ModelConfig(
+        presets={"t": Preset(brain=_tier(), worker=_tier(), validator=_tier())},
+        active_preset="t",
+        notify=NotifyConfig(
+            slack=SlackNotifyConfig(**hook("slack")),
+            ntfy=NtfyNotifyConfig(**hook("ntfy")),
+            discord=DiscordNotifyConfig(**hook("discord")),
+            telegram=TelegramNotifyConfig(**hook("telegram")),
+            email=EmailNotifyConfig(
+                enabled="email" in on,
+                host="smtp.example.com",
+                username="desk",
+                from_address="owner@example.com",
+            ),
+        ),
+    )
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> Sent:
+    """Every alert handed to a channel, as ``(channel, text)``."""
+    out: Sent = []
+
+    def fake(name: str) -> Callable[..., Any]:
+        async def send(config: ModelConfig, message: str, **kwargs: object) -> None:
+            if name == "email":
+                assert kwargs["to"] == "owner@example.com"
+            if getattr(config.notify, name).enabled:
+                out.append((name, message))
+
+        return send
+
+    for name in WEBHOOKS:
+        monkeypatch.setattr(f"tstd.notify.{name}.send", fake(name))
+    monkeypatch.setattr("tstd.alert_channels.send_email", fake("email"))
+    return out
+
+
+@pytest.fixture
+def stored(monkeypatch: pytest.MonkeyPatch) -> set[str]:
+    """The keychain accounts that exist."""
+    accounts: set[str] = set()
+
+    async def is_stored(account: str) -> bool:
+        return account in accounts
+
+    monkeypatch.setattr("tstd.keychain.secret_is_stored", is_stored)
+    return accounts
+
+
+async def _open(tmp_path: Path, *on: str) -> tuple[Daemon, Session]:
+    daemon = Daemon(data_dir=tmp_path / "data")
+    daemon.config = _config(*on)
+    raw = json.dumps({"type": "open_workspace", "path": str(tmp_path)})
+    response = await daemon._handle_message(raw, None)
+    assert response is not None
+    session = daemon.session_registry.get(json.loads(response)["session_id"])
+    assert session is not None
+    return daemon, session
+
+
+async def _settle() -> None:
+    """Let the alert tasks run. The fakes never wait, so a few turns are enough."""
+    for _ in range(10):
+        await asyncio.sleep(0)
+
+
+async def _close(daemon: Daemon, session: Session) -> None:
+    runner = daemon.session_registry.get_runner(session.id)
+    if runner is not None:
+        await runner.cancel()
+    await daemon._shutdown()
+
+
+async def test_a_pause_sends_one_alert_on_every_channel(tmp_path: Path, sent: Sent) -> None:
+    daemon, session = await _open(tmp_path, *WEBHOOKS, "email")
+    await session.pause_at_cap(REASON)
+    await _settle()
+    assert sorted(name for name, _ in sent) == sorted([*WEBHOOKS, "email"])
+    assert {text for _, text in sent} == {f"Paused: {REASON}"}
+
+    # Resuming is the person's own doing. A second pause is a new alert.
+    await session.resume()
+    await _settle()
+    assert len(sent) == 5
+    await session.pause_at_cap("progress guard: the same tool call repeated 6 times")
+    await _settle()
+    assert len(sent) == 10
+    await _close(daemon, session)
+
+
+async def test_a_stop_the_person_clicked_sends_nothing(tmp_path: Path, sent: Sent) -> None:
+    daemon, session = await _open(tmp_path, *WEBHOOKS, "email")
+    await session.pause_at_cap(REASON)
+    await _settle()
+    sent.clear()
+    await session.stop_turn()
+    await session.event_log.add(
+        TurnComplete(
+            session_id=session.id,
+            tokens=1,
+            cost=0,
+            tier="worker",
+            duration=0.1,
+            error_code="stopped",
+            seq=1,
+        )
+    )
+    await _settle()
+    assert sent == []
+    await _close(daemon, session)
+
+
+def _question(session_id: str) -> QuestionRequest:
+    return QuestionRequest(
+        session_id=session_id,
+        tool_call_id="tc-q",
+        questions=[
+            {  # type: ignore[list-item]
+                "header": "Branch",
+                "question": "Which branch should I use?",
+                "options": [
+                    {"label": "main", "description": ""},
+                    {"label": "dev", "description": ""},
+                ],
+            }
+        ],
+        seq=1,
+    )
+
+
+async def test_a_waiting_unattended_chat_sends_its_question_by_email(
+    tmp_path: Path, sent: Sent
+) -> None:
+    """LEAD-06. A chat someone is sitting at does not mail each question."""
+    daemon, session = await _open(tmp_path, "email")
+    await session.event_log.add(_question(session.id))
+    await _settle()
+    assert sent == []
+
+    session.scheduled_run = True
+    await session.event_log.add(_question(session.id))
+    await _settle()
+    assert len(sent) == 1
+    assert "Which branch should I use?" in sent[0][1]
+    await _close(daemon, session)
+
+
+async def test_an_unattended_run_that_stops_is_mailed_too(tmp_path: Path, sent: Sent) -> None:
+    daemon, session = await _open(tmp_path, "email")
+    await daemon._notify_unattended_stop("Autonomy stopped: spend cap exceeded\n\nBranch: x")
+    assert sent == [("email", "Autonomy stopped: spend cap exceeded\n\nBranch: x")]
+    await _close(daemon, session)
+
+
+async def test_email_failure_never_reaches_the_chat(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tstd.notify.email import EmailNotifyError
+
+    async def refuse(config: ModelConfig, message: str, **kwargs: object) -> None:
+        raise EmailNotifyError("SMTPException", "server said no")
+
+    monkeypatch.setattr("tstd.alert_channels.send_email", refuse)
+    await alert_channels.send_email_alert(_config("email"), "Paused: x")
+
+
+@pytest.mark.parametrize("method", ["microsoft", "google"])
+async def test_a_blank_address_means_the_signed_in_mailbox(
+    monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """Both sign-ins send with no address typed, so an alert has to find one."""
+    config = _config("email")
+    config.notify.email.method = method  # type: ignore[assignment]
+    to: list[object] = []
+
+    async def capture(config: ModelConfig, message: str, **kwargs: object) -> None:
+        to.append(kwargs["to"])
+
+    async def access(*args: object) -> str:
+        return "token"
+
+    async def account(connector: object, token: str) -> str:
+        return "me@example.com"
+
+    monkeypatch.setattr("tstd.alert_channels.send_email", capture)
+    monkeypatch.setattr(f"tstd.alert_channels.{method}_tokens.ensure_access", access)
+    monkeypatch.setattr(f"tstd.alert_channels.{method}_flow.fetch_account", account)
+    await alert_channels.send_email_alert(config, "Paused: x")
+    config.notify.email.from_address = ""
+    await alert_channels.send_email_alert(config, "Paused: x")
+    assert to == ["owner@example.com", "me@example.com"]
+
+
+def _state(state: str, reason: str | None) -> DaemonEvent:
+    return SessionStateEvent(session_id="s1", state=state, reason=reason, seq=1)  # type: ignore[arg-type]
+
+
+def test_one_mapping_for_every_channel() -> None:
+    for module in (slack, ntfy, discord, telegram):
+        assert module.message_for is message_for
+    assert message_for(_state("paused", REASON)) == f"Paused: {REASON}"
+    assert message_for(_state("paused", None)) == "Paused: The chat is waiting for you"
+    for state in ("running", "cancelled", "complete", "failed", "awaiting_approval"):
+        assert message_for(_state(state, "x")) is None
+    approval = ApprovalRequest(
+        session_id="s1",
+        tool_call_id="tc-1",
+        tool_name="shell",
+        arguments={},
+        decision_class="B",
+        summary="Run `echo hi`",
+        reason="r",
+        seq=1,
+    )
+    assert message_for(approval) == "Approval needed: Run `echo hi`"
+
+
+class TestChannelsOn:
+    async def test_none_by_default(self) -> None:
+        assert await alert_channels.channels_on(_config()) == []
+
+    async def test_a_channel_is_on_only_when_an_alert_would_leave(self, stored: set[str]) -> None:
+        everything = _config(*WEBHOOKS, "email")
+        assert await alert_channels.channels_on(everything) == []
+        stored |= {
+            SLACK_WEBHOOK_ACCOUNT,
+            NTFY_TOPIC_ACCOUNT,
+            DISCORD_WEBHOOK_ACCOUNT,
+            TELEGRAM_BOT_ACCOUNT,
+            SMTP_PASSWORD_ACCOUNT,
+        }
+        assert await alert_channels.channels_on(everything) == [*WEBHOOKS, "email"]
+        assert await alert_channels.channels_on(_config("ntfy")) == ["ntfy"]
+        no_host = _config("ntfy")
+        no_host.notify.ntfy.host = ""
+        assert await alert_channels.channels_on(no_host) == []
+        no_sender = _config("email")
+        no_sender.notify.email.from_address = ""
+        assert await alert_channels.channels_on(no_sender) == []
+
+    async def test_setup_state_names_the_channels(self, tmp_path: Path, stored: set[str]) -> None:
+        daemon, session = await _open(tmp_path, "ntfy")
+        raw = json.dumps({"type": "get_setup_state"})
+        reply = await daemon._handle_message(raw, None)
+        assert reply is not None
+        assert json.loads(reply)["alert_channels"] == []
+        stored.add(NTFY_TOPIC_ACCOUNT)
+        reply = await daemon._handle_message(raw, None)
+        assert reply is not None
+        assert json.loads(reply)["alert_channels"] == ["ntfy"]
+        await _close(daemon, session)

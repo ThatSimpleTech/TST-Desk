@@ -4572,6 +4572,9 @@ class PhonePermissionState(BaseModel):
     expires_at: str | None = None
 
 
+AlertChannel = Literal["slack", "ntfy", "discord", "telegram", "email"]
+
+
 class EmailNotifyState(BaseModel):
     """Email settings on ``setup_state``. Never a password or a token."""
 
@@ -4833,6 +4836,9 @@ class SetupState(DaemonEvent):
     microsoft: MicrosoftConnectorState = Field(default_factory=MicrosoftConnectorState)
     # TD-4854: Google sign-in for email. Additive. No token, no secret, no auth code.
     google: GoogleConnectorState = Field(default_factory=GoogleConnectorState)
+    # TD-5503: the channels an alert would leave on now. Additive: an engine
+    # that omits it said nothing, which is not the same as an empty list.
+    alert_channels: list[AlertChannel] = Field(default_factory=list)
 
 
 class PairingCode(DaemonEvent):

@@ -20,7 +20,12 @@ import yaml
 
 from .config import VoiceConfig, is_loopback_url
 from .data_version import read_only
-from .keychain import KeychainError, get_api_key
+from .keychain import (
+    KeychainError,
+    get_api_key,
+    invalid_key_message,
+    unsendable_key_position,
+)
 from .logging import get_logger
 from .net import direct_transport
 
@@ -119,6 +124,9 @@ async def transcribe_audio(
             key = await get_api_key(credential)
         except KeychainError as exc:
             raise VoiceError("keychain_error", str(exc)) from exc
+        position = unsendable_key_position(key)
+        if position is not None:
+            raise VoiceError("invalid_api_key", invalid_key_message(position))
         headers["Authorization"] = f"Bearer {key}"
     elif not is_loopback_url(base):
         raise VoiceError(

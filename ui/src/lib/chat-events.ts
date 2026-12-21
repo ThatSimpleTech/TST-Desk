@@ -553,6 +553,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // queued behind a reply that never came, and sending one would answer
       // for the user. They wait for Continue or a send of their own.
       if (event.error_code === "interrupted_by_restart") return;
+      // Nor when the loop died (TD-5503): the chat's failed state is the next
+      // event, and it takes no more messages.
+      if (event.error_code === "loop_crashed") return;
       if (!ctx.drainsAt(event.seq)) return;
       ctx.queue.flushHead();
       // A Send now that no tool batch took (TD-5112) is the daemon's next

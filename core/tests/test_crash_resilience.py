@@ -63,8 +63,12 @@ class TestExceptionIsolation:
         await asyncio.sleep(0.05)
 
         events = s.event_log.all_events
-        # events: [running, failed]
-        assert len(events) == 2
+        # TD-5503: the crash also ends the turn, once, before the failed state.
+        assert [event.type for event in events] == [
+            "session_state",
+            "turn_complete",
+            "session_state",
+        ]
         failed = cast(SessionStateEvent, events[-1])
         assert failed.type == "session_state"
         assert failed.state == "failed"

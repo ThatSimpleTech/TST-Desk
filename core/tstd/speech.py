@@ -15,7 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from .keychain import KeychainError, get_api_key
+from .keychain import KeychainError, get_api_key, unsendable_key_position
 from .logging import get_logger
 from .net import direct_transport
 from .protocol import Transcript
@@ -109,6 +109,8 @@ async def transcribe(
             return _fail("speech_auth")
 
     headers: dict[str, str] = {}
+    if token and unsendable_key_position(token) is not None:
+        return _fail("speech_auth")
     if token:
         headers["Authorization"] = f"Bearer {token}"
     form: dict[str, str] = {"response_format": "json"}
