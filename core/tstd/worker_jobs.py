@@ -26,7 +26,7 @@ from .approval_record import TST_DESK, Approver
 from .protocol import WorkerJobInfo, WorkerResult, WorkerState, WorkerStep
 
 #: The error code of a foreground ``delegate`` cut off before it finished
-#: (TD-5497). It ran, so what it changed is there.
+#: (TD-5501). It ran, so what it changed is there.
 STOPPED_CODE = "delegate_stopped"
 #: Settled workers kept in the list beside the live ones.
 MAX_SETTLED = 16

@@ -47,7 +47,7 @@ MAX_CONTEXT_LINES = 10
 
 #: Files bigger than this are left out of a folder search: they are logs,
 #: data or bundles.  The result names them, and one named as the path is
-#: searched whatever its size (TD-5497).
+#: searched whatever its size (TD-5501).
 MAX_FILE_BYTES = 2 * 1024 * 1024
 
 #: Files scanned per call.  A search that reaches it says so.
@@ -209,7 +209,7 @@ def grep(
 
     Setting *stop* ends the search at the next line; it then returns
     :data:`STOPPED`.  A file named as *root* is searched at any size; under
-    a folder, what was not searched is named with the reason (TD-5497).
+    a folder, what was not searched is named with the reason (TD-5501).
     """
     if output_mode not in OUTPUT_MODES:
         raise _failed(f"output_mode must be one of {', '.join(OUTPUT_MODES)}")
@@ -315,5 +315,5 @@ def grep(
 
 
 def _failed(why: str) -> HandlerRefusal:
-    """The search could not run: an error result, not an empty one (TD-5497)."""
+    """The search could not run: an error result, not an empty one (TD-5501)."""
     return HandlerRefusal("search_failed", f"Error: {why}")

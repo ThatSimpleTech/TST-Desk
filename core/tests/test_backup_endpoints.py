@@ -280,7 +280,7 @@ class TestTheBackupAnswers:
     async def test_a_backup_goes_on_from_a_cut_reply_at_the_larger_cap(
         self, tmp_path: Path
     ) -> None:
-        """TD-5498: at the first cap the backup is cut again, and the turn ends there."""
+        """TD-5502: at the first cap the backup is cut again, and the turn ends there."""
         caps: list[tuple[str, int]] = []
 
         class _Seen(_Endpoints):

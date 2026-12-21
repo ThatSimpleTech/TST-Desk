@@ -1,4 +1,4 @@
-"""The text of a tool call that ends as an error (TD-5497)."""
+"""The text of a tool call that ends as an error (TD-5501)."""
 
 from __future__ import annotations
 

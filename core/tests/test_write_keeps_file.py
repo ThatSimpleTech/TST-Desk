@@ -1,4 +1,4 @@
-"""Edits and writes leave a file's permissions and line endings alone (TD-5492).
+"""Edits and writes leave a file's permissions and line endings alone (TD-5496).
 
 The write goes through a temp file and a rename, so the file on disk is a new
 one each time. A script lost its "can run" flag that way, a web server lost

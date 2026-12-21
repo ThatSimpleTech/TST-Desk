@@ -1,4 +1,4 @@
-// Messages sent and not confirmed yet (TD-5504).
+// Messages sent and not confirmed yet (TD-5508).
 //
 // A socket takes a frame whether or not the engine behind it is alive, so
 // "sent" says nothing about "received": a message handed to an engine that

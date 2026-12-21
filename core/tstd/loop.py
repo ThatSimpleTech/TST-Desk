@@ -923,7 +923,7 @@ async def _stream_turn_reply(
     larger cap, when the window has room for one (TD-5233); every later
     attempt of this call keeps the larger cap. *raise_cap* starts there:
     the reply before this one was cut in plain text, and this call goes on
-    from it (TD-5498). A host that asks for the model's thinking back
+    from it (TD-5502). A host that asks for the model's thinking back
     teaches the session to send it, and the call is made once more
     (TD-5476, reasoning_echo.py).
     """
@@ -1211,7 +1211,7 @@ async def _reply_with_backups(
     its own ``provider_retry`` budget (TD-5120). The chain stays where it
     stopped, so the rest of the turn uses that backup. When the last one
     fails too, its failure is the turn's. *raise_cap* goes to each backup's
-    call: the request goes on from a reply that was cut (TD-5498).
+    call: the request goes on from a reply that was cut (TD-5502).
     *tool_definitions* gives each backup the tool list for its own window
     (MCP deferral, TD-5161).
     """
@@ -2713,7 +2713,7 @@ async def agent_loop(
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
         last_batch: list[str] = []
-        # TD-5498: the last reply was cut in plain text, and the next call
+        # TD-5502: the last reply was cut in plain text, and the next call
         # goes on from it.
         went_on = False
         while True:
@@ -3453,7 +3453,7 @@ async def agent_loop(
                     cut_calls=len(cut_calls),
                 )
 
-            # TD-5494: a call under another tool's name gets its real one here,
+            # TD-5498: a call under another tool's name gets its real one here,
             # so the log, the conversation, the goal gate and the rules agree.
             if tool_dispatcher is not None:
                 rename_calls(tool_dispatcher.registry, tool_calls)
@@ -3585,7 +3585,7 @@ async def agent_loop(
                 )
                 await session.conversation_changed()
                 await steps.on_reply(collected_content or "", messages)
-                # TD-5498: text cut at the cap is not the end of the turn.
+                # TD-5502: text cut at the cap is not the end of the turn.
                 if text_cut(collected_content or "", finish_reason) and goes_on(
                     config.provider_retry, went_on=was_go_on
                 ):

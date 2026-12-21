@@ -47,7 +47,7 @@ a check, and the review re-reads the request, then checks each item by
 the kind of work (close-ups and a measured scene for visual and 3D work,
 tests for code, a real run for an app). Only a call that runs the work or
 looks at it (:func:`is_check`) counts as a review round's check, and a
-command that exits non-zero does not (TD-5498). ``basic``
+command that exits non-zero does not (TD-5502). ``basic``
 keeps the wording and counting from before, so the two can be compared.
 
 A note that follows a step's tool results is added to the last result
@@ -162,7 +162,7 @@ _JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
 
 
 class ShellChecks:
-    """How shell checks ended, also those that run as background jobs (TD-5498).
+    """How shell checks ended, also those that run as background jobs (TD-5502).
 
     The dispatcher calls a command that exits with 1 a success: it ran. What it
     says of the work is in its exit code, which a job only has later.

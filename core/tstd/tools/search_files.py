@@ -3,7 +3,7 @@
 Files come from ``git ls-files`` when the search root is in a git work
 tree, so ``.gitignore`` is honoured; otherwise from a walk that skips the
 same folders ``fs_list`` skips.  What the ignore rules keep out is handed
-back too, so the search can name it (TD-5497).
+back too, so the search can name it (TD-5501).
 
 The glob dialect is shared with ``fs_list``: ``*`` and ``?`` stay inside
 one path segment, ``**`` crosses segments, ``**/`` also matches no

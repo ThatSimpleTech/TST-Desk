@@ -426,7 +426,7 @@ class ToolDispatcher:
         Returns:
             A ``ToolResult`` with the execution output or error.
         """
-        # 1. Resolve tool in registry. TD-5494: under its real name, before
+        # 1. Resolve tool in registry. TD-5498: under its real name, before
         # anything judges the call. The loop has renamed its calls already;
         # this covers a caller that comes here directly.
         name, arguments = resolve_call(self.registry, name, arguments)
@@ -1133,7 +1133,7 @@ class ToolDispatcher:
             in ``tool_calls``, never by ``tool_call_id``, which the client
             supplies and may repeat.
         """
-        # In the model's order (TD-5496): neighbouring parallel-safe calls run
+        # In the model's order (TD-5500): neighbouring parallel-safe calls run
         # together, every other call runs alone at its own place, so a read
         # after an edit sees the edit.  The groups are consecutive, so their
         # results are already in the caller's order (TD-607).
@@ -1208,7 +1208,7 @@ class ToolDispatcher:
         """What is wrong with arguments the handler could not even be called with.
 
         ``None`` when it can be. Without this, a name the tool does not have
-        reached the handler and came back as Python's own error (TD-5494).
+        reached the handler and came back as Python's own error (TD-5498).
         """
         known = tool.parameters.get("properties", {})
         if RAW in arguments and RAW not in known:

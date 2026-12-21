@@ -3,7 +3,7 @@
 A rename used to cost one call per occurrence. The tool stays one file per
 call, on the same path the classifier already judges; what changes is how
 much one call can do. The edits of a batch that fit all land, and the answer
-names the ones that didn't (TD-5493, test_fs_edit_misses.py).
+names the ones that didn't (TD-5497, test_fs_edit_misses.py).
 """
 
 from __future__ import annotations

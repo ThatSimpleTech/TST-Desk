@@ -222,7 +222,7 @@ async def test_text_cut_at_the_cap_is_kept_and_logged(
 
     assert turn.failed is False
     text = "".join(e.delta for e in session.event_log.all_events if isinstance(e, AssistantDelta))
-    # Kept, and the model was asked once to go on (TD-5498); this one is cut again.
+    # Kept, and the model was asked once to go on (TD-5502); this one is cut again.
     assert text == "The answer is" * 2
     assert [w["cut_tool_calls"] for w in _cap_warnings(caplog)] == [0, 0]
 
@@ -271,7 +271,7 @@ async def test_delegate_worker_does_not_run_a_cut_call(
 
 
 async def test_delegate_worker_goes_on_from_a_cut_reply(tmp_path: Path) -> None:
-    """TD-5498: a helper's report cut at the cap is finished, and both parts come back."""
+    """TD-5502: a helper's report cut at the cap is finished, and both parts come back."""
     ws = _workspace(tmp_path)
     parent = Session(str(ws))
     mock = MockProvider(

@@ -1,4 +1,4 @@
-"""TD-5494: the names models really use for tools and arguments.
+"""TD-5498: the names models really use for tools and arguments.
 
 A call under another tool's name (``read``, ``bash``, ``todo_write``) runs as
 ours, renamed before anything judges it. What is not known is named, with the
@@ -379,7 +379,7 @@ def test_renaming_leaves_other_calls_byte_for_byte() -> None:
 
 
 async def test_each_edit_of_a_batch_goes_by_the_same_other_names(ws: Path) -> None:
-    """TD-5494: ``replaceAll`` in an item was dropped, and one of the lines changed."""
+    """TD-5498: ``replaceAll`` in an item was dropped, and one of the lines changed."""
     edits = [
         {"old_str": "line 1\n", "new_str": "first\n"},
         {"oldString": "line", "newString": "row", "replaceAll": True},

@@ -383,7 +383,7 @@ FIXTURES = {
     "hello": Hello(token="test-token-abc", version=1, features=["machines"]),
     "open_workspace": OpenWorkspace(path="/home/user/project"),
     "user_message": UserMessage(session_id="sess-1", content="hello world"),
-    # TD-5504: the window's own id, which the daemon confirms once saved.
+    # TD-5508: the window's own id, which the daemon confirms once saved.
     "user_message_id": UserMessage(
         session_id="sess-1",
         content="hello world",
@@ -1221,7 +1221,7 @@ FIXTURES = {
     "ping": Ping(),
     "error": Error(code="test", message="fail", seq=13),
     "error_with_session": Error(session_id="sess-1", code="test", message="fail", seq=14),
-    # TD-5504: a refused send names itself.
+    # TD-5508: a refused send names itself.
     "error_message_id": Error(
         session_id="sess-1",
         code="daemon_draining",

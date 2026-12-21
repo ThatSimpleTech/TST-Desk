@@ -36,7 +36,7 @@ export function droppedNote(imagesDropped: number): string | null {
  *  already held was held before the send, so a fresh send with the same
  *  text keeps its echo when a later list names that row again (TD-5158).
  *  A daemon that knows message ids names the row by the id it was sent with,
- *  and then nothing is left to the text (TD-5504).
+ *  and then nothing is left to the text (TD-5508).
  *  Returns the texts of those sends, so a Send now row still waiting for
  *  its turn (TD-5112) can leave the queue strip too. */
 export function applyHeldList(

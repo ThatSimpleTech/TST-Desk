@@ -1,4 +1,4 @@
-"""A helper of an unattended run works in its parent's container (TD-5502).
+"""A helper of an unattended run works in its parent's container (TD-5506).
 
 Security tests. A delegate child has no unattended loop of its own, and that
 once also sent its commands to the host with the user's own environment. No
@@ -138,7 +138,7 @@ async def test_a_helpers_shell_runs_as_its_parents_does(
 async def test_a_helpers_commands_are_judged_by_the_containers_paths(
     tmp_path: Path, host_keys: None, command: str, runs: bool
 ) -> None:
-    """TD-5502, through the helper's own dispatcher and not only its rules."""
+    """TD-5506, through the helper's own dispatcher and not only its rules."""
     ws = _workspace(tmp_path)
     parent = _unattended(ws, _fake_podman(tmp_path), _Provider(_shell_then_done(command)))
 

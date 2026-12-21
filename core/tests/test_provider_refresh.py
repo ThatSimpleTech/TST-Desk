@@ -241,7 +241,7 @@ class TestHandleRefresh:
 
     @pytest.mark.parametrize("streamed", [False, True])
     async def test_a_key_no_header_can_carry_is_read_again(self, streamed: bool) -> None:
-        """TD-5503: such a key is never sent, so no server says 401; the fix still counts."""
+        """TD-5507: such a key is never sent, so no server says 401; the fix still counts."""
         bad = ProviderError(code=INVALID_API_KEY, message="This key has a line break in it.")
         first = _Box(OLD, [bad] if streamed else bad)
         fixed = _Box(NEW, [_ok_chunk()] if streamed else _ok_response())

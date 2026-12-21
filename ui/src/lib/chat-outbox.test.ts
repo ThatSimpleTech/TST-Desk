@@ -1,4 +1,4 @@
-// TD-5504 (UI-01): a message the person sends is never lost. The window keeps
+// TD-5508 (UI-01): a message the person sends is never lost. The window keeps
 // it until the engine names its id, sends it again after a reconnect, and the
 // chat never says Working for one the engine does not have.
 

@@ -12,7 +12,7 @@ export interface TurnSnapshot {
 	live: boolean;
 	stalled: boolean;
 	/** The line for a message the engine has not confirmed, while the pane
-	 *  shows it (TD-5504). */
+	 *  shows it (TD-5508). */
 	undelivered?: string | null;
 	/** The last turn_complete's error_code, or null. */
 	error: string | null;

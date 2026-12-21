@@ -86,7 +86,7 @@ export interface ChatMessage {
   /** Daemon-issued id for this user turn. Stamps a local echo so replay
    *  of `user_turn` does not duplicate the row. */
   turnId?: string;
-  /** The `message_id` this window sent the row with (TD-5504). The daemon's
+  /** The `message_id` this window sent the row with (TD-5508). The daemon's
    *  `user_turn` for it carries the same id as its `turn_id`. */
   sentId?: string;
   /** Where the latest model response began on this assistant row, so an

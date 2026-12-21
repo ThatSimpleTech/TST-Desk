@@ -478,7 +478,7 @@ async def sandboxed_argv(session: Any, command: str, env: dict[str, str], folder
     """The container argv an autonomous session's hook runs under.
 
     The same container its shell calls get: only *folder* bound in (the
-    workspace, or a helper's worktree, TD-5502),
+    workspace, or a helper's worktree, TD-5506),
     the charter's network, and the session's memory cap, with stdin kept
     open for the payload. Raises ``ValueError`` when it cannot be built.
     """

@@ -246,7 +246,7 @@ class Boundary:
             default, acting in the agent's own browser is Class A; on, it
             asks like desktop actuation.
         container: Shell commands run in the unattended container
-            (TD-5502), so the paths they name are its paths: the workspace
+            (TD-5506), so the paths they name are its paths: the workspace
             is at ``/workspace``, and its own ``/tmp`` and home are inside.
     """
 
@@ -697,7 +697,7 @@ def _rule_shell_dangerous(req: DecisionRequest, boundary: Boundary) -> bool:
     show it as dangerous and withholds Always allow. Deleting the
     workspace itself counts, and a target only the shell can place
     (``~``, ``$VAR``) counts as outside. In the unattended container the
-    container's own ``/tmp`` and home are not outside (TD-5502).
+    container's own ``/tmp`` and home are not outside (TD-5506).
     """
     command = req.arguments.get("command")
     if req.tool_name != "shell" or not isinstance(command, str):

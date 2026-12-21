@@ -155,7 +155,7 @@ export function sendToDaemon(msg: ClientMessageUnion): boolean {
   return client?.send(msg) ?? false;
 }
 
-/** Send an unconfirmed message again (TD-5504), without opening its chat. */
+/** Send an unconfirmed message again (TD-5508), without opening its chat. */
 export function resendToDaemon(msg: UserMessage | SetPlan): boolean {
   return client?.send(msg, false) ?? false;
 }

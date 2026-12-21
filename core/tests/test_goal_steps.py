@@ -598,7 +598,7 @@ async def test_the_answers_are_the_turn_record(tmp_path: Path) -> None:
         ("closely watched", "step", None),
         ("Yes, it worked", "step", None),
         ("", "step", None),
-        # TD-5498: the word is the answer only when a comma, colon, dash,
+        # TD-5502: the word is the answer only when a comma, colon, dash,
         # full stop or the line's end follows it.
         ("No problem, all the tests pass", "item", None),
         ("No issues: 12 passed", "item", None),
@@ -821,7 +821,7 @@ async def test_per_item_a_re_read_checks_writing_only(
 async def test_a_check_counts_only_when_it_ran_after_the_edit(
     tmp_path: Path, check_first: bool
 ) -> None:
-    """A batch runs in the model's order (TD-5496): a check ahead of the edit saw the old work."""
+    """A batch runs in the model's order (TD-5500): a check ahead of the edit saw the old work."""
     calls = [("fs_edit", {"path": "a.txt"}), ("browser_screenshot", {})]
     if check_first:
         calls.reverse()
@@ -841,7 +841,7 @@ LOUD_CHECK = _python("import sys; sys.exit(3 if '!' in open('notes.py').read() e
 async def test_per_item_yes_after_a_failing_check_reopens_with_the_exit_code(
     tmp_path: Path,
 ) -> None:
-    """TD-5498: a check that exits non-zero is no check behind a yes, but it frees the edits."""
+    """TD-5502: a check that exits non-zero is no check behind a yes, but it frees the edits."""
     repo = make_repo(tmp_path)
     session, _ = await _run(
         repo,
@@ -958,7 +958,7 @@ async def test_a_check_moved_to_the_background_counts_when_it_ends(tmp_path: Pat
 async def test_a_cut_reply_passes_on_what_its_first_line_led_to(
     tmp_path: Path, reply: str, says: str
 ) -> None:
-    """TD-5498: the go-on and the gate's note reach the model as one message."""
+    """TD-5502: the go-on and the gate's note reach the model as one message."""
     repo = make_repo(tmp_path)
     session, mock = await _run(
         repo,
@@ -1034,7 +1034,7 @@ async def test_the_goal_note_asks_for_a_punch_list_by_default(tmp_path: Path) ->
 
 
 async def test_the_edits_of_a_cut_off_helper_still_need_a_check(tmp_path: Path) -> None:
-    """TD-5497: its result is an error, but what it wrote before it stopped is there."""
+    """TD-5501: its result is an error, but what it wrote before it stopped is there."""
     steps = TurnGoalSteps(Session(str(tmp_path)), "turn", goal_check="per_change")
     steps.before_batch()
     stopped = ToolResult(

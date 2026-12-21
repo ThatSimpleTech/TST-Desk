@@ -1,4 +1,4 @@
-// Getting each message to the engine once (TD-5504).
+// Getting each message to the engine once (TD-5508).
 //
 // The outbox (message-outbox.ts) keeps what was sent and not confirmed. This
 // module decides what happens to it when the socket comes back, a chat is

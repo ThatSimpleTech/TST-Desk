@@ -266,7 +266,7 @@ async def _check_address(url: str, limit_seconds: float) -> None:
 
     That looks the name up with a call that blocks for as long as the DNS
     server likes, so it runs in a thread, and no longer than the fetch may
-    take: on the event loop it stopped every session at once (TD-5501).
+    take: on the event loop it stopped every session at once (TD-5505).
     """
     try:
         blocked = await asyncio.wait_for(asyncio.to_thread(_blocked_reason, url), limit_seconds)
@@ -532,7 +532,7 @@ async def web_search(
 
 
 def _search_failed(why: str) -> HandlerRefusal:
-    """No search ran: an error result, not an answer without hits (TD-5497)."""
+    """No search ran: an error result, not an answer without hits (TD-5501)."""
     return HandlerRefusal("web_search_failed", f"Error: {why}")
 
 
@@ -582,7 +582,7 @@ async def web_fetch(
 
 
 def _fetch_failed(why: str) -> HandlerRefusal:
-    """The page could not be had: an error result, not a page (TD-5497)."""
+    """The page could not be had: an error result, not a page (TD-5501)."""
     return HandlerRefusal("web_fetch_failed", f"Error: {why}")
 
 
@@ -620,7 +620,7 @@ async def _download(target: str, limit_seconds: float, cap: int) -> FetchedPage:
                     raise _fetch_failed("that host cannot be fetched")
                 await _check_address(current, limit_seconds)
                 # Leaving the block hangs up, so what was not read of a
-                # body, a redirect's included, never arrives (TD-5501).
+                # body, a redirect's included, never arrives (TD-5505).
                 async with client.stream("GET", current) as response:
                     if response.is_redirect:
                         location = response.headers.get("location")

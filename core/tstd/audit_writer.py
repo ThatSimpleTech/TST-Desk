@@ -513,7 +513,7 @@ class AuditWriter:
         # A boundary refusal reaches the result with class C and status
         # error (TD-602 forces the class); store it distinctly so Class C
         # refusals are queryable on their own. A call that was allowed, ran
-        # and failed is an error like any other (TD-5497).
+        # and failed is an error like any other (TD-5501).
         status: ToolCallStatus = event.status
         if (
             event.status == "error"

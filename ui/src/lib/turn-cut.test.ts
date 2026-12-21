@@ -96,7 +96,7 @@ describe("a turn cut off by a restart", () => {
     expect(userSends()).toEqual([]);
   });
 
-  it("keeps a queued row when the loop died, as the chat takes no more messages (TD-5503)", () => {
+  it("keeps a queued row when the loop died, as the chat takes no more messages (TD-5507)", () => {
     const { store, state, userSends } = bound();
     replayCutTurn(store);
     store.sendUserMessage("then run the tests");

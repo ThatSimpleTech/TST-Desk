@@ -17,7 +17,7 @@ workspace as the working directory.  These rails surround it:
   tree (TD-1406).
 - **No input.**  Nobody can answer a command, so it gets end of file
   rather than the daemon's own input, which would leave a question waiting
-  until the timeout (TD-5499).
+  until the timeout (TD-5503).
 - **Memory cap.**  Each command runs under ``caps.shell_memory_mb``
   (TD-5116): a systemd user scope where one works, else ``RLIMIT_AS``,
   and Podman's ``--memory`` in a container.  A command killed for going
@@ -203,7 +203,7 @@ class ShellPolicy:
             None means unrestricted.
         max_stream_chars: How much of each stream's start is kept in
             memory and streamed to the timeline.  The result shows less
-            when the call's result cap is smaller (TD-5495).
+            when the call's result cap is smaller (TD-5499).
     """
 
     allowed_commands: tuple[str, ...] | None = None
@@ -554,7 +554,7 @@ def _open_shell_process(
     tool_call_id: str = "",
 ) -> Awaitable[asyncio.subprocess.Process]:
     """Host shell for interactive sessions; container argv for an unattended
-    run and its helpers (TD-5502).
+    run and its helpers (TD-5506).
 
     *cap* is the memory cap the command runs under (TD-5116). *sandboxed*
     wraps the interactive command in bubblewrap (TD-5138).

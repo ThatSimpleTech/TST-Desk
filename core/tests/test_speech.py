@@ -200,7 +200,7 @@ async def test_moving_the_base_url_moves_the_destination() -> None:
 
 
 async def test_a_key_no_header_can_carry_is_never_sent() -> None:
-    """TD-5503: httpx would raise on it, outside every error this call answers."""
+    """TD-5507: httpx would raise on it, outside every error this call answers."""
     transport = _ScriptedTransport()
     result = await transcribe(
         _config(enabled=True, base_url=LOCAL_STT, credential="whisper"),

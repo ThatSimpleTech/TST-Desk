@@ -149,7 +149,7 @@ TASK_LIST_TOOL = Tool(
                 "description": "The whole list, in order.",
                 # A text's length is in its description, not a maxLength: the
                 # check of the arguments would refuse the whole call, and the
-                # status changes in it (TD-5494). item_from_call cuts it.
+                # status changes in it (TD-5498). item_from_call cuts it.
                 "items": {
                     "type": "object",
                     "properties": {

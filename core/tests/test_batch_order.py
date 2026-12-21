@@ -1,4 +1,4 @@
-"""TD-5496: a reply's tool calls run in the order the model gave them.
+"""TD-5500: a reply's tool calls run in the order the model gave them.
 
 Reads used to run first, whatever their place, so an edit and a read of the
 same file in one reply returned the text from before the edit.

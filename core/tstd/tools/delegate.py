@@ -383,7 +383,7 @@ def _stopped_line(why: str) -> str:
 
 
 def _cut_off_text(why: str, summary: str) -> str:
-    """What the parent model reads for a child that did not finish (TD-5497).
+    """What the parent model reads for a child that did not finish (TD-5501).
 
     The reason comes first: half a report read as a whole one passed for
     work that was done.
@@ -611,7 +611,7 @@ async def _child_loop(
     child.hooks = parent.hooks
     child.cost_tracker = tracker
     child.touched_paths = parent.touched_paths
-    # TD-5502: an unattended run's helper works in the same container, with
+    # TD-5506: an unattended run's helper works in the same container, with
     # the charter's network. Set before the child's own wall is built below.
     child.parent_contained = parent.contained
     child.charter = parent.charter
@@ -793,7 +793,7 @@ async def _child_loop(
             if text_cut(content, resp.finish_reason) and goes_on(
                 runtime.config.provider_retry, went_on=went_on
             ):
-                # TD-5498: as in the main loop, cut text is kept and gone on from.
+                # TD-5502: as in the main loop, cut text is kept and gone on from.
                 cut_text = last_text
                 record.add("note", "The reply was cut at the output cap; asked to go on.")
                 note = cut_text_note(worker_cfg.max_output_tokens)
@@ -804,7 +804,7 @@ async def _child_loop(
                 return stop(f"its reply was cut off at max_output_tokens ({cap})")
             return finish(last_text.strip() or "Worker finished with no summary.")
 
-        # TD-5494: as in the main loop, before anything looks at the names.
+        # TD-5498: as in the main loop, before anything looks at the names.
         for tc in tool_calls:
             if tc.function is not None:
                 real = real_call(

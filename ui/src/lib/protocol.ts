@@ -87,7 +87,7 @@ export interface UserMessage extends ClientMessage {
   /** TD-5160: refuse with `session_busy` instead of queueing when the
    *  session already owes a turn (`tst run` sets it; the window does not). */
   only_if_idle?: boolean;
-  /** TD-5504: this message's id, a lower-case UUID the window makes. The
+  /** TD-5508: this message's id, a lower-case UUID the window makes. The
    *  daemon answers `user_message_accepted` once the message is saved, and
    *  only confirms again when the same id comes back. Older daemons ignore
    *  it and answer nothing. */
@@ -1786,7 +1786,7 @@ export interface HelloAck {
    *  computer's name, sent only after auth. Absent from an older daemon. */
   machine_id?: string | null;
   desktop_name?: string | null;
-  /** TD-5504: this daemon confirms a `user_message` that carries an id and
+  /** TD-5508: this daemon confirms a `user_message` that carries an id and
    *  drops a second copy. Absent from an older daemon. */
   message_ids?: boolean;
 }
@@ -1950,7 +1950,7 @@ export interface UserTurn extends DaemonEvent {
 /** One message a restart left held (TD-5155). `content` is what its user
  *  turn will show; `images_dropped` counts attached images the daemon did
  *  not keep, so it goes out without them. */
-/** The user_message with this id is saved (TD-5504). Answered to the window
+/** The user_message with this id is saved (TD-5508). Answered to the window
  *  that sent it, again for each copy. Its turn may start much later: the
  *  `user_turn` then carries the same id as its `turn_id`. Never logged. */
 export interface UserMessageAccepted extends DaemonEvent {
@@ -2359,7 +2359,7 @@ export interface FolderTrustLocalFile {
 export interface ReplayDone extends DaemonEvent {
   type: "replay_done";
   session_id: string;
-  /** TD-5504: the daemon that owns this chat knows message ids. It can be
+  /** TD-5508: the daemon that owns this chat knows message ids. It can be
    *  another computer's, older than the one this window talks to. */
   message_ids?: boolean;
 }
@@ -2875,7 +2875,7 @@ export interface SetupState extends DaemonEvent {
   microsoft?: MicrosoftConnectorState;
   /** Google sign-in (TD-4854). Additive. Never a token, secret, or auth code. */
   google?: GoogleConnectorState;
-  /** The channels an alert would leave on now (TD-5503). Additive: absent is an
+  /** The channels an alert would leave on now (TD-5507). Additive: absent is an
    *  engine that did not say, empty is one that says none is on. */
   alert_channels?: AlertChannel[];
 }
@@ -2931,7 +2931,7 @@ export interface GoogleConnectorState {
   client_secret_stored?: boolean;
 }
 
-/** Where an alert can go (TD-5503). */
+/** Where an alert can go (TD-5507). */
 export type AlertChannel = "slack" | "ntfy" | "discord" | "telegram" | "email";
 
 /** Mail form on setup_state. password_stored is presence only. */
@@ -3576,7 +3576,7 @@ export interface Error extends DaemonEvent {
   /** TD-5132: the line comments a refused `submit_line_comments` carried.
    *  Absent from older daemons. */
   comment_ids?: string[] | null;
-  /** TD-5504: the `message_id` of the user_message this refuses. Absent when
+  /** TD-5508: the `message_id` of the user_message this refuses. Absent when
    *  it had none, and from older daemons. */
   message_id?: string | null;
 }

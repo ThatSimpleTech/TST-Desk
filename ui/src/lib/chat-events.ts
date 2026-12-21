@@ -42,7 +42,7 @@ export interface ChatEventContext {
   state: ChatState;
   wait: Pick<FirstTokenWait, "begin" | "end">;
   queue: Pick<MessageQueue, "flushHead" | "settle" | "hasWaiting" | "release">;
-  /** Messages the daemon has not confirmed (TD-5504, chat-delivery.ts). */
+  /** Messages the daemon has not confirmed (TD-5508, chat-delivery.ts). */
   delivery: Omit<Delivery, "send" | "bound" | "reconnected" | "stopped">;
   forks: BranchSnaps;
   allocateId: () => string;
@@ -363,7 +363,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
-      // TD-5504: the row we sent with this id. What came while it was on its
+      // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
       const own = state.messages.findIndex((m) => m.sentId === event.turn_id);
@@ -413,7 +413,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       const held = applyHeldList(state, ctx.sending, event);
       for (const sent of held) ctx.queue.settle(sent);
       for (const row of event.messages) ctx.delivery.confirmed(row.queued_id);
-      // It waits for the person's Send now, so no turn is coming (TD-5504).
+      // It waits for the person's Send now, so no turn is coming (TD-5508).
       if (held.length > 0 && !isLive(state)) wait.end();
       return;
     }
@@ -557,7 +557,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // queued behind a reply that never came, and sending one would answer
       // for the user. They wait for Continue or a send of their own.
       if (event.error_code === "interrupted_by_restart") return;
-      // Nor when the loop died (TD-5503): the chat's failed state is the next
+      // Nor when the loop died (TD-5507): the chat's failed state is the next
       // event, and it takes no more messages.
       if (event.error_code === "loop_crashed") return;
       if (!ctx.drainsAt(event.seq)) return;
@@ -641,7 +641,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         prependDraft(state, fork.text);
         return;
       }
-      // TD-5504: the refusal names its message. One of a chat that is not
+      // TD-5508: the refusal names its message. One of a chat that is not
       // open is kept for that chat; two sends on their way are told apart.
       if (
         event.message_id != null &&

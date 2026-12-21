@@ -229,7 +229,7 @@ export const settings = $state({
 	emailTestOk: null as boolean | null,
 	emailTestErrorClass: "",
 	emailTestMessage: "",
-	/** The engine's own list (TD-5503). null until it says, and with one that never does. */
+	/** The engine's own list (TD-5507). null until it says, and with one that never does. */
 	alertChannels: null as AlertChannel[] | null,
 	/** GitHub connector (TD-4852). From setup_state and github_status. */
 	githubEnabled: false,

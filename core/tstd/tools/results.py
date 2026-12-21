@@ -161,7 +161,7 @@ def call_result_chars() -> int:
     """The result cap of the call whose handler is running (0: none).
 
     For a handler that shortens its own text better than :func:`truncate_output`
-    can, which keeps only the start (TD-5495).
+    can, which keeps only the start (TD-5499).
     """
     return _CALL_RESULT_CHARS.get()
 

@@ -288,7 +288,7 @@ class ToolRegistry:
 
 
 def _how_commands_run() -> str:
-    """What a model gets wrong about the shell unless it is told (TD-5499)."""
+    """What a model gets wrong about the shell unless it is told (TD-5503)."""
     shell = (
         "cmd /c (/bin/sh in an unattended run's container)"
         if sys.platform == "win32"

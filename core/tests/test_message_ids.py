@@ -1,4 +1,4 @@
-"""TD-5504: a message is confirmed once saved, and the same id never runs twice.
+"""TD-5508: a message is confirmed once saved, and the same id never runs twice.
 
 The window makes each message's id and sends it again after a reconnect when
 no confirmation came. It cannot know whether the engine died before or after

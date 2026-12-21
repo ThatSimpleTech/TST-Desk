@@ -1,4 +1,4 @@
-"""Unpacking a compressed web page a piece at a time (TD-5501).
+"""Unpacking a compressed web page a piece at a time (TD-5505).
 
 httpx unpacks each chunk that arrives in one go. One 64 KB chunk can hold
 64 MB, and a page packed twice fits hundreds of megabytes in under a

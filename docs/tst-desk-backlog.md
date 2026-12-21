@@ -16656,14 +16656,14 @@ Found while checking TD-5478: "not sure", then the check (tests count as a chang
 
 Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the owner on 2026-12-21. IDs in brackets are the audit's findings.
 
-### TD-5492 — Edits keep a file's permissions and line endings
+### TD-5496 — Edits keep a file's permissions and line endings
 
 - [x] `fs_edit`, `fs_write` and append keep the file's mode: a 0755 script stays 0755. A new file follows the umask (TOOLS-01)
 - [x] A CRLF file stays CRLF after an edit and an append, and untouched lines of a mixed file stay as they were (TOOLS-14)
 
 **Size:** 1 · **Status:** In review
 
-### TD-5493 — A batch edit applies the edits that match
+### TD-5497 — A batch edit applies the edits that match
 
 - [x] With one wrong edit out of six, five land and the answer's first line says one was not applied (TOOLS-28)
 - [x] Each miss gives the closest text and its line number, and says so when only spacing or a pasted line number differs
@@ -16671,7 +16671,7 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 
 **Size:** 2 · **Status:** In review
 
-### TD-5494 — Tool calls work with the names models use
+### TD-5498 — Tool calls work with the names models use
 
 - [x] Common names (`read`, `write`, `edit`, `grep`, `bash`, `todo_write`) run the real tool, under its real name, through the same classifier and policy. Any other unknown name gets "did you mean" (LEAD-03)
 - [x] An unknown argument is named and the valid ones listed; arguments that are not valid JSON say so; no Python error text reaches the model (TOOLS-24)
@@ -16679,20 +16679,20 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 
 **Size:** 3 · **Status:** In review
 
-### TD-5495 — The end of long command output reaches the model
+### TD-5499 — The end of long command output reaches the model
 
 - [x] A long failing test run shows its last line and its error output, at the default result cap and at a small one (TOOLS-02)
 - [x] The full output is in a file the file tools can open, with secrets redacted, and the result names it
 
 **Size:** 3 · **Status:** In review
 
-### TD-5496 — A batch of steps runs in the order the model gave
+### TD-5500 — A batch of steps runs in the order the model gave
 
 - [x] `[fs_edit, fs_read]` in one batch returns the new text; neighbouring reads still run together (TOOLS-05)
 
 **Size:** 2 · **Status:** In review
 
-### TD-5497 — Tool results tell the truth
+### TD-5501 — Tool results tell the truth
 
 - [x] A helper that was cut off says "stopped before finishing" and why, and is not a success (TOOLS-08)
 - [x] Failures of the read, list, search and web tools have status error (TOOLS-21)
@@ -16701,7 +16701,7 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 
 **Size:** 3 · **Status:** In review
 
-### TD-5498 — "Done" needs a check that passed
+### TD-5502 — "Done" needs a check that passed
 
 - [x] A check that exits non-zero does not count: "yes" after it reopens the item and quotes the exit code, and edits stay allowed (ENGINE-06)
 - [x] A text reply cut at the length limit is kept and continued (ENGINE-12)
@@ -16709,27 +16709,27 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 
 **Size:** 3 · **Status:** In review
 
-### TD-5499 — Commands never wait for typing
+### TD-5503 — Commands never wait for typing
 
 - [x] `read x` returns in under a second however the engine was started (TOOLS-19)
 - [x] The tool text says there is no input, which shell runs, and that each call starts fresh in the workspace (TOOLS-30)
 
 **Size:** 1 · **Status:** In review
 
-### TD-5500 — Waiting on a long job is not being stuck
+### TD-5504 — Waiting on a long job is not being stuck
 
 - [x] Forty polls of a running job bring no warning and no pause; eight identical calls with identical results are still caught (TOOLS-04)
 
 **Size:** 2 · **Status:** In review
 
-### TD-5501 — A web fetch cannot fill the memory or freeze other chats
+### TD-5505 — A web fetch cannot fill the memory or freeze other chats
 
 - [x] A huge page is read only up to `fetch_max_bytes` and marked as cut (TOOLS-06)
 - [x] Other chats keep moving during a slow name lookup (TOOLS-07)
 
 **Size:** 2 · **Status:** In review
 
-### TD-5502 — An unattended run's helpers stay in its container
+### TD-5506 — An unattended run's helpers stay in its container
 
 - [x] A helper's shell command goes to the parent's container with the clean environment; without a container it is refused, never run on the host (BLOCKERS-01)
 - [x] The container's `/workspace`, `/tmp` and home count as inside, and a write to `/workspace/AGENTS.md` is still refused (BLOCKERS-04)
@@ -16737,7 +16737,7 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 
 **Size:** 5 · **Status:** In review
 
-### TD-5503 — A paused chat tells you
+### TD-5507 — A paused chat tells you
 
 - [x] Each pause that needs a person sends exactly one alert, with its reason, on every configured channel (ALWAYSON-11)
 - [x] A pasted key with a character a header cannot carry is refused when saved; one already saved says "this key isn't valid"; a loop that dies ends its turn as failed (ALWAYSON-19)
@@ -16745,7 +16745,7 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 
 **Size:** 5 · **Status:** In review
 
-### TD-5504 — A message you send is never lost
+### TD-5508 — A message you send is never lost
 
 - [x] Freeze the engine, send, kill it, restart: the message arrives once (UI-01)
 - [x] The same message sent twice makes one turn, also across a restart; older clients and engines keep working

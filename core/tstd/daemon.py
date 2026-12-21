@@ -917,7 +917,7 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
 
 
 def _name_refused(reply: str | None, message_id: str) -> str | None:
-    """*reply* to a user_message, naming the message when it is a refusal (TD-5504).
+    """*reply* to a user_message, naming the message when it is a refusal (TD-5508).
 
     Here rather than at each refusal: every way a send is refused, the paired
     computer that is out of reach included, answers through one place.
@@ -3025,7 +3025,7 @@ class Daemon:
                 DiagnosticCheck(name="provider", status="ok", detail=f"reachable at {base_url}"),
             ]
         if err.code == INVALID_API_KEY:
-            # Nothing was sent, so this says nothing about the provider (TD-5503).
+            # Nothing was sent, so this says nothing about the provider (TD-5507).
             return [
                 DiagnosticCheck(name="api_key", status="fail", detail=err.message, fix=fix_key),
                 DiagnosticCheck(
@@ -4747,7 +4747,7 @@ class Daemon:
         if isinstance(sid, str) and self._restore_waiting(sid):
             await self._ensure_restored(sid)
 
-        # TD-5504: a copy of a message this session already took is only
+        # TD-5508: a copy of a message this session already took is only
         # confirmed again. Before every refusal below: they are for a new
         # message, and this one was accepted.
         if isinstance(msg, UserMessage) and msg.message_id is not None:
@@ -4763,7 +4763,7 @@ class Daemon:
         return await self._dispatch_parsed(msg, _connection)
 
     async def _dispatch_parsed(self, msg: ClientMessageT, _connection: Any) -> str | None:
-        """Route one parsed message whose session is revived (TD-5504 split it off)."""
+        """Route one parsed message whose session is revived (TD-5508 split it off)."""
         sid = getattr(msg, "session_id", None)
 
         # UPGRADE-02: a newer version's data folder is read-only here. What
@@ -6648,7 +6648,7 @@ class Daemon:
         # TD-5155: messages accepted before the stop come back held.
         rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
         await restore_queue(sess, rows, loaded.events)
-        # TD-5504: and are known by their ids, as is every message before
+        # TD-5508: and are known by their ids, as is every message before
         # them. The queue and the log cover an id whose own line was not saved.
         sess.accepted.restore(
             await asyncio.to_thread(self._session_persist.load_accepted, session_id)
@@ -9362,7 +9362,7 @@ class Daemon:
         """The wake-up text of a charter run, on every channel that is on.
 
         An unattended run ends where a chat would pause, so email carries it
-        too (TD-5503).
+        too (TD-5507).
         """
         await notify_autonomy_stop(self.config, message)
         await send_email_alert(self.config, message)

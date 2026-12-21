@@ -1,4 +1,4 @@
-"""Text with its line endings held apart, so an edit can leave them alone (TD-5492).
+"""Text with its line endings held apart, so an edit can leave them alone (TD-5496).
 
 The model reads and writes ``\\n``. A file may use ``\\r\\n``, or a mix. Reading
 one as plain text and writing it back gave every line the same ending, so a

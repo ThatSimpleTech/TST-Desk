@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// TD-5504: a quick-entry message outlives the overlay until the engine
+// TD-5508: a quick-entry message outlives the overlay until the engine
 // confirms it, stored where the main window finds it.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";

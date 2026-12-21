@@ -1,4 +1,4 @@
-"""Which messages a session has accepted, by the ids their senders made (TD-5504).
+"""Which messages a session has accepted, by the ids their senders made (TD-5508).
 
 A window makes an id for each message and sends it again after a reconnect
 when no confirmation came. It cannot tell whether the engine died before or

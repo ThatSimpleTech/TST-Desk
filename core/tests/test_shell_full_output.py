@@ -1,4 +1,4 @@
-"""TD-5495: a long output shows its end, and all of it is in a file.
+"""TD-5499: a long output shows its end, and all of it is in a file.
 
 The end of a test run or a build is where the answer is. A long result keeps
 the start and the end of each stream and names a file in the chat's scratch
@@ -182,7 +182,7 @@ _KEY = "sk-ant-api03-" + "Ab3dE5fG7h" * 9
 
 @pytest.mark.parametrize("named", [False, True], ids=["a long line", "a file being read"])
 async def test_a_key_is_not_split_where_a_line_is_cut(session: Session, named: bool) -> None:
-    """TD-5495: the two halves of a key are not a key to the scrubber."""
+    """TD-5499: the two halves of a key are not a key to the scrubber."""
     full = FullOutput(session.scratch_path, "shell-stdout")
     if named:
         await full.save(ended=False)

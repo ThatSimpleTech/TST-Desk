@@ -497,7 +497,7 @@ class TestDispatchManyOrdering:
             gc.enable()
 
         # 1 alone (0.05s) + its 3 parallel-safe neighbours (~0.05s together,
-        # TD-5496) ≈ 0.10s.
+        # TD-5500) ≈ 0.10s.
         # Fully serialised would be ~0.20s.
         assert elapsed < 0.16
         assert [r.tool_call_id for r in results] == ["c1", "c2", "c3", "c4"]

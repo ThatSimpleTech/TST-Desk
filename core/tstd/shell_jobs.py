@@ -32,7 +32,7 @@ MAX_RUNNING_JOBS = 8
 #: Finished jobs kept in the list (and the event) beside the running ones.
 MAX_FINISHED_JOBS = 16
 #: Output a job keeps in memory that nothing has read yet; older text is only
-#: in the job's file, and the next read says so (TD-5495).
+#: in the job's file, and the next read says so (TD-5499).
 JOB_BUFFER_CHARS = 200_000
 #: Most text one ``shell_job_output`` call returns; the rest waits for the next.
 READ_MAX_CHARS = 20_000

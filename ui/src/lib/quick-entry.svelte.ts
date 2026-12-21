@@ -29,7 +29,7 @@ let targetPath: string | null = null;
 let waitingOpen = false;
 let started = false;
 
-// TD-5504: the overlay hides the moment it has sent, so a message the engine
+// TD-5508: the overlay hides the moment it has sent, so a message the engine
 // never got would vanish with it. It is stored until confirmed, where the main
 // window sees it: that window sends it again at its reconnect, and gives back
 // a refused one in the chat it was meant for.

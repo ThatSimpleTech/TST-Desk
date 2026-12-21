@@ -1,4 +1,4 @@
-"""Where a path the unattended container's shell names is on this computer (TD-5502).
+"""Where a path the unattended container's shell names is on this computer (TD-5506).
 
 An unattended run's commands see the workspace at ``/workspace``, a ``/tmp``
 of their own and a home of their own, all gone with the command but the

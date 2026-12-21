@@ -55,7 +55,7 @@ An APK bundles the UI, so it only understands the events its own UI knew. Agains
 
 The same holds for a send the daemon could not save to disk (TD-5158, `message_not_saved`). A window or APK built before TD-5158 shows "Daemon error: message_not_saved" with the daemon's reason, leaves the message in the transcript as if sent and does not put the text back in the composer, so copy it before you send again. A newer APK puts the text back; attachments are never kept, so add them again.
 
-A message sent just before the connection is lost, or to a daemon that has stopped answering, is kept on the phone and sent again when the connection is back, in an APK built with TD-5504 against a daemon from TD-5504 on. Between a new APK and an older daemon nothing is sent twice: a message the daemon never started goes back to the composer with a note. An older APK works with a newer daemon as it did before, and does not send a lost message again.
+A message sent just before the connection is lost, or to a daemon that has stopped answering, is kept on the phone and sent again when the connection is back, in an APK built with TD-5508 against a daemon from TD-5508 on. Between a new APK and an older daemon nothing is sent twice: a message the daemon never started goes back to the composer with a note. An older APK works with a newer daemon as it did before, and does not send a lost message again.
 
 Questions the agent asks with `ask_user` (TD-5121) show as a card of buttons to tap, in an APK built from a UI that has it. An older APK drops the question: the session still shows as waiting and a notification channel still says a question is waiting, so answer it on the computer or build a new APK.
 

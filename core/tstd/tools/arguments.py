@@ -1,4 +1,4 @@
-"""A tool call's arguments as the model sent them: text that should be JSON (TD-5494)."""
+"""A tool call's arguments as the model sent them: text that should be JSON (TD-5498)."""
 
 from __future__ import annotations
 

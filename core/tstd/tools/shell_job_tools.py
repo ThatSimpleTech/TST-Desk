@@ -120,7 +120,7 @@ async def _read_text(job: ShellJob) -> str:
 
 
 def _both_ends(output: JobOutput, full: FullOutput, room: int) -> list[str]:
-    """The start and the end of the new output, which is then read (TD-5495).
+    """The start and the end of the new output, which is then read (TD-5499).
 
     The end is where the answer is, and the file has what is left out. Both
     streams are one text here, so a long end of one can push out the end of

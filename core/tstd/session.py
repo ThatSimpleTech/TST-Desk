@@ -540,7 +540,7 @@ class Session:
         self.held_messages: list[QueuedUserMessage] = []
         self._queue_hook: Callable[[list[QueuedUserMessage]], Awaitable[None]] | None = None
         self._queue_lock = asyncio.Lock()
-        # TD-5504: the ids of the messages accepted, so a copy the window
+        # TD-5508: the ids of the messages accepted, so a copy the window
         # sends after a reconnect is not a second turn.
         self.accepted = AcceptedMessages()
         # TD-5112: the running turn a new message can steer. The native
@@ -774,7 +774,7 @@ class Session:
         # TD-4101: unattended runs iterate without a user message.
         # Interactive sessions leave this false and wait on the queue.
         self.autonomy = False
-        # TD-5502: a helper an unattended run started. It has no loop of its
+        # TD-5506: a helper an unattended run started. It has no loop of its
         # own, so ``autonomy`` stays false; read ``contained`` for where its
         # commands run.
         self.parent_contained = False
@@ -911,7 +911,7 @@ class Session:
     def contained(self) -> bool:
         """Its commands run in the unattended container, never on this computer.
 
-        True for an unattended run and for every helper under it (TD-5502).
+        True for an unattended run and for every helper under it (TD-5506).
         Anything that starts a process, hands one an environment or judges a
         shell path asks this; ``autonomy`` is only whether the session has
         the unattended loop, its caps and its breakers.
@@ -2179,7 +2179,7 @@ class SessionRunner:
                 await self.session.set_state("failed", reason=str(e))
 
     async def _seal_crashed_turn(self) -> None:
-        """Stop the turn's helpers and log its failed ``turn_complete`` (TD-5503).
+        """Stop the turn's helpers and log its failed ``turn_complete`` (TD-5507).
 
         A loop that raised did neither, and no helper outlives its turn.
         """

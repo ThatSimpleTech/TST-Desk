@@ -300,7 +300,7 @@ def _git(root: Path, *arguments: str) -> None:
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that can be shut"
 )
 class TestShutFolders:
-    """TD-5497: "no matches" was said of a folder nobody had looked into."""
+    """TD-5501: "no matches" was said of a folder nobody had looked into."""
 
     @pytest.fixture(params=["plain", "git"])
     def root(self, request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Path]:

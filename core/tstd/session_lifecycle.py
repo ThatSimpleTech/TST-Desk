@@ -314,7 +314,7 @@ def config_source(session: Session) -> str:
 
     An untrusted config says so instead of naming a file whose settings
     are not in force (TD-5113). So does one whose ``policy:`` section did
-    not load as written (TD-5502), with which of its rules still hold.
+    not load as written (TD-5506), with which of its rules still hold.
     """
     view = session.config_view
     if view is not None and not view.applies:
@@ -407,7 +407,7 @@ def reload_session_policy(
 
     An untrusted config gives the packaged default policy. An invalid one
     gives the defaults too, except that a misspelled key leaves the ``ask``
-    and ``never`` rules holding (TD-5502). The error is returned to log.
+    and ``never`` rules holding (TD-5506). The error is returned to log.
 
     *view* is the read ``reload_session_boundary`` just made of the same
     file. Passing it keeps the policy, the wall and the trust card on one

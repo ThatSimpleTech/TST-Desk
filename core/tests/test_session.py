@@ -280,7 +280,7 @@ class TestSessionRunner:
         assert "something went wrong" in (failure_event.reason or "")
 
     async def test_loop_that_raises_ends_its_turn_once(self) -> None:
-        """TD-5503: alerts and the scheduler both wait for a turn_complete."""
+        """TD-5507: alerts and the scheduler both wait for a turn_complete."""
         s = Session("/tmp/test")
 
         async def failing_loop(sess: Session) -> None:
@@ -306,7 +306,7 @@ class TestSessionRunner:
 
     @pytest.mark.parametrize("state", ["paused", "awaiting_approval"])
     async def test_loop_that_raises_while_it_waits_leaves_a_failed_chat(self, state: str) -> None:
-        """TD-5503: the crash was hidden by a chat that could not leave "paused"."""
+        """TD-5507: the crash was hidden by a chat that could not leave "paused"."""
         s = Session("/tmp/test")
 
         async def failing_loop(sess: Session) -> None:
@@ -319,7 +319,7 @@ class TestSessionRunner:
         assert s.state == "failed"
 
     async def test_loop_that_raises_takes_its_helpers_with_it(self) -> None:
-        """TD-5503: they went on working, and spending, for a chat that was over."""
+        """TD-5507: they went on working, and spending, for a chat that was over."""
         s = Session("/tmp/test")
 
         async def failing_loop(sess: Session) -> None:

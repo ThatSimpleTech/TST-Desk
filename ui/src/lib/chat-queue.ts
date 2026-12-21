@@ -72,7 +72,7 @@ export interface MessageQueue {
   settle(text: string): QueuedMessage | undefined;
   /** Whether any sent row still waits for the daemon to take it. */
   hasWaiting(): boolean;
-  /** Show a sent row again after a reload (TD-5504): the daemon has not
+  /** Show a sent row again after a reload (TD-5508): the daemon has not
    *  confirmed it, or has not reached its next step. */
   restoreSent(text: string, attachments: readonly NewAttachment[]): void;
   /** The session ended with rows still waiting: no turn will take them, so

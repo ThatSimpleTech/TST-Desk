@@ -11,7 +11,7 @@
 // not click goes out (AGENTS §2.3). Every storage access is guarded, so the
 // pane works the same with storage missing, full or throwing. A message that
 // did go out is kept apart, files and all, until the daemon confirms it
-// (message-outbox.ts, TD-5504).
+// (message-outbox.ts, TD-5508).
 
 import type { QueuedMessage } from "./chat-queue";
 import type { ChatState } from "./chat-store";

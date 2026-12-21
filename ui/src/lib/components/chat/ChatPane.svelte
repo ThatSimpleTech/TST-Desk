@@ -140,7 +140,7 @@
 		}
 	}
 
-	// TD-5504: said while the socket is down, and over a live one only once the
+	// TD-5508: said while the socket is down, and over a live one only once the
 	// wait has gone long: an engine that is up confirms within moments.
 	const undelivered = $derived.by(() => {
 		const up = ws.state === "connected";
@@ -215,7 +215,7 @@
 		<p class="sr-only" role="status">{announcement}</p>
 		<div class="turn-status">
 			{#if undelivered !== null}
-				<!-- TD-5504: the engine does not have the message, so nothing is
+				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->
 				<span class="stalled">{undelivered}</span>
 			{:else if chat.turnStalled}

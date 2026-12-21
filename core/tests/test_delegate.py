@@ -556,7 +556,7 @@ def test_the_shipped_config_sets_the_default_and_documents_it() -> None:
     assert "\ndelegate:\n  max_iterations: 24\n" in shipped
 
 
-# ── A helper that was cut off says so (TD-5497) ─────────────────────────
+# ── A helper that was cut off says so (TD-5501) ─────────────────────────
 
 _READ = Script(kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.md"}')
 
@@ -650,7 +650,7 @@ async def test_a_helper_that_finished_comes_back_as_before(tmp_path: Path) -> No
 async def test_a_helpers_call_under_another_name_is_logged_under_the_real_one(
     tmp_path: Path,
 ) -> None:
-    """TD-5494: a helper gets the names the main chat gets, in its log and its own context."""
+    """TD-5498: a helper gets the names the main chat gets, in its log and its own context."""
     ws = _workspace(tmp_path)
     parent = Session(str(ws))
     read = Script(kind="tool_call", tool_name="Read", tool_arguments='{"file_path": "notes.md"}')

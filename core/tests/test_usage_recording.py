@@ -123,7 +123,7 @@ def _tool_call_chunk(name: str, arguments: str) -> StreamChunk:
 # ``stream_options: {"include_usage": true}``: finish_reason lands first,
 # alone, and usage arrives on the chunk after it.
 SPLIT_STREAM: list[StreamChunk] = [_text("hello"), _finish(), _usage_only()]
-# The same, cut at the output cap: the loop asks once more (TD-5498).
+# The same, cut at the output cap: the loop asks once more (TD-5502).
 CUT_STREAM: list[StreamChunk] = [_text("hello"), _finish("length"), _usage_only()]
 
 
@@ -222,7 +222,7 @@ class TestSplitOrdering:
         assert outcome.turn.cost > 0
 
     async def test_a_cut_reply_and_the_rest_of_it_are_a_row_each(self, store: AuditStore) -> None:
-        """TD-5498: going on from a cut reply is a second call, and it costs."""
+        """TD-5502: going on from a cut reply is a second call, and it costs."""
         provider = ScriptedProvider(CUT_STREAM, SPLIT_STREAM)
         outcome = await _run_turn(provider, store)
         assert len(provider.calls) == 2

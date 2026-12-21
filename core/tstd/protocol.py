@@ -265,7 +265,7 @@ class UserMessage(ClientMessage):
     queues it, so two ``tst run --continue`` started together cannot both
     get in. Additive: a client that never sends it queues as before.
 
-    ``message_id`` (TD-5504) is the sender's own id for the message, a new
+    ``message_id`` (TD-5508) is the sender's own id for the message, a new
     UUID per message. Once the message is saved the daemon answers
     ``user_message_accepted`` with it, and the ``user_turn`` it becomes has
     it as ``turn_id``. The same id again is not a new message: it is only
@@ -2766,7 +2766,7 @@ class UserTurn(DaemonEvent):
 
 
 class UserMessageAccepted(DaemonEvent):
-    """The message with this id is saved on disk (TD-5504).
+    """The message with this id is saved on disk (TD-5508).
 
     Answers a ``user_message`` that carried a ``message_id``, to that
     connection only, once its queue file is written: from here a restart
@@ -3506,7 +3506,7 @@ class BoundaryUpdate(DaemonEvent):
     wall_clock_hours: float | None = Field(default=None, ge=0)
     max_iterations: int | None = Field(default=None, ge=1)
     # Config file path, "defaults", or "defaults — invalid config (…)". A path
-    # may be followed by why its approval rules are not in force (TD-5502).
+    # may be followed by why its approval rules are not in force (TD-5506).
     source: str
     # True when this workspace's file sets caps.spend_usd, or a charter
     # supplies the cap. False means the built-in pause, which the title
@@ -4836,7 +4836,7 @@ class SetupState(DaemonEvent):
     microsoft: MicrosoftConnectorState = Field(default_factory=MicrosoftConnectorState)
     # TD-4854: Google sign-in for email. Additive. No token, no secret, no auth code.
     google: GoogleConnectorState = Field(default_factory=GoogleConnectorState)
-    # TD-5503: the channels an alert would leave on now. Additive: an engine
+    # TD-5507: the channels an alert would leave on now. Additive: an engine
     # that omits it said nothing, which is not the same as an empty list.
     alert_channels: list[AlertChannel] = Field(default_factory=list)
 
@@ -5334,7 +5334,7 @@ class ReplayDone(DaemonEvent):
     screen reader that a reply is ready only for a turn that ends after it,
     so opening an old chat says nothing.
 
-    ``message_ids`` (TD-5504): the daemon that runs this chat knows a
+    ``message_ids`` (TD-5508): the daemon that runs this chat knows a
     message it already has by its ``message_id``, so a window may now send
     again what this replay did not confirm. On this event because the chat
     may be on another computer, whose version is its own. False (absent)
@@ -5696,7 +5696,7 @@ class Error(DaemonEvent):
     # so the window hands back only those, not comments an earlier send
     # already queued. Absent from older daemons.
     comment_ids: list[str] | None = None
-    # TD-5504: the ``message_id`` of the user_message this error refuses, so
+    # TD-5508: the ``message_id`` of the user_message this error refuses, so
     # the window gives back that one and not the newest it sent. Absent when
     # the message had no id, and from older daemons.
     message_id: str | None = None
@@ -6957,7 +6957,7 @@ def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = No
 
     ``machine_id`` and ``desktop_name`` (TD-5015) say which computer this
     is, so a hub can tell "same computer at a new address" and "this is
-    me". Sent only after the token checked out. ``message_ids`` (TD-5504):
+    me". Sent only after the token checked out. ``message_ids`` (TD-5508):
     this daemon takes a ``user_message``'s ``message_id``, and passes it on
     for a chat on another computer; one that does not would drop it there.
     """

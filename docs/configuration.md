@@ -19,7 +19,7 @@ suite rather than quietly mislead you.
 | `config.yaml` in your user data directory | You | **Yes.** This is the one the daemon loads. |
 | `.tst/config.yaml` in a workspace | You, per project | **Yes.** Git-tracked if you want the team to share it. |
 | `.tst/memory/*.md` in a workspace | Distill writes; you correct | **Yes.** Git-tracked on purpose. Standing rules stay in `AGENTS.md`. |
-| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for the full output of a command that printed more than a result holds (TD-5495) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
+| `.tst/scratch/<chat id>/` in a workspace | The agent, for throwaway files (test scripts, notes, downloads), and TST Desk, for the full output of a command that printed more than a result holds (TD-5499) | **No need.** One folder per chat, named in its system prompt; the file tools and the shell (sandboxed too) may write it. A `.gitignore` of `*` in `.tst/scratch/` keeps it out of git. Safe to delete; the next turn makes it again. |
 | `.tst/autonomy/CHARTER.md` | You, from the Charter column | **Yes.** Human path only — the agent cannot write it. Spec §12.4. |
 | `.tst/agents/*.md`, `~/.tstdesk/agents/*.md` | You | **Yes.** Named workers for `delegate` (§4.11). Human path only — the agent cannot write either tree. |
 | `policy.yaml` in a machine folder (`/etc/tst-desk/`, `/Library/Application Support/TST Desk/`, `%ProgramData%\TST Desk\`) | Your organisation | **Only an administrator.** Pins keys of `config.yaml` and limits what may be used; see [managed-policy.md](managed-policy.md). |
@@ -54,7 +54,7 @@ stays in the platform directory above. The OS keychain does not move.
 **An unknown key is ignored in most sections and an error in the ones that guard something.**
 Ignored means dropped, with the default applied and no warning, so check spelling against the
 tables below when a setting seems to have no effect. It is an error naming the key in the
-workspace file's `boundary`, `caps`, `policy` (each rule included, TD-5502), `worktree`,
+workspace file's `boundary`, `caps`, `policy` (each rule included, TD-5506), `worktree`,
 `stop_check` and `hooks`, and in `config.yaml`'s `shell`, `sandbox` and `remote`: a misspelt
 `args` in an approval rule would otherwise widen it to every call of the tool.
 
@@ -172,7 +172,7 @@ many as you need — OpenRouter, a keyed local server, a second remote. A tier's
 printable ASCII (space through `~`) and cannot end in a space: an HTTP
 header takes nothing else, and on macOS `security -w` prints anything else
 as hex. Save refuses it and names the character's position, never the key
-(TD-5503). A key already stored with such a character is not sent: the
+(TD-5507). A key already stored with such a character is not sent: the
 turn fails with `invalid_api_key` and says the key isn't valid and which
 character to look at. An empty or whitespace-only item is treated as
 missing.
@@ -248,9 +248,9 @@ primary only; all empty disables the tool with copy that names this key.
 |---|---|---|---|
 | `base_url` | string | *shipped* | The first search endpoint. Empty string skips it. |
 | `fallback_base_urls` | list of strings | *shipped* | Endpoints tried in order after `base_url` fails. Empty list disables fallback. Every host in the chain must be on the workspace `network` allowlist or the call stays Class C. |
-| `timeout_seconds` | float > 0 | `15` | How long a search or fetch request may run. In a `web_fetch`, a name lookup gets no longer than this either, and one that is slow holds up nothing else (TD-5501). |
+| `timeout_seconds` | float > 0 | `15` | How long a search or fetch request may run. In a `web_fetch`, a name lookup gets no longer than this either, and one that is slow holds up nothing else (TD-5505). |
 | `max_results` | int 1–20 | `8` | Default hit count when the tool call omits `max_results`. |
-| `fetch_max_bytes` | int ≥ 1 | `200000` | Cap on a `web_fetch` body, counted unpacked. The download stops there, so a link to a huge file costs no more than this (TD-5501). It also stops once about twice this has been received, for a page whose packed stream unpacks to next to nothing. An HTML page may be read up to 2,000,000 bytes, or this cap if it is higher, because its text can come after large scripts; the cap then applies to the text. A page cut here says so at the end of its last window. The page cache is shared by every session, so a page another session cut at a smaller cap is downloaded again rather than read cut (TD-5160). |
+| `fetch_max_bytes` | int ≥ 1 | `200000` | Cap on a `web_fetch` body, counted unpacked. The download stops there, so a link to a huge file costs no more than this (TD-5505). It also stops once about twice this has been received, for a page whose packed stream unpacks to next to nothing. An HTML page may be read up to 2,000,000 bytes, or this cap if it is higher, because its text can come after large scripts; the cap then applies to the text. A page cut here says so at the end of its last window. The page cache is shared by every session, so a page another session cut at a smaller cap is downloaded again rather than read cut (TD-5160). |
 | `fetch_page_chars` | int ≥ 1000 | `30000` | Characters of page text in one `web_fetch` window when no `question` is asked. A smaller result cap (a small model's window) shrinks it further; the result names the `offset` to read on from (TD-5114). |
 | `fetch_cache_seconds` | int 0–86400 | `900` | How long a fetched page stays in the daemon's memory, so the next window or question does not download it again. Never written to disk; a restart empties it. `0` turns the cache off. |
 
@@ -662,7 +662,7 @@ file, never the audit log. `host` is the only host a notifier may reach;
 the keychain URL's host must match it or the send is dropped.
 
 What each channel sends comes from one table, `tstd/alert_text.py`
-(TD-5503): a chat that pauses until you lift it (a spend cap, open list
+(TD-5507): a chat that pauses until you lift it (a spend cap, open list
 items, repeated calls) sends one alert that starts with `Paused:` and gives
 the reason, on every channel that is on. An approval, a question, a plan to
 review and a finished or failed turn send as before. A turn you stopped
@@ -680,7 +680,7 @@ Resume, and a job the agent proposes. The start is not held back.
 | `ntfy` | mapping | see below | ntfy topic POST. |
 | `discord` | mapping | see below | Discord incoming webhook. |
 | `telegram` | mapping | see below | Telegram Bot API `sendMessage`. |
-| `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5503). |
+| `email` | mapping | see below | Report for a scheduled job (TD-3820), and alerts to your own mailbox (TD-5507). |
 
 #### `notify.slack`
 
@@ -730,7 +730,7 @@ label as the subject. A job with no preset names the active preset.
 HTML in the report is escaped, links are http or https only, and images
 are left out. Send test email uses a short sample of that layout.
 
-With email enabled, alerts go to your own mailbox too (TD-5503):
+With email enabled, alerts go to your own mailbox too (TD-5507):
 `from_address`, or the signed-in Microsoft or Google mailbox when that is
 blank. Every pause is mailed. An approval, a question or a plan to review is
 mailed only from unattended work (a scheduled job or a charter run), and so
@@ -1206,8 +1206,8 @@ compare the ways of running a turn.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `enforcement` | `enforce`, `remind`, `off` or `end_check` | `enforce` | `enforce`: the model writes a goal (the request in its words, what top quality means, how it will be checked) before any call that changes the work, and is asked whether the work meets it, as `goal_check` sets; work that begins with no todo list is asked for one, starting with every item the user's message names; the list rides at the end of every request with the next open item; a turn that ends with items open is sent back to the next one (twice in a row with nothing done in between pauses it); and when every item is done or blocked, review rounds re-run each item's check until a round changes no file outside the scratch folder, or `review_rounds` rounds have run. `remind`: nothing is blocked or pinned; the next request carries a one-line reminder when work began with no list, or the list has not changed in 10 tool calls, and the model decides when it is done. `off`: the `task_list` tool is offered, nothing more. `end_check`: the goal is required before any change, the list is asked for and pinned, and the first time the model ends the turn it is asked once to check the work against the request. The tool's description is worded for the mode. |
-| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5498). A check sent to the background counts once `shell_job_output` shows it ended with 0. A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool; reading, listing or searching files is not, except that when every edit since the last check was to a document (`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.tex` or `.org`), re-reading one of those files is its check. A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note; nothing is undone. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
-| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) first re-reads the request and adds any missing item, then checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5498): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
+| `goal_check` | `per_item` or `per_change` | `per_item` | Used only with `enforcement: enforce`. `per_item`: when the model marks a todo item done, it is asked once whether the item meets the goal's bar, which check it ran and what that showed (yes, no or not sure). Yes counts only when a check that passed ran after the last edit (a write, an edit, a delegate or a workflow). A command passes when it exits 0; one that exits with another code leaves the item open with that code in its note, and edits still run so the model can fix what it found (TD-5502). A check sent to the background counts once `shell_job_output` shows it ended with 0. A check is a shell command the read-only list does not cover (tests, a build, a script) or a browser or desktop tool; reading, listing or searching files is not, except that when every edit since the last check was to a document (`.md`, `.markdown`, `.txt`, `.rst`, `.adoc`, `.tex` or `.org`), re-reading one of those files is its check. A yes with no such check counts as not sure. The answer is the first word of the reply with a comma, colon, dash, full stop or line end after it ("Yes, the tests pass"); "No problem" or "Yes the tests pass" is no answer, and the model is asked again, in both settings. No or not sure reopens the item with the reason in its note; nothing is undone. `per_change`: after each step that changed the work, the model answers whether it brought the project closer (closer, not closer or not sure); a step that is not closer is undone from its checkpoint unless the model says why it stays (outside a git repository, the file tools' changes in that step are undone from copies kept in the chat's data folder), and marking an item done is asked as well. In both, after a not sure, edits wait until a check runs. In `per_change`, a step answered not sure stays open until its check, whose batch joins it: the answer after the check is for both, and not closer undoes both. |
+| `review` | `punch_list` or `basic` | `punch_list` | How the todo list is written and checked under `enforce` and `end_check` (TD-5482); `remind` and `off` read the same under either. `punch_list`: every concrete thing the request names is its own item with a check, down to a detail or a placement ("the sign hangs above the door"). Each review round (and `end_check`'s one check) first re-reads the request and adds any missing item, then checks each item on the work as it is now, by the kind of work the model sees: for visual, UI or 3D work, fresh screenshots and close-ups of each named part from several angles, compared with earlier ones, and for 3D a script that reports the gaps and contacts between objects (what should rest on something touches it, what should not intersect does not); for code, the tests that cover each item; for an app, launching it and using each flow. Only a shell command the read-only list does not cover, or a browser or desktop tool, counts as a round's check, and a command only when it exits 0 (TD-5502): a round with none is asked once to run its checks or fix what the command found. Reading files alone is no check, and neither is a command that failed, was refused, ran out of time or is still running in the background; one sent to the background counts once `shell_job_output` shows it ended with 0. `basic`: the wording from before this setting, and any tool call counts. Use it to compare the two. |
 | `review_rounds` | integer, 0 or more | `5` | Used by `enforcement: enforce`. The most review rounds a turn gets: after that many, the turn ends even when the last round still changed files (TD-5485). Some models keep making small edits round after round, and a round that changes the work otherwise earns another. `0` means no limit. |
 
 <!-- verify: model -->
@@ -1238,7 +1238,7 @@ tools:
   core_set: true
 ```
 
-**Names from other tools (TD-5494).** Models learn other apps' tool names, so a call to `read`,
+**Names from other tools (TD-5498).** Models learn other apps' tool names, so a call to `read`,
 `write`, `edit`, `grep`, `glob`, `bash` or `todo_write` runs as `fs_read`, `fs_write`, `fs_edit`,
 `fs_grep`, `fs_list`, `shell` or `task_list`, and `file_path`, `start_line`, `context_lines` or
 `timeout` as `path`, `offset`, `context` or `timeout_secs`. On a tool that only reads, a
@@ -1437,7 +1437,7 @@ editing it.
 | `read_only` | mapping | see below | The read-only command list. |
 | `sanitize_env` | bool | `false` | When `false` (default), interactive shells keep user developer environment variables while stripping `TSTD_*`/`TST_DESK_*` daemon secrets. Set `true` to strip all secret-shaped environment variables from interactive shells. |
 
-**How a command runs (TD-5499).** Each call starts a fresh shell in the session's workspace
+**How a command runs (TD-5503).** Each call starts a fresh shell in the session's workspace
 folder, so `cd` and exported variables do not carry over to the next call. On Linux and macOS the
 shell is `/bin/sh` (dash on Debian and Ubuntu, so `[[ ]]`, `source`, arrays and `set -o pipefail`
 need `bash -c '…'`), also in the sandbox and in an unattended run's container; on Windows it is
@@ -1445,7 +1445,7 @@ need `bash -c '…'`), also in the sandbox and in an unattended run's container;
 read end of file at once instead of waiting for the timeout. The tool's text tells the model all
 of this.
 
-**Long output (TD-5495).** When a command prints more than the result has room for (at most
+**Long output (TD-5499).** When a command prints more than the result has room for (at most
 50,000 characters, fewer on a small tier), the model gets the start and the end of each stream
 instead of the start alone. Standard output and standard error each get half of the room, and
 what one does not need goes to the other, so the exit code, the last lines of the output and the
@@ -1723,7 +1723,7 @@ that stopped there inside a tool call (TD-5461).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `max_retries` | int 0–20 | `3` | Retries after the initial attempt. `0` disables retrying; the first failure ends the turn, and a reply that stalls partway is not asked for again (TD-5159), nor is a reply that spent the output cap thinking (TD-5233), and one cut there in plain text is not gone on from (TD-5498). |
+| `max_retries` | int 0–20 | `3` | Retries after the initial attempt. `0` disables retrying; the first failure ends the turn, and a reply that stalls partway is not asked for again (TD-5159), nor is a reply that spent the output cap thinking (TD-5233), and one cut there in plain text is not gone on from (TD-5502). |
 | `initial_delay` | float > 0 | `1.0` | Base delay before the first retry, in seconds. Each subsequent wait doubles. |
 | `max_delay` | float > 0 | `60.0` | Ceiling on any single wait, in seconds. Bounds the worst case when `max_retries` is high. |
 
@@ -2538,7 +2538,7 @@ creds, the OS keychain, or the user-data-dir; there is no extra-mount
 API. Firecracker is a follow-up, not this key.
 
 A helper the run starts (`delegate`, and every `workflow` task and
-checker) is under the same wall (TD-5502): its shell and its hooks run in
+checker) is under the same wall (TD-5506): its shell and its hooks run in
 the same kind of container, with the same clean environment, network and
 memory cap, and none of this computer's variables. It starts no
 unattended loop of its own. With no working runtime its commands are
@@ -3052,7 +3052,7 @@ fail the same way. So:
 - `max_output_tokens` caps generation, and the provider counts a reasoning model's thinking
   inside that cap. Size it for the thinking plus the answer, or turn the thinking down with
   `extra_body` (§3.6). A reply cut off at the cap ends with `finish_reason: length`: cut text
-  is kept, the cap is logged, and the model is told once to go on from there (TD-5498, below).
+  is kept, the cap is logged, and the model is told once to go on from there (TD-5502, below).
   A cut tool call is asked once more at a larger cap (TD-5461,
   below); one cut again is not run, and the model gets the call back with empty arguments and a
   note to send smaller pieces. Raising the cap also shrinks the
@@ -3083,14 +3083,14 @@ when the conversation has reached the point where it would be compacted. There i
 retry per model call, apart from the stall retry, and `provider_retry.max_retries: 0` turns it
 off. A delegated worker, the after-write review and memory distillation do not retry this way.
 
-**A reply cut in plain text goes on (TD-5498).** A reply that stopped at the cap with text and no
+**A reply cut in plain text goes on (TD-5502).** A reply that stopped at the cap with text and no
 tool call is kept as it is, and the turn does not end there: the model gets a note that names the
 limit and asks it to go on from where it stopped, so a next step it had announced still happens.
 That call asks for the larger cap above when the window has room for one, and is made at the
 usual cap when it has not or the host refuses the larger one. There is one such call per cut-off
 reply: when the reply that goes on is cut in plain text too, it ends the turn as the answer. The
 same holds for a delegated worker, at its own cap, and both parts are its report; when the second
-is cut too, the report comes back marked as stopped before finishing (TD-5497).
+is cut too, the report comes back marked as stopped before finishing (TD-5501).
 `provider_retry.max_retries: 0` turns it off.
 
 **A raised cap that worked is kept; a cut tool call is retried (TD-5461).** A reply that stopped
@@ -3133,7 +3133,7 @@ own slash commands and don't show the gauge.
 list with its `task_list` tool: each call sends the whole list, every item `pending`,
 `in_progress` or `done`, and replaces the last one. An item's text longer than fits (200
 characters, 300 for its check, 500 for its note) is saved cut, and the reply names it, so the
-status changes in the call are kept (TD-5494). Every compaction, by the budget or by any of
+status changes in the call are kept (TD-5498). Every compaction, by the budget or by any of
 the three ways above, ends its summary with the list as it stands, under
 `[Kept across compaction]`, so the plan stays in front of the model after the turns that made it
 are summarized. A later compaction carries only the newest list. The Plan pane shows the list,
@@ -3888,14 +3888,14 @@ can set. Writes to `/dev`, `nul` or `$null`, `$TMPDIR` (also `${TMPDIR:-/tmp}`),
 autonomous session the container's `/workspace` counts as the workspace.
 
 A file that `fs_edit` or `fs_write` changes keeps its permission bits (a script stays
-runnable) and its line endings (TD-5492). A new file's permissions follow the umask. The model
+runnable) and its line endings (TD-5496). A new file's permissions follow the umask. The model
 writes plain `\n`: in a CRLF file its lines are matched and written as CRLF, and in a file with
 mixed endings the lines a call doesn't touch keep theirs. A call that writes `\r\n` out itself
 gets exactly that, which is how it changes the endings on purpose. When `fs_write` had to
 convert, its result says which endings the file kept.
 
 When `fs_edit` gets several edits in one call and some don't match, the ones that do are
-written (TD-5493). The result starts with `WARNING: 2 of 5 edits were NOT applied (edits 2, 4)`
+written (TD-5497). The result starts with `WARNING: 2 of 5 edits were NOT applied (edits 2, 4)`
 and gives each one's reason: the closest text in the file with its line number, the lines an
 ambiguous target is on, or that only indentation, trailing space or a pasted line number is in
 the way. The file did change, so the call counts as a success: it gets its diff and checkpoint,
@@ -4012,7 +4012,7 @@ the same result, so change approach, or move on to the next open todo item. The 
 (TD-5475). A successful `fs_write` or `fs_edit`, a different batch, or a result that changed
 clears the streak. Waiting is not a loop: a batch that reads a background job
 (`shell_job_output`) or worker (`delegate_output`) still running is never counted, however many
-polls show nothing new (TD-5500). If the model makes
+polls show nothing new (TD-5504). If the model makes
 the same call four more times after the note, a turn you can resume pauses as a last resort;
 Resume, on the banner, clears the streak and continues the same turn. A turn nobody can resume,
 a `tst run --on-ask deny-and-continue` turn or a scheduled job's, is never paused for this: it
@@ -4039,7 +4039,7 @@ A child that fails partway (an error that ends the call) keeps the steps it took
 result too (TD-5160).
 A child cut off before it finished (its call limit, a cap, a model error, its report cut at the
 output cap twice, or Stop) comes back as a failed call that begins "Stopped before finishing:"
-with the reason, then what the child had said so far (TD-5497). Its edits stay, and the goal gate
+with the reason, then what the child had said so far (TD-5501). Its edits stay, and the goal gate
 asks for a check of them as after any edit.
 The child reads the session's own config, as the session's tools do: a research child's
 `web_search` goes to the session's `search.base_url` and fallbacks, the hosts `network` and the
@@ -4178,7 +4178,7 @@ what it guards (TD-5158).
   allow runs the call once and Revoke fails, both saying why, until you fix the file. Until then,
   a misspelt key leaves the file's `ask` and `never` rules holding and its `auto` rules off;
   after a bad value or bad YAML the chat runs on the default policy, without any of them. The
-  config source in the title bar's tooltip says which, and names the key (TD-5502).
+  config source in the title bar's tooltip says which, and names the key (TD-5506).
 - A wider `ask` or `never` rule, such as `*.env*`, still applies to the file Always allow saved
   a rule for, because rules are deny first (below).
 
@@ -4240,7 +4240,7 @@ not its name. The tier that reads the result decides what comes back:
 | PDF | Page text under `── page N ──` markers. `page_images: true` adds images of the pages read (at most 5, and at most `computer_use.max_prompt_images`) | Page text; asking for page images says why there are none |
 | `.ipynb` (nbformat 4) | Each cell's source, then its stream, result and error outputs as text (colour codes stripped). Image and HTML-only outputs are named, not shown | Same |
 
-**What a list or a search left out is named (TD-5497).** `fs_list` shows folders with a
+**What a list or a search left out is named (TD-5501).** `fs_list` shows folders with a
 trailing `/`. By name, folders come first, and a recursive list puts each folder above what is
 in it. An empty folder says it is empty, and one holding nothing but ignored folders says that.
 `fs_grep` ends a folder search with a note naming what it did not search, up to five names a
@@ -4295,7 +4295,7 @@ killing it; the result carries what it printed so far, with no exit code yet. Th
 the last read (stdout and stderr together, at most 20,000 characters a call, fewer on a small
 tier; `wait_secs` up to 30 waits for new output first; no `job_id` lists the jobs). When there is
 more than that, the read shows its start and its end, with the end of each stream, and names
-the file in the chat's scratch folder that has all of the job's output (§2 `shell`, TD-5495).
+the file in the chat's scratch folder that has all of the job's output (§2 `shell`, TD-5499).
 `shell_job_stop` kills the job's whole
 process group. Both touch only this session's own jobs, so they are Class A by a fixed rule
 (`shell-job`); plan mode still runs `shell_job_output` but refuses `shell_job_stop`. A policy rule
@@ -4333,7 +4333,7 @@ policy:
 ```
 
 A rule has `tool`, `args` and `effect` and nothing else. Any other key, in a rule or beside
-`rules`, is an error naming it (TD-5502). Until it is fixed, only the section's `ask` and
+`rules`, is an error naming it (TD-5506). Until it is fixed, only the section's `ask` and
 `never` rules hold, so this file grants nothing:
 
 <!-- verify: workspace-invalid -->

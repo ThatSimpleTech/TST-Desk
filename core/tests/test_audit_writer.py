@@ -184,7 +184,7 @@ async def test_tool_call_pairing_and_result_hash(store: AuditStore) -> None:
 async def test_a_class_c_call_that_ran_and_failed_was_not_refused(
     store: AuditStore, error_code: str, status: str
 ) -> None:
-    """TD-5497: an approved fetch that meets a 404 is a failure, not a refusal."""
+    """TD-5501: an approved fetch that meets a 404 is a failure, not a refusal."""
     session = Session("/tmp/ws")
     writer = AuditWriter(store)
     writer.start()

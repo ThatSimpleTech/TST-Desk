@@ -1,4 +1,4 @@
-"""A batch edit does what it can and says what it couldn't (TD-5493).
+"""A batch edit does what it can and says what it couldn't (TD-5497).
 
 One wrong snippet used to throw away every right one beside it, and the
 answer didn't say where the text it was looking for might be.

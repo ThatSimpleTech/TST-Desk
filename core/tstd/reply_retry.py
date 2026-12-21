@@ -22,7 +22,7 @@ first reply and says which setting to raise. A reply that stopped at the
 cap inside a tool call gets the same one retry (TD-5461): the call is the
 front of a JSON object and cannot run.
 
-A reply cut there in plain text is not withdrawn (TD-5498): the text is
+A reply cut there in plain text is not withdrawn (TD-5502): the text is
 kept, and the model gets one more call to go on from it, at the larger cap
 when the window has room (:func:`goes_on`). A reply cut again right after
 that is the turn's reply.
@@ -177,7 +177,7 @@ def answered(result: StreamResult) -> bool:
 
 
 def text_cut(content: str, finish_reason: str | None) -> bool:
-    """True for a reply that stopped at the output cap with text (TD-5498).
+    """True for a reply that stopped at the output cap with text (TD-5502).
 
     Only for a reply with no tool call: one with a call goes on by itself.
     """
@@ -185,7 +185,7 @@ def text_cut(content: str, finish_reason: str | None) -> bool:
 
 
 def goes_on(retry: ProviderRetryConfig, *, went_on: bool) -> bool:
-    """Whether a reply cut in plain text gets its go-on call (TD-5498).
+    """Whether a reply cut in plain text gets its go-on call (TD-5502).
 
     One per cut-off reply, as for one that spent the cap thinking; *went_on*
     says this reply was that call. ``provider_retry.max_retries`` 0 turns

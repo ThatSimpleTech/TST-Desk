@@ -152,7 +152,7 @@ async def test_each_call_replaces_the_whole_list(tmp_path: Path) -> None:
 
 
 async def test_completed_is_saved_as_done(tmp_path: Path) -> None:
-    """TD-5494: the word most models know for it."""
+    """TD-5498: the word most models know for it."""
     env = _env(tmp_path)
     result = await env.call({"tasks": [{"content": "Fix it", "status": "completed"}]})
     assert result.output.startswith("Task list saved: all 1 done.")
@@ -469,7 +469,7 @@ async def test_a_list_rotated_out_by_a_long_step_survives_a_restart(tmp_path: Pa
         await _stop(second)
 
 
-# ── Overlong text is cut, not refused (TD-5494) ──────────────────────────
+# ── Overlong text is cut, not refused (TD-5498) ──────────────────────────
 
 
 async def test_an_overlong_field_is_saved_short_and_named(tmp_path: Path) -> None:

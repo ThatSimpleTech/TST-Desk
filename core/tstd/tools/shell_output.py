@@ -1,4 +1,4 @@
-"""What the model sees of a command's output (TD-5495).
+"""What the model sees of a command's output (TD-5499).
 
 The end of a test run or a build is where the answer is, so an output too
 long for the result keeps its start and its end, and the line between them

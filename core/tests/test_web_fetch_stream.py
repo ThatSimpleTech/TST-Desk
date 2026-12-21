@@ -1,5 +1,5 @@
 """web_fetch reads no more of a page than it may keep, and a slow name
-lookup holds up nobody else (TD-5501).
+lookup holds up nobody else (TD-5505).
 
 One link to a large file used to be read whole into the process that hosts
 every session, and one slow DNS server used to stop all of them.
@@ -180,7 +180,7 @@ async def test_a_page_packed_over_and_over_cannot_fill_the_memory(
 
 
 async def test_a_stream_that_unpacks_to_nothing_is_left(monkeypatch: pytest.MonkeyPatch) -> None:
-    """TD-5501: empty deflate blocks never reach a limit on the unpacked text."""
+    """TD-5505: empty deflate blocks never reach a limit on the unpacked text."""
     sent = 0
 
     class Blocks(httpx.AsyncByteStream):

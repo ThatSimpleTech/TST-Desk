@@ -1,4 +1,4 @@
-"""A key with a character no HTTP header takes (TD-5503).
+"""A key with a character no HTTP header takes (TD-5507).
 
 Saving one is refused with the character's place. One that is already in
 the keychain answers "this key isn't valid" before anything is sent,

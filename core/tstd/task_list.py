@@ -181,7 +181,7 @@ def item_from_call(task: dict[str, object]) -> TaskListItem:
     """One item as a ``task_list`` call sent it, each field on one line.
 
     A newline would break the numbered rendering. A field too long to hold is
-    cut (TD-5494): refusing the call lost the status changes in it, and
+    cut (TD-5498): refusing the call lost the status changes in it, and
     :func:`cut_text` tells the model which field it was. Raises
     ``ValidationError``, ``KeyError`` or ``TypeError`` for a bad item.
     """

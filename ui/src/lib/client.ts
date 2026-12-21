@@ -28,7 +28,7 @@ import { daemonWsUrl } from "./remote-connect";
  * text, packaged check of 0.5.13), session_job_source and autonomy_start
  * (TD-5416: the same, found in review of that fix), replay_done
  * (TD-5411), whose seq is the last one replayed: already seen, and
- * user_message_accepted (TD-5504).
+ * user_message_accepted (TD-5508).
  *
  * core/tests/test_connection_scoped.py walks every event the daemon sends
  * with a fixed seq and fails on one that names a chat but is not here.
@@ -141,7 +141,7 @@ const KNOWN_EVENT_TYPES = new Set([
   "usage_report", // TD-1706: was missing; the usage panel never loaded
   "folder_trust_local", // TD-5401
   "replay_done", // TD-5411
-  "user_message_accepted", // TD-5504
+  "user_message_accepted", // TD-5508
   "data_backup_plan", // TD-5399
   "data_backup_done", // TD-5399
   "usage_exported", // TD-1706
@@ -353,7 +353,7 @@ export class ProtocolClient {
     // with nothing ever streaming back — the silent stall of 2026-08-14.
     // Attach on the same socket first; the daemon processes frames in order,
     // so the attach (and its replay) lands before the message is enqueued.
-    // TD-5504 passes false to send an unconfirmed message of a chat that is
+    // TD-5508 passes false to send an unconfirmed message of a chat that is
     // not open again: nothing shows its stream, and the daemon answers the
     // send itself on this socket.
     if (attachFirst && msg.type === "user_message" && !this.attachedSessions.has(msg.session_id)) {

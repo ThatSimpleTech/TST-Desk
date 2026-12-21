@@ -262,7 +262,7 @@ def _policy(raw: Any, worker: str) -> tuple[WorkerPolicyRule, ...]:
     for entry in raw:
         if not isinstance(entry, dict) or not isinstance(entry.get("tool"), str):
             raise WorkerDefinitionError("each policy rule needs a tool")
-        # As in the workspace's own policy (TD-5502): a misspelled ``args``
+        # As in the workspace's own policy (TD-5506): a misspelled ``args``
         # would leave the rule covering every call of the tool.
         unknown = [str(key) for key in entry if key not in ("tool", "args", "effect")]
         if unknown:

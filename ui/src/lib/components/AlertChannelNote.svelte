@@ -1,5 +1,5 @@
 <script lang="ts">
-	// Beside a button that starts unattended work (TD-5503): says when no
+	// Beside a button that starts unattended work (TD-5507): says when no
 	// alert channel is on, and opens the one the window can set up, which has
 	// its own "Send test email". It never holds the start back.
 	import { sendToDaemon } from '../connection-status.svelte.js';

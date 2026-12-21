@@ -86,7 +86,7 @@ FS_READ_MAX_IMAGE_BYTES = DEFAULT_MAX_FILE_BYTES
 
 
 def _read_failed(why: str) -> HandlerRefusal:
-    """The file could not be read: an error result, not a page of text (TD-5497)."""
+    """The file could not be read: an error result, not a page of text (TD-5501)."""
     return HandlerRefusal("read_failed", f"Error: {why}")
 
 
@@ -345,7 +345,7 @@ def _list_dir(
     Respects the manifest's ignore rules (``node_modules``, ``__pycache__``,
     ``.venv``, ``.git``) unless *include_ignored* is True (which still skips
     ``.git``). Output is one relative path per line, a folder's with a
-    trailing ``/`` (TD-5497); "(no matches)" when nothing matches.
+    trailing ``/`` (TD-5501); "(no matches)" when nothing matches.
 
     *pattern* uses the shared glob dialect (TD-5102): a pattern with a
     ``/`` or ``**`` such as ``src/**/*.ts`` matches the path from *root*

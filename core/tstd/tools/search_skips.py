@@ -1,4 +1,4 @@
-"""What a search did not look into, so "no matches" is never taken as proof (TD-5497).
+"""What a search did not look into, so "no matches" is never taken as proof (TD-5501).
 
 ``fs_grep`` leaves some files out: big ones, binary ones, ignored ones. It
 used to say nothing about it, and a search of a 3 MB log for an error that is

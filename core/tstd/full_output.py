@@ -1,4 +1,4 @@
-"""A command's full output, kept in the chat's scratch folder (TD-5495).
+"""A command's full output, kept in the chat's scratch folder (TD-5499).
 
 A tool result holds a few thousand characters, so a long output reaches the
 model with its middle left out. All of it goes to a file under

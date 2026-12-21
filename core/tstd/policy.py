@@ -59,7 +59,7 @@ class PolicyRule(BaseModel):
             ``"**"`` (the default) matches any call of the tool.
         effect: What the policy allows without asking.
 
-    Unknown keys are refused (TD-5502): with ``match:`` for ``args:`` the rule
+    Unknown keys are refused (TD-5506): with ``match:`` for ``args:`` the rule
     kept the default ``args`` and covered every call of the tool.
     """
 
@@ -74,7 +74,7 @@ class PolicyConfig(BaseModel):
     """The ``policy:`` section of ``.tst/config.yaml``.
 
     Unknown keys are refused, as in ``boundary``: ``rule:`` for ``rules:``
-    dropped a ``never`` rule without a word (TD-5502).
+    dropped a ``never`` rule without a word (TD-5506).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -535,7 +535,7 @@ def load_policy(workspace: str | Path) -> PolicyConfig:
 
 
 class UnknownPolicyKey(ConfigError):
-    """The ``policy:`` section has a key TST Desk does not read (TD-5502).
+    """The ``policy:`` section has a key TST Desk does not read (TD-5506).
 
     Attributes:
         kept: What still holds: the section's ``ask`` and ``never`` rules.

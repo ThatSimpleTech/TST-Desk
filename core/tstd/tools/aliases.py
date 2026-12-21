@@ -1,4 +1,4 @@
-"""The names models use for our tools and arguments (TD-5494).
+"""The names models use for our tools and arguments (TD-5498).
 
 Models learn other tools' names, so ``read``, ``bash`` or ``todo_write`` comes
 back for ``fs_read``, ``shell`` or ``task_list``, and ``file_path`` for

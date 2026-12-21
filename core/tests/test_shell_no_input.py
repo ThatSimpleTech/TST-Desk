@@ -1,4 +1,4 @@
-"""TD-5499: a command gets no input, and the tool says how commands run.
+"""TD-5503: a command gets no input, and the tool says how commands run.
 
 A command used to share the engine's own input. Started from a terminal or by
 the app, that input stays open and silent, so ``read x`` or a "Proceed? [y/N]"

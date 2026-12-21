@@ -13,7 +13,7 @@ export interface HubIdentity {
   machineId: string | null;
   /** The daemon's computer name, for "<hub>" sections and copy. */
   desktopName: string | null;
-  /** It confirms a message that carries an id, and drops a copy (TD-5504). */
+  /** It confirms a message that carries an id, and drops a copy (TD-5508). */
   messageIds: boolean;
 }
 

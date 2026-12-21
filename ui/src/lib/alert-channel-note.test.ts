@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 //
-// TD-5503 (LEAD-06): before unattended work starts, the window says when no
+// TD-5507 (LEAD-06): before unattended work starts, the window says when no
 // alert channel is on and offers to set one up. The engine names the
 // channels in `setup_state`; an engine that says nothing gets no note. The
 // note never holds the start back.

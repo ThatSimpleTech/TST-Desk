@@ -1,4 +1,4 @@
-// The files of an unconfirmed message, kept through a page reload (TD-5504).
+// The files of an unconfirmed message, kept through a page reload (TD-5508).
 //
 // Up to 12 MB a message, more than localStorage takes, so they go to
 // IndexedDB under the message's id and leave it when the message is

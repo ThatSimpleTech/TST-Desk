@@ -287,7 +287,7 @@ class TestPersistence:
     def test_a_misspelled_key_is_an_error_naming_it(
         self, tmp_path: Path, body: str, key: str
     ) -> None:
-        """TD-5502: it once turned a narrow permission into one for everything."""
+        """TD-5506: it once turned a narrow permission into one for everything."""
         config_path = tmp_path / ".tst" / "config.yaml"
         config_path.parent.mkdir(parents=True)
         config_path.write_text(f"policy:\n  {body}\n", encoding="utf-8")
@@ -323,7 +323,7 @@ class TestPersistence:
     def test_a_misspelled_key_leaves_the_other_never_and_ask_rules_holding(
         self, tmp_path: Path
     ) -> None:
-        """TD-5502: one typo must not lift the limits the person did write."""
+        """TD-5506: one typo must not lift the limits the person did write."""
         session = Session(str(tmp_path))
         config_path = tmp_path / ".tst" / "config.yaml"
         config_path.parent.mkdir(parents=True)

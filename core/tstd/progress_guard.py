@@ -5,7 +5,7 @@ results ``IDENTICAL_ROUNDS`` times in a row. The model then gets a note:
 it has made the same call that many times and got the same result, so
 change approach. The turn goes on. A successful ``fs_write`` or
 ``fs_edit``, any different batch, or a result that changed clears the
-streak (TD-5500). So does a batch that polls a background job or worker
+streak (TD-5504). So does a batch that polls a background job or worker
 still running: a quiet build answers every poll the same, and waiting for
 it is not a loop.
 
@@ -85,7 +85,7 @@ def tool_note(
 
 
 def polls_running(session: Session, name: str, arguments: Mapping[str, Any]) -> bool:
-    """Whether the call read a job or worker of *session* that is still running (TD-5500).
+    """Whether the call read a job or worker of *session* that is still running (TD-5504).
 
     With no id the call lists them all, and one still running is enough.
     """

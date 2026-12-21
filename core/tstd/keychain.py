@@ -310,7 +310,7 @@ def _reject_api_key_value(secret: str) -> None:
     A real key can be all hex, so the read path must not decode it. An
     empty or whitespace-only value would leave the provider as
     ``Authorization: Bearer ``. The message names the character's place
-    (TD-5503) and never includes the secret, not even that character.
+    (TD-5507) and never includes the secret, not even that character.
     """
     position = _unprintable_position(secret)
     if position is not None and secret[position - 1] in "\n\x00":
@@ -339,7 +339,7 @@ def unsendable_key_position(key: str) -> int | None:
 
     A key goes out as ``Authorization: Bearer <key>``. httpx raises a codec
     error for a character outside ASCII and, for a trailing space, an error
-    whose text quotes the whole header (TD-5503). Callers ask first.
+    whose text quotes the whole header (TD-5507). Callers ask first.
     """
     position = _unprintable_position(key)
     if position is None and key.endswith(" "):
@@ -409,7 +409,7 @@ def check_api_key(api_key: str) -> None:
     """Raise what :func:`store_api_key` would for a key it cannot keep.
 
     For a caller that writes something else first, a catalog row say, and
-    must not leave it behind for a key that is then refused (TD-5503).
+    must not leave it behind for a key that is then refused (TD-5507).
     """
     _reject_api_key_value(api_key)
     position = unsendable_key_position(api_key)

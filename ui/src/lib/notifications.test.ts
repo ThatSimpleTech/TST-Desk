@@ -292,14 +292,14 @@ describe("notification routing", () => {
     expect(toasts[0].title).not.toContain("daemon_draining");
   });
 
-  it("a saved key no header can carry says so and where to fix it (TD-5503)", () => {
+  it("a saved key no header can carry says so and where to fix it (TD-5507)", () => {
     notifyEvent(turnComplete("invalid_api_key"));
     expect(banners).toHaveLength(1);
     expect(banners[0].title).toBe("This key isn't valid");
     expect(banners[0].body).toContain("Settings → API keys");
   });
 
-  it("a chat whose loop died shows the failed session once, not twice (TD-5503)", () => {
+  it("a chat whose loop died shows the failed session once, not twice (TD-5507)", () => {
     notifyEvent(turnComplete("loop_crashed"));
     expect(toasts).toHaveLength(0);
     expect(banners).toHaveLength(0);

@@ -1,4 +1,4 @@
-"""A paused chat tells the person, once per channel (TD-5503).
+"""A paused chat tells the person, once per channel (TD-5507).
 
 The four webhook channels and email read one mapping. A pause a person
 must lift is one alert that carries the reason; a Stop they clicked is

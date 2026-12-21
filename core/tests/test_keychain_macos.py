@@ -210,7 +210,7 @@ class TestInteractiveWrite:
         """``security -w`` prints these as hex. Do not store them."""
         with pytest.raises(KeychainError, match="printable ASCII") as exc:
             keychain_macos.interactive_add_payload("tst-tower", secret, _SERVICE)
-        # TD-5503: which character, by place, and never the key itself.
+        # TD-5507: which character, by place, and never the key itself.
         place = next(n for n, ch in enumerate(secret, start=1) if not " " <= ch <= "~")
         assert f"position {place} " in str(exc.value)
         assert secret not in str(exc.value)

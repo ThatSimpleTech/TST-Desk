@@ -124,7 +124,7 @@ export function createBranchSnaps(): BranchSnaps {
       // The row now stands for the fork's turn, not the one it was stamped
       // with, nor the saved message it was restored from. Unstamped, the
       // fork's user_turn adopts it instead of adding a second copy of the
-      // same message (TD-5201: a restored row refused it; TD-5504: so did
+      // same message (TD-5201: a restored row refused it; TD-5508: so did
       // one that kept the id the first message was sent with).
       row.turnId = undefined;
       row.sentId = undefined;

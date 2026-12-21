@@ -68,7 +68,7 @@ let unsubscribe: (() => void) | null = null;
 let unsubscribeResume: (() => void) | null = null;
 let unsubscribeState: (() => void) | null = null;
 
-/** localStorage tells every window but the one that wrote (TD-5504). */
+/** localStorage tells every window but the one that wrote (TD-5508). */
 function onStorage(event: StorageEvent): void {
   if (event.key?.startsWith(OUTBOX_KEY_PREFIX) === true) store.outboxChanged();
 }
@@ -86,7 +86,7 @@ export function initChat(): void {
   });
   window.addEventListener("storage", onStorage);
   // The socket can be up already: what an earlier page left unconfirmed goes
-  // out now (TD-5504), not at the next reconnect.
+  // out now (TD-5508), not at the next reconnect.
   if (ws.state === "connected") store.reconnected();
   store.refreshSessions();
 }

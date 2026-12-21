@@ -1,4 +1,4 @@
-"""Seal a turn a restart or a crash cut in half (TD-5018, TD-5503).
+"""Seal a turn a restart or a crash cut in half (TD-5018, TD-5507).
 
 A daemon that dies mid-turn leaves a log whose last ``user_turn`` has no
 ``turn_complete`` after it, and often a conversation whose last
@@ -34,7 +34,7 @@ CUT_BY_RESTART = (
     "check before running it again."
 )
 INTERRUPTED_BY_RESTART = "interrupted_by_restart"
-# The loop itself raised, so it never reported the turn it was in (TD-5503).
+# The loop itself raised, so it never reported the turn it was in (TD-5507).
 LOOP_CRASHED = "loop_crashed"
 # The result a review a restart cut off gets (TD-5158).
 REVIEW_CUT_BY_RESTART = "Not reviewed: TST Desk restarted during the review."
@@ -55,7 +55,7 @@ def open_turn(events: Sequence[DaemonEvent]) -> bool:
 def crashed_turn(
     events: Sequence[DaemonEvent], *, session_id: str, tier: TierName, now: float
 ) -> TurnComplete | None:
-    """The ``turn_complete`` of a turn whose loop raised, or ``None`` (TD-5503).
+    """The ``turn_complete`` of a turn whose loop raised, or ``None`` (TD-5507).
 
     Alerts and the scheduler learn that a turn failed from this event, and a
     loop that raised never wrote it. ``None`` when the turn already ended in

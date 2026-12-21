@@ -2,7 +2,7 @@
 
 Writes are atomic — a temp file in the target's directory plus
 ``os.replace`` — so a failed write never leaves a partial file behind.
-The file keeps its permission bits and its line endings (TD-5492).
+The file keeps its permission bits and its line endings (TD-5496).
 Handlers consume paths the boundary guard (TD-602) has already
 canonicalized and checked, and fail loudly by raising: dispatch turns
 the exception into a structured ``handler_error`` result, which also
@@ -36,7 +36,7 @@ def _atomic_write(target: Path, content: str) -> None:
     created as needed.  On any failure the temp file is removed and the
     previous target is left untouched.  Line endings are written as they
     are in *content*, and a file that was there keeps its permission bits
-    (TD-5492).
+    (TD-5496).
     """
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
@@ -194,11 +194,11 @@ def apply_edits(content: str, edits: list[Edit], where: str) -> tuple[str, list[
     """*content* after *edits*, in order, and what became of each.
 
     Each edit sees the text the one before it left. One that cannot apply is
-    left out and the rest still go in (TD-5493): its place in the list
+    left out and the rest still go in (TD-5497): its place in the list
     holds a :class:`Missed` instead of the number of places changed. When
     none can apply it is an error, so the caller writes nothing. Edits match
     whatever line endings *content* uses, and lines they don't touch keep
-    theirs (TD-5492).
+    theirs (TD-5496).
     """
     before = text = EndedText.of(content)
     done: list[int | Missed] = []
@@ -309,6 +309,6 @@ async def fs_edit(
 ) -> str:
     """Exact string replacement in one file (TD-604): one, every occurrence
     of one, or several in order (TD-5270), where the ones that match are
-    written and the answer names the others (TD-5493)."""
+    written and the answer names the others (TD-5497)."""
     wanted = edits_from_arguments(old_string, new_string, replace_all, edits)
     return await asyncio.to_thread(_fs_edit, Path(path), wanted, session)

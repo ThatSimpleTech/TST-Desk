@@ -1,4 +1,4 @@
-"""Where the text an ``fs_edit`` could not find probably is (TD-5493).
+"""Where the text an ``fs_edit`` could not find probably is (TD-5497).
 
 A target that isn't in the file is nearly always a small slip: other
 indentation, a line number copied from ``fs_read``, a word that has changed

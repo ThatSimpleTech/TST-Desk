@@ -167,7 +167,7 @@ policy:
 
 
 def test_a_workspaces_rules_close_when_a_newer_version_wrote_them(tmp_path: Path) -> None:
-    # TD-5502: a rule's unknown key is an error, but a newer version's must
+    # TD-5506: a rule's unknown key is an error, but a newer version's must
     # not cost the workspace its ask and never rules. Its auto rules go: the
     # key may be what narrowed them.
     path = tmp_path / ".tst" / "config.yaml"

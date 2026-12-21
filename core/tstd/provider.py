@@ -72,7 +72,7 @@ def asks_for_reasoning(status_code: int, *texts: str) -> bool:
 
 
 # The saved key has a character no HTTP header takes, so nothing was sent
-# (TD-5503). Not ``auth_failed``: no server has seen it.
+# (TD-5507). Not ``auth_failed``: no server has seen it.
 INVALID_API_KEY = "invalid_api_key"
 
 _NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})

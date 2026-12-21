@@ -53,7 +53,7 @@ def _ls(output: str = "a.txt") -> list[ToolNote]:
 
 
 async def test_a_long_output_saved_again_is_still_the_same_result(tmp_path: Path) -> None:
-    """TD-5495: each run saves to a new file, and its name is no news."""
+    """TD-5499: each run saves to a new file, and its name is no news."""
     session, shell = Session(str(tmp_path)), make_shell_dispatcher(tmp_path)
     arguments = {"command": f'"{sys.executable}" -c "print(8 * chr(120) * 9000)"'}
     outputs = [await shell.dispatch(f"c{n}", "shell", arguments, session) for n in range(2)]
@@ -94,7 +94,7 @@ class TestGuardRules:
         assert guard.before_model_call() == "proceed"
 
     def test_a_changing_result_is_not_a_repeat(self) -> None:
-        """TD-5500: the same call that shows something new each time is going somewhere."""
+        """TD-5504: the same call that shows something new each time is going somewhere."""
         guard = ProgressGuard()
         for i in range(LONG_RUN):
             guard.note_tools(_ls(output=f"build {i}% done"))
@@ -110,7 +110,7 @@ class TestGuardRules:
         assert _gates(guard, IDENTICAL_ROUNDS)[-1] == "warn"
 
     def test_a_poll_of_something_running_is_never_counted(self) -> None:
-        """TD-5500: a quiet build answers every poll with the same empty output."""
+        """TD-5504: a quiet build answers every poll with the same empty output."""
         guard = ProgressGuard()
         poll = tool_note(
             "shell_job_output", {"job_id": "job-1"}, status="success", output="(none)", waiting=True
@@ -123,7 +123,7 @@ class TestGuardRules:
                 assert guard.identical_streak == 0
 
     def test_a_sleep_before_each_poll_is_waiting_too(self) -> None:
-        """TD-5500: ``sleep 60`` and then a poll, in one batch or in two."""
+        """TD-5504: ``sleep 60`` and then a poll, in one batch or in two."""
         guard = ProgressGuard()
         sleep = tool_note("shell", {"command": "sleep 60"}, status="success", output="exit code: 0")
         poll = tool_note(
@@ -414,7 +414,7 @@ class TestLoop:
         await runner.cancel()
 
     async def test_waiting_on_a_quiet_job_is_never_paused(self, tmp_path: Path) -> None:
-        """TD-5500: forty polls of a running build and of a worker, all with the same answer."""
+        """TD-5504: forty polls of a running build and of a worker, all with the same answer."""
         polls = 40
         session, dispatcher = make_echo_session(tmp_path, session_boundary())
         register_shell_job_tools(dispatcher.registry)
@@ -460,7 +460,7 @@ class TestLoop:
         await runner.cancel()
 
     async def test_a_poll_that_is_refused_is_not_waiting(self, tmp_path: Path) -> None:
-        """TD-5500: a call that fails the same way each time shows nothing of the job."""
+        """TD-5504: a call that fails the same way each time shows nothing of the job."""
         session, dispatcher = make_echo_session(tmp_path, session_boundary())
         register_shell_job_tools(dispatcher.registry)
         dispatcher.register_handler("shell_job_output", shell_job_output)

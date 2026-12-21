@@ -61,14 +61,14 @@ export function checkpointNoticeCopy(code: string, message: string): NoticeSpec 
 // ── Turn failures (turn_complete.failed + error_code) ────────────────────
 
 const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
-	// TD-5503: the saved key has a character no HTTP header takes, so nothing
+	// TD-5507: the saved key has a character no HTTP header takes, so nothing
 	// was sent. The chat's own line names the character's position.
 	invalid_api_key: {
 		severity: "banner",
 		title: "This key isn't valid",
 		body: "The saved API key has a character that can't be sent to a server. Copy the key again and save it in Settings → API keys.",
 	},
-	// TD-5503: the chat's loop raised. The failed session's own banner follows
+	// TD-5507: the chat's loop raised. The failed session's own banner follows
 	// and says why, so the window shows that one only (turnFailureCopy).
 	loop_crashed: {
 		severity: "banner",

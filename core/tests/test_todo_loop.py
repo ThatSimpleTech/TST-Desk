@@ -886,7 +886,7 @@ async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:
 
 
 async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Path) -> None:
-    """TD-5498: a round whose only check exits non-zero is asked once, naming the code."""
+    """TD-5502: a round whose only check exits non-zero is asked once, naming the code."""
     fails = _call("shell", command=_python("import sys; sys.exit(4)"))
     script = [
         _list(("Header", "done")),
@@ -937,7 +937,7 @@ _POLL = _call("shell_job_output", job_id="job-1", wait_secs=10)
 async def test_punch_list_a_round_needs_a_check_that_passed(
     tmp_path: Path, checks: list[Script], note: str
 ) -> None:
-    """TD-5498: a check that did not end, or did not pass, leaves the round without one."""
+    """TD-5502: a check that did not end, or did not pass, leaves the round without one."""
     script = [_list(("Header", "done")), _say("All done."), *checks, _say("All good."), _quick(0)]
     session, _ = await _run(tmp_path, [*script, _say("Checked.")], review="punch_list")
     await wait_for_turn(session, 1)

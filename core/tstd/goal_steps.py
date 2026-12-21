@@ -34,7 +34,7 @@ to name the check run and what it showed, and takes "yes" only when a
 check (``todo_loop.is_check``: a command off the read-only list, or a
 browser or desktop tool) ran after the last edit. A command that exited
 non-zero is no such check, nor is one still running as a background job
-until ``shell_job_output`` shows it ended with 0 (TD-5498): the item
+until ``shell_job_output`` shows it ended with 0 (TD-5502): the item
 reopens with the exit code in its note. It does end the wait after a not
 sure, so the model can fix what the check found. When every edit since
 the last check was to a document, re-reading one of them is the check:
@@ -194,7 +194,7 @@ _LEAD = re.compile(
     re.IGNORECASE,
 )
 #: The word is the answer only when a comma, colon, dash, full stop or the
-#: line's end follows it (TD-5498): "No problem, the tests pass" is not a no.
+#: line's end follows it (TD-5502): "No problem, the tests pass" is not a no.
 #: A hyphen inside a word ("No-op") is not a dash.
 _WORD = re.compile(
     r"^(not\s+closer|closer|not\s+sure|unsure|yes|no)\b[\s*_`]*"
@@ -284,7 +284,7 @@ def _doc_path(name: str, arguments: Mapping[str, Any], root: Path | None) -> Pat
 
 def _took_effect(result: ToolResult) -> bool:
     """Whether the call did something: it succeeded, or it is a helper that was
-    cut off, whose edits so far are in the files (TD-5497)."""
+    cut off, whose edits so far are in the files (TD-5501)."""
     return result.status == "success" or result.error_code == STOPPED_CODE
 
 
@@ -319,7 +319,7 @@ class TurnGoalSteps:
         # An edit ran and no check has passed since: a "yes" per item needs one.
         self.unchecked = False
         # How the check that ran since that edit fell short, as the notes say
-        # it, or None when none ran (TD-5498).
+        # it, or None when none ran (TD-5502).
         self.shortfall: str | None = None
         # The background jobs that are checks begun since the last edit.
         self._shell_checks = ShellChecks(session)
@@ -513,7 +513,7 @@ class TurnGoalSteps:
         self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
     ) -> None:
         """Whether a check ran after the batch's last edit; only a check ends a wait for one."""
-        for name, arguments, result in ran:  # in the order they ran (TD-5496)
+        for name, arguments, result in ran:  # in the order they ran (TD-5500)
             if not _took_effect(result):
                 continue
             if name in EDIT_TOOLS:
@@ -535,7 +535,7 @@ class TurnGoalSteps:
                     self._checked(0)
 
     def _checked(self, code: int | None) -> None:
-        """A check ran and ended with *code*, or has not ended (None) (TD-5498).
+        """A check ran and ended with *code*, or has not ended (None) (TD-5502).
 
         The latest to end counts: tests that fail after a build that passed
         leave the edit unchecked again. One that has not ended says nothing
@@ -615,7 +615,7 @@ class TurnGoalSteps:
     ) -> None:
         names = list(self.pending_items)
         # TD-5481: per item, a yes needs a check run after the last edit,
-        # and one that passed (TD-5498).
+        # and one that passed (TD-5502).
         unchecked = answer == "closer" and not self.per_change and self.unchecked
         shortfall = self.shortfall if unchecked else None
         if unchecked:

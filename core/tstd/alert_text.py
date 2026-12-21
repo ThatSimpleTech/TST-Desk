@@ -1,4 +1,4 @@
-"""What an alert channel says about one event (TD-5503).
+"""What an alert channel says about one event (TD-5507).
 
 Slack, ntfy, Discord, Telegram and email all send this text, so a new
 reason to alert is added once and reaches every channel. ALWAYSON-11 was

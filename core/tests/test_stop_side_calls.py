@@ -220,7 +220,7 @@ async def test_stop_ends_a_web_fetch_question_waiting_on_the_worker() -> None:
 async def test_a_stopped_question_and_a_stopped_search_are_not_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """TD-5497: what the stop left out is told as a failed call, not as a result."""
+    """TD-5501: what the stop left out is told as a failed call, not as a result."""
     page = FetchedPage(url="https://a.test/", text="the answer is 42")
 
     async def fetched(*_args: object, **_kwargs: object) -> FetchedPage:

@@ -1,4 +1,4 @@
-"""Which alert channels are on, and the email one (TD-5503).
+"""Which alert channels are on, and the email one (TD-5507).
 
 The webhook channels post from their own ``notify`` modules. Email was
 only ever a scheduled job's report, so a paused chat never reached someone

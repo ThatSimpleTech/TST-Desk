@@ -182,7 +182,7 @@ async def test_a_call_cut_again_at_the_raised_cap_gets_the_note(tmp_path: Path) 
     assert session.reply_limits.learned == {}
 
 
-# ── Plain text cut at the cap (TD-5498) ─────────────────────────────────
+# ── Plain text cut at the cap (TD-5502) ─────────────────────────────────
 
 
 def _texts(session: Session) -> list[Any]:
@@ -199,7 +199,7 @@ _CUT_TEXT = Script(kind="stream", content="The plan is to first", finish_reason=
 async def test_cut_text_is_kept_and_the_model_goes_on_at_the_raised_cap(tmp_path: Path) -> None:
     session, mock = await _turns(tmp_path, [_CUT_TEXT, _ECHO, _DONE], ["write it up"])
 
-    # Before TD-5498 the turn ended, complete, at "The plan is to first".
+    # Before TD-5502 the turn ended, complete, at "The plan is to first".
     assert _caps(mock) == [_CAP, _RAISED, _RAISED]
     assert _of(session, AssistantRetract) == []
     assert _texts(session) == ["The plan is to first", None, "Done."]

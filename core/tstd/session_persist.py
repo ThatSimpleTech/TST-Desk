@@ -35,7 +35,7 @@ _TAIL_BYTES = 64 * 1024
 _CONVERSATION = "conversation.json"
 # Messages the daemon accepted that no turn has started yet (TD-5155).
 _QUEUED = "queued.json"
-# The ids of the messages the daemon accepted, one a line (TD-5504).
+# The ids of the messages the daemon accepted, one a line (TD-5508).
 _ACCEPTED = "accepted_ids.txt"
 # MCP tools ``tool_search`` loaded (TD-5127). The conversation alone loses
 # them: compaction folds the calls that used them into a summary.
@@ -432,7 +432,7 @@ class SessionPersist:
         return [row for row in raw if isinstance(row, dict)]
 
     def append_accepted(self, session_id: str, message_id: str) -> None:
-        """Add one accepted message's id to the session's file (TD-5504).
+        """Add one accepted message's id to the session's file (TD-5508).
 
         The newline goes first, so a line a crash cut short stays a line of
         its own and spoils no other id.
@@ -452,7 +452,7 @@ class SessionPersist:
                 os.close(fd)
 
     def load_accepted(self, session_id: str) -> list[str]:
-        """The accepted messages' ids on disk, or [] when there are none (TD-5504)."""
+        """The accepted messages' ids on disk, or [] when there are none (TD-5508)."""
         path = self.dir_for(session_id) / _ACCEPTED
         try:
             return path.read_text(encoding="utf-8", errors="replace").split()

@@ -110,7 +110,7 @@ async def _client_for(factory: Callable[..., Awaitable[Any]], cfg: TierConfig) -
 
 
 def _no_worker(reason: str) -> HandlerRefusal:
-    """No answer came: web_fetch's result is an error, not the answer (TD-5497)."""
+    """No answer came: web_fetch's result is an error, not the answer (TD-5501)."""
     return HandlerRefusal(
         "web_fetch_failed",
         f"Error: {reason}, so the page could not be read with a question. "

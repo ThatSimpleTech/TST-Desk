@@ -99,7 +99,7 @@ PUNCH_RUN_CHECKS = (
     "Then add an item for any problem, or give your final reply."
 )
 
-#: ``punch_list``: the round's checks did not pass, by exit code (TD-5498).
+#: ``punch_list``: the round's checks did not pass, by exit code (TD-5502).
 PUNCH_CHECKS_FAILED = (
     f"{NOTE_PREFIX} No check this review round ran has passed: the last one exited with code "
     "{code}. Fix what it found and run it again, or add an item for the problem. If it cannot "

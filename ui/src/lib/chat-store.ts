@@ -86,7 +86,7 @@ export interface ChatState {
    *  its files and the reason, shown under the composer. The composer takes
    *  it and sets this back to null. */
   refusedSend: RefusedSend | null;
-  /** TD-5504: a message of this chat went out and the daemon has not said it
+  /** TD-5508: a message of this chat went out and the daemon has not said it
    *  has it. Nothing is working on it, so the pane must not say so. */
   undelivered: boolean;
   /** An after-write review is running (TD-5158): `verify_started` with no
@@ -108,12 +108,12 @@ export interface RefusedSend {
 
 export interface ChatDeps {
   send(msg: ClientMessageUnion): boolean;
-  /** Send an unconfirmed message again (TD-5504), without attaching its
+  /** Send an unconfirmed message again (TD-5508), without attaching its
    *  chat. Defaults to `send`. */
   resend?(msg: UserMessage | SetPlan): boolean;
-  /** The daemon said it confirms message ids (TD-5504). Defaults to no. */
+  /** The daemon said it confirms message ids (TD-5508). Defaults to no. */
   engineKnowsIds?(): boolean;
-  /** Messages sent and not confirmed (TD-5504). Defaults to this window's
+  /** Messages sent and not confirmed (TD-5508). Defaults to this window's
    *  storage. */
   outbox?: MessageOutbox;
   attach(sessionId: string): void;
@@ -137,7 +137,7 @@ export interface ChatStore {
   /** Send, or queue while a turn holds the loop. Attachments ride along
    *  either way; the daemon vets them and refuses the whole message if any
    *  one fails its caps or its text test (TD-1709). `plan` says the text
-   *  was given with `/plan`, whose switch the caller sent first (TD-5504). */
+   *  was given with `/plan`, whose switch the caller sent first (TD-5508). */
   sendUserMessage(text: string, attachments?: readonly NewAttachment[], plan?: boolean): boolean;
   retryLastUserMessage(): boolean;
   /** Pick up a turn a restart cut off (TD-5019): an ordinary "Continue"
@@ -166,7 +166,7 @@ export interface ChatStore {
    *  restarted hub lists no other computer's rows until its links report,
    *  so a followed remote session is held until a list names it (TD-5015). */
   reconnected(): void;
-  /** Another window changed the stored unconfirmed messages (TD-5504). */
+  /** Another window changed the stored unconfirmed messages (TD-5508). */
   outboxChanged(): void;
   refreshSessions(): boolean;
   /** Hand one queued row to the daemon now, ahead of the rows before it
@@ -255,7 +255,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     nextId += 1;
     return `m${nextId}`;
   }
-  // TD-5504: what the daemon has not confirmed, and sending it again.
+  // TD-5508: what the daemon has not confirmed, and sending it again.
   const delivery = createDelivery({
     state,
     outbox: deps.outbox ?? createMessageOutbox(),

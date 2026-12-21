@@ -181,7 +181,7 @@ export function resetSessions(): void {
 const deleting = new Set<string>();
 
 /** A delete went out. The daemon may refuse it, so what is unconfirmed in
- *  the chat goes only once the list comes back without it (TD-5504). */
+ *  the chat goes only once the list comes back without it (TD-5508). */
 export function noteDeleting(sessionId: string): void {
 	deleting.add(sessionId);
 }

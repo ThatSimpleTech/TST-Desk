@@ -103,7 +103,7 @@ export function nextUserIndex(state: ChatState): number | undefined {
   return state.userTurnBase;
 }
 
-/** Sent from here and not in the engine's record yet (TD-5504). */
+/** Sent from here and not in the engine's record yet (TD-5508). */
 export function unconfirmed(row: ChatMessage): boolean {
   return row.sentId !== undefined && row.turnId === undefined;
 }
