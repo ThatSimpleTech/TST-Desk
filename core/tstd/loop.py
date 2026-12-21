@@ -2675,7 +2675,9 @@ async def agent_loop(
         stop_check = TurnStopCheck(session, tool_dispatcher, _worker_completion)
         # TD-5459: the todo list drives the turn: asked for, pinned to each
         # request, sent back to when the model stops early, then reviewed.
-        todo = TurnTodoLoop(session, config.loop.enforcement, config.loop.review)
+        todo = TurnTodoLoop(
+            session, config.loop.enforcement, config.loop.review, config.loop.review_rounds
+        )
         session.todo_loop = todo
         # TD-5466: the goal comes first, and the work is compared with it,
         # once per item or after every change (TD-5481).
@@ -3578,7 +3580,8 @@ async def agent_loop(
             if await steps.at_turn_end(messages) == "retry":
                 continue
             # TD-5459: open items send the model back; a finished list
-            # starts a review round; only a round that changed nothing ends.
+            # starts a review round; a round that changed nothing, or the last
+            # one loop.review_rounds allows, ends it.
             todo_end = await todo.at_turn_end(messages)
             if todo_end == "pause":
                 await todo.on_pause()

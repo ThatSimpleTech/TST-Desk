@@ -3732,6 +3732,7 @@ export type TodoLoopKind =
   | "sent_back"
   | "review_started"
   | "review_clean"
+  | "review_limit"
   | "paused"
   | "goal_set"
   | "goal_changed";

@@ -82,8 +82,9 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "ModelConfig.loop": "How a long turn is held to its plan and goal.",
     "LoopConfig.enforcement": (
         "enforce: the agent writes its todo list (and goal) first, works it to the end and "
-        "reviews it until a round finds nothing. remind: a one-line reminder when there is "
-        "no list or it goes stale; nothing is blocked. off: the todo list tool is offered, "
+        "reviews it until a round finds nothing (or review_rounds have run). remind: a "
+        "one-line reminder when there is no list or it goes stale; nothing is blocked. "
+        "off: the todo list tool is offered, "
         "nothing more. end_check: list and goal required, and the work is checked once "
         "before the turn ends."
     ),
@@ -93,6 +94,10 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
         "work: close-ups and measured gaps for visual and 3D work, tests for code, a real run "
         "for apps. Reading files does not count as a check. basic: the review from before this "
         "setting. Used by enforce and end_check."
+    ),
+    "LoopConfig.review_rounds": (
+        "The most review rounds a turn gets: after that many the turn ends, even when the "
+        "last round still changed files. 0 means no limit."
     ),
     "ModelConfig.tools": "Which tools go in every request to the model.",
     "ToolsConfig.core_set": (
