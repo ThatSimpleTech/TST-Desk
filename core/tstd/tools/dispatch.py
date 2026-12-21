@@ -70,6 +70,7 @@ from .results import (
     ToolImage,
     ToolResult,
     ValidationError,
+    result_cap,
     truncate_output,
 )
 from .typed_text import mask_typed_text
@@ -797,7 +798,8 @@ class ToolDispatcher:
 
         transcript: tuple[WorkerStep, ...] = ()
         try:
-            returned = await handler(session=session, tool_call_id=tool_call_id, **arguments)
+            with result_cap(self.max_result_chars):
+                returned = await handler(session=session, tool_call_id=tool_call_id, **arguments)
         except (HandlerRefusal, DesktopError) as e:
             log.info(
                 "tool handler refused",
