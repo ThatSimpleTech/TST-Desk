@@ -318,6 +318,25 @@ class TestSessionRunner:
         await asyncio.sleep(0.05)
         assert s.state == "failed"
 
+    async def test_loop_that_raises_takes_its_helpers_with_it(self) -> None:
+        """TD-5503: they went on working, and spending, for a chat that was over."""
+        s = Session("/tmp/test")
+
+        async def failing_loop(sess: Session) -> None:
+            job = sess.workers.new(call_id="c", label="l", kind="worker", task="t", agent=None)
+            job.handle = asyncio.create_task(asyncio.sleep(60))
+            job.state = "running"
+            await asyncio.sleep(0)
+            raise ValueError("something went wrong")
+
+        runner = SessionRunner(s, loop_factory=failing_loop)
+        await runner.start()
+        await asyncio.sleep(0.05)
+        (job,) = s.workers._jobs.values()
+        assert (job.state, job.stopped) == ("stopped", "the turn failed")
+        assert job.handle is not None and job.handle.cancelled()
+        assert [e.type for e in s.event_log.all_events][-2:] == ["turn_complete", "session_state"]
+
     async def test_loop_that_raises_after_a_failed_turn_adds_no_second_one(self) -> None:
         s = Session("/tmp/test")
 

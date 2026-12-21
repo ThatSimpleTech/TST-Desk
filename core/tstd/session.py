@@ -2179,23 +2179,26 @@ class SessionRunner:
                 await self.session.set_state("failed", reason=str(e))
 
     async def _seal_crashed_turn(self) -> None:
-        """Log the failed ``turn_complete`` the loop did not live to write (TD-5503)."""
+        """Stop the turn's helpers and log its failed ``turn_complete`` (TD-5503).
+
+        A loop that raised did neither, and no helper outlives its turn.
+        """
         session = self.session
-        sealed = crashed_turn(
-            session.event_log.all_events,
-            session_id=session.id,
-            tier=session.router.active_tier if session.router is not None else "brain",
-            now=time.time(),
-        )
-        if sealed is None:
-            return
         try:
-            await session.event_log.add(sealed)
+            await session.workers.stop_all("the turn failed")
+            sealed = crashed_turn(
+                session.event_log.all_events,
+                session_id=session.id,
+                tier=session.router.active_tier if session.router is not None else "brain",
+                now=time.time(),
+            )
+            if sealed is not None:
+                await session.event_log.add(sealed)
         except Exception:
             # The log may be what broke the loop. The chat still has to be
             # marked failed.
             log.exception(
-                "could not log the failed turn",
+                "could not end the failed turn",
                 extra={"extra_fields": {"session_id": session.id}},
             )
 
