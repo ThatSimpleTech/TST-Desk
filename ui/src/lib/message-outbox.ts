@@ -255,3 +255,9 @@ export function createMessageOutbox(
     isStarted: (id) => entries.get(id)?.started === true,
   };
 }
+
+/** The person deleted a chat for good: what is still unconfirmed in it goes
+ *  too, files included. The chat's own store sees that at its next look. */
+export function forgetChat(sessionId: string, outbox: MessageOutbox = createMessageOutbox()): void {
+  for (const message of outbox.list(sessionId)) outbox.done(message.id);
+}

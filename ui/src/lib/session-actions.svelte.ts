@@ -19,6 +19,7 @@
 
 import { sendToDaemon } from "./connection-status.svelte.js";
 import { isBridged } from "./bridged-id";
+import { forgetChat } from "./message-outbox";
 import { openSessionWindow } from "./open-session-window";
 import { openScheduledFromSession } from "./scheduled.svelte.js";
 import { closeRowMenus, sessions } from "./sessions.svelte.js";
@@ -113,7 +114,10 @@ export function confirmDelete(): boolean {
 	const sessionId = sessions.confirmDeleteFor;
 	if (sessionId === null) return false;
 	const sent = sendToDaemon({ type: "delete_session", session_id: sessionId });
-	if (sent) sessions.confirmDeleteFor = null;
+	if (sent) {
+		sessions.confirmDeleteFor = null;
+		forgetChat(sessionId);
+	}
 	return sent;
 }
 

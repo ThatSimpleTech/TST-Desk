@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { FILES_NOT_KEPT, NOT_CONFIRMED, STOPPED_UNSENT } from "./chat-delivery";
 import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
-import { createMessageOutbox } from "./message-outbox";
+import { createMessageOutbox, forgetChat } from "./message-outbox";
 import type { FileShelf } from "./outbox-files";
 import type { NewAttachment } from "./attachments";
 import type { ClientMessageUnion, DaemonEventUnion, SetPlan, UserMessage } from "./protocol";
@@ -347,6 +347,22 @@ describe("a chat that is not open", () => {
     p.replayDone(true);
     expect(p.again).toHaveLength(2);
   });
+});
+
+it("goes with its chat, files too, when the person deletes the chat", () => {
+  const on = disk();
+  const p = opened(on);
+  p.store.sendUserMessage("in the deleted chat", [png]);
+  const other = opened(on, { ids: true }, "s2");
+  other.store.sendUserMessage("in another chat");
+  p.drop();
+
+  forgetChat("s1", createMessageOutbox(() => on.storage, on.shelf));
+
+  expect([...on.kv.values()].join()).not.toContain("in the deleted chat");
+  expect(on.files.size).toBe(0);
+  p.back();
+  expect(p.again.map((m) => m.content)).toEqual(["in another chat"]);
 });
 
 describe("an engine that knows nothing of ids", () => {
