@@ -12,10 +12,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import make_shell_dispatcher
-from tstd.config import LoopConfig, LoopEnforcement, LoopReview
+from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement, LoopReview
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.protocol import TaskListItem, TodoLoop
@@ -109,6 +110,7 @@ async def _run(
     seed: list[TaskListItem] | None = None,
     mode: LoopEnforcement = "enforce",
     review: LoopReview = "basic",
+    review_rounds: int = DEFAULT_REVIEW_ROUNDS,
 ) -> tuple[Session, MockProvider]:
     """Run one turn. The tests before ``loop.review`` (TD-5482) pin the review
     as it was, which ``basic`` keeps; the ``loop.review`` tests pass ``punch_list``."""
@@ -119,7 +121,8 @@ async def _run(
     mock = MockProvider(sequences={"test-brain": brain})
     router = TierRouter(lead_turns=80)
     router.set_plan(plan)
-    config = make_config().model_copy(update={"loop": LoopConfig(enforcement=mode, review=review)})
+    loop = LoopConfig(enforcement=mode, review=review, review_rounds=review_rounds)
+    config = make_config().model_copy(update={"loop": loop})
     await start_loop(session, router, mock, config, dispatcher.registry, dispatcher)
     await session.add_user_message(message)
     return session, mock
@@ -358,6 +361,55 @@ async def test_a_round_that_changes_the_work_starts_another(tmp_path: Path) -> N
         ("review_started", 2),
         ("review_clean", 2),
     ]
+
+
+def _rounds_that_keep_editing(clean_round: bool) -> list[Script]:
+    """Two review rounds that each change a file, then (optionally) one that does not."""
+    brain = [
+        _list(("Header", "done")),
+        _say("All done."),
+        _call("fs_write", path="header.html", content="<h1>a</h1>"),
+        _say("Tweaked the header."),
+        _call("fs_write", path="header.html", content="<h1>b</h1>"),
+        _say("Tweaked it again."),
+    ]
+    if clean_round:
+        brain += [_call("fs_list", path="."), _say("Nothing left to fix.")]
+    return brain
+
+
+async def test_the_last_review_round_allowed_ends_the_turn_though_it_changed_files(
+    tmp_path: Path,
+) -> None:
+    session, _ = await _run(tmp_path, _rounds_that_keep_editing(False), review_rounds=2)
+    await wait_for_turn(session, 1)
+
+    events = [e for e in session.event_log.all_events if isinstance(e, TodoLoop)]
+    assert [(e.kind, e.round) for e in events] == [
+        ("review_started", 1),
+        ("review_started", 2),
+        ("review_limit", 2),
+    ]
+    assert (tmp_path / "header.html").read_text() == "<h1>b</h1>"
+
+
+async def test_review_rounds_zero_means_no_count(tmp_path: Path) -> None:
+    session, _ = await _run(tmp_path, _rounds_that_keep_editing(True), review_rounds=0)
+    await wait_for_turn(session, 1)
+
+    events = [e for e in session.event_log.all_events if isinstance(e, TodoLoop)]
+    assert [(e.kind, e.round) for e in events] == [
+        ("review_started", 1),
+        ("review_started", 2),
+        ("review_started", 3),
+        ("review_clean", 3),
+    ]
+
+
+def test_review_rounds_defaults_to_five_and_cannot_be_negative() -> None:
+    assert LoopConfig().review_rounds == DEFAULT_REVIEW_ROUNDS == 5
+    with pytest.raises(ValidationError):
+        LoopConfig(review_rounds=-1)
 
 
 async def test_a_reopened_item_fixed_earns_another_round(tmp_path: Path) -> None:

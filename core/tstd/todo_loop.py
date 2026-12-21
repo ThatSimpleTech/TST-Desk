@@ -21,8 +21,11 @@ was looking. This module makes the list steer the turn:
   a delegate or a workflow) is followed by another once the list is
   finished again. A round that changed nothing ends the turn, whatever it
   did to the list or its scratch folder: a model may add an item for the
-  review itself, and write a new check script, every round. No count ends
-  the loop: the user's Stop does, or the pause above.
+  review itself, and write a new check script, every round. After
+  ``loop.review_rounds`` rounds (5 by default; 0 means no count) the turn
+  ends even when the last round changed the work: some models keep making
+  small edits round after round. The user's Stop, or the pause above, ends
+  it sooner.
 
 The loop acts only on a list the model wrote or changed this turn, so a
 later question in the same chat is not sent back to an old plan. Plan
@@ -60,7 +63,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from .config import LoopEnforcement, LoopReview
+from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
@@ -253,10 +256,13 @@ class TurnTodoLoop:
         session: Session,
         mode: LoopEnforcement = "enforce",
         review: LoopReview = "punch_list",
+        review_rounds: int = DEFAULT_REVIEW_ROUNDS,
     ) -> None:
         self.session = session
         self.mode: LoopEnforcement = mode
         self.review: LoopReview = review
+        # The most review rounds a turn gets; 0 means no count.
+        self.review_rounds = review_rounds
         self.texts = REVIEW_TEXTS[review]
         self.tool_calls = 0
         self.list_asked = False
@@ -352,6 +358,9 @@ class TurnTodoLoop:
                 return "pause"
             await self.send_back(messages)
             return "retry"
+        if self.review_round and self.round_edits and self.review_round >= self.review_rounds > 0:
+            await self._event("review_limit")
+            return "end"
         if self.review_round == 0 or self.round_edits:
             self.review_round += 1
             self.round_calls = 0

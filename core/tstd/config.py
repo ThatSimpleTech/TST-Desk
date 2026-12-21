@@ -1992,12 +1992,16 @@ LoopReview = Literal["punch_list", "basic"]
 
 GoalCheckMode = Literal["per_item", "per_change"]
 
+#: Review rounds a turn gets before it ends anyway (TD-5485); 0 means no count.
+DEFAULT_REVIEW_ROUNDS = 5
+
 
 class LoopConfig(BaseModel):
     """How the native loop holds a long turn to its plan (TD-5459, TD-5466).
 
     ``enforce``: the todo list is asked for, pinned to every request and
-    worked to the end, with review rounds until one changes nothing; with
+    worked to the end, with review rounds until one changes nothing (or
+    ``review_rounds`` have run); with
     TD-5466, the goal comes first and the work is compared with it.
     ``remind``: nothing is blocked; a one-line reminder rides on the
     next request when work has begun with no list or the list has gone
@@ -2016,6 +2020,8 @@ class LoopConfig(BaseModel):
     todo item, when the model marks it done, and takes "yes" only when a
     check ran after the last edit. ``per_change`` asks after every step
     that changed the work and undoes a "not closer" step.
+    ``review_rounds`` (TD-5485): after this many review rounds the turn
+    ends even when the last one changed the work; 0 means no count.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -2023,6 +2029,7 @@ class LoopConfig(BaseModel):
     enforcement: LoopEnforcement = "enforce"
     review: LoopReview = "punch_list"
     goal_check: GoalCheckMode = "per_item"
+    review_rounds: int = Field(default=DEFAULT_REVIEW_ROUNDS, ge=0)
 
 
 class ToolsConfig(BaseModel):

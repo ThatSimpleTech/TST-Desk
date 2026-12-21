@@ -3635,6 +3635,7 @@ TodoLoopKind = Literal[
     "sent_back",
     "review_started",
     "review_clean",
+    "review_limit",
     "paused",
     "goal_set",
     "goal_changed",
@@ -3648,7 +3649,9 @@ class TodoLoop(DaemonEvent):
     one. ``sent_back``: the model ended the turn with items open and was
     sent back to ``next_item``. ``review_started``: every item was done
     or blocked, so review round ``round`` began. ``review_clean``: that
-    round added nothing, so the turn ends. ``paused``: the model ended
+    round added nothing, so the turn ends. ``review_limit`` (TD-5485):
+    round ``round`` was the last ``loop.review_rounds`` allows, so the turn
+    ends although it changed the work. ``paused``: the model ended
     twice in a row with items open and nothing done in between, so the
     turn waits for the user. ``goal_set`` and ``goal_changed`` (TD-5466):
     the model wrote its goal, or changed it, and ``goal`` is the new one,

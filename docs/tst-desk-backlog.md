@@ -16593,3 +16593,13 @@ Each request sends 57 tools today; the two other harnesses send 12 and 23.
 - [ ] The same controls in the phone app.
 
 **Size:** 3 · **Status:** Planned
+
+## Long unattended runs: follow-ups (2026-12-21)
+
+### TD-5485 — A limit on review rounds
+
+- [x] After `loop.review_rounds` review rounds (5 by default) the turn ends, even when the last round still changed files. The window says so. `0` means no limit, as before.
+
+After TD-5459's fix (a round earns another only when it changed the work), two of the six runs that went round until the 8-hour limit would still go on for about 35 and 50 rounds: each round made another small edit to the deliverable. The owner approved the limit on 2026-12-21.
+
+**Size:** 1 · **Status:** Done

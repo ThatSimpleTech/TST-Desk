@@ -22867,7 +22867,11 @@ user message after the tool results. The prompt cache keeps everything before it
 open list would send an unrelated next question back to an old plan. The list is still pinned,
 so the model sees it and can pick it up or clear it.
 
-**Decision:** No count ends the review loop, as the owner asked. Two guards keep it from going
+**Decision:** A count ends the review loop (TD-5485, 2026-12-21): after `loop.review_rounds`
+rounds, 5 by default, the turn ends even when the last round changed the work, and the window
+says so. Until then no count ended it, as the owner had asked. The owner approved the limit when
+two benchmark runs would still have gone about 35 and 50 rounds, each round making another small
+edit. `0` keeps the old behaviour. Two guards keep it from going
 round with nothing happening: a model that ends twice with items open and no tool call between
 pauses the turn for the user, and a review round with no tool call is asked once to run its
 checks, then accepted. A round that changed the work (a file write or edit outside the chat's

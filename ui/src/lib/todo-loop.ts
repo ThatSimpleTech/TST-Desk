@@ -72,6 +72,8 @@ export function todoLabel(note: TodoNote): string {
       return `Review round ${note.round}: re-running each item's check`;
     case "review_clean":
       return `Review round ${note.round} found nothing to fix`;
+    case "review_limit":
+      return `Review stopped at the limit of ${note.round} rounds; the last round still changed files`;
     case "paused":
       return `Paused: the agent stopped twice with ${items(note.openItems)} open`;
     case "goal_set":
