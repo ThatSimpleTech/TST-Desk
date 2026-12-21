@@ -40,6 +40,7 @@ from tstd.task_list import carry_text, pinned_text
 from tstd.todo_loop import is_check
 from tstd.tools.dispatch import ToolDispatcher
 from tstd.tools.results import ToolResult
+from tstd.worker_jobs import STOPPED_CODE
 
 pytestmark = pytest.mark.goal_gate
 
@@ -1042,3 +1043,33 @@ async def test_the_goal_note_asks_for_a_punch_list_by_default(tmp_path: Path) ->
     assert _results(session)[0].output == PUNCH_NO_GOAL
     assert "every concrete thing" in PUNCH_NO_GOAL and "placement" in PUNCH_NO_GOAL
     assert PUNCH_NO_GOAL != NO_GOAL
+
+
+async def test_the_edits_of_a_cut_off_helper_still_need_a_check(tmp_path: Path) -> None:
+    """TD-5497: its result is an error, but what it wrote before it stopped is there."""
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn", goal_check="per_change")
+    steps.before_batch()
+    stopped = ToolResult(
+        tool_call_id="c",
+        name="delegate",
+        status="error",
+        output="Stopped before finishing: a cap.",
+        error_code=STOPPED_CODE,
+    )
+    await steps.after_batch([], [("delegate", {"task": "write it"})], [stopped])
+    assert steps.unchecked
+    assert steps.pending == "step"
+
+
+async def test_a_helper_that_never_ran_changed_nothing(tmp_path: Path) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn", goal_check="per_change")
+    steps.before_batch()
+    refused = ToolResult(
+        tool_call_id="c",
+        name="delegate",
+        status="error",
+        output="Refused",
+        error_code="delegate_nested",
+    )
+    await steps.after_batch([], [("delegate", {"task": "write it"})], [refused])
+    assert not steps.unchecked and steps.pending is None

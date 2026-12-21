@@ -3024,7 +3024,8 @@ limit and asks it to go on from where it stopped, so a next step it had announce
 That call asks for the larger cap above when the window has room for one, and is made at the
 usual cap when it has not or the host refuses the larger one. There is one such call per cut-off
 reply: when the reply that goes on is cut in plain text too, it ends the turn as the answer. The
-same holds for a delegated worker, at its own cap, and both parts are its report.
+same holds for a delegated worker, at its own cap, and both parts are its report; when the second
+is cut too, the report comes back marked as stopped before finishing (TD-5497).
 `provider_retry.max_retries: 0` turns it off.
 
 **A raised cap that worked is kept; a cut tool call is retried (TD-5461).** A reply that stopped
@@ -3954,6 +3955,10 @@ Only that summary enters the conversation; the child's steps show in the window 
 `delegate` call (expand it in the chat or the Activity panel), cut to 4,000 characters a step.
 A child that fails partway (an error that ends the call) keeps the steps it took on the failed
 result too (TD-5160).
+A child cut off before it finished (its call limit, a cap, a model error, its report cut at the
+output cap twice, or Stop) comes back as a failed call that begins "Stopped before finishing:"
+with the reason, then what the child had said so far (TD-5497). Its edits stay, and the goal gate
+asks for a check of them as after any edit.
 The child reads the session's own config, as the session's tools do: a research child's
 `web_search` goes to the session's `search.base_url` and fallbacks, the hosts `network` and the
 host allowlist judged, and a worker child's shell keeps the session's read-only list. In plan

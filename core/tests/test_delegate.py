@@ -42,7 +42,7 @@ from tstd.tools.delegate import (
     worker_child_registry,
 )
 from tstd.tools.dispatch import ToolDispatcher, build_decision_request
-from tstd.tools.results import HandlerRefusal
+from tstd.tools.results import HandlerRefusal, ToolResult
 
 
 def _workspace(tmp_path: Path) -> Path:
@@ -554,3 +554,94 @@ def test_the_shipped_config_sets_the_default_and_documents_it() -> None:
 
     shipped = default_config_yaml()
     assert "\ndelegate:\n  max_iterations: 24\n" in shipped
+
+
+# ── A helper that was cut off says so (TD-5497) ─────────────────────────
+
+_READ = Script(kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.md"}')
+
+
+async def _delegate(
+    ws: Path,
+    mock: MockProvider,
+    *,
+    config: dict[str, Any] | None = None,
+    caps: CapsSection | None = None,
+) -> ToolResult:
+    """One foreground ``delegate`` call, as the parent model gets it back."""
+    parent = Session(str(ws))
+    if caps is not None:
+        parent.boundary_config.caps = caps
+    dispatcher = _parent_dispatcher(ws)
+    runtime = _bind_runtime(parent, dispatcher, mock)
+    runtime.config = runtime.config.model_copy(update=config or {})
+    return await dispatcher.dispatch("c1", "delegate", {"task": "Look"}, session=parent)
+
+
+@pytest.mark.parametrize(
+    ("scripts", "config", "why"),
+    [
+        (
+            [_READ],
+            {"delegate": DelegateConfig(max_iterations=1)},
+            "the child used all 1 of its model calls (delegate.max_iterations)",
+        ),
+        ([Script(kind="error", content="the model is overloaded")], {}, "overloaded"),
+        (
+            [Script(kind="text", content="", finish_reason="length")],
+            {},
+            "its reply was cut off at max_output_tokens (",
+        ),
+    ],
+)
+async def test_a_helper_that_was_cut_off_is_not_a_success(
+    tmp_path: Path, scripts: list[Script], config: dict[str, Any], why: str
+) -> None:
+    result = await _delegate(
+        _workspace(tmp_path), MockProvider(sequences={"test-worker": scripts}), config=config
+    )
+
+    assert result.status == "error"
+    assert result.error_code == "delegate_stopped"
+    first = result.output.splitlines()[0]
+    assert first.startswith("Stopped before finishing: ") and why in first
+    assert "What it had" not in result.output  # it had said nothing
+    # The window still shows what it did.
+    assert result.transcript[0].kind == "task"
+
+
+async def test_a_helper_stopped_by_a_cap_is_not_a_success(tmp_path: Path) -> None:
+    result = await _delegate(_workspace(tmp_path), MockProvider(), caps=CapsSection(spend_usd=0.0))
+    assert result.status == "error"
+    assert result.output.startswith("Stopped before finishing: spend cap exceeded")
+
+
+async def test_what_a_cut_off_helper_had_comes_after_the_reason(tmp_path: Path) -> None:
+    said = Script(kind="text", content="Two bugs so far.", finish_reason="length")
+    result = await _delegate(
+        _workspace(tmp_path),
+        MockProvider(sequences={"test-worker": [said, _READ]}),
+        config={"delegate": DelegateConfig(max_iterations=2)},
+    )
+    assert result.output == (
+        "Stopped before finishing: the child used all 2 of its model calls "
+        "(delegate.max_iterations). What it had:\nTwo bugs so far."
+    )
+
+
+async def test_a_report_cut_twice_is_not_a_success(tmp_path: Path) -> None:
+    cut = [
+        Script(kind="text", content="Found 3 bugs. The first", finish_reason="length"),
+        Script(kind="text", content="is in the parser and", finish_reason="length"),
+    ]
+    result = await _delegate(_workspace(tmp_path), MockProvider(sequences={"test-worker": cut}))
+    assert result.status == "error"
+    assert result.output.startswith("Stopped before finishing: its reply was cut off at")
+    assert result.output.endswith("What it had:\nFound 3 bugs. The first\nis in the parser and")
+
+
+async def test_a_helper_that_finished_comes_back_as_before(tmp_path: Path) -> None:
+    done = [_READ, Script(kind="text", content="notes.md says hello.")]
+    result = await _delegate(_workspace(tmp_path), MockProvider(sequences={"test-worker": done}))
+    assert (result.status, result.error_code) == ("success", None)
+    assert result.output == "notes.md says hello."

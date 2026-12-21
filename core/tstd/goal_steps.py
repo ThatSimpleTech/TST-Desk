@@ -72,6 +72,7 @@ from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import next_open, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note, is_change, is_check
 from .todo_notes import PUNCH_CHECK_GUIDE
+from .worker_jobs import STOPPED_CODE
 
 if TYPE_CHECKING:
     from .session import Session
@@ -296,6 +297,12 @@ def _doc_path(name: str, arguments: Mapping[str, Any], root: Path | None) -> Pat
     return resolved if resolved.suffix.lower() in DOC_SUFFIXES else None
 
 
+def _took_effect(result: ToolResult) -> bool:
+    """Whether the call did something: it succeeded, or it is a helper that was
+    cut off, whose edits so far are in the files (TD-5497)."""
+    return result.status == "success" or result.error_code == STOPPED_CODE
+
+
 class TurnGoalSteps:
     """One interactive turn's goal gate and step comparisons."""
 
@@ -488,7 +495,7 @@ class TurnGoalSteps:
         tools = [
             name
             for name, arguments, result in ran
-            if result.status == "success" and is_change(name, arguments, root)
+            if _took_effect(result) and is_change(name, arguments, root)
         ]
         changed = bool(tools)
         joins = self._step_open and not self.needs_check
@@ -525,7 +532,7 @@ class TurnGoalSteps:
         """Whether a check ran after the batch's last edit; only a check ends a wait for one."""
         # The dispatcher runs the parallel-safe calls first, then the rest in order.
         for name, arguments, result in sorted(ran, key=lambda call: not self._runs_first(call[0])):
-            if result.status != "success":
+            if not _took_effect(result):
                 continue
             if name in EDIT_TOOLS:
                 if not self.unchecked:

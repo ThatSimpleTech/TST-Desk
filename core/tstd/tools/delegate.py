@@ -68,6 +68,7 @@ from ..provider import (
 )
 from ..reply_retry import goes_on, text_cut
 from ..session import Session
+from ..worker_jobs import STOPPED_CODE
 from ..worktree import SessionWorktree
 from .consult import _unless_stopped as unless_stopped
 from .delegate_child import (
@@ -370,7 +371,24 @@ async def handle_delegate(
 
         return HandlerOutput(text=await spawn(parent, spec))
     done = await run_child_task(parent, spec)
+    if done.stopped is not None:
+        raise HandlerRefusal(STOPPED_CODE, _cut_off_text(done.stopped, done.summary), done.steps)
     return HandlerOutput(text=done.summary, transcript=done.steps)
+
+
+def _stopped_line(why: str) -> str:
+    return f"Worker stopped: {why}."
+
+
+def _cut_off_text(why: str, summary: str) -> str:
+    """What the parent model reads for a child that did not finish (TD-5497).
+
+    The reason comes first: half a report read as a whole one passed for
+    work that was done.
+    """
+    head = f"Stopped before finishing: {why.strip().rstrip('.')}."
+    had = summary.removeprefix(_stopped_line(why)).strip()
+    return f"{head} What it had:\n{had}" if had else head
 
 
 def bound_runtime(session: object, tool: str) -> tuple[Session, DelegateRuntime]:
@@ -650,7 +668,7 @@ async def _child_loop(
         return _ChildEnd(cap_worker_summary(text, counter=counter), stopped)
 
     def stop(why: str) -> _ChildEnd:
-        line = f"Worker stopped: {why}."
+        line = _stopped_line(why)
         record.add("note", line)
         return finish(last_text or line, why)
 
@@ -779,6 +797,9 @@ async def _child_loop(
                 note = cut_text_note(worker_cfg.max_output_tokens)
                 messages += [resp.message, ChatMessage(role="user", content=note)]
                 continue
+            if resp.finish_reason == LENGTH_FINISH:
+                cap = worker_cfg.max_output_tokens
+                return stop(f"its reply was cut off at max_output_tokens ({cap})")
             return finish(last_text.strip() or "Worker finished with no summary.")
 
         if cut:
