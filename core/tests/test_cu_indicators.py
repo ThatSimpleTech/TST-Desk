@@ -105,9 +105,11 @@ class TestHideFlag:
         seen: list[bool] = []
         original = driver.screenshot
 
-        async def _watch(display: int | None = None, *, unchanged_ok: bool = False) -> str:
+        async def _watch(
+            display: int | None = None, *, unchanged_ok: bool = False, fresh: bool = False
+        ) -> str:
             seen.append(real_display_overlay_hidden())
-            return await original(display=display, unchanged_ok=unchanged_ok)
+            return await original(display=display, unchanged_ok=unchanged_ok, fresh=fresh)
 
         driver.screenshot = _watch  # type: ignore[method-assign]
         raw = await desktop_screenshot(object(), driver)
@@ -154,9 +156,11 @@ class TestHideFlag:
         seen: list[bool] = []
         original = driver.screenshot
 
-        async def _watch(display: int | None = None, *, unchanged_ok: bool = False) -> str:
+        async def _watch(
+            display: int | None = None, *, unchanged_ok: bool = False, fresh: bool = False
+        ) -> str:
             seen.append(real_display_overlay_hidden())
-            return await original(display=display, unchanged_ok=unchanged_ok)
+            return await original(display=display, unchanged_ok=unchanged_ok, fresh=fresh)
 
         driver.screenshot = _watch  # type: ignore[method-assign]
         await desktop_screenshot(object(), driver)

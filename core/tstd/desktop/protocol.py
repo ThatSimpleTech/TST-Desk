@@ -57,7 +57,11 @@ def unchanged_note(raw: str) -> str | None:
         return None
     frame = body.get("frame")
     shown = f" (frame {frame})" if isinstance(frame, int) else ""
-    return f"The screen has not changed since your last screenshot{shown}; no new image."
+    return (
+        f"The screen was captured again just now and is the same as your last screenshot{shown}, "
+        "so the picture is not sent again. This counts as looking at the screen. To get the "
+        "picture anyway, call desktop_screenshot with fresh: true."
+    )
 
 
 def window_matches(expected: str, title: str, app: str) -> bool:
@@ -107,13 +111,17 @@ class DesktopDriver(Protocol):
     async def agent_color(self, agent: CuAgent) -> str | None:
         """Name a session's agent; its cursor color, or None (TD-5227)."""
 
-    async def screenshot(self, display: int | None = None, *, unchanged_ok: bool = False) -> str:
+    async def screenshot(
+        self, display: int | None = None, *, unchanged_ok: bool = False, fresh: bool = False
+    ) -> str:
         """Return a JSON object with ``png_base64`` (and size if known).
 
         With ``unchanged_ok`` (a screenshot the model will see), a driver may
         instead return :func:`unchanged_screenshot` when the screen matches
         the last image it returned to such a call. Such images carry their
-        ``frame`` number. Without it, the result always has pixels.
+        ``frame`` number. Without it, the result always has pixels. ``fresh``
+        (the model asked for the picture itself) has pixels too, and counts
+        as the last image the model saw.
         """
 
     async def move(self, x: float, y: float, expect_window: str | None = None) -> str:

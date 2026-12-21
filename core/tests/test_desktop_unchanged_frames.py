@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from tests.test_desktop_tools import _dispatcher
+from tstd.config import ComputerUseConfig
 from tstd.desktop import McpDesktopDriver, MockDesktopDriver
 from tstd.desktop.inprocess import InProcessDesktopDriver
 from tstd.desktop.protocol import TINY_PNG, TINY_PNG_B64, unchanged_note
@@ -28,7 +29,11 @@ META = {
     "image_px": {"width": 1568, "height": 980},
     "captured_region_points": {"x": 0, "y": 0, "width": 3136, "height": 1960},
 }
-NOTE_1 = "The screen has not changed since your last screenshot (frame 1); no new image."
+NOTE_1 = (
+    "The screen was captured again just now and is the same as your last screenshot (frame 1), "
+    "so the picture is not sent again. This counts as looking at the screen. To get the "
+    "picture anyway, call desktop_screenshot with fresh: true."
+)
 
 
 class SinceSidecar:
@@ -102,6 +107,18 @@ async def test_sidecar_without_the_toggle_always_sends_an_image() -> None:
         body = json.loads(await desktop_screenshot(object(), driver, skip_unchanged=False))
         assert "png_base64" in body
     assert client.sent_since() == [None, None]
+
+
+async def test_sidecar_fresh_sends_the_picture_and_the_next_repeat_is_a_note() -> None:
+    client = SinceSidecar()
+    driver = _mcp(client)
+    await desktop_screenshot(object(), driver, skip_unchanged=True)
+    again = json.loads(await desktop_screenshot(object(), driver, fresh=True, skip_unchanged=True))
+    assert "png_base64" in again
+    assert again["frame"] == 2
+    note = await desktop_screenshot(object(), driver, skip_unchanged=True)
+    assert note == NOTE_1.replace("frame 1", "frame 2")
+    assert client.sent_since() == [None, None, 2]
 
 
 async def test_sidecar_a_capture_the_model_did_not_see_breaks_the_chain() -> None:
@@ -194,6 +211,19 @@ async def test_in_process_compares_against_what_the_model_saw(capture: _Capture)
     assert "png_base64" in json.loads(await driver.screenshot())
 
 
+async def test_in_process_fresh_sends_the_picture_and_becomes_the_last_one(
+    capture: _Capture,
+) -> None:
+    driver = InProcessDesktopDriver()
+    await driver.screenshot(unchanged_ok=True)
+    assert "png_base64" in json.loads(await driver.screenshot(unchanged_ok=True, fresh=True))
+    capture.png = TINY_PNG + b"other"
+    await driver.screenshot(unchanged_ok=True, fresh=True)
+    capture.png = TINY_PNG
+    # The model's last picture is the other screen, so this one is news.
+    assert "png_base64" in json.loads(await driver.screenshot(unchanged_ok=True))
+
+
 # ── The setting reaches the tool ───────────────────────────────────────
 
 
@@ -210,3 +240,14 @@ async def test_setting_decides_what_the_model_gets(tmp_path: Path, skip: bool) -
         assert (second.status, second.output, second.image_png) == ("success", NOTE_1, None)
     else:
         assert second.image_png is not None
+    asked = await dispatcher.dispatch("c3", "desktop_screenshot", {"fresh": True})
+    assert (asked.status, asked.image_png is not None) == ("success", True)
+
+
+async def test_skipping_is_off_unless_turned_on(tmp_path: Path) -> None:
+    assert ComputerUseConfig().skip_unchanged_frames is False
+    dispatcher, _ = _dispatcher(tmp_path, MockDesktopDriver())
+    register_builtin_handlers(dispatcher, desktop_driver=_mcp(SinceSidecar()))
+    for call_id in ("c1", "c2"):
+        result = await dispatcher.dispatch(call_id, "desktop_screenshot", {})
+        assert result.image_png is not None

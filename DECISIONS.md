@@ -23094,3 +23094,9 @@ and a resident DeskDive (one shared session) is left for the person to resume th
 Escape twice stops computer use any time tst-cu-mcp runs, not only while an agent drives; the
 owner chose it knowing it watches key presses all the time, and that Escape twice in any app (two
 dialogs, vim) then needs Resume. While no agent drives, only key events are selected.
+
+**Decision (TD-5492, 2026-12-21, the owner's pick):** skipping unchanged screenshots is off by
+default. It saves tokens, but the model could not get a picture back that had left its context.
+With it on, `fresh: true` asks for the picture. It is a separate argument from the driver's
+`unchanged_ok` because a fresh picture must still become the one later screenshots are compared
+with; otherwise a later note could be about an older screen.
