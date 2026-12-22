@@ -191,6 +191,9 @@ import type {
   SessionJobSource,
   Transcribe,
   Transcript,
+  ReadAloudAudio,
+  ReadAloudRequest,
+  ReadAloudState,
   Ping,
   Error,
   Attachment,
@@ -1667,6 +1670,8 @@ describe("All fixtures have required shape", () => {
       "grok_session_list",
       "grok_extensions",
       "transcript",
+      "read_aloud_state",
+      "read_aloud_audio",
       "email_test_result",
       "github_status",
       "microsoft_status",
@@ -2174,6 +2179,18 @@ describe("Artifact messages match TypeScript types (TD-3201)", () => {
     expect(source.preset).toBe("vllm");
     expect(source.instruction).toBe("summarize the inbox");
     expect(isNumber(source.seq)).toBe(true);
+  });
+
+  it("read_aloud / read_aloud_state / read_aloud_audio (TD-5509)", () => {
+    const ask = fixtures.read_aloud as ReadAloudRequest;
+    expect(ask).toEqual({ type: "read_aloud", id: "1-0", text: "The build is done." });
+    const state = fixtures.read_aloud_state as ReadAloudState;
+    expect(state.read_aloud.status).toBe("downloading");
+    expect(state.read_aloud.received_bytes).toBe(65_369_287);
+    const audio = fixtures.read_aloud_audio as ReadAloudAudio;
+    expect(audio.id).toBe(ask.id);
+    expect(audio.ok).toBe(true);
+    expect(audio.audio_b64).toBe("UklGRg==");
   });
 
   it("transcribe / transcript (TD-4701)", () => {

@@ -71,7 +71,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb xauth xdotool
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf xdg-utils xvfb xauth xdotool gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -188,6 +188,14 @@ jobs:
           (mkdir -p ai && cd ai && "$AI" --appimage-extract 'usr/bin/*' > /dev/null)
           test -x ai/squashfs-root/usr/bin/agent-desktop-linux-clipboard-owner
           ai/squashfs-root/usr/bin/agent-desktop version | grep -q '"version":"1.0.2"'
+          # TD-5509: the plug-ins the web view needs to make a sound, and
+          # nothing they link to is missing from the AppImage.
+          (cd ai && "$AI" --appimage-extract 'usr/lib/*' > /dev/null)
+          for name in app audioconvert audioresample autodetect coreelements pulseaudio volume; do
+            LIB=ai/squashfs-root/usr/lib/gstreamer-1.0/libgst$name.so
+            test -f "$LIB"
+            ! ldd "$LIB" | grep "not found"
+          done
           # TD-1301 AC: the bare ubuntu image ships no Python at all — the
           # strictest no-Python machine available in CI.
           docker run --rm -v "$PWD/extracted:/app:ro" ubuntu:22.04 sh -c '

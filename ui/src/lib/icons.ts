@@ -139,6 +139,11 @@ export const ICONS = {
 	/** Design mode / agent cursor (TD-3402, TD-3403). */
 	'mouse-pointer':
 		'<path d="m3 3 7.07 16.97 2.51-7.39 7.39-2.51L3 3z"/>',
+	/** Read a reply aloud (message actions, TD-5509). */
+	speaker:
+		'<path d="M11 5 6 9H2v6h4l5 4Z"/>' +
+		'<path d="M15.5 8.5a5 5 0 0 1 0 7"/>' +
+		'<path d="M18.4 5.6a9 9 0 0 1 0 12.8"/>',
 	/** Hold-to-talk (composer, TD-4701). */
 	mic:
 		'<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/>' +

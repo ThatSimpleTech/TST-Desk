@@ -885,6 +885,25 @@ speech:
 `project_context` is the pinned-file budget on the brain prompt (TD-2805).
 Newest pins drop first when over `token_budget`.
 
+### `read_aloud`
+
+The speaker under a finished reply (TD-5509). The first tap offers to
+download the voice and names its size; the download goes to `read-aloud/`
+in the data folder. From then on the daemon makes the sound on this
+computer, on its processor, and sends nothing out. A paired phone hears the
+same voice over the connection it already has. The voice is Kokoro, in
+American English; other languages are read with English sounds.
+
+Every file is checked against a size and SHA-256 kept in the app, so these
+two may point at your own copy but not at other files.
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `model_url` | string | *shipped* | Folder the voice and its model are downloaded from. Empty turns the download off. |
+| `packages_url` | string | *shipped* | Folder the two libraries that run it are downloaded from, laid out as on the Python package index. Empty turns the download off. |
+
+With either one empty and no voice downloaded there is no speaker.
+
 ### `steering`
 
 User-global steering (TD-4845). Discovery always reads `~/.tstdesk/AGENTS.md`

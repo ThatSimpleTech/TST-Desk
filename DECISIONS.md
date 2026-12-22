@@ -23186,3 +23186,43 @@ for a person or is paused leaves the chat failed, not waiting for ever.
 `user_message_accepted` once it is on disk; the same id again is only confirmed. The text is kept in
 the browser's own storage, files included, until then. An engine that does not know ids is never
 sent a second copy, since it would run it as a new message.
+
+## 2026-12-22 — TD-5509: a reply can be read aloud (Class B)
+
+**Decision:** the voice is Kokoro, run on the user's own computer by ONNX Runtime with espeak-ng
+turning words into sounds. There is no account, no price per word and no text sent out, which a
+hosted voice cannot offer. The system's own voice was the other choice: free and small, but it is a
+different one on every computer and phone, and the Linux web view has none.
+
+**Decision:** nothing is bundled. The model, one voice and the two libraries come down the first time
+someone asks, 121 to 193 MB depending on the computer, and only when they say yes. Each file is held
+to a size and SHA-256 in `read_aloud.py`, so what runs is what was tested wherever it came from. The
+two addresses are in config.yaml like every other host. Under a policy with `allow: model_hosts` the
+download needs both hosts on the list.
+
+**Decision:** both libraries are called through ctypes, with no new Python dependency: the packaged
+engine would have grown and started slower for everyone, and its start time is budgeted. The speaking
+is in a helper process, which holds about 600 MB and ends after five quiet minutes. It is stopped by
+closing its input, not by a kill: the packaged engine is two processes, and a kill reached only the
+outer one.
+
+**Decision:** Windows gets four files of Microsoft's C++ runtime with the voice (2 MB). Both libraries
+need them, and Windows itself comes without them.
+
+**Decision:** the window cuts the reply into sentences and asks for them two ahead of the one being
+heard. The window knows what it is showing as code, and stop, a change of chat and a dropped
+connection all end the asking without the daemon keeping track. A phone does the same over its own
+connection, so it has the same voice and downloads nothing.
+
+**Decision:** an Intel Mac, and a Mac on macOS 13, get an older ONNX Runtime with the half-precision
+model, because newer ones do not support them and the small model is slow on the old one.
+
+**Decision:** the AppImage packs seven GStreamer plug-ins (0.8 MB before the libraries they need).
+It has always carried its own GStreamer core, which cannot load the plug-ins of a computer with a
+newer one, so its web view could make no sound at all. The full set is 86 MB. The list of plug-ins
+goes to a file of its own: the shared one would be rewritten at every start.
+
+**Decision:** the "Read aloud" workflow fetches the real voice and speaks with it on all five
+platforms. It runs by hand, since only a change of the pinned files or of the engine needs it.
+
+**Known limits:** American English only. A reply is read as it was when the speaker was tapped.

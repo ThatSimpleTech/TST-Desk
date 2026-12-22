@@ -1691,6 +1691,25 @@ class VoiceConfig(BaseModel):
         return api_key_name("voice.credential", value)
 
 
+class ReadAloudConfig(BaseModel):
+    """Where the read-aloud voice is downloaded from, once (TD-5509).
+
+    Both are public by default and hold plain files, so an organisation can
+    point them at its own copy. What is downloaded is pinned by checksum in
+    ``read_aloud.py``; an empty address turns the download off.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_url: str = ""
+    packages_url: str = ""
+
+    @field_validator("model_url", "packages_url")
+    @classmethod
+    def _strip(cls, value: str) -> str:
+        return value.strip()
+
+
 class EngineConfig(BaseModel):
     """Which agent loop a new session uses.
 
@@ -2172,6 +2191,8 @@ class ModelConfig(BaseModel):
     autonomy: AutonomyConfig = Field(default_factory=AutonomyConfig)
     engine: EngineConfig = Field(default_factory=EngineConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
+    # Where the read-aloud voice comes from (TD-5509).
+    read_aloud: ReadAloudConfig = Field(default_factory=ReadAloudConfig)
     mcp: McpConfig = Field(default_factory=McpConfig)
     # User hooks (TD-5134). A workspace's own ``hooks`` apply once trusted.
     hooks: HooksConfig = Field(default_factory=HooksConfig)
@@ -2545,6 +2566,7 @@ FILLED_FROM_SHIPPED: tuple[str, ...] = (
     "autonomy",
     "engine",
     "voice",
+    "read_aloud",
     "mcp",
     "credentials",
     "local_servers",
@@ -2769,6 +2791,11 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
             "Voice input uses the computer's own dictation: the transcription host is "
             "not one your organisation allows."
         )
+    aloud = config.read_aloud
+    if not all(policy.host_allowed(u) for u in (aloud.model_url, aloud.packages_url) if u):
+        # No line for managed_refused: this is the shipped default, not something
+        # the person set, and the speaker button says why when it is used.
+        aloud.model_url = aloud.packages_url = ""
     grounding = config.computer_use.grounding
     if grounding.base_url.strip() and not policy.host_allowed(grounding.base_url):
         grounding.base_url = ""

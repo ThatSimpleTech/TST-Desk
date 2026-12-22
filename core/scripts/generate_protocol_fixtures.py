@@ -151,6 +151,7 @@ from tstd.protocol import (
     HookRun,
     HooksState,
     ImportMcpServers,
+    InstallReadAloud,
     InstructionFileEntry,
     InstructionFiles,
     InstructionStack,
@@ -230,6 +231,10 @@ from tstd.protocol import (
     QuestionRequest,
     QueuedMessageEntry,
     QueuedMessages,
+    ReadAloudAudio,
+    ReadAloudInfo,
+    ReadAloudRequest,
+    ReadAloudState,
     ReadArtifactChunk,
     Ready,
     ReconnectMachine,
@@ -318,6 +323,7 @@ from tstd.protocol import (
     SteerPoint,
     StopCheck,
     StopCheckItem,
+    StopReadAloud,
     StoreRecovered,
     SubmitLineComments,
     SwitchPreset,
@@ -480,6 +486,9 @@ FIXTURES = {
     "set_coworker": SetCoworker(enabled=True),
     "set_voice": SetVoice(enabled=True),
     "transcribe": Transcribe(audio_b64="AAAA", mime="audio/webm"),
+    "install_read_aloud": InstallReadAloud(),
+    "read_aloud": ReadAloudRequest(id="1-0", text="The build is done."),
+    "stop_read_aloud": StopReadAloud(),
     "set_email_notify": SetEmailNotify(
         enabled=True,
         method="smtp",
@@ -2537,6 +2546,12 @@ FIXTURES = {
         sessions=[GrokSessionEntry(id="abc", title="Fix login", cwd="/tmp/proj", updated_at="1")]
     ),
     "transcript": Transcript(ok=True, text="hello from the mic", detail=""),
+    "read_aloud_state": ReadAloudState(
+        read_aloud=ReadAloudInfo(
+            status="downloading", total_bytes=130_738_574, received_bytes=65_369_287
+        )
+    ),
+    "read_aloud_audio": ReadAloudAudio(id="1-0", ok=True, audio_b64="UklGRg=="),
     "email_test_result": EmailTestResult(
         ok=False, error_class="SMTPException", message="auth failed"
     ),

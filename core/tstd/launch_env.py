@@ -39,13 +39,21 @@ PATH_LISTS: tuple[str, ...] = (
     "GSETTINGS_SCHEMA_DIR",
     "GI_TYPELIB_PATH",
     "GST_PLUGIN_PATH",
+    "GST_PLUGIN_PATH_1_0",
     "GST_PLUGIN_SYSTEM_PATH",
     "GST_PLUGIN_SYSTEM_PATH_1_0",
     "GST_PLUGIN_SCANNER",
     "GST_PLUGIN_SCANNER_1_0",
+    "GST_PTP_HELPER_1_0",
 )
-#: Set by the AppImage's GTK hook with no path in them: dropped under an AppImage.
-APPIMAGE_ONLY: tuple[str, ...] = ("GDK_BACKEND", "GTK_THEME")
+#: Set by the AppImage's hooks and the host, with no path inside the image in
+#: them: dropped under an AppImage.
+APPIMAGE_ONLY: tuple[str, ...] = (
+    "GDK_BACKEND",
+    "GTK_THEME",
+    "GST_REGISTRY_REUSE_PLUGIN_SCANNER",
+    "GST_REGISTRY_1_0",
+)
 
 
 def _bundle_roots(env: MutableMapping[str, str]) -> list[str]:

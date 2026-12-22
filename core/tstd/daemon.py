@@ -434,6 +434,7 @@ from .protocol import (
     GrokSessionList,
     HandshakeError,
     ImportMcpServers,
+    InstallReadAloud,
     InstructionFileEntry,
     InstructionFiles,
     JobDraftReply,
@@ -489,6 +490,10 @@ from .protocol import (
     PresetRoles,
     PreviewMcpImport,
     PreviewRestoreFiles,
+    ReadAloudAudio,
+    ReadAloudInfo,
+    ReadAloudRequest,
+    ReadAloudState,
     ReadArtifactChunk,
     RefreshModelCards,
     RemoteDeviceSummary,
@@ -564,6 +569,7 @@ from .protocol import (
     SteeringAccept,
     SteeringEdit,
     SteeringReject,
+    StopReadAloud,
     StopTurn,
     StoreRecovered,
     SubmitLineComments,
@@ -619,6 +625,7 @@ from .provider import (
 from .provider_refresh import RefreshingProvider, _close_client
 from .questions import answer as answer_question
 from .queued_messages import keep_held_visible, queue_rows, restore_queue
+from .read_aloud import ReadAloud
 from .remote_attach import (
     bind_spec_when_enabled,
     load_remote_attach,
@@ -1581,6 +1588,9 @@ class Daemon:
         self.load_global_memory = load_global_memory(self.data_dir)
         self.coworker_enabled = load_coworker(self.data_dir)
         self.voice_enabled = load_voice(self.data_dir)
+        self.read_aloud = ReadAloud(
+            self.data_dir, lambda: self.config.read_aloud, self._tell_read_aloud
+        )
         self.remote_attach_enabled, self.remote_attach_last_bind = load_remote_attach(self.data_dir)
         self.cu_indicators = load_cu_indicators(self.data_dir)
         set_current_prefs(self.cu_indicators)
@@ -2017,6 +2027,7 @@ class Daemon:
             grok_binary=str(grok_path) if grok_path is not None else None,
             voice_enabled=self.voice_enabled,
             voice_has_endpoint=voice_has_endpoint(self.config.voice),
+            read_aloud=self.read_aloud.info(),
             cu_enabled=self.cu_policy.enabled,
             cu_mode=self.cu_policy.mode,
             cu_unhide_on_finish=self.cu_policy.unhide_on_finish,
@@ -3935,6 +3946,7 @@ class Daemon:
             await phases.run("accessibility", self.ax_driver.aclose())
         await phases.run("browser", self.browser_driver.aclose())
         await phases.run("mcp", self._mcp.aclose())
+        await phases.run("read_aloud", self.read_aloud.aclose())
         # TD-5139: language servers are the daemon's children.
         from .lsp import default_pool
 
@@ -5680,7 +5692,6 @@ class Daemon:
         if isinstance(msg, Transcribe):
             if self.voice_enabled:
                 try:
-                    import base64
                     import binascii
 
                     audio = base64.b64decode(msg.audio_b64, validate=True)
@@ -5700,6 +5711,31 @@ class Daemon:
                     ).model_dump_json()
                 return Transcript(seq=1, text=text, ok=True).model_dump_json()
             return (await transcribe_speech(self.config, msg.audio_b64, msg.mime)).model_dump_json()
+
+        if isinstance(msg, InstallReadAloud):
+            self.read_aloud.install()
+            return ReadAloudState(read_aloud=self.read_aloud.info()).model_dump_json()
+
+        if isinstance(msg, ReadAloudRequest):
+            # Answered later, on its own: the next message on this connection,
+            # a Stop among them, never waits for a sentence.
+            request = msg.id
+
+            async def heard(wav: bytes, problem: str) -> None:
+                audio = ReadAloudAudio(
+                    id=request,
+                    ok=not problem,
+                    audio_b64=base64.b64encode(wav).decode("ascii"),
+                    detail=problem,
+                )
+                await self.ws_server.send_to(_connection, audio.model_dump_json())
+
+            self.read_aloud.ask(_connection, msg.text, heard)
+            return None
+
+        if isinstance(msg, StopReadAloud):
+            self.read_aloud.stop(_connection)
+            return None
 
         if isinstance(msg, SetRemoteAttach):
             return await self._handle_set_remote_attach(msg)
@@ -7977,6 +8013,10 @@ class Daemon:
         state = await self._setup_state_event()
         await self.ws_server.broadcast(scrub_wire_json(state.model_dump_json()), loopback_only=True)
 
+    async def _tell_read_aloud(self, state: ReadAloudInfo) -> None:
+        """How the read-aloud download stands, to every window and phone (TD-5509)."""
+        await self.ws_server.broadcast(ReadAloudState(read_aloud=state).model_dump_json())
+
     async def _tell_other_windows_the_catalog(self) -> None:
         """A model was added, changed, removed or made the default (TD-5236).
 
@@ -9467,6 +9507,7 @@ class Daemon:
     async def _on_connection_closed(self, connection: Any) -> None:
         """Clean up all subscriptions for a disconnected client."""
         await self.hub.on_closed(connection)
+        self.read_aloud.stop(connection)
         # Clean up any attach subscriptions for this connection
         for session_id in list(self._attached_clients.keys()):
             conn_key = (id(connection), session_id)

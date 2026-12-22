@@ -276,6 +276,9 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "system's dictation.",
     "VoiceConfig.credential": "Named key to send; needed when base_url is off this computer.",
     "VoiceConfig.timeout_seconds": ("How long a transcription may run.", S),
+    "ReadAloudConfig.model_url": "Folder the Kokoro voice model is downloaded from. Empty turns "
+    "the download off.",
+    "ReadAloudConfig.packages_url": "Folder the libraries that run it are downloaded from.",
     "McpConfig.servers": "Your MCP servers, by id.",
     "McpConfig.tool_search": "When MCP tool schemas stay out of requests until tool_search "
     "loads them.",

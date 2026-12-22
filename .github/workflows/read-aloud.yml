@@ -1,0 +1,26 @@
+name: Read aloud
+
+# TD-5509: fetch the real voice and speak with it on every kind of computer
+# the app ships for. By hand only: it moves about 700 MB and uses two macOS
+# runners, and only a change of the pinned files or of the engine needs it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  speak:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm, macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.11"
+      - run: uv run --frozen python scripts/read_aloud_try.py
+        working-directory: core

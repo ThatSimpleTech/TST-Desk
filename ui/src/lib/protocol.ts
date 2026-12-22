@@ -1076,6 +1076,24 @@ export interface Transcribe extends ClientMessage {
   mime?: string;
 }
 
+/** Download the read-aloud voice (TD-5509). Answered with read_aloud_state. */
+export interface InstallReadAloud extends ClientMessage {
+  type: "install_read_aloud";
+}
+
+/** Speak one sentence (TD-5509). Answered with read_aloud_audio, in the order asked. */
+export interface ReadAloudRequest extends ClientMessage {
+  type: "read_aloud";
+  /** This window's own; it comes back with the audio. */
+  id: string;
+  text: string;
+}
+
+/** Forget the sentences asked for and not yet answered (TD-5509). No reply. */
+export interface StopReadAloud extends ClientMessage {
+  type: "stop_read_aloud";
+}
+
 /** Save email settings (TD-3820, TD-4854). Acked with setup_state. Secrets are keychain-only. */
 export interface SetEmailNotify extends ClientMessage {
   type: "set_email_notify";
@@ -1630,6 +1648,9 @@ export type ClientMessageUnion =
   | SetCoworker
   | SetVoice
   | Transcribe
+  | InstallReadAloud
+  | ReadAloudRequest
+  | StopReadAloud
   | SetCuIndicators
   | SetCuPolicy
   | RestoreLastGoodConfig
@@ -2818,6 +2839,8 @@ export interface SetupState extends DaemonEvent {
   voice_enabled?: boolean;
   /** Whether config.yaml names a transcription URL — never the URL. */
   voice_has_endpoint?: boolean;
+  /** TD-5509: the speaker button. Additive; an older daemon omits it. */
+  read_aloud?: ReadAloudInfo | null;
   /** TD-4830: computer-use policy. Additive; older daemons omit them. */
   cu_enabled?: boolean;
   cu_mode?: "background" | "full_control";
@@ -4204,6 +4227,30 @@ export interface Transcript extends DaemonEvent {
   error?: string | null;
 }
 
+/** Whether this computer can read a reply aloud (TD-5509). */
+export interface ReadAloudInfo {
+  /** absent: the download can be offered. unavailable: detail says why not. */
+  status: "absent" | "downloading" | "ready" | "unavailable";
+  total_bytes?: number;
+  received_bytes?: number;
+  detail?: string;
+}
+
+/** The voice's download as it goes, to every window and phone (TD-5509). */
+export interface ReadAloudState extends DaemonEvent {
+  type: "read_aloud_state";
+  read_aloud: ReadAloudInfo;
+}
+
+/** Reply to read_aloud (TD-5509). Connection-scoped. A mono 16-bit WAV; empty = nothing to say. */
+export interface ReadAloudAudio extends DaemonEvent {
+  type: "read_aloud_audio";
+  id: string;
+  ok?: boolean;
+  audio_b64?: string;
+  detail?: string;
+}
+
 /** Reply to test_email (TD-3820). Connection-scoped. message never includes the password. */
 export interface EmailTestResult extends DaemonEvent {
   type: "email_test_result";
@@ -4453,6 +4500,8 @@ export type DaemonEventUnion =
   | GrokSessionList
   | GrokExtensions
   | Transcript
+  | ReadAloudState
+  | ReadAloudAudio
   | EmailTestResult
   | GithubStatus
   | MicrosoftStatus

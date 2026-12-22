@@ -16,6 +16,7 @@
 	import { tierLabel } from '../../chat-events';
 	import type { ChatMessage } from "../../chat-store";
 	import { composing } from '../../ime';
+	import { readAloud } from "../../read-aloud.svelte.js";
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
 	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
@@ -29,6 +30,8 @@
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
+	import ReadAloudButton from "./ReadAloudButton.svelte";
+	import ReadAloudNote from "./ReadAloudNote.svelte";
 
 	let {
 		message,
@@ -193,7 +196,7 @@
 					>{/if}
 			{/if}
 			{#if message.complete}
-				<div class="actions">
+				<div class="actions" class:held={readAloud.messageId === message.id}>
 					<button
 						class="action"
 						type="button"
@@ -213,10 +216,14 @@
 					>
 						<Icon name="retry" size={14} />
 					</button>
+					{#if readAloud.voice !== null && message.text.trim() !== ""}
+						<ReadAloudButton messageId={message.id} text={message.text} />
+					{/if}
 					{#if message.at !== null}
 						<span class="stamp">{formatClock(message.at)}</span>
 					{/if}
 				</div>
+				<ReadAloudNote messageId={message.id} />
 			{/if}
 		</div>
 	{:else}
@@ -374,7 +381,8 @@
 	}
 
 	.assistant-msg:hover .actions,
-	.assistant-msg:focus-within .actions {
+	.assistant-msg:focus-within .actions,
+	.actions.held {
 		opacity: 1;
 	}
 
