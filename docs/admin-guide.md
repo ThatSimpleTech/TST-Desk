@@ -137,7 +137,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `scheduler/jobs.json` | Scheduled jobs. |
 | `logs/` | `tstd.log`, `tstd.stderr.log`, `host.log` (§8). |
 | `exports/` | Audit and usage exports, and support bundles. |
-| `updates/` | The updater's download area (`stage/`) and its install log (`apply.log`). |
+| `updates/` | The updater's download area (one `stage-<process id>/` per open window) and its install log (`apply.log`). |
 | `browser-profile/` | The browser tools' profile. |
 | `read-aloud/` | The voice that reads replies aloud, once someone has downloaded it (125 MB on Linux). It can be deleted; the speaker button then offers the download again. |
 | `worktrees/` | Each chat's git worktree, one folder per worktree (`<repository>-<id>`) on a branch `tst/wt/<id>`, with any edits not yet merged back. `worktree.folder` can put them elsewhere ([configuration.md `worktree`](configuration.md#worktree)). |
@@ -255,11 +255,13 @@ installs depends on the package:
 | `.msi` (and NSIS installs) | Quits, then runs `msiexec /i <file>.msi /passive /norestart`. |
 | Run from a source checkout | Reports the release; never replaces itself. |
 
-Downloads are staged in `updates/stage/` in the data folder, and the installer's output is
-appended to `updates/apply.log`. The updater reaches only `api.github.com`, `github.com` and
-GitHub's asset hosts (`release-assets.githubusercontent.com`,
-`objects.githubusercontent.com`, `github-releases.githubusercontent.com`), over HTTPS on port
-443. Allow those through a firewall if updates should work.
+Downloads are staged in `updates/stage-<process id>/` in the data folder, one folder per open
+window, and the installer's output is appended to `updates/apply.log`. When a window opens,
+and at each timed check, it removes the folders of windows that have quit, unless the updater is
+still installing from one. It does not know about a package you opened in the system installer.
+The updater reaches only `api.github.com`, `github.com` and GitHub's asset hosts
+(`release-assets.githubusercontent.com`, `objects.githubusercontent.com`,
+`github-releases.githubusercontent.com`), over HTTPS on port 443. Allow those through a firewall if updates should work.
 
 **The read-aloud voice.** The first tap on a reply's speaker button offers a download, 121 to
 193 MB depending on the computer. It comes from `huggingface.co`, which hands over to its own

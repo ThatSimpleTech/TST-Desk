@@ -38,8 +38,38 @@ pub fn pid_is_spawned_or_descendant(
     false
 }
 
-/// Parent pid of `pid`, or `None` if it cannot be read (dead, or no
-/// platform support). Used by [`port_file_belongs_to_spawn`].
+/// True when every parent of `candidate` was read and none is `spawned`.
+///
+/// Not the opposite of [`pid_is_spawned_or_descendant`]: a parent that
+/// cannot be read makes both false, and the caller looks again.
+/// `quit` says that a process is gone, which ends the line of parents on
+/// Windows: a process there keeps the pid of a parent that has quit.
+pub fn pid_is_unrelated(
+    spawned: u32,
+    candidate: u32,
+    parent_of: impl Fn(u32) -> Option<u32>,
+    quit: impl Fn(u32) -> bool,
+) -> bool {
+    if spawned == 0 || candidate == 0 {
+        return false;
+    }
+    let mut seen = HashSet::new();
+    let mut cur = candidate;
+    while cur != spawned {
+        if cur == 0 || !seen.insert(cur) {
+            return true;
+        }
+        match parent_of(cur) {
+            Some(parent) => cur = parent,
+            None => return cur != candidate && quit(cur),
+        }
+    }
+    false
+}
+
+/// Parent pid of `pid`, 0 for a process without one, or `None` if it
+/// cannot be read (dead, or no platform support). Used by
+/// [`port_file_belongs_to_spawn`] and [`port_file_is_unrelated`].
 pub fn parent_pid(pid: u32) -> Option<u32> {
     parent_pid_impl(pid)
 }
@@ -53,11 +83,7 @@ fn parent_pid_impl(pid: u32) -> Option<u32> {
     if !output.status.success() {
         return None;
     }
-    let parsed = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u32>()
-        .ok()?;
-    (parsed > 0).then_some(parsed)
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[cfg(windows)]
@@ -86,8 +112,7 @@ fn wmic_parent(pid: u32) -> Option<u32> {
         if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("ParentProcessId") {
             continue;
         }
-        let parsed = trimmed.parse::<u32>().ok()?;
-        return (parsed > 0).then_some(parsed);
+        return trimmed.parse().ok();
     }
     None
 }
@@ -105,11 +130,7 @@ fn powershell_parent(pid: u32) -> Option<u32> {
     if !output.status.success() {
         return None;
     }
-    let parsed = String::from_utf8_lossy(&output.stdout)
-        .trim()
-        .parse::<u32>()
-        .ok()?;
-    (parsed > 0).then_some(parsed)
+    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -121,6 +142,14 @@ fn parent_pid_impl(_pid: u32) -> Option<u32> {
 /// descendant of it (the PyInstaller onefile shape).
 pub fn port_file_belongs_to_spawn(spawned_pid: u32, file_pid: u32) -> bool {
     pid_is_spawned_or_descendant(spawned_pid, file_pid, parent_pid)
+}
+
+/// Whether a port-file pid is certainly not the process the host spawned
+/// or a descendant of it (TD-5510).
+pub fn port_file_is_unrelated(spawned_pid: u32, file_pid: u32) -> bool {
+    pid_is_unrelated(spawned_pid, file_pid, parent_pid, |pid| {
+        cfg!(windows) && !pid_may_be_alive(pid)
+    })
 }
 
 /// True when `pid` is a live process. Used to attach to a leftover
@@ -144,23 +173,55 @@ fn pid_is_alive_impl(pid: u32) -> bool {
 
 #[cfg(windows)]
 fn pid_is_alive_impl(pid: u32) -> bool {
+    pid_is_listed(pid).unwrap_or(false)
+}
+
+/// `None` when tasklist could not say.
+#[cfg(windows)]
+fn pid_is_listed(pid: u32) -> Option<bool> {
+    use std::os::windows::process::CommandExt;
+    // The update folders are looked at while the app is in use (TD-5510):
+    // without this a console window flashes each time.
+    const NO_WINDOW: u32 = 0x0800_0000;
     let output = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-        .output();
-    let Ok(output) = output else {
-        return false;
-    };
+        .creation_flags(NO_WINDOW)
+        .output()
+        .ok()?;
     if !output.status.success() {
-        return false;
+        return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let pid_s = pid.to_string();
-    text.split_whitespace().any(|tok| tok == pid_s)
+    Some(text.split_whitespace().any(|tok| tok == pid_s))
 }
 
 #[cfg(not(any(unix, windows)))]
 fn pid_is_alive_impl(_pid: u32) -> bool {
     false
+}
+
+/// False only when the system says that no process has this pid. For a
+/// caller that deletes what a process may still need (TD-5510):
+/// [`pid_is_alive`] is also false when the check itself failed.
+pub fn pid_may_be_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+            return false;
+        };
+        // SAFETY: signal 0 only asks whether the process exists.
+        let found = unsafe { libc::kill(pid, 0) } == 0;
+        found || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+    #[cfg(windows)]
+    {
+        pid != 0 && pid_is_listed(pid).unwrap_or(true)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        pid != 0
+    }
 }
 
 /// Put the child in its own process group so a later group-kill reaps
@@ -293,6 +354,72 @@ mod tests {
             11,
             parents(&[(11, 12), (12, 11)]),
         ));
+    }
+
+    #[test]
+    fn a_process_with_other_parents_is_unrelated() {
+        let tree = parents(&[(99, 98), (98, 1), (1, 0), (11, 10)]);
+        assert!(pid_is_unrelated(10, 99, &tree, |_| false));
+    }
+
+    #[test]
+    fn our_own_daemon_is_never_unrelated() {
+        let tree = parents(&[(12, 11), (11, 10), (10, 1), (1, 0)]);
+        assert!(!pid_is_unrelated(10, 10, &tree, |_| false));
+        assert!(!pid_is_unrelated(10, 11, &tree, |_| false));
+        assert!(!pid_is_unrelated(10, 12, &tree, |_| false));
+    }
+
+    #[test]
+    fn a_parent_that_cannot_be_read_proves_nothing() {
+        // 12 is ours: 12 -> 11 -> 10, with one lookup failing.
+        assert!(!pid_is_unrelated(10, 12, |_| None, |_| false));
+        assert!(!pid_is_unrelated(10, 12, parents(&[(12, 11)]), |_| false));
+        assert!(!pid_is_unrelated(10, 12, |_| None, |_| true));
+    }
+
+    #[test]
+    fn a_parent_that_quit_ends_the_line() {
+        // Windows: 98 started 99 and quit.
+        assert!(pid_is_unrelated(10, 99, parents(&[(99, 98)]), |p| p == 98));
+    }
+
+    #[test]
+    fn a_live_process_outside_our_tree_is_unrelated() {
+        let mut other = std::process::Command::new(if cfg!(windows) { "ping" } else { "sleep" })
+            .args(if cfg!(windows) {
+                &["-n", "30", "127.0.0.1"][..]
+            } else {
+                &["30"][..]
+            })
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let me = std::process::id();
+        let (theirs, ours) = (
+            port_file_is_unrelated(other.id(), me),
+            port_file_is_unrelated(me, other.id()),
+        );
+        let _ = other.kill();
+        let _ = other.wait();
+        assert!(theirs);
+        assert!(!ours);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_pid_nobody_has_is_certainly_gone() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        assert!(pid_may_be_alive(child.id()));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!pid_may_be_alive(child.id()));
+        // Process 1 is running, and most users may not signal it.
+        assert!(pid_may_be_alive(1));
+        assert!(!pid_may_be_alive(0));
     }
 
     #[cfg(unix)]

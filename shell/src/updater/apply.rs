@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use super::plan::PackageKind;
+use super::stage;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyTarget {
@@ -208,11 +209,13 @@ else
 fi
 "#;
 
-const APPIMAGE_HELPER: &str = r#"#!/bin/bash
+pub(super) const APPIMAGE_HELPER: &str = r#"#!/bin/bash
 set -euo pipefail
 pid="$1"
 src="$2"
 dest="$3"
+version="$4"
+record="$5"
 i=0
 while [ "$i" -lt 120 ]; do
   if ! kill -0 "$pid" 2>/dev/null; then
@@ -225,10 +228,28 @@ if kill -0 "$pid" 2>/dev/null; then
   echo "TST Desk did not exit" >&2
   exit 1
 fi
-tmp="$dest.tst-new"
-cp -f "$src" "$tmp"
-chmod +x "$tmp"
-mv -f "$tmp" "$dest"
+# Two windows can restart together with different downloads: one installer at
+# a time, and an older version never replaces a newer one.
+exec 9>>"$record"
+flock 9 || true
+newest="$(printf '%s\n' "$version" "$(cat "$record")" | sort -V | tail -n 1)"
+if [ "$newest" = "$version" ]; then
+  # An installer that was killed left its copy behind.
+  for left in "$dest".tst-new.*; do
+    owner="${left##*.}"
+    case "$owner" in
+      '' | *[!0-9]*) continue ;;
+    esac
+    [ -e "/proc/$owner" ] || rm -f "$left"
+  done
+  tmp="$dest.tst-new.$$"
+  trap 'rm -f "$tmp"' EXIT
+  cp -f "$src" "$tmp"
+  chmod +x "$tmp"
+  mv -f "$tmp" "$dest"
+  printf '%s\n' "$version" > "$record"
+fi
+exec 9>&-
 nohup "$dest" >/dev/null 2>&1 &
 exit 0
 "#;
@@ -280,13 +301,17 @@ fn helper_log(dir: &Path) -> Result<std::fs::File, String> {
 }
 
 /// Start the helper in its own process group so quitting this app does
-/// not take the copy with it.
+/// not take the copy with it. Returns its process id. The script goes in
+/// this window's *stage*: bash reads a script as it runs it, so a second
+/// window must not rewrite the one a first is running.
 pub fn spawn_helper(
     kind: PackageKind,
+    version: &str,
     updates_dir: &Path,
+    stage: &Path,
     src: &Path,
     dest: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let pid = std::process::id().to_string();
     let log = helper_log(updates_dir)?;
     let err = log
@@ -300,7 +325,7 @@ pub fn spawn_helper(
             } else {
                 ("apply-appimage.sh", APPIMAGE_HELPER)
             };
-            let script = write_script(updates_dir, name, body)?;
+            let script = write_script(stage, name, body)?;
             let mut cmd = std::process::Command::new("/bin/bash");
             cmd.arg(&script)
                 .arg(&pid)
@@ -309,6 +334,10 @@ pub fn spawn_helper(
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);
+            if kind == PackageKind::AppImage {
+                cmd.arg(version)
+                    .arg(stage::opened_record(updates_dir, dest));
+            }
             // TD-5427: the new version decides about compositing itself.
             crate::webview_watch::drop_own_variable(&mut cmd);
             #[cfg(unix)]
@@ -317,11 +346,11 @@ pub fn spawn_helper(
                 cmd.process_group(0);
             }
             cmd.spawn()
-                .map(|_| ())
+                .map(|child| child.id())
                 .map_err(|e| format!("could not start the installer: {e}"))
         }
         PackageKind::Msi => {
-            let script = write_script(updates_dir, "apply-windows.ps1", MSI_HELPER)?;
+            let script = write_script(stage, "apply-windows.ps1", MSI_HELPER)?;
             let mut cmd = std::process::Command::new("powershell");
             cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                 .arg(&script)
@@ -340,7 +369,7 @@ pub fn spawn_helper(
                 cmd.creation_flags(DETACHED | NEW_GROUP);
             }
             cmd.spawn()
-                .map(|_| ())
+                .map(|child| child.id())
                 .map_err(|e| format!("could not start the installer: {e}"))
         }
         PackageKind::Deb => Err("a .deb opens in the system installer".into()),

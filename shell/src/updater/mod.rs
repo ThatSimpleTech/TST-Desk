@@ -19,8 +19,11 @@ mod managed;
 mod managed_scan;
 mod network;
 mod plan;
+mod stage;
+#[cfg(test)]
+mod two_windows_test;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
@@ -202,13 +205,17 @@ impl Updater {
             self.fail(app, true, plan::checksum_failed_detail());
             return Err(plan::checksum_failed_detail().into());
         }
-        let updates = crate::daemon::data_dir().join("updates");
-        spawn_helper(
+        let data_dir = crate::daemon::data_dir();
+        let stage = stage::dir(&data_dir, std::process::id());
+        let installer = spawn_helper(
             staged.kind,
-            &updates,
+            &staged.version,
+            &data_dir.join("updates"),
+            &stage,
             &staged.prepared,
             staged.dest.as_deref(),
         )?;
+        stage::note_installer(&stage, installer);
         crate::request_quit(app);
         Ok(self.snapshot())
     }
@@ -260,13 +267,6 @@ fn effective_automatic(managed: &Managed) -> bool {
     managed.automatic(load_automatic(&crate::daemon::data_dir()))
 }
 
-fn reset_stage(data_dir: &Path) -> PathBuf {
-    let stage = data_dir.join("updates").join("stage");
-    let _ = std::fs::remove_dir_all(&stage);
-    let _ = std::fs::create_dir_all(&stage);
-    stage
-}
-
 pub fn install(app: &AppHandle) {
     let current = app
         .config()
@@ -296,7 +296,16 @@ pub fn install(app: &AppHandle) {
 }
 
 pub fn start(app: &AppHandle) {
-    let _ = std::fs::remove_dir_all(crate::daemon::data_dir().join("updates").join("stage"));
+    let data_dir = crate::daemon::data_dir();
+    stage::clear_at_launch(
+        &data_dir,
+        std::process::id(),
+        crate::daemon::pid_may_be_alive,
+    );
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        let current = Updater::from_app(app).snapshot().current;
+        stage::note_opened(&data_dir, &PathBuf::from(appimage), &current);
+    }
     if cfg!(debug_assertions) {
         return;
     }
@@ -312,6 +321,7 @@ pub fn start(app: &AppHandle) {
 }
 
 async fn poll(app: &AppHandle) {
+    stage::sweep(&crate::daemon::data_dir(), crate::daemon::pid_may_be_alive);
     let updater = Updater::from_app(app);
     if !effective_automatic(&updater.refresh_policy()) {
         return;

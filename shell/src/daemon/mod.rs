@@ -35,6 +35,7 @@ pub mod embeddings;
 pub(crate) mod fake_sidecar;
 pub(crate) mod log_files;
 mod shutdown;
+mod start;
 mod system_exit;
 
 use std::path::{Path, PathBuf};
@@ -54,7 +55,9 @@ pub use coworker::{
     load_coworker, parent_pid_argv, should_spawn_new_daemon, window_close_action, CloseAction,
     LifecycleEvent,
 };
-pub use daemon_pid::{kill_spawned_group, pid_is_alive, port_file_belongs_to_spawn};
+pub use daemon_pid::{
+    kill_spawned_group, pid_is_alive, pid_may_be_alive, port_file_belongs_to_spawn,
+};
 pub(crate) use system_exit::on_host_exit;
 
 /// Protocol version advertised in the `hello` handshake.
@@ -591,6 +594,13 @@ impl ChildWatch {
 
 /// Attach when `port.json` names a live listener; otherwise spawn.
 async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
+    acquire_daemon_with(data_dir, spawn_daemon).await
+}
+
+async fn acquire_daemon_with(
+    data_dir: &Path,
+    spawn: impl FnOnce(&Path) -> Result<tokio::process::Child, String>,
+) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
     if let Some(pf) = live_port_file(data_dir) {
         log::info!(
             "tstd already running at port {} (pid {}); attaching",
@@ -598,19 +608,48 @@ async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFi
             pf.pid
         );
         let pid = pf.pid;
-        let ws = connect_handshake(pf.port, &pf.token).await?;
-        return Ok((ChildWatch::Attached, ws, pf, pid));
+        match connect_handshake(pf.port, &pf.token).await {
+            Ok(ws) => return Ok((ChildWatch::Attached, ws, pf, pid)),
+            // A crash leaves the file, and its pid can belong to some other
+            // program by now. If it is a daemon after all, ours cannot have
+            // the folder, and start_or_join keeps trying that one (TD-5510).
+            Err(e) => log::warn!("pid {pid} did not answer as tstd ({e}); starting one"),
+        }
     }
 
-    let mut child = spawn_daemon(data_dir)?;
+    start_or_join(data_dir, spawn(data_dir)?).await
+}
+
+/// Connect to *child* once it listens, or to another window's daemon when
+/// that one has the data folder (TD-5510).
+async fn start_or_join(
+    data_dir: &Path,
+    mut child: tokio::process::Child,
+) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
     let Some(pid) = child.id() else {
         log::warn!("daemon exited before handing over its pid");
         let _ = child.wait().await;
         return Err("daemon exited before handing over its pid".into());
     };
     log::info!("spawned tstd (pid {pid})");
-    let port_file = match wait_for_port_file(data_dir, pid, PORT_FILE_TIMEOUT).await {
-        Ok(pf) => pf,
+    let connect = |pf: PortFile| async move { connect_handshake(pf.port, &pf.token).await };
+    let port_file = match start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT, connect).await {
+        Ok(start::Start::Ours(pf)) => pf,
+        Ok(start::Start::Another(pf, ws)) => {
+            log::info!(
+                "another window's tstd (pid {}) has the data folder; attached",
+                pf.pid
+            );
+            // Ours stops waiting for the folder after LOCK_WAIT_SECONDS
+            // (core/tstd/data_dir_lock.py). A kill would leave the files
+            // that the packaged daemon unpacked, about 90 MB each time.
+            tokio::spawn(async move {
+                let _ = child.wait().await;
+                log::info!("the tstd that did not get the data folder has quit (pid {pid})");
+            });
+            let pid = pf.pid;
+            return Ok((ChildWatch::Attached, ws, pf, pid));
+        }
         Err(e) => {
             reap_tree(&mut child, pid).await;
             return Err(e);
