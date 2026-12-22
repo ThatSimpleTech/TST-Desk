@@ -4,7 +4,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use super::{live_port_file, port_file_belongs_to_spawn, wait_for_port_file, PortFile};
+use super::daemon_pid::port_file_is_unrelated;
+use super::{live_port_file, wait_for_port_file, PortFile};
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
@@ -29,11 +30,12 @@ pub(super) async fn wait_for_daemon(
     }
 }
 
-/// The port file of a running daemon that is not *spawned* or its child.
+/// The port file of a running daemon that is certainly not *spawned* or its
+/// child: the one this window spawned is stopped when this returns.
 async fn another_daemon(dir: &Path, spawned: u32) -> PortFile {
     loop {
         if let Some(found) = live_port_file(dir) {
-            if !port_file_belongs_to_spawn(spawned, found.pid) {
+            if port_file_is_unrelated(spawned, found.pid) {
                 return found;
             }
         }
