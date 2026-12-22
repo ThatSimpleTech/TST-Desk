@@ -63,7 +63,9 @@ where
 
 #[cfg(all(test, unix))]
 mod tests {
-    use super::super::{spawn_daemon_with, start_or_join, ChildWatch};
+    use super::super::{
+        acquire_daemon_with, kill_spawned_group, spawn_daemon_with, start_or_join, ChildWatch,
+    };
     use super::*;
     use futures_util::{SinkExt, StreamExt};
     use std::process::{Child, Command};
@@ -141,10 +143,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Killing it leaves the folder that the packaged daemon unpacked.
-    #[tokio::test]
-    async fn joining_leaves_the_daemon_we_spawned_to_quit_by_itself() {
-        let dir = data_dir("joined");
+    /// The port of a daemon that answers the first window.
+    async fn answers_once() -> (u16, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let serve = tokio::spawn(async move {
@@ -155,6 +155,40 @@ mod tests {
             peer.send(ack.into()).await.unwrap();
             while let Some(Ok(_)) = peer.next().await {}
         });
+        (port, serve)
+    }
+
+    /// After a crash the port file stays, and here its pid was given away.
+    #[tokio::test]
+    async fn a_port_file_that_nobody_answers_does_not_stop_the_start() {
+        let dir = data_dir("left");
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let nobody = closed.local_addr().unwrap().port();
+        drop(closed);
+        let other = daemon();
+        write_port_file(&dir, other.id(), nobody);
+        let (port, serve) = answers_once().await;
+        let listens = format!(
+            r#"echo "{{\"pid\": $$, \"port\": {port}, \"token\": \"t\"}}" > "$1/port.json"; exec sleep 30"#
+        );
+        let argv = ["/bin/sh", "-c", &listens].map(String::from);
+        let spawn = |dir: &Path| spawn_daemon_with(dir, &argv);
+        let started = acquire_daemon_with(&dir, spawn).await;
+        end(other);
+        let Ok((ChildWatch::Spawned { .. }, _, _, pid)) = &started else {
+            panic!("our daemon did not start");
+        };
+        kill_spawned_group(*pid);
+        drop(started);
+        let _ = serve.await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Killing it leaves the folder that the packaged daemon unpacked.
+    #[tokio::test]
+    async fn joining_leaves_the_daemon_we_spawned_to_quit_by_itself() {
+        let dir = data_dir("joined");
+        let (port, serve) = answers_once().await;
         let theirs = daemon();
         write_port_file(&dir, theirs.id(), port);
         // spawn_daemon_with adds `--data-dir <dir>`: $0 and $1 here.

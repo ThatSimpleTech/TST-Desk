@@ -31,7 +31,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-use apply::{file_sha256, install_source, spawn_helper};
+use apply::{file_sha256, spawn_helper};
 use managed::Managed;
 use plan::{load_automatic, ChosenAsset, PackageKind};
 
@@ -207,19 +207,13 @@ impl Updater {
         }
         let data_dir = crate::daemon::data_dir();
         let stage = stage::dir(&data_dir, std::process::id());
-        // Only an AppImage has windows that open beside each other, and only
-        // its installer can copy the app over itself.
-        let dest = staged.dest.as_deref();
-        let opened = dest
-            .filter(|_| staged.kind == PackageKind::AppImage)
-            .and_then(|app| stage::opened_version(&data_dir, app));
-        let source = install_source(&staged.version, &staged.prepared, dest, opened.as_deref());
         let installer = spawn_helper(
             staged.kind,
+            &staged.version,
             &data_dir.join("updates"),
             &stage,
-            source,
-            dest,
+            &staged.prepared,
+            staged.dest.as_deref(),
         )?;
         stage::note_installer(&stage, installer);
         crate::request_quit(app);

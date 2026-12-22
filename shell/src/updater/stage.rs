@@ -10,12 +10,12 @@
 
 use std::path::{Path, PathBuf};
 
+use super::plan::sha256_hex;
+
 const PREFIX: &str = "stage-";
 /// Holds the process id of the installer that copies out of this folder
 /// after its window has quit.
 const INSTALLER: &str = "installer.pid";
-/// Beside the folders: the app file that opened last, and its version.
-const OPENED: &str = "opened";
 
 pub fn dir(data_dir: &Path, window: u32) -> PathBuf {
     data_dir.join("updates").join(format!("{PREFIX}{window}"))
@@ -42,22 +42,20 @@ pub fn clear_at_launch(data_dir: &Path, window: u32, alive: impl Fn(u32) -> bool
     sweep(data_dir, alive);
 }
 
+/// The version that last opened from *app* or was installed there: the
+/// installer reads and writes it too (`APPIMAGE_HELPER`).
+pub fn opened_record(updates_dir: &Path, app: &Path) -> PathBuf {
+    let app = std::fs::canonicalize(app).unwrap_or_else(|_| app.to_path_buf());
+    let name = sha256_hex(app.as_os_str().as_encoded_bytes());
+    updates_dir.join(format!("opened-{}", &name[..16]))
+}
+
 /// A window opened from *app*. Another one that is still open may hold an
 /// older download, and must not install it over this version.
 pub fn note_opened(data_dir: &Path, app: &Path, version: &str) {
     let updates = data_dir.join("updates");
     let _ = std::fs::create_dir_all(&updates);
-    let _ = std::fs::write(
-        updates.join(OPENED),
-        format!("{version}\n{}", app.display()),
-    );
-}
-
-/// The version that last opened from *app*, if that was the last to open.
-pub fn opened_version(data_dir: &Path, app: &Path) -> Option<String> {
-    let text = std::fs::read_to_string(data_dir.join("updates").join(OPENED)).ok()?;
-    let (version, path) = text.split_once('\n')?;
-    (path == app.display().to_string()).then(|| version.to_string())
+    let _ = std::fs::write(opened_record(&updates, app), version);
 }
 
 /// Remove the folders whose window has quit and whose installer is done.

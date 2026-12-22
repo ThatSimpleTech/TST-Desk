@@ -5,11 +5,11 @@
 //! binary that is still mapped. A `target/` build is a dev tree: it can
 //! report a release, and it must not install over itself.
 
-use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use super::plan::{compare_versions, PackageKind};
+use super::plan::PackageKind;
+use super::stage;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyTarget {
@@ -214,6 +214,8 @@ set -euo pipefail
 pid="$1"
 src="$2"
 dest="$3"
+version="$4"
+record="$5"
 i=0
 while [ "$i" -lt 120 ]; do
   if ! kill -0 "$pid" 2>/dev/null; then
@@ -226,20 +228,28 @@ if kill -0 "$pid" 2>/dev/null; then
   echo "TST Desk did not exit" >&2
   exit 1
 fi
-# Another installer may be running too, so the temporary name is this one's.
-# One that was killed left its copy behind.
-for left in "$dest".tst-new.*; do
-  owner="${left##*.}"
-  case "$owner" in
-    '' | *[!0-9]*) continue ;;
-  esac
-  kill -0 "$owner" 2>/dev/null || rm -f "$left"
-done
-tmp="$dest.tst-new.$$"
-trap 'rm -f "$tmp"' EXIT
-cp -f "$src" "$tmp"
-chmod +x "$tmp"
-mv -f "$tmp" "$dest"
+# Two windows can restart together with different downloads: one installer at
+# a time, and an older version never replaces a newer one.
+exec 9>>"$record"
+flock 9 || true
+newest="$(printf '%s\n' "$version" "$(cat "$record")" | sort -V | tail -n 1)"
+if [ "$newest" = "$version" ]; then
+  # An installer that was killed left its copy behind.
+  for left in "$dest".tst-new.*; do
+    owner="${left##*.}"
+    case "$owner" in
+      '' | *[!0-9]*) continue ;;
+    esac
+    [ -e "/proc/$owner" ] || rm -f "$left"
+  done
+  tmp="$dest.tst-new.$$"
+  trap 'rm -f "$tmp"' EXIT
+  cp -f "$src" "$tmp"
+  chmod +x "$tmp"
+  mv -f "$tmp" "$dest"
+  printf '%s\n' "$version" > "$record"
+fi
+exec 9>&-
 nohup "$dest" >/dev/null 2>&1 &
 exit 0
 "#;
@@ -290,24 +300,13 @@ fn helper_log(dir: &Path) -> Result<std::fs::File, String> {
         .map_err(|e| format!("could not write the updater log: {e}"))
 }
 
-/// What to install over *dest*: the download, or *dest* itself when another
-/// window has installed a newer version since. The app then only reopens.
-pub fn install_source<'a>(
-    version: &str,
-    prepared: &'a Path,
-    dest: Option<&'a Path>,
-    opened: Option<&str>,
-) -> &'a Path {
-    let newer = opened.is_some_and(|o| compare_versions(version, o) == Ordering::Less);
-    dest.filter(|_| newer).unwrap_or(prepared)
-}
-
 /// Start the helper in its own process group so quitting this app does
 /// not take the copy with it. Returns its process id. The script goes in
 /// this window's *stage*: bash reads a script as it runs it, so a second
 /// window must not rewrite the one a first is running.
 pub fn spawn_helper(
     kind: PackageKind,
+    version: &str,
     updates_dir: &Path,
     stage: &Path,
     src: &Path,
@@ -335,6 +334,10 @@ pub fn spawn_helper(
                 .stdin(Stdio::null())
                 .stdout(log)
                 .stderr(err);
+            if kind == PackageKind::AppImage {
+                cmd.arg(version)
+                    .arg(stage::opened_record(updates_dir, dest));
+            }
             // TD-5427: the new version decides about compositing itself.
             crate::webview_watch::drop_own_variable(&mut cmd);
             #[cfg(unix)]

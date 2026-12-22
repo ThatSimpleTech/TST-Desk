@@ -16806,10 +16806,12 @@ waited 30 seconds before it joined the other's.
 - [x] A window that opens leaves another open window's download alone, and removes what closed windows left
 - [x] Two windows told to restart at the same time both install the update and reopen (AppImage)
 - [x] A window with an older download does not install it over the newer version another window installed
+- [x] A port file that a crash left behind does not stop the engine from starting
 - [x] A window whose engine loses the data folder to another window's joins that one as soon as it answers
 - [x] The engine that lost the folder quits by itself and leaves no unpacked files behind
 
-A window that still runs 0.5.18 uses the old shared folder. The first window to open on the new version
-removes that folder, so the older window may have to download the update again, once.
+A window that still runs 0.5.18 uses the old shared folder, and a window that opens on the new version
+removes that folder. The older window then has to download the update again, and if it was already
+restarting to update, it has to be opened again by hand.
 
 **Size:** 3 · **Status:** In review

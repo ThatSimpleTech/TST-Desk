@@ -594,6 +594,13 @@ impl ChildWatch {
 
 /// Attach when `port.json` names a live listener; otherwise spawn.
 async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
+    acquire_daemon_with(data_dir, spawn_daemon).await
+}
+
+async fn acquire_daemon_with(
+    data_dir: &Path,
+    spawn: impl FnOnce(&Path) -> Result<tokio::process::Child, String>,
+) -> Result<(ChildWatch, ClientWs, PortFile, u32), String> {
     if let Some(pf) = live_port_file(data_dir) {
         log::info!(
             "tstd already running at port {} (pid {}); attaching",
@@ -601,11 +608,16 @@ async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFi
             pf.pid
         );
         let pid = pf.pid;
-        let ws = connect_handshake(pf.port, &pf.token).await?;
-        return Ok((ChildWatch::Attached, ws, pf, pid));
+        match connect_handshake(pf.port, &pf.token).await {
+            Ok(ws) => return Ok((ChildWatch::Attached, ws, pf, pid)),
+            // A crash leaves the file, and its pid can belong to some other
+            // program by now. If it is a daemon after all, ours cannot have
+            // the folder, and start_or_join keeps trying that one (TD-5510).
+            Err(e) => log::warn!("pid {pid} did not answer as tstd ({e}); starting one"),
+        }
     }
 
-    start_or_join(data_dir, spawn_daemon(data_dir)?).await
+    start_or_join(data_dir, spawn(data_dir)?).await
 }
 
 /// Connect to *child* once it listens, or to another window's daemon when
