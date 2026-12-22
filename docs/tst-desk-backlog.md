@@ -16815,3 +16815,22 @@ removes that folder. The older window then has to download the update again, and
 restarting to update, it has to be opened again by hand.
 
 **Size:** 3 · **Status:** In review
+
+### TD-5511 — A chat opens at its latest message
+
+Switching chats played the conversation back from its first message: the engine sends a chat's whole
+log one event at a time, and the window drew each one. A long reply was formatted again for each of
+its pieces, so a chat with one very long reply held the window up for minutes. The list then moved
+itself up the chat while it measured its rows, took that for the reader scrolling away, and could
+stop partway with "Jump to latest" showing.
+
+- [x] Switching to a chat shows it once, at its latest message
+- [x] The same when the app starts and opens a chat by itself
+- [x] A chat with one very long reply opens as quickly as the others
+- [x] A chat left before it finished opening is whole when opened again
+- [x] Scrolling up still stops the following, and "Jump to latest" goes back to it
+- [x] A chat on a computer whose engine is older than 0.5.14, which does not say when a replay ends, still opens
+
+A reply that is being written is still formatted again for each piece as it arrives.
+
+**Size:** 3 · **Status:** In review

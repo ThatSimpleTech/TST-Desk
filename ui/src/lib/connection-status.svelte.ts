@@ -17,6 +17,8 @@
 
 import type { ClientMessageUnion, DaemonEventUnion, SetPlan, UserMessage } from "./protocol";
 import { ProtocolClient, type ConnectionState, type DaemonInfo, type SocketLike } from "./client";
+import { createReplayHold } from "./replay-hold";
+import { setChatOpening } from "./chat-opening.svelte.js";
 import { bindClient, ingestEvent, resetSession } from "./session-status.svelte.js";
 import { watchResume } from "./resume";
 import { isTauri } from "./open-file";
@@ -111,6 +113,17 @@ const stateSubs = new Set<(state: ConnectionState) => void>();
 const resumeSubs = new Set<() => void>();
 let stopResumeWatch: (() => void) | null = null;
 
+/** Hand one event to every store, in receive order. */
+function fanOut(event: DaemonEventUnion): void {
+  lastEvent.event = event;
+  for (const sub of eventSubs) sub(event);
+  ingestEvent(event); // wire the session reducer (TD-1006)
+  notifyEvent(event); // turn failures / pauses / errors into notices (TD-1008)
+}
+
+// TD-5511: a chat being opened arrives whole, not event by event.
+const replayHold = createReplayHold({ deliver: fanOut, onHolding: setChatOpening });
+
 /** Subscribe to every validated daemon event. Returns an unsubscribe fn. */
 export function onDaemonEvent(handler: (event: DaemonEventUnion) => void): () => void {
   eventSubs.add(handler);
@@ -162,10 +175,14 @@ export function resendToDaemon(msg: UserMessage | SetPlan): boolean {
 
 /** Attach/detach a session's event stream on the shared connection. */
 export function attachToSession(sessionId: string): void {
+  // TD-5511: from its first event, a chat's log is held until it is all here.
+  // A chat this window already follows only gets what it is missing.
+  if (client !== null && client.lastSeq(sessionId) === 0) replayHold.begin(sessionId);
   client?.attach(sessionId);
 }
 
 export function detachFromSession(sessionId: string): void {
+  replayHold.drop(sessionId);
   client?.detach(sessionId);
 }
 
@@ -440,16 +457,14 @@ function makeClient(): void {
           remoteAttach.note = event.message;
           return;
         }
-        lastEvent.event = event;
-        for (const sub of eventSubs) sub(event);
-        ingestEvent(event); // wire the session reducer (TD-1006)
-        notifyEvent(event); // turn failures / pauses / errors into notices (TD-1008)
+        if (!replayHold.take(event)) fanOut(event);
       },
       onHandshake(ack) {
         noteHandshake(ack); // before "connected", so stores see who answered (TD-5015)
       },
       onStateChange(state) {
         ws.state = state;
+        if (state === "stopped") replayHold.clear();
         syncRemoteDaemonMirror(state);
         if (!isTauri()) watchRemoteState(state);
         for (const sub of stateSubs) sub(state);

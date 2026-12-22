@@ -9,12 +9,17 @@
 	// calls, notes, rows measured late), not only the reply's text.
 	import { untrack } from "svelte";
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
-	import { createAutoScroll, observeSize, type AutoScroll } from "../../autoscroll.svelte";
+	import { createAutoScroll, isAtBottom, observeSize, type AutoScroll } from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
 	import MessageBubble from "./MessageBubble.svelte";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
 	import { registerTranscript, scrollBy, transcriptKey } from "../../transcript-keys";
+
+	/** Beyond the height of any chat, in px. */
+	const PAST_THE_END = 1e9;
+	/** The list is shown this long after it opened, at rest or not. */
+	const PLACE_MS = 500;
 
 	let {
 		messages,
@@ -32,10 +37,12 @@
 	// rows arrive and as rows are measured, which is what pinned follows.
 	let sizerEl: HTMLDivElement | null = $state(null);
 	let auto: AutoScroll | null = $state(null);
+	// The list has come to rest where it opens, and may be seen.
+	let placed = $state(false);
 	// The row a jump landed on, ringed for a moment so the eye finds it.
 	let targetId: string | null = $state(null);
 	// The last jump this list answered — a fresh mount must not replay one.
-	let answeredJump = 0;
+	let answeredJump = untrack(() => chatJump.nonce);
 
 	// Initial count is 0 on purpose — the $effect below is the source of
 	// truth and re-sets options reactively whenever the conversation grows.
@@ -45,6 +52,9 @@
 		estimateSize: () => 96,
 		getItemKey: (index: number) => messages[index]?.id ?? index,
 		overscan: 6,
+		// Past any end: the first rows drawn are the last ones (TD-5511), not
+		// the top of the chat on its way down.
+		initialOffset: PAST_THE_END,
 	});
 
 	// Keep the virtualizer in sync as the conversation grows.
@@ -78,6 +88,44 @@
 		return () => {
 			instance.destroy();
 			auto = null;
+		};
+	});
+
+	// While pinned the list is held to the bottom, so the virtualizer must not
+	// also correct the scroll as rows are measured (TD-5511): it adds to the
+	// offset it last heard of, from before the list went to the bottom, which
+	// threw the view up the chat and read as the reader scrolling away.
+	// Unpinned, its own rule keeps what the reader looks at in place.
+	$effect(() => {
+		const pinned = auto?.pinned ?? true;
+		untrack(() => {
+			// Set on the instance: assigning through `$virtualizer` would write
+			// the store, which is read-only.
+			const list = $virtualizer;
+			list.shouldAdjustScrollPositionOnItemSizeChange = pinned ? () => false : undefined;
+		});
+	});
+
+	// Shown once it rests at the bottom (TD-5511). Rows start at a guessed
+	// height, so the first frames still move as they are measured.
+	$effect(() => {
+		const el = scrollEl;
+		if (el === null) return;
+		let height = -1;
+		let frame = requestAnimationFrame(check);
+		const late = setTimeout(() => (placed = true), PLACE_MS);
+		function check(): void {
+			if (el === null) return;
+			if (el.scrollHeight === height && isAtBottom(el.scrollTop, el.clientHeight, height, 1)) {
+				placed = true;
+				return;
+			}
+			height = el.scrollHeight;
+			frame = requestAnimationFrame(check);
+		}
+		return () => {
+			cancelAnimationFrame(frame);
+			clearTimeout(late);
 		};
 	});
 
@@ -175,6 +223,7 @@
 		     DOM, so the count comes from here (TD-5411, A11Y-05). -->
 		<div
 			class="sizer"
+			class:sizer--placing={!placed}
 			bind:this={sizerEl}
 			role="feed"
 			aria-label="Messages"
@@ -233,6 +282,10 @@
 	.sizer {
 		position: relative;
 		width: 100%;
+	}
+
+	.sizer--placing {
+		opacity: 0;
 	}
 
 	.row {
