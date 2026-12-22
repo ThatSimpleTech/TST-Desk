@@ -95,6 +95,23 @@ def forward_classifier_judgment(
         tracker.record_classifier_amount(record.connector, record.model, record.cost)
 
 
+#: Error codes only a tool that ran can give: it was allowed, and it failed.
+_RAN_AND_FAILED = frozenset(
+    {
+        "concurrent_error",
+        "delegate_stopped",
+        "handler_error",
+        "list_failed",
+        "lsp_failed",
+        "lsp_unreadable",
+        "read_failed",
+        "search_failed",
+        "web_fetch_failed",
+        "web_search_failed",
+    }
+)
+
+
 @dataclass
 class _PendingCall:
     """A ToolCall event awaiting its ToolResult, and the approvals it waited on."""
@@ -495,10 +512,15 @@ class AuditWriter:
             pending = _PendingCall(name="<unknown>", arguments={}, decision_class=None)
         # A boundary refusal reaches the result with class C and status
         # error (TD-602 forces the class); store it distinctly so Class C
-        # refusals are queryable on their own.
-        status: ToolCallStatus = (
-            "refused" if event.status == "error" and pending.decision_class == "C" else event.status
-        )
+        # refusals are queryable on their own. A call that was allowed, ran
+        # and failed is an error like any other (TD-5501).
+        status: ToolCallStatus = event.status
+        if (
+            event.status == "error"
+            and pending.decision_class == "C"
+            and event.error_code not in _RAN_AND_FAILED
+        ):
+            status = "refused"
         output = event.output
         self._enqueue(
             sid,

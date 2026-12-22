@@ -15,7 +15,7 @@
 // into `daemon` so the banner does not treat a missing Tauri event as
 // "Couldn't start the daemon".
 
-import type { ClientMessageUnion, DaemonEventUnion } from "./protocol";
+import type { ClientMessageUnion, DaemonEventUnion, SetPlan, UserMessage } from "./protocol";
 import { ProtocolClient, type ConnectionState, type DaemonInfo, type SocketLike } from "./client";
 import { bindClient, ingestEvent, resetSession } from "./session-status.svelte.js";
 import { watchResume } from "./resume";
@@ -153,6 +153,11 @@ export function sendToDaemon(msg: ClientMessageUnion): boolean {
   // ask this daemon about a session it doesn't own (TD-5015).
   if (refusedForBridged(msg)) return false;
   return client?.send(msg) ?? false;
+}
+
+/** Send an unconfirmed message again (TD-5508), without opening its chat. */
+export function resendToDaemon(msg: UserMessage | SetPlan): boolean {
+  return client?.send(msg, false) ?? false;
 }
 
 /** Attach/detach a session's event stream on the shared connection. */

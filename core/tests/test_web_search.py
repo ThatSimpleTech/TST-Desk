@@ -12,26 +12,28 @@ import httpx
 import pytest
 
 import tstd.tools.web_search as search_mod
+from tests.refusals import refused
+from tests.streamed import StreamedTransport
 
 _RealAsyncClient = httpx.AsyncClient
 
 
 def _client_factory(handler: object) -> object:
     def factory(*args: object, **kwargs: object) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(handler)  # type: ignore[arg-type]
+        kwargs["transport"] = StreamedTransport(handler)  # type: ignore[arg-type]
         return _RealAsyncClient(*args, **kwargs)  # type: ignore[arg-type]
 
     return factory
 
 
 async def test_empty_query_is_refused() -> None:
-    assert (await search_mod.web_search(None, "   ")).startswith("Error: query is empty")
+    assert (await refused(search_mod.web_search(None, "   "))).startswith("Error: query is empty")
 
 
 async def test_blank_endpoint_is_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(search_mod, "_endpoint", lambda: ("", 5.0, 5, 200_000))
     monkeypatch.setattr(search_mod, "_search_urls", lambda: [])
-    out = await search_mod.web_search(None, "anything")
+    out = await refused(search_mod.web_search(None, "anything"))
     assert "not configured" in out
     assert "search.base_url" in out
 
@@ -101,12 +103,12 @@ async def test_http_error_is_actionable(monkeypatch: pytest.MonkeyPatch) -> None
     )
     monkeypatch.setattr(search_mod, "_search_urls", lambda: ["http://127.0.0.1:9/search"])
     monkeypatch.setattr(search_mod.httpx, "AsyncClient", _client_factory(handler))
-    out = await search_mod.web_search(None, "topic")
+    out = await refused(search_mod.web_search(None, "topic"))
     assert out.startswith("Error: search request failed")
 
 
 async def test_fetch_empty_url() -> None:
-    assert (await search_mod.web_fetch(None, "  ")).startswith("Error: url is empty")
+    assert (await refused(search_mod.web_fetch(None, "  "))).startswith("Error: url is empty")
 
 
 def test_metadata_and_schemes_are_blocked_direct_loopback_allowed() -> None:
@@ -146,7 +148,7 @@ async def test_fetch_refuses_redirect_onto_loopback(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(search_mod, "_blocked_reason", blocked)
     monkeypatch.setattr(search_mod, "_endpoint", lambda: ("", 5.0, 8, 200_000))
     monkeypatch.setattr(search_mod.httpx, "AsyncClient", _client_factory(handler))
-    out = await search_mod.web_fetch(None, "http://203.0.113.1/go")
+    out = await refused(search_mod.web_fetch(None, "http://203.0.113.1/go"))
     assert "cannot be fetched" in out
     assert "leaked" not in out
 
@@ -220,7 +222,7 @@ async def test_double_flip_dns_never_reaches_loopback(monkeypatch: pytest.Monkey
         monkeypatch.setattr(search_mod, "_pinned_transport", lambda: transport)
         monkeypatch.setattr(search_mod, "_endpoint", lambda: ("", 0.5, 5, 200_000))
 
-        out = await search_mod.web_fetch(None, "http://rebind.example/")
+        out = await refused(search_mod.web_fetch(None, "http://rebind.example/"))
 
         assert hits[0] == 0, "the rebinding fetch must never reach the loopback server"
         assert out.startswith("Error:"), out
@@ -245,7 +247,7 @@ async def test_private_answer_at_connect_time_is_refused(monkeypatch: pytest.Mon
         )
         monkeypatch.setattr(search_mod, "_endpoint", lambda: ("", 0.5, 5, 200_000))
 
-        out = await search_mod.web_fetch(None, "http://rebind.example/")
+        out = await refused(search_mod.web_fetch(None, "http://rebind.example/"))
 
         assert "cannot be fetched" in out
         assert hits[0] == 0, "a private answer must not become a socket"
@@ -337,7 +339,7 @@ async def test_all_endpoints_failing_names_each(monkeypatch: pytest.MonkeyPatch)
 
     _chain(monkeypatch, [_PRIMARY, _FALLBACK])
     monkeypatch.setattr(search_mod.httpx, "AsyncClient", _client_factory(handler))
-    out = await search_mod.web_search(None, "topic")
+    out = await refused(search_mod.web_search(None, "topic"))
     assert out.startswith("Error: search failed on 2 endpoint(s): ")
     assert _PRIMARY in out
     assert _FALLBACK in out
@@ -355,7 +357,7 @@ async def test_bare_transport_error_names_the_exception_type(
 
     _chain(monkeypatch, [_PRIMARY])
     monkeypatch.setattr(search_mod.httpx, "AsyncClient", _client_factory(handler))
-    out = await search_mod.web_search(None, "topic")
+    out = await refused(search_mod.web_search(None, "topic"))
     assert out == "Error: search request failed (ConnectError)"
 
 

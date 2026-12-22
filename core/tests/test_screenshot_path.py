@@ -36,12 +36,16 @@ def _setup(tmp_path: Path) -> tuple[ToolDispatcher, _Session, Path]:
 
 
 @pytest.mark.parametrize("tool", SHOTS)
-async def test_fs_read_opens_the_path_a_screenshot_reports(tmp_path: Path, tool: str) -> None:
+async def test_fs_read_opens_the_path_a_screenshot_reports(
+    tmp_path: Path, tool: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     dispatcher, session, workspace = _setup(tmp_path)
+    monkeypatch.setattr(session, "tool_vision", True, raising=False)
     shot = await dispatcher.dispatch("c1", tool, {}, session=session)
     path = json.loads(shot.output)["path"]
     read = await dispatcher.dispatch("c2", "fs_read", {"path": path}, session=session)
     assert read.status == "success", read.output
+    assert "was not opened" not in read.output
     (frame,) = [e for e in session.event_log.events if isinstance(e, ScreenFrame)]
     copy = (workspace / path).read_bytes()
     assert copy.startswith(b"\x89PNG")

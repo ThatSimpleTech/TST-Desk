@@ -238,6 +238,10 @@ class RunPermissions(BaseModel):
     skip_all: bool = False
 
 
+# ``str(uuid.uuid4())`` and the browser's ``crypto.randomUUID()``.
+_UUID = r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$"
+
+
 class UserMessage(ClientMessage):
     """A user message to the current session.
 
@@ -260,6 +264,14 @@ class UserMessage(ClientMessage):
     when the session already owes a turn, checked in the same step that
     queues it, so two ``tst run --continue`` started together cannot both
     get in. Additive: a client that never sends it queues as before.
+
+    ``message_id`` (TD-5508) is the sender's own id for the message, a new
+    UUID per message. Once the message is saved the daemon answers
+    ``user_message_accepted`` with it, and the ``user_turn`` it becomes has
+    it as ``turn_id``. The same id again is not a new message: it is only
+    confirmed again, also after a restart. Additive: a client that sends no
+    id gets no answer, as before. Only a UUID, since a restore writes the
+    turn's id into a commit message.
     """
 
     type: Literal["user_message"] = "user_message"
@@ -269,6 +281,7 @@ class UserMessage(ClientMessage):
     steer: bool = False
     run_permissions: RunPermissions | None = None
     only_if_idle: bool = False
+    message_id: str | None = Field(default=None, pattern=_UUID)
 
     @model_validator(mode="after")
     def _own_turn(self) -> UserMessage:
@@ -2752,6 +2765,24 @@ class UserTurn(DaemonEvent):
     attachments: list[TurnAttachment] | None = None
 
 
+class UserMessageAccepted(DaemonEvent):
+    """The message with this id is saved on disk (TD-5508).
+
+    Answers a ``user_message`` that carried a ``message_id``, to that
+    connection only, once its queue file is written: from here a restart
+    keeps it. Never logged. The ``user_turn`` cannot do this job alone, as
+    it comes when the turn starts, which for a queued message is a whole
+    turn later. A lost answer costs nothing: the window sends the message
+    again and gets another, and a replay's ``user_turn`` or
+    ``queued_messages`` with the id confirms it as well.
+    """
+
+    type: Literal["user_message_accepted"] = "user_message_accepted"
+    seq: int = 1
+    session_id: str
+    message_id: str
+
+
 class QueuedMessageEntry(BaseModel):
     """One message a restart left held (TD-5155).
 
@@ -3474,7 +3505,8 @@ class BoundaryUpdate(DaemonEvent):
     spend_usd: float | None = Field(default=None, ge=0)
     wall_clock_hours: float | None = Field(default=None, ge=0)
     max_iterations: int | None = Field(default=None, ge=1)
-    # Config file path, "defaults", or "defaults — invalid config (…)".
+    # Config file path, "defaults", or "defaults — invalid config (…)". A path
+    # may be followed by why its approval rules are not in force (TD-5506).
     source: str
     # True when this workspace's file sets caps.spend_usd, or a charter
     # supplies the cap. False means the built-in pause, which the title
@@ -4540,6 +4572,9 @@ class PhonePermissionState(BaseModel):
     expires_at: str | None = None
 
 
+AlertChannel = Literal["slack", "ntfy", "discord", "telegram", "email"]
+
+
 class EmailNotifyState(BaseModel):
     """Email settings on ``setup_state``. Never a password or a token."""
 
@@ -4801,6 +4836,9 @@ class SetupState(DaemonEvent):
     microsoft: MicrosoftConnectorState = Field(default_factory=MicrosoftConnectorState)
     # TD-4854: Google sign-in for email. Additive. No token, no secret, no auth code.
     google: GoogleConnectorState = Field(default_factory=GoogleConnectorState)
+    # TD-5507: the channels an alert would leave on now. Additive: an engine
+    # that omits it said nothing, which is not the same as an empty list.
+    alert_channels: list[AlertChannel] = Field(default_factory=list)
 
 
 class PairingCode(DaemonEvent):
@@ -5295,10 +5333,17 @@ class ReplayDone(DaemonEvent):
     never logged. ``seq`` is the last one replayed. The window tells a
     screen reader that a reply is ready only for a turn that ends after it,
     so opening an old chat says nothing.
+
+    ``message_ids`` (TD-5508): the daemon that runs this chat knows a
+    message it already has by its ``message_id``, so a window may now send
+    again what this replay did not confirm. On this event because the chat
+    may be on another computer, whose version is its own. False (absent)
+    from an older daemon, which would run a second copy as a new message.
     """
 
     type: Literal["replay_done"] = "replay_done"
     session_id: str
+    message_ids: bool = False
 
 
 class DataBackupPlan(DaemonEvent):
@@ -5651,6 +5696,10 @@ class Error(DaemonEvent):
     # so the window hands back only those, not comments an earlier send
     # already queued. Absent from older daemons.
     comment_ids: list[str] | None = None
+    # TD-5508: the ``message_id`` of the user_message this error refuses, so
+    # the window gives back that one and not the newest it sent. Absent when
+    # the message had no id, and from older daemons.
+    message_id: str | None = None
 
 
 class ScreenFrame(DaemonEvent):
@@ -6432,6 +6481,7 @@ DaemonEventT = Annotated[
     | UsageReport
     | FolderTrustLocal
     | ReplayDone
+    | UserMessageAccepted
     | DataBackupPlan
     | DataBackupDone
     | UsageExported
@@ -6740,6 +6790,7 @@ _KNOWN_EVENT_TYPES = frozenset(
         "diagnostics_report",
         "folder_trust_local",
         "replay_done",
+        "user_message_accepted",
         "data_backup_plan",
         "data_backup_done",
         "usage_report",
@@ -6906,9 +6957,15 @@ def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = No
 
     ``machine_id`` and ``desktop_name`` (TD-5015) say which computer this
     is, so a hub can tell "same computer at a new address" and "this is
-    me". Sent only after the token checked out.
+    me". Sent only after the token checked out. ``message_ids`` (TD-5508):
+    this daemon takes a ``user_message``'s ``message_id``, and passes it on
+    for a chat on another computer; one that does not would drop it there.
     """
-    payload: dict[str, Any] = {"type": "hello_ack", "version": PROTOCOL_VERSION}
+    payload: dict[str, Any] = {
+        "type": "hello_ack",
+        "version": PROTOCOL_VERSION,
+        "message_ids": True,
+    }
     if machine_id is not None:
         payload["machine_id"] = machine_id
     if desktop_name is not None:

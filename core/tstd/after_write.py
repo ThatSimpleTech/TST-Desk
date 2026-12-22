@@ -285,10 +285,10 @@ async def run_after_write(
     """
     if not files:
         return (), ""
-    # An autonomous session's commands run only in its container (TD-5134
-    # puts its hooks there too). After-write hooks have no container path
+    # An autonomous session's commands, and its helpers' (TD-5506), run only
+    # in its container (TD-5134 puts its hooks there too). After-write hooks have no container path
     # yet, so they do not run at all rather than run on the host.
-    if getattr(session, "autonomy", False):
+    if getattr(session, "autonomy", False) or getattr(session, "contained", False):
         return (), ""
     try:
         hooks = await asyncio.to_thread(session_hooks, session)

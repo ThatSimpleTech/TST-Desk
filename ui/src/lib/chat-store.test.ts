@@ -168,7 +168,7 @@ describe("session binding", () => {
     expect(showCancel(state.turnState)).toBe(false);
     expect(state.awaitingFirstToken).toBe(false);
     expect(store.sendUserMessage("hello")).toBe(true);
-    expect(sent).toContainEqual({ type: "user_message", session_id: "s2", content: "hello" });
+    expect(sent).toContainEqual({ type: "user_message", session_id: "s2", content: "hello", message_id: expect.any(String) });
     expect(state.awaitingFirstToken).toBe(true);
     store.dispose();
   });
@@ -283,7 +283,7 @@ describe("sending and cancelling", () => {
     const { store, state, sent } = boundStore();
     const ok = store.sendUserMessage("  fix the tests  ");
     expect(ok).toBe(true);
-    expect(sent).toEqual([{ type: "user_message", session_id: "s1", content: "fix the tests" }]);
+    expect(sent).toEqual([{ type: "user_message", session_id: "s1", content: "fix the tests", message_id: expect.any(String) }]);
     expect(state.messages[0]).toMatchObject({ role: "user", text: "fix the tests", complete: true });
   });
 
@@ -1160,6 +1160,7 @@ describe("attachments", () => {
       session_id: "s1",
       content: "look at this",
       attachments: [{ name: "a.txt", content_b64: "eA==" }],
+      message_id: expect.any(String),
     });
   });
 
@@ -1169,7 +1170,7 @@ describe("attachments", () => {
     const { store, sent } = boundStore();
     store.sendUserMessage("plain");
     const msg = sent.find((m) => m.type === "user_message");
-    expect(msg).toEqual({ type: "user_message", session_id: "s1", content: "plain" });
+    expect(msg).toEqual({ type: "user_message", session_id: "s1", content: "plain", message_id: expect.any(String) });
   });
 
   it("keeps chips, not bytes, on the sent row", () => {

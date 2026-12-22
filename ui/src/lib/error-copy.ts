@@ -61,6 +61,20 @@ export function checkpointNoticeCopy(code: string, message: string): NoticeSpec 
 // ── Turn failures (turn_complete.failed + error_code) ────────────────────
 
 const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
+	// TD-5507: the saved key has a character no HTTP header takes, so nothing
+	// was sent. The chat's own line names the character's position.
+	invalid_api_key: {
+		severity: "banner",
+		title: "This key isn't valid",
+		body: "The saved API key has a character that can't be sent to a server. Copy the key again and save it in Settings → API keys.",
+	},
+	// TD-5507: the chat's loop raised. The failed session's own banner follows
+	// and says why, so the window shows that one only (turnFailureCopy).
+	loop_crashed: {
+		severity: "banner",
+		title: "Session failed",
+		body: "The session ended unexpectedly. Copy diagnostics and report it if this repeats.",
+	},
 	missing_api_key: {
 		severity: "banner",
 		title: "No API key stored",
@@ -263,6 +277,7 @@ export function namedTurnFailureCopy(errorCode: string): NoticeSpec | null {
  *  `cancelled` ends a session. `stopped` ends only the turn (TD-5003). */
 export function turnFailureCopy(errorCode: string | null): NoticeSpec | null {
 	if (errorCode === null || errorCode === "cancelled" || errorCode === "stopped") return null;
+	if (errorCode === "loop_crashed") return null;
 	const known = namedTurnFailureCopy(errorCode);
 	if (known) return known;
 	// Unknown codes still never surface as tracebacks, just as a named code.

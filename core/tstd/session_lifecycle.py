@@ -32,7 +32,7 @@ from .boundary_config import (
 )
 from .config import ConfigError
 from .logging import get_logger, redact_secrets, secret_spans
-from .policy import PolicyConfig, policy_from_mapping
+from .policy import PolicyConfig, UnknownPolicyKey, policy_from_mapping
 from .protocol import BoundaryUpdate as BoundaryUpdateEvent
 from .protocol import (
     ConfigTrust,
@@ -313,13 +313,22 @@ def config_source(session: Session) -> str:
     """Where the session's wall came from, for ``boundary_update.source``.
 
     An untrusted config says so instead of naming a file whose settings
-    are not in force (TD-5113).
+    are not in force (TD-5113). So does one whose ``policy:`` section did
+    not load as written (TD-5506), with which of its rules still hold.
     """
     view = session.config_view
     if view is not None and not view.applies:
         why = "declined" if view.state == "declined" else "not trusted yet"
         return f"defaults — workspace config {why}"
-    return boundary_source(session.workspace_path)
+    source = boundary_source(session.workspace_path)
+    try:
+        if view is not None:
+            policy_from_mapping(view.path, view.effective)
+    except UnknownPolicyKey as e:
+        return f"{source}; only the ask and never approval rules hold — invalid config ({e})"
+    except ConfigError as e:
+        return f"{source}; approval rules are the defaults — invalid config ({e})"
+    return source
 
 
 def boundary_update_event(session: Session, source: str) -> BoundaryUpdateEvent:
@@ -397,7 +406,8 @@ def reload_session_policy(
     """Reload *session*'s approval policy through the trust gate (TD-5113).
 
     An untrusted config gives the packaged default policy. An invalid one
-    gives the defaults too, and the error is returned for the caller to log.
+    gives the defaults too, except that a misspelled key leaves the ``ask``
+    and ``never`` rules holding (TD-5506). The error is returned to log.
 
     *view* is the read ``reload_session_boundary`` just made of the same
     file. Passing it keeps the policy, the wall and the trust card on one
@@ -408,6 +418,9 @@ def reload_session_policy(
         if view is None:
             view = read_view(workspace_path, session.trust_store)
         session.policy = policy_from_mapping(view.path, view.effective)
+    except UnknownPolicyKey as e:
+        session.policy = e.kept
+        return e
     except ConfigError as e:
         session.policy = PolicyConfig()
         return e

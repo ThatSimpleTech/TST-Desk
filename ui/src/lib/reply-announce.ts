@@ -11,6 +11,9 @@ export interface TurnSnapshot {
 	/** A turn is running or parked (chat-store showCancel). */
 	live: boolean;
 	stalled: boolean;
+	/** The line for a message the engine has not confirmed, while the pane
+	 *  shows it (TD-5508). */
+	undelivered?: string | null;
 	/** The last turn_complete's error_code, or null. */
 	error: string | null;
 	/** The attach's replay is over and the socket is up: events are live. A
@@ -38,6 +41,8 @@ export function createAnnouncer(): (now: TurnSnapshot) => string {
 		last = { ...now };
 		if (before === null || before.sessionId !== now.sessionId) {
 			said = "";
+		} else if ((now.undelivered ?? null) !== (before.undelivered ?? null)) {
+			said = now.undelivered ?? "";
 		} else if (now.live && !before.live) {
 			said = "";
 		} else if (!now.caughtUp || !before.caughtUp) {

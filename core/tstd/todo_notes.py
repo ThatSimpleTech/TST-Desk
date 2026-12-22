@@ -99,6 +99,21 @@ PUNCH_RUN_CHECKS = (
     "Then add an item for any problem, or give your final reply."
 )
 
+#: ``punch_list``: the round's checks did not pass, by exit code (TD-5502).
+PUNCH_CHECKS_FAILED = (
+    f"{NOTE_PREFIX} No check this review round ran has passed: the last one exited with code "
+    "{code}. Fix what it found and run it again, or add an item for the problem. If it cannot "
+    "pass, say so in your final reply."
+)
+
+#: ``punch_list``: no check has a result: refused, timed out, or still running.
+PUNCH_CHECKS_UNENDED = (
+    f"{NOTE_PREFIX} No check this review round has passed: the last one {{state}}. Get its "
+    "result, or run the check another way. If it cannot run, say so in your final reply."
+)
+CHECK_STILL_RUNS = "is still running in the background"
+CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"
+
 REMIND_NO_LIST = (
     f"{NOTE_PREFIX} Reminder: this task has several steps. Keep a todo list with task_list."
 )

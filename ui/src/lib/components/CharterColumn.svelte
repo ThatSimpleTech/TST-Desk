@@ -12,6 +12,7 @@
 		shellMemoryCopy,
 		startConfirmCopy,
 	} from '../charter';
+	import AlertChannelNote from './AlertChannelNote.svelte';
 	import EmptyState from './EmptyState.svelte';
 	import {
 		addBoundaryListItem,
@@ -283,6 +284,7 @@
 				onclick={() => beginStart()}>Start</button
 			>
 		</div>
+		<AlertChannelNote />
 		{#if charter.confirming}
 			<div class="confirm" role="dialog" aria-label="Sign and start">
 				<p class="confirm-lede">{startConfirmCopy()}</p>

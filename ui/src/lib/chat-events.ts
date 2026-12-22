@@ -7,8 +7,9 @@
 import { endSafeStart, holdsAutoBind } from "./safe-start.svelte.js";
 import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
-import { applyHistory, nextUserIndex, noteTrimmed } from "./chat-history";
+import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, unconfirmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
+import type { Delivery } from "./chat-delivery";
 import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
 import { toChips, type AttachmentChip } from "./attachments";
@@ -41,6 +42,8 @@ export interface ChatEventContext {
   state: ChatState;
   wait: Pick<FirstTokenWait, "begin" | "end">;
   queue: Pick<MessageQueue, "flushHead" | "settle" | "hasWaiting" | "release">;
+  /** Messages the daemon has not confirmed (TD-5508, chat-delivery.ts). */
+  delivery: Omit<Delivery, "send" | "bound" | "reconnected" | "stopped">;
   forks: BranchSnaps;
   allocateId: () => string;
   switchSession: (sessionId: string | null, turnState: SessionState["state"] | null) => void;
@@ -247,9 +250,19 @@ function sealInFlightAssistant(state: ChatState, nowMs: number = Date.now()): vo
   }
 }
 
+type Refusal = Extract<DaemonEventUnion, { type: "error" }>;
+
+/** The text of the send this refuses. A daemon that names the message was
+ *  heard already (`refusedHere`); from an older one it is the newest. */
+function takeRefused(ctx: ChatEventContext, event: Refusal): string | null {
+  const text = refusedSend(ctx.sending);
+  if (text !== null && event.message_id == null) ctx.delivery.refusedText(text);
+  return text;
+}
+
 /** A refusal of a user_message (TD-5112). Every one names `in_reply_to`; an
  *  attachment code says so too, for a computer on an older daemon. */
-function refusesSend(event: Extract<DaemonEventUnion, { type: "error" }>): boolean {
+function refusesSend(event: Refusal): boolean {
   return event.in_reply_to === "user_message" || event.code.startsWith("attachment_");
 }
 
@@ -260,11 +273,11 @@ function refusesSend(event: Extract<DaemonEventUnion, { type: "error" }>): boole
  *  refused send's. The newest send on its way is the refused one. When the
  *  refusal crossed turn_complete, no turn is live and the clock started for
  *  it stops; a turn that is live keeps its own. */
-function giveBackWaiting(ctx: ChatEventContext): boolean {
+function giveBackWaiting(ctx: ChatEventContext, event: Refusal): boolean {
   const { state } = ctx;
   const newest = ctx.sending[ctx.sending.length - 1];
   if (newest === undefined || ctx.queue.settle(newest) === undefined) return false;
-  refusedSend(ctx.sending);
+  takeRefused(ctx, event);
   prependDraft(state, newest);
   giveBackFiles(ctx, newest, null);
   if (state.turnState === null) ctx.wait.end();
@@ -276,21 +289,26 @@ function giveBackWaiting(ctx: ChatEventContext): boolean {
  *  the draft and files were gone and the pane sat on Working. Now the
  *  bubble goes, the text and files go back to the composer with the
  *  reason under it, and the wait ends unless a turn is live. */
-function giveBackSend(ctx: ChatEventContext, event: Extract<DaemonEventUnion, { type: "error" }>): void {
-  const refused = refusedSend(ctx.sending);
+function giveBackSend(ctx: ChatEventContext, event: Refusal): void {
+  const refused = takeRefused(ctx, event);
   if (refused === null) return;
   returnToDraft(ctx.state, refused);
   giveBackFiles(ctx, refused, event);
   // The turn it was waiting for never starts. One already running keeps
   // its own clock.
-  const live = ctx.state.turnState === "running" || ctx.state.turnState === "awaiting_approval";
-  if (!live) ctx.wait.end();
+  if (!isLive(ctx.state)) ctx.wait.end();
+}
+
+/** A turn is running or parked (chat-store's showCancel, which this module
+ *  can't import back). */
+function isLive(state: ChatState): boolean {
+  return state.turnState === "running" || state.turnState === "awaiting_approval";
 }
 
 function giveBackFiles(
   ctx: ChatEventContext,
   text: string,
-  event: Extract<DaemonEventUnion, { type: "error" }> | null,
+  event: Refusal | null,
 ): void {
   const files = takeSentFiles(ctx.sendingFiles, text);
   if (files.length === 0 && event === null) return;
@@ -334,6 +352,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A Send now row waiting for this (TD-5112) leaves the queue strip; its
       // row lands below, where the model read it.
       const steered = sentText === null ? undefined : ctx.queue.settle(sentText);
+      ctx.delivery.turnBegan(event.turn_id, shown, eventMs(event));
       const already = state.messages.find(
         (m) => m.role === "user" && m.turnId === event.turn_id,
       );
@@ -344,14 +363,30 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
+      // TD-5508: the row we sent with this id. What came while it was on its
+      // way (the rest of an earlier turn) sits after it, so it moves to where
+      // its turn begins.
+      const own = state.messages.findIndex((m) => m.sentId === event.turn_id);
+      if (own >= 0) {
+        const [row] = state.messages.splice(own, 1);
+        row.turnId = event.turn_id;
+        row.userIndex = nextUserIndex(state);
+        state.messages.push(row);
+        numberUnconfirmed(state);
+        return;
+      }
       const last = state.messages[state.messages.length - 1];
       if (
         last !== undefined &&
         last.role === "user" &&
         last.turnId === undefined &&
         last.restored !== true &&
+        // Another window's message with the same words is not this row.
+        !(last.sentId !== undefined && ctx.delivery.knowsIds()) &&
         (last.text === shown || (sentText !== null && last.text === sentText))
       ) {
+        // A row an edit or a restore made has the engine's number already.
+        if (unconfirmed(last)) last.userIndex = nextUserIndex(state);
         last.turnId = event.turn_id;
         return;
       }
@@ -370,13 +405,22 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         siblingCount: 1,
         turnId: event.turn_id,
       });
+      numberUnconfirmed(state);
       return;
     }
     case "queued_messages": {
       if (event.session_id !== state.sessionId) return;
-      for (const sent of applyHeldList(state, ctx.sending, event)) ctx.queue.settle(sent);
+      const held = applyHeldList(state, ctx.sending, event);
+      for (const sent of held) ctx.queue.settle(sent);
+      for (const row of event.messages) ctx.delivery.confirmed(row.queued_id);
+      // It waits for the person's Send now, so no turn is coming (TD-5508).
+      if (held.length > 0 && !isLive(state)) wait.end();
       return;
     }
+    case "user_message_accepted":
+      // Of any chat: one that is not open can be owed a message too.
+      ctx.delivery.confirmed(event.message_id);
+      return;
     case "log_trimmed":
       // TD-5201: the replay starts past the chat's start. Never the New
       // chat screen for a chat that had messages.
@@ -490,7 +534,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "replay_done": {
       // The attach's replay is over; what follows is live (TD-5411).
-      if (event.session_id === state.sessionId) state.caughtUp = true;
+      if (event.session_id !== state.sessionId) return;
+      state.caughtUp = true;
+      ctx.delivery.caughtUp(event.message_ids === true);
       return;
     }
     case "turn_complete": {
@@ -511,6 +557,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // queued behind a reply that never came, and sending one would answer
       // for the user. They wait for Continue or a send of their own.
       if (event.error_code === "interrupted_by_restart") return;
+      // Nor when the loop died (TD-5507): the chat's failed state is the next
+      // event, and it takes no more messages.
+      if (event.error_code === "loop_crashed") return;
       if (!ctx.drainsAt(event.seq)) return;
       ctx.queue.flushHead();
       // A Send now that no tool batch took (TD-5112) is the daemon's next
@@ -592,19 +641,27 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         prependDraft(state, fork.text);
         return;
       }
+      // TD-5508: the refusal names its message. One of a chat that is not
+      // open is kept for that chat; two sends on their way are told apart.
+      if (
+        event.message_id != null &&
+        !ctx.delivery.refusedHere(event.message_id, event.code, event.message)
+      ) {
+        return;
+      }
       if (
         event.code !== "session_not_running" &&
         event.code !== "daemon_draining" &&
         event.code !== "message_not_saved"
       ) {
         if (refusesSend(event) && (event.session_id == null || event.session_id === state.sessionId)) {
-          if (!giveBackWaiting(ctx)) giveBackSend(ctx, event);
+          if (!giveBackWaiting(ctx, event)) giveBackSend(ctx, event);
         }
         return;
       }
       if (event.session_id != null && event.session_id !== state.sessionId) return;
       wait.end();
-      const refused = refusedSend(ctx.sending);
+      const refused = takeRefused(ctx, event);
       // A refused Send now (TD-5112) leaves the strip, and its text goes back
       // to the composer like any refused send's. It has no echo row to keep
       // it visible, so a dead session gives it back too.

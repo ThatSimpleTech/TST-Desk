@@ -33,6 +33,7 @@ from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .hooks import HookRunner
 from .logging import KeyStreams, get_logger, redact_structure
+from .message_ids import AcceptedMessages
 from .plan_review import PendingPlan, carry_for
 from .plan_review import resolve_all as resolve_plans
 from .policy import (
@@ -74,6 +75,7 @@ from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .turn_fold import FoldState
+from .turn_seal import crashed_turn
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
 from .worktree import SessionWorktree
@@ -503,8 +505,9 @@ class Session:
     VALID_TRANSITIONS: ClassVar[dict[str, set[str]]] = {
         "idle": {"running"},
         "running": {"awaiting_approval", "paused", "complete", "failed", "cancelled"},
-        "awaiting_approval": {"running", "cancelled"},
-        "paused": {"running", "cancelled"},
+        # A loop can also crash while it waits for a person.
+        "awaiting_approval": {"running", "failed", "cancelled"},
+        "paused": {"running", "failed", "cancelled"},
         "complete": set(),
         "failed": set(),
         "cancelled": set(),
@@ -537,6 +540,9 @@ class Session:
         self.held_messages: list[QueuedUserMessage] = []
         self._queue_hook: Callable[[list[QueuedUserMessage]], Awaitable[None]] | None = None
         self._queue_lock = asyncio.Lock()
+        # TD-5508: the ids of the messages accepted, so a copy the window
+        # sends after a reconnect is not a second turn.
+        self.accepted = AcceptedMessages()
         # TD-5112: the running turn a new message can steer. The native
         # loop opens it when a turn starts; ``turn_complete`` closes it.
         self._steer_turn: str | None = None
@@ -768,6 +774,10 @@ class Session:
         # TD-4101: unattended runs iterate without a user message.
         # Interactive sessions leave this false and wait on the queue.
         self.autonomy = False
+        # TD-5506: a helper an unattended run started. It has no loop of its
+        # own, so ``autonomy`` stays false; read ``contained`` for where its
+        # commands run.
+        self.parent_contained = False
         # TD-5137: True while a scheduled job's turn runs in this session
         # (scheduler ``run_turn_on_daemon``). Nobody watches that turn, so
         # it cannot start background shell jobs. Cleared when the run
@@ -896,6 +906,17 @@ class Session:
     def scratch_path(self) -> Path:
         """This chat's folder for throwaway files, in the root it works in (TD-5479)."""
         return scratch_dir(self.workspace_path, self.scratch_id)
+
+    @property
+    def contained(self) -> bool:
+        """Its commands run in the unattended container, never on this computer.
+
+        True for an unattended run and for every helper under it (TD-5506).
+        Anything that starts a process, hands one an environment or judges a
+        shell path asks this; ``autonomy`` is only whether the session has
+        the unattended loop, its caps and its breakers.
+        """
+        return self.autonomy or self.parent_contained
 
     def reassign_workspace(self, workspace_path: str) -> None:
         """Point the session at another workspace (TD-1715 move to project).
@@ -1289,7 +1310,7 @@ class Session:
         from .sandbox.backend import approval_view
 
         command = arguments.get("command")
-        if tool_name != "shell" or self.autonomy or not isinstance(command, str):
+        if tool_name != "shell" or self.contained or not isinstance(command, str):
             return None
         applies = shell_sandbox.applies(self.boundary_config.sandbox, command, autonomy=False)
         view = approval_view(cached_status(), applies=applies)
@@ -2154,7 +2175,32 @@ class SessionRunner:
                 },
             )
             if self.session.state not in ("complete", "failed", "cancelled"):
+                await self._seal_crashed_turn()
                 await self.session.set_state("failed", reason=str(e))
+
+    async def _seal_crashed_turn(self) -> None:
+        """Stop the turn's helpers and log its failed ``turn_complete`` (TD-5507).
+
+        A loop that raised did neither, and no helper outlives its turn.
+        """
+        session = self.session
+        try:
+            await session.workers.stop_all("the turn failed")
+            sealed = crashed_turn(
+                session.event_log.all_events,
+                session_id=session.id,
+                tier=session.router.active_tier if session.router is not None else "brain",
+                now=time.time(),
+            )
+            if sealed is not None:
+                await session.event_log.add(sealed)
+        except Exception:
+            # The log may be what broke the loop. The chat still has to be
+            # marked failed.
+            log.exception(
+                "could not end the failed turn",
+                extra={"extra_fields": {"session_id": session.id}},
+            )
 
     async def cancel(self, reason: str = "cancelled by user") -> None:
         """Cancel the session and its loop."""

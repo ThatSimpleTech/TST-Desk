@@ -96,6 +96,16 @@ describe("a turn cut off by a restart", () => {
     expect(userSends()).toEqual([]);
   });
 
+  it("keeps a queued row when the loop died, as the chat takes no more messages (TD-5507)", () => {
+    const { store, state, userSends } = bound();
+    replayCutTurn(store);
+    store.sendUserMessage("then run the tests");
+    store.applyEvent(turnComplete("loop_crashed"));
+    expect(state.turnState).toBeNull();
+    expect(state.queued.map((q) => q.text)).toEqual(["then run the tests"]);
+    expect(userSends()).toEqual([]);
+  });
+
   it("stays sealed when the revived session's running is replayed after the seal", () => {
     const { store, state } = bound();
     store.applyEvent({ type: "user_turn", session_id: "s1", turn_id: "t1", content: "go", seq: 2 });

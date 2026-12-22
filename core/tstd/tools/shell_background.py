@@ -21,6 +21,7 @@ import logging
 from typing import Any
 
 from .. import shell_sandbox
+from ..full_output import FullOutput
 from ..proc_lifecycle import reap_subprocess, retain_subprocess_transport
 from ..session import Session
 from ..shell_jobs import ShellJob
@@ -31,11 +32,11 @@ from .shell import (
     _drain,
     _kill_process_group_offloaded,
     _Route,
-    _StreamCapture,
     sandbox_note,
     shell_env,
     spawn_shell,
 )
+from .shell_output import StreamCapture
 
 _REAP_SECS = 5.0
 _log = logging.getLogger(__name__)
@@ -61,6 +62,12 @@ async def _kill_and_reap(proc: asyncio.subprocess.Process) -> str | None:
     return note
 
 
+def _new_job(session: Session, command: str, proc: asyncio.subprocess.Process) -> ShellJob:
+    job = session.shell_jobs.new_job(command, lambda: _kill_and_reap(proc))
+    job.full = FullOutput(session.scratch_path, job.job_id)
+    return job
+
+
 async def _watch(
     session: Session,
     job: ShellJob,
@@ -81,7 +88,9 @@ async def _watch(
         if guard is not None:
             for note in shell_sandbox.guard_restore(session.workspace_path, guard):
                 _log.warning("%s", note)
-                job.append(f"\n[{note}]\n")
+                await job.add(f"\n[{note}]\n")
+    if job.full is not None:
+        await job.full.finish()
     await session.shell_jobs.finished(job, proc.returncode)
 
 
@@ -104,10 +113,10 @@ async def start_job(
     if stdout is None or stderr is None:  # pragma: no cover — PIPE guarantees both
         retain_subprocess_transport(proc)
         raise ValueError("shell pipes were not created")
-    job = session.shell_jobs.new_job(command, lambda: _kill_and_reap(proc))
+    job = _new_job(session, command, proc)
     route = _Route(job=job)
     # The captures are never read: the route sends every chunk to the job.
-    unused = _StreamCapture(cap=0)
+    unused = StreamCapture(cap=0)
     work = asyncio.gather(
         _drain(stdout, "stdout", session, "", unused, route),
         _drain(stderr, "stderr", session, "", unused, route),
@@ -142,7 +151,7 @@ async def adopt_job(
     """
     if job_refusal(session) is not None:
         return ""
-    job = session.shell_jobs.new_job(command, lambda: _kill_and_reap(proc))
+    job = _new_job(session, command, proc)
     route.job = job
     job.watcher = asyncio.create_task(_watch(session, job, proc, work, guard), name=job.job_id)
     await session.shell_jobs.add(job)

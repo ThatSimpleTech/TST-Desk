@@ -7,6 +7,9 @@ import paths keep working.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Literal
 
@@ -148,6 +151,30 @@ class ValidationError:
 # tier's remaining window is smaller. Shared with the cap so the two
 # cannot drift.
 DEFAULT_MAX_RESULT_CHARS = 50_000
+
+_CALL_RESULT_CHARS: ContextVar[int] = ContextVar(
+    "call_result_chars", default=DEFAULT_MAX_RESULT_CHARS
+)
+
+
+def call_result_chars() -> int:
+    """The result cap of the call whose handler is running (0: none).
+
+    For a handler that shortens its own text better than :func:`truncate_output`
+    can, which keeps only the start (TD-5499).
+    """
+    return _CALL_RESULT_CHARS.get()
+
+
+@contextmanager
+def result_cap(max_chars: int) -> Iterator[None]:
+    """Run a handler under *max_chars*; the dispatcher that runs it says how many."""
+    token = _CALL_RESULT_CHARS.set(max_chars)
+    try:
+        yield
+    finally:
+        _CALL_RESULT_CHARS.reset(token)
+
 
 _TRUNCATION_MARKER = "\n\n┈─[truncated — results exceed output cap]─┈"
 # fs_read already pages with offset/limit. The generic marker tells the

@@ -309,14 +309,50 @@ def _reject_api_key_value(secret: str) -> None:
     That flag prints any byte outside printable ASCII (0x20-0x7E) as hex.
     A real key can be all hex, so the read path must not decode it. An
     empty or whitespace-only value would leave the provider as
-    ``Authorization: Bearer ``. The message never includes the secret.
+    ``Authorization: Bearer ``. The message names the character's place
+    (TD-5507) and never includes the secret, not even that character.
     """
-    if "\n" in secret or "\x00" in secret:
-        raise KeychainError("A keychain value cannot contain a newline or NUL.")
+    position = _unprintable_position(secret)
+    if position is not None and secret[position - 1] in "\n\x00":
+        raise KeychainError(
+            f"A keychain value cannot contain a newline or NUL (character {position})."
+        )
     if not secret.strip():
         raise KeychainError("API key is empty")
-    if any(ord(ch) < 0x20 or ord(ch) > 0x7E for ch in secret):
-        raise KeychainError("API keys must be printable ASCII")
+    if position is not None:
+        raise KeychainError(
+            f"The character at position {position} can't be used. API keys must be "
+            "printable ASCII: plain letters, digits and symbols. Copy the key again."
+        )
+
+
+def _unprintable_position(text: str) -> int | None:
+    """1-based place of the first character outside printable ASCII, if any."""
+    for position, char in enumerate(text, start=1):
+        if not " " <= char <= "~":
+            return position
+    return None
+
+
+def unsendable_key_position(key: str) -> int | None:
+    """1-based place of the first character of *key* no HTTP header takes, if any.
+
+    A key goes out as ``Authorization: Bearer <key>``. httpx raises a codec
+    error for a character outside ASCII and, for a trailing space, an error
+    whose text quotes the whole header (TD-5507). Callers ask first.
+    """
+    position = _unprintable_position(key)
+    if position is None and key.endswith(" "):
+        return len(key.rstrip(" ")) + 1
+    return position
+
+
+def invalid_key_message(position: int) -> str:
+    """What a person reads when a key that is already saved cannot be sent."""
+    return (
+        f"This key isn't valid: the character at position {position} can't be sent to a "
+        "server. Copy the key again and save it in Settings → API keys."
+    )
 
 
 def _require_api_key_value(value: str, name: str) -> str:
@@ -342,6 +378,11 @@ async def api_key_is_stored(provider_name: str = "openrouter") -> bool:
     return await backend.has_secret(f"tst-{provider_name}")
 
 
+async def secret_is_stored(account: str) -> bool:
+    """Whether *account* exists, without reading it (TD-4838)."""
+    return await _get_backend().has_secret(account)
+
+
 async def get_api_key(provider_name: str = "openrouter") -> str:
     """Retrieve an API key from the OS keychain.
 
@@ -364,6 +405,20 @@ async def get_api_key(provider_name: str = "openrouter") -> str:
     return _require_api_key_value(value, provider_name)
 
 
+def check_api_key(api_key: str) -> None:
+    """Raise what :func:`store_api_key` would for a key it cannot keep.
+
+    For a caller that writes something else first, a catalog row say, and
+    must not leave it behind for a key that is then refused (TD-5507).
+    """
+    _reject_api_key_value(api_key)
+    position = unsendable_key_position(api_key)
+    if position is not None:
+        raise KeychainError(
+            f"There is a space at the end, at position {position}. Remove it and save again."
+        )
+
+
 async def store_api_key(api_key: str, provider_name: str = "openrouter") -> None:
     """Store an API key in the OS keychain.
 
@@ -375,10 +430,10 @@ async def store_api_key(api_key: str, provider_name: str = "openrouter") -> None
         provider_name: The provider name (e.g. ``openrouter``, ``openai``).
 
     Raises:
-        KeychainError: If the value is empty, not printable ASCII, or storage fails.
-            The message does not include the secret.
+        KeychainError: If the value is empty, has a character an HTTP header
+            cannot carry, or storage fails. The message does not include the secret.
     """
-    _reject_api_key_value(api_key)
+    check_api_key(api_key)
     backend = _get_backend()
     await backend.set_secret(f"tst-{provider_name}", api_key)
 

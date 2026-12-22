@@ -16,33 +16,15 @@ from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import httpx
 
+from ..alert_text import message_for
 from ..keychain import KeychainError, get_telegram_bot_url
 from ..logging import get_logger
-from ..plan_review import plan_review_text
-from ..protocol import ApprovalRequest, DaemonEvent, PlanReview, QuestionRequest, TurnComplete
-from ..questions import question_text
+from ..protocol import DaemonEvent
 
 if TYPE_CHECKING:
     from ..config import ModelConfig
 
 log = get_logger("tstd.notify.telegram")
-
-
-def message_for(event: DaemonEvent) -> str | None:
-    """Telegram text for an approval, question or turn-complete event, or ``None``."""
-    if isinstance(event, ApprovalRequest):
-        body = event.summary or f"The agent wants to run {event.tool_name}"
-        return f"Approval needed: {body}"
-    if isinstance(event, QuestionRequest):
-        return f"Question: {question_text(event)}"
-    if isinstance(event, PlanReview):
-        return f"Plan ready for review: {plan_review_text(event)}"
-    if isinstance(event, TurnComplete):
-        if event.failed:
-            detail = event.error_code or "The turn did not finish"
-            return f"Turn failed: {detail}"
-        return "Turn complete: The agent finished a turn"
-    return None
 
 
 def _destination(config: ModelConfig, bot_url: str) -> tuple[str, str] | None:
@@ -124,7 +106,7 @@ def schedule(
     *,
     bot_url: str | None = None,
 ) -> asyncio.Task[None] | None:
-    """Fire-and-forget Telegram delivery for approval or turn-complete.
+    """Fire-and-forget Telegram delivery for an event ``alert_text`` has words for.
 
     Returns the task so a caller can keep it alive; ``None`` when this
     event is not a notify or Telegram is off.

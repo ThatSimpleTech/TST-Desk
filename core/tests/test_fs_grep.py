@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 
+from tests.refusals import refused
 from tests.test_read_tools import make_dispatcher
 from tstd.autonomy import Boundary, DecisionClass, DecisionClassifier
 from tstd.context.prompt import BASE_SYSTEM_PROMPT
@@ -33,7 +34,9 @@ from tstd.tools import (
     search,
 )
 from tstd.tools.delegate import WORKER_CHILD_TOOLS
-from tstd.tools.search import MAX_FILE_BYTES, glob_matcher, grep
+from tstd.tools.results import HandlerRefusal
+from tstd.tools.search import MAX_FILE_BYTES, grep
+from tstd.tools.search_files import glob_matcher
 
 
 def _tree(root: Path, files: dict[str, str | bytes]) -> None:
@@ -136,14 +139,19 @@ class TestGrep:
     def test_no_matches_and_bad_regex_and_bad_mode(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"a.txt": "x\n"})
         assert grep(tmp_path, "zzz") == "(no matches)"
-        assert grep(tmp_path, "(").startswith("Error: invalid regex")
-        assert grep(tmp_path, "x", output_mode="lines").startswith("Error: output_mode")
-        assert grep(tmp_path / "missing", "x").startswith("Error: path not found")
+        with pytest.raises(HandlerRefusal, match=r"^Error: invalid regex"):
+            grep(tmp_path, "(")
+        with pytest.raises(HandlerRefusal, match=r"^Error: output_mode"):
+            grep(tmp_path, "x", output_mode="lines")
+        with pytest.raises(HandlerRefusal, match=r"^Error: path not found"):
+            grep(tmp_path / "missing", "x")
 
     def test_binary_and_oversized_files_skipped(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"bin.dat": b"hit\0\x01\x02", "ok.txt": "hit\n"})
         (tmp_path / "big.log").write_text("hit\n" + "x" * MAX_FILE_BYTES)
-        assert grep(tmp_path, "hit") == "ok.txt"
+        out = grep(tmp_path, "hit").splitlines()
+        assert out[0] == "ok.txt" and len(out) == 2
+        assert "(big.log;" in out[1] and "(bin.dat)" in out[1]
 
     def test_long_lines_clipped(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"min.js": "hit" + "x" * 1000 + "\n"})
@@ -152,7 +160,9 @@ class TestGrep:
 
     def test_walk_skips_ignored_folders_outside_git(self, tmp_path: Path) -> None:
         _tree(tmp_path, {"node_modules/x/a.js": "hit\n", ".venv/b.py": "hit\n", "c.py": "hit\n"})
-        assert grep(tmp_path, "hit") == "c.py"
+        out = grep(tmp_path, "hit").splitlines()
+        assert out[0] == "c.py" and len(out) == 2
+        assert "2 ignored paths (.venv/, node_modules/;" in out[1]
 
     @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
     def test_gitignore_honoured(self, tmp_path: Path) -> None:
@@ -167,7 +177,9 @@ class TestGrep:
             },
         )
         # Untracked but not ignored files are searched too.
-        assert grep(tmp_path, "hit") == "src/a.py"
+        out = grep(tmp_path, "hit").splitlines()
+        assert out[0] == "src/a.py" and len(out) == 2
+        assert "2 ignored paths (build/, x.log;" in out[1]
 
     @pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
     @pytest.mark.skipif(os.name == "nt", reason="the hook below is a POSIX shell command")
@@ -286,6 +298,61 @@ class TestSlowPatterns:
         assert out.startswith("Search stopped")
 
 
+# ── folders that can't be opened ─────────────────────────────────────────
+
+
+def _git(root: Path, *arguments: str) -> None:
+    subprocess.run(["git", "-C", str(root), *arguments], check=True)
+
+
+@pytest.mark.skipif(
+    not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a folder that can be shut"
+)
+class TestShutFolders:
+    """TD-5501: "no matches" was said of a folder nobody had looked into."""
+
+    @pytest.fixture(params=["plain", "git"])
+    def root(self, request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Path]:
+        _tree(tmp_path, {"open/a.txt": "needle\n", "shut/b.txt": "needle\n"})
+        if request.param == "git":
+            _git(tmp_path, "init", "-q")
+        (tmp_path / "shut").chmod(0)
+        yield tmp_path
+        (tmp_path / "shut").chmod(0o755)
+
+    async def test_a_search_above_one_names_it(self, root: Path) -> None:
+        out = await fs_grep(None, "needle", str(root))
+        assert "open/a.txt" in out
+        assert "1 unreadable folder (shut/)" in out
+
+    async def test_a_search_of_one_is_an_error(self, root: Path) -> None:
+        out = await refused(fs_grep(None, "needle", str(root / "shut")))
+        assert "cannot be opened" in out
+
+    async def test_a_tracked_file_in_one_is_named(self, root: Path) -> None:
+        if not (root / ".git").exists():
+            pytest.skip("only git lists a file it cannot reach")
+        (root / "shut").chmod(0o755)
+        await asyncio.to_thread(_git, root, "add", ".")
+        (root / "shut").chmod(0)
+        out = await fs_grep(None, "needle", str(root))
+        assert "open/a.txt" in out
+        assert "shut/" in out
+
+
+async def test_a_search_cut_short_still_says_what_git_ignores(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ignored paths are known before the first file is read."""
+    monkeypatch.setattr(search, "MAX_FILES_SCANNED", 1)
+    _tree(tmp_path, {"a.txt": "needle\n", "b.txt": "needle\n", "x.log": "needle\n"})
+    _tree(tmp_path, {".gitignore": "*.log\n"})
+    await asyncio.to_thread(_git, tmp_path, "init", "-q")
+    out = await fs_grep(None, "needle", str(tmp_path))
+    assert "stopped after scanning 1 files" in out
+    assert "1 ignored path (x.log" in out
+
+
 # ── registry, classification, dispatch ───────────────────────────────────
 
 
@@ -395,7 +462,7 @@ class TestFsListGlobs:
         assert out == "new.txt\nmid.txt\nold.txt"
 
     async def test_bad_sort_is_an_error(self, tmp_path: Path) -> None:
-        assert (await fs_list(None, str(tmp_path), sort="size")).startswith("Error: sort")
+        assert (await refused(fs_list(None, str(tmp_path), sort="size"))).startswith("Error: sort")
 
     async def test_stopping_the_turn_ends_the_listing(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -439,7 +506,7 @@ class TestFsListGlobs:
                 await asyncio.Event().wait()
 
         _tree(tmp_path, {"a/x.txt": "", "b.txt": ""})
-        assert await fs_list(_Session(), str(tmp_path), recursive=True) == "a/x.txt\nb.txt"
+        assert await fs_list(_Session(), str(tmp_path), recursive=True) == "a/\na/x.txt\nb.txt"
 
     def test_truncation_is_stated(self, tmp_path: Path) -> None:
         from tstd.tools.handlers import _list_dir

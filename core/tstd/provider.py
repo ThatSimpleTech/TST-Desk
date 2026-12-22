@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 import httpx
 from httpx_sse import aconnect_sse
 
+from .keychain import invalid_key_message, unsendable_key_position
 from .logging import get_logger
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
@@ -69,6 +70,10 @@ def asks_for_reasoning(status_code: int, *texts: str) -> bool:
     """True for the 400 that says the thinking must be passed back (TD-5476)."""
     return status_code == 400 and any(_FLAKY_400.search(text) for text in texts if text)
 
+
+# The saved key has a character no HTTP header takes, so nothing was sent
+# (TD-5507). Not ``auth_failed``: no server has seen it.
+INVALID_API_KEY = "invalid_api_key"
 
 _NOT_RETRIED = frozenset({"template_error", "quota_exhausted"})
 
@@ -1370,6 +1375,8 @@ class ProviderClient:
                 return await _exchange()
 
         async def _exchange() -> ChatCompletionResponse | ProviderError:
+            if (invalid := self._invalid_key()) is not None:
+                return invalid
             try:
                 async with asyncio.timeout(self.timeout.total):
                     response = await self._client.post(
@@ -1492,6 +1499,9 @@ class ProviderClient:
                     yield chunk
 
         async def _stream_exchange() -> AsyncGenerator[StreamChunk | ProviderError, None]:
+            if (invalid := self._invalid_key()) is not None:
+                yield invalid
+                return
             started = asyncio.get_running_loop().time()
             try:
                 async with aconnect_sse(
@@ -1886,6 +1896,17 @@ class ProviderClient:
             return
         async with gate:
             yield
+
+    def _invalid_key(self) -> ProviderError | None:
+        """The answer for a key no header can carry, before anything is sent.
+
+        httpx's own error for it is a codec error or a quote of the whole
+        ``Authorization`` line, which would reach the log and the chat.
+        """
+        position = None if self.api_key is None else unsendable_key_position(self.api_key)
+        if position is None:
+            return None
+        return ProviderError(code=INVALID_API_KEY, message=invalid_key_message(position))
 
     def _headers(self) -> dict[str, str]:
         """Build the request headers.

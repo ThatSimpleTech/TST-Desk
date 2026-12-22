@@ -277,6 +277,39 @@ class TestTheBackupAnswers:
         first_delta = next(i for i, e in enumerate(events) if isinstance(e, AssistantDelta))
         assert events.index(moved) < first_delta
 
+    async def test_a_backup_goes_on_from_a_cut_reply_at_the_larger_cap(
+        self, tmp_path: Path
+    ) -> None:
+        """TD-5502: at the first cap the backup is cut again, and the turn ends there."""
+        caps: list[tuple[str, int]] = []
+
+        class _Seen(_Endpoints):
+            def handler(self, request: httpx.Request) -> httpx.Response:
+                caps.append((request.url.host, json.loads(request.content)["max_tokens"]))
+                return super().handler(request)
+
+        endpoints = _Seen(
+            {
+                PRIMARY: lambda n: (
+                    _text("The plan is ", finish="length") + _DONE
+                    if n == 1
+                    else httpx.Response(503, json={"error": {"message": "down"}})
+                ),
+                BACKUP: lambda _: _answer("to first fix it."),
+            }
+        )
+        run = _Run(tmp_path, endpoints, _config(BACKUP_TIER, retries=1))
+        try:
+            turn = await run.send("fix it")
+        finally:
+            await run.close()
+
+        assert not turn.failed
+        assert caps[0] == ("primary.local", 1_000)
+        # Each endpoint's own larger cap: the backup's window is the smaller one.
+        assert caps[-1][0] == "backup.local"
+        assert 1_000 < caps[-1][1] < caps[1][1]
+
     @pytest.mark.parametrize(
         ("script", "reason"),
         [

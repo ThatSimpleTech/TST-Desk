@@ -20,9 +20,9 @@ import asyncio
 import os
 import threading
 from collections.abc import Awaitable, Callable
-from functools import partial
+from functools import partial, wraps
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..attachments import DEFAULT_MAX_FILE_BYTES, detect_image_mime, format_bytes
 from ..browser import BrowserBackend, MockBrowserDriver
@@ -43,9 +43,10 @@ from .dispatch import ToolDispatcher
 from .exit_plan import exit_plan_mode
 from .read_notebook import render_notebook
 from .read_pdf import PDF_MAX_PAGE_IMAGES, PDF_MAX_PAGES, PagesError, looks_like_pdf, read_pdf
-from .results import DEFAULT_MAX_RESULT_CHARS, HandlerOutput, ToolImage
+from .results import DEFAULT_MAX_RESULT_CHARS, HandlerOutput, HandlerRefusal, ToolImage
 from .schedule_tools import schedule_list, schedule_propose
-from .search import DEFAULT_MAX_RESULTS, STOPPED, glob_crosses_folders, glob_matcher, grep
+from .search import DEFAULT_MAX_RESULTS, STOPPED, grep
+from .search_files import glob_crosses_folders, glob_matcher
 from .send_file import send_file
 from .session_search import SessionRecall, register_session_search_handler
 from .shell import OnTimeout, ShellPolicy, run_shell
@@ -84,6 +85,11 @@ def _looks_binary(target: Path) -> bool:
 FS_READ_MAX_IMAGE_BYTES = DEFAULT_MAX_FILE_BYTES
 
 
+def _read_failed(why: str) -> HandlerRefusal:
+    """The file could not be read: an error result, not a page of text (TD-5501)."""
+    return HandlerRefusal("read_failed", f"Error: {why}")
+
+
 def _read_head(target: Path) -> bytes:
     with target.open("rb") as f:
         return f.read(_BINARY_PROBE)
@@ -94,21 +100,21 @@ def _read_image(target: Path, mime: str, *, vision: bool) -> str | HandlerOutput
     size = target.stat().st_size
     what = f"'{target}' is an image ({mime}, {format_bytes(size)})"
     if not vision:
-        return (
-            f"Error: {what}, but the model reading this result does not accept "
+        raise _read_failed(
+            f"{what}, but the model reading this result does not accept "
             "images, so it was not opened. Set vision: true on a tier whose model "
             "takes images, or describe what you need from it another way."
         )
     if size > FS_READ_MAX_IMAGE_BYTES:
-        return (
-            f"Error: {what}, over the {format_bytes(FS_READ_MAX_IMAGE_BYTES)} "
+        raise _read_failed(
+            f"{what}, over the {format_bytes(FS_READ_MAX_IMAGE_BYTES)} "
             "limit for an image read, so it was not opened."
         )
     with target.open("rb") as f:
         data = f.read(FS_READ_MAX_IMAGE_BYTES + 1)
     # Checked again on the bytes sent: the file may have changed since the probe.
     if len(data) > FS_READ_MAX_IMAGE_BYTES or detect_image_mime(data) != mime:
-        return f"Error: '{target}' changed while it was read; read it again."
+        raise _read_failed(f"'{target}' changed while it was read; read it again.")
     return HandlerOutput(
         text=f"Image: {target} ({mime}, {format_bytes(len(data))}). It follows as an image.",
         images=(ToolImage(mime, data),),
@@ -138,9 +144,9 @@ def _read_pdf_file(
     try:
         doc = read_pdf(target, pages, image_slots=slots, max_image_bytes=FS_READ_MAX_IMAGE_BYTES)
     except PagesError as e:
-        return f"Error: {e}"
+        raise _read_failed(str(e)) from e
     except OSError as e:
-        return f"Error: could not read PDF '{target}': {e}"
+        raise _read_failed(f"could not read PDF '{target}': {e}") from e
     if doc.page_count == 0:
         return f"PDF: {target} has no pages."
     noun = "page" if doc.page_count == 1 else "pages"
@@ -237,13 +243,13 @@ def _read_any(
 ) -> str | HandlerOutput:
     """Route a read by what the file is, from its bytes (TD-5130)."""
     if not target.exists():
-        return f"Error: file not found: {target}"
+        raise _read_failed(f"file not found: {target}")
     if target.is_dir():
-        return f"Error: '{target}' is a directory; use fs_list to list it"
+        raise _read_failed(f"'{target}' is a directory; use fs_list to list it")
     try:
         head = _read_head(target)
     except OSError as e:
-        return f"Error: could not read '{target}': {e}"
+        raise _read_failed(f"could not read '{target}': {e}") from e
     mime = detect_image_mime(head)
     if mime is not None:
         return _read_image(target, mime, vision=vision)
@@ -277,24 +283,23 @@ def _read_file(target: Path, limit: int, offset: int) -> str:
     marker states the file's total line count and byte size.
     """
     if not target.exists():
-        return f"Error: file not found: {target}"
+        raise _read_failed(f"file not found: {target}")
     if target.is_dir():
-        return f"Error: '{target}' is a directory; use fs_list to list it"
+        raise _read_failed(f"'{target}' is a directory; use fs_list to list it")
     if _looks_binary(target):
-        return (
-            f"Error: refused to read '{target}' — binary file "
-            "(NUL bytes detected in the first chunk)"
+        raise _read_failed(
+            f"refused to read '{target}' — binary file (NUL bytes detected in the first chunk)"
         )
 
     try:
         content = target.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return (
-            f"Error: refused to read '{target}' — content is not valid UTF-8 "
+    except UnicodeDecodeError as e:
+        raise _read_failed(
+            f"refused to read '{target}' — content is not valid UTF-8 "
             "(possible binary or legacy encoding)"
-        )
+        ) from e
     except OSError as e:
-        return f"Error: could not read '{target}': {e}"
+        raise _read_failed(f"could not read '{target}': {e}") from e
 
     lines = content.splitlines()
     total = len(lines)
@@ -341,21 +346,29 @@ def _list_dir(
 
     Respects the manifest's ignore rules (``node_modules``, ``__pycache__``,
     ``.venv``, ``.git``) unless *include_ignored* is True (which still skips
-    ``.git``). Output is one relative path per line; "(no matches)" when
-    nothing matches.
+    ``.git``). Output is one relative path per line, a folder's with a
+    trailing ``/`` (TD-5501); "(no matches)" when nothing matches.
 
     *pattern* uses the shared glob dialect (TD-5102): a pattern with a
     ``/`` or ``**`` such as ``src/**/*.ts`` matches the path from *root*
-    and implies *recursive*.  *sort* is ``name`` or ``modified`` (newest
+    and implies *recursive*.  *sort* is ``name``, where folders come first
+    and a recursive list goes folder by folder, or ``modified`` (newest
     first).  More than *limit* entries are cut, and the cut is stated.
     *stop* is looked at before each folder.
     """
     if not root.exists():
-        return f"Error: directory not found: {root}"
+        raise _list_failed(f"directory not found: {root}")
     if not root.is_dir():
-        return f"Error: '{root}' is not a directory; use fs_read to read a file"
+        raise _list_failed(f"'{root}' is not a directory; use fs_read to read a file")
     if sort not in ("name", "modified"):
-        return "Error: sort must be 'name' or 'modified'"
+        raise _list_failed("sort must be 'name' or 'modified'")
+    try:
+        everything = sorted(os.listdir(root))
+    except OSError as e:
+        # os.walk would pass over it in silence and the folder look empty.
+        raise _list_failed(f"could not list '{root}': {e}") from e
+    if not everything:
+        return "(the folder is empty)"
 
     pattern = pattern or "*"
     matches = glob_matcher(pattern)
@@ -368,14 +381,17 @@ def _list_dir(
         if stop is not None and stop.is_set():
             return LIST_STOPPED
         dirnames[:] = sorted(d for d in dirnames if d not in skip)
-        if not recursive:
-            dirnames.clear()  # root-level entries only
-        for name in sorted(filenames):
+        for name, end in [(d, "/") for d in dirnames] + [(f, "") for f in filenames]:
             rel = (Path(dirpath) / name).relative_to(root).as_posix()
             if matches(rel):
-                results.append(rel)
+                results.append(rel + end)
+        if not recursive:
+            dirnames.clear()  # root-level entries only
 
     if not results:
+        if all(name in skip and (root / name).is_dir() for name in everything):
+            hidden = ", ".join(f"{name}/" for name in everything)
+            return f"(nothing but ignored folders here: {hidden})"
         return "(no matches)"
     if sort == "modified":
 
@@ -386,14 +402,20 @@ def _list_dir(
                 return 0.0
 
         results.sort(key=lambda rel: (-_mtime(rel), rel))
-    else:
+    elif recursive:
         results.sort()
+    else:
+        results.sort(key=lambda rel: (not rel.endswith("/"), rel))
     cap = max(1, int(limit or FS_LIST_MAX_ENTRIES))
     if len(results) <= cap:
         return "\n".join(results)
     return "\n".join(results[:cap]) + (
         f"\n… [truncated: showing {cap} of {len(results)} entries; narrow the path or pattern]"
     )
+
+
+def _list_failed(why: str) -> HandlerRefusal:
+    return HandlerRefusal("list_failed", f"Error: {why}")
 
 
 async def fs_read(
@@ -532,6 +554,24 @@ async def fs_grep(
     return await run_stoppable(session, work, STOPPED)
 
 
+@wraps(fs_list)
+async def _fs_list_tool(*args: Any, **kwargs: Any) -> str:
+    """:func:`fs_list` for the dispatcher: a listing that was stopped is an error."""
+    out = await fs_list(*args, **kwargs)
+    if out == LIST_STOPPED:
+        raise HandlerRefusal("list_failed", out)
+    return out
+
+
+@wraps(fs_grep)
+async def _fs_grep_tool(*args: Any, **kwargs: Any) -> str:
+    """:func:`fs_grep` for the dispatcher: a search that was stopped is an error."""
+    out = await fs_grep(*args, **kwargs)
+    if out == STOPPED:
+        raise HandlerRefusal("search_failed", out)
+    return out
+
+
 async def _shell_under_live_allowlist(
     session: Session | None,
     command: str,
@@ -596,8 +636,8 @@ def register_builtin_handlers(
     ``skip_unchanged_frames`` is ``computer_use.skip_unchanged_frames``.
     """
     dispatcher.register_handler("fs_read", _fs_read_handler(dispatcher))
-    dispatcher.register_handler("fs_list", fs_list)
-    dispatcher.register_handler("fs_grep", fs_grep)
+    dispatcher.register_handler("fs_list", _fs_list_tool)
+    dispatcher.register_handler("fs_grep", _fs_grep_tool)
     dispatcher.register_handler("web_search", web_search)
     dispatcher.register_handler("web_fetch", web_fetch)
     dispatcher.register_handler("fs_write", fs_write)

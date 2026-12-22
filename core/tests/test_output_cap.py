@@ -26,7 +26,13 @@ from tstd.boundary_config import BoundaryConfig
 from tstd.context import PromptAssembler
 from tstd.cost import CostTracker
 from tstd.mock import MockProvider, Script
-from tstd.output_cap import CUT_CALL_ARGUMENTS, arguments_complete, cut_call_note, split_cut_calls
+from tstd.output_cap import (
+    CUT_CALL_ARGUMENTS,
+    arguments_complete,
+    cut_call_note,
+    cut_text_note,
+    split_cut_calls,
+)
 from tstd.protocol import AssistantDelta, ToolResult
 from tstd.provider import ChatCompletionRequest, ChatMessage, FunctionCall, ToolCall
 from tstd.router import TierRouter
@@ -216,8 +222,9 @@ async def test_text_cut_at_the_cap_is_kept_and_logged(
 
     assert turn.failed is False
     text = "".join(e.delta for e in session.event_log.all_events if isinstance(e, AssistantDelta))
-    assert text == "The answer is"
-    assert [w["cut_tool_calls"] for w in _cap_warnings(caplog)] == [0]
+    # Kept, and the model was asked once to go on (TD-5502); this one is cut again.
+    assert text == "The answer is" * 2
+    assert [w["cut_tool_calls"] for w in _cap_warnings(caplog)] == [0, 0]
 
 
 # ── Delegate worker ─────────────────────────────────────────────────────
@@ -261,3 +268,33 @@ async def test_delegate_worker_does_not_run_a_cut_call(
     assert "hello from notes" in str(replies["call_mock_1"])
     _assert_replayable(worker_calls)
     assert [(w["tier"], w["cut_tool_calls"]) for w in _cap_warnings(caplog)] == [("worker", 1)]
+
+
+async def test_delegate_worker_goes_on_from_a_cut_reply(tmp_path: Path) -> None:
+    """TD-5502: a helper's report cut at the cap is finished, and both parts come back."""
+    ws = _workspace(tmp_path)
+    parent = Session(str(ws))
+    mock = MockProvider(
+        sequences={
+            "test-worker": [
+                Script(kind="text", content="Found 3 bugs. The first", finish_reason="length"),
+                Script(kind="text", content="is in the parser."),
+            ]
+        }
+    )
+    config = _config()
+    parent.cost_tracker = CostTracker(config)
+    parent.delegate_runtime = DelegateRuntime(
+        provider_factory=_zero_arg_factory(mock),
+        config=config,
+        dispatcher=_parent_dispatcher(ws),
+        assembler=PromptAssembler(parent.workspace_path),
+        session_start=time.time(),
+        iterations=0,
+    )
+
+    summary = await run_worker_child(parent=parent, task="Review the parser")
+
+    assert summary == "Found 3 bugs. The first\nis in the parser."
+    worker_calls = [call for call in mock.calls if call.model == "test-worker"]
+    assert worker_calls[1].messages[-1].content == cut_text_note(_WORKER_MAX)

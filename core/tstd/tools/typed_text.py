@@ -26,6 +26,11 @@ def _field(name: str) -> str | None:
     return None
 
 
+def types_text(name: str) -> bool:
+    """Whether *name* types text, which is never shown back."""
+    return _field(name) is not None
+
+
 def typed_marker(text: str) -> str:
     return f"[{len(text)} characters typed]"
 

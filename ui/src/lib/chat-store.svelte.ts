@@ -11,11 +11,14 @@ import {
   onConnectionState,
   onDaemonEvent,
   onResume,
+  resendToDaemon,
   sendToDaemon,
+  ws,
 } from "./connection-status.svelte.js";
 import type { NewAttachment } from "./attachments";
 import { createChatState, createChatStore, showCancel, type ChatState } from "./chat-store";
 import { compactNotSentCopy } from "./context-gauge";
+import { OUTBOX_KEY_PREFIX } from "./message-outbox";
 import { notify } from "./notifications.svelte.js";
 import { bindApprovals } from "./approval-store.svelte.js";
 import { bindDecisions } from "./decisions.svelte.js";
@@ -26,6 +29,7 @@ import { bindQuestions } from "./question-store.svelte.js";
 import { bindScheduleProposal } from "./schedule-proposal-store.svelte.js";
 import { bindSteeringProposal } from "./steering-proposal-store.svelte.js";
 import { bindSession } from "./timeline-store.svelte.js";
+import { hub } from "./hub.svelte.js";
 import { focusSession } from "./session-status.svelte.js";
 import type { SessionState } from "./protocol";
 
@@ -34,6 +38,8 @@ export const chat: ChatState = $state(createChatState());
 const store = createChatStore(
   {
     send: sendToDaemon,
+    resend: resendToDaemon,
+    engineKnowsIds: () => hub.messageIds,
     attach: attachToSession,
     detach: detachFromSession,
     // The activity timeline, Files pane, and decisions list show one
@@ -62,6 +68,11 @@ let unsubscribe: (() => void) | null = null;
 let unsubscribeResume: (() => void) | null = null;
 let unsubscribeState: (() => void) | null = null;
 
+/** localStorage tells every window but the one that wrote (TD-5508). */
+function onStorage(event: StorageEvent): void {
+  if (event.key?.startsWith(OUTBOX_KEY_PREFIX) === true) store.outboxChanged();
+}
+
 /** Start following the daemon: subscribe to the event stream and ask for the
  *  session list so a session binds. Idempotent. */
 export function initChat(): void {
@@ -73,6 +84,10 @@ export function initChat(): void {
   unsubscribeState = onConnectionState((state) => {
     if (state === "connected") store.reconnected();
   });
+  window.addEventListener("storage", onStorage);
+  // The socket can be up already: what an earlier page left unconfirmed goes
+  // out now (TD-5508), not at the next reconnect.
+  if (ws.state === "connected") store.reconnected();
   store.refreshSessions();
 }
 
@@ -84,12 +99,14 @@ export function teardownChat(): void {
   unsubscribeResume = null;
   unsubscribeState?.();
   unsubscribeState = null;
+  window.removeEventListener("storage", onStorage);
   store.dispose();
 }
 
 export const sendUserMessage: (
   text: string,
   attachments?: readonly NewAttachment[],
+  plan?: boolean,
 ) => boolean = store.sendUserMessage;
 export const retryLastUserMessage: () => boolean = store.retryLastUserMessage;
 /** Continue a turn a restart cut off (TD-5019). */

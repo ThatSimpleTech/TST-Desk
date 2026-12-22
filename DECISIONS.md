@@ -23115,3 +23115,74 @@ person's to stop.
 asks `session_status` for `pause_cause`, on that error only. The known causes are put in plain
 words; a new one is passed on by name when it is a plain identifier, and anything else reads as
 "it did not say why", so no free text from outside reaches the model.
+
+## 2026-12-21 — TD-5496..TD-5508: results a model can trust, and no silent chats (Class B)
+
+**Decision (TD-5497):** a batch edit applies every edit that matches and names the ones that did
+not, with the closest text and its line. The result is a success whose first line is a warning with
+the counts, since files did change; when no edit matches it is an error and nothing is written. Four
+of five edits landing and one being resent costs less than resending all five.
+
+**Decision (TD-5498):** a call under a name other harnesses use (`read`, `bash`, `file_path`) is
+given its real name before anything looks at it: approval rules, hooks, the log and the
+conversation all see the real one, so an alias can never get around a rule. An argument that is
+unknown and has no alias is still an error, and now names the good ones. The same holds for each
+edit of a batch. `limit_lines` is read as `limit`, but a name that ends in a unit of something else
+(`limit_chars`, `offset_bytes`) is not: its number would mean another amount.
+
+**Decision (TD-5499):** a long command output is cut in the middle, half of the room for its start
+and half for its end, and error output has its own share. All of it, with secrets removed, goes to a
+file in the session's own folder that the read tools may open. That file has no size limit, and TST
+Desk does not delete it. The stuck guard ignores the random part of that file's name.
+
+**Decision (TD-5500):** a reply's tool calls run in the order the model gave them. Neighbouring
+calls that only read still run together; a read after a write waits for it. So the goal check no
+longer sorts reads ahead of edits.
+
+**Decision (TD-5501):** a read, listing, search or fetch that failed is an error, not a success
+whose text says it failed. So is a search, a listing or a question about a page that Stop ended. A
+folder that cannot be opened is named in the search's note, or is the error when it was the one
+asked for. In the audit log such a call is `error`, never `refused`: `refused` means a rule or a
+person said no.
+
+**Decision (TD-5502):** a reply cut at the output limit is told once to go on, at the larger limit
+the thinking retry already uses, which is one more model call. `provider_retry.max_retries: 0`
+turns it off, as it does the other retries. A helper goes on at the limit it already had.
+A review round's check follows the goal check's rule: only a command seen to end with 0 counts.
+
+**Decision (TD-5503):** a command reads end of file instead of the engine's own input. The shell
+stays `/bin/sh`, and the tool's text says so. In bash, `compgen -C` and `mapfile -C` run a string
+as a command and the approval scanner does not read them, so a switch would let a command past a
+"never" rule on Debian and Ubuntu.
+
+**Decision (TD-5504):** a poll of a job that is still running clears the count of repeats, as a
+write does. Models wait with `sleep 60` and then a poll, so a poll that left the count where it was
+would still have a waiting turn paused. A poll that fails does not clear it. Known limit: a call
+repeated next to polls of a running job is not caught until the job ends.
+
+**Decision (TD-5505):** a page is unpacked 64 KB at a time and reading stops at the limit, so the
+request asks for gzip or deflate only. The limit counts bytes of the unpacked page, so a page in a
+script of several bytes a character is cut sooner than when characters were counted. A stream that
+unpacks to next to nothing would never reach it, so reading also stops after twice the limit in
+bytes received.
+
+**Decision (TD-5506):** a helper of a contained session gets a container set up the same way for its
+own worktree, and a path under the container's own `/workspace`, `/tmp` or home, `$PWD` included, is
+judged as what it is there. A misspelled key in the approval rules is an error that names the key.
+Until it is fixed the ask and never rules in that file hold and its auto rules do not load: a rule
+whose key could not be read must not widen what runs unasked, and dropping them all would lift a
+"never".
+
+**Decision (TD-5507):** every channel sends one alert when a chat pauses, with the reason, and none
+when the person pressed Stop. Email goes to the owner's own mailbox: always for a pause, and for an
+approval, question or plan only when the work is unattended, since a mailbox would otherwise fill
+with the owner's own clicks. With no channel on, the window says so beside the start button and
+the start goes ahead. A key no header can carry is `invalid_api_key`, not `auth_failed`, because no
+server has seen it, and the message gives the character's place and never the character. Such a key
+is read again from the keychain once, as a refused one is. A loop that dies while its chat waits
+for a person or is paused leaves the chat failed, not waiting for ever.
+
+**Decision (TD-5508):** the window makes an id per message and the engine answers
+`user_message_accepted` once it is on disk; the same id again is only confirmed. The text is kept in
+the browser's own storage, files included, until then. An engine that does not know ids is never
+sent a second copy, since it would run it as a new message.

@@ -6,6 +6,7 @@
 // does and drive the reducer with protocol-shaped events.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { createMessageOutbox } from "./message-outbox";
 import type { ClientMessageUnion, DaemonEventUnion, MachineSummary, SessionSummary } from "./protocol";
 
 // Captures the handlers the store registers, the messages it sends, and the
@@ -1010,6 +1011,31 @@ describe("row lifecycle actions", () => {
     confirmDelete();
     expect(mocks.sent).toEqual([{ type: "delete_session", session_id: "s-live" }]);
     expect(sessions.confirmDeleteFor).toBeNull();
+  });
+
+  it("keeps what is unconfirmed in a chat until the daemon has deleted it", () => {
+    const kv = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() {
+        return kv.size;
+      },
+      key: (i: number) => [...kv.keys()][i] ?? null,
+      getItem: (k: string) => kv.get(k) ?? null,
+      setItem: (k: string, v: string) => void kv.set(k, v),
+      removeItem: (k: string) => void kv.delete(k),
+    });
+    try {
+      createMessageOutbox().add("s-live", "still on its way", "turn", []);
+      requestDelete("s-live");
+      confirmDelete();
+      // It may be refused, and other lists can come before the answer.
+      emit(sessionList([["s-live", "2026-08-14T09:00:00Z", "running"]]));
+      expect(kv.size).toBe(1);
+      emit(sessionList([]));
+      expect(kv.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("confirming nothing sends nothing", () => {

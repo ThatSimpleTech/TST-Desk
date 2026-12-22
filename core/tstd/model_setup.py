@@ -14,6 +14,7 @@ from typing import Any
 import httpx
 
 from .config import ConfigError, allocate_credential_id, is_loopback_url
+from .keychain import invalid_key_message, unsendable_key_position
 from .net import direct_transport
 from .protocol import EndpointModel, EndpointModels
 
@@ -140,6 +141,9 @@ async def list_endpoint_models(
         )
     headers = {"Accept": "application/json"}
     if api_key:
+        position = unsendable_key_position(api_key)
+        if position is not None:
+            return EndpointModels(base_url=endpoint, error=invalid_key_message(position))
         headers["Authorization"] = f"Bearer {api_key}"
     owned = client is None
     http = client or httpx.AsyncClient(timeout=LIST_TIMEOUT, transport=direct_transport(endpoint))

@@ -93,7 +93,7 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
-from .goal_steps import GATE_CODE, TurnGoalSteps, parallel_first, sets_goal
+from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
@@ -115,6 +115,7 @@ from .output_cap import (
     arguments_complete,
     cap_setting,
     cut_call_reply,
+    cut_text_note,
     empty_reply_failure,
     log_output_cap,
     raised_output_cap,
@@ -123,7 +124,7 @@ from .output_cap import (
 from .plan_mode import with_plan_note
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
-from .progress_guard import ProgressGuard, ToolNote, tool_note
+from .progress_guard import ProgressGuard, ToolNote, polls_running, tool_note
 from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
@@ -166,8 +167,10 @@ from .reply_retry import (
     StreamResult,
     answered,
     cap_retry_reason,
+    goes_on,
     refused_before_output,
     stream_reply,
+    text_cut,
 )
 from .router import TierName, TierRouter
 from .scratch import ensure_scratch
@@ -189,6 +192,8 @@ from .steer import inject_steers
 from .stop_check import TurnStopCheck
 from .todo_loop import TurnTodoLoop, add_note, request_messages, worded_for
 from .tools import ToolDispatcher, ToolRegistry
+from .tools.aliases import rename_calls
+from .tools.arguments import parse_arguments
 from .tools.ask_user import denies_every_ask
 from .tools.boundary import PathGuard
 from .tools.consult import offered_tools
@@ -907,6 +912,8 @@ async def _stream_turn_reply(
     tier_cfg: TierConfig,
     counter: CalibratedTokenCounter,
     config: ModelConfig,
+    *,
+    raise_cap: bool = False,
 ) -> StreamResult:
     """The turn's own model call. Only it teaches the token ratio (TD-5007).
 
@@ -914,11 +921,25 @@ async def _stream_turn_reply(
     is made once more under ``provider_retry`` (TD-5159, reply_retry.py).
     A reply that spent the output cap thinking is asked once more with a
     larger cap, when the window has room for one (TD-5233); every later
-    attempt of this call keeps the larger cap. A host that asks for the
-    model's thinking back teaches the session to send it, and the call is
-    made once more (TD-5476, reasoning_echo.py).
+    attempt of this call keeps the larger cap. *raise_cap* starts there:
+    the reply before this one was cut in plain text, and this call goes on
+    from it (TD-5502). A host that asks for the model's thinking back
+    teaches the session to send it, and the call is made once more
+    (TD-5476, reasoning_echo.py).
     """
-
+    again = functools.partial(
+        _stream_turn_reply,
+        provider,
+        model_slug,
+        messages,
+        session,
+        tool_definitions,
+        tracker,
+        tier,
+        tier_cfg,
+        counter,
+        config,
+    )
     guard_cfg = tier_cfg.reply_guard
     allowed = (
         user_blocks(
@@ -941,9 +962,13 @@ async def _stream_turn_reply(
     raised = raised_output_cap(own, window, prompt_tokens)
     if raised is not None and raised <= start:
         raised = None
-    # max_retries 0 turns this off, as it does the stall retry.
-    cap_retries = min(1, config.provider_retry.max_retries) if raised is not None else 0
-    ate_cap = [False]
+    raise_cap = raise_cap and raised is not None
+    # max_retries 0 turns this off, as it does the stall retry. A call that
+    # starts at the larger cap has none left to ask with.
+    cap_retries = (
+        min(1, config.provider_retry.max_retries) if raised is not None and not raise_cap else 0
+    )
+    ate_cap = [raise_cap]
     echoing = session.reasoning_echo.echoes(tier_cfg)
 
     def heard(error: ProviderError) -> None:
@@ -1013,6 +1038,20 @@ async def _stream_turn_reply(
         cap_retries=cap_retries,
         raised_cap=raised,
     )
+    if raise_cap and refused_before_output(result, session):
+        # The host will not take the larger cap: go on at the start cap.
+        log.warning(
+            "the larger output cap was refused; going on at the usual cap",
+            extra={
+                "extra_fields": {
+                    "session_id": session.id,
+                    "model": model_slug,
+                    "max_tokens": raised,
+                    "code": result.error_code,
+                }
+            },
+        )
+        return await again()
     if start > own and not ate_cap[0] and refused_before_output(result, session):
         # The host will not take the learned cap now (a smaller credit
         # balance, a lower limit): forget it and ask at the tier's own.
@@ -1028,18 +1067,7 @@ async def _stream_turn_reply(
                 }
             },
         )
-        return await _stream_turn_reply(
-            provider,
-            model_slug,
-            messages,
-            session,
-            tool_definitions,
-            tracker,
-            tier,
-            tier_cfg,
-            counter,
-            config,
-        )
+        return await again()
     if (
         result.failed
         and not result.began
@@ -1049,18 +1077,7 @@ async def _stream_turn_reply(
         _learn_echo(session, tier_cfg, model_slug, messages)
         if not echoing:
             # Once: the session echoes now, so this call does not come back here.
-            return await _stream_turn_reply(
-                provider,
-                model_slug,
-                messages,
-                session,
-                tool_definitions,
-                tracker,
-                tier,
-                tier_cfg,
-                counter,
-                config,
-            )
+            return await again(raise_cap=raise_cap)
     return result
 
 
@@ -1183,6 +1200,7 @@ async def _reply_with_backups(
     client_for: Callable[[TierConfig], Awaitable[ProviderLike]],
     counter_for: Callable[[TierConfig], CalibratedTokenCounter],
     overflow_retried: bool,
+    raise_cap: bool,
     on_switch: Callable[[TierConfig], Awaitable[None]],
 ) -> _BackupReply:
     """Send the turn's request down the tier's backups until one answers.
@@ -1192,8 +1210,10 @@ async def _reply_with_backups(
     window with its own calibrated counter, through its own client, and
     its own ``provider_retry`` budget (TD-5120). The chain stays where it
     stopped, so the rest of the turn uses that backup. When the last one
-    fails too, its failure is the turn's. *tool_definitions* gives each
-    backup the tool list for its own window (MCP deferral, TD-5161).
+    fails too, its failure is the turn's. *raise_cap* goes to each backup's
+    call: the request goes on from a reply that was cut (TD-5502).
+    *tool_definitions* gives each backup the tool list for its own window
+    (MCP deferral, TD-5161).
     """
     tier_cfg = chain.current
     while backup_wanted(reply) and not (session.cancel_requested or session.stop_turn_requested):
@@ -1237,6 +1257,7 @@ async def _reply_with_backups(
             tier_cfg,
             counter,
             config,
+            raise_cap=raise_cap,
         )
     return _BackupReply(reply, tier_cfg, counter, provider)
 
@@ -1465,7 +1486,7 @@ async def _dispatch_and_append_results(
     """Execute tool calls and append their results to the conversation.
 
     Emits ``ToolResult`` events for each dispatch result. Returns one
-    progress-guard note per result (name, canonical args, wrote a file).
+    progress-guard note per result (:class:`ToolNote`).
     A call in *refused* comes back unrun with its text (TD-5466).
     *collected* receives the results in call order.
     """
@@ -1475,16 +1496,7 @@ async def _dispatch_and_append_results(
         tc_sorted = tool_calls[idx]
         tc_id = str(tc_sorted["id"])
         tc_name = str(tc_sorted["name"])
-        tc_args_str = str(tc_sorted["arguments"])
-
-        parsed_args: dict[str, Any] = {}
-        if tc_args_str:
-            try:
-                parsed_args = json.loads(tc_args_str)
-            except json.JSONDecodeError:
-                parsed_args = {"_raw": tc_args_str}
-
-        dispatch_items.append((tc_id, tc_name, parsed_args))
+        dispatch_items.append((tc_id, tc_name, parse_arguments(str(tc_sorted["arguments"]))))
 
     # Skip dispatch if the session was cancelled during streaming
     if session.cancel_requested:
@@ -1567,7 +1579,15 @@ async def _dispatch_and_append_results(
         note_tool_result(session, r.name, r.status, diff=r.diff, output=r.output)
         item = by_id.get(r.tool_call_id)
         args: Mapping[str, Any] = item[2] if item is not None else {}
-        notes.append(tool_note(r.name, args, status=r.status, output=r.output))
+        notes.append(
+            tool_note(
+                r.name,
+                args,
+                status=r.status,
+                output=r.output,
+                waiting=r.status == "success" and polls_running(session, r.name, args),
+            )
+        )
     record_autonomy_round(session, dispatch_items, results)
     await session.conversation_changed()
     return notes
@@ -1652,7 +1672,7 @@ def session_boundary(session: Session) -> Boundary:
     """The wall the session's tools run inside: its root and its boundary config."""
     allowed = session.boundary_config.allowed_hosts
     interactive_web = False
-    if not session.autonomy:
+    if not session.contained:
         from .tools.web_search import search_hosts
 
         if session.config is not None:
@@ -1679,6 +1699,7 @@ def session_boundary(session: Session) -> Boundary:
         browser_asks=(
             session.config.computer_use.browser_asks if session.config is not None else False
         ),
+        container=session.contained,
     )
 
 
@@ -2687,12 +2708,14 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.goal_check,
             review=config.loop.review,
-            runs_first=parallel_first(tool_dispatcher),
         )
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
         last_batch: list[str] = []
+        # TD-5502: the last reply was cut in plain text, and the next call
+        # goes on from it.
+        went_on = False
         while True:
             if session.cancel_requested:
                 break
@@ -3191,6 +3214,7 @@ async def agent_loop(
                 tier_cfg,
                 counter,
                 config,
+                raise_cap=went_on,
             )
 
             # 2d.1 The tier's endpoint is down: once its retry budget is
@@ -3210,6 +3234,7 @@ async def agent_loop(
                     client_for=client_for,
                     counter_for=counter_for,
                     overflow_retried=overflow_retried,
+                    raise_cap=went_on,
                     on_switch=functools.partial(
                         report_tier_state, tier, cu_heavy=cu_heavy, backups=backups
                     ),
@@ -3405,6 +3430,7 @@ async def agent_loop(
             # own retries.
             empty_retries_left = 1
             size_retries = 0
+            was_go_on, went_on = went_on, False
 
             # A reply stopped at max_output_tokens (TD-5008): cut text is
             # kept; a cut tool call is never run or replayed as sent.
@@ -3426,6 +3452,11 @@ async def agent_loop(
                     max_output_tokens=reply_cap,
                     cut_calls=len(cut_calls),
                 )
+
+            # TD-5498: a call under another tool's name gets its real one here,
+            # so the log, the conversation, the goal gate and the rules agree.
+            if tool_dispatcher is not None:
+                rename_calls(tool_dispatcher.registry, tool_calls)
 
             # 2f. Append assistant response to conversation
             if tool_calls or cut_calls:
@@ -3524,11 +3555,13 @@ async def agent_loop(
                     if not session.autonomy and session.delegate_depth < 1:
                         guard.note_tools(notes)
                     ran = [
-                        call
+                        (call, result)
                         for call, result in zip(batch, collected, strict=False)
                         if result.error_code != GATE_CODE
                     ]
-                    await todo.after_batch(messages, ran)
+                    await todo.after_batch(
+                        messages, [call for call, _ in ran], [result for _, result in ran]
+                    )
                     await steps.after_batch(messages, batch, collected)
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)
@@ -3552,6 +3585,14 @@ async def agent_loop(
                 )
                 await session.conversation_changed()
                 await steps.on_reply(collected_content or "", messages)
+                # TD-5502: text cut at the cap is not the end of the turn.
+                if text_cut(collected_content or "", finish_reason) and goes_on(
+                    config.provider_retry, went_on=was_go_on
+                ):
+                    went_on = True
+                    await steps.at_cut(messages)
+                    await add_note(session, messages, cut_text_note(reply_cap))
+                    continue
 
             # 2h. No tool calls (or no dispatcher): the model ended the
             #     turn. The done-check may send it back to work (TD-5124).

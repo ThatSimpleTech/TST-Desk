@@ -19,6 +19,7 @@ import { reduceDataBackup } from "./data-backup.svelte.js";
 import { reduceBrowserLogins } from "./browser-logins.svelte.js";
 import { reduceSupportBundle } from "./support-bundle.svelte.js";
 import type {
+	AlertChannel,
 	DaemonEventUnion,
 	GithubPhase,
 	GooglePhase,
@@ -228,6 +229,8 @@ export const settings = $state({
 	emailTestOk: null as boolean | null,
 	emailTestErrorClass: "",
 	emailTestMessage: "",
+	/** The engine's own list (TD-5507). null until it says, and with one that never does. */
+	alertChannels: null as AlertChannel[] | null,
 	/** GitHub connector (TD-4852). From setup_state and github_status. */
 	githubEnabled: false,
 	githubConnected: false,
@@ -349,6 +352,7 @@ export function resetSettings(): void {
 	settings.emailTestOk = null;
 	settings.emailTestErrorClass = "";
 	settings.emailTestMessage = "";
+	settings.alertChannels = null;
 	settings.githubEnabled = false;
 	settings.githubConnected = false;
 	settings.githubPhase = "off";
@@ -587,6 +591,7 @@ function reduce(event: DaemonEventUnion): void {
 		settings.emailUsername = email?.username ?? "";
 		settings.emailFrom = email?.from_address ?? "";
 		settings.emailPasswordStored = email?.password_stored ?? false;
+		settings.alertChannels = event.alert_channels ?? null;
 		applyGithub(event.github);
 		applyMicrosoft(event.microsoft);
 		applyGoogle(event.google);

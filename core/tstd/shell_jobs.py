@@ -22,6 +22,7 @@ import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 
+from .full_output import FullOutput
 from .protocol import DaemonEvent, ShellJobInfo, ShellJobStatus
 from .protocol import ShellJobs as ShellJobsEvent
 
@@ -30,11 +31,13 @@ from .protocol import ShellJobs as ShellJobsEvent
 MAX_RUNNING_JOBS = 8
 #: Finished jobs kept in the list (and the event) beside the running ones.
 MAX_FINISHED_JOBS = 16
-#: Output a job keeps that nothing has read yet; older text is dropped and
-#: the next read says how much.
+#: Output a job keeps in memory that nothing has read yet; older text is only
+#: in the job's file, and the next read says so (TD-5499).
 JOB_BUFFER_CHARS = 200_000
 #: Most text one ``shell_job_output`` call returns; the rest waits for the next.
 READ_MAX_CHARS = 20_000
+#: The end of each stream a job keeps apart, for a read that leaves text out.
+STREAM_END_CHARS = READ_MAX_CHARS // 4
 #: Command text kept for the list.
 _COMMAND_CHARS = 500
 #: How long ``stop`` waits for the job's readers to finish after the kill.
@@ -56,12 +59,16 @@ class JobOutput:
     _text: str = ""
     _start: int = 0
     _cursor: int = 0
+    #: Each stream's end, as far as it is unread, and where its last piece starts.
+    _streams: dict[str, tuple[str, int]] = field(default_factory=dict)
 
     @property
     def end(self) -> int:
         return self._start + len(self._text)
 
-    def append(self, text: str) -> None:
+    def append(self, text: str, stream: str = "stdout") -> None:
+        before, _ = self._streams.get(stream, ("", 0))
+        self._streams[stream] = ((before + text)[-STREAM_END_CHARS:], self.end)
         self._text += text
         over = len(self._text) - self.cap
         if over > 0:
@@ -72,12 +79,40 @@ class JobOutput:
     def unread(self) -> int:
         return self.end - max(self._cursor, self._start)
 
+    @property
+    def dropped(self) -> int:
+        """Characters the buffer let go that nothing has read."""
+        return max(0, self._start - self._cursor)
+
+    def ends(self, start: int, end: int) -> tuple[str, int, str]:
+        """The unread text's first *start* and last *end* characters, and how
+        many are between them. With text dropped, its start is gone, and all
+        of the room goes to the end.
+        """
+        if self.dropped:
+            start, end = 0, start + end
+        text = self._text[len(self._text) - self.unread :]
+        head = text[:start]
+        tail = text[len(head) :][-end:] if end else ""
+        return head, self.dropped + len(text) - len(head) - len(tail), tail
+
+    def buried(self, tail: str) -> list[tuple[str, str]]:
+        """The streams whose last piece came before *tail*, each with its end."""
+        shown_from = self.end - len(tail)
+        return [(name, end) for name, (end, at) in self._streams.items() if at < shown_from]
+
+    def mark_read(self) -> None:
+        self._cursor = self.end
+        self._streams.clear()
+
     def read(self, max_chars: int = READ_MAX_CHARS) -> tuple[str, int]:
         """Text since the last read (at most *max_chars*), and chars dropped unread."""
-        dropped = max(0, self._start - self._cursor)
+        dropped = self.dropped
         begin = max(self._cursor, self._start) - self._start
         chunk = self._text[begin : begin + max_chars]
         self._cursor = self._start + begin + len(chunk)
+        if not self.unread:
+            self.mark_read()
         return chunk, dropped
 
 
@@ -93,12 +128,16 @@ class ShellJob:
     exit_code: int | None = None
     ended_at: float | None = None
     output: JobOutput = field(default_factory=JobOutput)
+    full: FullOutput | None = None
     watcher: asyncio.Task[None] | None = None
     _changed: asyncio.Event = field(default_factory=asyncio.Event)
 
-    def append(self, text: str) -> None:
-        self.output.append(text)
+    async def add(self, text: str, stream: str = "stdout") -> None:
+        """Take what the command printed next."""
+        self.output.append(text, stream)
         self._changed.set()
+        if self.full is not None:
+            await self.full.add(text)
 
     async def wait_for_change(self, timeout: float) -> None:  # noqa: ASYNC109 - a read's bounded wait
         """Return once new output lands or the job ends, or after *timeout*."""

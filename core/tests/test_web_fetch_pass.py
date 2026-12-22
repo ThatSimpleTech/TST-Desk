@@ -17,6 +17,8 @@ import httpx
 import pytest
 
 import tstd.tools.web_search as search_mod
+from tests.refusals import refused
+from tests.streamed import StreamedTransport
 from tests.test_dispatch import _stub_worker, make_config, start_loop, wait_for_turn
 from tstd.autonomy import AmbiguousClassifier, Boundary, DecisionClassifier
 from tstd.config import ModelConfig, Preset, SearchConfig, TierConfig
@@ -70,7 +72,7 @@ def _serve(
     max_bytes: int = 200_000,
 ) -> None:
     def factory(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
-        kwargs["transport"] = httpx.MockTransport(site.handler)
+        kwargs["transport"] = StreamedTransport(site.handler)
         return _RealAsyncClient(*args, **kwargs)
 
     search = SearchConfig(
@@ -220,7 +222,7 @@ async def test_question_without_a_worker_is_refused_not_raw_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     _serve(monkeypatch, _Site(_page(FACT, PLANTED)))
-    out = await search_mod.web_fetch(None, URL, question="Which version?")
+    out = await refused(search_mod.web_fetch(None, URL, question="Which version?"))
     assert out.startswith("Error: ")
     assert "without question" in out
     assert PLANTED not in out
@@ -233,7 +235,9 @@ async def test_worker_failure_does_not_fall_back_to_raw_text(
     mock = MockProvider(
         scripts={"test-worker": Script(kind="error", status_code=500, content="worker down")}
     )
-    out = await search_mod.web_fetch(_worker_session(tmp_path, mock), URL, question="Version?")
+    out = await refused(
+        search_mod.web_fetch(_worker_session(tmp_path, mock), URL, question="Version?")
+    )
     assert out.startswith("Error: the worker call failed")
     assert PLANTED not in out
 
@@ -243,7 +247,9 @@ async def test_empty_worker_answer_is_an_error(
 ) -> None:
     _serve(monkeypatch, _Site(_page(FACT, PLANTED)))
     mock = MockProvider(scripts={"test-worker": Script(kind="text", content="")})
-    out = await search_mod.web_fetch(_worker_session(tmp_path, mock), URL, question="Version?")
+    out = await refused(
+        search_mod.web_fetch(_worker_session(tmp_path, mock), URL, question="Version?")
+    )
     assert out.startswith("Error: the worker returned no answer")
     assert PLANTED not in out
 
@@ -483,8 +489,8 @@ async def test_window_fits_under_the_result_cap(
 
 async def test_offset_outside_the_page_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch, _Site(_page(FACT)))
-    assert (await search_mod.web_fetch(None, URL, offset=-1)).startswith("Error: offset")
-    past = await search_mod.web_fetch(None, URL, offset=10_000)
+    assert (await refused(search_mod.web_fetch(None, URL, offset=-1))).startswith("Error: offset")
+    past = await refused(search_mod.web_fetch(None, URL, offset=10_000))
     assert past.startswith("Error: offset 10000 is past the end")
 
 
@@ -519,7 +525,7 @@ async def test_cache_off_downloads_every_time(monkeypatch: pytest.MonkeyPatch) -
 async def test_failed_fetch_is_not_cached(monkeypatch: pytest.MonkeyPatch) -> None:
     site = _Site(_page(FACT), status=503)
     _serve(monkeypatch, site)
-    assert (await search_mod.web_fetch(None, URL)).startswith("Error: fetch failed")
+    assert (await refused(search_mod.web_fetch(None, URL))).startswith("Error: fetch failed")
     site.status = 200
     assert FACT in await search_mod.web_fetch(None, URL)
     assert site.hits == 2
@@ -619,7 +625,7 @@ async def test_the_extract_pass_does_not_spend_past_a_session_cap(
     session = _worker_session(tmp_path, mock)
     caps = session.boundary_config.caps.model_copy(update={"spend_usd": 0.0})
     session.boundary_config = session.boundary_config.model_copy(update={"caps": caps})
-    out = await search_mod.web_fetch(session, URL, question="Version?")
+    out = await refused(search_mod.web_fetch(session, URL, question="Version?"))
     assert out.startswith("Error: the session is over a cap (spend cap exceeded")
     assert mock.calls == []
     assert FACT in await search_mod.web_fetch(session, URL)  # raw text costs nothing

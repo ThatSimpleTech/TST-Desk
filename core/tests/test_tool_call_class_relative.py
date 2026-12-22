@@ -153,7 +153,7 @@ def _sidecar_cwd(monkeypatch: pytest.MonkeyPatch) -> None:
     ("tool", "arguments", "status"),
     [
         ("fs_read", {"path": "a.txt"}, "success"),
-        ("fs_read", {"path": "missing.txt"}, "success"),  # "Error: file not found" text
+        ("fs_read", {"path": "missing.txt"}, "error"),
         ("fs_write", {"path": "new.txt", "content": "x\n"}, "success"),
         ("fs_edit", {"path": "a.txt", "old_string": "hello", "new_string": "bye"}, "success"),
         ("fs_write", {"path": "sub/deep.txt", "content": "y\n"}, "success"),

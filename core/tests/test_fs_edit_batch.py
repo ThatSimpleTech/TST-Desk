@@ -2,7 +2,8 @@
 
 A rename used to cost one call per occurrence. The tool stays one file per
 call, on the same path the classifier already judges; what changes is how
-much one call can do, and that a batch either all lands or none of it does.
+much one call can do. The edits of a batch that fit all land, and the answer
+names the ones that didn't (TD-5497, test_fs_edit_misses.py).
 """
 
 from __future__ import annotations
@@ -69,23 +70,21 @@ class TestABatch:
             ({"old_string": "a", "new_string": "x"}, "edit 2: target string is ambiguous"),
         ],
     )
-    async def test_one_edit_that_cannot_apply_leaves_the_file_as_it_was(
+    async def test_one_edit_that_cannot_apply_does_not_stop_the_others(
         self, tmp_path: Path, bad: dict[str, Any], says: str
     ) -> None:
         target = _file(tmp_path)
-        before = target.read_bytes()
-        with pytest.raises(ValueError, match=says) as caught:
-            await fs_edit(
-                None,
-                str(target),
-                edits=[
-                    {"old_string": "alpha = 1", "new_string": "alpha = 9"},
-                    bad,
-                    {"old_string": "gamma", "new_string": "c"},
-                ],
-            )
-        assert "nothing was changed" in str(caught.value)
-        assert target.read_bytes() == before
+        out = await fs_edit(
+            None,
+            str(target),
+            edits=[
+                {"old_string": "alpha = 1", "new_string": "alpha = 9"},
+                bad,
+                {"old_string": "gamma", "new_string": "c"},
+            ],
+        )
+        assert says in out and "NOT applied (edit 2)" in out.splitlines()[0]
+        assert target.read_text() == TEXT.replace("alpha = 1", "alpha = 9").replace("gamma", "c")
 
     async def test_the_file_is_written_once(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

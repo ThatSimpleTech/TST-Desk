@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -42,6 +43,7 @@ from . import (
     support_bundle,
 )
 from .abortable import TurnAborted, call_until_abort
+from .alert_channels import channels_on, schedule_email_alert, send_email_alert
 from .approval_record import TST_DESK, Approver, Via, approver_of
 from .artifacts import ArtifactError, ArtifactRecord, ArtifactStore, artifact_ready_for, to_entry
 from .attachment_handlers import Extractions
@@ -218,6 +220,7 @@ from .keychain import (
     KeychainError,
     KeychainLockedError,
     api_key_is_stored,
+    check_api_key,
     delete_api_key,
     get_api_key,
     store_api_key,
@@ -581,6 +584,7 @@ from .protocol import (
     UsageReport,
     UsageRollup,
     UserMessage,
+    UserMessageAccepted,
     UserTurn,
     ValidateApiKey,
     VerifyResult,
@@ -603,6 +607,7 @@ from .protocol import (
     ToolResult as ToolResultEvent,
 )
 from .provider import (
+    INVALID_API_KEY,
     ChatCompletionRequest,
     ChatMessage,
     ProviderClient,
@@ -909,6 +914,20 @@ def _refused_frame(raw: str) -> tuple[str | None, list[str] | None]:
         return kind, None
     ids = [c["id"] for c in comments if isinstance(c, dict) and isinstance(c.get("id"), str)]
     return kind, ids
+
+
+def _name_refused(reply: str | None, message_id: str) -> str | None:
+    """*reply* to a user_message, naming the message when it is a refusal (TD-5508).
+
+    Here rather than at each refusal: every way a send is refused, the paired
+    computer that is out of reach included, answers through one place.
+    """
+    if reply is None:
+        return None
+    frame = json.loads(reply)
+    if frame.get("type") != "error":
+        return reply
+    return json.dumps({**frame, "message_id": message_id})
 
 
 def _name_log_hosts(config: ModelConfig) -> None:
@@ -2048,6 +2067,7 @@ class Daemon:
             github=await self._github_connector_state(),
             microsoft=await self._microsoft_connector_state(),
             google=await self._google_connector_state(),
+            alert_channels=await channels_on(self.config),
         )
 
     def _github_coordinator(self) -> GithubCoordinator:
@@ -2538,6 +2558,8 @@ class Daemon:
         else:
             catalog_name = cred_id
         host = self._host_to_persist(cred_id, catalog_name, base_url)
+        # Before the row: a refused key must not leave a name with no key.
+        check_api_key(api_key)
         save_credential(cred_id, catalog_name, path=self.config_path, base_url=host)
         await store_api_key(api_key, cred_id)
         self._reload_user_config()
@@ -3001,6 +3023,16 @@ class Daemon:
                     fix=fix_key,
                 ),
                 DiagnosticCheck(name="provider", status="ok", detail=f"reachable at {base_url}"),
+            ]
+        if err.code == INVALID_API_KEY:
+            # Nothing was sent, so this says nothing about the provider (TD-5507).
+            return [
+                DiagnosticCheck(name="api_key", status="fail", detail=err.message, fix=fix_key),
+                DiagnosticCheck(
+                    name="provider",
+                    status="skip",
+                    detail="not checked — the stored key cannot be sent",
+                ),
             ]
         # Any other error still means the provider answered.
         return [
@@ -4580,6 +4612,15 @@ class Daemon:
         task = schedule_telegram_notify(self.config, event)
         if task is not None:
             self._tasks.append(task)
+        waiting = self.session_registry.get(session_id) if isinstance(session_id, str) else None
+        task = schedule_email_alert(
+            self.config,
+            event,
+            unattended=waiting is not None and (waiting.scheduled_run or waiting.autonomy),
+            charter=waiting is not None and waiting.autonomy,
+        )
+        if task is not None:
+            self._tasks.append(task)
         # TD-4832: a closing CU episode may be the last actuation — bring
         # the window forward. Live-only: this hook is the event log's
         # subscription, and replay reads from persist storage instead.
@@ -4705,6 +4746,25 @@ class Daemon:
         sid = getattr(msg, "session_id", None)
         if isinstance(sid, str) and self._restore_waiting(sid):
             await self._ensure_restored(sid)
+
+        # TD-5508: a copy of a message this session already took is only
+        # confirmed again. Before every refusal below: they are for a new
+        # message, and this one was accepted.
+        if isinstance(msg, UserMessage) and msg.message_id is not None:
+            target = self.session_registry.get(msg.session_id)
+            if target is None:
+                return _name_refused(await self._dispatch_parsed(msg, _connection), msg.message_id)
+            async with target.accepted.arriving(msg.message_id):
+                if msg.message_id in target.accepted:
+                    return UserMessageAccepted(
+                        session_id=msg.session_id, message_id=msg.message_id
+                    ).model_dump_json()
+                return _name_refused(await self._dispatch_parsed(msg, _connection), msg.message_id)
+        return await self._dispatch_parsed(msg, _connection)
+
+    async def _dispatch_parsed(self, msg: ClientMessageT, _connection: Any) -> str | None:
+        """Route one parsed message whose session is revived (TD-5508 split it off)."""
+        sid = getattr(msg, "session_id", None)
 
         # UPGRADE-02: a newer version's data folder is read-only here. What
         # reads, quits or stops still works; anything that would change the
@@ -4971,18 +5031,16 @@ class Daemon:
             ]
             display = render_user_content(msg.content, decoded)
             provider = build_provider_user_content(msg.content, decoded)
+            queued = QueuedUserMessage(
+                display=display,
+                provider=provider,
+                id=msg.message_id or str(uuid.uuid4()),
+                run_permissions=msg.run_permissions,
+                typed=msg.content if decoded else None,
+                attachments=turn_attachments(decoded),
+            )
             try:
-                await found.add_user_message(
-                    QueuedUserMessage(
-                        display=display,
-                        provider=provider,
-                        run_permissions=msg.run_permissions,
-                        typed=msg.content if decoded else None,
-                        attachments=turn_attachments(decoded),
-                    ),
-                    refuse_unsaved=True,
-                    steer=msg.steer,
-                )
+                await found.add_user_message(queued, refuse_unsaved=True, steer=msg.steer)
             except OSError as e:
                 # Accepted means saved (TD-5155): a send that cannot reach
                 # the queue file is refused, and the window puts the text
@@ -5003,6 +5061,8 @@ class Daemon:
                     session_id=msg.session_id,
                     in_reply_to=msg.type,
                 )
+            if msg.message_id is not None:
+                await found.accepted.add(msg.message_id)
             # Title from the user's text, not the rendered body — an
             # attachment-only message must stay untitled (TD-3001).
             await self._session_store.maybe_set_title(msg.session_id, msg.content)
@@ -5022,7 +5082,11 @@ class Daemon:
                     }
                 },
             )
-            return None
+            if msg.message_id is None:
+                return None
+            return UserMessageAccepted(
+                session_id=msg.session_id, message_id=msg.message_id
+            ).model_dump_json()
 
         if isinstance(msg, SendQueued | RemoveQueued):
             return await self._held_message_action(msg)
@@ -6584,6 +6648,13 @@ class Daemon:
         # TD-5155: messages accepted before the stop come back held.
         rows = await asyncio.to_thread(self._session_persist.load_queue, session_id)
         await restore_queue(sess, rows, loaded.events)
+        # TD-5508: and are known by their ids, as is every message before
+        # them. The queue and the log cover an id whose own line was not saved.
+        sess.accepted.restore(
+            await asyncio.to_thread(self._session_persist.load_accepted, session_id)
+        )
+        sess.accepted.restore(m.id for m in sess.held_messages)
+        sess.accepted.restore(e.turn_id for e in loaded.events if isinstance(e, UserTurn))
         # TD-5122: the task list is the newest one the log kept.
         restore_task_list(sess, loaded.events)
         # TD-5124: so is the goal.
@@ -6933,6 +7004,11 @@ class Daemon:
             await write_off_loop(self._session_persist.save_queue, sess.id, queue_rows(messages))
 
         sess._queue_hook = _save_queue
+
+        async def _save_accepted(message_id: str) -> None:
+            await write_off_loop(self._session_persist.append_accepted, sess.id, message_id)
+
+        sess.accepted.save_hook = _save_accepted
         sess._overlay_session = self.desktop_driver.set_overlay_session
         router = sess.router
         if router is None:
@@ -7994,7 +8070,9 @@ class Daemon:
         if peer.replay_done:
             await self.ws_server.push(
                 connection,
-                ReplayDone(session_id=session_id, seq=max(replayed, 0)).model_dump_json(),
+                ReplayDone(
+                    session_id=session_id, seq=max(replayed, 0), message_ids=True
+                ).model_dump_json(),
             )
         # The card's own text, after the replay's logged copy (TD-5401).
         await self._send_local_card(connection, peer, session)
@@ -9268,10 +9346,7 @@ class Daemon:
         sess.autonomy = True
         sess.charter = charter
 
-        async def _notify(message: str) -> None:
-            await notify_autonomy_stop(self.config, message)
-
-        sess.autonomy_notify = _notify
+        sess.autonomy_notify = self._notify_unattended_stop
         sess.engine = self.config.preset_engine(self.config.active_preset)
         self._bind_session_preset(sess, self.config.active_preset)
         await self._session_store.upsert(
@@ -9282,6 +9357,15 @@ class Daemon:
         await self._emit_working_context(sess, "charter")
         await sess.add_user_message(first_prompt(charter))
         return sess.id
+
+    async def _notify_unattended_stop(self, message: str) -> None:
+        """The wake-up text of a charter run, on every channel that is on.
+
+        An unattended run ends where a chat would pause, so email carries it
+        too (TD-5507).
+        """
+        await notify_autonomy_stop(self.config, message)
+        await send_email_alert(self.config, message)
 
     async def _handle_create_rule(self, msg: CreateRule) -> str:
         """Create a ``.tst/rules/`` file on the human path (TD-2802)."""

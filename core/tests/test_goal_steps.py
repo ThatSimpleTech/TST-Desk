@@ -25,7 +25,6 @@ from tstd.goal_steps import (
     PUNCH_NO_GOAL,
     UNDONE,
     TurnGoalSteps,
-    parallel_first,
     read_answer,
     step_question,
 )
@@ -35,10 +34,12 @@ from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session
+from tstd.shell_jobs import ShellJob
 from tstd.task_list import carry_text, pinned_text
 from tstd.todo_loop import is_check
 from tstd.tools.dispatch import ToolDispatcher
 from tstd.tools.results import ToolResult
+from tstd.worker_jobs import STOPPED_CODE
 
 pytestmark = pytest.mark.goal_gate
 
@@ -597,6 +598,30 @@ async def test_the_answers_are_the_turn_record(tmp_path: Path) -> None:
         ("closely watched", "step", None),
         ("Yes, it worked", "step", None),
         ("", "step", None),
+        # TD-5502: the word is the answer only when a comma, colon, dash,
+        # full stop or the line's end follows it.
+        ("No problem, all the tests pass", "item", None),
+        ("No issues: 12 passed", "item", None),
+        ("**No** problem at all", "item", None),
+        ("No-op for the page, the tests pass", "item", None),
+        ("Yes the tests pass", "item", None),
+        ("Yes and no: half of it works", "item", None),
+        ("Not sure this counts as done", "item", None),
+        ("Closer to done than before", "step", None),
+        ("Not closer than I hoped, but it builds", "step", None),
+        ("Not sure what the build says", "step", None),
+        ("No, the build fails", "item", ("not_closer", "the build fails", False)),
+        ("No. The build fails", "item", ("not_closer", "The build fails", False)),
+        ("**Yes.** 12 passed", "item", ("closer", "12 passed", False)),
+        ("**Yes:** 12 passed", "item", ("closer", "12 passed", False)),
+        ("Yes - 12 passed", "item", ("closer", "12 passed", False)),
+        ("yes\n12 passed", "item", ("closer", "", False)),
+        (
+            "**Not closer**, keep: it is half of the move",
+            "step",
+            ("not_closer", "it is half of the move", True),
+        ),
+        ("Not sure, no check yet", "step", ("not_sure", "no check yet", False)),
     ],
 )
 def test_reading_the_answer(text: str, scope: str, expected: tuple[str, str, bool] | None) -> None:
@@ -702,7 +727,7 @@ async def test_per_item_yes_with_no_check_after_the_edit_keeps_the_item_open(
             _say("Yes: I read it back."),
             _call("fs_read", path="notes.py"),
             _write("HELLO\n", path="notes.py"),  # a read ended no wait: not run
-            _call("shell", command=RUN_IT),
+            _call("shell", command=_python("print(open('notes.py').read())")),
             _list(("Write the notes", "done")),
             _say("Yes: the script printed hello."),
             _call("fs_read", path="notes.txt"),
@@ -780,7 +805,7 @@ async def test_per_item_a_re_read_checks_writing_only(
     ]
     if not accepted:
         brain += [
-            _call("shell", command=RUN_IT),
+            _call("shell", command=_python(f"print(open('{edits[0]}').read())")),
             _list(("Write the notes", "done")),
             _say("Yes: the script ran."),
         ]
@@ -792,32 +817,168 @@ async def test_per_item_a_re_read_checks_writing_only(
     assert answers == (["closer"] if accepted else ["not_sure", "closer"])
 
 
-@pytest.mark.parametrize(("runs_first", "unchecked"), [(True, True), (False, False)])
+@pytest.mark.parametrize("check_first", [True, False])
 async def test_a_check_counts_only_when_it_ran_after_the_edit(
-    tmp_path: Path, runs_first: bool, unchecked: bool
+    tmp_path: Path, check_first: bool
 ) -> None:
-    """The dispatcher runs parallel-safe calls first: such a check saw the work before the edit."""
-    steps = TurnGoalSteps(
-        Session(str(tmp_path)),
-        "turn",
-        runs_first=lambda name: runs_first and name == "browser_screenshot",
-    )
+    """A batch runs in the model's order (TD-5500): a check ahead of the edit saw the old work."""
+    calls = [("fs_edit", {"path": "a.txt"}), ("browser_screenshot", {})]
+    if check_first:
+        calls.reverse()
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
     steps.before_batch()
-    await steps.after_batch(
-        [],
-        [("fs_edit", {"path": "a.txt"}), ("browser_screenshot", {})],
+    results = [
+        ToolResult(tool_call_id=name, name=name, status="success", output="ok") for name, _ in calls
+    ]
+    await steps.after_batch([], calls, results)
+    assert steps.unchecked is check_first
+
+
+#: A check that fails while the notes shout, and passes once they do not.
+LOUD_CHECK = _python("import sys; sys.exit(3 if '!' in open('notes.py').read() else 0)")
+
+
+async def test_per_item_yes_after_a_failing_check_reopens_with_the_exit_code(
+    tmp_path: Path,
+) -> None:
+    """TD-5502: a check that exits non-zero is no check behind a yes, but it frees the edits."""
+    repo = make_repo(tmp_path)
+    session, _ = await _run(
+        repo,
         [
-            ToolResult(tool_call_id="1", name="fs_edit", status="success", output="ok"),
-            ToolResult(tool_call_id="2", name="browser_screenshot", status="success", output=""),
+            _list(("Write the notes", "in_progress")),
+            _write("HELLO!!\n", path="notes.py"),
+            _call("shell", command=LOUD_CHECK),
+            _list(("Write the notes", "done")),
+            _say("Yes: I ran the check."),
+            _write("hello\n", path="notes.py"),
+            _call("shell", command=LOUD_CHECK),
+            _list(("Write the notes", "done")),
+            _say("Yes: the check exits 0 now."),
+            _call("shell", command=LOUD_CHECK),
+            _say("Checked: the notes no longer shout."),
         ],
+        goal_check="per_item",
     )
-    assert steps.unchecked is unchecked
+    await wait_for_turn(session, 1, 6.0)
+
+    first, second = _checks(session)
+    assert (first.scope, first.answer) == ("item", "not_sure")
+    assert first.reason == "Yes, but the last check exited with code 3: I ran the check."
+    assert (second.scope, second.answer) == ("item", "closer")
+    reopened = next(i for i in _saved_items(session) if i.status == "in_progress" and i.note)
+    assert reopened.note == "The last check exited with code 3. Check: read it back"
+    held = next(n for n in _notes(session) if n.startswith("[TST Desk] Reopened: Write the notes."))
+    assert "the last one exited with code 3" in held
+    assert "none ran" not in held
+    # The edit that fixes what the check found ran at once.
+    assert all(r.error_code != GATE_CODE for r in _results(session))
+    assert (repo / "notes.py").read_text() == "hello\n"
+    assert session.task_list[0].status == "done"
 
 
-def test_parallel_first_follows_the_registry(tmp_path: Path) -> None:
-    first = parallel_first(make_shell_dispatcher(tmp_path))
-    assert first("fs_read") and not first("shell") and not first("fs_edit")
-    assert not first("no_such_tool") and not parallel_first(None)("fs_read")
+def _ran(name: str, output: str = "ok") -> ToolResult:
+    return ToolResult(tool_call_id="c", name=name, status="success", output=output)
+
+
+async def _step(steps: TurnGoalSteps, name: str, output: str = "ok", **arguments: Any) -> None:
+    steps.before_batch()
+    await steps.after_batch([], [(name, arguments)], [_ran(name, output)])
+
+
+async def test_the_last_check_after_the_edit_is_the_one_that_counts(tmp_path: Path) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    await _step(steps, "fs_edit", path="a.py")
+    await _step(steps, "shell", "exit code: 0\n── stdout ──\nbuilt", command="npm run build")
+    assert not steps.unchecked
+    # The build passed, then the tests failed; what the command printed is
+    # not its exit code.
+    await _step(steps, "shell", "exit code: 1\n── stdout ──\nexit code: 0", command="npm test")
+    assert steps.unchecked
+    await _step(steps, "shell", "exit code: 0\n── stdout ──\n", command="npm test")
+    assert not steps.unchecked
+
+
+async def test_a_failing_check_ends_the_wait_a_not_sure_began(tmp_path: Path) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn")
+    steps.needs_check = True
+    await _step(steps, "shell", "exit code: 1\n── stdout ──\n", command="npm test")
+    assert not steps.needs_check
+
+
+async def test_a_check_moved_to_the_background_counts_when_it_ends(tmp_path: Path) -> None:
+    session = Session(str(tmp_path))
+    steps = TurnGoalSteps(session, "turn")
+
+    async def kill() -> None:
+        return None
+
+    async def start(command: str) -> ShellJob:
+        job = session.shell_jobs.new_job(command, kill)
+        await session.shell_jobs.add(job)
+        text = f"started background job {job.job_id} (pid 7)."
+        await _step(steps, "shell", text, command=command)
+        return job
+
+    await _step(steps, "fs_edit", path="a.py")
+    old = await start("npm run build")
+    await _step(steps, "fs_edit", path="a.py")
+    tests = await start("npm test")
+    # Still running: nothing seen yet.
+    await _step(steps, "shell_job_output", f"{tests.job_id}: running", job_id=tests.job_id)
+    assert steps.unchecked
+    assert steps.shortfall == "has not finished"
+    # The build began before the last edit, so its result says nothing of it.
+    await session.shell_jobs.finished(old, 0)
+    await _step(steps, "shell_job_output", "exited", job_id=old.job_id)
+    assert steps.unchecked
+    await session.shell_jobs.finished(tests, 0)
+    await _step(steps, "shell_job_output", "exited", job_id=tests.job_id)
+    assert not steps.unchecked
+
+    # A server started after the check passed takes nothing back.
+    server = await start("npm run dev")
+    await _step(steps, "shell_job_output", f"{server.job_id}: running", job_id=server.job_id)
+    assert not steps.unchecked
+
+    again = await start("npm test")
+    await session.shell_jobs.finished(again, 2)
+    await _step(steps, "shell_job_output", "exited", job_id=again.job_id)
+    assert steps.unchecked
+    assert steps.shortfall == "exited with code 2"
+
+
+@pytest.mark.parametrize(
+    ("reply", "says"),
+    [
+        ("No: the page still sho", "Reopened: Write the notes."),  # what the answer led to
+        ("The page looks", 'You marked "Write the notes" done.'),  # no answer: asked again
+    ],
+)
+async def test_a_cut_reply_passes_on_what_its_first_line_led_to(
+    tmp_path: Path, reply: str, says: str
+) -> None:
+    """TD-5502: the go-on and the gate's note reach the model as one message."""
+    repo = make_repo(tmp_path)
+    session, mock = await _run(
+        repo,
+        [
+            _list(("Write the notes", "done")),
+            Script(kind="text", content=reply, finish_reason="length"),
+            _list(("Write the notes", "done")),
+            _say("Yes: the script printed hello."),
+            _call("fs_read", path="notes.txt"),
+            _say("Checked: one line."),
+        ],
+        goal_check="per_item",
+    )
+    await wait_for_turn(session, 1, 6.0)
+
+    sent = [m for m in mock.calls if m.model == "test-brain"][2].messages
+    assert [m.role for m in sent[-2:]] == ["assistant", "user"]
+    text = content_as_text(sent[-1].content)
+    assert says in text
+    assert "go on from where it stopped" in text
 
 
 @pytest.mark.parametrize(
@@ -870,3 +1031,33 @@ async def test_the_goal_note_asks_for_a_punch_list_by_default(tmp_path: Path) ->
     assert _results(session)[0].output == PUNCH_NO_GOAL
     assert "every concrete thing" in PUNCH_NO_GOAL and "placement" in PUNCH_NO_GOAL
     assert PUNCH_NO_GOAL != NO_GOAL
+
+
+async def test_the_edits_of_a_cut_off_helper_still_need_a_check(tmp_path: Path) -> None:
+    """TD-5501: its result is an error, but what it wrote before it stopped is there."""
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn", goal_check="per_change")
+    steps.before_batch()
+    stopped = ToolResult(
+        tool_call_id="c",
+        name="delegate",
+        status="error",
+        output="Stopped before finishing: a cap.",
+        error_code=STOPPED_CODE,
+    )
+    await steps.after_batch([], [("delegate", {"task": "write it"})], [stopped])
+    assert steps.unchecked
+    assert steps.pending == "step"
+
+
+async def test_a_helper_that_never_ran_changed_nothing(tmp_path: Path) -> None:
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn", goal_check="per_change")
+    steps.before_batch()
+    refused = ToolResult(
+        tool_call_id="c",
+        name="delegate",
+        status="error",
+        output="Refused",
+        error_code="delegate_nested",
+    )
+    await steps.after_batch([], [("delegate", {"task": "write it"})], [refused])
+    assert not steps.unchecked and steps.pending is None

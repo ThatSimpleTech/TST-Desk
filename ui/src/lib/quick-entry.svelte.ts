@@ -10,6 +10,9 @@ import {
 	sendToDaemon,
 	ws,
 } from "./connection-status.svelte.js";
+import { toWire } from "./chat-delivery";
+import { hub } from "./hub.svelte.js";
+import { createMessageOutbox } from "./message-outbox";
 import { hideQuickEntryOverlay, readLastWorkspace } from "./last-workspace";
 import { pickQuickEntrySession } from "./quick-entry";
 import type { DaemonEventUnion } from "./protocol";
@@ -26,6 +29,20 @@ let targetPath: string | null = null;
 let waitingOpen = false;
 let started = false;
 
+// TD-5508: the overlay hides the moment it has sent, so a message the engine
+// never got would vanish with it. It is stored until confirmed, where the main
+// window sees it: that window sends it again at its reconnect, and gives back
+// a refused one in the chat it was meant for.
+const outbox = createMessageOutbox();
+
+/** Take the engine's word on a message this window sent. */
+function noteDelivery(event: DaemonEventUnion): void {
+	if (event.type === "user_message_accepted") outbox.done(event.message_id);
+	else if (event.type === "error" && event.message_id != null) {
+		outbox.refuse(event.message_id, event.code, event.message);
+	}
+}
+
 function resetQuickEntry(): void {
 	quickEntry.phase = "connecting";
 	quickEntry.workspacePath = null;
@@ -37,6 +54,7 @@ function resetQuickEntry(): void {
 }
 
 function reduce(event: DaemonEventUnion): void {
+	noteDelivery(event);
 	if (quickEntry.phase === "error") return;
 
 	if (event.type === "session_list") {
@@ -100,11 +118,10 @@ export function sendQuickEntry(): boolean {
 		return false;
 	}
 	if (ws.state !== "connected") return false;
-	const sent = sendToDaemon({
-		type: "user_message",
-		session_id: quickEntry.sessionId,
-		content: text,
-	});
+	const message = outbox.add(quickEntry.sessionId, text, "turn", []);
+	const sent = sendToDaemon(toWire(message, []));
+	// An older engine confirms nothing: sent is all there is to know, as before.
+	if (!sent || !hub.messageIds) outbox.done(message.id);
 	if (!sent) return false;
 	quickEntry.draft = "";
 	void hideQuickEntryOverlay();

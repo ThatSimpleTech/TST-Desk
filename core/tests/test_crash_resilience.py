@@ -63,8 +63,12 @@ class TestExceptionIsolation:
         await asyncio.sleep(0.05)
 
         events = s.event_log.all_events
-        # events: [running, failed]
-        assert len(events) == 2
+        # TD-5507: the crash also ends the turn, once, before the failed state.
+        assert [event.type for event in events] == [
+            "session_state",
+            "turn_complete",
+            "session_state",
+        ]
         failed = cast(SessionStateEvent, events[-1])
         assert failed.type == "session_state"
         assert failed.state == "failed"
@@ -190,7 +194,7 @@ class TestDaemonRestart:
                     break
                 await asyncio.sleep(0.05)
             h = d2.health()
-            assert h["version"] == "0.5.17"
+            assert h["version"] == "0.5.18"
             assert h["active_sessions"] == 0
             assert h["ws_port"] == d2.ws_server.port
 

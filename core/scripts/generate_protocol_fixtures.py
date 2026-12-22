@@ -239,6 +239,7 @@ from tstd.protocol import (
     RemoveQueued,
     RemoveRemoteDevice,
     RenameSession,
+    ReplayDone,
     ResetConfigValue,
     RestoreFileEntry,
     RestoreFiles,
@@ -338,6 +339,7 @@ from tstd.protocol import (
     UsageReport,
     UsageRollup,
     UserMessage,
+    UserMessageAccepted,
     UserTurn,
     ValidateApiKey,
     VerifyResult,
@@ -381,6 +383,12 @@ FIXTURES = {
     "hello": Hello(token="test-token-abc", version=1, features=["machines"]),
     "open_workspace": OpenWorkspace(path="/home/user/project"),
     "user_message": UserMessage(session_id="sess-1", content="hello world"),
+    # TD-5508: the window's own id, which the daemon confirms once saved.
+    "user_message_id": UserMessage(
+        session_id="sess-1",
+        content="hello world",
+        message_id="3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
+    ),
     # TD-5155: the person's choice on a message a restart left held.
     "send_queued": SendQueued(session_id="sess-1", queued_id="q-1"),
     "remove_queued": RemoveQueued(session_id="sess-1", queued_id="q-1"),
@@ -833,6 +841,10 @@ FIXTURES = {
         ),
         seq=12,
     ),
+    "user_message_accepted": UserMessageAccepted(
+        session_id="sess-1", message_id="3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
+    ),
+    "replay_done": ReplayDone(session_id="sess-1", seq=12, message_ids=True),
     # TD-5155: messages a restart left held, whole each time.
     "queued_messages": QueuedMessages(
         session_id="sess-1",
@@ -1209,6 +1221,15 @@ FIXTURES = {
     "ping": Ping(),
     "error": Error(code="test", message="fail", seq=13),
     "error_with_session": Error(session_id="sess-1", code="test", message="fail", seq=14),
+    # TD-5508: a refused send names itself.
+    "error_message_id": Error(
+        session_id="sess-1",
+        code="daemon_draining",
+        message="fail",
+        in_reply_to="user_message",
+        message_id="3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
+        seq=1,
+    ),
     "shell_output": ShellOutput(
         session_id="sess-1",
         tool_call_id="tc-1",
@@ -1716,6 +1737,7 @@ FIXTURES = {
         cu_show_on_real_display=False,
         remote_attach_enabled=False,
         remote_bind=None,
+        alert_channels=["ntfy", "email"],
         # TD-5441: one paired phone with full trust.
         remote_devices=[
             RemoteDeviceSummary(

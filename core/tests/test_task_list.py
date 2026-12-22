@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from tests.test_compaction import pad, tiny_config
 from tests.test_dispatch import make_classifier
@@ -34,7 +35,7 @@ from tstd.provider import ChatMessage, content_as_text, wire_messages
 from tstd.router import TierRouter
 from tstd.session import Session, SessionRunner
 from tstd.session_persist import SessionPersist
-from tstd.task_list import carry_text, keep_task_list_visible, restore_task_list
+from tstd.task_list import ITEM_MAX_CHARS, carry_text, keep_task_list_visible, restore_task_list
 from tstd.tools import ToolDispatcher
 from tstd.tools.delegate import RESEARCH_CHILD_TOOLS, WORKER_CHILD_TOOLS
 from tstd.tools.handlers import register_builtin_handlers
@@ -150,6 +151,14 @@ async def test_each_call_replaces_the_whole_list(tmp_path: Path) -> None:
     assert env.lists()[-1].items == []
 
 
+async def test_completed_is_saved_as_done(tmp_path: Path) -> None:
+    """TD-5498: the word most models know for it."""
+    env = _env(tmp_path)
+    result = await env.call({"tasks": [{"content": "Fix it", "status": "completed"}]})
+    assert result.output.startswith("Task list saved: all 1 done.")
+    assert env.session.task_list == [TaskListItem(content="Fix it", status="done")]
+
+
 async def test_one_item_is_one_line(tmp_path: Path) -> None:
     env = _env(tmp_path)
     await env.call({"tasks": [{"content": "  Fix\nthe   parser ", "status": "pending"}]})
@@ -159,10 +168,9 @@ async def test_one_item_is_one_line(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     ("arguments", "code"),
     [
-        ({"tasks": [{"content": "Fix it", "status": "completed"}]}, "invalid_arguments"),
+        ({"tasks": [{"content": "Fix it", "status": "almost"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "Fix it"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "", "status": "pending"}]}, "invalid_arguments"),
-        ({"tasks": [{"content": "x" * 201, "status": "pending"}]}, "invalid_arguments"),
         ({"tasks": [{"content": "x", "status": "pending"}] * 51}, "invalid_arguments"),
         ({"tasks": [{"content": "   ", "status": "pending"}]}, "task_list_invalid"),
         ({}, "invalid_arguments"),
@@ -459,3 +467,45 @@ async def test_a_list_rotated_out_by_a_long_step_survives_a_restart(tmp_path: Pa
         assert text.count(CARRY) == 1
     finally:
         await _stop(second)
+
+
+# ── Overlong text is cut, not refused (TD-5498) ──────────────────────────
+
+
+async def test_an_overlong_field_is_saved_short_and_named(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    await env.call({"tasks": PLAN})
+    sent = [
+        {"content": "c" * 201, "status": "done", "check": "k" * 300},
+        {"content": "Fix it", "status": "in_progress", "check": "k" * 301, "note": "n" * 812},
+    ]
+    result = await env.call({"tasks": sent})
+
+    assert result.status == "success", result.output
+    first, second = env.session.task_list
+    # The status changes are what the call was for: they are kept.
+    assert (first.status, second.status) == ("done", "in_progress")
+    assert first.content == "c" * 199 + "…" and first.check == "k" * 300
+    assert second.check == "k" * 299 + "…" and second.note == "n" * 499 + "…"
+    said = result.output.splitlines()[-1]
+    assert "item 1's content (201 characters, 200 fit)" in said
+    assert "item 2's check (301 characters, 300 fit)" in said
+    assert "item 2's note (812 characters, 500 fit)" in said
+    assert "item 1's check" not in said
+
+
+async def test_a_line_that_fits_once_its_spaces_go_is_not_cut(tmp_path: Path) -> None:
+    env = _env(tmp_path)
+    result = await env.call({"tasks": [{"content": "Fix" + " " * 300 + "it", "status": "pending"}]})
+    assert env.session.task_list[0].content == "Fix it"
+    assert "characters" not in result.output
+
+
+def test_the_tool_says_how_much_fits() -> None:
+    fields = TASK_LIST_TOOL.parameters["properties"]["tasks"]["items"]["properties"]
+    for name, limit in ITEM_MAX_CHARS.items():
+        assert f"{limit} characters" in fields[name]["description"]
+        # The wire's own limit is the same one: what fits here is never refused there.
+        TaskListItem.model_validate({"content": "x", name: "y" * limit})
+        with pytest.raises(ValidationError):
+            TaskListItem.model_validate({"content": "x", name: "y" * (limit + 1)})

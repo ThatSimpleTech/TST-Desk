@@ -32,6 +32,7 @@ import {
 	ws,
 } from "./connection-status.svelte.js";
 import { chat, selectSession as selectChatSession } from "./chat-store.svelte.js";
+import { forgetChat } from "./message-outbox";
 import {
 	focusSession,
 	openWorkspace,
@@ -176,6 +177,15 @@ export function resetSessions(): void {
 	closeRowMenus();
 }
 
+/** Chats the person deleted that the daemon's list still has. */
+const deleting = new Set<string>();
+
+/** A delete went out. The daemon may refuse it, so what is unconfirmed in
+ *  the chat goes only once the list comes back without it (TD-5508). */
+export function noteDeleting(sessionId: string): void {
+	deleting.add(sessionId);
+}
+
 /** Ask the daemon for the authoritative list (answer: session_list). */
 export function refresh(): void {
 	listInFlight = sendToDaemon({ type: "list_sessions" });
@@ -256,6 +266,11 @@ function reduce(event: DaemonEventUnion): void {
 				if (a.starred !== b.starred) return a.starred ? -1 : 1;
 				return a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0;
 			});
+		for (const id of deleting) {
+			if (sessions.rows.some((r) => r.sessionId === id)) continue;
+			deleting.delete(id);
+			forgetChat(id);
+		}
 		// A move re-homes the bound session without unbinding it (TD-1715),
 		// so the title bar's workspace has to follow the list rather than the
 		// attach it never re-ran.
@@ -309,6 +324,7 @@ function reduce(event: DaemonEventUnion): void {
 	// second-guesses it or invents its own reason.
 	if (event.type === "error" && event.code === "session_busy") {
 		sessions.refusal = event.message;
+		if (typeof event.session_id === "string") deleting.delete(event.session_id);
 		sessions.confirmDeleteFor = null;
 		sessions.moveFor = null;
 		return;
