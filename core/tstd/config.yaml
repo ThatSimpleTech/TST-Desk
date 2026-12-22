@@ -647,6 +647,14 @@ speech:
   timeout_seconds: 30
   credential: ""
 
+# Read aloud (TD-5509): where the voice is downloaded from, the first time
+# someone taps the speaker under a reply. Every file is checked against a
+# checksum in the app, so these can point at your own copy. Hosts are public
+# and live here so the daemon does not hard-code them. "" turns it off.
+read_aloud:
+  model_url: https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/1939ad2a8e416c0acfeecc08a694d14ef25f2231
+  packages_url: https://files.pythonhosted.org/packages
+
 # Judgment-seam features (TD-708/709/710/711, dev). All off by default.
 # The default backend is the worker tier you already run. `typesafe` is an
 # opt-in hosted connector: its key lives in the OS keychain under the

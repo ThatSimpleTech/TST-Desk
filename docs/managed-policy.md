@@ -97,7 +97,8 @@ unreadable.
     voice input's transcription and the desktop click checker on a host not
     listed are turned off (voice input falls back to the computer's own
     dictation), TypeSafe judgments use the worker model instead, and Doctor
-    says so. The Grok engine sends chats to its own service, which cannot be
+    says so. The voice that reads replies aloud is downloaded only when the
+    hosts of both its addresses are listed. The Grok engine sends chats to its own service, which cannot be
     checked against the list, so it does not run while `model_hosts` is set,
     including a Grok chat saved before. Web search, connectors and email are
     not model addresses, so this list leaves them alone.

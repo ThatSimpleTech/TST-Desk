@@ -104,6 +104,7 @@
 	import { startGoals } from '../goal-store.svelte.js';
 	import { startBrowserPanel, tabIdFor } from '../browser-panel.svelte.js';
 	import { startVoice } from '../voice.svelte.js';
+	import { startReadAloud } from '../read-aloud.svelte.js';
 	import { modelSlot, resolveShortcut, sessionSlot, swallowEscapeRepeats } from '../shortcuts';
 	import { pickSlot } from '../model-pick';
 	import { sessionIdAtSlot, stepSessionId } from '../rail';
@@ -289,6 +290,7 @@
 		const offWorkers = startWorkers();
 		const offGoals = startGoals();
 		const offVoice = startVoice();
+		const offReadAloud = startReadAloud();
 		// TD-5471: the model opening this chat's page brings up Browser.
 		const offBrowser = startBrowserPanel({
 			currentTab: () => tabIdFor(chat.sessionId),
@@ -356,6 +358,7 @@
 			offWorkers();
 			offGoals();
 			offVoice();
+			offReadAloud();
 			offBrowser();
 			offUpdates();
 			offEscapeRepeats();

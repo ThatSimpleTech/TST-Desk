@@ -2410,6 +2410,34 @@ class Transcribe(ClientMessage):
     mime: str = Field(default="audio/webm", min_length=1, max_length=128)
 
 
+class InstallReadAloud(ClientMessage):
+    """Download the read-aloud voice to this computer (TD-5509).
+
+    Machine-wide, no session. Answered with ``read_aloud_state``, which is
+    then sent to every window and phone as the download goes on.
+    """
+
+    type: Literal["install_read_aloud"] = "install_read_aloud"
+
+
+class ReadAloudRequest(ClientMessage):
+    """Speak one sentence (TD-5509). Answered with ``read_aloud_audio``.
+
+    ``id`` is the window's own and comes back with the audio. Sentences are
+    spoken in the order they were asked for.
+    """
+
+    type: Literal["read_aloud"] = "read_aloud"
+    id: str = Field(min_length=1, max_length=128)
+    text: str = Field(min_length=1, max_length=4_000)
+
+
+class StopReadAloud(ClientMessage):
+    """Forget the sentences this window asked for and has not got (TD-5509). No reply."""
+
+    type: Literal["stop_read_aloud"] = "stop_read_aloud"
+
+
 class SetEmailNotify(ClientMessage):
     """Save email settings (TD-3820, TD-4854). Acked with ``setup_state``.
 
@@ -4674,6 +4702,19 @@ class ManagedState(BaseModel):
     active_preset: str | None = None
 
 
+class ReadAloudInfo(BaseModel):
+    """Whether this computer can read a reply aloud (TD-5509).
+
+    ``absent`` offers the download; ``detail`` then says why the last one
+    failed, if it did. ``unavailable`` says why there is nothing to offer.
+    """
+
+    status: Literal["absent", "downloading", "ready", "unavailable"] = "unavailable"
+    total_bytes: int = 0
+    received_bytes: int = 0
+    detail: str = ""
+
+
 class SetupState(DaemonEvent):
     """Response to ``get_setup_state``; also the ack for ``set_api_key`` and
     ``set_preset`` (TD-1101).
@@ -4767,6 +4808,8 @@ class SetupState(DaemonEvent):
     # whether config.yaml names a transcription URL — never the URL itself.
     voice_enabled: bool = False
     voice_has_endpoint: bool = False
+    # TD-5509: the speaker button. Additive; None from an older daemon.
+    read_aloud: ReadAloudInfo | None = None
     # TD-4830: computer-use policy. Additive; older clients ignore them.
     cu_enabled: bool = True
     cu_mode: Literal["background", "full_control"] = "background"
@@ -6063,6 +6106,29 @@ class Transcript(DaemonEvent):
     error: str | None = None
 
 
+class ReadAloudState(DaemonEvent):
+    """The read-aloud voice's download, as it goes (TD-5509). Seq is fixed at 1."""
+
+    type: Literal["read_aloud_state"] = "read_aloud_state"
+    seq: int = 1
+    read_aloud: ReadAloudInfo
+
+
+class ReadAloudAudio(DaemonEvent):
+    """Reply to ``read_aloud`` (TD-5509). Connection-scoped.
+
+    ``audio_b64`` is a mono 16-bit WAV, empty when the text had nothing to
+    say. ``detail`` is for the person, on failure. Seq is fixed at 1.
+    """
+
+    type: Literal["read_aloud_audio"] = "read_aloud_audio"
+    seq: int = 1
+    id: str
+    ok: bool = True
+    audio_b64: str = ""
+    detail: str = ""
+
+
 class EmailTestResult(DaemonEvent):
     """Reply to ``test_email`` (TD-3820). Connection-scoped.
 
@@ -6378,6 +6444,9 @@ ClientMessageT = Annotated[
     | DeleteJobTemplate
     | GetSessionJobSource
     | Transcribe
+    | InstallReadAloud
+    | ReadAloudRequest
+    | StopReadAloud
     | SetEmailNotify
     | TestEmail
     | GetConfigEditor
@@ -6509,6 +6578,8 @@ DaemonEventT = Annotated[
     | JobDraftReply
     | JobTemplates
     | SessionJobSource
+    | ReadAloudState
+    | ReadAloudAudio
     | EmailTestResult
     | GithubStatus
     | MicrosoftStatus
@@ -6688,6 +6759,9 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "delete_job_template",
         "get_session_job_source",
         "transcribe",
+        "install_read_aloud",
+        "read_aloud",
+        "stop_read_aloud",
         "set_email_notify",
         "test_email",
         "get_config_editor",
@@ -6826,6 +6900,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "grok_session_list",
         "grok_extensions",
         "transcript",
+        "read_aloud_state",
+        "read_aloud_audio",
         "email_test_result",
         "github_status",
         "microsoft_status",

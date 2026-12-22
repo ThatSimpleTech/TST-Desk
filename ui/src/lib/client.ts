@@ -175,6 +175,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "grok_session_list",
   "grok_extensions",
   "transcript", // TD-4701
+  "read_aloud_state", // TD-5509
+  "read_aloud_audio", // TD-5509
   "email_test_result", // TD-3820
   "github_status", // TD-4852
   "microsoft_status", // TD-4853

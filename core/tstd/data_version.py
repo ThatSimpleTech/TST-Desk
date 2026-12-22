@@ -101,6 +101,8 @@ READ_ONLY_MESSAGES = frozenset(
         "scan_local_servers",
         "extract_attachment",
         "transcribe",
+        "read_aloud",
+        "stop_read_aloud",
     }
 )
 

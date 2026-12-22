@@ -18,6 +18,8 @@ mod received_files;
 mod sent_files;
 mod session_window;
 mod smoke;
+#[cfg(target_os = "linux")]
+mod sound_env;
 mod single_instance;
 mod stop_hotkey;
 mod tray;
@@ -380,6 +382,8 @@ fn build_app_menu(app: &tauri::App) -> tauri::Result<Menu<tauri::Wry>> {
 pub fn run() {
     // TD-5427: before any thread and any web view exists.
     webview_watch::before_start();
+    #[cfg(target_os = "linux")]
+    sound_env::before_start();
     tauri::Builder::default()
         // TD-5024: first, so a second launch hands over and exits before
         // any other plugin, window or daemon supervisor starts in it.

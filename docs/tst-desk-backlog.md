@@ -16783,3 +16783,14 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 - [x] The same message sent twice makes one turn, also across a restart; older clients and engines keep working
 
 **Size:** 5 · **Status:** In review
+
+### TD-5509 — Read a reply aloud
+
+- [x] A speaker under every finished reply, in the window and on a paired phone: tap to hear it, tap again to stop
+- [x] The first tap offers the voice's one-time download with its size, shows how far it is, and reads that reply when it is done; after that it works with no network
+- [x] Code blocks, tables, pictures and web addresses are not read
+- [x] The first sentence is heard before the last is made, and nothing about the reply leaves the computer except to its own paired phone
+- [x] The AppImage carries what its web view needs to make a sound
+- [ ] Heard on a real Mac, a real Windows computer and a real phone
+
+**Size:** 8 · **Status:** In review

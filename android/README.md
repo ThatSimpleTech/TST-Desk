@@ -57,6 +57,8 @@ The same holds for a send the daemon could not save to disk (TD-5158, `message_n
 
 A message sent just before the connection is lost, or to a daemon that has stopped answering, is kept on the phone and sent again when the connection is back, in an APK built with TD-5508 against a daemon from TD-5508 on. Between a new APK and an older daemon nothing is sent twice: a message the daemon never started goes back to the composer with a note. An older APK works with a newer daemon as it did before, and does not send a lost message again.
 
+The speaker under a reply (TD-5509) needs an APK built with TD-5509 and a computer from TD-5509 on; with either one older there is no speaker. The computer makes the sound and the phone plays it, so the voice is downloaded once, on the computer, and a tap on the phone can start that download.
+
 Questions the agent asks with `ask_user` (TD-5121) show as a card of buttons to tap, in an APK built from a UI that has it. An older APK drops the question: the session still shows as waiting and a notification channel still says a question is waiting, so answer it on the computer or build a new APK.
 
 An APK built with TD-5200 also works with an older computer's Settings → API keys. That computer's Test verdict names no key, and the APK puts it on the row that asked by the order of the replies. An older computer puts no time limit on a test, so a server that never answers shows "Nothing came back within 30 seconds" on the phone, and the computer's answer replaces it when its probe ends, which can take minutes.

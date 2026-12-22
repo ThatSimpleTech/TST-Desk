@@ -237,6 +237,17 @@
     "audio_b64": "AAAA",
     "mime": "audio/webm"
   },
+  "install_read_aloud": {
+    "type": "install_read_aloud"
+  },
+  "read_aloud": {
+    "type": "read_aloud",
+    "id": "1-0",
+    "text": "The build is done."
+  },
+  "stop_read_aloud": {
+    "type": "stop_read_aloud"
+  },
   "set_email_notify": {
     "type": "set_email_notify",
     "enabled": true,
@@ -2579,6 +2590,7 @@
     "grok_binary": null,
     "voice_enabled": false,
     "voice_has_endpoint": false,
+    "read_aloud": null,
     "cu_enabled": true,
     "cu_mode": "background",
     "cu_unhide_on_finish": true,
@@ -4001,6 +4013,24 @@
     "text": "hello from the mic",
     "detail": "",
     "error": null
+  },
+  "read_aloud_state": {
+    "type": "read_aloud_state",
+    "seq": 1,
+    "read_aloud": {
+      "status": "downloading",
+      "total_bytes": 130738574,
+      "received_bytes": 65369287,
+      "detail": ""
+    }
+  },
+  "read_aloud_audio": {
+    "type": "read_aloud_audio",
+    "seq": 1,
+    "id": "1-0",
+    "ok": true,
+    "audio_b64": "UklGRg==",
+    "detail": ""
   },
   "email_test_result": {
     "type": "email_test_result",

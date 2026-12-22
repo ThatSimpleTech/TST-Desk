@@ -188,6 +188,8 @@ directives in [`AGENTS.md`](AGENTS.md) §2 and enforced in code.
     context size (see **Background checks** below);
   - the search pages `web_search` reads (`search.base_url` and its fallbacks) and the pages
     `web_fetch` opens, under the same approval rules as any other tool call;
+  - the voice that reads a reply aloud, downloaded once when you ask for it
+    (`read_aloud.model_url` and `packages_url`); the speaking itself happens on your computer;
   - what you switch on yourself: notification channels, connectors, and an MCP server you
     marked `allow_remote`.
 
@@ -514,7 +516,8 @@ locations, the policy file, proxy and TLS, a hardening checklist) is in
   ```bash
   sudo apt-get install -y \
     libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
-    patchelf pkgconf libsecret-tools
+    patchelf pkgconf libsecret-tools \
+    gstreamer1.0-plugins-base gstreamer1.0-plugins-good
   ```
 
   On Ubuntu 26.04, install `libayatana-appindicator3-dev` (not

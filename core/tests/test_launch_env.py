@@ -64,6 +64,20 @@ def test_the_appimages_entries_go_and_the_users_stay() -> None:
     assert set(changed) >= {"PATH", "PYTHONHOME", "LD_LIBRARY_PATH", "GDK_BACKEND"}
 
 
+def test_the_appimages_sound_settings_do_not_reach_other_programs() -> None:
+    """TD-5509: the plug-ins it carries fit its own GStreamer and no other."""
+    env = _appimage_env()
+    env |= {
+        "GST_PLUGIN_PATH_1_0": f"{APPDIR}/usr/lib/gstreamer-1.0",
+        "GST_PLUGIN_SCANNER_1_0": f"{APPDIR}/usr/lib/gstreamer1.0/gst-plugin-scanner",
+        "GST_PTP_HELPER_1_0": f"{APPDIR}/usr/lib/gstreamer1.0/gst-ptp-helper",
+        "GST_REGISTRY_REUSE_PLUGIN_SCANNER": "no",
+        "GST_REGISTRY_1_0": "/home/me/.cache/tst-desk/gstreamer.bin",
+    }
+    restore_user_environment(env)
+    assert [name for name in env if name.startswith("GST_")] == []
+
+
 def test_pyinstallers_saved_library_path_comes_back() -> None:
     env = {"LD_LIBRARY_PATH": "/tmp/_MEI123:/opt/mine/lib", "LD_LIBRARY_PATH_ORIG": "/opt/mine/lib"}
     restore_user_environment(env)

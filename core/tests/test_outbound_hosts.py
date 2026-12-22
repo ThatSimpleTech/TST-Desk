@@ -344,6 +344,10 @@ _OUTBOUND_CAPABLE = {
     "notify/slack.py": "slack incoming webhook; destination host is notify.slack.host from config",
     "notify/ntfy.py": "ntfy topic POST; destination host is notify.ntfy.host from config",
     "voice.py": "hold-to-talk transcription; destination is voice.base_url from config",
+    "read_aloud.py": (
+        "TD-5509: the read-aloud voice's one download, when a person taps for it; "
+        "destinations are read_aloud.model_url and packages_url from config"
+    ),
     "notify/discord.py": (
         "discord incoming webhook; destination host is notify.discord.host from config"
     ),

@@ -139,6 +139,7 @@ the project ([configuration.md §4](configuration.md#4-tstconfigyaml--the-worksp
 | `exports/` | Audit and usage exports, and support bundles. |
 | `updates/` | The updater's download area (`stage/`) and its install log (`apply.log`). |
 | `browser-profile/` | The browser tools' profile. |
+| `read-aloud/` | The voice that reads replies aloud, once someone has downloaded it (125 MB on Linux). It can be deleted; the speaker button then offers the download again. |
 | `worktrees/` | Each chat's git worktree, one folder per worktree (`<repository>-<id>`) on a branch `tst/wt/<id>`, with any edits not yet merged back. `worktree.folder` can put them elsewhere ([configuration.md `worktree`](configuration.md#worktree)). |
 | `<folder>.backup-<version>-<date>`, `….incomplete` (beside the data folder) | Copies made by **Continue with a backup…** (§4), and a copy that failed its check. Each holds the chats and the audit log. |
 
@@ -259,6 +260,12 @@ appended to `updates/apply.log`. The updater reaches only `api.github.com`, `git
 GitHub's asset hosts (`release-assets.githubusercontent.com`,
 `objects.githubusercontent.com`, `github-releases.githubusercontent.com`), over HTTPS on port
 443. Allow those through a firewall if updates should work.
+
+**The read-aloud voice.** The first tap on a reply's speaker button offers a download, 121 to
+193 MB depending on the computer. It comes from `huggingface.co`, which hands over to its own
+`*.hf.co` servers, and from `files.pythonhosted.org`. `read_aloud.model_url` and
+`read_aloud.packages_url` in `config.yaml` can point at a copy of your own; empty, they turn
+the download off ([configuration.md `read_aloud`](configuration.md#read_aloud)).
 
 **The person's switch.** **Settings → About → Check online in the background** writes
 `automatic` to `update.yaml` in the data folder (on when the file is missing). It is the one

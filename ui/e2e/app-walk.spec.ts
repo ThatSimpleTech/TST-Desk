@@ -81,6 +81,7 @@ test("opens a workspace and gets a mock reply", async () => {
 	await expect(attachMenu).toHaveCount(0);
 
 	await walkModelBar();
+	await walkReadAloud();
 	await walkMessageActions();
 });
 
@@ -178,6 +179,17 @@ async function walkModelBar(): Promise<void> {
 	await menu.getByRole("menuitem", { name: /^Effort/ }).click();
 	await menu.getByRole("menuitemradio", { name: /^Medium/ }).click();
 	await expect(picker).toHaveText(/ Medium\s*$/);
+}
+
+/** The speaker offers its one-time download and takes no for an answer (TD-5509).
+ *  The walk does not say yes: that would fetch the voice from the internet. */
+async function walkReadAloud(): Promise<void> {
+	const speaker = page.getByRole("button", { name: "Read aloud" });
+	const offer = page.getByRole("group", { name: "Read aloud" });
+	await speaker.click();
+	await expect(offer.getByRole("button", { name: /^Download \d+(\.\d+)? MB$/ })).toBeVisible();
+	await offer.getByRole("button", { name: "Not now" }).click();
+	await expect(offer).toHaveCount(0);
 }
 
 /** Copy, Retry, Edit, Summarize from here and Restore files to here on the first
