@@ -22,7 +22,7 @@ test.beforeEach(async ({ page }) => {
 	await page.waitForFunction(() => window.__listHarness !== undefined);
 });
 
-for (const turns of [1, 14, 200]) {
+for (const turns of [1, 7, 12, 14, 18, 200]) {
 	test(`a chat of ${turns} turns is first seen at its end, and stays there`, async ({ page }) => {
 		const list = await page.evaluate((n) => window.__listHarness!.open(n), turns);
 		expect(list.seen.length).toBeGreaterThan(0);
@@ -32,6 +32,15 @@ for (const turns of [1, 14, 200]) {
 		expect(list.lastRow).toBe(String(turns * 2));
 	});
 }
+
+test("a chat that fits is there from its first message", async ({ page }) => {
+	await page.setViewportSize({ width: 800, height: 1100 });
+	await page.evaluate(() => (document.getElementById("pane")!.style.height = "1000px"));
+	for (const turns of [4, 5]) {
+		const list = await page.evaluate((n) => window.__listHarness!.open(n, true), turns);
+		expect(list).toMatchObject({ firstRow: "1", lastRow: String(turns * 2), jumpButton: false });
+	}
+});
 
 test("scrolling up still leaves the end, and the button goes back to it", async ({ page }) => {
 	await page.evaluate(() => window.__listHarness!.open(40));
@@ -44,17 +53,17 @@ test("scrolling up still leaves the end, and the button goes back to it", async 
 	await page.waitForTimeout(500);
 	// Where the reader went, give or take the rows measured on the way.
 	expect(await top()).toBeLessThan(end - 500);
-	const text = await scroll.evaluate((el) => {
-		const box = el.getBoundingClientRect();
-		return document.elementFromPoint(box.left + 60, box.top + 200)?.textContent?.slice(0, 20);
-	});
-	await page.waitForTimeout(300);
-	expect(
-		await scroll.evaluate((el) => {
+	const reading = () =>
+		scroll.evaluate((el) => {
 			const box = el.getBoundingClientRect();
-			return document.elementFromPoint(box.left + 60, box.top + 200)?.textContent?.slice(0, 20);
-		}),
-	).toBe(text);
+			const row = document.elementFromPoint(box.left + 60, box.top + 200)?.closest("[aria-posinset]");
+			return { row: row?.getAttribute("aria-posinset"), top: Math.round(row!.getBoundingClientRect().top) };
+		});
+	const before = await reading();
+	await page.waitForTimeout(300);
+	const after = await reading();
+	expect(after.row).toBe(before.row);
+	expect(Math.abs(after.top - before.top)).toBeLessThanOrEqual(1);
 	await page.locator(".jump").click();
 	await expect(page.locator(".jump")).toBeHidden();
 	await expect.poll(() => scroll.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThanOrEqual(1);

@@ -20,6 +20,9 @@
 	const PAST_THE_END = 1e9;
 	/** The list is shown this long after it opened, at rest or not. */
 	const PLACE_MS = 500;
+	/** Frames without a change that count as at rest: rows drawn in one are
+	 *  measured after it, and move the list in the next. */
+	const REST_FRAMES = 3;
 
 	let {
 		messages,
@@ -112,16 +115,27 @@
 		const el = scrollEl;
 		if (el === null) return;
 		let height = -1;
-		let frame = requestAnimationFrame(check);
-		const late = setTimeout(() => (placed = true), PLACE_MS);
+		let still = 0;
+		let frame = requestAnimationFrame(first);
+		const late = setTimeout(show, PLACE_MS);
+		function show(): void {
+			cancelAnimationFrame(frame);
+			placed = true;
+		}
+		function first(): void {
+			// The virtualizer hears where the list is only when it scrolls, and
+			// a chat that fits never does: it kept drawing the last rows of a
+			// chat past its end, without the first ones.
+			el?.dispatchEvent(new Event("scroll"));
+			check();
+		}
 		function check(): void {
 			if (el === null) return;
-			if (el.scrollHeight === height && isAtBottom(el.scrollTop, el.clientHeight, height, 1)) {
-				placed = true;
-				return;
-			}
+			const rests = el.scrollHeight === height && isAtBottom(el.scrollTop, el.clientHeight, height, 1);
+			still = rests ? still + 1 : 0;
 			height = el.scrollHeight;
-			frame = requestAnimationFrame(check);
+			if (still === REST_FRAMES) show();
+			else frame = requestAnimationFrame(check);
 		}
 		return () => {
 			cancelAnimationFrame(frame);

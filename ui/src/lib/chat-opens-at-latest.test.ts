@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import ChatPane from "./components/chat/ChatPane.svelte";
 import { chat, selectSession } from "./chat-store.svelte.js";
-import { connectRemote, disconnect, onDaemonEvent } from "./connection-status.svelte.js";
+import { attachToSession, connectRemote, disconnect, onDaemonEvent } from "./connection-status.svelte.js";
 import { jumpToTurn } from "./chat-jump.svelte.js";
-import { QUIET_MS } from "./replay-hold";
+import { FIRST_FRAME_MS, QUIET_MS, STALL_MS } from "./replay-hold";
+import { liveActivity, resetSessions, selectRow, sessions, startSessions } from "./sessions.svelte.js";
 import type { DaemonEventUnion } from "./protocol";
 
 class FakeSocket {
@@ -29,6 +30,9 @@ class FakeSocket {
   }
   close(): void {
     this.onclose?.();
+  }
+  attached(): { session_id?: string; from_seq?: number }[] {
+    return this.sent.filter((m) => m.type === "attach");
   }
 }
 
@@ -73,20 +77,48 @@ const list = () => document.querySelector(".list-wrap");
 const opening = () => document.querySelector(".opening");
 const greeting = () => document.querySelector(".greeting");
 
-async function start(): Promise<void> {
+const HELLO = { type: "hello_ack", version: 1, message_ids: true };
+
+/** The socket goes away, and stays away for this long. */
+async function offline(ms: number, meanwhile = (): void => {}): Promise<void> {
+  const gone = FakeSocket.last;
+  gone.onclose?.();
+  meanwhile();
+  flushSync();
+  await vi.advanceTimersByTimeAsync(ms);
+  expect(FakeSocket.last).not.toBe(gone);
+}
+
+function online(): void {
+  FakeSocket.last.onopen?.();
+  serve(HELLO);
+}
+
+/** Every frame is heard, and none of them shows a part of the chat. */
+function serveUnseen(frames: unknown[]): void {
+  for (const frame of frames) {
+    serve(frame);
+    expect(list()).toBeNull();
+    expect(greeting()).toBeNull();
+    expect(opening()).not.toBeNull();
+  }
+}
+
+async function start(running?: string): Promise<void> {
   app = mount(ChatPane, { target: document.body });
   flushSync();
   expect(connectRemote("ws://127.0.0.1:4567", "token")).toBe(true);
   await vi.waitFor(() => expect(FakeSocket.last?.onopen).toBeTruthy());
   FakeSocket.last.onopen?.();
-  serve({ type: "hello_ack", version: 1 });
+  serve(HELLO);
   serve({
     type: "session_list",
     seq: 1,
     sessions: SESSIONS.map((id) => ({
       session_id: id,
       workspace_path: `/work/${id}`,
-      state: "idle",
+      state: running === id ? "running" : "idle",
+      busy: running === id,
       created_at: "2026-10-14T10:00:00Z",
       updated_at: "2026-10-14T10:00:00Z",
       event_count: 8,
@@ -203,8 +235,111 @@ describe("switching chats (TD-5511)", () => {
     expect(heard).not.toContain("user_turn");
   });
 
+  it("shows a chat clicked with no connection once, when it is back", async () => {
+    await start();
+    vi.useFakeTimers();
+    await offline(FIRST_FRAME_MS * 2, () => open("two"));
+    flushSync();
+    expect(opening()).not.toBeNull();
+    online();
+    expect(FakeSocket.last.attached()).toMatchObject([{ session_id: "two", from_seq: 1 }]);
+    serveUnseen(log("two", 3));
+    serve(done("two", 12));
+    expect(chat.messages).toHaveLength(6);
+    expect(list()).not.toBeNull();
+  });
+
+  it("goes on with a chat that lost its connection partway", async () => {
+    await start();
+    vi.useFakeTimers();
+    open("two");
+    const two = log("two", 4);
+    serveUnseen(two.slice(0, 5));
+    await offline(STALL_MS * 2);
+    expect(list()).toBeNull();
+    online();
+    expect(FakeSocket.last.attached()).toMatchObject([{ session_id: "two", from_seq: 6 }]);
+    serveUnseen(two.slice(5));
+    serve(done("two", 16));
+    expect(chat.messages.map((m) => m.text).slice(0, 2)).toEqual(["two ask 1", "two answer 1"]);
+    expect(chat.messages).toHaveLength(8);
+    expect(list()).not.toBeNull();
+  });
+
+  it("is not hurried by the rest of a long chat that was left", async () => {
+    await start();
+    vi.useFakeTimers();
+    open("one");
+    const one = log("one", 10);
+    serve(...one.slice(0, 4));
+    open("two");
+    for (const event of one.slice(4)) {
+      vi.advanceTimersByTime(500);
+      serveUnseen([event]);
+    }
+    serve(done("one", 40));
+    serveUnseen(log("two", 3));
+    serve(done("two", 12));
+    expect(chat.messages.map((m) => m.text).slice(-1)).toEqual(["two answer 3"]);
+  });
+
+  it("does not keep back, or lose, the answer to something asked before", async () => {
+    await start();
+    const heard: string[] = [];
+    const off = onDaemonEvent((event) => void heard.push(event.type));
+    open("two");
+    serve(log("two", 1)[0]);
+    serve({ type: "error", code: "over_budget", message: "no", session_id: "two", message_id: "m" });
+    off();
+    expect(heard).toEqual(["error"]);
+  });
+
+  it("goes on calling a running chat working while it opens, and after", async () => {
+    const stop = startSessions();
+    await start("two");
+    const two = () => liveActivity(sessions.rows.find((row) => row.sessionId === "two")!);
+    selectRow("one");
+    flushSync();
+    serve(...log("one", 1), done("one", 4));
+    selectRow("two");
+    flushSync();
+    serveUnseen(log("two", 2).slice(0, -1));
+    expect(two()).toBe("working");
+    selectRow("one");
+    flushSync();
+    expect(two()).toBe("working");
+    stop();
+    resetSessions();
+  });
+
+  it("lets go of a half-opened chat when the window disconnects", async () => {
+    await start();
+    vi.useFakeTimers();
+    open("two");
+    serve(...log("two", 2));
+    const heard: string[] = [];
+    const off = onDaemonEvent((event) => void heard.push(event.type));
+    disconnect();
+    vi.advanceTimersByTime(STALL_MS * 2);
+    flushSync();
+    off();
+    expect(opening()).toBeNull();
+    expect(heard).toEqual([]);
+  });
+
+  it("does not hide a chat it already follows", async () => {
+    await start();
+    open("one");
+    serve(...log("one", 2), done("one", 8));
+    attachToSession("one");
+    flushSync();
+    expect(opening()).toBeNull();
+    expect(list()).not.toBeNull();
+  });
+
   it("opens a chat of an engine that does not say when a replay ends", async () => {
     await start();
+    serve({ type: "hello_ack", version: 1 });
     vi.useFakeTimers();
     open("two");
     serve(...log("two", 2));
@@ -224,16 +359,28 @@ describe("switching chats (TD-5511)", () => {
     expect(opening()).toBeNull();
   });
 
-  it("starts each chat at its end, whatever the last one was asked to scroll to", async () => {
-    await start();
-    open("one");
-    serve(...log("one", 3), done("one"));
-    const first = list();
-    jumpToTurn("one-t1");
-    flushSync();
-    open("two");
-    serve(...log("two", 3), done("two"));
-    expect(list()).not.toBe(first);
-    expect(document.querySelector(".jump")).toBeNull(); // following its end
+  it("starts each chat at its end, whatever it was asked to scroll to before", async () => {
+    const asked: ScrollToOptions[] = [];
+    const real = Element.prototype.scrollTo;
+    Element.prototype.scrollTo = function (options?: ScrollToOptions | number): void {
+      if (typeof options === "object") asked.push(options);
+    };
+    try {
+      await start();
+      open("one");
+      serve(...log("one", 3), done("one", 12));
+      jumpToTurn("one-t1");
+      flushSync();
+      expect(asked.at(-1)?.top).toBe(0);
+      open("two");
+      serve(...log("two", 3), done("two", 12));
+      asked.length = 0;
+      open("one");
+      serve(...log("one", 3), done("one", 12));
+      expect(list()).not.toBeNull();
+      expect(asked.filter((options) => options.top === 0)).toEqual([]);
+    } finally {
+      Element.prototype.scrollTo = real;
+    }
   });
 });

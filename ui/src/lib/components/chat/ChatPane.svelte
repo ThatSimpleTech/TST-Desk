@@ -207,15 +207,11 @@
 				{/if}
 			</div>
 		{:else}
-			<!-- Each chat opens at its latest message (TD-5511): where the last
-			     one was scrolled to is not carried over. -->
-			{#key chat.sessionId}
-				<MessageList
-					messages={chat.messages}
-					turnLive={showCancel(chat.turnState)}
-					onretry={retryLastUserMessage}
-				/>
-			{/key}
+			<MessageList
+				messages={chat.messages}
+				turnLive={showCancel(chat.turnState)}
+				onretry={retryLastUserMessage}
+			/>
 		{/if}
 		<WakeupCard />
 		<!-- TD-1607: fixed-height slot — the shimmer and the duration line

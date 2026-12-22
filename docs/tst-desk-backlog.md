@@ -16829,8 +16829,16 @@ stop partway with "Jump to latest" showing.
 - [x] A chat with one very long reply opens as quickly as the others
 - [x] A chat left before it finished opening is whole when opened again
 - [x] Scrolling up still stops the following, and "Jump to latest" goes back to it
+- [x] On a slow connection too: the rest of the chat just left, or a long pause, does not make it play back
+- [x] A chat opened with no connection, or cut off partway, shows once when the connection is back
+- [x] A chat that is working keeps saying so in the list while it opens, and after it is left
+- [x] A chat short enough to fit is there from its first message
 - [x] A chat on a computer whose engine is older than 0.5.14, which does not say when a replay ends, still opens
 
-A reply that is being written is still formatted again for each piece as it arrives.
+The window waits for the engine to say that the chat is through. Without a word from it, "Opening this
+chat" goes after 5 seconds, and a chat that stopped coming partway is shown as far as it got after 30.
+An older engine's chat opens once nothing has come for 2 seconds, or after 10 at the latest. While a chat
+that is working opens, Stop is not there yet. A reply that is being written is still formatted again for
+each piece as it arrives.
 
-**Size:** 3 · **Status:** In review
+**Size:** 5 · **Status:** In review

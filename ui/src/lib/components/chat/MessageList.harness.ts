@@ -13,21 +13,25 @@ export interface ListReading {
 	/** Where it ended up. */
 	fromBottom: number;
 	jumpButton: boolean;
+	/** The first and last message drawn, counted from 1. */
+	firstRow: string;
 	lastRow: string;
 }
 
 const pane = document.getElementById("pane") as HTMLElement;
 let app: ReturnType<typeof mount> | null = null;
 
-/** Replies of very different lengths, so no guessed row height is right. */
-function conversation(turns: number): ChatMessage[] {
+/** Replies of very different lengths, so no guessed row height is right, or
+ *  all of one line. */
+function conversation(turns: number, short: boolean): ChatMessage[] {
 	return Array.from({ length: turns * 2 }, (_, i) => ({
 		id: `m${i}`,
 		role: i % 2 === 0 ? "user" : "assistant",
 		text:
 			i % 2 === 0
 				? `ask ${i}`
-				: `reply ${i}\n\n` + "A line of the reply, long enough to wrap in a narrow pane.\n\n".repeat(1 + ((i * 7) % 40)),
+				: `reply ${i}` +
+					(short ? "" : "\n\nA line of the reply, long enough to wrap in a narrow pane.".repeat(1 + ((i * 7) % 40))),
 		complete: true,
 		at: 0,
 	})) as ChatMessage[];
@@ -36,20 +40,22 @@ function conversation(turns: number): ChatMessage[] {
 const scroller = () => pane.querySelector(".scroll") as HTMLElement;
 const fromBottom = (el: HTMLElement) => Math.round(el.scrollHeight - el.clientHeight - el.scrollTop);
 
-async function open(turns: number): Promise<ListReading> {
+async function open(turns: number, short = false): Promise<ListReading> {
 	if (app !== null) void unmount(app);
-	app = mount(MessageList, { target: pane, props: { messages: conversation(turns) } });
+	app = mount(MessageList, { target: pane, props: { messages: conversation(turns, short) } });
 	const seen: number[] = [];
 	for (let frame = 0; frame < 60; frame++) {
 		await new Promise(requestAnimationFrame);
 		const sizer = pane.querySelector(".sizer");
 		if (sizer !== null && getComputedStyle(sizer).opacity !== "0") seen.push(fromBottom(scroller()));
 	}
+	const rows = [...pane.querySelectorAll(".sizer > .row")].map((row) => row.getAttribute("aria-posinset") ?? "");
 	return {
 		seen,
 		fromBottom: fromBottom(scroller()),
 		jumpButton: pane.querySelector(".jump") !== null,
-		lastRow: [...pane.querySelectorAll(".sizer > .row")].at(-1)?.getAttribute("aria-posinset") ?? "",
+		firstRow: rows[0] ?? "",
+		lastRow: rows.at(-1) ?? "",
 	};
 }
 

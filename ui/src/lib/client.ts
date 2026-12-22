@@ -261,6 +261,10 @@ export interface ClientSink {
   /** Invoked with each `hello_ack`, before the state turns "connected", so
    *  the daemon's identity (TD-5015) is known to whoever reacts to that. */
   onHandshake?: (ack: HelloAck) => void;
+  /** Invoked for a frame dropped because it is the rest of a replay the window
+   *  let go. The daemon reads the socket in order, so what was attached after
+   *  that is still behind it (TD-5511). */
+  onLeftover?: () => void;
 }
 
 export class ProtocolClient {
@@ -686,6 +690,7 @@ export class ProtocolClient {
     // attach then started after it: the daemon had nothing newer, so the
     // chat opened empty. A frame without a seq, like a refusal, is no replay.
     if (sessionId !== undefined && seq !== undefined && this.detachedSessions.has(sessionId)) {
+      this.sink.onLeftover?.();
       return;
     }
     // Attached again before that replay was through: its rest still comes
@@ -694,7 +699,10 @@ export class ProtocolClient {
     // replay ends the wait: its log_trimmed, or its first event. The old
     // replay's head, should it come first, is the same log, so it may.
     if (sessionId !== undefined && seq !== undefined && this.awaitingReplay.has(sessionId)) {
-      if (type !== "log_trimmed" && seq !== this.lastSeq(sessionId) + 1) return;
+      if (type !== "log_trimmed" && seq !== this.lastSeq(sessionId) + 1) {
+        this.sink.onLeftover?.();
+        return;
+      }
       this.awaitingReplay.delete(sessionId);
     }
 

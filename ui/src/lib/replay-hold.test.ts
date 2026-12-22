@@ -1,7 +1,7 @@
 // Holding a chat's replay until it is all here (TD-5511).
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createReplayHold, FIRST_FRAME_MS, HOLD_MS, QUIET_MS, type ReplayHold } from "./replay-hold";
+import { createReplayHold, FIRST_FRAME_MS, HOLD_MS, QUIET_MS, STALL_MS, type ReplayHold } from "./replay-hold";
 import type { DaemonEventUnion } from "./protocol";
 
 const delta = (sessionId: string, seq: number): DaemonEventUnion => ({
@@ -18,17 +18,21 @@ const done = (sessionId: string): DaemonEventUnion => ({
 });
 
 let delivered: DaemonEventUnion[];
-let holding: [string, boolean][];
+let opening: [string, boolean][];
+let announces: boolean;
 let hold: ReplayHold;
 
 beforeEach(() => {
   vi.useFakeTimers();
   delivered = [];
-  holding = [];
+  opening = [];
+  announces = true;
   hold = createReplayHold({
     deliver: (event) => void delivered.push(event),
-    onHolding: (id, on) => void holding.push([id, on]),
+    onOpening: (id, on) => void opening.push([id, on]),
+    engineAnnounces: () => announces,
   });
+  hold.connected(true);
 });
 
 afterEach(() => {
@@ -45,7 +49,7 @@ describe("replay hold", () => {
     expect(hold.take(done("a"))).toBe(true);
     expect(delivered).toEqual([...log, done("a")]);
     // Opening ends after the last event, so nothing draws in between.
-    expect(holding).toEqual([
+    expect(opening).toEqual([
       ["a", true],
       ["a", false],
     ]);
@@ -66,7 +70,7 @@ describe("replay hold", () => {
     hold.drop("a");
     vi.advanceTimersByTime(HOLD_MS * 2);
     expect(delivered).toEqual([]);
-    expect(holding.at(-1)).toEqual(["a", false]);
+    expect(opening.at(-1)).toEqual(["a", false]);
 
     // Opened again, it starts from nothing.
     hold.begin("a");
@@ -76,6 +80,7 @@ describe("replay hold", () => {
   });
 
   it("does not wait for an end that an older engine never sends", () => {
+    announces = false;
     hold.begin("a");
     hold.take(delta("a", 1));
     vi.advanceTimersByTime(QUIET_MS - 1);
@@ -87,7 +92,8 @@ describe("replay hold", () => {
     expect(hold.take(delta("a", 3))).toBe(false);
   });
 
-  it("lets a chat through that never goes quiet", () => {
+  it("lets an older engine's chat through that never goes quiet", () => {
+    announces = false;
     hold.begin("a");
     let seq = 0;
     for (let t = 0; t < HOLD_MS; t += 500) {
@@ -98,10 +104,108 @@ describe("replay hold", () => {
   });
 
   it("stops opening a chat nothing comes for", () => {
+    announces = false;
     hold.begin("a");
     vi.advanceTimersByTime(FIRST_FRAME_MS);
-    expect(holding.at(-1)).toEqual(["a", false]);
+    expect(opening.at(-1)).toEqual(["a", false]);
     expect(hold.take(delta("a", 1))).toBe(false);
+  });
+
+  it("waits out a gap when the engine will say where the replay ends", () => {
+    hold.begin("a");
+    hold.take(delta("a", 1));
+    vi.advanceTimersByTime(STALL_MS - 1);
+    hold.take(delta("a", 2));
+    vi.advanceTimersByTime(STALL_MS - 1);
+    expect(delivered).toEqual([]);
+    hold.take(done("a"));
+    expect(delivered).toHaveLength(3);
+  });
+
+  it("shows what there is of a replay that stopped coming", () => {
+    hold.begin("a");
+    hold.take(delta("a", 1));
+    vi.advanceTimersByTime(STALL_MS);
+    expect(delivered).toEqual([delta("a", 1)]);
+    expect(opening.at(-1)).toEqual(["a", false]);
+  });
+
+  it("still opens in one step when the first frame is late", () => {
+    hold.begin("a");
+    vi.advanceTimersByTime(FIRST_FRAME_MS);
+    expect(opening.at(-1)).toEqual(["a", false]);
+    expect(hold.take(delta("a", 1))).toBe(true);
+    expect(opening.at(-1)).toEqual(["a", true]);
+    expect(delivered).toEqual([]);
+    hold.take(done("a"));
+    expect(delivered).toEqual([delta("a", 1), done("a")]);
+  });
+
+  it("does not count the wait for the rest of the chat before", () => {
+    hold.begin("a");
+    for (let t = 0; t < FIRST_FRAME_MS * 3; t += 1_000) {
+      vi.advanceTimersByTime(1_000);
+      hold.busy();
+    }
+    expect(opening).toEqual([["a", true]]);
+  });
+
+  it("waits, without counting, while there is no connection", () => {
+    hold.connected(false);
+    hold.begin("a");
+    vi.advanceTimersByTime(STALL_MS * 2);
+    expect(opening).toEqual([["a", true]]);
+    hold.connected(true);
+    hold.take(delta("a", 1));
+
+    hold.connected(false);
+    vi.advanceTimersByTime(STALL_MS * 2);
+    expect(delivered).toEqual([]);
+    hold.connected(true);
+    hold.take(delta("a", 2));
+    hold.take(done("a"));
+    expect(delivered).toEqual([delta("a", 1), delta("a", 2), done("a")]);
+  });
+
+  it("learns which computers say where a replay ends, each for itself", () => {
+    announces = false;
+    const there = `b:mch_${"0".repeat(12)}`;
+    hold.take(done("a"));
+    hold.begin("a");
+    hold.begin(there);
+    hold.take(delta("a", 1));
+    hold.take(delta(there, 1));
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(delivered).toEqual([delta(there, 1)]);
+  });
+
+  it("waits for the end once another chat of the same engine has told of one", () => {
+    announces = false;
+    hold.begin("a");
+    hold.take(delta("a", 1));
+    hold.take(done("b"));
+    hold.take(delta("a", 2));
+    vi.advanceTimersByTime(HOLD_MS * 2);
+    expect(delivered).toEqual([]);
+    hold.take(done("a"));
+    expect(delivered).toHaveLength(3);
+  });
+
+  it("passes on at once what is not in the chat's log", () => {
+    hold.begin("a");
+    const refused = { type: "error", code: "over_budget", message: "no", session_id: "a", message_id: "m" };
+    expect(hold.take(refused as unknown as DaemonEventUnion)).toBe(false);
+    const piece = { type: "artifact_chunk", session_id: "a", seq: 0 };
+    expect(hold.take(piece as unknown as DaemonEventUnion)).toBe(false);
+    const history = { type: "conversation_history", session_id: "a", seq: 0 };
+    expect(hold.take(history as unknown as DaemonEventUnion)).toBe(true);
+  });
+
+  it("stops opening a chat the engine does not have", () => {
+    hold.begin("a");
+    const gone = { type: "error", code: "session_not_found", message: "no such session" };
+    expect(hold.take(gone as unknown as DaemonEventUnion)).toBe(false);
+    expect(opening.at(-1)).toEqual(["a", false]);
   });
 
   it("loses one event, not the rest, when a store throws, and still reports it", () => {
@@ -112,7 +216,8 @@ describe("replay hold", () => {
         if ("seq" in event && event.type === "assistant_delta" && event.seq === 2) throw new Error("store broke");
         delivered.push(event);
       },
-      onHolding: () => {},
+      onOpening: () => {},
+      engineAnnounces: () => true,
     });
     hold.begin("a");
     for (const seq of [1, 2, 3]) hold.take(delta("a", seq));
@@ -129,7 +234,8 @@ describe("replay hold", () => {
         delivered.push(event);
         if (event.type === "assistant_delta" && event.seq === 1) hold.drop("a");
       },
-      onHolding: () => {},
+      onOpening: () => {},
+      engineAnnounces: () => true,
     });
     hold.begin("a");
     hold.take(delta("a", 1));
@@ -145,7 +251,7 @@ describe("replay hold", () => {
     hold.clear();
     vi.advanceTimersByTime(HOLD_MS);
     expect(delivered).toEqual([]);
-    expect(holding.slice(-2)).toEqual([
+    expect(opening.slice(-2)).toEqual([
       ["a", false],
       ["b", false],
     ]);

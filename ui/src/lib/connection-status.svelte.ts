@@ -47,7 +47,7 @@ import {
 } from "./phone-pairing";
 import { StoreRetry, UnreachableWatch } from "./remote-watch";
 import { UNREACHABLE_AFTER_MS } from "./connection-banner";
-import { noteHandshake } from "./hub.svelte.js";
+import { hub, noteHandshake } from "./hub.svelte.js";
 import { refusedForBridged } from "./bridged-id";
 
 export { remoteAttach } from "./remote-attach.svelte.js";
@@ -122,7 +122,11 @@ function fanOut(event: DaemonEventUnion): void {
 }
 
 // TD-5511: a chat being opened arrives whole, not event by event.
-const replayHold = createReplayHold({ deliver: fanOut, onHolding: setChatOpening });
+const replayHold = createReplayHold({
+  deliver: fanOut,
+  onOpening: setChatOpening,
+  engineAnnounces: () => hub.messageIds, // from 0.5.18 on; replay_done is older
+});
 
 /** Subscribe to every validated daemon event. Returns an unsubscribe fn. */
 export function onDaemonEvent(handler: (event: DaemonEventUnion) => void): () => void {
@@ -462,8 +466,12 @@ function makeClient(): void {
       onHandshake(ack) {
         noteHandshake(ack); // before "connected", so stores see who answered (TD-5015)
       },
+      onLeftover() {
+        replayHold.busy();
+      },
       onStateChange(state) {
         ws.state = state;
+        replayHold.connected(state === "connected");
         if (state === "stopped") replayHold.clear();
         syncRemoteDaemonMirror(state);
         if (!isTauri()) watchRemoteState(state);

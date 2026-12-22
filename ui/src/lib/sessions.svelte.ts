@@ -31,6 +31,7 @@ import {
 	sendToDaemon,
 	ws,
 } from "./connection-status.svelte.js";
+import { isChatOpening } from "./chat-opening.svelte.js";
 import { chat, selectSession as selectChatSession } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
 import {
@@ -428,7 +429,9 @@ export function selectRow(sessionId: string): void {
 /** Stamp the leaving session's turn evidence onto its row so the rail
  *  keeps "Working" after detach (events stop flowing once we unbind). */
 export function snapshotBoundActivity(): void {
-	if (chat.sessionId === null) return;
+	// Still opening (TD-5511), the pane has not heard of a turn yet: the row
+	// knows better.
+	if (chat.sessionId === null || isChatOpening(chat.sessionId)) return;
 	const row = sessions.rows.find((r) => r.sessionId === chat.sessionId);
 	if (row === undefined) return;
 	row.busy = showCancel(chat.turnState) || chat.awaitingFirstToken;
@@ -475,7 +478,7 @@ export function liveActivity(row: SessionRow): RowActivity {
 
 export function boundTurn(): BoundTurn {
 	return {
-		sessionId: chat.sessionId,
+		sessionId: isChatOpening(chat.sessionId) ? null : chat.sessionId,
 		turnState: chat.turnState,
 		awaitingFirstToken: chat.awaitingFirstToken,
 	};
