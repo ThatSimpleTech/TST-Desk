@@ -31,7 +31,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-use apply::{file_sha256, spawn_helper};
+use apply::{file_sha256, install_source, spawn_helper};
 use managed::Managed;
 use plan::{load_automatic, ChosenAsset, PackageKind};
 
@@ -207,12 +207,19 @@ impl Updater {
         }
         let data_dir = crate::daemon::data_dir();
         let stage = stage::dir(&data_dir, std::process::id());
+        // Only an AppImage has windows that open beside each other, and only
+        // its installer can copy the app over itself.
+        let dest = staged.dest.as_deref();
+        let opened = dest
+            .filter(|_| staged.kind == PackageKind::AppImage)
+            .and_then(|app| stage::opened_version(&data_dir, app));
+        let source = install_source(&staged.version, &staged.prepared, dest, opened.as_deref());
         let installer = spawn_helper(
             staged.kind,
             &data_dir.join("updates"),
             &stage,
-            &staged.prepared,
-            staged.dest.as_deref(),
+            source,
+            dest,
         )?;
         stage::note_installer(&stage, installer);
         crate::request_quit(app);
@@ -295,11 +302,16 @@ pub fn install(app: &AppHandle) {
 }
 
 pub fn start(app: &AppHandle) {
+    let data_dir = crate::daemon::data_dir();
     stage::clear_at_launch(
-        &crate::daemon::data_dir(),
+        &data_dir,
         std::process::id(),
-        crate::daemon::pid_is_alive,
+        crate::daemon::pid_may_be_alive,
     );
+    if let Some(appimage) = std::env::var_os("APPIMAGE") {
+        let current = Updater::from_app(app).snapshot().current;
+        stage::note_opened(&data_dir, &PathBuf::from(appimage), &current);
+    }
     if cfg!(debug_assertions) {
         return;
     }
@@ -315,7 +327,7 @@ pub fn start(app: &AppHandle) {
 }
 
 async fn poll(app: &AppHandle) {
-    stage::sweep(&crate::daemon::data_dir(), crate::daemon::pid_is_alive);
+    stage::sweep(&crate::daemon::data_dir(), crate::daemon::pid_may_be_alive);
     let updater = Updater::from_app(app);
     if !effective_automatic(&updater.refresh_policy()) {
         return;

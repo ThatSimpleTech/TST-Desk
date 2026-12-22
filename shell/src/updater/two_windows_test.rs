@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use super::apply::install_source;
 use super::stage;
 
 const FIRST: u32 = 101;
@@ -64,11 +65,83 @@ fn a_launch_clears_what_earlier_versions_and_an_earlier_process_left() {
     std::fs::write(shared.join("TST-Desk.AppImage.partial"), b"half").unwrap();
     // The system gave this window the number an earlier one had.
     let reused = download(&data, SECOND);
+    let closed = download(&data, FIRST);
     std::fs::write(data.join("updates").join("apply.log"), b"kept").unwrap();
     stage::clear_at_launch(&data, SECOND, |pid| pid == SECOND);
     assert!(!shared.exists());
     assert!(!reused.exists());
+    assert!(!closed.exists());
     assert!(data.join("updates").join("apply.log").is_file());
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// The window starts its installer and quits while another one looks.
+#[test]
+fn a_window_that_quits_during_the_sweep_keeps_its_installers_download() {
+    let data = data_dir("quitting");
+    let payload = download(&data, FIRST);
+    stage::sweep(&data, |pid| {
+        if pid == FIRST {
+            stage::note_installer(payload.parent().unwrap(), INSTALLER);
+        }
+        pid == INSTALLER
+    });
+    assert!(payload.is_file());
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// One window downloaded 0.5.19. Another then installed and opened 0.5.20.
+#[test]
+fn an_older_download_does_not_replace_a_newer_app() {
+    let data = data_dir("older");
+    let (app, copy) = (Path::new("/apps/TST Desk"), Path::new("/other/TST Desk"));
+    let download = Path::new("/download");
+    let source = |version: &str| {
+        let opened = stage::opened_version(&data, app);
+        install_source(version, download, Some(app), opened.as_deref())
+    };
+    assert_eq!(source("0.5.19"), download);
+    stage::note_opened(&data, app, "0.5.18");
+    assert_eq!(source("0.5.19"), download);
+    stage::note_opened(&data, app, "0.5.20");
+    assert_eq!(source("0.5.19"), app);
+    assert_eq!(source("0.5.20"), download);
+    assert_eq!(source("0.5.21"), download);
+    // A copy of the app somewhere else says nothing about this one.
+    stage::note_opened(&data, copy, "0.5.20");
+    assert_eq!(source("0.5.19"), download);
+    let _ = std::fs::remove_dir_all(&data);
+}
+
+/// bash reads a script while it runs, so each window has its own.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_windows_installer_runs_from_its_own_folder() {
+    let data = data_dir("script");
+    let payload = download(&data, FIRST);
+    let stage = payload.parent().unwrap();
+    let dest = data.join("app");
+    let pid = super::apply::spawn_helper(
+        super::plan::PackageKind::AppImage,
+        &data.join("updates"),
+        stage,
+        &payload,
+        Some(&dest),
+    )
+    .unwrap();
+    // It waits for this process to quit, so it is still running.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+    let mut command = Vec::new();
+    while command.is_empty() && std::time::Instant::now() < deadline {
+        // Empty for an instant while the process starts.
+        command = std::fs::read(format!("/proc/{pid}/cmdline")).unwrap();
+    }
+    crate::daemon::kill_spawned_group(pid);
+    let script = stage.join("apply-appimage.sh");
+    assert!(script.is_file());
+    let command = String::from_utf8_lossy(&command);
+    assert!(command.contains(&*script.to_string_lossy()), "{command:?}");
+    assert!(!dest.exists());
     let _ = std::fs::remove_dir_all(&data);
 }
 
@@ -81,7 +154,11 @@ fn two_installers_at_once_both_finish_with_a_whole_app() {
     use std::process::{Command, Stdio};
 
     let dir = data_dir("installers");
-    let app = |tag: &str| format!("#!/bin/sh\nexit 0\n# {tag} {}\n", "x".repeat(4000));
+    let opened = dir.join("opened");
+    let app = |tag: &str| {
+        let note = format!("echo {tag} >> '{}'", opened.display());
+        format!("#!/bin/sh\n{note}\nexit 0\n# {}\n", "x".repeat(4000))
+    };
     let dest = dir.join("TST-Desk.AppImage");
     std::fs::write(&dest, app("old")).unwrap();
     let slow = dir.join("slow-download");
@@ -101,9 +178,16 @@ fn two_installers_at_once_both_finish_with_a_whole_app() {
         child.wait().unwrap();
         pid.to_string()
     };
+    // An installer that was killed while it copied, and a file of someone else's.
+    let left = dir.join(format!("TST-Desk.AppImage.tst-new.{}", gone()));
+    let other = dir.join("TST-Desk.AppImage.tst-new.txt");
+    std::fs::write(&left, "").unwrap();
+    std::fs::write(&other, "").unwrap();
+    // The same window twice: its button was clicked again before it quit.
+    let window = gone();
     let install = |src: &Path| {
         let mut cmd = Command::new("/bin/bash");
-        cmd.arg(&script).arg(gone()).arg(src).arg(&dest);
+        cmd.arg(&script).arg(&window).arg(src).arg(&dest);
         cmd.stdin(Stdio::null()).stdout(Stdio::null());
         cmd
     };
@@ -140,5 +224,15 @@ fn two_installers_at_once_both_finish_with_a_whole_app() {
     assert!(first.wait().unwrap().success());
     assert_eq!(std::fs::read_to_string(&dest).unwrap(), whole);
     assert!(!copying(), "a temporary copy was left behind");
+    assert!(!left.exists());
+    assert!(other.exists());
+    let both = || {
+        let text = std::fs::read_to_string(&opened).unwrap_or_default();
+        text.contains("quick") && text.contains("slow")
+    };
+    while !both() {
+        assert!(std::time::Instant::now() < deadline, "one did not reopen");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }

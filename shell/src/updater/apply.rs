@@ -5,10 +5,11 @@
 //! binary that is still mapped. A `target/` build is a dev tree: it can
 //! report a release, and it must not install over itself.
 
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
-use super::plan::PackageKind;
+use super::plan::{compare_versions, PackageKind};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApplyTarget {
@@ -225,8 +226,16 @@ if kill -0 "$pid" 2>/dev/null; then
   echo "TST Desk did not exit" >&2
   exit 1
 fi
-# Another window may be installing too, so the temporary name is this one's.
-tmp="$dest.tst-new.$pid"
+# Another installer may be running too, so the temporary name is this one's.
+# One that was killed left its copy behind.
+for left in "$dest".tst-new.*; do
+  owner="${left##*.}"
+  case "$owner" in
+    '' | *[!0-9]*) continue ;;
+  esac
+  kill -0 "$owner" 2>/dev/null || rm -f "$left"
+done
+tmp="$dest.tst-new.$$"
 trap 'rm -f "$tmp"' EXIT
 cp -f "$src" "$tmp"
 chmod +x "$tmp"
@@ -279,6 +288,18 @@ fn helper_log(dir: &Path) -> Result<std::fs::File, String> {
         .append(true)
         .open(dir.join("apply.log"))
         .map_err(|e| format!("could not write the updater log: {e}"))
+}
+
+/// What to install over *dest*: the download, or *dest* itself when another
+/// window has installed a newer version since. The app then only reopens.
+pub fn install_source<'a>(
+    version: &str,
+    prepared: &'a Path,
+    dest: Option<&'a Path>,
+    opened: Option<&str>,
+) -> &'a Path {
+    let newer = opened.is_some_and(|o| compare_versions(version, o) == Ordering::Less);
+    dest.filter(|_| newer).unwrap_or(prepared)
 }
 
 /// Start the helper in its own process group so quitting this app does

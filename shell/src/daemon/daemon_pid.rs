@@ -148,7 +148,7 @@ pub fn port_file_belongs_to_spawn(spawned_pid: u32, file_pid: u32) -> bool {
 /// or a descendant of it (TD-5510).
 pub fn port_file_is_unrelated(spawned_pid: u32, file_pid: u32) -> bool {
     pid_is_unrelated(spawned_pid, file_pid, parent_pid, |pid| {
-        cfg!(windows) && !pid_is_alive(pid)
+        cfg!(windows) && !pid_may_be_alive(pid)
     })
 }
 
@@ -173,23 +173,55 @@ fn pid_is_alive_impl(pid: u32) -> bool {
 
 #[cfg(windows)]
 fn pid_is_alive_impl(pid: u32) -> bool {
+    pid_is_listed(pid).unwrap_or(false)
+}
+
+/// `None` when tasklist could not say.
+#[cfg(windows)]
+fn pid_is_listed(pid: u32) -> Option<bool> {
+    use std::os::windows::process::CommandExt;
+    // The update folders are looked at while the app is in use (TD-5510):
+    // without this a console window flashes each time.
+    const NO_WINDOW: u32 = 0x0800_0000;
     let output = std::process::Command::new("tasklist")
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-        .output();
-    let Ok(output) = output else {
-        return false;
-    };
+        .creation_flags(NO_WINDOW)
+        .output()
+        .ok()?;
     if !output.status.success() {
-        return false;
+        return None;
     }
     let text = String::from_utf8_lossy(&output.stdout);
     let pid_s = pid.to_string();
-    text.split_whitespace().any(|tok| tok == pid_s)
+    Some(text.split_whitespace().any(|tok| tok == pid_s))
 }
 
 #[cfg(not(any(unix, windows)))]
 fn pid_is_alive_impl(_pid: u32) -> bool {
     false
+}
+
+/// False only when the system says that no process has this pid. For a
+/// caller that deletes what a process may still need (TD-5510):
+/// [`pid_is_alive`] is also false when the check itself failed.
+pub fn pid_may_be_alive(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Some(pid) = libc::pid_t::try_from(pid).ok().filter(|pid| *pid > 0) else {
+            return false;
+        };
+        // SAFETY: signal 0 only asks whether the process exists.
+        let found = unsafe { libc::kill(pid, 0) } == 0;
+        found || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+    #[cfg(windows)]
+    {
+        pid != 0 && pid_is_listed(pid).unwrap_or(true)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        pid != 0
+    }
 }
 
 /// Put the child in its own process group so a later group-kill reaps
@@ -372,6 +404,22 @@ mod tests {
         let _ = other.wait();
         assert!(theirs);
         assert!(!ours);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_pid_nobody_has_is_certainly_gone() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        assert!(pid_may_be_alive(child.id()));
+        let _ = child.kill();
+        let _ = child.wait();
+        assert!(!pid_may_be_alive(child.id()));
+        // Process 1 is running, and most users may not signal it.
+        assert!(pid_may_be_alive(1));
+        assert!(!pid_may_be_alive(0));
     }
 
     #[cfg(unix)]

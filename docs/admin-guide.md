@@ -256,9 +256,10 @@ installs depends on the package:
 | Run from a source checkout | Reports the release; never replaces itself. |
 
 Downloads are staged in `updates/stage-<process id>/` in the data folder, one folder per open
-window, and the installer's output is appended to `updates/apply.log`. A folder is removed once
-its window has quit and its installer is done. The updater reaches only `api.github.com`, `github.com` and
-GitHub's asset hosts (`release-assets.githubusercontent.com`,
+window, and the installer's output is appended to `updates/apply.log`. When a window opens or
+checks for updates, it removes the folders of windows that have quit, unless the updater is still
+installing from one. It does not know about a package you opened in the system installer.
+The updater reaches only `api.github.com`, `github.com` and GitHub's asset hosts (`release-assets.githubusercontent.com`,
 `objects.githubusercontent.com`, `github-releases.githubusercontent.com`), over HTTPS on port
 443. Allow those through a firewall if updates should work.
 
