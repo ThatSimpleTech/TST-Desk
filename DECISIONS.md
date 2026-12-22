@@ -23223,6 +23223,6 @@ newer one, so its web view could make no sound at all. The full set is 86 MB. Th
 goes to a file of its own: the shared one would be rewritten at every start.
 
 **Decision:** the "Read aloud" workflow fetches the real voice and speaks with it on all five
-platforms. It runs by hand, since only a change of the pinned files or of the engine needs it.
+platforms. It runs on a pull request that changes the pinned files or the engine, or by hand.
 
 **Known limits:** American English only. A reply is read as it was when the speaker was tapped.

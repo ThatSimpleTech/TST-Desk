@@ -42,7 +42,10 @@ mod tests {
     fn an_appimage_keeps_its_own_list() {
         let home = ("HOME", "/home/me");
         let image = ("APPDIR", "/tmp/.mount_x");
-        assert_eq!(with(&[home, image]), Some("/home/me/.cache/tst-desk/gstreamer.bin".into()));
+        assert_eq!(
+            with(&[home, image]),
+            Some("/home/me/.cache/tst-desk/gstreamer.bin".into())
+        );
         assert_eq!(
             with(&[home, image, ("XDG_CACHE_HOME", "/c")]),
             Some("/c/tst-desk/gstreamer.bin".into())

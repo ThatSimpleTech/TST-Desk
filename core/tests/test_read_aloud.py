@@ -244,6 +244,20 @@ class TestDownload:
         source.files["model.bin"] = FILES["model.bin"]
         assert (await _install(voice)).status == "ready", "trying again works"
 
+    async def test_a_file_that_runs_on_is_not_written_out(
+        self, tmp_path: Path, source: _Source
+    ) -> None:
+        """A sign-in page or a broken server can send far more than was asked for."""
+        source.files["model.bin"] = FILES["model.bin"] + b"x" * 20_000_000
+        heard = _Heard()
+        voice = ReadAloud(tmp_path, source.config, heard, kit=_kit())
+
+        state = await _install(voice)
+
+        assert state.status == "absent" and "damaged" in state.detail
+        assert all(told.received_bytes <= told.total_bytes for told in heard.states)
+        assert "model.onnx" not in os.listdir(tmp_path / "read-aloud.part")
+
     async def test_a_failed_download_says_so(self, tmp_path: Path, source: _Source) -> None:
         del source.files["model.bin"]
         voice = ReadAloud(tmp_path, source.config, _Heard(), kit=_kit())

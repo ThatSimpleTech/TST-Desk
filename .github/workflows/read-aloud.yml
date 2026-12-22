@@ -1,10 +1,16 @@
 name: Read aloud
 
 # TD-5509: fetch the real voice and speak with it on every kind of computer
-# the app ships for. By hand only: it moves about 700 MB and uses two macOS
-# runners, and only a change of the pinned files or of the engine needs it.
+# the app ships for. It moves about 700 MB and uses two macOS runners, so it
+# runs only when the pinned files or the engine change, or by hand.
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - core/tstd/read_aloud.py
+      - core/tstd/read_aloud_engine.py
+      - core/scripts/read_aloud_try.py
+      - .github/workflows/read-aloud.yml
 
 permissions:
   contents: read

@@ -422,6 +422,8 @@ class ReadAloud:
                     async for chunk in response.aiter_bytes(_CHUNK):
                         out.write(chunk)
                         self._received += len(chunk)
+                        if out.tell() > file.size:
+                            break  # not the pinned file: the check below removes it
                         percent = self._received * 100 // total
                         if percent != told:
                             told = percent
