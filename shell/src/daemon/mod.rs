@@ -35,6 +35,7 @@ pub mod embeddings;
 pub(crate) mod fake_sidecar;
 pub(crate) mod log_files;
 mod shutdown;
+mod start;
 mod system_exit;
 
 use std::path::{Path, PathBuf};
@@ -609,8 +610,18 @@ async fn acquire_daemon(data_dir: &Path) -> Result<(ChildWatch, ClientWs, PortFi
         return Err("daemon exited before handing over its pid".into());
     };
     log::info!("spawned tstd (pid {pid})");
-    let port_file = match wait_for_port_file(data_dir, pid, PORT_FILE_TIMEOUT).await {
-        Ok(pf) => pf,
+    let port_file = match start::wait_for_daemon(data_dir, pid, PORT_FILE_TIMEOUT).await {
+        Ok(start::Start::Ours(pf)) => pf,
+        Ok(start::Start::Another(pf)) => {
+            log::info!(
+                "another window's tstd (pid {}) has the data folder; attaching",
+                pf.pid
+            );
+            reap_tree(&mut child, pid).await;
+            let ws = connect_handshake(pf.port, &pf.token).await?;
+            let pid = pf.pid;
+            return Ok((ChildWatch::Attached, ws, pf, pid));
+        }
         Err(e) => {
             reap_tree(&mut child, pid).await;
             return Err(e);
