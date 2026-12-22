@@ -208,7 +208,7 @@ else
 fi
 "#;
 
-const APPIMAGE_HELPER: &str = r#"#!/bin/bash
+pub(super) const APPIMAGE_HELPER: &str = r#"#!/bin/bash
 set -euo pipefail
 pid="$1"
 src="$2"
@@ -225,7 +225,9 @@ if kill -0 "$pid" 2>/dev/null; then
   echo "TST Desk did not exit" >&2
   exit 1
 fi
-tmp="$dest.tst-new"
+# Another window may be installing too, so the temporary name is this one's.
+tmp="$dest.tst-new.$pid"
+trap 'rm -f "$tmp"' EXIT
 cp -f "$src" "$tmp"
 chmod +x "$tmp"
 mv -f "$tmp" "$dest"
@@ -280,13 +282,16 @@ fn helper_log(dir: &Path) -> Result<std::fs::File, String> {
 }
 
 /// Start the helper in its own process group so quitting this app does
-/// not take the copy with it.
+/// not take the copy with it. Returns its process id. The script goes in
+/// this window's *stage*: bash reads a script as it runs it, so a second
+/// window must not rewrite the one a first is running.
 pub fn spawn_helper(
     kind: PackageKind,
     updates_dir: &Path,
+    stage: &Path,
     src: &Path,
     dest: Option<&Path>,
-) -> Result<(), String> {
+) -> Result<u32, String> {
     let pid = std::process::id().to_string();
     let log = helper_log(updates_dir)?;
     let err = log
@@ -300,7 +305,7 @@ pub fn spawn_helper(
             } else {
                 ("apply-appimage.sh", APPIMAGE_HELPER)
             };
-            let script = write_script(updates_dir, name, body)?;
+            let script = write_script(stage, name, body)?;
             let mut cmd = std::process::Command::new("/bin/bash");
             cmd.arg(&script)
                 .arg(&pid)
@@ -317,11 +322,11 @@ pub fn spawn_helper(
                 cmd.process_group(0);
             }
             cmd.spawn()
-                .map(|_| ())
+                .map(|child| child.id())
                 .map_err(|e| format!("could not start the installer: {e}"))
         }
         PackageKind::Msi => {
-            let script = write_script(updates_dir, "apply-windows.ps1", MSI_HELPER)?;
+            let script = write_script(stage, "apply-windows.ps1", MSI_HELPER)?;
             let mut cmd = std::process::Command::new("powershell");
             cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
                 .arg(&script)
@@ -340,7 +345,7 @@ pub fn spawn_helper(
                 cmd.creation_flags(DETACHED | NEW_GROUP);
             }
             cmd.spawn()
-                .map(|_| ())
+                .map(|child| child.id())
                 .map_err(|e| format!("could not start the installer: {e}"))
         }
         PackageKind::Deb => Err("a .deb opens in the system installer".into()),

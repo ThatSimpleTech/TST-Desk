@@ -16794,3 +16794,17 @@ Phase 1 of the 0.5.16 audit's fix plan (steps P1-1 to P1-13), approved by the ow
 - [ ] Heard on a real Mac, a real Windows computer and a real phone
 
 **Size:** 8 · **Status:** In review
+
+### TD-5510 — Two windows can update at the same time
+
+On Linux each desktop session opens its own window on the same data folder. Both downloaded an
+update into the same file, so one failed its checksum and the other found nothing to read. Windows
+that then reopened in the same moment both started an engine, and the one that lost the data folder
+waited 30 seconds before it joined the other's.
+
+- [x] Two windows that download an update at the same time both reach "Restart to update"
+- [x] A window that opens leaves another open window's download alone, and removes what closed windows left
+- [x] Two windows told to restart at the same time both install the update and reopen
+- [x] A window whose engine loses the data folder to another window's joins that one at once
+
+**Size:** 3 · **Status:** In review

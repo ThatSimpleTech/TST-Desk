@@ -9,7 +9,7 @@ use super::plan::{
     no_release_detail, parse_sha256sums, ready_detail, unpackaged_detail, up_to_date_detail,
     PackageKind,
 };
-use super::{reset_stage, Pending, Staged, UpdateStatus, Updater};
+use super::{stage, Pending, Staged, UpdateStatus, Updater};
 
 impl Updater {
     pub async fn check(&self, app: &AppHandle, interactive: bool) -> Result<UpdateStatus, String> {
@@ -200,7 +200,7 @@ impl Updater {
             return Err(refusal);
         }
         let version = pending.version.clone();
-        let stage = reset_stage(&crate::daemon::data_dir());
+        let stage = stage::reset(&crate::daemon::data_dir(), std::process::id());
         let payload = stage.join(&pending.asset.name);
         let sums_body = fetch::download_text(http, &pending.asset.sums_url).await?;
         let sums = parse_sha256sums(&sums_body);
