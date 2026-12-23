@@ -440,6 +440,10 @@ class ChatCompletionRequest:
     on_retry: Callable[[ProviderError], None] | None = field(
         default=None, compare=False, repr=False
     )
+    # Not sent. Told True as the request joins the line for one of its
+    # server's slots (TD-5269) and False as it leaves it, so a caller with
+    # a time limit of its own can leave the wait out of it (TD-5512).
+    on_line: Callable[[bool], None] | None = field(default=None, compare=False, repr=False)
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the OpenAI-compatible JSON request body."""
@@ -1371,7 +1375,7 @@ class ProviderClient:
         async def _attempt() -> ChatCompletionResponse | ProviderError:
             # One slot for this one exchange (TD-5269): the wait before a
             # retry is spent outside it.
-            async with self._slot():
+            async with self._slot(request.on_line):
                 return await _exchange()
 
         async def _exchange() -> ChatCompletionResponse | ProviderError:
@@ -1494,7 +1498,10 @@ class ProviderClient:
             # returned, the exchange is closed here and now, which is what
             # hangs up the connection. Left to the garbage collector, the
             # server would go on generating into a socket nobody reads.
-            async with self._slot(), contextlib.aclosing(_stream_exchange()) as exchange:
+            async with (
+                self._slot(request.on_line),
+                contextlib.aclosing(_stream_exchange()) as exchange,
+            ):
                 async for chunk in exchange:
                     yield chunk
 
@@ -1888,14 +1895,23 @@ class ProviderClient:
         )
 
     @contextlib.asynccontextmanager
-    async def _slot(self) -> AsyncIterator[None]:
+    async def _slot(self, on_line: Callable[[bool], None] | None = None) -> AsyncIterator[None]:
         """Hold one of this server's slots, or nothing when it has no limit (TD-5269)."""
         gate = self.gate
         if gate is None:
             yield
             return
-        async with gate:
+        if on_line is not None:
+            on_line(True)
+        try:
+            await gate.acquire()
+        finally:
+            if on_line is not None:
+                on_line(False)
+        try:
             yield
+        finally:
+            gate.release()
 
     def _invalid_key(self) -> ProviderError | None:
         """The answer for a key no header can carry, before anything is sent.

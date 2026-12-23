@@ -1,0 +1,718 @@
+"""TD-5512: a summary written ahead does not slow the answer.
+
+When the model that answers is also the one that writes the summaries, on
+the same server, the summary waits for the turn to end and gives way to the
+next one. On any setup the summaries are written one at a time, waiting in
+line does not use up a summary's timeout, and one that failed is written
+again. A summary that is stopped hangs up its connection.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_compaction import pad, tiny_config, tiny_tier
+from tests.test_compaction_model import (
+    COUNTER,
+    GOOD,
+    FakeWorker,
+    _access,
+    _seed_workspace,
+    conversation,
+    model_config,
+    summarizer,
+    summary_text,
+    worker_tier,
+)
+from tests.test_context_fit import make_dispatcher
+from tests.test_loop import mock_factory, wait_for_turn
+from tstd.compaction_model import (
+    DEFAULT_SUMMARY_PROMPT,
+    CompactionSummarizer,
+    compact_auto,
+)
+from tstd.config import CompactionConfig, ModelConfig, TierConfig
+from tstd.context import PromptAssembler
+from tstd.loop import agent_loop
+from tstd.mock import MockProvider, Script
+from tstd.protocol import ContextCompacted
+from tstd.provider import (
+    ChatCompletionRequest,
+    ChatCompletionResponse,
+    ChatMessage,
+    ProviderClient,
+    ProviderError,
+    StreamChunk,
+    complete_streamed,
+    content_as_text,
+)
+from tstd.router import TierRouter
+from tstd.session import Session, SessionRunner
+
+
+async def spin(times: int = 10) -> None:
+    for _ in range(times):
+        await asyncio.sleep(0)
+
+
+def one_model(**overrides: object) -> TierConfig:
+    """The tier that answers, when it is the worker's own model and server."""
+    return tiny_tier().model_copy(update={"slug": worker_tier().slug, **overrides})
+
+
+def asked_about(request: ChatCompletionRequest) -> str:
+    return content_as_text(request.messages[1].content)
+
+
+def next_turn(messages: list[ChatMessage], n: int, chars: int = 800) -> list[ChatMessage]:
+    """*messages* with its last question answered and question *n* asked."""
+    return [
+        *messages,
+        ChatMessage(role="assistant", content=pad(f"answer {n - 1}", chars)),
+        ChatMessage(role="user", content=pad(f"question {n}", chars)),
+    ]
+
+
+def second_question() -> list[ChatMessage]:
+    """Turn 2 is in: near the budget, with turn 1 the next to be folded."""
+    return [*conversation(1), ChatMessage(role="user", content=pad("question 1", 800))]
+
+
+def two_spans() -> list[ChatMessage]:
+    """Turn 3 is in, still under the budget: two spans can be folded next."""
+    return [*conversation(2, chars=400), ChatMessage(role="user", content="turn 3")]
+
+
+# ── One model for both: after the answer, not beside it ───────────────────
+
+
+async def test_the_model_that_answers_writes_nothing_while_the_turn_runs() -> None:
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = second_question()
+    for _step in range(3):
+        assert not helper.prefetch(messages, one_model(), COUNTER, None)
+        await spin()
+    assert worker.requests == []
+    helper.turn_over()
+    await spin()
+    assert len(worker.requests) == 1
+    # The next turn's fold is served by it: no second call.
+    compacted, stats = await compact_auto(
+        next_turn(messages, 2), one_model(), COUNTER, None, carry="", summarizer=helper
+    )
+    assert stats is not None
+    assert "## Goal" in summary_text(compacted)
+    assert len(worker.requests) == 1
+
+
+async def test_after_the_turn_only_the_span_that_can_still_be_folded_is_written() -> None:
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    helper.prefetch(two_spans(), one_model(), COUNTER, None)
+    helper.turn_over()
+    await spin()
+    # The other span is for a fold in the middle of the turn that just ended.
+    (request,) = worker.requests
+    assert "question 1" in asked_about(request)
+
+
+async def test_the_next_answer_stops_a_summary_that_is_still_being_written() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()  # never set
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    helper.turn_over()
+    await spin()
+    (running,) = helper._ahead.values()
+    helper.prefetch(next_turn(messages, 2, chars=40), one_model(), COUNTER, None)
+    await spin()
+    assert running.task.cancelled()
+    assert len(worker.requests) == 1
+    # It is not lost: the summary is written once that turn is over.
+    worker.gate = None
+    helper.turn_over()
+    await spin()
+    assert len(worker.requests) == 2
+    assert "answer 1" in asked_about(worker.requests[1])  # with the turn since
+
+
+async def test_the_next_answer_stops_a_summary_even_when_nothing_is_near_the_budget() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    helper.prefetch(second_question(), one_model(), COUNTER, None)
+    helper.turn_over()
+    await spin()
+    (running,) = helper._ahead.values()
+    helper.prefetch(conversation(1, chars=40), one_model(), COUNTER, None)
+    await spin()
+    assert running.task.cancelled()
+    helper.turn_over()
+    await spin()
+    assert len(worker.requests) == 1  # nothing to write
+
+
+async def test_a_message_already_waiting_goes_before_the_summary() -> None:
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    helper.prefetch(second_question(), one_model(), COUNTER, None)
+    helper.turn_over(more_waiting=True)
+    await spin()
+    assert worker.requests == []
+    # That message started no turn after all (a hook refused it, say).
+    helper.turn_over()
+    await spin()
+    assert len(worker.requests) == 1
+
+
+async def test_a_fold_that_needs_the_summary_now_does_not_wait_for_the_turn() -> None:
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    # No turn_over: the same turn goes on and crosses the budget.
+    compacted, stats = await asyncio.wait_for(
+        compact_auto(
+            next_turn(messages, 2),
+            one_model(),
+            COUNTER,
+            None,
+            carry="",
+            summarizer=helper,
+            abort=Session("/nonexistent-td5512"),
+        ),
+        2,
+    )
+    assert stats is not None
+    assert "## Goal" in summary_text(compacted)
+    # The conversation changed: nothing is left to write after the turn.
+    helper.turn_over()
+    await spin()
+    assert len(worker.requests) == 1
+
+
+@pytest.mark.parametrize(
+    ("worker_url", "tier", "waits"),
+    [
+        ("http://localhost:8001/v1", {"base_url": "http://127.0.0.1:8001/v1"}, True),
+        ("http://gpu.test:8001/v1", {"base_url": "http://gpu.test:8001/v1/"}, True),
+        ("http://gpu.test:8001/v1", {"base_url": "http://gpu.test:8002/v1"}, False),
+        ("http://gpu.test:8001/v1", {"base_url": "http://other.test:8001/v1"}, False),
+        (
+            "http://gpu.test:8001/v1",
+            {"base_url": "http://gpu.test:8001/v1", "slug": "another-model"},
+            False,
+        ),
+    ],
+    ids=["loopback-spelling", "trailing-slash", "other-port", "other-host", "other-model"],
+)
+async def test_only_the_same_model_on_the_same_server_waits(
+    worker_url: str, tier: dict[str, str], waits: bool
+) -> None:
+    worker = FakeWorker()
+    helper = CompactionSummarizer(
+        CompactionConfig(summary="model"),
+        worker_tier().model_copy(update={"base_url": worker_url}),
+        worker,
+        lambda: _access(Path("/nonexistent-td5512")),
+    )
+    started = helper.prefetch(second_question(), one_model(**tier), COUNTER, None)
+    await spin()
+    assert started is not waits
+    assert len(worker.requests) == (0 if waits else 1)
+
+
+async def test_a_preset_switch_and_the_end_of_the_chat_drop_a_waiting_summary() -> None:
+    for end in ("rebind", "close"):
+        worker = FakeWorker()
+        helper = summarizer(worker)
+        helper.prefetch(second_question(), one_model(), COUNTER, None)
+        if end == "rebind":
+            other = worker_tier().model_copy(update={"slug": "other-worker"})
+            helper.rebind(CompactionConfig(summary="model"), other)
+        else:
+            helper.close()
+        helper.turn_over()
+        await spin()
+        assert worker.requests == [], end
+
+
+# ── One at a time, on any setup ───────────────────────────────────────────
+
+
+async def test_two_summaries_are_written_one_after_the_other() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    assert helper.prefetch(two_spans(), tiny_tier(), COUNTER, None)
+    await spin()
+    assert len(worker.requests) == 1
+    # First the one this turn can still need.
+    assert "question 1" not in asked_about(worker.requests[0])
+    worker.gate.set()
+    await spin(20)
+    assert len(worker.requests) == 2
+    assert "question 1" in asked_about(worker.requests[1])
+
+
+async def test_a_fold_that_needs_the_second_summary_does_not_wait_for_the_first() -> None:
+    worker = FakeWorker()
+    first = asyncio.Event()  # never set
+    worker.gate = first
+    helper = summarizer(worker)
+    messages = two_spans()
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    assert len(worker.requests) == 1
+    worker.gate = None  # only the first one hangs
+    compacted, stats = await asyncio.wait_for(
+        compact_auto(
+            next_turn(messages, 3),
+            tiny_tier(),
+            COUNTER,
+            None,
+            carry="",
+            summarizer=helper,
+            abort=Session("/nonexistent-td5512"),
+        ),
+        2,
+    )
+    assert stats is not None
+    assert "## Goal" in summary_text(compacted)
+    assert len(worker.requests) == 2
+
+
+# ── The timeout counts the writing, not the waiting ───────────────────────
+
+
+async def test_waiting_for_the_summary_before_it_is_not_part_of_the_timeout() -> None:
+    limit = 0.4
+
+    async def slow(request: ChatCompletionRequest) -> ChatCompletionResponse | ProviderError:
+        await asyncio.sleep(limit * 0.7)
+        return await FakeWorker()(request)
+
+    helper = CompactionSummarizer(
+        CompactionConfig(summary="model", summary_timeout_seconds=limit),
+        worker_tier(),
+        slow,
+        lambda: _access(Path("/nonexistent-td5512")),
+    )
+    helper.prefetch(two_spans(), tiny_tier(), COUNTER, None)
+    # Together they take longer than the limit; neither does alone.
+    results = await asyncio.gather(*(a.task for a in helper._ahead.values()))
+    assert results == [GOOD, GOOD]
+
+
+def _sse(text: str) -> bytes:
+    chunk = {
+        "id": "s",
+        "model": "m",
+        "choices": [{"index": 0, "delta": {"content": text}, "finish_reason": "stop"}],
+    }
+    return f"data: {json.dumps(chunk)}\n\ndata: [DONE]\n\n".encode()
+
+
+class Server:
+    """A model server that says when each request came and when its caller hung up.
+
+    ``mode``: ``answer`` writes a summary, ``silent`` never sends a byte (a
+    model still reading the prompt), ``pings`` sends keep-alives for ever.
+    """
+
+    def __init__(self, mode: str) -> None:
+        self.mode = mode
+        self.asked = asyncio.Event()
+        self.hung_up = asyncio.Event()
+        self.url = ""
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(ConnectionError, asyncio.IncompleteReadError):
+            head = await reader.readuntil(b"\r\n\r\n")
+            size = next(
+                int(line.split(b":")[1])
+                for line in head.split(b"\r\n")
+                if line.lower().startswith(b"content-length")
+            )
+            await reader.readexactly(size)
+            self.asked.set()
+            if self.mode != "silent":
+                writer.write(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+                    b"Connection: close\r\n\r\n"
+                )
+            if self.mode == "answer":
+                writer.write(_sse(GOOD))
+                await writer.drain()
+            else:
+                pings = asyncio.create_task(self._ping(writer))
+                # End of file here is the caller closing its connection.
+                await reader.read()
+                pings.cancel()
+                self.hung_up.set()
+        writer.close()
+
+    async def _ping(self, writer: asyncio.StreamWriter) -> None:
+        with contextlib.suppress(ConnectionError):
+            while self.mode == "pings":
+                writer.write(b": still reading\n\n")
+                await writer.drain()
+                await asyncio.sleep(0.02)
+
+    async def __aenter__(self) -> Server:
+        self._server = await asyncio.start_server(self._handle, "127.0.0.1", 0)
+        self.url = f"http://127.0.0.1:{self._server.sockets[0].getsockname()[1]}/v1"
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        self._server.close()
+
+
+def over_http(client: ProviderClient, **overrides: object) -> CompactionSummarizer:
+    async def complete(request: ChatCompletionRequest) -> ChatCompletionResponse | ProviderError:
+        return await complete_streamed(client, request)
+
+    return CompactionSummarizer(
+        CompactionConfig(summary="model", **overrides),  # type: ignore[arg-type]
+        worker_tier(),
+        complete,
+        lambda: _access(Path("/nonexistent-td5512")),
+    )
+
+
+async def test_waiting_for_a_slot_on_the_server_is_not_part_of_the_timeout() -> None:
+    # ``model_concurrency`` gives this server one call at a time, and an
+    # answer (another chat's, say) has it for longer than the timeout.
+    async with Server("answer") as server:
+        client = ProviderClient(server.url, None)
+        client.gate = asyncio.Semaphore(1)
+        helper = over_http(client, summary_timeout_seconds=0.5)
+        await client.gate.acquire()
+        writing = asyncio.create_task(helper.summarize(conversation(1)[1:]))
+        await asyncio.sleep(0.9)
+        assert not writing.done()
+        assert not server.asked.is_set()
+        client.gate.release()
+        assert await asyncio.wait_for(writing, 5) == GOOD
+        await client.close()
+
+
+async def test_the_timeout_still_ends_a_summary_that_got_its_slot() -> None:
+    async with Server("silent") as server:
+        client = ProviderClient(server.url, None)
+        client.gate = asyncio.Semaphore(1)
+        helper = over_http(client, summary_timeout_seconds=0.3)
+        assert await asyncio.wait_for(helper.summarize(conversation(1)[1:]), 5) is None
+        # The slot is free again for the next call.
+        await asyncio.wait_for(client.gate.acquire(), 1)
+        await client.close()
+
+
+# ── A summary that is stopped hangs up ────────────────────────────────────
+
+
+@pytest.mark.parametrize("mode", ["silent", "pings"])
+async def test_a_summary_that_times_out_closes_its_connection(mode: str) -> None:
+    async with Server(mode) as server:
+        client = ProviderClient(server.url, None)
+        helper = over_http(client, summary_timeout_seconds=0.3)
+        assert await helper.summarize(conversation(1)[1:]) is None
+        assert server.asked.is_set()
+        await asyncio.wait_for(server.hung_up.wait(), 1)
+        await client.close()
+
+
+@pytest.mark.parametrize("mode", ["silent", "pings"])
+async def test_a_summary_the_next_answer_stops_closes_its_connection(mode: str) -> None:
+    async with Server(mode) as server:
+        client = ProviderClient(server.url, None)
+        helper = over_http(client)
+        messages = second_question()
+        helper.prefetch(messages, one_model(), COUNTER, None)
+        helper.turn_over()
+        await asyncio.wait_for(server.asked.wait(), 5)
+        helper.prefetch(next_turn(messages, 2, chars=40), one_model(), COUNTER, None)
+        await asyncio.wait_for(server.hung_up.wait(), 1)
+        await client.close()
+
+
+# ── A summary that failed is written again ────────────────────────────────
+
+
+async def test_a_fold_writes_again_what_failed_in_the_background() -> None:
+    worker = FakeWorker(answer=ProviderError(code="server_error", message="busy"))
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    assert len(worker.requests) == 1
+    worker.answer = GOOD
+    compacted, stats = await compact_auto(
+        next_turn(messages, 2), tiny_tier(), COUNTER, None, carry="", summarizer=helper
+    )
+    assert stats is not None
+    assert "## Goal" in summary_text(compacted)
+    assert len(worker.requests) == 2
+
+
+async def test_a_fold_writes_again_what_timed_out_in_the_background() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()  # never set
+    helper = summarizer(worker, summary_timeout_seconds=0.05)
+    messages = second_question()
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await asyncio.sleep(0.2)
+    worker.gate = None
+    compacted, stats = await compact_auto(
+        next_turn(messages, 2), tiny_tier(), COUNTER, None, carry="", summarizer=helper
+    )
+    assert stats is not None
+    assert "## Goal" in summary_text(compacted)
+    assert len(worker.requests) == 2
+
+
+async def test_a_failed_summary_is_tried_again_in_the_next_turn_not_at_every_step() -> None:
+    worker = FakeWorker(answer="I could not summarize this.")
+    helper = summarizer(worker)
+    messages = second_question()
+    for _step in range(4):
+        helper.prefetch(messages, tiny_tier(), COUNTER, None)
+        await spin()
+    assert len(worker.requests) == 1
+    helper.turn_over()
+    worker.answer = GOOD
+    assert helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    assert len(worker.requests) == 2
+    (ahead,) = helper._ahead.values()
+    assert ahead.task.result() == GOOD
+
+
+async def test_a_fold_waiting_on_a_summary_that_fails_does_not_start_another() -> None:
+    worker = FakeWorker(answer="I could not summarize this.")
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    folding = asyncio.create_task(
+        compact_auto(
+            next_turn(messages, 2),
+            tiny_tier(),
+            COUNTER,
+            None,
+            carry="",
+            summarizer=helper,
+            abort=Session("/nonexistent-td5512"),
+        )
+    )
+    await spin()
+    worker.gate.set()
+    compacted, stats = await asyncio.wait_for(folding, 2)
+    assert stats is not None
+    assert "User: question 0" in summary_text(compacted)  # the extractive one
+    assert len(worker.requests) == 1
+
+
+async def test_a_compact_that_was_stopped_leaves_nothing_behind() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()  # never set
+    helper = summarizer(worker)
+    messages = second_question()
+    dropped = messages[1:3]
+    stopped = asyncio.create_task(helper.summarize(dropped))
+    await spin()
+    stopped.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await stopped
+    worker.gate = None
+    # The same turns are written again, for the next fold or by it.
+    assert helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    assert await helper.summarize(dropped) == GOOD
+    assert len(worker.requests) == 2
+
+
+async def test_compact_takes_the_summary_being_written_while_the_chat_is_idle() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    helper.turn_over()
+    await spin()
+    asked = asyncio.create_task(helper.summarize(messages[1:3]))
+    await spin()
+    worker.gate.set()
+    assert await asyncio.wait_for(asked, 2) == GOOD
+    assert len(worker.requests) == 1
+
+
+# ── In the loop ───────────────────────────────────────────────────────────
+
+
+class OneModel(MockProvider):
+    """One model that answers turns and writes summaries, and takes a while.
+
+    ``order`` is every call by kind; ``beside`` is each call that started
+    while another was still running.
+    """
+
+    def __init__(self, answers: list[Script], summary_seconds: float = 0.0) -> None:
+        super().__init__(sequences={"test-worker": answers})
+        self.summary_seconds = summary_seconds
+        self.order: list[str] = []
+        self.running: list[str] = []
+        self.beside: list[tuple[str, list[str]]] = []
+
+    async def chat_completion_stream(
+        self, request: ChatCompletionRequest
+    ) -> AsyncIterator[StreamChunk | ProviderError]:
+        summary = request.messages[0].content == DEFAULT_SUMMARY_PROMPT
+        kind = "summary" if summary else "answer"
+        self.order.append(kind)
+        if self.running:
+            self.beside.append((kind, list(self.running)))
+        self.running.append(kind)
+        try:
+            if summary:
+                await asyncio.sleep(self.summary_seconds)
+                written = MockProvider(default=Script(kind="stream", content=GOOD))
+                async for chunk in written.chat_completion_stream(request):
+                    yield chunk
+            else:
+                await asyncio.sleep(0.03)
+                async for chunk in super().chat_completion_stream(request):
+                    yield chunk
+        finally:
+            self.running.remove(kind)
+
+
+def one_model_config(window: int = 600, **overrides: object) -> ModelConfig:
+    config = tiny_config(context_window=window)
+    settings = CompactionConfig(summary="model", **overrides)  # type: ignore[arg-type]
+    worker = config.tier("worker")
+    preset = config.presets["test"].model_copy(update={"brain": worker})
+    return config.model_copy(update={"compaction": settings, "presets": {"test": preset}})
+
+
+async def _start(
+    tmp_path: Path, mock: MockProvider, config: ModelConfig, **loop_args: Any
+) -> tuple[Session, SessionRunner]:
+    session = Session(str(tmp_path / "ws"))
+    runner = SessionRunner(
+        session,
+        loop_factory=lambda s: agent_loop(
+            s,
+            TierRouter(lead_turns=10),
+            mock_factory(mock),
+            config,
+            **loop_args,
+        ),
+    )
+    await runner.start()
+    return session, runner
+
+
+def folds(session: Session) -> list[ContextCompacted]:
+    return [e for e in session.event_log.all_events if isinstance(e, ContextCompacted)]
+
+
+async def _until(ready: Any, what: str) -> None:
+    for _ in range(200):
+        if ready():
+            return
+        await asyncio.sleep(0.02)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+def assembler(tmp_path: Path) -> PromptAssembler:
+    _seed_workspace(tmp_path / "ws")
+    return PromptAssembler(tmp_path / "ws", home_dir=tmp_path / "home")
+
+
+async def test_the_loop_writes_the_summary_after_the_answer_and_uses_it(tmp_path: Path) -> None:
+    reply = Script(kind="stream", content=pad("reply", 200))
+    mock = OneModel([reply] * 3)
+    session, runner = await _start(
+        tmp_path, mock, one_model_config(), prompt_assembler=assembler(tmp_path)
+    )
+    for i in range(1, 4):
+        await session.add_user_message(pad(f"turn{i}", 800))
+        await wait_for_turn(session, i)
+        if i == 2:
+            await _until(lambda: mock.order.count("summary") and not mock.running, "a summary")
+    # Turn 3 folded turn 1 with the summary written while the chat was idle.
+    assert mock.order[:4] == ["answer", "answer", "summary", "answer"]
+    assert mock.beside == []
+    assert len(folds(session)) == 1
+    await runner.cancel()
+
+
+async def test_the_loop_stops_a_summary_when_the_next_message_comes(tmp_path: Path) -> None:
+    reply = Script(kind="stream", content=pad("reply", 120))
+    mock = OneModel([reply] * 3, summary_seconds=30)
+    session, runner = await _start(
+        tmp_path,
+        mock,
+        one_model_config(window=40_000, background_percent=1),
+        prompt_assembler=assembler(tmp_path),
+    )
+    for i in range(1, 4):
+        await session.add_user_message(pad(f"turn{i}", 800))
+        await wait_for_turn(session, i)
+        if i >= 2:
+            await _until(lambda: mock.running == ["summary"], "a summary")
+    assert mock.order == ["answer", "answer", "summary", "answer", "summary"]
+    assert mock.beside == []
+    await runner.cancel()
+    await _until(lambda: not mock.running, "the summary to stop with the chat")
+
+
+async def test_the_loop_writes_no_summary_between_the_steps_of_a_turn(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "notes.txt").write_text(pad("notes", 400), encoding="utf-8")
+    read = Script(kind="tool_call", tool_name="fs_read", tool_arguments='{"path": "notes.txt"}')
+    reply = Script(kind="stream", content=pad("reply", 200))
+    mock = OneModel([reply, read, read, read, reply])
+    dispatcher = make_dispatcher(workspace)
+    session, runner = await _start(
+        tmp_path,
+        mock,
+        one_model_config(window=40_000, background_percent=5),
+        tool_registry=dispatcher.registry,
+        tool_dispatcher=dispatcher,
+    )
+    for i in (1, 2):
+        await session.add_user_message(f"turn{i}")
+        await wait_for_turn(session, i)
+    await _until(lambda: "summary" in mock.order and not mock.running, "a summary")
+    assert mock.order == ["answer"] * 5 + ["summary"]
+    assert mock.beside == []
+    await runner.cancel()
+
+
+async def test_a_worker_of_its_own_still_writes_while_the_turn_runs(tmp_path: Path) -> None:
+    """Nothing is held back when the summary slows no answer."""
+    mock = MockProvider(
+        scripts={"test-worker": Script(kind="stream", content=GOOD)},
+        default=Script(kind="stream", content=pad("reply", 200), chunk_delay=0.01),
+    )
+    session, runner = await _start(
+        tmp_path, mock, model_config(), prompt_assembler=assembler(tmp_path)
+    )
+    for i in (1, 2):
+        await session.add_user_message(pad(f"turn{i}", 800))
+        await wait_for_turn(session, i)
+        if i == 2:
+            # Already asked for when the turn ends, not after it.
+            assert "test-worker" in [c.model for c in mock.calls]
+    await runner.cancel()

@@ -203,7 +203,9 @@ clear_tool_results:
 # prompt's four headings leaves the short extractive summary instead, and
 # summary: extractive never calls a model. From background_percent of the
 # compaction budget the summary is written in the background, so the turn
-# that reaches the budget does not wait (0 turns that off). Afterwards the
+# that reaches the budget does not wait (0 turns that off). When the model
+# that answers is also the worker, on the same server, it is written after
+# the turn instead, so it does not slow the answer (TD-5512). Afterwards the
 # files read or changed in the folded turns are read again, newest first,
 # within reinject_files files and reinject_tokens tokens.
 compaction:

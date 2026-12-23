@@ -23226,3 +23226,23 @@ goes to a file of its own: the shared one would be rewritten at every start.
 platforms. It runs on a pull request that changes the pinned files or the engine, or by hand.
 
 **Known limits:** American English only. A reply is read as it was when the speaker was tapped.
+
+## 2026-12-23 — TD-5512: a summary written ahead does not slow the answer (Class B)
+
+**Decision:** when the model that answers is the worker's own, on the same server, the summary is
+written after the turn, not during it. Between the steps of a turn was the other choice. There the
+next step would stop it within moments, and a server with one slot would lose the chat's cached
+prompt each time.
+
+**Decision:** the next turn's first request stops a summary that is not finished. The person is
+waiting for the answer and nobody is waiting for the summary. A chat with quick follow-ups may
+therefore reach its compaction without one, and waits for it then.
+
+**Decision:** this follows from the preset, with no new setting. The app knows both tiers' model and
+address. A worker of its own keeps writing during the turn, because there it slows nothing.
+
+**Decision:** summaries are written one at a time on every setup, and `summary_timeout_seconds`
+counts only the time a summary has the server. Time in line says nothing about the worker.
+
+**Decision:** a summary that failed is tried again in the next turn, or by the compaction that needs
+it. Not at the next step: a worker that is down would be asked again at every tool call.

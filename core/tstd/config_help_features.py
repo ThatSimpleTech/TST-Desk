@@ -87,11 +87,12 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     "built-in one.",
     "CompactionConfig.summary_max_tokens": ("The worker's output cap for one summary.", TOKENS),
     "CompactionConfig.summary_timeout_seconds": (
-        "How long compaction waits for the worker before it falls back.",
+        "How long the worker may take over one summary before compaction falls back.",
         S,
     ),
     "CompactionConfig.background_percent": (
-        "From this share of the compaction budget the summary is written ahead. 0 is off.",
+        "From this share of the compaction budget the summary is written ahead: during the "
+        "turn, or after it when the same model on the same server does both. 0 is off.",
         PERCENT,
     ),
     "CompactionConfig.reinject_files": "Recent files read again after a compaction. 0 brings "

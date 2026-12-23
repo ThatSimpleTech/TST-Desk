@@ -16854,3 +16854,32 @@ not say so to a window that opens the chat. A reply that is being written is sti
 each piece as it arrives.
 
 **Size:** 5 · **Status:** In review
+
+### TD-5512 — A summary written ahead does not slow the answer
+
+From `background_percent` of the budget, every turn asked the worker for up to two summaries at the
+moment the answer started. With one model on one server for both, the usual local setup, the answer
+shared the server with them: it came slower, the summaries ran out of time while they waited, and
+the next compaction fell back to the short extractive summary. A summary that had failed was kept as
+if it were ready, so the compaction that needed it did not ask again.
+
+- [x] When the model that answers is also the worker, on the same server, no summary is written while a turn runs
+- [x] It is written once the turn is over, and the next turn's compaction uses it
+- [x] A new message stops one that is not finished, and it is written after that turn
+- [x] A message already waiting in the queue goes before the summary
+- [x] A compaction that needs a summary at once has it written at once, not behind another
+- [x] On any setup the summaries are written one at a time
+- [x] Waiting for another summary, or for a `model_concurrency` slot, does not use up `summary_timeout_seconds`
+- [x] A summary that failed or timed out is tried again in the next turn, or by the compaction that needs it, not at every step
+- [x] A summary that times out or is stopped closes its connection, also before the first byte of the answer
+- [x] A worker on another server or port, or another model, still writes during the turn
+
+The same model is the same name at the same scheme, host and port; `localhost` and `127.0.0.1` are
+one host. Nothing is started between the steps of a turn: the next step would stop it a moment later,
+and on a server with one slot it would push the chat's own prompt out of the cache each time. The
+price is that a compaction in the middle of a long turn waits for its summary, where before it could
+find it ready, at the cost of every step before it. Two things can still share a server with the
+answer: a worker that is another model there, and another chat. `model_concurrency` queues both. A
+stopped summary costs nothing more only if the server ends a request whose caller has hung up.
+
+**Size:** 3 · **Status:** In review

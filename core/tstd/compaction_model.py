@@ -19,6 +19,11 @@ summary ready-made; one that folds other turns writes its own. Tool results
 are left out of the match, because clearing stale results (TD-5115) changes
 them after the summary was written and the summary is no worse for having
 seen them whole.
+
+When the model that answers is also the worker, on the same server, a
+summary beside the answer would slow it down (TD-5512). It is then written
+once the turn is over, while the chat is idle, and gives way to the next
+turn's answer. A compaction that needs it sooner writes it at once.
 """
 
 from __future__ import annotations
@@ -28,7 +33,7 @@ import hashlib
 import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .abortable import Abortable, TurnAborted, call_until_abort
 from .compaction import (
@@ -47,6 +52,7 @@ from .compaction_files import FileAccess, read_recent_files, recent_files
 from .compaction_text import is_summary, summary_core
 from .config import CompactionConfig, TierConfig
 from .context.tokens import TokenCounter
+from .endpoint_gate import endpoint_key
 from .logging import get_logger
 from .provider import (
     ChatCompletionRequest,
@@ -186,10 +192,28 @@ def usable_summary(text: str, *, custom_prompt: bool) -> str | None:
     return body[first_start:]
 
 
+def _one_model(a: TierConfig, b: TierConfig) -> bool:
+    """Whether two tiers are the same model on the same server (TD-5512)."""
+    if a.slug != b.slug:
+        return False
+    if a.base_url == b.base_url:
+        return True
+    server = endpoint_key(a.base_url)
+    return server is not None and server == endpoint_key(b.base_url)
+
+
 @dataclass
 class _Ahead:
     key: str
     task: asyncio.Task[str | None]
+
+    @property
+    def failed(self) -> bool:
+        """Written, with nothing to show for it. One that was stopped did not fail."""
+        task = self.task
+        if not task.done() or task.cancelled():
+            return False
+        return task.exception() is not None or task.result() is None
 
 
 class CompactionSummarizer:
@@ -213,6 +237,11 @@ class CompactionSummarizer:
         # At most two: the span a fold in the middle of this turn takes
         # and the span the next turn's fold takes.
         self._ahead: dict[str, _Ahead] = {}
+        # They are written one at a time (TD-5512).
+        self._writing = asyncio.Lock()
+        # The turns to summarize once this turn is over, when the model
+        # that answers is the one that writes (TD-5512).
+        self._after_turn: list[ChatMessage] | None = None
 
     @property
     def enabled(self) -> bool:
@@ -232,9 +261,37 @@ class CompactionSummarizer:
 
     def close(self) -> None:
         """Stop a summary being written ahead; the loop has ended."""
+        self._after_turn = None
         for ahead in self._ahead.values():
             ahead.task.cancel()
         self._ahead.clear()
+
+    def _start(self, key: str, dropped: Sequence[ChatMessage]) -> None:
+        """Write the summary of *dropped* ahead, after any other being written."""
+
+        async def write() -> str | None:
+            # A step after the caller, whose own request goes out first.
+            await asyncio.sleep(0)
+            async with self._writing:
+                return await self._write(dropped, "")
+
+        self._ahead[key] = _Ahead(key, asyncio.create_task(write()))
+
+    def turn_over(self, *, more_waiting: bool = False) -> None:
+        """The turn has ended and the chat is idle (TD-5512).
+
+        A summary held back while the turn ran is written now, unless
+        *more_waiting*: a message that starts the next turn right away
+        goes first. One that failed may be tried again from here on.
+        """
+        for key in [k for k, ahead in self._ahead.items() if ahead.failed]:
+            del self._ahead[key]
+        if more_waiting or self._after_turn is None:
+            return
+        dropped, self._after_turn = self._after_turn, None
+        key = _fingerprint(dropped, "")
+        if key not in self._ahead:
+            self._start(key, dropped)
 
     async def _write(self, dropped: Sequence[ChatMessage], guidance: str) -> str | None:
         settings = self.settings
@@ -256,9 +313,8 @@ class CompactionSummarizer:
             retry_on_timeout=False,
         )
         try:
-            response = await asyncio.wait_for(
-                self._complete(request), settings.summary_timeout_seconds
-            )
+            async with asyncio.timeout(settings.summary_timeout_seconds) as limit:
+                response = await self._complete(replace(request, on_line=_pauses(limit)))
         except TimeoutError:
             return _fallback("timed out")
         except Exception as e:
@@ -282,7 +338,8 @@ class CompactionSummarizer:
         """The worker's summary of *dropped*, or None for the extractive one.
 
         A summary written ahead of exactly these turns is used as it is,
-        or waited for if it is still being written.
+        or waited for if it is still being written. One that had already
+        failed is written again (TD-5512).
 
         With *abort* (the turn's session), Stop ends the wait (ERR2A-05):
         ``TurnAborted`` is raised and nothing is folded. The summary itself
@@ -292,37 +349,35 @@ class CompactionSummarizer:
         if not self.enabled or not dropped:
             return None
         key = _fingerprint(dropped, guidance)
-        if abort is not None:
-            ahead = self._ahead.get(key)
-            if ahead is None:
-                ahead = _Ahead(key, asyncio.create_task(self._write(dropped, guidance)))
-                self._ahead[key] = ahead
-            # Shielded: Stop leaves the summary running and cached.
-            try:
-                await call_until_abort(asyncio.shield(ahead.task), abort)
-            except asyncio.CancelledError:
-                # The summary itself was cancelled (close()); handled below.
-                current = asyncio.current_task()
-                if current is not None and current.cancelling():
-                    raise
         ahead = self._ahead.pop(key, None)
         # This fold changes the conversation, so a summary written ahead of
-        # any other span will never match: stop paying for it.
-        for other in self._ahead.values():
-            other.task.cancel()
-        self._ahead.clear()
-        if ahead is not None:
-            try:
-                return await ahead.task
-            except asyncio.CancelledError:
-                # The summary written ahead was cancelled (close() as the
-                # loop ended), not this call: fall back to the extractive
-                # one rather than end compact_now (TD-5161).
-                current = asyncio.current_task()
-                if current is not None and current.cancelling():
-                    raise
-                return None
-        return await self._write(dropped, guidance)
+        # any other span will never match: stop paying for it. First, so
+        # that this one is not behind it in line (TD-5512).
+        self.close()
+        if ahead is None or ahead.failed:
+            ahead = _Ahead(key, asyncio.create_task(self._write(dropped, guidance)))
+        self._ahead[key] = ahead
+        try:
+            if abort is not None:
+                # Shielded: Stop leaves the summary running and cached.
+                await call_until_abort(asyncio.shield(ahead.task), abort)
+            body = await ahead.task
+        except asyncio.CancelledError:
+            # The summary was cancelled (close() as the loop ended), not
+            # this call: fall back to the extractive one rather than end
+            # compact_now (TD-5161).
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():
+                if ahead.task.cancelled():
+                    self._forget(ahead)
+                raise
+            body = None
+        self._forget(ahead)
+        return body
+
+    def _forget(self, ahead: _Ahead) -> None:
+        if self._ahead.get(ahead.key) is ahead:
+            del self._ahead[ahead.key]
 
     def prefetch(
         self,
@@ -342,7 +397,17 @@ class CompactionSummarizer:
         second of the request before, so it is already being written.
         A summary for any other span is stopped. Returns True when a
         summary was started.
+
+        *tier* is the one about to answer. When it is the worker's own
+        model on the same server (TD-5512), nothing is started here and
+        whatever is still being written stops: :meth:`turn_over` writes
+        the second span. The first is of no use once the turn is over.
         """
+        one_model = _one_model(tier, self.worker)
+        self._after_turn = None
+        if one_model:
+            for key in [k for k, ahead in self._ahead.items() if not ahead.task.done()]:
+                self._ahead.pop(key).task.cancel()
         percent = self.settings.background_percent
         if not self.enabled or percent <= 0:
             return False
@@ -357,11 +422,15 @@ class CompactionSummarizer:
                 wanted[_fingerprint(dropped, "")] = dropped
         for key in [k for k in self._ahead if k not in wanted]:
             self._ahead.pop(key).task.cancel()
+        if one_model:
+            self._after_turn = next(reversed(wanted.values()), None)
+            return False
         started = False
         for key, dropped in wanted.items():
+            # One that failed stays until the turn is over: a worker that
+            # cannot write it is not asked again at every step.
             if key not in self._ahead:
-                task = asyncio.create_task(self._write(dropped, ""))
-                self._ahead[key] = _Ahead(key, task)
+                self._start(key, dropped)
                 started = True
         return started
 
@@ -387,6 +456,23 @@ class CompactionSummarizer:
             max_files=settings.reinject_files,
             max_tokens=budget,
         )
+
+
+def _pauses(limit: asyncio.Timeout) -> Callable[[bool], None]:
+    """Stop *limit* while the request waits in line for its server (TD-5512)."""
+    now = asyncio.get_running_loop().time
+    left = 0.0
+
+    def on_line(waiting: bool) -> None:
+        nonlocal left
+        if waiting:
+            due = limit.when()
+            left = 0.0 if due is None else due - now()
+            limit.reschedule(None)
+        else:
+            limit.reschedule(now() + left)
+
+    return on_line
 
 
 def _fallback(reason: str) -> str | None:
