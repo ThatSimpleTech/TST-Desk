@@ -25,6 +25,7 @@ from tests.test_delegate import _parent_dispatcher, _workspace, _zero_arg_factor
 from tests.test_dispatch import start_loop as start_dispatch_loop
 from tests.test_loop import start_loop, wait_for_turn
 from tests.test_request_extras import _load, _tier_yaml
+from tstd.autonomy.judgment import CHECK_SYSTEM_PROMPT
 from tstd.autonomy.runner import DOD_MET, first_prompt
 from tstd.boundary_config import BoundaryConfig
 from tstd.config import (
@@ -456,10 +457,14 @@ async def test_without_verdict_extra_body_the_request_is_unchanged(tmp_path: Pat
     worker_calls = [call for call in mock.calls if call.model == "test-worker"]
     assert worker_calls
     for call in worker_calls:
-        # The TD-5008 request, built the way _worker_completion built it.
+        # The TD-5008 request, built the way _worker_completion built it,
+        # with the system message TD-5514 puts ahead of the question.
         before = ChatCompletionRequest(
             model="test-worker",
-            messages=[ChatMessage(role="user", content=_last_user_text(call))],
+            messages=[
+                ChatMessage(role="system", content=CHECK_SYSTEM_PROMPT),
+                ChatMessage(role="user", content=_last_user_text(call)),
+            ],
             max_tokens=256,
             temperature=0.0,
             extra_body=config.tier("worker").extra_body,

@@ -125,6 +125,17 @@ class JudgmentBackend(Protocol):
         ...
 
 
+# The one-word worker checks and the drift check send this ahead of their
+# question (TD-5514). A server can run a request that has no system message
+# through an assistant of its own, with its own instructions and tools; the
+# check then gets that assistant's answer, not the model's.
+CHECK_SYSTEM_PROMPT = (
+    "You answer one check for TST Desk, a program that runs AI agents. "
+    "The message holds the question and the material to judge. "
+    "Reply with only the answer it asks for."
+)
+
+
 def render_question_prompt(question: JudgmentQuestion) -> str:
     """Generic prompt rendering: instructions, state lines, answer hint.
 
