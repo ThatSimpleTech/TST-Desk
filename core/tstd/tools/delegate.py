@@ -61,10 +61,9 @@ from ..provider import (
     ChatCompletionRequest,
     ChatMessage,
     FunctionCall,
-    ProviderClient,
     ProviderError,
     ToolCall,
-    complete_streamed,
+    content_as_text,
 )
 from ..reply_retry import goes_on, text_cut
 from ..session import Session
@@ -104,6 +103,7 @@ from .delegate_relay import (
     relay_decisions,
     worker_tag,
 )
+from .delegate_reply import helper_reply
 from .delegate_worktree import (
     bind_child_root,
     branch_diff,
@@ -732,21 +732,17 @@ async def _child_loop(
         if max_images >= 0:
             drop_answered_tool_images(messages)
         cap_prompt_images(messages, max_images)
-        use_stream = isinstance(provider, ProviderClient)
         request = ChatCompletionRequest(
             model=worker_cfg.require_slug(),
             messages=list(messages),
             tools=tool_defs or None,
-            stream=use_stream,
             max_tokens=worker_cfg.max_output_tokens,
             extra_body=extra_body,
         )
-        call = (
-            complete_streamed(provider, request)
-            if use_stream
-            else provider.chat_completion(request)
+        resp = await unless_stopped(
+            helper_reply(provider, request, runtime.config.provider_retry, session_id=parent.id),
+            [parent],
         )
-        resp = await unless_stopped(call, [parent])
         if resp is None:
             return stop(
                 "parent cancelled" if parent.cancel_requested else "parent stopped the turn"
@@ -769,7 +765,7 @@ async def _child_loop(
             await progress(cost)
 
         tool_calls = resp.message.tool_calls or []
-        content = resp.message.content or ""
+        content = content_as_text(resp.message.content)
         if content.strip():
             # A reply that goes on from a cut one makes one report with it.
             last_text = f"{cut_text}\n{content}" if cut_text else content

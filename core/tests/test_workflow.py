@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -19,7 +19,7 @@ from tstd.boundary_config import CapsSection
 from tstd.config import WorkflowConfig
 from tstd.mock import MockProvider, Script
 from tstd.policy import ApprovalOutcome
-from tstd.provider import ChatCompletionRequest, ChatCompletionResponse, ProviderError
+from tstd.provider import ChatCompletionRequest, ProviderError, StreamChunk
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.tools import create_registry
@@ -62,9 +62,9 @@ class _Provider:
         self.peak = 0
         self._open = asyncio.Event()
 
-    async def chat_completion(
+    async def chat_completion_stream(
         self, request: ChatCompletionRequest
-    ) -> ChatCompletionResponse | ProviderError:
+    ) -> AsyncIterator[StreamChunk | ProviderError]:
         self.calls.append(request)
         self.in_flight += 1
         self.peak = max(self.peak, self.in_flight)
@@ -78,7 +78,8 @@ class _Provider:
                 await self.hold.wait()
             await asyncio.sleep(self.delay(request) if self.delay else 0.01)
             script = self.answer(request)
-            return await MockProvider(default=script).chat_completion(request)
+            async for chunk in MockProvider(default=script).chat_completion_stream(request):
+                yield chunk
         finally:
             self.in_flight -= 1
             self.finished.append(_task_of(request))

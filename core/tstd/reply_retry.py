@@ -27,6 +27,9 @@ kept, and the model gets one more call to go on from it, at the larger cap
 when the window has room (:func:`goes_on`). A reply cut again right after
 that is the turn's reply.
 
+A helper's reply follows the same rule (:func:`asked_again`, TD-5515) in
+tools/delegate_reply.py; none of it is on screen, so nothing is withdrawn.
+
 The off-turn calls (the work check, memory distill) never come here and
 keep TD-5146's rule: a timeout, a stall included, is returned, not resent.
 """
@@ -234,6 +237,34 @@ def refused_before_output(result: StreamResult, session: Session) -> bool:
     return result.failed and not result.began and not result.retryable and not _stopping(session)
 
 
+def asked_again(
+    code: str | None, *, began: bool, resendable: bool, retried: int, allowed: int
+) -> bool:
+    """Whether a reply that broke partway is asked for again (a turn's or a helper's).
+
+    *retried* counts this call's repeats so far, whatever the cause;
+    *allowed* is :func:`stall_retries`. A call that failed before any output
+    is the provider's to retry, and it has.
+    """
+    if not began:
+        return False
+    if code == CUT_OFF_CODE:
+        return resendable and retried < cut_off_retries(allowed)
+    return code in WITHDRAWN_CODES and retried < allowed
+
+
+def resend_delay(retried: int, retry: ProviderRetryConfig) -> float:
+    """Seconds to wait before the *retried*-th repeat of a broken reply."""
+    return retry_delay(
+        retried,
+        RetryConfig(
+            max_retries=retry.max_retries,
+            initial_delay=retry.initial_delay,
+            max_delay=retry.max_delay,
+        ),
+    )
+
+
 def _withdrawable(
     result: StreamResult, session: Session, retried: int, allowed: int, guard_retries: int = 0
 ) -> bool:
@@ -241,13 +272,12 @@ def _withdrawable(
         return False
     if result.failed and result.error_code == GUARDED_CODE:
         return retried < guard_retries
-    if result.failed and result.error_code == CUT_OFF_CODE:
-        return result.began and result.resendable and retried < cut_off_retries(allowed)
-    return (
-        result.failed
-        and result.began
-        and result.error_code in WITHDRAWN_CODES
-        and retried < allowed
+    return result.failed and asked_again(
+        result.error_code,
+        began=result.began,
+        resendable=result.resendable,
+        retried=retried,
+        allowed=allowed,
     )
 
 
@@ -315,14 +345,7 @@ async def stream_reply(
             return result
         await _retract(session, response_id, result.error_code or "stream_stalled")
         retried += 1
-        delay = retry_delay(
-            retried,
-            RetryConfig(
-                max_retries=retry.max_retries,
-                initial_delay=retry.initial_delay,
-                max_delay=retry.max_delay,
-            ),
-        )
+        delay = resend_delay(retried, retry)
         log.warning(
             "reply withdrawn after a stall or cut-off, asking again",
             extra={
