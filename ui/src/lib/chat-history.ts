@@ -16,10 +16,11 @@ function noticeRow(id: string, notice: NoticeKind, text = "", foldedTurns?: numb
 }
 
 /** The window about to replay does not reach back to the chat's start. In an
- *  empty pane, say so; a history that arrives next takes the line's place. */
+ *  empty pane, say so; a history that arrives next takes the line's place.
+ *  A message sent before any of it came (TD-5511) does not count. */
 export function noteTrimmed(state: ChatState, allocateId: () => string): void {
-  if (state.messages.length > 0) return;
-  state.messages.push(noticeRow(allocateId(), "trimmed"));
+  if (state.messages.some((m) => !unconfirmed(m))) return;
+  state.messages.unshift(noticeRow(allocateId(), "trimmed"));
 }
 
 /** Rows from the saved conversation, ahead of the replay. Only into a pane
@@ -32,16 +33,18 @@ export function applyHistory(
   event: ConversationHistory,
   allocateId: () => string,
 ): void {
-  if (state.messages.some((m) => m.role !== "notice")) return;
+  if (state.messages.some((m) => m.role !== "notice" && !unconfirmed(m))) return;
+  const sent = state.messages.filter(unconfirmed);
   state.userTurnBase = event.user_turns;
   if (event.user_turns === null) {
-    if (state.messages.length === 0) state.messages.push(noticeRow(allocateId(), "trimmed"));
+    noteTrimmed(state, allocateId);
     return;
   }
   const rows: ChatMessage[] = [];
   if (event.truncated) rows.push(noticeRow(allocateId(), "truncated"));
   for (const message of event.messages) rows.push(historyRow(message, allocateId()));
-  state.messages = rows;
+  state.messages = [...rows, ...sent];
+  numberUnconfirmed(state);
 }
 
 // Rows from the saved conversation carry no time: it keeps none, and the

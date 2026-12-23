@@ -352,7 +352,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A Send now row waiting for this (TD-5112) leaves the queue strip; its
       // row lands below, where the model read it.
       const steered = sentText === null ? undefined : ctx.queue.settle(sentText);
-      ctx.delivery.turnBegan(event.turn_id, shown, eventMs(event));
+      const meant = ctx.delivery.turnBegan(event.turn_id, shown, eventMs(event));
       const already = state.messages.find(
         (m) => m.role === "user" && m.turnId === event.turn_id,
       );
@@ -366,9 +366,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
-      const own = state.messages.findIndex((m) => m.sentId === event.turn_id);
+      // An engine that names no ids has only the words to go by, and one that
+      // never says when its replay ends has them for `turnBegan` to match.
+      const byText = !ctx.delivery.knowsIds();
+      const own = state.messages.findIndex(
+        (m) =>
+          unconfirmed(m) &&
+          (m.sentId === event.turn_id ||
+            (byText &&
+              (m.sentId === meant?.id || (state.caughtUp && (m.text === shown || m.text === sentText))))),
+      );
+      const chips = steered === undefined ? turnChips(event.attachments) : toChips(steered.attachments);
+      const told = { text: shown, at: eventMs(event), attachments: chips.length === 0 ? undefined : chips };
       if (own >= 0) {
         const [row] = state.messages.splice(own, 1);
+        if (row.sentId !== event.turn_id) ctx.delivery.takenByWords(event.turn_id, told);
         row.turnId = event.turn_id;
         row.userIndex = nextUserIndex(state);
         state.messages.push(row);
@@ -386,20 +398,29 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         (last.text === shown || (sentText !== null && last.text === sentText))
       ) {
         // A row an edit or a restore made has the engine's number already.
-        if (unconfirmed(last)) last.userIndex = nextUserIndex(state);
+        if (unconfirmed(last)) {
+          last.userIndex = nextUserIndex(state);
+          ctx.delivery.takenByWords(event.turn_id, told);
+        }
         last.turnId = event.turn_id;
         return;
       }
       const userIndex = nextUserIndex(state);
-      const chips = steered === undefined ? turnChips(event.attachments) : toChips(steered.attachments);
+      // An engine from before 0.5.8 says neither what was typed nor which
+      // files came with it, but has them, by name, in the words: ours reads
+      // as it was sent. On a later one such a turn had no files.
+      const files = meant?.files ?? [];
+      const folded = files.length > 0 && files.every((f) => event.content.includes(f.name));
+      const plain = byText && steered === undefined && event.typed == null && folded;
+      if (plain) ctx.delivery.takenByWords(event.turn_id, told);
       state.messages.push({
         id: ctx.allocateId(),
         role: "user",
+        ...told,
         // Our own steer reads as typed, with its chips, as an echo would.
-        text: steered?.text ?? shown,
+        ...(steered !== undefined && { text: steered.text }),
+        ...(plain && meant !== undefined && { text: meant.text, attachments: [...meant.files] }),
         complete: true,
-        at: eventMs(event),
-        attachments: chips.length === 0 ? undefined : chips,
         userIndex,
         siblingIndex: 0,
         siblingCount: 1,
@@ -412,7 +433,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       const held = applyHeldList(state, ctx.sending, event);
       for (const sent of held) ctx.queue.settle(sent);
-      for (const row of event.messages) ctx.delivery.confirmed(row.queued_id);
+      for (const row of event.messages) ctx.delivery.heldThere(row.queued_id);
       // It waits for the person's Send now, so no turn is coming (TD-5508).
       if (held.length > 0 && !isLive(state)) wait.end();
       return;

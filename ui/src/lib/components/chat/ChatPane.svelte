@@ -27,6 +27,7 @@
 		teardownChat,
 	} from "../../chat-store.svelte.js";
 	import { undeliveredLine } from "../../chat-delivery";
+	import { isChatOpening } from "../../chat-opening.svelte.js";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
 	import { localWorkspacePath, session, setPlan } from "../../session-status.svelte.js";
@@ -173,7 +174,12 @@
 	     light and dust (TD-1750), the veil behind the text, click ripples. -->
 	<BackgroundHost layer="chat" />
 	<div class="column">
-		{#if chat.messages.length === 0}
+		{#if isChatOpening(chat.sessionId)}
+			<!-- TD-5511: the chat's log is still arriving. It is drawn once, at
+			     its latest message; the words are for a wait long enough to
+			     notice. -->
+			<div class="opening" aria-busy="true"><p>Opening this chat…</p></div>
+		{:else if chat.messages.length === 0}
 			<div class="empty" aria-label="Getting started">
 				<div class="hello">
 					<!-- TD-5190: keyed on the session so every new chat gets the
@@ -328,6 +334,27 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+	}
+
+	.opening {
+		flex: 1;
+		min-height: 0;
+		display: grid;
+		place-items: center;
+	}
+
+	/* Most chats open before this shows. */
+	.opening p {
+		margin: 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+		animation: opening-note var(--dur-enter) var(--ease-out) 600ms backwards;
+	}
+
+	@keyframes opening-note {
+		from {
+			opacity: 0;
+		}
 	}
 
 	.greeting {

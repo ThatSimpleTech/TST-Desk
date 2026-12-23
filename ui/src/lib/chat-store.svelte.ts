@@ -10,6 +10,7 @@ import {
   detachFromSession,
   onConnectionState,
   onDaemonEvent,
+  onHeldReplay,
   onResume,
   resendToDaemon,
   sendToDaemon,
@@ -67,6 +68,7 @@ const store = createChatStore(
 let unsubscribe: (() => void) | null = null;
 let unsubscribeResume: (() => void) | null = null;
 let unsubscribeState: (() => void) | null = null;
+let unsubscribeReplay: (() => void) | null = null;
 
 /** localStorage tells every window but the one that wrote (TD-5508). */
 function onStorage(event: StorageEvent): void {
@@ -78,6 +80,7 @@ function onStorage(event: StorageEvent): void {
 export function initChat(): void {
   if (unsubscribe !== null) return;
   unsubscribe = onDaemonEvent((event) => store.applyEvent(event));
+  unsubscribeReplay = onHeldReplay(store.heldReplay);
   // TD-1716: the first-token watchdog is a timer, and a suspended webview's
   // timers do not fire — so the wait is re-judged from the clock on resume.
   unsubscribeResume = onResume(() => store.resume());
@@ -99,6 +102,8 @@ export function teardownChat(): void {
   unsubscribeResume = null;
   unsubscribeState?.();
   unsubscribeState = null;
+  unsubscribeReplay?.();
+  unsubscribeReplay = null;
   window.removeEventListener("storage", onStorage);
   store.dispose();
 }

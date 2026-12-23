@@ -17,6 +17,8 @@
 
 import type { ClientMessageUnion, DaemonEventUnion, SetPlan, UserMessage } from "./protocol";
 import { ProtocolClient, type ConnectionState, type DaemonInfo, type SocketLike } from "./client";
+import { createReplayHold } from "./replay-hold";
+import { asReplay, setChatOpening } from "./chat-opening.svelte.js";
 import { bindClient, ingestEvent, resetSession } from "./session-status.svelte.js";
 import { watchResume } from "./resume";
 import { isTauri } from "./open-file";
@@ -45,7 +47,7 @@ import {
 } from "./phone-pairing";
 import { StoreRetry, UnreachableWatch } from "./remote-watch";
 import { UNREACHABLE_AFTER_MS } from "./connection-banner";
-import { noteHandshake } from "./hub.svelte.js";
+import { hub, noteHandshake } from "./hub.svelte.js";
 import { refusedForBridged } from "./bridged-id";
 
 export { remoteAttach } from "./remote-attach.svelte.js";
@@ -111,11 +113,42 @@ const stateSubs = new Set<(state: ConnectionState) => void>();
 const resumeSubs = new Set<() => void>();
 let stopResumeWatch: (() => void) | null = null;
 
+/** Hand one event to every store, in receive order. */
+function fanOut(event: DaemonEventUnion): void {
+  lastEvent.event = event;
+  for (const sub of eventSubs) sub(event);
+  ingestEvent(event); // wire the session reducer (TD-1006)
+  notifyEvent(event); // turn failures / pauses / errors into notices (TD-1008)
+}
+
+// Around a held replay (TD-5511): the chat store has rows of its own to keep
+// out of its way.
+const replaySubs = new Set<(sessionId: string, stage: "start" | "end") => void>();
+
+// TD-5511: a chat being opened arrives whole, not event by event.
+const replayHold = createReplayHold({
+  deliver: (event) => asReplay(() => fanOut(event)),
+  onOpening: setChatOpening,
+  onReplay: (sessionId, stage) => {
+    for (const sub of replaySubs) sub(sessionId, stage);
+  },
+  engineAnnounces: () => hub.messageIds, // from 0.5.18 on; replay_done is older
+});
+
 /** Subscribe to every validated daemon event. Returns an unsubscribe fn. */
 export function onDaemonEvent(handler: (event: DaemonEventUnion) => void): () => void {
   eventSubs.add(handler);
   return () => {
     eventSubs.delete(handler);
+  };
+}
+
+/** Subscribe to a chat's held replay being handed on: just before its first
+ *  event and just after its last. Returns an unsubscribe fn. */
+export function onHeldReplay(handler: (sessionId: string, stage: "start" | "end") => void): () => void {
+  replaySubs.add(handler);
+  return () => {
+    replaySubs.delete(handler);
   };
 }
 
@@ -162,10 +195,14 @@ export function resendToDaemon(msg: UserMessage | SetPlan): boolean {
 
 /** Attach/detach a session's event stream on the shared connection. */
 export function attachToSession(sessionId: string): void {
+  // TD-5511: from its first event, a chat's log is held until it is all here.
+  // A chat this window already follows only gets what it is missing.
+  if (client !== null && client.lastSeq(sessionId) === 0) replayHold.begin(sessionId);
   client?.attach(sessionId);
 }
 
 export function detachFromSession(sessionId: string): void {
+  replayHold.drop(sessionId);
   client?.detach(sessionId);
 }
 
@@ -440,16 +477,18 @@ function makeClient(): void {
           remoteAttach.note = event.message;
           return;
         }
-        lastEvent.event = event;
-        for (const sub of eventSubs) sub(event);
-        ingestEvent(event); // wire the session reducer (TD-1006)
-        notifyEvent(event); // turn failures / pauses / errors into notices (TD-1008)
+        if (!replayHold.take(event)) fanOut(event);
       },
       onHandshake(ack) {
         noteHandshake(ack); // before "connected", so stores see who answered (TD-5015)
       },
+      onLeftover() {
+        replayHold.busy();
+      },
       onStateChange(state) {
         ws.state = state;
+        replayHold.connected(state === "connected");
+        if (state === "stopped") replayHold.stopped();
         syncRemoteDaemonMirror(state);
         if (!isTauri()) watchRemoteState(state);
         for (const sub of stateSubs) sub(state);
@@ -513,6 +552,7 @@ export async function connect(): Promise<void> {
 export function disconnect(): void {
   client?.stop();
   client = null;
+  replayHold.clear();
   bindClient(null);
   resetSession();
   clearNotifications();
