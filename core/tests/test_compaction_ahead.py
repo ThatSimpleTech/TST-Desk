@@ -51,7 +51,7 @@ from tstd.daemon import Daemon
 from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
 from tstd.prompt_images import cap_prompt_images
-from tstd.protocol import ContextCompacted, TurnComplete, UserTurn
+from tstd.protocol import AssistantDelta, ContextCompacted, TurnComplete, UserTurn
 from tstd.provider import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -767,6 +767,25 @@ async def test_stop_ends_a_compact_whose_summary_is_connecting() -> None:
         gc.collect()  # here, not in a later test
 
 
+@pytest.mark.parametrize("chars", [800, 40])
+@pytest.mark.parametrize("guidance", ["", "keep the file names"])
+async def test_the_end_of_a_turn_leaves_a_compact_its_summary(chars: int, guidance: str) -> None:
+    """The loop can come round again meanwhile: a review ends, a hook refuses a message."""
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    messages = [*conversation(1, chars=chars), ChatMessage(role="user", content="and now?")]
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    done = answered(messages)
+    asked = asyncio.create_task(helper.summarize(done[1:3], guidance))
+    await spin()
+    helper.turn_over(done)
+    await spin()
+    worker.gate.set()
+    assert await asyncio.wait_for(asked, 2) == GOOD
+    assert len(worker.requests) == 1
+
+
 async def test_a_preset_switch_leaves_a_compact_its_summary() -> None:
     worker = FakeWorker()
     worker.gate = asyncio.Event()
@@ -818,12 +837,16 @@ async def test_a_summary_left_by_stop_is_not_joined_by_another() -> None:
 class OneModel(MockProvider):
     """One model that answers turns and writes summaries, and takes a while.
 
+    Another *brain* answers the turns when a test names one.
+
     ``order`` is every call by kind; ``beside`` is each call that started
     while another was still running.
     """
 
-    def __init__(self, answers: list[Script], summary_seconds: float = 0.0) -> None:
-        super().__init__(sequences={"test-worker": answers})
+    def __init__(
+        self, answers: list[Script], summary_seconds: float = 0.0, brain: str = "test-worker"
+    ) -> None:
+        super().__init__(sequences={brain: answers})
         self.summary_seconds = summary_seconds
         self.order: list[str] = []
         self.running: list[str] = []
@@ -1002,19 +1025,23 @@ async def test_a_summary_that_ends_with_the_turn_leaves_the_turn_its_calls(tmp_p
     await writer.close()
 
 
+@pytest.mark.parametrize("set_back", [False, True])
 async def test_a_turn_cut_by_a_restart_does_not_report_the_summary_before_it(
-    tmp_path: Path,
+    tmp_path: Path, set_back: bool
 ) -> None:
+    """Also when the clock was set back while the turn ran."""
+    called = 1450.0 if set_back else 1600.0
     data, workspace = tmp_path / "data", tmp_path / "ws"
     data.mkdir()
     workspace.mkdir()
     await _seed_cut_turn(data, workspace)
     log = SessionPersist(data)
     log.append_event(SID, UserTurn(session_id=SID, turn_id="t2", content="b", seq=5, ts=1500.0))
+    log.append_event(SID, AssistantDelta(session_id=SID, delta="B", seq=6, ts=called - 1))
     store = AuditStore(data / "audit.db")
     store.append_session(SID, str(workspace), started_at=1000.0)
     store.append_model_call(SID, None, "worker", "m", 900, 0, 100, 0.25, ts=1400.0)
-    store.append_model_call(SID, None, "brain", "m", 1800, 0, 200, 0.5, ts=1600.0)
+    store.append_model_call(SID, None, "brain", "m", 1800, 0, 200, 0.5, ts=called)
     store.close()
     daemon = Daemon(data_dir=data, provider=MockProvider(default=Script(kind="stream")))
     daemon._audit_writer = AuditWriter(daemon._open_audit())
@@ -1107,6 +1134,39 @@ async def test_the_loop_keeps_the_summary_that_stop_left_running(tmp_path: Path)
     assert helper is not None
     assert mock.order.count("summary") == 1
     assert [ahead.task.result() for ahead in helper._ahead.values()] == [GOOD]
+    await runner.cancel()
+
+
+@pytest.mark.parametrize("one", [True, False])
+async def test_the_loop_has_the_next_summary_ready_after_a_stop(tmp_path: Path, one: bool) -> None:
+    """The next turn folds one turn more than the stopped one did."""
+    reply = Script(kind="stream", content=pad("reply", 200))
+    mock = OneModel([reply] * 4, summary_seconds=0.6)
+    config = one_model_config(background_percent=50)
+    if not one:
+        mock = OneModel([reply] * 4, summary_seconds=0.6, brain="test-brain")
+        config = tiny_config(context_window=600).model_copy(
+            update={"compaction": CompactionConfig(summary="model", background_percent=50)}
+        )
+    session, runner = await _start(tmp_path, mock, config, prompt_assembler=assembler(tmp_path))
+    for i in (1, 2):
+        await session.add_user_message(pad(f"turn{i}", 800))
+        await wait_for_turn(session, i)
+    helper = session.compaction_summarizer
+    assert helper is not None
+    helper.close()  # as after a restart: nothing is ready
+    await session.add_user_message(pad("turn3", 800))
+    await _until(lambda: helper._awaited is not None, "a compaction")
+    await asyncio.sleep(0.1)
+    await session.stop_turn()
+    await wait_for_turn(session, 3)
+    await asyncio.sleep(0.1)
+    await _until(lambda: not mock.running and not helper._writing.locked(), "the summaries")
+    mock.order.append("turn4")
+    await session.add_user_message(pad("turn4", 800))
+    await wait_for_turn(session, 4)
+    assert mock.order[mock.order.index("turn4") + 1] == "answer"
+    assert folds(session)
     await runner.cancel()
 
 

@@ -344,9 +344,11 @@ class CompactionSummarizer:
         *more_waiting*: a message that starts the next turn right away
         goes first. One that is ready or still being written stays when the
         next turn can fold it, and one that failed is written again.
+        Nothing happens while a ``/compact`` waits for its summary: that is
+        about to change what the next turn folds.
         """
         self._new_turn = True
-        if more_waiting or self._fit is None:
+        if more_waiting or self._fit is None or self._awaited is not None:
             return
         folds = self._next_folds(list(conversation), self._fit)
         wanted = {_fingerprint(dropped, ""): dropped for dropped in folds}
@@ -478,6 +480,8 @@ class CompactionSummarizer:
         tier: TierConfig,
         counter: TokenCounter,
         tools: Sequence[ToolDefinition] | None,
+        *,
+        stopping: bool = False,
     ) -> bool:
         """Start writing the next compaction's summaries if it is near.
 
@@ -495,12 +499,13 @@ class CompactionSummarizer:
         model on the same server (TD-5512), nothing is started here and
         whatever is still being written stops: :meth:`turn_over` writes
         what the next turn needs. One that failed is tried again once the
-        turn it failed in is over, not at every step of it.
+        turn it failed in is over, not at every step of it. A turn that is
+        *stopping* sends no request for a summary to be in the way of.
         """
         one_model = _one_model(tier, self.worker)
         self._fit = None
         for key, ahead in list(self._ahead.items()):
-            if one_model and not ahead.task.done():
+            if one_model and not stopping and not ahead.task.done():
                 self._ahead.pop(key).stop()
             elif self._new_turn and ahead.failed:
                 del self._ahead[key]

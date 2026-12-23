@@ -6725,12 +6725,13 @@ class Daemon:
         repaired conversation both reach disk.
         """
         tier = sess.router.active_tier if sess.router is not None else "brain"
-        began = [
-            event.ts or 0.0
-            for event in sess.event_log.all_events
-            if isinstance(event, UserTurn) and event.steer is None
-        ]
-        cost, tokens = await self._cut_turn_spend(sess.id, since=began[-1] if began else 0.0)
+        began: float | None = None
+        for event in sess.event_log.all_events:
+            if isinstance(event, UserTurn) and event.steer is None:
+                began = event.ts or 0.0
+            elif began is not None:
+                began = min(began, event.ts or 0.0)  # the clock can be set back in a turn
+        cost, tokens = await self._cut_turn_spend(sess.id, since=began or 0.0)
         await sess.event_log.add(
             TurnComplete(
                 session_id=sess.id,

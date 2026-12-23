@@ -16871,10 +16871,10 @@ if it were ready, so the compaction that needed it did not ask again.
 - [x] On any setup the summaries are written one at a time, one that Stop or a compaction left running included
 - [x] After a long task that the next turn folds whole, the summary covers that task too
 - [x] A preset switch while `/compact` runs leaves it its summary
-- [x] Stop during a compaction leaves the summary it waited for running, and it is not asked for twice
+- [x] Stop during a compaction leaves the summary it waited for running when the next turn can use it, and it is not asked for twice; otherwise the one the next turn needs is written
 - [x] A message that needs no answer, such as `/goal`, does not leave the next compaction without its summary
 - [x] An image left out of a later request does not make a ready summary useless
-- [x] What a summary written between turns cost is in the audit log at once, and is not counted as a turn's
+- [x] What a summary that ends between turns cost is in the audit log at once, and is not counted as a turn's; one that ends after the next message has come is recorded with that turn
 - [x] Waiting for another summary, or for a `model_concurrency` slot, does not use up `summary_timeout_seconds`
 - [x] A summary that failed or timed out is tried again after the turn or in the next one, or by the compaction that needs it, not at every step
 - [x] A summary that times out or is stopped closes its connection, also before the first byte of the answer
