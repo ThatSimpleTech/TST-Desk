@@ -16872,7 +16872,7 @@ if it were ready, so the compaction that needed it did not ask again.
 - [x] A message already waiting in the queue goes before the summary
 - [x] A compaction that needs a summary at once has it written at once, not behind another
 - [x] On any setup the summaries are written one at a time, one that Stop or a compaction left running included
-- [x] After a long task that the next turn folds whole, the summary covers that task too
+- [x] When the summaries wait for the end of the turn, one after a long task that the next turn folds whole covers that task too
 - [x] A preset switch while `/compact` runs leaves it its summary
 - [x] Stop during a compaction leaves the summary it waited for running when the next turn can use it, and it is not asked for twice; otherwise the one the next turn needs is written
 - [x] A message that needs no answer, such as `/goal`, does not leave the next compaction without its summary
@@ -16888,17 +16888,18 @@ if it were ready, so the compaction that needed it did not ask again.
 - [x] A worker on another server or port, or another model, still writes while the other tier answers
 
 The same model is the same name at the same scheme, host and port; `localhost` and `127.0.0.1` are
-one host. Nothing is started between the steps of a turn: the next step would stop it a moment later,
-and on a server with one slot it would push the chat's own prompt out of the cache each time. The
-price is that a compaction whose summary is not ready waits for it, where before it could find it
-ready, at the cost of every step before it. That happens when the turn before ended under
+one host. Nothing is started between the steps of a turn: the next step would stop it a moment
+later, and on a server with one slot it would push the chat's own prompt out of the cache each time.
+The price is that a compaction whose summary is not ready waits for it, where before it could find
+it ready, at the cost of every step before it. That happens when the turn before ended under
 `background_percent`, when a quick follow-up stopped its summary, when one long turn reaches the
-budget a second time, or when `/compact` follows a task that was over the budget by itself. A
-person's own server at an `https` address with a public name looks like a hosted service, so there
-the summaries still run beside the answer unless `background_percent` is 0. On a server with one slot the
-summary after a turn can still push the prompt out of the cache, once a turn. Two things can still
-share a server with the answer: a worker that is another model there, and another chat.
-`model_concurrency` queues both. A stopped summary costs nothing more only if the server ends a
-request whose caller has hung up.
+budget a second time, when the next turn folds a long task differently than its end suggested, or
+when `/compact` follows a task that was over the budget by itself. Writing one at a time can cost a
+hosted service one summary of waiting after a quick reply. A person's own server at an `https`
+address with a public name looks like a hosted service, so there the summaries still run beside the
+answer unless `background_percent` is 0. On a server with one slot the summary after a turn can
+still push the prompt out of the cache, once a turn. Two things can still share a server with the
+answer: a worker that is another model there, and another chat. `model_concurrency` queues both. A
+stopped summary costs nothing more only if the server ends a request whose caller has hung up.
 
 **Size:** 3 · **Status:** In review

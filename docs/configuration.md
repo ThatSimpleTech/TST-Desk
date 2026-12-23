@@ -1070,37 +1070,42 @@ message; `/compact` and "Summarize from here" do the same on request
   before, so this costs about one worker call per turn. When a compaction
   folds one of those spans, the summary is ready and the turn does not wait
   for the worker. Clearing stale tool results does not count as a change.
-  The spans are written one at a time. When the turn ends, one still being
-  written that the next turn cannot fold is stopped. One that failed is tried
-  again after the turn or in the next one, or by the compaction that needs it.
-  When that try fails too, each summary is asked for once, until the worker
-  writes one again: a compaction that finds its summary failed falls back at
-  once. One that is still being written, or was not started yet, is waited
-  for all the same. `0` turns writing ahead off.
-- **When one model does both.** If the model that answers is also the worker,
-  on one server of your own (the `local` preset's shape), a summary written
-  during the turn would slow the answer down. It is written after the turn
-  instead, while the chat is idle, for what the next turn folds. The next
-  turn's first request stops one that is not finished, and it is written after
-  that turn. A message already waiting in the queue goes first. A compaction
-  that finds no summary ready waits for one: when the turn before ended under
-  `background_percent`, when a quick follow-up stopped its summary, when one
-  long turn reaches the budget a second time, or when `/compact` follows a
-  task that was over the budget by itself. A worker on its own server or port,
-  or another model, writes during the turn as long as the other tier answers.
-  When it takes over the turn itself, its summaries wait for the end of the
-  turn too. The server is the one that is called: a key with a host of its own
-  (`credentials.<id>.base_url`) counts by that host. A hosted service
-  answers calls side by side, so there the summaries are written during the
-  turn as usual. Hosted means an `https` address with a public name. An IP
-  address, a name without a dot, and a name ending in `.local`, `.lan`,
-  `.internal`, `.home.arpa` or `.ts.net` count as your own. If your own server
-  has a public name, `background_percent: 0` keeps summaries away from its
-  answers, and each compaction then waits for its own. On a server with one
-  slot, the summary after a turn can push the chat's prompt out of the cache,
-  so the next answer reads it again; `background_percent: 0` avoids that. All
-  this looks at one chat: to keep other chats' calls apart on the same server,
-  use `model_concurrency` (TD-5512).
+  The spans are written one at a time. So after a quick reply just when the
+  chat first passes `background_percent`, a hosted service can make the next
+  compaction wait up to one summary longer than two at once would. When the
+  turn ends, one still being written that the next turn cannot fold is
+  stopped. One that failed is tried again after the turn or in the next one,
+  or by the compaction that needs it. When that try fails too, each summary
+  is asked for once, until the worker writes one again: a compaction that
+  finds its summary failed falls back at once. One that is still being
+  written, or was not started yet, is waited for all the same. `0` turns
+  writing ahead off.
+- **When one model does both.** If the model that answers is also the
+  worker, on one server of your own (the `local` preset's shape), a summary
+  written during the turn would slow the answer down. It is written after
+  the turn instead, while the chat is idle, for what the next turn folds.
+  The next turn's first request stops one that is not finished, and it is
+  written after that turn. A message already waiting in the queue goes
+  first. A compaction that finds no summary ready waits for one: when the
+  turn before ended under `background_percent`, when a quick follow-up
+  stopped its summary, when one long turn reaches the budget a second time,
+  when the next turn folds a long task differently than its end suggested,
+  or when `/compact` follows a task that was over the budget by itself. A
+  worker on its own server or port, or another model, writes during the turn
+  as long as the other tier answers. When it takes over the turn itself, its
+  summaries wait for the end of the turn too. The server is the one that is
+  called: a key with a host of its own (`credentials.<id>.base_url`) counts
+  by that host. A hosted service answers calls side by side, so there the
+  summaries are written during the turn as usual. Hosted means an `https`
+  address with a public name. An IP address, a name without a dot, and a
+  name ending in `.local`, `.lan`, `.internal`, `.home.arpa` or `.ts.net`
+  count as your own. If your own server has a public name,
+  `background_percent: 0` keeps summaries away from its answers, and each
+  compaction then waits for its own. On a server with one slot, the summary
+  after a turn can push the chat's prompt out of the cache, so the next
+  answer reads it again; `background_percent: 0` avoids that. All this looks
+  at one chat: to keep other chats' calls apart on the same server, use
+  `model_concurrency` (TD-5512).
 - **Recent files.** After a compaction, the files read (`fs_read`), written
   (`fs_write`) or edited (`fs_edit`) in the folded turns are read again from
   disk, newest first, and go under the summary, headed

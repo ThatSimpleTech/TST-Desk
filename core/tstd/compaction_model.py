@@ -379,11 +379,12 @@ class CompactionSummarizer:
         """The turn has ended and the chat is idle (TD-5512).
 
         One still being written that the next turn cannot fold is stopped:
-        it would hold up the one that it can. What was held back while the
-        turn ran is written now, and one that failed is written again,
-        unless *more_waiting*: a message that starts the next turn right
-        away goes first. Nothing happens while a ``/compact`` waits for its
-        summary: that is about to change what the next turn folds.
+        it would hold up the one that it can. Where summaries are held back
+        while a turn runs, they are written now, one that failed included;
+        elsewhere the next turn asks for them. Nothing happens when
+        *more_waiting*, a message that starts the next turn right away, or
+        while a ``/compact`` waits for its summary: that is about to change
+        what the next turn folds.
         """
         self._new_turn = True
         fit = self._fit
