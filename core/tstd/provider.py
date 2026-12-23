@@ -994,18 +994,22 @@ class StreamingClient(Protocol):
 async def complete_streamed(
     provider: StreamingClient,
     request: ChatCompletionRequest,
+    *,
+    needs_finish: bool = True,
 ) -> ChatCompletionResponse | ProviderError:
     """One completion over the streaming wire, folded into a response (TD-5146).
 
-    For calls that want one answer rather than deltas: the work check and
-    memory distill. A non-streamed request whose client hangs up keeps
-    generating behind LiteLLM and holds a server slot; a streamed one is
-    cancelled upstream within about a second. Streaming also makes the
-    read timeout a gap between chunks instead of a cap on the whole answer.
+    For calls that want one answer rather than deltas: the work check,
+    memory distill, a helper's reply (TD-5515). A non-streamed request
+    whose client hangs up keeps generating behind LiteLLM and holds a
+    server slot; a streamed one is cancelled upstream within about a
+    second. Streaming also makes the read timeout a gap between chunks
+    instead of a cap on the whole answer. *needs_finish* is
+    :func:`collect_stream`'s.
     """
     stream = provider.chat_completion_stream(replace(request, stream=True))
     try:
-        return await collect_stream(stream, model=request.model)
+        return await collect_stream(stream, model=request.model, needs_finish=needs_finish)
     finally:
         # Close it on an early return too; an abandoned generator is
         # otherwise closed only when it is collected.
@@ -1016,6 +1020,7 @@ async def collect_stream(
     stream: AsyncIterator[StreamChunk | ProviderError],
     *,
     model: str,
+    needs_finish: bool = True,
 ) -> ChatCompletionResponse | ProviderError:
     """Fold a chunk stream into one response. The first error is returned.
 
@@ -1024,7 +1029,10 @@ async def collect_stream(
     ends without a finish reason was cut off, so it is an error, not a
     short answer: LiteLLM reports an upstream failure partway through as
     an in-band ``error`` event and then ends the body, and the partial
-    text would otherwise read as a verdict.
+    text would otherwise read as a verdict. With *needs_finish* false a
+    stream that ended without an error is whole, as it is for a turn's
+    reply: some servers leave the finish reason off and send ``[DONE]``,
+    and :class:`ProviderClient` reports a body that ends with neither.
     """
     response_id = ""
     content: list[str] = []
@@ -1061,7 +1069,7 @@ async def collect_stream(
             message="The provider closed the stream without sending anything.",
             retryable=False,
         )
-    if finish_reason is None:
+    if finish_reason is None and needs_finish:
         return ProviderError(
             code="stream_interrupted",
             message="The stream ended before the answer finished; the partial "
@@ -1781,7 +1789,8 @@ class ProviderClient:
         ``provider_retry``.  Part of a reply shown: not retryable here,
         because a second attempt would repeat text the window already has.
         The turn withdraws that text and asks once more itself (TD-5159,
-        reply_retry.py); the off-turn calls return it.
+        reply_retry.py), and so does a helper (TD-5515); the off-turn calls
+        return it.
         """
         if past_total:
             what = f"The reply took longer than total_timeout ({self.timeout.total:g} s)."
@@ -2163,9 +2172,10 @@ class ProviderClient:
 
         # Parse tool call deltas
         tool_calls = None
-        if "tool_calls" in delta_data:
+        # Some servers send the fields they leave unset as null (TD-5515).
+        if parts := delta_data.get("tool_calls"):
             tool_calls = []
-            for tc in delta_data["tool_calls"]:
+            for tc in parts:
                 tc_delta = DeltaToolCall(
                     index=tc.get("index", 0),
                     id=tc.get("id"),

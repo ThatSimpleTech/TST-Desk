@@ -23293,3 +23293,18 @@ their question. Moving each question's own instructions there was the other choi
 stay whole in the user message, so a model gets the same question text as before, and the start of
 the prompt is the same bytes on every check. A hosted judgment connector builds its own request and
 is not touched.
+
+## 2026-12-23 — TD-5515: a helper's reply is always streamed (Class B)
+
+**Decision:** the non-streamed path for helpers is gone. Asking the provider whether it can stream
+was the other choice. That question is what failed: the wrapper could, the check said no, and the
+helper fell back without a word. A provider that cannot stream is now an error.
+
+**Decision:** a reply that breaks partway is asked for again by the rule a turn's reply follows,
+with the same allowances and waits. Before, a helper asked again up to `max_retries` times, whatever
+went wrong. A failure before the first piece still gets those retries. A reply cut by `total_timeout`
+after output began is no longer asked for again, as in a turn.
+
+**Decision:** a helper accepts a reply that ends with `[DONE]` and no `finish_reason`, as a turn
+does. The work check, consult, web extract, summaries and memory distill still refuse one: they act
+on the reply as a verdict or store it, and half of one would pass for the whole.

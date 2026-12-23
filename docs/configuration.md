@@ -1772,6 +1772,15 @@ withdrawn text above the retried reply; `tst run --output text` has
 already printed it, so it writes a note to stderr, and `--output json`,
 scheduled-run receipts and mailed replies leave it out.
 
+A delegated worker's reply (`delegate`, and every `workflow` task and its
+check) is streamed too, so `read_timeout` and `stream_idle_timeout` limit
+the silences in it, whichever is shorter, and neither caps the whole
+answer (TD-5515). It is asked again by the same rules: up to twice after
+a cut-off, once after a stall, not at all with `max_retries: 0`. None of
+it was on screen, so nothing is withdrawn; the partial text is dropped.
+When the last ask breaks as well, the worker stops and its report gives
+the error. Stop ends the worker during the wait too.
+
 A reply that ends at the tier's `max_output_tokens` with only thinking
 is withdrawn the same way and asked once more with a larger cap, with no
 wait and on its own allowance of one per model call (TD-5233; see "A
@@ -3073,7 +3082,7 @@ for a session with the `set_tier` message.
 | `connect_timeout` | float > 0 | `30` | Seconds to open the connection to `base_url`. |
 | `read_timeout` | float > 0 | `120` | Longest wait for any bytes from the server, the response headers included. A local model reading a long prompt sends nothing until its first token, so this is the knob for slow prefill — see §3.5. |
 | `total_timeout` | float > 0 or `null` | `null` | Wall-clock cap on one attempt, streaming included. `null` means no cap. A stream cut by it after output began is not retried. Before TD-5106 the client had a field named "total" set to 180; it was only the wait for a free pooled connection and never bounded a request. That wait stays 180 s and is not a key. |
-| `stream_idle_timeout` | float > 0 or `null` | `300` | Aborts a stream that sends no usable chunk for this long. SSE keep-alive comments (`: ping`) do not count, so a server that only pings is caught; `read_timeout` alone never catches it. A stall before any output is retried under `provider_retry`. A stall partway through a turn's reply withdraws the partial reply from the window and asks once more (TD-5159, see `provider_retry`), a fresh request whose own stalls before output are retried too; a second stall after output began ends the turn as `stream_stalled`. Reading stops at `data: [DONE]`, so a server that holds the body open after a finished reply is not a stall (TD-5152). A llama.cpp `prompt_progress` event (sent when `extra_body` asks for `return_progress: true`) counts as a sign of life and is never shown (TD-5183, §3.5). `null` turns the watchdog off. |
+| `stream_idle_timeout` | float > 0 or `null` | `300` | Aborts a stream that sends no usable chunk for this long. SSE keep-alive comments (`: ping`) do not count, so a server that only pings is caught; `read_timeout` alone never catches it. A stall before any output is retried under `provider_retry`. A stall partway through a turn's reply withdraws the partial reply from the window and asks once more (TD-5159, see `provider_retry`), a fresh request whose own stalls before output are retried too; a second stall after output began ends the turn as `stream_stalled`. A delegated worker's reply is asked once more the same way (TD-5515). Reading stops at `data: [DONE]`, so a server that holds the body open after a finished reply is not a stall (TD-5152). A llama.cpp `prompt_progress` event (sent when `extra_body` asks for `return_progress: true`) counts as a sign of life and is never shown (TD-5183, §3.5). `null` turns the watchdog off. |
 | `fallbacks` | list of tiers | `[]` | Backup endpoints, tried in order when this tier's own endpoint is down: a refused connection, a 5xx, a rate limit or a stall, once `provider_retry` is spent (TD-5120). Each entry is a whole tier with its own `slug` (required), `base_url`, `credential`, prices, `context_window`, `max_output_tokens` and timeouts; nothing is inherited. Config only — see §3.7. |
 
 **Prices are per million tokens, and they are yours to keep accurate.** They drive the live

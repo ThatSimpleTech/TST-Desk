@@ -16934,3 +16934,21 @@ answered by that assistant, not by the model the preset names.
 answers, and nothing acts on the text of the reply.
 
 **Size:** 1 · **Status:** In review
+
+### TD-5515 — A helper's long answer is not cut off
+
+A helper (`delegate`, `workflow`, a background or named worker) streamed its replies only when it
+was handed a bare provider client. For an endpoint with a key the app hands out a wrapper, so every
+helper call went out non-streamed and `read_timeout` capped the whole answer. A slow local model's
+long answer was thrown away at the timeout and asked for again from the start, up to `max_retries`
+times. A gateway that retries by itself added its own copies of the same request.
+
+- [x] A helper's reply is streamed whatever the provider is wrapped in; a long one needs one request
+- [x] The same holds for `workflow` tasks and their checks
+- [x] A reply that breaks partway is asked for again by the rules of a turn's reply
+- [x] Stop ends a helper at once, during the answer and during the wait between two asks
+- [x] A finished reply that ends with `[DONE]` and no `finish_reason` is kept, as in a turn
+- [x] A streamed piece with `"tool_calls": null` is read, not an error
+- [x] The configuration reference says which timeouts apply to a helper
+
+**Size:** 2 · **Depends on:** TD-5146, TD-5152, TD-5159 · **Status:** In review

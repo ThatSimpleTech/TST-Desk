@@ -473,10 +473,11 @@ async def test_stop_ends_a_delegate_childs_model_call(tmp_path: Path) -> None:
     started = asyncio.Event()
 
     class _Hangs(MockProvider):
-        async def chat_completion(self, request):  # type: ignore[no-untyped-def]
+        async def chat_completion_stream(self, request):  # type: ignore[no-untyped-def]
             self.calls.append(request)
             started.set()
             await asyncio.Event().wait()
+            yield
 
     _bind_runtime(parent, _parent_dispatcher(ws), _Hangs())
     await parent.set_state("running")

@@ -45,8 +45,9 @@ policy:
 class _Recording(_Steps):
     """``_Steps`` that keeps the system prompt of every agent call.
 
-    ``systems`` are the brain's (streamed); ``workers`` are a delegate
-    child's, the only non-streamed call that carries tools.
+    ``systems`` are the brain's; ``workers`` are a delegate child's, told
+    apart by the task its first message gives it. A child's call leaves the
+    steps alone.
     """
 
     def __init__(self, steps: list[Script]) -> None:
@@ -54,14 +55,13 @@ class _Recording(_Steps):
         self.systems: list[str] = []
         self.workers: list[str] = []
 
-    async def chat_completion(self, request: Any) -> Any:
-        if request.tools:
-            self.workers.append(str(request.messages[0].content))
-        return await super().chat_completion(request)
-
     def chat_completion_stream(self, request: Any) -> Any:
-        if request.tools:
-            self.systems.append(str(request.messages[0].content))
+        system = str(request.messages[0].content)
+        if "\n\nTask:\n" in str(request.messages[1].content):
+            self.workers.append(system)
+            self._side_call = True
+        elif request.tools:
+            self.systems.append(system)
         return super().chat_completion_stream(request)
 
 

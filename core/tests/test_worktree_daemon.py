@@ -298,20 +298,19 @@ async def test_a_delegate_child_can_write_by_the_absolute_root_it_is_told(tmp_pa
     parent = _delegate_parent(repo, tmp_path, mock)
 
     class _AbsoluteWriter(MockProvider):
-        async def chat_completion(self, request):  # type: ignore[no-untyped-def]
+        async def chat_completion_stream(self, request):  # type: ignore[no-untyped-def]
             self.calls.append(request)
-            if len(self.calls) > 1:
-                return await MockProvider(
-                    default=Script(kind="text", content="Wrote.")
-                ).chat_completion(request)
-            system = str(request.messages[0].content)
-            root = system.split(WORKSPACE_ROOT_LABEL, 1)[1].split("\n", 1)[0].strip()
-            script = Script(
-                kind="tool_call",
-                tool_name="fs_write",
-                tool_arguments=json.dumps({"path": f"{root}/abs.txt", "content": "abs\n"}),
-            )
-            return await MockProvider(default=script).chat_completion(request)
+            script = Script(kind="text", content="Wrote.")
+            if len(self.calls) == 1:
+                system = str(request.messages[0].content)
+                root = system.split(WORKSPACE_ROOT_LABEL, 1)[1].split("\n", 1)[0].strip()
+                script = Script(
+                    kind="tool_call",
+                    tool_name="fs_write",
+                    tool_arguments=json.dumps({"path": f"{root}/abs.txt", "content": "abs\n"}),
+                )
+            async for chunk in MockProvider(default=script).chat_completion_stream(request):
+                yield chunk
 
     writer = _AbsoluteWriter()
     _bind_runtime(parent, _parent_dispatcher(repo), writer)

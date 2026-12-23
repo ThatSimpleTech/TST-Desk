@@ -245,10 +245,11 @@ def test_the_read_and_stop_tools_are_class_a_only_as_builtins() -> None:
 class _SlowWorker(MockProvider):
     """The child answers only after the parent's next reply is in."""
 
-    async def chat_completion(self, request: ChatCompletionRequest):  # type: ignore[no-untyped-def]
+    async def chat_completion_stream(self, request: ChatCompletionRequest):  # type: ignore[no-untyped-def]
         if request.model == "test-worker":
             await asyncio.sleep(0.4)
-        return await super().chat_completion(request)
+        async for chunk in super().chat_completion_stream(request):
+            yield chunk
 
 
 async def test_the_turn_waits_for_its_worker_and_hears_the_note(tmp_path: Path) -> None:

@@ -346,7 +346,8 @@ async def test_delegate_worker_sends_the_worker_tier(tmp_path: Path) -> None:
         body = call.to_dict()
         _assert_tier_extras(body, _WORKER_MAX, _WORKER_EXTRA)
         assert body["tool_choice"] == "auto"
-        assert "stream" not in body
+        # TD-5515: a helper's answer is always streamed.
+        assert body["stream"] is True
 
 
 async def test_classifier_keeps_its_cap_and_takes_extra_body(tmp_path: Path) -> None:

@@ -456,10 +456,11 @@ async def test_outside_plan_mode_the_default_is_still_the_writing_worker(tmp_pat
 class _DiesOnSecondCall(MockProvider):
     """A worker that reads once, then fails with no ProviderError."""
 
-    async def chat_completion(self, request: Any) -> Any:
+    async def chat_completion_stream(self, request: Any) -> Any:
         if self.calls:
             raise RuntimeError("the assembler blew up")
-        return await super().chat_completion(request)
+        async for chunk in super().chat_completion_stream(request):
+            yield chunk
 
 
 async def test_a_child_that_fails_after_working_keeps_its_transcript(tmp_path: Path) -> None:
