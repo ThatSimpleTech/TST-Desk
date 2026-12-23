@@ -1075,13 +1075,18 @@ message; `/compact` and "Summarize from here" do the same on request
 - **When one model does both.** If the model that answers is also the worker,
   on the same server (the `local` preset's shape), a summary written during
   the turn would slow the answer down. It is written after the turn instead,
-  while the chat is idle, and only for the span the next turn folds. The next
-  turn's first request stops one that is not finished, and it is written after
-  that turn. A message already waiting in the queue goes first. So a
-  compaction in the middle of a long turn, or soon after a quick follow-up,
-  waits for its summary. A worker on its own server or port, or another model,
-  has no such wait. This looks at one chat: to keep other chats' calls apart
-  on the same server, use `model_concurrency` (TD-5512).
+  while the chat is idle, for what the next turn folds. The next turn's first
+  request stops one that is not finished, and it is written after that turn. A
+  message already waiting in the queue goes first. A compaction that finds no
+  summary ready waits for one: when the turn before ended under
+  `background_percent`, or a quick follow-up stopped its summary. A worker on
+  its own server or port, or another model, writes during the turn as long as
+  the other tier answers. When it takes over the turn itself, its summaries
+  wait for the end of the turn too. On a server with one slot, the summary
+  after a turn can push the chat's prompt out of the cache, so the next answer
+  reads it again; `background_percent: 0` avoids that. All this looks at one
+  chat: to keep other chats' calls apart on the same server, use
+  `model_concurrency` (TD-5512).
 - **Recent files.** After a compaction, the files read (`fs_read`), written
   (`fs_write`) or edited (`fs_edit`) in the folded turns are read again from
   disk, newest first, and go under the summary, headed
@@ -1119,7 +1124,7 @@ message; `/compact` and "Summarize from here" do the same on request
 | `summary` | `model` \| `extractive` | `model` in the shipped file | Who writes the summary. A config with the block and no `summary` key is `extractive`. |
 | `summary_prompt` | string | `""` | Replaces the built-in summary prompt. Empty uses the built-in one, whose four headings the answer must carry. |
 | `summary_max_tokens` | int ≥ 64 | `1200` | The worker's output cap for one summary. An answer cut off there falls back to the extractive summary. |
-| `summary_timeout_seconds` | number > 0 | `120` | How long the worker may take over one summary before the compaction falls back. Time in line for a `model_concurrency` slot does not count. |
+| `summary_timeout_seconds` | number > 0 | `120` | How long the worker may take over one summary before the compaction falls back. Time in the app's own line, behind another summary or for a `model_concurrency` slot, does not count; time in the server's queue does. |
 | `background_percent` | int 0–99 | `75` | From this share of the compaction budget, the next compaction's summary is written in the background: during the turn, or after it when the same model on the same server does both. `0` is off. |
 | `reinject_files` | int ≥ 0 | `5` | How many recent files come back after a compaction. `0` brings none back. |
 | `reinject_tokens` | int ≥ 0 | `6000` | The most estimated tokens those files may take, before the half-the-headroom cap. |

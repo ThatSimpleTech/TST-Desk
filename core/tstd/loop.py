@@ -2448,7 +2448,9 @@ async def agent_loop(
         # TD-5512: the chat is idle now, so a summary held back while the
         # turn ran slows no answer.
         if session.compaction_summarizer is not None:
-            session.compaction_summarizer.turn_over(more_waiting=session.pending_user_messages > 0)
+            session.compaction_summarizer.turn_over(
+                session.conversation, more_waiting=session.pending_user_messages > 0
+            )
         # 1. Wait for user input
         queued = await session.wait_for_user_message()
         if queued is None:

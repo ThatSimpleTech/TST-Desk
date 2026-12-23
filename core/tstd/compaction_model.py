@@ -7,8 +7,8 @@ writes a structured summary instead (goal, decisions, files touched, open
 items), from ``compaction.summary_prompt`` or the built-in prompt. A worker
 that fails, runs past ``summary_timeout_seconds``, is cut off at its token
 cap, or answers without the built-in prompt's four headings leaves the
-extractive summary in its place: compaction never waits on, or fails with,
-the worker.
+extractive summary in its place: compaction never fails with the worker, and
+waits no longer than that once the worker's server takes the request.
 
 So that the turn that crosses the budget need not wait, the summary can be
 written ahead (``background_percent``): once a request passes that share of
@@ -23,7 +23,8 @@ seen them whole.
 When the model that answers is also the worker, on the same server, a
 summary beside the answer would slow it down (TD-5512). It is then written
 once the turn is over, while the chat is idle, and gives way to the next
-turn's answer. A compaction that needs it sooner writes it at once.
+turn's answer. A compaction that needs it sooner writes it at once. Summaries
+are written one at a time whoever answers.
 """
 
 from __future__ import annotations
@@ -34,10 +35,12 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 from .abortable import Abortable, TurnAborted, call_until_abort
 from .compaction import (
     KEEP_USER_TURNS,
+    LONG_TURN_STEPS,
     MAX_GUIDANCE_CHARS,
     CompactionStats,
     auto_span,
@@ -93,6 +96,8 @@ _CHARS_PER_TOOL_ARGS = 300
 _CHARS_PER_TOKEN = 3
 # Room left in the worker's window for the prompt and message overhead.
 _PROMPT_RESERVE_TOKENS = 1_000
+# After this a stopped summary that still runs is cancelled once more.
+_STOP_AGAIN_SECONDS = 0.05
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 Complete = Callable[[ChatCompletionRequest], Awaitable[ChatCompletionResponse | ProviderError]]
@@ -192,6 +197,14 @@ def usable_summary(text: str, *, custom_prompt: bool) -> str | None:
     return body[first_start:]
 
 
+class _Fit(NamedTuple):
+    """What a request is measured by: the tier's budget, its counter, the tools sent."""
+
+    tier: TierConfig
+    counter: TokenCounter
+    tools: Sequence[ToolDefinition] | None
+
+
 def _one_model(a: TierConfig, b: TierConfig) -> bool:
     """Whether two tiers are the same model on the same server (TD-5512)."""
     if a.slug != b.slug:
@@ -214,6 +227,19 @@ class _Ahead:
         if not task.done() or task.cancelled():
             return False
         return task.exception() is not None or task.result() is None
+
+    def stop(self) -> None:
+        """Cancel the writing, and make sure of it (TD-5512).
+
+        A cancel that lands as the connection opens is lost: anyio's
+        ``connect_tcp`` ends its own scope with one and takes this one along.
+        """
+        self.task.cancel()
+        self.task.get_loop().call_later(_STOP_AGAIN_SECONDS, self._stop_again)
+
+    def _stop_again(self) -> None:
+        if not self.task.done():
+            self.task.cancel()
 
 
 class CompactionSummarizer:
@@ -239,9 +265,13 @@ class CompactionSummarizer:
         self._ahead: dict[str, _Ahead] = {}
         # They are written one at a time (TD-5512).
         self._writing = asyncio.Lock()
-        # The turns to summarize once this turn is over, when the model
-        # that answers is the one that writes (TD-5512).
-        self._after_turn: list[ChatMessage] | None = None
+        # The one a compaction is waiting for.
+        self._awaited: _Ahead | None = None
+        # What the running turn's requests were fitted to, when the model
+        # that answers is the one that writes: turn_over measures with it.
+        self._after_turn: _Fit | None = None
+        # A turn has ended since the last prefetch.
+        self._new_turn = False
 
     @property
     def enabled(self) -> bool:
@@ -251,11 +281,18 @@ class CompactionSummarizer:
         """Follow a preset switch: later summaries use its worker and settings.
 
         A summary being written ahead by the old worker is dropped, so a
-        fold never uses one written to the old preset's settings.
+        fold never uses one written to the old preset's settings. One that
+        a compaction is waiting for stays: ``/compact`` on an idle chat
+        does not hold the switch up, and began under the old preset.
         """
         if settings == self.settings and worker == self.worker:
             return
+        awaited = self._awaited
+        if awaited is not None:
+            self._forget(awaited)
         self.close()
+        if awaited is not None:
+            self._ahead[awaited.key] = awaited
         self.settings = settings
         self.worker = worker
 
@@ -263,35 +300,66 @@ class CompactionSummarizer:
         """Stop a summary being written ahead; the loop has ended."""
         self._after_turn = None
         for ahead in self._ahead.values():
-            ahead.task.cancel()
+            ahead.stop()
         self._ahead.clear()
 
-    def _start(self, key: str, dropped: Sequence[ChatMessage]) -> None:
-        """Write the summary of *dropped* ahead, after any other being written."""
+    def _start(self, key: str, dropped: Sequence[ChatMessage], guidance: str = "") -> _Ahead:
+        """Write the summary of *dropped*, after any other being written."""
 
         async def write() -> str | None:
             # A step after the caller, whose own request goes out first.
             await asyncio.sleep(0)
             async with self._writing:
-                return await self._write(dropped, "")
+                return await self._write(dropped, guidance)
 
-        self._ahead[key] = _Ahead(key, asyncio.create_task(write()))
+        ahead = self._ahead[key] = _Ahead(key, asyncio.create_task(write()))
+        return ahead
 
-    def turn_over(self, *, more_waiting: bool = False) -> None:
+    def _forget(self, ahead: _Ahead) -> None:
+        if self._ahead.get(ahead.key) is ahead:
+            del self._ahead[ahead.key]
+
+    def turn_over(self, conversation: Sequence[ChatMessage], *, more_waiting: bool = False) -> None:
         """The turn has ended and the chat is idle (TD-5512).
 
-        A summary held back while the turn ran is written now, unless
+        What was held back while the turn ran is written now, unless
         *more_waiting*: a message that starts the next turn right away
-        goes first. One that failed may be tried again from here on.
+        goes first.
         """
-        for key in [k for k, ahead in self._ahead.items() if ahead.failed]:
-            del self._ahead[key]
+        self._new_turn = True
         if more_waiting or self._after_turn is None:
             return
-        dropped, self._after_turn = self._after_turn, None
-        key = _fingerprint(dropped, "")
-        if key not in self._ahead:
-            self._start(key, dropped)
+        fit, self._after_turn = self._after_turn, None
+        for dropped in self._next_folds(list(conversation), fit):
+            key = _fingerprint(dropped, "")
+            if key not in self._ahead:
+                self._start(key, dropped)
+
+    def _near(self, messages: list[ChatMessage], fit: _Fit) -> bool:
+        """Whether *messages* are over ``background_percent`` of the budget."""
+        used = estimate_tokens(messages, fit.counter, fit.tools)[0]
+        return used * 100 >= budget_threshold(fit.tier) * self.settings.background_percent
+
+    def _next_folds(self, conversation: list[ChatMessage], fit: _Fit) -> list[list[ChatMessage]]:
+        """What the next turn's compaction may fold of a finished *conversation*.
+
+        Nothing when no compaction is near. Otherwise the turns before the
+        last one. A last turn that was a long task is folded with them once
+        it is over the budget by itself (TD-5178): when it already is, only
+        that is written, and when the next question may take it there, that
+        comes second.
+        """
+        if not self._near(conversation, fit):
+            return []
+        last = max(find_compaction_point(conversation, keep_user_turns=1), 1)
+        spans = [conversation[1:last]]
+        kept = [conversation[0], *conversation[last:]]
+        steps = sum(1 for m in kept if m.role == "assistant")
+        if steps > LONG_TURN_STEPS and self._near(kept, fit):
+            if estimate_tokens(kept, fit.counter, fit.tools)[0] > budget_threshold(fit.tier):
+                spans.clear()
+            spans.append(conversation[1:])
+        return [span for span in spans if span]
 
     async def _write(self, dropped: Sequence[ChatMessage], guidance: str) -> str | None:
         settings = self.settings
@@ -355,8 +423,8 @@ class CompactionSummarizer:
         # that this one is not behind it in line (TD-5512).
         self.close()
         if ahead is None or ahead.failed:
-            ahead = _Ahead(key, asyncio.create_task(self._write(dropped, guidance)))
-        self._ahead[key] = ahead
+            ahead = self._start(key, dropped, guidance)
+        self._ahead[key] = self._awaited = ahead
         try:
             if abort is not None:
                 # Shielded: Stop leaves the summary running and cached.
@@ -372,12 +440,11 @@ class CompactionSummarizer:
                     self._forget(ahead)
                 raise
             body = None
+        finally:
+            if self._awaited is ahead:
+                self._awaited = None
         self._forget(ahead)
         return body
-
-    def _forget(self, ahead: _Ahead) -> None:
-        if self._ahead.get(ahead.key) is ahead:
-            del self._ahead[ahead.key]
 
     def prefetch(
         self,
@@ -401,18 +468,23 @@ class CompactionSummarizer:
         *tier* is the one about to answer. When it is the worker's own
         model on the same server (TD-5512), nothing is started here and
         whatever is still being written stops: :meth:`turn_over` writes
-        the second span. The first is of no use once the turn is over.
+        what the next turn needs. One that failed is tried again once the
+        turn it failed in is over, not at every step of it.
         """
         one_model = _one_model(tier, self.worker)
         self._after_turn = None
-        if one_model:
-            for key in [k for k, ahead in self._ahead.items() if not ahead.task.done()]:
-                self._ahead.pop(key).task.cancel()
-        percent = self.settings.background_percent
-        if not self.enabled or percent <= 0:
+        for key, ahead in list(self._ahead.items()):
+            if one_model and not ahead.task.done():
+                self._ahead.pop(key).stop()
+            elif self._new_turn and ahead.failed:
+                del self._ahead[key]
+        self._new_turn = False
+        if not self.enabled or self.settings.background_percent <= 0:
             return False
-        used = estimate_tokens(messages, counter, tools)[0]
-        if used * 100 < budget_threshold(tier) * percent:
+        fit = _Fit(tier, counter, tools)
+        if one_model:
+            self._after_turn = fit
+        if not self._near(messages, fit):
             return False
         wanted: dict[str, list[ChatMessage]] = {}
         for keep in (KEEP_USER_TURNS, 1):
@@ -421,14 +493,11 @@ class CompactionSummarizer:
                 dropped = list(messages[1:cut])
                 wanted[_fingerprint(dropped, "")] = dropped
         for key in [k for k in self._ahead if k not in wanted]:
-            self._ahead.pop(key).task.cancel()
+            self._ahead.pop(key).stop()
         if one_model:
-            self._after_turn = next(reversed(wanted.values()), None)
             return False
         started = False
         for key, dropped in wanted.items():
-            # One that failed stays until the turn is over: a worker that
-            # cannot write it is not asked again at every step.
             if key not in self._ahead:
                 self._start(key, dropped)
                 started = True

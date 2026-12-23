@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import gc
 import json
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,8 @@ from tests.test_compaction_model import (
 )
 from tests.test_context_fit import make_dispatcher
 from tests.test_loop import mock_factory, wait_for_turn
+from tstd.audit import AuditStore
+from tstd.audit_writer import AuditWriter
 from tstd.compaction_model import (
     DEFAULT_SUMMARY_PROMPT,
     CompactionSummarizer,
@@ -80,6 +84,11 @@ def next_turn(messages: list[ChatMessage], n: int, chars: int = 800) -> list[Cha
     ]
 
 
+def answered(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """*messages* once the turn is over."""
+    return [*messages, ChatMessage(role="assistant", content=pad("done", 40))]
+
+
 def second_question() -> list[ChatMessage]:
     """Turn 2 is in: near the budget, with turn 1 the next to be folded."""
     return [*conversation(1), ChatMessage(role="user", content=pad("question 1", 800))]
@@ -101,7 +110,7 @@ async def test_the_model_that_answers_writes_nothing_while_the_turn_runs() -> No
         assert not helper.prefetch(messages, one_model(), COUNTER, None)
         await spin()
     assert worker.requests == []
-    helper.turn_over()
+    helper.turn_over(answered(messages))
     await spin()
     assert len(worker.requests) == 1
     # The next turn's fold is served by it: no second call.
@@ -117,7 +126,7 @@ async def test_after_the_turn_only_the_span_that_can_still_be_folded_is_written(
     worker = FakeWorker()
     helper = summarizer(worker)
     helper.prefetch(two_spans(), one_model(), COUNTER, None)
-    helper.turn_over()
+    helper.turn_over(answered(two_spans()))
     await spin()
     # The other span is for a fold in the middle of the turn that just ended.
     (request,) = worker.requests
@@ -130,16 +139,17 @@ async def test_the_next_answer_stops_a_summary_that_is_still_being_written() -> 
     helper = summarizer(worker)
     messages = second_question()
     helper.prefetch(messages, one_model(), COUNTER, None)
-    helper.turn_over()
+    helper.turn_over(answered(messages))
     await spin()
     (running,) = helper._ahead.values()
-    helper.prefetch(next_turn(messages, 2, chars=40), one_model(), COUNTER, None)
+    messages = next_turn(messages, 2, chars=40)
+    helper.prefetch(messages, one_model(), COUNTER, None)
     await spin()
     assert running.task.cancelled()
     assert len(worker.requests) == 1
     # It is not lost: the summary is written once that turn is over.
     worker.gate = None
-    helper.turn_over()
+    helper.turn_over(answered(messages))
     await spin()
     assert len(worker.requests) == 2
     assert "answer 1" in asked_about(worker.requests[1])  # with the turn since
@@ -150,13 +160,13 @@ async def test_the_next_answer_stops_a_summary_even_when_nothing_is_near_the_bud
     worker.gate = asyncio.Event()
     helper = summarizer(worker)
     helper.prefetch(second_question(), one_model(), COUNTER, None)
-    helper.turn_over()
+    helper.turn_over(answered(second_question()))
     await spin()
     (running,) = helper._ahead.values()
     helper.prefetch(conversation(1, chars=40), one_model(), COUNTER, None)
     await spin()
     assert running.task.cancelled()
-    helper.turn_over()
+    helper.turn_over(conversation(1, chars=40))
     await spin()
     assert len(worker.requests) == 1  # nothing to write
 
@@ -165,11 +175,11 @@ async def test_a_message_already_waiting_goes_before_the_summary() -> None:
     worker = FakeWorker()
     helper = summarizer(worker)
     helper.prefetch(second_question(), one_model(), COUNTER, None)
-    helper.turn_over(more_waiting=True)
+    helper.turn_over(answered(second_question()), more_waiting=True)
     await spin()
     assert worker.requests == []
     # That message started no turn after all (a hook refused it, say).
-    helper.turn_over()
+    helper.turn_over(answered(second_question()))
     await spin()
     assert len(worker.requests) == 1
 
@@ -195,9 +205,77 @@ async def test_a_fold_that_needs_the_summary_now_does_not_wait_for_the_turn() ->
     assert stats is not None
     assert "## Goal" in summary_text(compacted)
     # The conversation changed: nothing is left to write after the turn.
-    helper.turn_over()
+    helper.turn_over(answered(compacted))
     await spin()
     assert len(worker.requests) == 1
+
+
+async def test_a_finished_summary_outlives_the_next_answer() -> None:
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    helper.turn_over(answered(messages))
+    await spin()
+    # The next turn starts without a fold, and folds in the middle.
+    messages = next_turn(messages, 2, chars=40)
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    assert await helper.summarize(messages[1:3]) == GOOD
+    assert len(worker.requests) == 1
+
+
+async def test_after_a_long_turn_the_summary_covers_that_turn_too() -> None:
+    """The next turn folds a long task whole (TD-5178), so that is what is written."""
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = [*conversation(1, chars=40), ChatMessage(role="user", content="a long task")]
+    for step in range(10):
+        messages.append(ChatMessage(role="assistant", content=pad(f"step {step}", 200)))
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    helper.turn_over(messages)
+    await spin()
+    (request,) = worker.requests
+    assert "step 9" in asked_about(request)  # the task's last step
+    compacted, stats = await compact_auto(
+        [*messages, ChatMessage(role="user", content=pad("and now?", 800))],
+        one_model(),
+        COUNTER,
+        None,
+        carry="",
+        summarizer=helper,
+    )
+    assert stats is not None
+    assert "## Goal" in summary_text(compacted)
+    assert len(worker.requests) == 1
+
+
+@pytest.mark.parametrize(("question", "kept"), [(40, "a long task"), (800, "and now?")])
+async def test_after_a_nearly_long_enough_turn_both_folds_are_ready(
+    question: int, kept: str
+) -> None:
+    """The next question decides whether the long task goes too (TD-5178)."""
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = [*conversation(1, chars=400), ChatMessage(role="user", content="a long task")]
+    for step in range(10):
+        messages.append(ChatMessage(role="assistant", content=pad(f"step {step}", 140)))
+    helper.prefetch(messages, one_model(), COUNTER, None)
+    helper.turn_over(messages)
+    await spin(20)
+    first, second = worker.requests
+    assert "step 9" not in asked_about(first)
+    assert "step 9" in asked_about(second)
+    compacted, stats = await compact_auto(
+        [*messages, ChatMessage(role="user", content=pad("and now?", question))],
+        one_model(),
+        COUNTER,
+        None,
+        carry="",
+        summarizer=helper,
+    )
+    assert stats is not None
+    assert content_as_text(compacted[2].content).startswith(kept)
+    assert len(worker.requests) == 2
 
 
 @pytest.mark.parametrize(
@@ -241,7 +319,7 @@ async def test_a_preset_switch_and_the_end_of_the_chat_drop_a_waiting_summary() 
             helper.rebind(CompactionConfig(summary="model"), other)
         else:
             helper.close()
-        helper.turn_over()
+        helper.turn_over(answered(second_question()))
         await spin()
         assert worker.requests == [], end
 
@@ -295,10 +373,10 @@ async def test_a_fold_that_needs_the_second_summary_does_not_wait_for_the_first(
 
 
 async def test_waiting_for_the_summary_before_it_is_not_part_of_the_timeout() -> None:
-    limit = 0.4
+    limit = 1.0
 
     async def slow(request: ChatCompletionRequest) -> ChatCompletionResponse | ProviderError:
-        await asyncio.sleep(limit * 0.7)
+        await asyncio.sleep(limit * 0.6)
         return await FakeWorker()(request)
 
     helper = CompactionSummarizer(
@@ -438,11 +516,31 @@ async def test_a_summary_the_next_answer_stops_closes_its_connection(mode: str) 
         helper = over_http(client)
         messages = second_question()
         helper.prefetch(messages, one_model(), COUNTER, None)
-        helper.turn_over()
+        helper.turn_over(answered(messages))
         await asyncio.wait_for(server.asked.wait(), 5)
         helper.prefetch(next_turn(messages, 2, chars=40), one_model(), COUNTER, None)
         await asyncio.wait_for(server.hung_up.wait(), 1)
         await client.close()
+
+
+# The library leaves the socket of a connect that was stopped to the collector.
+@pytest.mark.filterwarnings("ignore:unclosed:ResourceWarning")
+async def test_a_summary_stopped_while_it_connects_is_stopped() -> None:
+    """The library that opens the connection can lose a cancel as it succeeds."""
+    messages = second_question()
+    for steps in range(24):
+        async with Server("silent") as server:
+            client = ProviderClient(server.url, None)
+            helper = over_http(client)
+            helper.prefetch(messages, one_model(), COUNTER, None)
+            helper.turn_over(answered(messages))
+            (running,) = helper._ahead.values()
+            await spin(steps)
+            helper.prefetch(next_turn(messages, 2, chars=40), one_model(), COUNTER, None)
+            await asyncio.wait({running.task}, timeout=2)
+            assert running.task.done(), f"stopped after {steps} steps of the loop"
+            await client.close()
+        gc.collect()  # here, not in a later test
 
 
 # ── A summary that failed is written again ────────────────────────────────
@@ -488,13 +586,32 @@ async def test_a_failed_summary_is_tried_again_in_the_next_turn_not_at_every_ste
         helper.prefetch(messages, tiny_tier(), COUNTER, None)
         await spin()
     assert len(worker.requests) == 1
-    helper.turn_over()
+    helper.turn_over(messages)
     worker.answer = GOOD
     assert helper.prefetch(messages, tiny_tier(), COUNTER, None)
     await spin()
     assert len(worker.requests) == 2
     (ahead,) = helper._ahead.values()
     assert ahead.task.result() == GOOD
+
+
+async def test_a_summary_that_fails_after_its_turn_is_tried_again_in_the_next() -> None:
+    worker = FakeWorker(answer="I could not summarize this.")
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    messages = second_question()
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    helper.turn_over(answered(messages))  # still being written
+    worker.gate.set()
+    await spin()  # and now it failed
+    messages = next_turn(messages, 2, chars=40)
+    for _step in range(3):
+        helper.prefetch(messages, tiny_tier(), COUNTER, None)
+        await spin(20)
+    # The one that failed, once more, and the one for the turn since.
+    assert len(worker.requests) == 3
+    assert asked_about(worker.requests[1]) == asked_about(worker.requests[0])
 
 
 async def test_a_fold_waiting_on_a_summary_that_fails_does_not_start_another() -> None:
@@ -546,13 +663,58 @@ async def test_compact_takes_the_summary_being_written_while_the_chat_is_idle() 
     helper = summarizer(worker)
     messages = second_question()
     helper.prefetch(messages, one_model(), COUNTER, None)
-    helper.turn_over()
+    helper.turn_over(answered(messages))
     await spin()
     asked = asyncio.create_task(helper.summarize(messages[1:3]))
     await spin()
     worker.gate.set()
     assert await asyncio.wait_for(asked, 2) == GOOD
     assert len(worker.requests) == 1
+
+
+async def test_a_preset_switch_leaves_a_compact_its_summary() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    asked = asyncio.create_task(helper.summarize(second_question()[1:3]))
+    await spin()
+    other = worker_tier().model_copy(update={"slug": "other-worker"})
+    helper.rebind(CompactionConfig(summary="model"), other)
+    worker.gate.set()
+    assert await asyncio.wait_for(asked, 2) == GOOD
+    assert len(worker.requests) == 1
+
+
+async def test_the_next_answer_stops_the_summary_of_a_compact() -> None:
+    """Its result would be dropped anyway: the conversation has moved on."""
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()  # never set
+    helper = summarizer(worker)
+    messages = second_question()
+    asked = asyncio.create_task(helper.summarize(messages[1:3]))
+    await spin()
+    helper.prefetch(next_turn(messages, 2, chars=40), one_model(), COUNTER, None)
+    assert await asyncio.wait_for(asked, 2) is None
+
+
+async def test_a_summary_left_by_stop_is_not_joined_by_another() -> None:
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    messages = two_spans()
+    session = Session("/nonexistent-td5512")
+    folding = asyncio.create_task(helper.summarize(messages[1:3], abort=session))
+    await spin()
+    folding.cancel()  # the wait ends, as Stop ends it; the summary goes on
+    with contextlib.suppress(asyncio.CancelledError):
+        await folding
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin(20)
+    assert len(worker.requests) == 1
+    worker.gate.set()
+    await spin(20)
+    assert len(worker.requests) == 2
+    helper.close()
 
 
 # ── In the loop ───────────────────────────────────────────────────────────
@@ -656,6 +818,42 @@ async def test_the_loop_writes_the_summary_after_the_answer_and_uses_it(tmp_path
     await runner.cancel()
 
 
+async def test_what_a_summary_cost_is_on_record_while_the_chat_is_idle(tmp_path: Path) -> None:
+    store = AuditStore(tmp_path / "audit.db")
+    writer = AuditWriter(store)
+    writer.start()
+    reply = Script(kind="stream", content=pad("reply", 200))
+    mock = OneModel([reply] * 3)
+    session = Session(str(tmp_path / "ws"))
+    writer.attach_session(session)
+    runner = SessionRunner(
+        session,
+        loop_factory=lambda s: agent_loop(
+            s,
+            TierRouter(lead_turns=10),
+            mock_factory(mock),
+            one_model_config(),
+            prompt_assembler=assembler(tmp_path),
+            audit_sink=writer,
+        ),
+    )
+    await runner.start()
+
+    async def calls() -> list[tuple[str, bool]]:
+        await writer._queue.join()
+        rows = store._conn.execute("SELECT tier, turn_id IS NULL FROM model_calls ORDER BY ts")
+        return [(tier, bool(no_turn)) for tier, no_turn in rows]
+
+    for i in (1, 2):
+        await session.add_user_message(pad(f"turn{i}", 800))
+        await wait_for_turn(session, i)
+    await _until(lambda: mock.order.count("summary") and not mock.running, "a summary")
+    await spin(20)
+    assert await calls() == [("brain", False), ("brain", False), ("worker", True)]
+    await runner.cancel()
+    await writer.close()
+
+
 async def test_the_loop_stops_a_summary_when_the_next_message_comes(tmp_path: Path) -> None:
     reply = Script(kind="stream", content=pad("reply", 120))
     mock = OneModel([reply] * 3, summary_seconds=30)
@@ -674,6 +872,55 @@ async def test_the_loop_stops_a_summary_when_the_next_message_comes(tmp_path: Pa
     assert mock.beside == []
     await runner.cancel()
     await _until(lambda: not mock.running, "the summary to stop with the chat")
+
+
+async def test_the_loop_lets_queued_messages_go_before_the_summary(tmp_path: Path) -> None:
+    reply = Script(kind="stream", content=pad("reply", 120))
+    mock = OneModel([reply] * 3, summary_seconds=30)
+    session, runner = await _start(
+        tmp_path,
+        mock,
+        one_model_config(window=40_000, background_percent=1),
+        prompt_assembler=assembler(tmp_path),
+    )
+    for i in range(1, 4):
+        await session.add_user_message(pad(f"turn{i}", 800))
+    await wait_for_turn(session, 3)
+    await _until(lambda: mock.running == ["summary"], "a summary")
+    assert mock.order == ["answer"] * 3 + ["summary"]
+    await runner.cancel()
+
+
+async def test_the_loop_has_a_summary_ready_after_every_long_turn(tmp_path: Path) -> None:
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    steps: list[Script] = []
+    for i in range(11):
+        (workspace / f"notes{i}.txt").write_text(pad(f"notes {i}", 300), encoding="utf-8")
+        args = json.dumps({"path": f"notes{i}.txt"})
+        steps.append(Script(kind="tool_call", tool_name="fs_read", tool_arguments=args))
+    turn = [*steps, Script(kind="stream", content="read them all")]
+    mock = OneModel(turn * 5)
+    dispatcher = make_dispatcher(workspace)
+    session, runner = await _start(
+        tmp_path,
+        mock,
+        one_model_config(window=5500),
+        tool_registry=dispatcher.registry,
+        tool_dispatcher=dispatcher,
+    )
+    for i in range(1, 6):
+        await session.add_user_message(f"turn{i}: read them")
+        await wait_for_turn(session, i, 15)
+        await _until(lambda: not mock.running, "the model to be free")
+        await asyncio.sleep(0.05)
+        await _until(lambda: not mock.running, "the summary")
+    assert len(folds(session)) >= 2
+    assert mock.beside == []
+    # Every summary came after a turn's last answer, never in front of one that waited.
+    text = "".join("S" if kind == "summary" else "a" for kind in mock.order)
+    assert re.fullmatch(r"(a{12}S{0,2}){5}", text), text
+    await runner.cancel()
 
 
 async def test_the_loop_writes_no_summary_between_the_steps_of_a_turn(tmp_path: Path) -> None:

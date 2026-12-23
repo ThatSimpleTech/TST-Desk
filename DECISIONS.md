@@ -23239,10 +23239,16 @@ waiting for the answer and nobody is waiting for the summary. A chat with quick 
 therefore reach its compaction without one, and waits for it then.
 
 **Decision:** this follows from the preset, with no new setting. The app knows both tiers' model and
-address. A worker of its own keeps writing during the turn, because there it slows nothing.
+address. A worker of its own keeps writing while the other tier answers, because there it slows
+nothing. Once it takes over the turn, its summaries wait for the end of the turn too.
 
 **Decision:** summaries are written one at a time on every setup, and `summary_timeout_seconds`
-counts only the time a summary has the server. Time in line says nothing about the worker.
+does not count time in the app's own line, behind another summary or for a `model_concurrency` slot.
+That says nothing about the worker. Time in the server's own queue still counts: the app cannot see it.
 
 **Decision:** a summary that failed is tried again in the next turn, or by the compaction that needs
 it. Not at the next step: a worker that is down would be asked again at every tool call.
+
+**Decision:** after a long task that comes near the budget by itself, two summaries are written, one
+after the other: without that task and with it. The next question decides which one is folded. When
+the task is already over the budget, only the second is written.

@@ -384,7 +384,9 @@ class AuditWriter:
         immediately with ``turn_id=None``. Turn calls are buffered and
         flushed together with the turn row so their ``turn_id`` foreign
         key can be set at insert time — the store is append-only, so a
-        backfill pass is not an option.
+        backfill pass is not an option. A compaction summary written while
+        the chat is idle (TD-5512) belongs to no turn either, and the next
+        one may never come.
         """
         if is_classifier:
             rec = record
@@ -394,6 +396,9 @@ class AuditWriter:
             )
         else:
             self._pending_model_calls.setdefault(session_id, []).append(record)
+            session = self._sessions.get(session_id)
+            if record.source == "compaction" and session and not session.turn_in_flight:
+                self._flush_pending_model_calls(session_id)
 
     def _flush_pending_model_calls(self, sid: str) -> None:
         """Write buffered model calls for a turn that ended without

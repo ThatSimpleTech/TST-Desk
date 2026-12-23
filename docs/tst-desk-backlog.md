@@ -16868,18 +16868,24 @@ if it were ready, so the compaction that needed it did not ask again.
 - [x] A new message stops one that is not finished, and it is written after that turn
 - [x] A message already waiting in the queue goes before the summary
 - [x] A compaction that needs a summary at once has it written at once, not behind another
-- [x] On any setup the summaries are written one at a time
+- [x] On any setup the summaries are written one at a time, one that Stop or a compaction left running included
+- [x] After a long task that the next turn folds whole, the summary covers that task too
+- [x] A preset switch while `/compact` runs leaves it its summary
+- [x] What a summary written between turns cost is in the audit log at once
 - [x] Waiting for another summary, or for a `model_concurrency` slot, does not use up `summary_timeout_seconds`
 - [x] A summary that failed or timed out is tried again in the next turn, or by the compaction that needs it, not at every step
 - [x] A summary that times out or is stopped closes its connection, also before the first byte of the answer
-- [x] A worker on another server or port, or another model, still writes during the turn
+- [x] A worker on another server or port, or another model, still writes while the other tier answers
 
 The same model is the same name at the same scheme, host and port; `localhost` and `127.0.0.1` are
 one host. Nothing is started between the steps of a turn: the next step would stop it a moment later,
 and on a server with one slot it would push the chat's own prompt out of the cache each time. The
-price is that a compaction in the middle of a long turn waits for its summary, where before it could
-find it ready, at the cost of every step before it. Two things can still share a server with the
-answer: a worker that is another model there, and another chat. `model_concurrency` queues both. A
-stopped summary costs nothing more only if the server ends a request whose caller has hung up.
+price is that a compaction whose summary is not ready waits for it, where before it could find it
+ready, at the cost of every step before it. That happens when the turn before ended under
+`background_percent`, or when a quick follow-up stopped its summary. On a server with one slot the
+summary after a turn can still push the prompt out of the cache, once a turn. Two things can still
+share a server with the answer: a worker that is another model there, and another chat.
+`model_concurrency` queues both. A stopped summary costs nothing more only if the server ends a
+request whose caller has hung up.
 
 **Size:** 3 · **Status:** In review
