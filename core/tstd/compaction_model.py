@@ -20,11 +20,12 @@ are left out of the match, because clearing stale results (TD-5115) changes
 them after the summary was written and the summary is no worse for having
 seen them whole.
 
-When the model that answers is also the worker, on the same server, a
-summary beside the answer would slow it down (TD-5512). It is then written
-once the turn is over, while the chat is idle, and gives way to the next
-turn's answer. A compaction that needs it sooner writes it at once. Summaries
-are written one at a time whoever answers.
+When the model that answers is also the worker, on one server of the person's
+own, a summary beside the answer would slow it down (TD-5512). It is then
+written once the turn is over, while the chat is idle, and gives way to the
+next turn's answer. A compaction that needs it sooner writes it at once. A
+hosted service answers side by side, so there it is written during the turn.
+Summaries are written one at a time whoever answers.
 """
 
 from __future__ import annotations
@@ -57,6 +58,7 @@ from .config import CompactionConfig, TierConfig
 from .context.tokens import TokenCounter
 from .endpoint_gate import endpoint_key
 from .logging import get_logger
+from .net import is_private_or_loopback_url
 from .provider import (
     ChatCompletionRequest,
     ChatCompletionResponse,
@@ -218,9 +220,16 @@ class _Fit(NamedTuple):
     tools: Sequence[ToolDefinition] | None
 
 
-def _one_model(a: TierConfig, b: TierConfig) -> bool:
-    """Whether two tiers are the same model on the same server (TD-5512)."""
+def _slows(a: TierConfig, b: TierConfig) -> bool:
+    """Whether a call to one tier slows a call to the other down (TD-5512).
+
+    That is the same model on the same server, when the server is the
+    person's own. A hosted service answers calls side by side; it is https at
+    a public name, so anything else counts as their own.
+    """
     if a.slug != b.slug:
+        return False
+    if a.base_url.lower().startswith("https:") and not is_private_or_loopback_url(a.base_url):
         return False
     if a.base_url == b.base_url:
         return True
@@ -268,11 +277,13 @@ class CompactionSummarizer:
         worker: TierConfig,
         complete: Complete,
         access: Callable[[], FileAccess],
+        called_at: Callable[[TierConfig], TierConfig] = lambda tier: tier,
     ) -> None:
         self.settings = settings
         self.worker = worker
         self._complete = complete
         self._access = access
+        self._called_at = called_at
         # At most two: the span a fold in the middle of this turn takes
         # and the span the next turn's fold takes.
         self._ahead: dict[str, _Ahead] = {}
@@ -280,9 +291,10 @@ class CompactionSummarizer:
         self._writing = asyncio.Lock()
         # The one a compaction is waiting for.
         self._awaited: _Ahead | None = None
-        # What the last request was fitted to, when the model that answers
-        # is the one that writes: turn_over measures with it.
+        # What the last request was fitted to: turn_over measures with it.
         self._fit: _Fit | None = None
+        # The last compaction waited for a summary that failed.
+        self._gave_up = False
         # A turn has ended since the last prefetch.
         self._new_turn = False
 
@@ -308,6 +320,7 @@ class CompactionSummarizer:
             self._ahead[awaited.key] = awaited
         self.settings = settings
         self.worker = worker
+        self._gave_up = False
 
     def close(self) -> None:
         """Stop a summary being written ahead; the loop has ended."""
@@ -328,7 +341,10 @@ class CompactionSummarizer:
             # before it sends, so there the summary can still get ahead.
             await asyncio.sleep(0)
             async with self._writing:
-                return await self._write(dropped, guidance)
+                body = await self._write(dropped, guidance)
+            if body is not None:
+                self._gave_up = False
+            return body
 
         ahead = self._ahead[key] = _Ahead(key, asyncio.create_task(write()))
         return ahead
@@ -433,7 +449,9 @@ class CompactionSummarizer:
 
         A summary written ahead of exactly these turns is used as it is,
         or waited for if it is still being written. One that had already
-        failed is written again (TD-5512).
+        failed is written again (TD-5512), unless the last compaction waited
+        for one that failed too: a worker that cannot do it costs that wait
+        once, not at every compaction.
 
         With *abort* (the turn's session), Stop ends the wait (ERR2A-05):
         ``TurnAborted`` is raised and nothing is folded. The summary itself
@@ -448,7 +466,7 @@ class CompactionSummarizer:
         # any other span will never match: stop paying for it. First, so
         # that this one is not behind it in line (TD-5512).
         self._keep(())
-        if ahead is None or ahead.failed:
+        if ahead is None or (ahead.failed and not self._gave_up):
             ahead = self._start(key, dropped, guidance)
         self._ahead[key] = self._awaited = ahead
         try:
@@ -471,6 +489,7 @@ class CompactionSummarizer:
         finally:
             if self._awaited is ahead:
                 self._awaited = None
+        self._gave_up = ahead.failed
         self._forget(ahead)
         return body
 
@@ -496,25 +515,23 @@ class CompactionSummarizer:
         summary was started.
 
         *tier* is the one about to answer. When it is the worker's own
-        model on the same server (TD-5512), nothing is started here and
-        whatever is still being written stops: :meth:`turn_over` writes
-        what the next turn needs. One that failed is tried again once the
+        model on one server of the person's own (TD-5512), nothing is
+        started here and whatever is still being written stops:
+        :meth:`turn_over` writes what the next turn needs. One that failed is tried again once the
         turn it failed in is over, not at every step of it. A turn that is
         *stopping* sends no request for a summary to be in the way of.
         """
-        one_model = _one_model(tier, self.worker)
+        in_the_way = _slows(tier, self._called_at(self.worker))
         self._fit = None
         for key, ahead in list(self._ahead.items()):
-            if one_model and not stopping and not ahead.task.done():
+            if in_the_way and not stopping and not ahead.task.done():
                 self._ahead.pop(key).stop()
             elif self._new_turn and ahead.failed:
                 del self._ahead[key]
         self._new_turn = False
         if not self.enabled or self.settings.background_percent <= 0:
             return False
-        fit = _Fit(tier, counter, tools)
-        if one_model:
-            self._fit = fit
+        fit = self._fit = _Fit(tier, counter, tools)
         if not self._near(messages, fit):
             return False
         wanted: dict[str, list[ChatMessage]] = {}
@@ -524,7 +541,7 @@ class CompactionSummarizer:
                 dropped = list(messages[1:cut])
                 wanted[_fingerprint(dropped, "")] = dropped
         self._keep(wanted)
-        if one_model:
+        if in_the_way:
             return False
         started = False
         for key, dropped in wanted.items():

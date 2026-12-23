@@ -23242,12 +23242,18 @@ therefore reach its compaction without one, and waits for it then.
 address. A worker of its own keeps writing while the other tier answers, because there it slows
 nothing. Once it takes over the turn, its summaries wait for the end of the turn too.
 
+**Decision:** this holds for a server of the person's own: one on this computer or its network, or
+any plain `http` address. A hosted service answers calls side by side, so holding its summaries back
+would only make compactions wait. An own server at a public `https` name cannot be told from one.
+
 **Decision:** summaries are written one at a time on every setup, and `summary_timeout_seconds`
 does not count time in the app's own line, behind another summary or for a `model_concurrency` slot.
 That says nothing about the worker. Time in the server's own queue still counts: the app cannot see it.
 
 **Decision:** a summary that failed is tried again once the turn is over, or by the compaction that
-needs it. Not at the next step: a worker that is down would be asked again at every tool call.
+needs it. Not at the next step: a worker that is down would be asked again at every tool call. When
+the compaction's own try fails too, the next compactions do not wait for another: a local model too
+slow for `summary_timeout_seconds` would cost that wait every time and still give the short summary.
 
 **Decision:** after a long task that comes near the budget by itself, two summaries are written, one
 after the other: without that task and with it. The next question decides which one is folded. When

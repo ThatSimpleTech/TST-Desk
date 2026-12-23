@@ -92,7 +92,7 @@ FEATURE_HELP: dict[str, str | tuple[str, str]] = {
     ),
     "CompactionConfig.background_percent": (
         "From this share of the compaction budget the summary is written ahead: during the "
-        "turn, or after it when the same model on the same server does both. 0 is off.",
+        "turn, or after it when one model on your own server does both. 0 is off.",
         PERCENT,
     ),
     "CompactionConfig.reinject_files": "Recent files read again after a compaction. 0 brings "

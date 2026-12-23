@@ -45,7 +45,7 @@ from tstd.compaction_model import (
     CompactionSummarizer,
     compact_auto,
 )
-from tstd.config import CompactionConfig, ModelConfig, TierConfig
+from tstd.config import CompactionConfig, CredentialConfig, ModelConfig, TierConfig
 from tstd.context import PromptAssembler
 from tstd.daemon import Daemon
 from tstd.loop import agent_loop
@@ -349,10 +349,22 @@ async def test_an_image_left_out_later_does_not_lose_the_summary() -> None:
             {"base_url": "http://gpu.test:8001/v1", "slug": "another-model"},
             False,
         ),
+        ("http://gpubox:8001/v1", {"base_url": "http://gpubox:8001/v1"}, True),
+        ("https://192.168.1.5/v1", {"base_url": "https://192.168.1.5/v1"}, True),
+        ("https://api.example.com/v1", {"base_url": "https://api.example.com/v1"}, False),
     ],
-    ids=["loopback-spelling", "trailing-slash", "other-port", "other-host", "other-model"],
+    ids=[
+        "loopback-spelling",
+        "trailing-slash",
+        "other-port",
+        "other-host",
+        "other-model",
+        "name-on-the-network",
+        "https-on-the-network",
+        "hosted-service",
+    ],
 )
-async def test_only_the_same_model_on_the_same_server_waits(
+async def test_only_the_same_model_on_the_same_own_server_waits(
     worker_url: str, tier: dict[str, str], waits: bool
 ) -> None:
     worker = FakeWorker()
@@ -399,6 +411,24 @@ async def test_two_summaries_are_written_one_after_the_other() -> None:
     await spin(20)
     assert len(worker.requests) == 2
     assert "question 1" in asked_about(worker.requests[1])
+
+
+async def test_after_the_turn_a_worker_of_its_own_writes_only_what_can_still_be_folded() -> None:
+    """The other span would hold up the one the next turn needs."""
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    messages = two_spans()
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    assert len(worker.requests) == 1  # for a fold in the middle of the turn
+    helper.turn_over(answered(messages))
+    await spin()
+    assert len(worker.requests) == 2
+    assert "answer 1" in asked_about(worker.requests[1])
+    worker.gate.set()
+    assert await helper.summarize(messages[1:5]) == GOOD
+    assert len(worker.requests) == 2
 
 
 async def test_a_fold_that_needs_the_second_summary_does_not_wait_for_the_first() -> None:
@@ -637,7 +667,7 @@ async def test_a_fold_writes_again_what_timed_out_in_the_background() -> None:
     assert len(worker.requests) == 2
 
 
-async def test_a_failed_summary_is_tried_again_in_the_next_turn_not_at_every_step() -> None:
+async def test_a_failed_summary_is_tried_again_after_the_turn_not_at_every_step() -> None:
     worker = FakeWorker(answer="I could not summarize this.")
     helper = summarizer(worker)
     messages = second_question()
@@ -645,13 +675,44 @@ async def test_a_failed_summary_is_tried_again_in_the_next_turn_not_at_every_ste
         helper.prefetch(messages, tiny_tier(), COUNTER, None)
         await spin()
     assert len(worker.requests) == 1
-    helper.turn_over(messages)
     worker.answer = GOOD
-    assert helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    helper.turn_over(answered(messages))
     await spin()
     assert len(worker.requests) == 2
     (ahead,) = helper._ahead.values()
     assert ahead.task.result() == GOOD
+
+
+async def test_a_worker_that_cannot_summarize_is_waited_for_once() -> None:
+    """Every fold after that takes the extractive summary at once."""
+    worker = FakeWorker(answer="I could not summarize this.")
+    helper = summarizer(worker)
+
+    async def written_ahead(messages: list[ChatMessage]) -> None:
+        helper.prefetch(messages, one_model(), COUNTER, None)
+        helper.turn_over(answered(messages))
+        await spin()
+
+    messages = second_question()
+    await written_ahead(messages)
+    assert await helper.summarize(messages[1:3]) is None
+    assert len(worker.requests) == 2  # ahead, and again for the fold
+    messages = next_turn(messages, 2)
+    await written_ahead(messages)
+    assert await helper.summarize(messages[1:5]) is None
+    assert len(worker.requests) == 3  # ahead only
+    # It is still asked after every turn, and once it can, a failure is a
+    # passing one again.
+    worker.answer = GOOD
+    messages = next_turn(messages, 3)
+    await written_ahead(messages)
+    assert await helper.summarize(messages[1:7]) == GOOD
+    worker.answer = "I could not summarize this."
+    messages = next_turn(messages, 4)
+    await written_ahead(messages)
+    worker.answer = GOOD
+    assert await helper.summarize(messages[1:9]) == GOOD
+    assert len(worker.requests) == 6
 
 
 async def test_a_summary_that_fails_after_its_turn_is_tried_again_in_the_next() -> None:
@@ -1261,6 +1322,43 @@ async def test_the_loop_writes_no_summary_between_the_steps_of_a_turn(tmp_path: 
     await _until(lambda: "summary" in mock.order and not mock.running, "a summary")
     assert mock.order == ["answer"] * 5 + ["summary"]
     assert mock.beside == []
+    await runner.cancel()
+
+
+@pytest.mark.parametrize(
+    ("keyed", "waits"),
+    [(("brain", "worker"), True), (("worker",), False)],
+    ids=["one-server", "two-servers"],
+)
+async def test_the_host_of_a_key_says_which_server_is_called(
+    tmp_path: Path, keyed: tuple[str, ...], waits: bool
+) -> None:
+    """Both tiers name one URL; a key's own host is called in its place."""
+    config = one_model_config(background_percent=50)
+    preset = config.presets["test"]
+    config = config.model_copy(
+        update={
+            "credentials": {"box": CredentialConfig(name="Box", base_url="http://box:8000/v1")},
+            "presets": {
+                "test": preset.model_copy(
+                    update={
+                        name: config.tier("worker").model_copy(update={"credential": "box"})
+                        for name in keyed
+                    }
+                )
+            },
+        }
+    )
+    mock = OneModel([Script(kind="stream", content=pad("reply", 200))] * 3, summary_seconds=0.2)
+    session, runner = await _start(tmp_path, mock, config, prompt_assembler=assembler(tmp_path))
+    for i in (1, 2, 3):
+        await session.add_user_message(pad(f"turn{i}", 800))
+        await wait_for_turn(session, i)
+        await _until(lambda: not mock.running, "the summary")
+        await asyncio.sleep(0.05)
+        await _until(lambda: not mock.running, "the summary")
+    assert "summary" in mock.order
+    assert bool(mock.beside) is not waits
     await runner.cancel()
 
 
