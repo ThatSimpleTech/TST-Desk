@@ -23245,6 +23245,7 @@ nothing. Once it takes over the turn, its summaries wait for the end of the turn
 **Decision:** this holds for a server of the person's own: one on this computer or its network, or
 any plain `http` address. A hosted service answers calls side by side, so holding its summaries back
 would only make compactions wait. An own server at a public `https` name cannot be told from one.
+An IP address, a name without a dot and the usual private endings count as the person's own.
 
 **Decision:** summaries are written one at a time on every setup, and `summary_timeout_seconds`
 does not count time in the app's own line, behind another summary or for a `model_concurrency` slot.
@@ -23252,8 +23253,15 @@ That says nothing about the worker. Time in the server's own queue still counts:
 
 **Decision:** a summary that failed is tried again once the turn is over, or by the compaction that
 needs it. Not at the next step: a worker that is down would be asked again at every tool call. When
-the compaction's own try fails too, the next compactions do not wait for another: a local model too
-slow for `summary_timeout_seconds` would cost that wait every time and still give the short summary.
+the compaction's own try fails too, each summary is asked for once until the worker writes one again.
+A compaction that finds its summary failed then takes the short one at once: a local model too slow
+for `summary_timeout_seconds` would cost that wait every time and still give the short summary. One
+that was stopped by a quick follow-up, or not started yet, is still waited for: skipping that wait
+too could leave a chat on short summaries after its worker is back.
+
+**Decision:** when a turn ends, only a summary still being written that the next turn cannot fold is
+stopped. A finished one stays, however full the turn ended, because it costs nothing more. New ones
+are started there only where they were held back; elsewhere the next turn starts them, as before.
 
 **Decision:** after a long task that comes near the budget by itself, two summaries are written, one
 after the other: without that task and with it. The next question decides which one is folded. When

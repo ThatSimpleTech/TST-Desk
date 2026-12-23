@@ -16866,6 +16866,7 @@ if it were ready, so the compaction that needed it did not ask again.
 - [x] When the model that answers is also the worker, on one server of the person's own, no summary is written while a turn runs
 - [x] A key with a host of its own counts by that host, which is the server that is called
 - [x] A hosted service (`https` at a public name) still writes during the turn, as before
+- [x] An `https` address that is an IP address, has no dot or has a private ending is the person's own
 - [x] It is written once the turn is over, and the next turn's compaction uses it
 - [x] A new message stops one that is not finished, and it is written after that turn
 - [x] A message already waiting in the queue goes before the summary
@@ -16878,9 +16879,11 @@ if it were ready, so the compaction that needed it did not ask again.
 - [x] An image left out of a later request does not make a ready summary useless
 - [x] What a summary that ends between turns cost is in the audit log at once, and is not counted as a turn's; one that ends after the next message has come is recorded with that turn
 - [x] Waiting for another summary, or for a `model_concurrency` slot, does not use up `summary_timeout_seconds`
-- [x] After the turn a summary the next turn cannot fold is stopped, on any setup, so it does not hold up the one that it can
+- [x] After the turn a summary still being written that the next turn cannot fold is stopped, on any setup, so it does not hold up the one that it can
+- [x] A summary written during a turn is still there for the next one when the turn ends smaller than it was
+- [x] After a preset switch the summaries go to the host the worker's key has now
 - [x] A summary that failed or timed out is tried again after the turn or in the next one, or by the compaction that needs it, not at every step
-- [x] A worker that cannot write a summary makes one compaction wait for a second try, not every one
+- [x] A worker that cannot write a summary makes one compaction wait for a second try; after that, one whose summary has failed does not wait
 - [x] A summary that times out or is stopped closes its connection, also before the first byte of the answer
 - [x] A worker on another server or port, or another model, still writes while the other tier answers
 

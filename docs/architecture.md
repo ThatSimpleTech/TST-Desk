@@ -406,10 +406,10 @@ summary on any failure; the pure folding stays in `compaction.py`, the summary t
 summarizer starts the next fold's summary as a background task while the turn runs, keyed by the
 turns it covers (tool result text aside, since clearing stale results rewrites it). The fold
 that matches takes it without a new call; the task is cancelled when the loop ends. Where the loop
-waits for the next message it calls `turn_over`, which drops what the next turn cannot fold and
-writes what it can. When the tier that answers is the worker's own model on one server of the
+waits for the next message it calls `turn_over`, which stops what is still being written and the
+next turn cannot fold. When the tier that answers is the worker's own model on one server of the
 person's own, `prefetch` starts nothing and stops what is still being written, so `turn_over`
-writes it all (TD-5512). The files
+writes what the next turn can fold (TD-5512). The files
 the folded turns read or changed are then read again within a budget
 (`compaction_files.py`), through the session's path guard and read rules, and go under the
 summary. `/compact` folds from a copy and drops its result if a turn started meanwhile.

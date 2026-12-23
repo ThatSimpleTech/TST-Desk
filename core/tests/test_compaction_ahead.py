@@ -1,7 +1,7 @@
 """TD-5512: a summary written ahead does not slow the answer.
 
 When the model that answers is also the one that writes the summaries, on
-the same server, the summary waits for the turn to end and gives way to the
+one server of the person's own, the summary waits for the turn to end and gives way to the
 next one. On any setup the summaries are written one at a time, waiting in
 line does not use up a summary's timeout, and one that failed is written
 again. A summary that is stopped hangs up its connection.
@@ -45,8 +45,10 @@ from tstd.compaction_model import (
     CompactionSummarizer,
     compact_auto,
 )
+from tstd.compaction_wire import attach_summarizer
 from tstd.config import CompactionConfig, CredentialConfig, ModelConfig, TierConfig
 from tstd.context import PromptAssembler
+from tstd.cost import CostTracker
 from tstd.daemon import Daemon
 from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
@@ -351,6 +353,8 @@ async def test_an_image_left_out_later_does_not_lose_the_summary() -> None:
         ),
         ("http://gpubox:8001/v1", {"base_url": "http://gpubox:8001/v1"}, True),
         ("https://192.168.1.5/v1", {"base_url": "https://192.168.1.5/v1"}, True),
+        ("https://gpubox:8443/v1", {"base_url": "https://gpubox:8443/v1"}, True),
+        ("https://gpu.internal/v1", {"base_url": "https://gpu.internal/v1"}, True),
         ("https://api.example.com/v1", {"base_url": "https://api.example.com/v1"}, False),
     ],
     ids=[
@@ -361,6 +365,8 @@ async def test_an_image_left_out_later_does_not_lose_the_summary() -> None:
         "other-model",
         "name-on-the-network",
         "https-on-the-network",
+        "https-name-on-the-network",
+        "https-private-name",
         "hosted-service",
     ],
 )
@@ -429,6 +435,59 @@ async def test_after_the_turn_a_worker_of_its_own_writes_only_what_can_still_be_
     worker.gate.set()
     assert await helper.summarize(messages[1:5]) == GOOD
     assert len(worker.requests) == 2
+
+
+@pytest.mark.parametrize("finished", [True, False])
+async def test_a_turn_that_ends_smaller_keeps_the_summary_written_during_it(
+    finished: bool,
+) -> None:
+    """The next turn folds the same turns, however full the last one ended."""
+    worker = FakeWorker()
+    worker.gate = asyncio.Event()
+    helper = summarizer(worker)
+    before = [*conversation(1, chars=400), ChatMessage(role="user", content="a big file")]
+    assert helper.prefetch(
+        [*before, ChatMessage(role="assistant", content=pad("the file", 1600))],
+        tiny_tier(),
+        COUNTER,
+        None,
+    )
+    await spin()
+    if finished:
+        worker.gate.set()
+        await spin()
+    helper.turn_over(answered(before))  # the file was cleared from the turn
+    await spin()
+    worker.gate.set()
+    assert await helper.summarize(before[1:3]) == GOOD
+    assert len(worker.requests) == 1
+
+
+async def test_a_long_task_costs_a_worker_of_its_own_no_summary_after_it() -> None:
+    """It is written when the next turn needs it: nobody may come back."""
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = [conversation(0)[0], ChatMessage(role="user", content="a long task")]
+    for step in range(10):
+        messages.append(ChatMessage(role="assistant", content=pad(f"step {step}", 200)))
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    helper.turn_over(messages)
+    await spin()
+    assert worker.requests == []
+
+
+async def test_a_long_task_leaves_compact_the_summary_that_is_ready() -> None:
+    """``/compact`` folds the turns before the task, not the task itself."""
+    worker = FakeWorker()
+    helper = summarizer(worker)
+    messages = [*conversation(1, chars=400), ChatMessage(role="user", content="a long task")]
+    for step in range(10):
+        messages.append(ChatMessage(role="assistant", content=pad(f"step {step}", 200)))
+    assert helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    helper.turn_over(messages)
+    assert await helper.summarize(messages[1:3]) == GOOD
+    assert len(worker.requests) == 1
 
 
 async def test_a_fold_that_needs_the_second_summary_does_not_wait_for_the_first() -> None:
@@ -667,7 +726,7 @@ async def test_a_fold_writes_again_what_timed_out_in_the_background() -> None:
     assert len(worker.requests) == 2
 
 
-async def test_a_failed_summary_is_tried_again_after_the_turn_not_at_every_step() -> None:
+async def test_a_failed_summary_is_tried_again_in_the_next_turn_not_at_every_step() -> None:
     worker = FakeWorker(answer="I could not summarize this.")
     helper = summarizer(worker)
     messages = second_question()
@@ -675,8 +734,9 @@ async def test_a_failed_summary_is_tried_again_after_the_turn_not_at_every_step(
         helper.prefetch(messages, tiny_tier(), COUNTER, None)
         await spin()
     assert len(worker.requests) == 1
-    worker.answer = GOOD
     helper.turn_over(answered(messages))
+    worker.answer = GOOD
+    assert helper.prefetch(messages, tiny_tier(), COUNTER, None)
     await spin()
     assert len(worker.requests) == 2
     (ahead,) = helper._ahead.values()
@@ -684,7 +744,7 @@ async def test_a_failed_summary_is_tried_again_after_the_turn_not_at_every_step(
 
 
 async def test_a_worker_that_cannot_summarize_is_waited_for_once() -> None:
-    """Every fold after that takes the extractive summary at once."""
+    """After that a fold whose summary has failed takes the extractive one at once."""
     worker = FakeWorker(answer="I could not summarize this.")
     helper = summarizer(worker)
 
@@ -713,6 +773,68 @@ async def test_a_worker_that_cannot_summarize_is_waited_for_once() -> None:
     worker.answer = GOOD
     assert await helper.summarize(messages[1:9]) == GOOD
     assert len(worker.requests) == 6
+
+
+@pytest.mark.parametrize("tier", [one_model(), tiny_tier()], ids=["one-model", "own-worker"])
+async def test_a_worker_that_cannot_summarize_is_not_waited_for_in_the_middle_of_a_turn(
+    tier: TierConfig,
+) -> None:
+    """The turn's first request leaves the failed summary for its fold to find."""
+    worker = FakeWorker(answer="I could not summarize this.")
+    helper = summarizer(worker)
+    messages = second_question()
+    calls = []
+    for n in (2, 3, 4):
+        helper.prefetch(messages, tier, COUNTER, None)
+        await spin()
+        helper.turn_over(answered(messages))
+        await spin()
+        before = messages
+        messages = next_turn(messages, n)
+        helper.prefetch(messages, tier, COUNTER, None)
+        await spin()
+        asked = len(worker.requests)
+        assert await helper.summarize(before[1:-1]) is None
+        calls.append(len(worker.requests) - asked)
+    assert calls == [1, 0, 0]
+
+
+async def test_a_summary_nobody_folded_shows_that_the_worker_can_again() -> None:
+    worker = FakeWorker(answer="I could not summarize this.")
+    helper = summarizer(worker)
+    messages = second_question()
+    assert await helper.summarize(messages[1:3]) is None
+    worker.answer = GOOD
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()  # written, and not folded
+    worker.answer = "I could not summarize this."
+    messages = next_turn(messages, 2)
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin(20)
+    worker.answer = GOOD
+    assert await helper.summarize(messages[1:5]) == GOOD
+
+
+@pytest.mark.parametrize("waiting", [False, True])
+async def test_a_new_worker_does_not_inherit_the_failures_of_the_old(waiting: bool) -> None:
+    worker = FakeWorker(answer="I could not summarize this.")
+    helper = summarizer(worker)
+    messages = second_question()
+    other = worker_tier().model_copy(update={"slug": "other-worker"})
+    if waiting:  # the switch comes while a /compact waits for the old one
+        worker.gate = asyncio.Event()
+        asked = asyncio.create_task(helper.summarize(messages[1:3]))
+        await spin()
+        helper.rebind(CompactionConfig(summary="model"), other)
+        worker.gate.set()
+        assert await asked is None
+    else:
+        assert await helper.summarize(messages[1:3]) is None
+        helper.rebind(CompactionConfig(summary="model"), other)
+    helper.prefetch(messages, tiny_tier(), COUNTER, None)
+    await spin()
+    worker.answer = GOOD
+    assert await helper.summarize(messages[1:3]) == GOOD
 
 
 async def test_a_summary_that_fails_after_its_turn_is_tried_again_in_the_next() -> None:
@@ -1360,6 +1482,37 @@ async def test_the_host_of_a_key_says_which_server_is_called(
     assert "summary" in mock.order
     assert bool(mock.beside) is not waits
     await runner.cancel()
+
+
+async def test_a_key_that_moved_takes_the_summaries_with_it(tmp_path: Path) -> None:
+    """A preset switch brings the key's new host: that server is asked and judged."""
+
+    def keyed(host: str) -> ModelConfig:
+        config = one_model_config()
+        worker = config.tier("worker").model_copy(update={"credential": "box"})
+        preset = config.presets["test"].model_copy(update={"worker": worker})
+        credentials = {"box": CredentialConfig(name="Box", base_url=f"http://{host}:8000/v1")}
+        return config.model_copy(update={"credentials": credentials, "presets": {"test": preset}})
+
+    session = Session(str(tmp_path / "ws"))
+    asked: list[str] = []
+
+    async def client_for(tier: TierConfig) -> MockProvider:
+        asked.append(tier.base_url)
+        return MockProvider(default=Script(kind="stream", content=GOOD))
+
+    config = keyed("box-a")
+    helper = attach_summarizer(
+        session, config, client_for, CostTracker(config), lambda: _access(tmp_path)
+    )
+    brain = one_model(base_url="http://box-a:8000/v1")
+    assert not helper.prefetch(second_question(), brain, COUNTER, None)
+    session.config = keyed("box-b")
+    helper.rebind(session.config.compaction, session.config.tier("worker"))
+    assert helper.prefetch(second_question(), brain, COUNTER, None)
+    await _until(lambda: asked, "the summary")
+    assert asked == ["http://box-b:8000/v1"]
+    helper.close()
 
 
 async def test_a_worker_of_its_own_still_writes_while_the_turn_runs(tmp_path: Path) -> None:
