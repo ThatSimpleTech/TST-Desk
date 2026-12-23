@@ -508,7 +508,9 @@ export class ProtocolClient {
     }
 
     for (const sessionId of this.attachedSessions) {
-      this.sendAttach(sessionId, this.lastSeq(sessionId) + 1);
+      // A paired computer can have dropped out with this socket up, ahead of
+      // the chat's older part (TD-5511).
+      this.sendAttach(sessionId, (this.beforeTrim.get(sessionId) ?? this.lastSeq(sessionId)) + 1);
     }
   }
 

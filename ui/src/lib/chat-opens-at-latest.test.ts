@@ -568,6 +568,22 @@ describe("switching chats (TD-5511)", () => {
     expect(chat.messages[0].text).toBe("old ask 0");
   });
 
+  it.each([false, true])("asks for its older part again when the window comes back before it came, live: %s", async (live) => {
+    await start();
+    open("two");
+    serveUnseen([TRIMMED]);
+    window.dispatchEvent(new Event("focus"));
+    expect(FakeSocket.last.attached().at(-1)).toMatchObject({ session_id: "two", from_seq: 1 });
+    const rest = [HISTORY, ...later(log("two", 3), 100)];
+    // A link that is still up sends the rest of the first replay as well.
+    if (live) serve(...rest, done("two", 112));
+    serve(TRIMMED, ...rest, done("two", 112));
+    expect(chat.messages).toHaveLength(HISTORY.messages.length + 6);
+    expect(chat.messages[0].text).toBe("old ask 0");
+    window.dispatchEvent(new Event("focus"));
+    expect(FakeSocket.last.attached().at(-1)).toMatchObject({ session_id: "two", from_seq: 113 });
+  });
+
   it("lets go of a half-opened chat when the window disconnects", async () => {
     await start();
     vi.useFakeTimers();
@@ -871,6 +887,94 @@ describe("a message sent while its chat opens (TD-5511)", () => {
     serve(turn("a", "first", 5), { ...log("two", 1)[3], seq: 6 }, turn("b", "second", 7));
     expect(texts()).toEqual(["two ask 1", "two answer 1", "first", "second"]);
     expect(numbers()).toEqual([0, 1, 2]);
+  });
+
+  describe("and a paired computer has yet to say that it knows ids:", () => {
+    const id = "two:mch_0123456789ab";
+    const there = (frame: object) => ({ ...frame, session_id: id });
+    const file = { name: "n.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) };
+    const rows = () => chat.messages.filter((m) => m.role === "user").map((m) => [m.userIndex, m.text, m.attachments?.length ?? 0]);
+
+    /** Four questions, a pause after `before` of them, and ours sent in it. */
+    async function sendInPause(before: number, same: object, files: unknown[] = []): Promise<string> {
+      await start();
+      vi.useFakeTimers();
+      open(id);
+      const all = log("two", 4).map(there);
+      Object.assign(all[8], { content: "go on" }, same);
+      serve(...all.slice(0, before * 4));
+      vi.advanceTimersByTime(QUIET_MS);
+      flushSync();
+      expect(sendUserMessage("go on", files as never)).toBe(true);
+      serve(...all.slice(before * 4));
+      return sentId();
+    }
+
+    const seconds = (ago: number) => ({ ts: Date.now() / 1000 - ago });
+    const longer = "go on\n\nand add the tests";
+    it.each([
+      ["with no time", 1, () => ({}), "go on"],
+      ["with no time, the next one", 2, () => ({}), "go on"],
+      ["asked 40 s ago", 1, () => seconds(40), "go on"],
+      ["asked an hour ago, the next one", 2, () => seconds(3600), "go on"],
+      ["that says more", 1, () => ({ content: longer }), longer],
+      ["that says more, the next one", 2, () => ({ content: longer }), longer],
+    ] as const)("an earlier question with the same words stays, %s", async (_, before, same, text) => {
+      const mine = await sendInPause(before, same(), [file]);
+      const asked = [[0, "two ask 1", 0], [1, "two ask 2", 0], [2, text, 0], [3, "two ask 4", 0]];
+      serve(there(done("two", 16)), there(accepted(mine)));
+      expect(rows()).toEqual([...asked, [4, "go on", 1]]);
+      expect(texts().at(-1)).toBe("go on");
+      expect(chat.awaitingFirstToken).toBe(true);
+
+      serve(there({ ...turn(mine, "go on\n\nhi", 17), typed: "go on", attachments: [{ name: "n.txt", size: 2 }] }));
+      serve(there({ type: "assistant_delta", session_id: "two", delta: "new answer", seq: 18 }));
+      expect(rows()).toEqual([...asked, [4, "go on", 1]]);
+      expect(texts().slice(4, 6)).toEqual([text, "two answer 3"]);
+      expect(texts().slice(-2)).toEqual(["go on", "new answer"]);
+    });
+
+    it("one from an hour ago stays too, ours in its place until its turn", async () => {
+      const mine = await sendInPause(1, seconds(3600), [file]);
+      serve(there(done("two", 16)), there(accepted(mine)));
+      expect(rows().map(([at]) => at)).toEqual([0, 4, 1, 2, 3]);
+      serve(there(turn(mine, "go on", 17)));
+      expect(rows().map(([at, , files]) => [at, files])).toEqual([[0, 0], [1, 0], [2, 0], [3, 0], [4, 1]]);
+      expect(texts().slice(4, 6)).toEqual(["go on", "two answer 3"]);
+    });
+
+    it.each([1, 2])("also when ours was accepted, and begun, before that, after %i questions", async (before) => {
+      await start();
+      vi.useFakeTimers();
+      open(id);
+      const all = log("two", 3).map(there);
+      Object.assign(all[8], { content: "go on" });
+      serve(...all.slice(0, before * 4));
+      vi.advanceTimersByTime(QUIET_MS);
+      flushSync();
+      expect(sendUserMessage("go on")).toBe(true);
+      const mine = sentId();
+      serve(there(accepted(mine)), ...all.slice(before * 4), there(turn(mine, "go on", 13)));
+      serve(there({ type: "assistant_delta", session_id: "two", delta: "new answer", seq: 14 }), there(done("two", 14)));
+      expect(rows()).toEqual([[0, "two ask 1", 0], [1, "two ask 2", 0], [2, "go on", 0], [3, "go on", 0]]);
+      expect(texts().slice(-4)).toEqual(["go on", "two answer 3", "go on", "new answer"]);
+    });
+  });
+
+  it.each([false, true])("keeps its file as a chip when an old engine folds it into the words, shown: %s", async (shown) => {
+    await start();
+    serve({ type: "hello_ack", version: 1 });
+    vi.useFakeTimers();
+    open("two");
+    serve(...log("two", 1));
+    if (shown) vi.advanceTimersByTime(QUIET_MS);
+    const file = { name: "n.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) };
+    expect(sendUserMessage("and now?", [file as never])).toBe(true);
+    serve(turn("its-own-id", "and now?\n\nn.txt:\nhi", 5));
+    vi.advanceTimersByTime(QUIET_MS);
+    flushSync();
+    expect(texts()).toEqual(["two ask 1", "two answer 1", "and now?"]);
+    expect(chat.messages[2].attachments).toMatchObject([{ name: "n.txt" }]);
   });
 
   it("leaves an older question with the same words in place when it is held", async () => {

@@ -77,6 +77,8 @@ export interface DeliveryDeps {
   engineKnowsIds: () => boolean;
 }
 
+export type TurnAsTold = Pick<ChatMessage, "text" | "at" | "attachments">;
+
 export interface Delivery {
   /** Send one message and keep it until it is confirmed. False when it did
    *  not go out: nothing is kept then. `plan` is a task given with `/plan`:
@@ -99,7 +101,11 @@ export interface Delivery {
   heldThere(id: string): void;
   /** A turn of the bound chat began. `at` is the engine's time, if known.
    *  Returns the unconfirmed message that its words belong to, if any. */
-  turnBegan(turnId: string, text: string, at: number | null): string | undefined;
+  turnBegan(turnId: string, text: string, at: number | null): OutboxMessage | undefined;
+  /** That turn's row shows a message of ours, by its words alone. `told` is
+   *  the turn as the engine tells it: right after all if this engine turns
+   *  out to know ids, for then ours is another one (TD-5511). */
+  takenByWords(turnId: string, told: TurnAsTold): void;
   /** The engine refused this id. False when the message belongs to a chat
    *  that is not open: it is kept for that chat. True: the caller gives it
    *  back, and it is the newest of `sending`. */
@@ -124,6 +130,23 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
   // while its replay is handed on: that starts with an empty pane, and these
   // come after all of it.
   let aside: ChatMessage[] = [];
+  // By turn id, until the replay says whether this engine knows ids.
+  const taken = new Map<string, TurnAsTold>();
+
+  /** The engine knows ids: the turns that took a row by its words are others'
+   *  after all, and ours go behind the conversation with the rest. */
+  function untake(): void {
+    for (const [turnId, told] of taken) {
+      const row = state.messages.find((m) => m.turnId === turnId);
+      if (row === undefined) continue;
+      if (row.sentId !== undefined) {
+        aside.push({ ...row, id: deps.allocateId(), turnId: undefined, userIndex: undefined });
+        noteSent(sending, row.text);
+        noteSentFiles(sendingFiles, row.text, outbox.filesNow(row.sentId) ?? []);
+      }
+      Object.assign(row, told, { sentId: undefined });
+    }
+  }
 
   /** Behind the conversation again, but not between a reply still being
    *  written and the rest of it, which only ever joins the last row. One
@@ -298,6 +321,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
     bound() {
       ownerKnows = false;
       aside = [];
+      taken.clear();
       // Read now, so the replay can match its turns against them.
       if (state.sessionId !== null) outbox.list(state.sessionId);
       refresh();
@@ -327,6 +351,8 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       if (sid === null) return;
       const knows = ownerKnowsIds && deps.engineKnowsIds();
       ownerKnows = knows;
+      if (knows) untake();
+      taken.clear();
       putBack(knows);
       const due: OutboxMessage[] = [];
       const back: string[] = [];
@@ -396,7 +422,11 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
         else if (match !== undefined) outbox.markStarted(match.id);
       }
       refresh();
-      return match?.id;
+      return match;
+    },
+
+    takenByWords(turnId, told) {
+      if (!state.caughtUp) taken.set(turnId, told);
     },
 
     refusedHere(id, code, message) {

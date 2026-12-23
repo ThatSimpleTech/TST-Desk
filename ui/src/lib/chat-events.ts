@@ -371,13 +371,16 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       const byText = !ctx.delivery.knowsIds();
       const own = state.messages.findIndex(
         (m) =>
-          m.sentId === event.turn_id ||
-          (byText &&
-            unconfirmed(m) &&
-            (m.sentId === meant || (state.caughtUp && (m.text === shown || m.text === sentText)))),
+          unconfirmed(m) &&
+          (m.sentId === event.turn_id ||
+            (byText &&
+              (m.sentId === meant?.id || (state.caughtUp && (m.text === shown || m.text === sentText))))),
       );
+      const chips = steered === undefined ? turnChips(event.attachments) : toChips(steered.attachments);
+      const told = { text: shown, at: eventMs(event), attachments: chips.length === 0 ? undefined : chips };
       if (own >= 0) {
         const [row] = state.messages.splice(own, 1);
+        if (row.sentId !== event.turn_id) ctx.delivery.takenByWords(event.turn_id, told);
         row.turnId = event.turn_id;
         row.userIndex = nextUserIndex(state);
         state.messages.push(row);
@@ -395,20 +398,26 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         (last.text === shown || (sentText !== null && last.text === sentText))
       ) {
         // A row an edit or a restore made has the engine's number already.
-        if (unconfirmed(last)) last.userIndex = nextUserIndex(state);
+        if (unconfirmed(last)) {
+          last.userIndex = nextUserIndex(state);
+          ctx.delivery.takenByWords(event.turn_id, told);
+        }
         last.turnId = event.turn_id;
         return;
       }
       const userIndex = nextUserIndex(state);
-      const chips = steered === undefined ? turnChips(event.attachments) : toChips(steered.attachments);
+      // An engine that says neither what was typed nor which files came with
+      // it has their bodies in the words: ours reads as it was sent.
+      const plain = byText && steered === undefined && event.typed == null && (meant?.files.length ?? 0) > 0;
+      if (plain) ctx.delivery.takenByWords(event.turn_id, told);
       state.messages.push({
         id: ctx.allocateId(),
         role: "user",
+        ...told,
         // Our own steer reads as typed, with its chips, as an echo would.
-        text: steered?.text ?? shown,
+        ...(steered !== undefined && { text: steered.text }),
+        ...(plain && meant !== undefined && { text: meant.text, attachments: [...meant.files] }),
         complete: true,
-        at: eventMs(event),
-        attachments: chips.length === 0 ? undefined : chips,
         userIndex,
         siblingIndex: 0,
         siblingCount: 1,
