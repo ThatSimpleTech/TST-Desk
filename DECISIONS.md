@@ -23246,8 +23246,8 @@ nothing. Once it takes over the turn, its summaries wait for the end of the turn
 does not count time in the app's own line, behind another summary or for a `model_concurrency` slot.
 That says nothing about the worker. Time in the server's own queue still counts: the app cannot see it.
 
-**Decision:** a summary that failed is tried again in the next turn, or by the compaction that needs
-it. Not at the next step: a worker that is down would be asked again at every tool call.
+**Decision:** a summary that failed is tried again once the turn is over, or by the compaction that
+needs it. Not at the next step: a worker that is down would be asked again at every tool call.
 
 **Decision:** after a long task that comes near the budget by itself, two summaries are written, one
 after the other: without that task and with it. The next question decides which one is folded. When

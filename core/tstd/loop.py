@@ -1879,7 +1879,9 @@ async def _fit_prompt(
 
     # Near the budget, the next compaction's summary is written while
     # this turn runs, so the turn that reaches it does not wait (TD-5128).
-    if summarizer is not None:
+    # A turn being stopped sends nothing more, so it also leaves alone a
+    # summary that its compaction was waiting for (TD-5512).
+    if summarizer is not None and not session.stop_turn_requested:
         summarizer.prefetch(messages, tier_cfg, counter, tool_definitions)
 
     # A long turn folds its older steps into one note with its task list

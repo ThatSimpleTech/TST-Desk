@@ -202,16 +202,18 @@ class AuditWriter:
         await asyncio.to_thread(self._store.close)
 
     async def read_cut_turn_spend(
-        self, session_id: str, folder: Path | None = None
+        self, session_id: str, folder: Path | None = None, since: float = 0.0
     ) -> tuple[float, int]:
         """What the turn a restart cut off had spent: (dollars, tokens) (TD-5458).
 
-        Read like :meth:`read_spend`, after the chat's buffered calls.
+        *since* is when it began. Read like :meth:`read_spend`, after the chat's buffered calls.
         """
         from .audit_spend import cut_turn_spend
 
         self._flush_pending_model_calls(session_id)
-        return await self._read(session_id, lambda store: cut_turn_spend(store, session_id, folder))
+        return await self._read(
+            session_id, lambda store: cut_turn_spend(store, session_id, folder, since)
+        )
 
     async def read_spend(self, session_id: str, folder: Path | None = None) -> PriorSpend:
         """What *session_id* has spent, read from this writer's own store and the folder.
@@ -388,17 +390,17 @@ class AuditWriter:
         the chat is idle (TD-5512) belongs to no turn either, and the next
         one may never come.
         """
-        if is_classifier:
-            rec = record
+        session = self._sessions.get(session_id)
+        between_turns = (
+            record.source == "compaction" and session is not None and not session.turn_in_flight
+        )
+        if is_classifier or between_turns:
             self._enqueue(
                 session_id,
-                lambda: _write_model_call(self._store, session_id, None, rec, True),
+                lambda: _write_model_call(self._store, session_id, None, record, is_classifier),
             )
         else:
             self._pending_model_calls.setdefault(session_id, []).append(record)
-            session = self._sessions.get(session_id)
-            if record.source == "compaction" and session and not session.turn_in_flight:
-                self._flush_pending_model_calls(session_id)
 
     def _flush_pending_model_calls(self, sid: str) -> None:
         """Write buffered model calls for a turn that ended without

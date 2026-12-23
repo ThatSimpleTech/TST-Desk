@@ -33,7 +33,7 @@ import asyncio
 import hashlib
 import json
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, replace
 from typing import NamedTuple
 
@@ -61,6 +61,7 @@ from .provider import (
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatMessage,
+    MessageContent,
     ProviderError,
     ToolDefinition,
     content_as_text,
@@ -98,6 +99,8 @@ _CHARS_PER_TOKEN = 3
 _PROMPT_RESERVE_TOKENS = 1_000
 # After this a stopped summary that still runs is cancelled once more.
 _STOP_AGAIN_SECONDS = 0.05
+# What prompt_images and image_fit put in a message for an image.
+_IMAGE_NOTE = re.compile(r"\[Image (?:not shown: |shrunk from ).*\]")
 _THINK = re.compile(r"<think>.*?</think>", re.DOTALL)
 
 Complete = Callable[[ChatCompletionRequest], Awaitable[ChatCompletionResponse | ProviderError]]
@@ -146,8 +149,18 @@ def transcript(dropped: Sequence[ChatMessage], max_chars: int) -> str:
     return "\n".join(lines)[:max_chars]
 
 
+def _spoken(content: MessageContent | None) -> str:
+    """A message's text without the notes that stand for images.
+
+    An image can be left out or shrunk to fit a request after the summary
+    was written, which changes nothing the summary says.
+    """
+    lines = content_as_text(content).split("\n")
+    return "\n".join(line for line in lines if not _IMAGE_NOTE.fullmatch(line))
+
+
 def _fingerprint(dropped: Sequence[ChatMessage], guidance: str) -> str:
-    """Which turns a summary stands for, tool result text aside."""
+    """Which turns a summary stands for, tool result text and image notes aside."""
     digest = hashlib.sha256(guidance.encode("utf-8"))
     for message in dropped:
         calls = [
@@ -155,7 +168,7 @@ def _fingerprint(dropped: Sequence[ChatMessage], guidance: str) -> str:
             for c in message.tool_calls or ()
             if c.function is not None
         ]
-        text = "" if message.role == "tool" else content_as_text(message.content)
+        text = "" if message.role == "tool" else _spoken(message.content)
         row = [message.role, message.tool_call_id or "", text, calls]
         digest.update(json.dumps(row, sort_keys=True).encode("utf-8"))
     return digest.hexdigest()
@@ -267,9 +280,9 @@ class CompactionSummarizer:
         self._writing = asyncio.Lock()
         # The one a compaction is waiting for.
         self._awaited: _Ahead | None = None
-        # What the running turn's requests were fitted to, when the model
-        # that answers is the one that writes: turn_over measures with it.
-        self._after_turn: _Fit | None = None
+        # What the last request was fitted to, when the model that answers
+        # is the one that writes: turn_over measures with it.
+        self._fit: _Fit | None = None
         # A turn has ended since the last prefetch.
         self._new_turn = False
 
@@ -298,16 +311,21 @@ class CompactionSummarizer:
 
     def close(self) -> None:
         """Stop a summary being written ahead; the loop has ended."""
-        self._after_turn = None
-        for ahead in self._ahead.values():
-            ahead.stop()
-        self._ahead.clear()
+        self._fit = None
+        self._keep(())
+
+    def _keep(self, keys: Collection[str]) -> None:
+        """Drop every summary but those of *keys*, and stop its writing."""
+        for key in [k for k in self._ahead if k not in keys]:
+            self._ahead.pop(key).stop()
 
     def _start(self, key: str, dropped: Sequence[ChatMessage], guidance: str = "") -> _Ahead:
         """Write the summary of *dropped*, after any other being written."""
 
         async def write() -> str | None:
-            # A step after the caller, whose own request goes out first.
+            # A step later: a caller that sends its own request without
+            # waiting for anything goes first. The loop logs an event
+            # before it sends, so there the summary can still get ahead.
             await asyncio.sleep(0)
             async with self._writing:
                 return await self._write(dropped, guidance)
@@ -324,15 +342,18 @@ class CompactionSummarizer:
 
         What was held back while the turn ran is written now, unless
         *more_waiting*: a message that starts the next turn right away
-        goes first.
+        goes first. One that is ready or still being written stays when the
+        next turn can fold it, and one that failed is written again.
         """
         self._new_turn = True
-        if more_waiting or self._after_turn is None:
+        if more_waiting or self._fit is None:
             return
-        fit, self._after_turn = self._after_turn, None
-        for dropped in self._next_folds(list(conversation), fit):
-            key = _fingerprint(dropped, "")
-            if key not in self._ahead:
+        folds = self._next_folds(list(conversation), self._fit)
+        wanted = {_fingerprint(dropped, ""): dropped for dropped in folds}
+        self._keep(wanted)
+        for key, dropped in wanted.items():
+            ahead = self._ahead.get(key)
+            if ahead is None or ahead.failed:
                 self._start(key, dropped)
 
     def _near(self, messages: list[ChatMessage], fit: _Fit) -> bool:
@@ -356,7 +377,10 @@ class CompactionSummarizer:
         kept = [conversation[0], *conversation[last:]]
         steps = sum(1 for m in kept if m.role == "assistant")
         if steps > LONG_TURN_STEPS and self._near(kept, fit):
-            if estimate_tokens(kept, fit.counter, fit.tools)[0] > budget_threshold(fit.tier):
+            # Measured behind a next question, as the next turn will: that
+            # leaves out the thinking a running turn sends back.
+            behind = [*kept, ChatMessage(role="user", content="")]
+            if estimate_tokens(behind, fit.counter, fit.tools)[0] > budget_threshold(fit.tier):
                 spans.clear()
             spans.append(conversation[1:])
         return [span for span in spans if span]
@@ -421,7 +445,7 @@ class CompactionSummarizer:
         # This fold changes the conversation, so a summary written ahead of
         # any other span will never match: stop paying for it. First, so
         # that this one is not behind it in line (TD-5512).
-        self.close()
+        self._keep(())
         if ahead is None or ahead.failed:
             ahead = self._start(key, dropped, guidance)
         self._ahead[key] = self._awaited = ahead
@@ -429,14 +453,16 @@ class CompactionSummarizer:
             if abort is not None:
                 # Shielded: Stop leaves the summary running and cached.
                 await call_until_abort(asyncio.shield(ahead.task), abort)
-            body = await ahead.task
+            body = await asyncio.shield(ahead.task)
         except asyncio.CancelledError:
             # The summary was cancelled (close() as the loop ended), not
             # this call: fall back to the extractive one rather than end
             # compact_now (TD-5161).
             current = asyncio.current_task()
             if current is not None and current.cancelling():
-                if ahead.task.cancelled():
+                if abort is None:
+                    ahead.stop()  # nobody else waits for a ``/compact``'s
+                if abort is None or ahead.task.cancelled():
                     self._forget(ahead)
                 raise
             body = None
@@ -472,7 +498,7 @@ class CompactionSummarizer:
         turn it failed in is over, not at every step of it.
         """
         one_model = _one_model(tier, self.worker)
-        self._after_turn = None
+        self._fit = None
         for key, ahead in list(self._ahead.items()):
             if one_model and not ahead.task.done():
                 self._ahead.pop(key).stop()
@@ -483,7 +509,7 @@ class CompactionSummarizer:
             return False
         fit = _Fit(tier, counter, tools)
         if one_model:
-            self._after_turn = fit
+            self._fit = fit
         if not self._near(messages, fit):
             return False
         wanted: dict[str, list[ChatMessage]] = {}
@@ -492,8 +518,7 @@ class CompactionSummarizer:
             if cut > 1:
                 dropped = list(messages[1:cut])
                 wanted[_fingerprint(dropped, "")] = dropped
-        for key in [k for k in self._ahead if k not in wanted]:
-            self._ahead.pop(key).stop()
+        self._keep(wanted)
         if one_model:
             return False
         started = False
