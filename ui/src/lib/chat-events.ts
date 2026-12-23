@@ -406,9 +406,12 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         return;
       }
       const userIndex = nextUserIndex(state);
-      // An engine that says neither what was typed nor which files came with
-      // it has their bodies in the words: ours reads as it was sent.
-      const plain = byText && steered === undefined && event.typed == null && (meant?.files.length ?? 0) > 0;
+      // An engine from before 0.5.8 says neither what was typed nor which
+      // files came with it, but has them, by name, in the words: ours reads
+      // as it was sent. On a later one such a turn had no files.
+      const files = meant?.files ?? [];
+      const folded = files.length > 0 && files.every((f) => event.content.includes(f.name));
+      const plain = byText && steered === undefined && event.typed == null && folded;
       if (plain) ctx.delivery.takenByWords(event.turn_id, told);
       state.messages.push({
         id: ctx.allocateId(),

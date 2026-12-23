@@ -943,6 +943,26 @@ describe("a message sent while its chat opens (TD-5511)", () => {
       expect(texts().slice(4, 6)).toEqual(["go on", "two answer 3"]);
     });
 
+    const kept = [[0, "two ask 1", 0], [1, "two ask 2", 0], [2, "go on", 0], [3, "two ask 4", 0]];
+
+    it.each([0, 40, 3600])("a message that engine holds is only in the held list, an earlier one asked %i s ago", async (ago) => {
+      const mine = await sendInPause(1, ago === 0 ? {} : seconds(ago));
+      serve(there(held(17, [mine, "go on"])), there(done("two", 17)));
+      expect(rows()).toEqual(kept);
+      expect(chat.awaitingFirstToken).toBe(false);
+      serve(there(held(18)), there(turn(mine, "go on", 19)));
+      expect(rows()).toEqual([...kept, [4, "go on", 0]]);
+    });
+
+    it("a refused message is only back in the composer", async () => {
+      const mine = await sendInPause(1, {}, [file]);
+      serve(there({ type: "error", code: "machine_unreachable", message: "Gone.", in_reply_to: "user_message", message_id: mine }));
+      serve(there(done("two", 16)));
+      expect(rows()).toEqual(kept);
+      expect(chat.draft).toBe("go on");
+      expect(chat.awaitingFirstToken).toBe(false);
+    });
+
     it.each([1, 2])("also when ours was accepted, and begun, before that, after %i questions", async (before) => {
       await start();
       vi.useFakeTimers();
@@ -975,6 +995,33 @@ describe("a message sent while its chat opens (TD-5511)", () => {
     flushSync();
     expect(texts()).toEqual(["two ask 1", "two answer 1", "and now?"]);
     expect(chat.messages[2].attachments).toMatchObject([{ name: "n.txt" }]);
+  });
+
+  it.each([
+    ["the same words", "and now?", false],
+    ["more words", "and now?\n\nadd the tests", false],
+    ["the same words, no end of replay", "and now?", true],
+  ])("with a file, leaves an earlier question without one as it was on an engine without ids: %s", async (_, asked, quiet) => {
+    await start();
+    serve({ type: "hello_ack", version: 1 });
+    vi.useFakeTimers();
+    open("two");
+    const all = log("two", 3);
+    Object.assign(all[4], { content: asked });
+    serve(...all);
+    const file = { name: "n.txt", mime: "text/plain", bytes: new Uint8Array([104, 105]) };
+    expect(sendUserMessage("and now?", [file as never])).toBe(true);
+    if (quiet) vi.advanceTimersByTime(QUIET_MS);
+    else serve({ type: "replay_done", session_id: "two", seq: 12 });
+    serve({ ...turn("its-own-id", "and now?\n\nhi", 13), typed: "and now?", attachments: [{ name: "n.txt", size: 2 }] });
+    flushSync();
+    const questions = chat.messages.filter((m) => m.role === "user");
+    expect(questions.map((m) => [m.text, m.attachments?.length ?? 0])).toEqual([
+      ["two ask 1", 0],
+      [asked, 0],
+      ["two ask 3", 0],
+      ["and now?", 1],
+    ]);
   });
 
   it("leaves an older question with the same words in place when it is held", async () => {

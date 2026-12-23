@@ -148,6 +148,14 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
     }
   }
 
+  /** Our message shows elsewhere now: a turn that took its row by its words
+   *  is not to bring it back. */
+  function letGo(id: string): void {
+    for (const row of state.messages) {
+      if (row.sentId === id && row.turnId !== undefined && row.turnId !== id) row.sentId = undefined;
+    }
+  }
+
   /** Behind the conversation again, but not between a reply still being
    *  written and the rest of it, which only ever joins the last row. One
    *  whose turn the replay already had is there. An engine without ids says
@@ -396,6 +404,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 
     heldThere(id) {
       aside = aside.filter((row) => row.sentId !== id);
+      letGo(id);
       outbox.done(id);
       refresh();
     },
@@ -437,6 +446,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       }
       const text = refused?.text ?? state.messages.find((row) => row.sentId === id)?.text;
       if (text === undefined) return false;
+      letGo(id);
       dropSent(sending, text);
       noteSent(sending, text);
       // An earlier turn with the same words, replayed meanwhile, may have
