@@ -21,6 +21,7 @@ from ..logging import get_logger
 from ..proc_lifecycle import finish_subprocess
 from ..provider import ChatCompletionRequest, ChatMessage, ProviderError
 from .checkpoint import auto_branch
+from .judgment import CHECK_SYSTEM_PROMPT
 from .ledger import DecisionLedger, format_entry
 
 if TYPE_CHECKING:
@@ -182,7 +183,10 @@ async def invoke_validator(
     resp = await client.chat_completion(
         ChatCompletionRequest(
             model=tier_cfg.require_slug(),
-            messages=[ChatMessage(role="user", content=prompt)],
+            messages=[
+                ChatMessage(role="system", content=CHECK_SYSTEM_PROMPT),
+                ChatMessage(role="user", content=prompt),
+            ],
             max_tokens=tier_cfg.max_output_tokens,
             temperature=0.0,
             extra_body=tier_cfg.extra_body,

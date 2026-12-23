@@ -23285,3 +23285,11 @@ spans came out 45% longer in all, and one was cut off at `summary_max_tokens`.
 **Decision:** no new setting. A worker that has to think for its summaries can name a top-level
 `reasoning_effort` in its `extra_body`, and that one goes out. It then goes with the worker's other
 requests too, apart from turns and delegates, which keep the picker's level.
+
+## 2026-12-23 — TD-5514: the small checks send a system message (Class A)
+
+**Decision:** the one-word worker checks and the drift check send one shared system message ahead of
+their question. Moving each question's own instructions there was the other choice. The questions
+stay whole in the user message, so a model gets the same question text as before, and the start of
+the prompt is the same bytes on every check. A hosted judgment connector builds its own request and
+is not touched.

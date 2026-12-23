@@ -45,7 +45,11 @@ from .autonomy.breakers import record_autonomy_round
 from .autonomy.checkpoint import auto_branch
 from .autonomy.connector import classifier_connector, judgment_backend_for
 from .autonomy.dod import make_dod_poller
-from .autonomy.judgment import JudgmentBackend, note_judgment_completion_cost
+from .autonomy.judgment import (
+    CHECK_SYSTEM_PROMPT,
+    JudgmentBackend,
+    note_judgment_completion_cost,
+)
 from .autonomy.runner import advance_autonomy
 from .autonomy.supervisor import attach_drift_check
 from .autonomy.verify import (
@@ -2128,7 +2132,10 @@ async def agent_loop(
         # only fill in, so temperature stays 0.
         request = ChatCompletionRequest(
             model=worker_cfg.require_slug(),
-            messages=[ChatMessage(role="user", content=prompt)],
+            messages=[
+                ChatMessage(role="system", content=CHECK_SYSTEM_PROMPT),
+                ChatMessage(role="user", content=prompt),
+            ],
             max_tokens=_VERDICT_MAX_TOKENS,
             temperature=0.0,
             extra_body=worker_cfg.verdict_extras(),

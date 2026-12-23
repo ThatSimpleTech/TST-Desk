@@ -16917,3 +16917,20 @@ back empty and the compaction fell back to the short extractive summary.
 - [x] The configuration reference gives the real defaults of `summary_max_tokens` (4096) and `summary` (`model`)
 
 **Size:** 1 · **Status:** In review
+
+### TD-5514 — The small checks carry their own instructions
+
+The one-word worker checks (tool-call classifier, DoD polls, judgment calls) and the drift check of an
+unattended run went out as a bare question. A gateway can run a request that has no system message
+through an assistant of its own, with that assistant's instructions and tools. The check was then
+answered by that assistant, not by the model the preset names.
+
+- [x] A one-word worker check starts with a system message
+- [x] The drift check of an unattended run starts with a system message
+- [x] The question, the output cap, the temperature and the tier's extras are what they were
+- [x] The configuration reference says so
+
+"Test model" and the key check still send one bare user message: they ask whether the endpoint
+answers, and nothing acts on the text of the reply.
+
+**Size:** 1 · **Status:** In review
