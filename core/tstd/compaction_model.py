@@ -57,6 +57,7 @@ from .compaction_files import FileAccess, read_recent_files, recent_files
 from .compaction_text import is_summary, summary_core
 from .config import CompactionConfig, TierConfig
 from .context.tokens import TokenCounter
+from .effort import with_effort
 from .endpoint_gate import endpoint_key
 from .logging import get_logger
 from .net import is_private_or_loopback_url
@@ -435,8 +436,14 @@ class CompactionSummarizer:
         if guidance:
             payload = f"The user asked you to keep this in view: {guidance}\n\n{payload}"
         prompt = settings.summary_prompt.strip()
+        # TD-5513: at its usual level a model can think until
+        # summary_max_tokens is gone and leave no summary.
+        worker = self.worker
+        extra_body = worker.extra_body
+        if "reasoning_effort" not in (extra_body or {}):
+            extra_body = with_effort(extra_body, "low", tier_supports=worker.reasoning_effort)
         request = ChatCompletionRequest(
-            model=self.worker.require_slug(),
+            model=worker.require_slug(),
             messages=[
                 ChatMessage(role="system", content=prompt or DEFAULT_SUMMARY_PROMPT),
                 ChatMessage(role="user", content=f"Conversation to summarize:\n{payload}"),
@@ -444,12 +451,18 @@ class CompactionSummarizer:
             tools=None,
             max_tokens=settings.summary_max_tokens,
             temperature=0.0,
-            extra_body=self.worker.extra_body,
+            extra_body=extra_body,
             retry_on_timeout=False,
         )
         try:
             async with asyncio.timeout(settings.summary_timeout_seconds) as limit:
-                response = await self._complete(replace(request, on_line=_pauses(limit)))
+                request = replace(request, on_line=_pauses(limit))
+                response = await self._complete(request)
+                refused = isinstance(response, ProviderError) and response.code == "bad_request"
+                # Some models refuse an effort beside temperature 0. Not after a
+                # preset switch: the request would go to the new worker.
+                if refused and extra_body != worker.extra_body and self.worker is worker:
+                    response = await self._complete(replace(request, extra_body=worker.extra_body))
         except TimeoutError:
             return _fallback("timed out")
         except Exception as e:

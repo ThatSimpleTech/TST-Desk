@@ -400,10 +400,11 @@ way.
 **Compaction summaries come from the worker, written ahead (TD-5128).** The agent loop gives its
 session a `CompactionSummarizer` (`core/tstd/compaction_model.py`) bound to the worker client and
 the cost tracker. A compaction, by budget or on request, asks it for a structured summary of the
-turns it folds (goal, decisions, files touched, open items) and falls back to the extractive
-summary on any failure; the pure folding stays in `compaction.py`, the summary text in
-`compaction_text.py`. Once a request passes `compaction.background_percent` of the budget, the
-summarizer starts the next fold's summary as a background task while the turn runs, keyed by the
+turns it folds (goal, decisions, files touched, open items), at `low` effort when the worker takes
+one (TD-5513), and falls back to the extractive summary on any failure; the pure folding stays in
+`compaction.py`, the summary text in `compaction_text.py`. Once a request passes
+`compaction.background_percent` of the budget, the summarizer starts the next fold's summary as a
+background task while the turn runs, keyed by the
 turns it covers (tool result text aside, since clearing stale results rewrites it). The fold
 that matches takes it without a new call; the task is cancelled when the loop ends. Where the loop
 waits for the next message it calls `turn_over`, which stops what is still being written and the

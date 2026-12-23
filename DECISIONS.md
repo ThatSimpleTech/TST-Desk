@@ -23270,3 +23270,18 @@ are started there only where they were held back; elsewhere the next turn starts
 by itself is followed by two summaries, one after the other: without that task and with it. The next
 question decides which one is folded. When the task is already over the budget, only the second is
 written.
+
+## 2026-12-23 — TD-5513: a summary asks for low effort (Class B)
+
+**Decision:** a compaction summary sends `reasoning_effort: low` when the worker takes an effort. The
+picker's level was the other choice. It is chosen for the answers, and at a high one the thinking
+alone can pass `summary_max_tokens`, which leaves no summary at all.
+
+**Decision:** a summary keeps temperature 0. Some hosted models may refuse that beside an effort, so
+a request refused as a bad one (HTTP 400) is sent once more without the `low`, as it went out
+before. Leaving the temperature out instead was tried on one model: the summaries of the same six
+spans came out 45% longer in all, and one was cut off at `summary_max_tokens`.
+
+**Decision:** no new setting. A worker that has to think for its summaries can name a top-level
+`reasoning_effort` in its `extra_body`, and that one goes out. It then goes with the worker's other
+requests too, apart from turns and delegates, which keep the picker's level.

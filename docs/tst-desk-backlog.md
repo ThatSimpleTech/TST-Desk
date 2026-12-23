@@ -16903,3 +16903,17 @@ answer: a worker that is another model there, and another chat. `model_concurren
 stopped summary costs nothing more only if the server ends a request whose caller has hung up.
 
 **Size:** 3 · **Status:** In review
+
+### TD-5513 — A summary is not lost to the model's thinking
+
+A compaction summary went out with no effort at all, so a reasoning model thought at its server's
+usual level. On a long conversation the thinking could use up `summary_max_tokens`: the answer came
+back empty and the compaction fell back to the short extractive summary.
+
+- [x] A worker with `reasoning_effort: true` is asked for `low` effort when it writes a summary
+- [x] A worker that takes no effort is sent none
+- [x] A top-level `reasoning_effort` in the worker's own `extra_body` goes out as it is
+- [x] A model that refuses the request as a bad one (HTTP 400, but not for its length) is asked once more without the `low`, as it was before: some hosted models take no effort beside temperature 0
+- [x] The configuration reference gives the real defaults of `summary_max_tokens` (4096) and `summary` (`model`)
+
+**Size:** 1 · **Status:** In review
