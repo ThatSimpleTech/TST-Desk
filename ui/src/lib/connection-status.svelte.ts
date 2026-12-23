@@ -18,7 +18,7 @@
 import type { ClientMessageUnion, DaemonEventUnion, SetPlan, UserMessage } from "./protocol";
 import { ProtocolClient, type ConnectionState, type DaemonInfo, type SocketLike } from "./client";
 import { createReplayHold } from "./replay-hold";
-import { setChatOpening } from "./chat-opening.svelte.js";
+import { asReplay, setChatOpening } from "./chat-opening.svelte.js";
 import { bindClient, ingestEvent, resetSession } from "./session-status.svelte.js";
 import { watchResume } from "./resume";
 import { isTauri } from "./open-file";
@@ -121,10 +121,17 @@ function fanOut(event: DaemonEventUnion): void {
   notifyEvent(event); // turn failures / pauses / errors into notices (TD-1008)
 }
 
+// Around a held replay (TD-5511): the chat store has rows of its own to keep
+// out of its way.
+const replaySubs = new Set<(sessionId: string, stage: "start" | "end") => void>();
+
 // TD-5511: a chat being opened arrives whole, not event by event.
 const replayHold = createReplayHold({
-  deliver: fanOut,
+  deliver: (event) => asReplay(() => fanOut(event)),
   onOpening: setChatOpening,
+  onReplay: (sessionId, stage) => {
+    for (const sub of replaySubs) sub(sessionId, stage);
+  },
   engineAnnounces: () => hub.messageIds, // from 0.5.18 on; replay_done is older
 });
 
@@ -133,6 +140,15 @@ export function onDaemonEvent(handler: (event: DaemonEventUnion) => void): () =>
   eventSubs.add(handler);
   return () => {
     eventSubs.delete(handler);
+  };
+}
+
+/** Subscribe to a chat's held replay being handed on: just before its first
+ *  event and just after its last. Returns an unsubscribe fn. */
+export function onHeldReplay(handler: (sessionId: string, stage: "start" | "end") => void): () => void {
+  replaySubs.add(handler);
+  return () => {
+    replaySubs.delete(handler);
   };
 }
 
@@ -472,7 +488,7 @@ function makeClient(): void {
       onStateChange(state) {
         ws.state = state;
         replayHold.connected(state === "connected");
-        if (state === "stopped") replayHold.clear();
+        if (state === "stopped") replayHold.stopped();
         syncRemoteDaemonMirror(state);
         if (!isTauri()) watchRemoteState(state);
         for (const sub of stateSubs) sub(state);
@@ -536,6 +552,7 @@ export async function connect(): Promise<void> {
 export function disconnect(): void {
   client?.stop();
   client = null;
+  replayHold.clear();
   bindClient(null);
   resetSession();
   clearNotifications();

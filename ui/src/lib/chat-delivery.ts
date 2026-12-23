@@ -17,13 +17,15 @@
 
 import { toWireAttachments, type NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
-import { numberUnconfirmed } from "./chat-history";
+import { numberUnconfirmed, unconfirmed } from "./chat-history";
+import type { ChatMessage } from "./chat-message";
 import type { MessageQueue, SendMode } from "./chat-queue";
 import type { ChatState } from "./chat-store";
 import { dropSent, noteSent, prependDraft } from "./draft-store";
 import type { FirstTokenWait } from "./first-token-wait";
 import type { MessageOutbox, OutboxMessage } from "./message-outbox";
 import type { SetPlan, UserMessage } from "./protocol";
+import { isTerminal } from "./session-binding";
 import { noteSentFiles, takeSentFiles, type SentFiles } from "./sent-files-held";
 
 /** An older engine's user_turn is matched by text. One logged this long
@@ -84,14 +86,20 @@ export interface Delivery {
   bound(): void;
   /** The socket handshook. */
   reconnected(): void;
+  /** A held replay is about to be handed on, or was (TD-5511). */
+  heldReplay(stage: "start" | "end"): void;
   /** The bound chat's replay is over. */
   caughtUp(ownerKnowsIds: boolean): void;
   /** The engine that owns the bound chat knows ids, as its last replay said. */
   knowsIds(): boolean;
   /** The engine has the message with this id. */
   confirmed(id: string): void;
-  /** A turn of the bound chat began. `at` is the engine's time, if known. */
-  turnBegan(turnId: string, text: string, at: number | null): void;
+  /** The engine kept this message over a restart and lists it: that is where
+   *  it shows now. */
+  heldThere(id: string): void;
+  /** A turn of the bound chat began. `at` is the engine's time, if known.
+   *  Returns the unconfirmed message that its words belong to, if any. */
+  turnBegan(turnId: string, text: string, at: number | null): string | undefined;
   /** The engine refused this id. False when the message belongs to a chat
    *  that is not open: it is kept for that chat. True: the caller gives it
    *  back, and it is the newest of `sending`. */
@@ -112,6 +120,36 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
   // To send again, by message id, and the chats being served right now.
   const owed = new Set<string>();
   const serving = new Set<string>();
+  // Rows sent while the chat was still opening (TD-5511), out of the pane
+  // while its replay is handed on: that starts with an empty pane, and these
+  // come after all of it.
+  let aside: ChatMessage[] = [];
+
+  /** Behind the conversation again, but not between a reply still being
+   *  written and the rest of it, which only ever joins the last row. One
+   *  whose turn the replay already had is there. An engine without ids says
+   *  so by the text (`turnBegan`). */
+  function putBack(knows: boolean): void {
+    const lastUser = state.messages.filter((row) => row.role === "user").pop();
+    const rows = aside.filter(({ sentId: id, text }) => {
+      if (id === undefined || state.messages.some((row) => row.turnId === id)) return false;
+      const owed = outbox.get(id) !== undefined;
+      // Its turn began so long ago that the log no longer has the start. The
+      // older part of the chat has it then, as the last question, with no id.
+      if (!owed && lastUser?.restored === true && lastUser.text === text) return false;
+      return knows || (owed && !outbox.isStarted(id));
+    });
+    aside = [];
+    if (rows.length === 0) return;
+    const last = state.messages[state.messages.length - 1];
+    const writing = last !== undefined && last.role === "assistant" && !last.complete;
+    state.messages.splice(state.messages.length - (writing ? 1 : 0), 0, ...rows);
+    numberUnconfirmed(state);
+    // The replay's own turns ended the wait for this one. In a chat that has
+    // stopped, no turn is coming.
+    const ended = state.turnState !== null && isTerminal(state.turnState);
+    if (!deps.turnLive() && !ended) wait.begin();
+  }
 
   function refresh(): void {
     state.undelivered = state.sessionId !== null && outbox.waiting(state.sessionId);
@@ -259,6 +297,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
 
     bound() {
       ownerKnows = false;
+      aside = [];
       // Read now, so the replay can match its turns against them.
       if (state.sessionId !== null) outbox.list(state.sessionId);
       refresh();
@@ -273,11 +312,22 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       again(due);
     },
 
+    heldReplay(stage) {
+      if (stage === "end") {
+        // Only a replay without its end leaves any: `caughtUp` has the rest.
+        putBack(deps.engineKnowsIds() && !isBridged(state.sessionId));
+        return;
+      }
+      aside = state.messages.filter(unconfirmed);
+      if (aside.length > 0) state.messages = state.messages.filter((row) => !unconfirmed(row));
+    },
+
     caughtUp(ownerKnowsIds) {
       const sid = state.sessionId;
       if (sid === null) return;
       const knows = ownerKnowsIds && deps.engineKnowsIds();
       ownerKnows = knows;
+      putBack(knows);
       const due: OutboxMessage[] = [];
       const back: string[] = [];
       for (const message of outbox.list(sid)) {
@@ -318,11 +368,18 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       refresh();
     },
 
+    heldThere(id) {
+      aside = aside.filter((row) => row.sentId !== id);
+      outbox.done(id);
+      refresh();
+    },
+
     turnBegan(turnId, text, at) {
+      let match: OutboxMessage | undefined;
       if (outbox.get(turnId) !== undefined) {
         outbox.done(turnId);
       } else if (state.sessionId !== null && outbox.waiting(state.sessionId)) {
-        const match = outbox
+        match = outbox
           .list(state.sessionId)
           .find(
             (m) =>
@@ -339,6 +396,7 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
         else if (match !== undefined) outbox.markStarted(match.id);
       }
       refresh();
+      return match?.id;
     },
 
     refusedHere(id, code, message) {
@@ -351,6 +409,13 @@ export function createDelivery(deps: DeliveryDeps): Delivery {
       if (text === undefined) return false;
       dropSent(sending, text);
       noteSent(sending, text);
+      // An earlier turn with the same words, replayed meanwhile, may have
+      // taken its files for its own.
+      const files = outbox.filesNow(id);
+      if (files !== null && files.length > 0) {
+        takeSentFiles(sendingFiles, text);
+        noteSentFiles(sendingFiles, text, files);
+      }
       outbox.done(id);
       refresh();
       return true;

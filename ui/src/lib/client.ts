@@ -288,6 +288,9 @@ export class ProtocolClient {
   // Sessions attached again after a detach whose new replay has not begun:
   // the rest of the old one is still ahead of it on the socket (TD-5201).
   private readonly awaitingReplay = new Set<string>();
+  /** Where the cursor stood before a `log_trimmed` moved it, for each chat
+   *  whose older part (`conversation_history`) has yet to come (TD-5511). */
+  private readonly beforeTrim = new Map<string, number>();
   // True after the first handshake; distinguishes first connect from a reconnect.
   private hasConnectedOnce = false;
   // Frames dispatch() dropped because their type is not in KNOWN_EVENT_TYPES.
@@ -336,6 +339,7 @@ export class ProtocolClient {
   detach(sessionId: string): void {
     this.attachedSessions.delete(sessionId);
     this.lastSeqBySession.delete(sessionId);
+    this.beforeTrim.delete(sessionId);
     this.awaitingReplay.delete(sessionId);
     this.detachedSessions.add(sessionId);
     this.send({ type: "detach", session_id: sessionId });
@@ -522,7 +526,8 @@ export class ProtocolClient {
       this.retryTimer = null;
     }
     this.handshake = "idle";
-    this.lastSeqBySession.clear();
+    // Where each chat's log stands is kept: the window still shows them, so a
+    // connect after this one (paired again) asks for the rest (TD-5511).
     this.detachedSessions.clear();
     this.awaitingReplay.clear();
     this.socket?.close();
@@ -632,6 +637,10 @@ export class ProtocolClient {
       // A new socket streams only what is attached on it.
       this.detachedSessions.clear();
       this.awaitingReplay.clear();
+      // Cut off ahead of a chat's older part, which comes only with the notice
+      // before it: ask from before that again (TD-5511).
+      for (const [sessionId, last] of this.beforeTrim) this.lastSeqBySession.set(sessionId, last);
+      this.beforeTrim.clear();
       this.sink.onHandshake?.(msg as HelloAck);
       // Mark connected before re-attaching: `send` guards on the connected
       // state, and the re-attach below must pass that guard (see send()).
@@ -661,8 +670,17 @@ export class ProtocolClient {
     // is why the Stack tab stayed on "No instruction stack yet." A live
     // TD-509 push *is* in the log and arrives as last+1; still advance
     // the cursor then, so the next logged event is not a false gap.
+    // Not for a chat this window left, or whose new replay has yet to start:
+    // there the answer to an earlier ask would pass for the log's first event
+    // (TD-5511).
     if (type === "instruction_stack") {
-      if (sessionId !== undefined && seq !== undefined && seq === this.lastSeq(sessionId) + 1) {
+      if (
+        sessionId !== undefined &&
+        seq !== undefined &&
+        seq === this.lastSeq(sessionId) + 1 &&
+        !this.detachedSessions.has(sessionId) &&
+        !this.awaitingReplay.has(sessionId)
+      ) {
         this.lastSeqBySession.set(sessionId, seq);
       }
       this.dispatch(msg as DaemonEventUnion);
@@ -680,6 +698,17 @@ export class ProtocolClient {
       if (this.detachedSessions.has(sessionId)) return;
       if (seq !== undefined && seq > this.lastSeq(sessionId)) return;
     }
+    // TD-5511: so does the older part of a chat this window left. The new
+    // replay's own comes after its log_trimmed, which ends the wait below.
+    if (
+      type === "conversation_history" &&
+      sessionId !== undefined &&
+      (this.detachedSessions.has(sessionId) || this.awaitingReplay.has(sessionId))
+    ) {
+      this.sink.onLeftover?.();
+      return;
+    }
+    if (type === "conversation_history" && sessionId !== undefined) this.beforeTrim.delete(sessionId);
     if (CONNECTION_SCOPED.has(type)) {
       this.dispatch(msg as DaemonEventUnion);
       return;
@@ -714,6 +743,7 @@ export class ProtocolClient {
       if (typeof sessionId === "string" && typeof earliest === "number" && earliest > 1) {
         const jumped = earliest - 1;
         if (jumped > this.lastSeq(sessionId)) {
+          if (!this.beforeTrim.has(sessionId)) this.beforeTrim.set(sessionId, this.lastSeq(sessionId));
           this.lastSeqBySession.set(sessionId, jumped);
         }
       }
@@ -750,6 +780,7 @@ export class ProtocolClient {
       return false; // do not forward the out-of-order event.
     }
     this.lastSeqBySession.set(sessionId, seq);
+    this.beforeTrim.delete(sessionId); // an engine that sends no older part
     return true;
   }
 

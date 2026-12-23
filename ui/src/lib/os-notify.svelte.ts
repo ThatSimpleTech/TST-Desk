@@ -4,6 +4,7 @@
 // The bridge is injected so tests drive the same path the shell uses, and
 // a browser / vitest run is a silent no-op.
 
+import { isReplaying } from "./chat-opening.svelte.js";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
 import {
 	type OsNotice,
@@ -29,14 +30,17 @@ export interface OsNotifyBridge {
 }
 
 let focused = true;
-let decided = false;
-let granted = false;
+// Asked once; what rings meanwhile waits for the same answer.
+let permission: Promise<boolean> | null = null;
 let started = false;
 let bridge: OsNotifyBridge | null = null;
 // Last `last_run` seen per job. Null until the first `job_list`, which
 // seeds it silently — otherwise connecting would ring once for every job
 // that has ever fired.
 let seenRuns: Map<string, string> | null = null;
+// The calls that ask the person for something in a chat being opened, each with
+// its latest request: some models number their calls from 0 again every turn.
+const waiting = new Map<string, DaemonEventUnion>();
 
 export function isWindowFocused(): boolean {
 	return focused;
@@ -49,11 +53,11 @@ export function setWindowFocused(value: boolean): void {
 
 export function resetOsNotify(): void {
 	focused = true;
-	decided = false;
-	granted = false;
+	permission = null;
 	started = false;
 	bridge = null;
 	seenRuns = null;
+	waiting.clear();
 }
 
 export function startOsNotify(injected?: OsNotifyBridge): () => void {
@@ -182,12 +186,44 @@ export function handleApprovalAction(payload: {
 	sendToDaemon(noticeActionMessage(payload.action, payload.session_id, payload.tool_call_id));
 }
 
+/** TD-5511: a chat that opens hands its whole past on at once, and only what
+ *  still waits for an answer at the end of it is news. A call that asked for
+ *  one waits until it is answered or runs, or its turn is over. A message that
+ *  joined the turn ends nothing. */
+function noteReplayed(event: DaemonEventUnion): void {
+	switch (event.type) {
+		case "approval_request":
+		case "question_request":
+		case "plan_review":
+			waiting.set(event.tool_call_id, event);
+			return;
+		case "question_answered":
+		case "plan_reviewed":
+		case "shell_output":
+		case "tool_progress":
+		case "tool_result":
+			waiting.delete(event.tool_call_id);
+			return;
+		case "user_turn":
+			if (event.steer == null) waiting.clear();
+			return;
+		case "turn_complete":
+			waiting.clear();
+	}
+}
+
 export async function handleOsEvent(event: DaemonEventUnion): Promise<void> {
 	// Tracking runs happens before every early return: drop a `job_list`
 	// because the window was focused and the *next* one would look like a
 	// fresh run and ring for something the user already watched happen.
 	const notices = noticesFor(event);
+	const replayed = isReplaying();
+	if (replayed) noteReplayed(event);
 	if (notices.length === 0 || !shouldNotify(focused) || bridge === null) return;
+	if (replayed) {
+		await Promise.resolve(); // to the end of the replay
+		if (!("tool_call_id" in event) || waiting.get(event.tool_call_id ?? "") !== event) return;
+	}
 	if (!(await ensurePermission())) return;
 	for (const notice of notices) {
 		await bridge.send({
@@ -218,13 +254,14 @@ function trackScheduledRuns(jobs: readonly JobEntry[]): OsNotice[] {
 	return notices;
 }
 
-async function ensurePermission(): Promise<boolean> {
-	if (decided) return granted;
-	decided = true;
-	if (await bridge!.isPermissionGranted()) {
-		granted = true;
-		return true;
-	}
-	granted = (await bridge!.requestPermission()) === "granted";
-	return granted;
+function ensurePermission(): Promise<boolean> {
+	permission ??= askPermission(bridge!).catch((error: unknown) => {
+		permission = Promise.resolve(false);
+		throw error;
+	});
+	return permission;
+}
+
+async function askPermission(host: OsNotifyBridge): Promise<boolean> {
+	return (await host.isPermissionGranted()) || (await host.requestPermission()) === "granted";
 }

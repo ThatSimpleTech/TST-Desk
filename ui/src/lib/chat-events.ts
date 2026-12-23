@@ -352,7 +352,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A Send now row waiting for this (TD-5112) leaves the queue strip; its
       // row lands below, where the model read it.
       const steered = sentText === null ? undefined : ctx.queue.settle(sentText);
-      ctx.delivery.turnBegan(event.turn_id, shown, eventMs(event));
+      const meant = ctx.delivery.turnBegan(event.turn_id, shown, eventMs(event));
       const already = state.messages.find(
         (m) => m.role === "user" && m.turnId === event.turn_id,
       );
@@ -366,7 +366,16 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
-      const own = state.messages.findIndex((m) => m.sentId === event.turn_id);
+      // An engine that names no ids has only the words to go by, and one that
+      // never says when its replay ends has them for `turnBegan` to match.
+      const byText = !ctx.delivery.knowsIds();
+      const own = state.messages.findIndex(
+        (m) =>
+          m.sentId === event.turn_id ||
+          (byText &&
+            unconfirmed(m) &&
+            (m.sentId === meant || (state.caughtUp && (m.text === shown || m.text === sentText)))),
+      );
       if (own >= 0) {
         const [row] = state.messages.splice(own, 1);
         row.turnId = event.turn_id;
@@ -412,7 +421,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       const held = applyHeldList(state, ctx.sending, event);
       for (const sent of held) ctx.queue.settle(sent);
-      for (const row of event.messages) ctx.delivery.confirmed(row.queued_id);
+      for (const row of event.messages) ctx.delivery.heldThere(row.queued_id);
       // It waits for the person's Send now, so no turn is coming (TD-5508).
       if (held.length > 0 && !isLive(state)) wait.end();
       return;

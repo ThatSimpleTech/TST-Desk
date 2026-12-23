@@ -42,6 +42,15 @@ test("a chat that fits is there from its first message", async ({ page }) => {
 	}
 });
 
+test("a chat opened while the window is hidden is whole too", async ({ page }) => {
+	await page.setViewportSize({ width: 800, height: 1100 });
+	await page.evaluate(() => (document.getElementById("pane")!.style.height = "1000px"));
+	const short = await page.evaluate(() => window.__listHarness!.openUnseen(5, true));
+	expect(short).toMatchObject({ firstRow: "1", lastRow: "10", jumpButton: false });
+	const long = await page.evaluate(() => window.__listHarness!.openUnseen(40));
+	expect(long).toMatchObject({ lastRow: "80", jumpButton: false });
+});
+
 test("scrolling up still leaves the end, and the button goes back to it", async ({ page }) => {
 	await page.evaluate(() => window.__listHarness!.open(40));
 	const scroll = page.locator(".scroll");

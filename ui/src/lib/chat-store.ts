@@ -134,6 +134,8 @@ export interface ChatDeps {
 export interface ChatStore {
   state: ChatState;
   applyEvent(event: DaemonEventUnion): void;
+  /** A chat's held replay is about to be handed on, or was (TD-5511). */
+  heldReplay(sessionId: string, stage: "start" | "end"): void;
   /** Send, or queue while a turn holds the loop. Attachments ride along
    *  either way; the daemon vets them and refuses the whole message if any
    *  one fails its caps or its text test (TD-1709). `plan` says the text
@@ -275,6 +277,10 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
   const parked = new Map<string, { rows: QueuedMessage[]; seq: number }>();
   let lastSeq = -1;
   let drainFloor = -1;
+  // TD-5511: while a held replay is handed on, the end of a turn in it says
+  // nothing of the queue; whether the last one left the loop free does.
+  let replaying = false;
+  let freed = false;
 
   /** Write the bound session's waiting draft save now, not after the debounce. */
   function flushDraft(): void {
@@ -357,7 +363,8 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     if (moving && state.sessionId !== null) {
       // A row already handed to the daemon (Send now) is the daemon's.
       const rows = state.queued.filter((row) => row.waiting !== true);
-      if (rows.length > 0) parked.set(state.sessionId, { rows, seq: lastSeq });
+      // Left before its replay was through, it has shown nothing newer.
+      if (rows.length > 0) parked.set(state.sessionId, { rows, seq: Math.max(lastSeq, drainFloor) });
     }
     applyBind(state, { queue, wait, deps, onUnbind: resetDisclosures }, sessionId, turnState);
     forks.clear();
@@ -370,6 +377,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       state.refusedSend = null;
       state.caughtUp = false;
       lastSeq = -1;
+      replaying = freed = false;
       const back = sessionId === null ? undefined : parked.get(sessionId);
       if (sessionId !== null) parked.delete(sessionId);
       state.draft = sessionId === null ? "" : drafts.restore(sessionId, back === undefined);
@@ -418,7 +426,11 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     hold,
     sending,
     sendingFiles,
-    drainsAt: (seq: number | null | undefined) => typeof seq !== "number" || seq > drainFloor,
+    drainsAt: (seq: number | null | undefined) => {
+      const newer = typeof seq !== "number" || seq > drainFloor;
+      if (replaying) freed = newer;
+      return newer && !replaying;
+    },
     flushDraft,
     earlyFiles,
   };
@@ -427,11 +439,20 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
     state,
 
     applyEvent(event: DaemonEventUnion): void {
+      if (event.type === "user_turn") freed = false;
       applyChatEvent(eventCtx, event);
       const seq = "seq" in event ? event.seq : undefined;
       if (typeof seq === "number" && "session_id" in event && event.session_id === state.sessionId) {
         lastSeq = Math.max(lastSeq, seq);
       }
+    },
+
+    heldReplay(sessionId: string, stage: "start" | "end"): void {
+      if (sessionId !== state.sessionId) return;
+      replaying = stage === "start";
+      delivery.heldReplay(stage);
+      if (replaying) freed = false;
+      else if (freed && state.turnState === null) queue.flushHead();
     },
 
     sendUserMessage,

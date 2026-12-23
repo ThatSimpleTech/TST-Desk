@@ -49,9 +49,12 @@ async function open(turns: number, short = false): Promise<ListReading> {
 		const sizer = pane.querySelector(".sizer");
 		if (sizer !== null && getComputedStyle(sizer).opacity !== "0") seen.push(fromBottom(scroller()));
 	}
+	return { seen, ...reading() };
+}
+
+function reading(): Omit<ListReading, "seen"> {
 	const rows = [...pane.querySelectorAll(".sizer > .row")].map((row) => row.getAttribute("aria-posinset") ?? "");
 	return {
-		seen,
 		fromBottom: fromBottom(scroller()),
 		jumpButton: pane.querySelector(".jump") !== null,
 		firstRow: rows[0] ?? "",
@@ -59,10 +62,25 @@ async function open(turns: number, short = false): Promise<ListReading> {
 	};
 }
 
-declare global {
-	interface Window {
-		__listHarness?: { open: typeof open };
+/** Opened while nobody can see the window, which then draws no frames: what
+ *  stands in the pane a second later. */
+async function openUnseen(turns: number, short = false): Promise<Omit<ListReading, "seen">> {
+	const real = window.requestAnimationFrame;
+	window.requestAnimationFrame = () => 0;
+	try {
+		if (app !== null) void unmount(app);
+		app = mount(MessageList, { target: pane, props: { messages: conversation(turns, short) } });
+		await new Promise((resolve) => setTimeout(resolve, 1_000));
+		return reading();
+	} finally {
+		window.requestAnimationFrame = real;
 	}
 }
 
-window.__listHarness = { open };
+declare global {
+	interface Window {
+		__listHarness?: { open: typeof open; openUnseen: typeof openUnseen };
+	}
+}
+
+window.__listHarness = { open, openUnseen };

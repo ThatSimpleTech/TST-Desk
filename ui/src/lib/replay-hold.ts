@@ -19,6 +19,7 @@
 // while whatever comes; the rest then arrives as it did before.
 
 import { machineOf } from "./bridged-id";
+import type { ChatOpening } from "./chat-opening.svelte.js";
 import { CONNECTION_SCOPED } from "./client";
 import type { DaemonEventUnion } from "./protocol";
 
@@ -41,21 +42,27 @@ function replayedChat(event: DaemonEventUnion): string | null {
   if (!("session_id" in event) || typeof event.session_id !== "string") return null;
   if (!("seq" in event) || typeof event.seq !== "number") return null;
   if (CONNECTION_SCOPED.has(event.type) && !OF_THE_REPLAY.has(event.type)) return null;
+  // In the log, but as often the answer to an ask, or left of the replay
+  // before. Always the whole list, so it needs no place among the others.
+  if (event.type === "instruction_stack") return null;
   return event.session_id;
 }
 
 export interface ReplayHoldDeps {
   /** Hands one event on, as if it had just arrived. */
   deliver: (event: DaemonEventUnion) => void;
-  /** Whether the pane should show this chat as opening. */
-  onOpening: (sessionId: string, opening: boolean) => void;
+  /** How far the opening of this chat is; null when it is over. */
+  onOpening: (sessionId: string, state: ChatOpening | null) => void;
+  /** Around the handing on of what was held: before the first event, and
+   *  after the last unless the chat was let go meanwhile. */
+  onReplay: (sessionId: string, stage: "start" | "end") => void;
   /** The engine this window talks to is new enough to send `replay_done`. */
   engineAnnounces: () => boolean;
 }
 
 interface Hold {
   events: DaemonEventUnion[];
-  opening: boolean;
+  shown: ChatOpening | null;
   quiet: ReturnType<typeof setTimeout> | undefined;
   limit: ReturnType<typeof setTimeout> | undefined;
 }
@@ -71,7 +78,10 @@ export interface ReplayHold {
   connected(up: boolean): void;
   /** The window let the chat go: what was held belongs to no one. */
   drop(sessionId: string): void;
-  /** The connection was stopped. */
+  /** The connection was stopped, and another computer may answer next. What
+   *  is held stays: the client keeps its place in each log too. */
+  stopped(): void;
+  /** The window let go of the connection and all its chats. */
   clear(): void;
 }
 
@@ -86,10 +96,10 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
     return announcers.has(machine) || (machine === null && deps.engineAnnounces());
   }
 
-  function show(sessionId: string, hold: Hold, opening: boolean): void {
-    if (hold.opening === opening) return;
-    hold.opening = opening;
-    deps.onOpening(sessionId, opening);
+  function show(sessionId: string, hold: Hold, state: ChatOpening | null): void {
+    if (hold.shown === state) return;
+    hold.shown = state;
+    deps.onOpening(sessionId, state);
   }
 
   function stopClocks(hold: Hold): void {
@@ -102,13 +112,9 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
     clearTimeout(hold.quiet);
     if (!up) return;
     if (hold.events.length === 0) {
-      hold.quiet = setTimeout(() => {
-        // Its replay may still come, and is held if it does. An engine that
-        // may not announce the end gets no such wait: its next frame could be
-        // the reply to a first message.
-        if (announces(sessionId)) show(sessionId, hold, false);
-        else forget(sessionId);
-      }, FIRST_FRAME_MS);
+      // Its replay may still come, as from a paired computer that was asleep,
+      // and is held if it does.
+      hold.quiet = setTimeout(() => show(sessionId, hold, "late"), FIRST_FRAME_MS);
     } else if (announces(sessionId)) {
       clearTimeout(hold.limit); // set before another of its chats told
       hold.quiet = setTimeout(() => release(sessionId), STALL_MS);
@@ -123,12 +129,13 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
     if (hold === undefined) return;
     stopClocks(hold);
     holds.delete(sessionId);
-    show(sessionId, hold, false);
+    show(sessionId, hold, null);
   }
 
   function release(sessionId: string): void {
     const hold = holds.get(sessionId);
     if (hold === undefined) return;
+    deps.onReplay(sessionId, "start");
     for (const event of hold.events) {
       // An event can make a store let the chat go, or open it again.
       if (holds.get(sessionId) !== hold) return;
@@ -142,24 +149,26 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
         });
       }
     }
-    if (holds.get(sessionId) === hold) forget(sessionId);
+    if (holds.get(sessionId) !== hold) return;
+    forget(sessionId);
+    deps.onReplay(sessionId, "end");
   }
 
   return {
     begin(sessionId) {
       let hold = holds.get(sessionId);
       if (hold === undefined) {
-        hold = { events: [], opening: false, quiet: undefined, limit: undefined };
+        hold = { events: [], shown: null, quiet: undefined, limit: undefined };
         holds.set(sessionId, hold);
       }
-      show(sessionId, hold, true);
+      show(sessionId, hold, "opening");
       wait(sessionId, hold);
     },
 
     take(event) {
       if (event.type === "error" && event.code === "session_not_found") {
         // It names no chat. If it was the one being opened, nothing comes.
-        for (const [id, hold] of holds) if (hold.events.length === 0) show(id, hold, false);
+        for (const [id, hold] of holds) if (hold.events.length === 0) show(id, hold, "late");
         return false;
       }
       const sessionId = replayedChat(event);
@@ -172,7 +181,7 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
         release(sessionId);
         return true;
       }
-      show(sessionId, hold, true);
+      show(sessionId, hold, "opening");
       wait(sessionId, hold);
       return true;
     },
@@ -191,6 +200,8 @@ export function createReplayHold(deps: ReplayHoldDeps): ReplayHold {
     },
 
     drop: forget,
+
+    stopped: () => announcers.clear(),
 
     clear() {
       for (const sessionId of [...holds.keys()]) forget(sessionId);

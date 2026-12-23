@@ -2,6 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createReplayHold, FIRST_FRAME_MS, HOLD_MS, QUIET_MS, STALL_MS, type ReplayHold } from "./replay-hold";
+import type { ChatOpening } from "./chat-opening.svelte.js";
 import type { DaemonEventUnion } from "./protocol";
 
 const delta = (sessionId: string, seq: number): DaemonEventUnion => ({
@@ -18,7 +19,8 @@ const done = (sessionId: string): DaemonEventUnion => ({
 });
 
 let delivered: DaemonEventUnion[];
-let opening: [string, boolean][];
+let opening: [string, ChatOpening | null][];
+let stages: string[];
 let announces: boolean;
 let hold: ReplayHold;
 
@@ -26,10 +28,12 @@ beforeEach(() => {
   vi.useFakeTimers();
   delivered = [];
   opening = [];
+  stages = [];
   announces = true;
   hold = createReplayHold({
     deliver: (event) => void delivered.push(event),
-    onOpening: (id, on) => void opening.push([id, on]),
+    onOpening: (id, state) => void opening.push([id, state]),
+    onReplay: (id, stage) => void stages.push(`${id} ${stage} ${delivered.length}`),
     engineAnnounces: () => announces,
   });
   hold.connected(true);
@@ -50,9 +54,11 @@ describe("replay hold", () => {
     expect(delivered).toEqual([...log, done("a")]);
     // Opening ends after the last event, so nothing draws in between.
     expect(opening).toEqual([
-      ["a", true],
-      ["a", false],
+      ["a", "opening"],
+      ["a", null],
     ]);
+    // The chat store's own rows are out of the way for all of it.
+    expect(stages).toEqual(["a start 0", "a end 4"]);
   });
 
   it("leaves everything else alone", () => {
@@ -70,7 +76,7 @@ describe("replay hold", () => {
     hold.drop("a");
     vi.advanceTimersByTime(HOLD_MS * 2);
     expect(delivered).toEqual([]);
-    expect(opening.at(-1)).toEqual(["a", false]);
+    expect(opening.at(-1)).toEqual(["a", null]);
 
     // Opened again, it starts from nothing.
     hold.begin("a");
@@ -103,12 +109,30 @@ describe("replay hold", () => {
     expect(delivered).toHaveLength(seq);
   });
 
-  it("stops opening a chat nothing comes for", () => {
+  it("stops saying that a chat opens when nothing comes for it", () => {
     announces = false;
     hold.begin("a");
-    vi.advanceTimersByTime(FIRST_FRAME_MS);
-    expect(opening.at(-1)).toEqual(["a", false]);
-    expect(hold.take(delta("a", 1))).toBe(false);
+    vi.advanceTimersByTime(FIRST_FRAME_MS * 3);
+    expect(opening).toEqual([["a", "opening"], ["a", "late"]]);
+    // A paired computer that was asleep: its replay is one too.
+    expect(hold.take(delta("a", 1))).toBe(true);
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(delivered).toEqual([delta("a", 1)]);
+    expect(opening.at(-1)).toEqual(["a", null]);
+  });
+
+  it("keeps what it holds over a stop, but nothing it knew of the engine", () => {
+    announces = false;
+    hold.begin("b");
+    hold.take(done("b"));
+    hold.begin("a");
+    hold.take(delta("a", 1));
+    hold.connected(false);
+    hold.stopped();
+    hold.connected(true);
+    hold.take(delta("a", 2));
+    vi.advanceTimersByTime(QUIET_MS);
+    expect(delivered).toEqual([done("b"), delta("a", 1), delta("a", 2)]);
   });
 
   it("waits out a gap when the engine will say where the replay ends", () => {
@@ -127,15 +151,16 @@ describe("replay hold", () => {
     hold.take(delta("a", 1));
     vi.advanceTimersByTime(STALL_MS);
     expect(delivered).toEqual([delta("a", 1)]);
-    expect(opening.at(-1)).toEqual(["a", false]);
+    expect(opening.at(-1)).toEqual(["a", null]);
+    expect(stages).toEqual(["a start 0", "a end 1"]);
   });
 
   it("still opens in one step when the first frame is late", () => {
     hold.begin("a");
     vi.advanceTimersByTime(FIRST_FRAME_MS);
-    expect(opening.at(-1)).toEqual(["a", false]);
+    expect(opening.at(-1)).toEqual(["a", "late"]);
     expect(hold.take(delta("a", 1))).toBe(true);
-    expect(opening.at(-1)).toEqual(["a", true]);
+    expect(opening.at(-1)).toEqual(["a", "opening"]);
     expect(delivered).toEqual([]);
     hold.take(done("a"));
     expect(delivered).toEqual([delta("a", 1), done("a")]);
@@ -147,14 +172,14 @@ describe("replay hold", () => {
       vi.advanceTimersByTime(1_000);
       hold.busy();
     }
-    expect(opening).toEqual([["a", true]]);
+    expect(opening).toEqual([["a", "opening"]]);
   });
 
   it("waits, without counting, while there is no connection", () => {
     hold.connected(false);
     hold.begin("a");
     vi.advanceTimersByTime(STALL_MS * 2);
-    expect(opening).toEqual([["a", true]]);
+    expect(opening).toEqual([["a", "opening"]]);
     hold.connected(true);
     hold.take(delta("a", 1));
 
@@ -205,7 +230,7 @@ describe("replay hold", () => {
     hold.begin("a");
     const gone = { type: "error", code: "session_not_found", message: "no such session" };
     expect(hold.take(gone as unknown as DaemonEventUnion)).toBe(false);
-    expect(opening.at(-1)).toEqual(["a", false]);
+    expect(opening.at(-1)).toEqual(["a", "late"]);
   });
 
   it("loses one event, not the rest, when a store throws, and still reports it", () => {
@@ -217,6 +242,7 @@ describe("replay hold", () => {
         delivered.push(event);
       },
       onOpening: () => {},
+      onReplay: () => {},
       engineAnnounces: () => true,
     });
     hold.begin("a");
@@ -235,6 +261,7 @@ describe("replay hold", () => {
         if (event.type === "assistant_delta" && event.seq === 1) hold.drop("a");
       },
       onOpening: () => {},
+      onReplay: () => {},
       engineAnnounces: () => true,
     });
     hold.begin("a");
@@ -252,8 +279,8 @@ describe("replay hold", () => {
     vi.advanceTimersByTime(HOLD_MS);
     expect(delivered).toEqual([]);
     expect(opening.slice(-2)).toEqual([
-      ["a", false],
-      ["b", false],
+      ["a", null],
+      ["b", null],
     ]);
   });
 });

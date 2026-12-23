@@ -31,7 +31,7 @@ import {
 	sendToDaemon,
 	ws,
 } from "./connection-status.svelte.js";
-import { isChatOpening } from "./chat-opening.svelte.js";
+import { isChatUnheard } from "./chat-opening.svelte.js";
 import { chat, selectSession as selectChatSession } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
 import {
@@ -429,9 +429,7 @@ export function selectRow(sessionId: string): void {
 /** Stamp the leaving session's turn evidence onto its row so the rail
  *  keeps "Working" after detach (events stop flowing once we unbind). */
 export function snapshotBoundActivity(): void {
-	// Still opening (TD-5511), the pane has not heard of a turn yet: the row
-	// knows better.
-	if (chat.sessionId === null || isChatOpening(chat.sessionId)) return;
+	if (chat.sessionId === null || rowKnowsBetter()) return;
 	const row = sessions.rows.find((r) => r.sessionId === chat.sessionId);
 	if (row === undefined) return;
 	row.busy = showCancel(chat.turnState) || chat.awaitingFirstToken;
@@ -476,9 +474,15 @@ export function liveActivity(row: SessionRow): RowActivity {
 	return rowActivity(row, boundTurn());
 }
 
+/** The pane has heard nothing of its chat yet (TD-5511), so it cannot say
+ *  whether a turn runs. Unless a message just went out from here. */
+function rowKnowsBetter(): boolean {
+	return isChatUnheard(chat.sessionId) && !chat.awaitingFirstToken;
+}
+
 export function boundTurn(): BoundTurn {
 	return {
-		sessionId: isChatOpening(chat.sessionId) ? null : chat.sessionId,
+		sessionId: rowKnowsBetter() ? null : chat.sessionId,
 		turnState: chat.turnState,
 		awaitingFirstToken: chat.awaitingFirstToken,
 	};

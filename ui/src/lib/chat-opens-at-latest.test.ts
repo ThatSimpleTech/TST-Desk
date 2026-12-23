@@ -7,11 +7,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushSync, mount, unmount } from "svelte";
 import ChatPane from "./components/chat/ChatPane.svelte";
-import { chat, selectSession } from "./chat-store.svelte.js";
+import { chat, retryLastUserMessage, selectSession, sendUserMessage } from "./chat-store.svelte.js";
 import { attachToSession, connectRemote, disconnect, onDaemonEvent } from "./connection-status.svelte.js";
 import { jumpToTurn } from "./chat-jump.svelte.js";
-import { FIRST_FRAME_MS, QUIET_MS, STALL_MS } from "./replay-hold";
+import { FIRST_FRAME_MS, HOLD_MS, QUIET_MS, STALL_MS } from "./replay-hold";
 import { liveActivity, resetSessions, selectRow, sessions, startSessions } from "./sessions.svelte.js";
+import { resetOsNotify, setWindowFocused, startOsNotify } from "./os-notify.svelte.js";
 import type { DaemonEventUnion } from "./protocol";
 
 class FakeSocket {
@@ -21,7 +22,7 @@ class FakeSocket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   readyState = 1;
-  sent: { type: string; session_id?: string; from_seq?: number }[] = [];
+  sent: { type: string; session_id?: string; from_seq?: number; message_id?: string; user_index?: number }[] = [];
   constructor() {
     FakeSocket.last = this;
   }
@@ -76,6 +77,24 @@ const done = (id: string, seq = 1) => ({ type: "replay_done", session_id: id, se
 const list = () => document.querySelector(".list-wrap");
 const opening = () => document.querySelector(".opening");
 const greeting = () => document.querySelector(".greeting");
+
+/** The same events, in a log that starts after `seq`. */
+const later = (events: DaemonEventUnion[], seq: number): DaemonEventUnion[] =>
+  events.map((event) => ({ ...event, seq: (event.seq ?? 0) + seq }) as DaemonEventUnion);
+
+// A long chat: five turns before the first one its log still has.
+const TRIMMED = { type: "log_trimmed", session_id: "two", requested_from_seq: 1, earliest_seq: 101, seq: 1 };
+const HISTORY = {
+  type: "conversation_history",
+  session_id: "two",
+  seq: 1,
+  user_turns: 5,
+  truncated: false,
+  messages: [0, 1, 2, 3, 4].flatMap((turn) => [
+    { role: "user", text: `old ask ${turn}`, tools: [], user_index: turn, folded_turns: 0 },
+    { role: "assistant", text: `old answer ${turn}`, tools: [], user_index: null, folded_turns: 0 },
+  ]),
+};
 
 const HELLO = { type: "hello_ack", version: 1, message_ids: true };
 
@@ -312,6 +331,243 @@ describe("switching chats (TD-5511)", () => {
     resetSessions();
   });
 
+  it("and while nothing of it has come at all", async () => {
+    const stop = startSessions();
+    await start("two");
+    const activity = (id: string) => liveActivity(sessions.rows.find((row) => row.sessionId === id)!);
+    selectRow("one");
+    flushSync();
+    serve(...log("one", 1), done("one", 4));
+    vi.useFakeTimers();
+    selectRow("two");
+    flushSync();
+    vi.advanceTimersByTime(FIRST_FRAME_MS + 1_000);
+    flushSync();
+    expect(opening()).toBeNull();
+    expect(activity("two")).toBe("working");
+    selectRow("one");
+    flushSync();
+    expect(activity("two")).toBe("working");
+
+    // A message sent from here says more than the list.
+    expect(activity("one")).not.toBe("working");
+    expect(sendUserMessage("go on")).toBe(true);
+    expect(activity("one")).toBe("working");
+    selectRow("two");
+    flushSync();
+    expect(activity("one")).toBe("working");
+    stop();
+    resetSessions();
+  });
+
+  it("keeps out an older part still on its way from the last time", async () => {
+    await start();
+    vi.useFakeTimers();
+    open("two");
+    serve(TRIMMED);
+    open("one");
+    open("two");
+    serveUnseen([HISTORY]);
+    for (const event of later(log("two", 12), 100)) {
+      vi.advanceTimersByTime(3_500);
+      serveUnseen([event]);
+    }
+    serveUnseen([TRIMMED, HISTORY, ...later(log("two", 3), 100)]);
+    serve(done("two", 112));
+    expect(chat.messages).toHaveLength(16);
+    expect(list()).not.toBeNull();
+  });
+
+  it("is not started partway by a late answer about the chat that was left", async () => {
+    const stack = (id: string) => ({ type: "instruction_stack", session_id: id, seq: 1, layers: [] });
+    await start();
+    const two = log("two", 4);
+    open("two");
+    serve(...two.slice(0, 5));
+    open("one");
+    serve(...two.slice(5), done("two", 16), stack("two"));
+    open("two");
+    expect(FakeSocket.last.attached().at(-1)).toMatchObject({ session_id: "two", from_seq: 1 });
+    open("one");
+    open("two");
+    serve(stack("two"));
+    serveUnseen(two);
+    serve(done("two", 16));
+    expect(chat.messages).toHaveLength(8);
+    expect(chat.messages[0].text).toBe("two ask 1");
+  });
+
+  it("is not played back, or doubled, by pairing again", async () => {
+    await start();
+    open("two");
+    const two = log("two", 4);
+    serve(...two.slice(0, 12), done("two", 12));
+    vi.useFakeTimers();
+    await offline(STALL_MS);
+    FakeSocket.last.onopen?.();
+    serve({ type: "error", code: "auth_failed", message: "no", session_id: null, seq: 1 });
+    const refused = FakeSocket.last;
+    expect(connectRemote("ws://127.0.0.1:4567", "another")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeSocket.last).not.toBe(refused);
+    online();
+    expect(FakeSocket.last.attached()).toMatchObject([{ session_id: "two", from_seq: 13 }]);
+    serve(...two.slice(12), done("two", 16));
+    expect(chat.messages.map((m) => m.text)).toEqual(
+      [1, 2, 3, 4].flatMap((n) => [`two ask ${n}`, `two answer ${n}`]),
+    );
+  });
+
+  it("goes on opening after pairing again", async () => {
+    await start();
+    open("two");
+    const two = log("two", 4);
+    serveUnseen(two.slice(0, 5));
+    vi.useFakeTimers();
+    await offline(STALL_MS);
+    FakeSocket.last.onopen?.();
+    serve({ type: "error", code: "auth_failed", message: "no", session_id: null, seq: 1 });
+    expect(connectRemote("ws://127.0.0.1:4567", "another")).toBe(true);
+    await vi.advanceTimersByTimeAsync(0);
+    online();
+    expect(FakeSocket.last.attached()).toMatchObject([{ session_id: "two", from_seq: 6 }]);
+    serveUnseen(two.slice(5));
+    serve(done("two", 16));
+    expect(chat.messages).toHaveLength(8);
+  });
+
+  it("opens in one step on a paired computer that was asleep", async () => {
+    const id = "two:mch_0123456789ab";
+    await start();
+    vi.useFakeTimers();
+    open(id);
+    vi.advanceTimersByTime(FIRST_FRAME_MS * 3);
+    flushSync();
+    serveUnseen(log(id, 3));
+    serve(done(id, 12));
+    expect(chat.messages).toHaveLength(6);
+  });
+
+  describe("rings for what still waits in it, not for its past:", () => {
+    const rung: string[] = [];
+    let stopNotify = (): void => {};
+    const settle = async (): Promise<void> => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    const about = (type: string, id: string, seq: number, rest: object = {}) => ({
+      type,
+      session_id: "two",
+      tool_call_id: id,
+      seq,
+      ...rest,
+    });
+    const ask = (id: string, seq: number, summary = `run ${id}`) =>
+      about("approval_request", id, seq, {
+        tool_name: "shell",
+        arguments: {},
+        decision_class: "B",
+        summary,
+        reason: "class B",
+      });
+    const result = (id: string, seq: number) =>
+      about("tool_result", id, seq, { tool_name: "shell", status: "ok", content: "" });
+
+    beforeEach(async () => {
+      rung.length = 0;
+      stopNotify = startOsNotify({
+        isPermissionGranted: async () => {
+          await Promise.resolve();
+          return true;
+        },
+        requestPermission: async () => "granted",
+        send: async (notice) => void rung.push(`${notice.title}: ${notice.body}`),
+      });
+      await start();
+      open("two");
+      setWindowFocused(false);
+    });
+
+    afterEach(() => {
+      stopNotify();
+      resetOsNotify();
+    });
+
+    it("answered, running and waiting calls", async () => {
+      const runs = about("shell_output", "runs", 16, { stream: "stdout", chunk: "." });
+      serve(...log("two", 3), ask("old", 13), result("old", 14), ask("runs", 15), runs, ask("new", 17), done("two", 17));
+      await settle();
+      expect(rung).toEqual([expect.stringContaining("run new")]);
+
+      serve(result("new", 18), { ...log("two", 1)[3], seq: 19 });
+      await settle();
+      expect(rung).toHaveLength(2);
+      expect(rung[1]).toContain("Turn complete");
+    });
+
+    it("a model that numbers its calls from 0 in every turn", async () => {
+      const [asked, said, , over] = log("two", 1);
+      serve(asked, said, ask("call_0", 3, "ls docs"), result("call_0", 4), { ...over, seq: 5 });
+      serve({ ...asked, user_index: 1, seq: 6 }, ask("call_0", 7, "make clean"), done("two", 7));
+      await settle();
+      expect(rung).toEqual([expect.stringContaining("make clean")]);
+    });
+
+    it("a message that joined the turn while it waited", async () => {
+      const [asked] = log("two", 1);
+      serve(asked, ask("run-abc/call_0", 2, "npm install"));
+      serve({ ...asked, content: "also this", user_index: 1, steer: { turn_id: "t", step: 1, after_tool_call_ids: [] }, seq: 3 }, done("two", 3));
+      await settle();
+      expect(rung).toEqual([expect.stringContaining("npm install")]);
+    });
+
+    it("two calls side by side", async () => {
+      serve(log("two", 1)[0], ask("a", 2), ask("b", 3), done("two", 3));
+      await settle();
+      expect(rung).toEqual([expect.stringContaining("run a"), expect.stringContaining("run b")]);
+    });
+  });
+
+  it("does not play back when a changed instruction file is in the rest of the replay before", async () => {
+    const id = "two:mch_0123456789ab";
+    const all = log(id, 20);
+    const stack = { type: "instruction_stack", session_id: id, seq: 10, layers: [] };
+    const frames = [...all.slice(0, 9), stack, ...all.slice(9).map((e) => ({ ...e, seq: e.seq + 1 }))];
+    await start();
+    vi.useFakeTimers();
+    open(id);
+    serve(...frames.slice(0, 5));
+    open("one");
+    open(id);
+    for (const frame of frames.slice(5)) {
+      serveUnseen([frame]);
+      vi.advanceTimersByTime(QUIET_MS / 20);
+    }
+    serveUnseen(frames);
+    serve(done(id, 81));
+    expect(chat.messages).toHaveLength(40);
+  });
+
+  it.each([false, true])("has its older part when cut off just before that, paired again: %s", async (again) => {
+    await start();
+    open("two");
+    vi.useFakeTimers();
+    serveUnseen([TRIMMED]);
+    await offline(STALL_MS);
+    if (again) {
+      FakeSocket.last.onopen?.();
+      serve({ type: "error", code: "auth_failed", message: "no", session_id: null, seq: 1 });
+      expect(connectRemote("ws://127.0.0.1:4567", "another")).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    online();
+    expect(FakeSocket.last.attached()).toMatchObject([{ session_id: "two", from_seq: 1 }]);
+    const rest = later(log("two", 3), 100);
+    serveUnseen([TRIMMED, HISTORY, ...rest]);
+    serve(done("two", 112));
+    expect(chat.messages).toHaveLength(HISTORY.messages.length + 6);
+    expect(chat.messages[0].text).toBe("old ask 0");
+  });
+
   it("lets go of a half-opened chat when the window disconnects", async () => {
     await start();
     vi.useFakeTimers();
@@ -382,5 +638,321 @@ describe("switching chats (TD-5511)", () => {
     } finally {
       Element.prototype.scrollTo = real;
     }
+  });
+});
+
+describe("a message sent while its chat opens (TD-5511)", () => {
+  const texts = () => chat.messages.map((m) => m.text);
+  const numbers = () => chat.messages.filter((m) => m.role === "user").map((m) => m.userIndex);
+  const sentId = () => FakeSocket.last.sent.filter((m) => m.type === "user_message").at(-1)!.message_id!;
+  const accepted = (id: string) => ({ type: "user_message_accepted", session_id: "two", message_id: id, seq: 1 });
+  const turn = (id: string, content: string, seq: number) => ({
+    type: "user_turn",
+    session_id: "two",
+    turn_id: id,
+    content,
+    seq,
+  });
+
+  async function openTwo(): Promise<void> {
+    await start();
+    open("one");
+    serve(...log("one", 1), done("one", 4));
+    open("two");
+  }
+
+  /** Sends "and now?" after so many of these frames. */
+  function sendAfter(count: number, frames: unknown[]): string {
+    serve(...frames.slice(0, count));
+    expect(sendUserMessage("and now?")).toBe(true);
+    const id = sentId();
+    serve(...frames.slice(count));
+    return id;
+  }
+
+  const long = [TRIMMED, HISTORY, ...later(log("two", 3), 100)];
+
+  it.each([0, 1, 2, 7, long.length])("leaves a long chat whole and numbered, after %i frames", async (count) => {
+    await openTwo();
+    const id = sendAfter(count, long);
+    serve(accepted(id), done("two", 112));
+    expect(texts().slice(0, 2)).toEqual(["old ask 0", "old answer 0"]);
+    expect(texts().slice(-3)).toEqual(["two ask 3", "two answer 3", "and now?"]);
+    expect(chat.messages).toHaveLength(17);
+    expect(numbers()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(chat.awaitingFirstToken).toBe(true);
+
+    serve(turn(id, "and now?", 113));
+    serve({ type: "assistant_delta", session_id: "two", delta: "new answer", seq: 114 });
+    serve({ ...log("two", 1)[3], seq: 115 });
+    expect(texts().slice(-2)).toEqual(["and now?", "new answer"]);
+    expect(chat.messages).toHaveLength(18);
+    expect(retryLastUserMessage()).toBe(true);
+    expect(FakeSocket.last.sent.at(-1)).toMatchObject({ type: "fork_from", user_index: 8 });
+  });
+
+  it("does the same when nothing of the chat had come for a while", async () => {
+    await start();
+    vi.useFakeTimers();
+    open("two");
+    vi.advanceTimersByTime(FIRST_FRAME_MS);
+    flushSync();
+    sendAfter(0, []);
+    flushSync();
+    expect(texts()).toEqual(["and now?"]);
+    expect(list()).not.toBeNull();
+    serveUnseen(long);
+    serve(done("two", 112));
+    expect(texts().slice(-2)).toEqual(["two answer 3", "and now?"]);
+    expect(numbers()).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("does not cut a reply that is still being written in two", async () => {
+    await openTwo();
+    const running = log("two", 3).slice(0, -1);
+    const id = sendAfter(5, running);
+    serve(accepted(id), done("two", 11));
+    expect(texts().slice(-3)).toEqual(["two ask 3", "and now?", "two answer 3"]);
+
+    serve({ type: "assistant_delta", session_id: "two", delta: ", and more", seq: 12 });
+    serve({ ...log("two", 1)[3], seq: 13 });
+    serve(turn(id, "and now?", 14));
+    expect(texts().slice(-3)).toEqual(["two ask 3", "two answer 3, and more", "and now?"]);
+    expect(chat.messages.filter((m) => m.role === "assistant").every((m) => m.complete)).toBe(true);
+    expect(numbers()).toEqual([0, 1, 2, 3]);
+  });
+
+  it("shows it once when its turn began before the chat was open", async () => {
+    await openTwo();
+    const id = sendAfter(3, log("two", 2));
+    serve(accepted(id), turn(id, "and now?", 9));
+    serve({ type: "assistant_delta", session_id: "two", delta: "yes", seq: 10 }, done("two", 10));
+    expect(texts()).toEqual(["two ask 1", "two answer 1", "two ask 2", "two answer 2", "and now?", "yes"]);
+    expect(numbers()).toEqual([0, 1, 2]);
+  });
+
+  it("does not take an earlier message with the same words for it", async () => {
+    await openTwo();
+    const id = sendAfter(0, [turn("t1", "and now?", 1), ...log("two", 1).slice(1)]);
+    serve(accepted(id), done("two", 4));
+    expect(texts()).toEqual(["and now?", "two answer 1", "and now?"]);
+    serve(turn(id, "and now?", 5));
+    expect(texts()).toEqual(["and now?", "two answer 1", "and now?"]);
+    expect(numbers()).toEqual([0, 1]);
+  });
+
+  it("is not lost by leaving again at once", async () => {
+    await openTwo();
+    sendAfter(2, log("two", 2).slice(0, 4));
+    open("one");
+    serve(...log("one", 1), done("one", 4));
+    expect(texts()).toEqual(["one ask 1", "one answer 1"]);
+    open("two");
+    serve(...log("two", 2), done("two", 8));
+    expect(texts().slice(-2)).toEqual(["two answer 2", "and now?"]);
+  });
+
+  it.each([false, true])("stands once in an older engine's chat, its turn begun meanwhile: %s", async (begun) => {
+    await start();
+    serve({ type: "hello_ack", version: 1 });
+    vi.useFakeTimers();
+    open("two");
+    sendAfter(3, log("two", 2));
+    if (begun) serve(turn("its-own-id", "and now?", 9));
+    vi.advanceTimersByTime(QUIET_MS);
+    flushSync();
+    expect(texts().slice(-2)).toEqual(["two answer 2", "and now?"]);
+    if (!begun) serve(turn("its-own-id", "and now?", 9));
+    expect(texts()).toHaveLength(5);
+    expect(numbers()).toEqual([0, 1, 2]);
+  });
+
+  const held = (seq: number, ...entries: [string, string][]) => ({
+    type: "queued_messages",
+    session_id: "two",
+    seq,
+    messages: entries.map(([id, content]) => ({ queued_id: id, content, images_dropped: 0 })),
+  });
+
+  it.each([false, true])("is only in the held list after an engine restart, removed since: %s", async (removed) => {
+    await openTwo();
+    vi.useFakeTimers();
+    const id = sendAfter(0, []);
+    await offline(STALL_MS);
+    online();
+    serve(...log("two", 2), held(9, [id, "and now?"]));
+    if (removed) serve(held(10));
+    serve(done("two", removed ? 10 : 9));
+    expect(chat.held.map((row) => row.text)).toEqual(removed ? [] : ["and now?"]);
+    expect(texts()).toEqual(["two ask 1", "two answer 1", "two ask 2", "two answer 2"]);
+    expect(chat.awaitingFirstToken).toBe(false);
+  });
+
+  it("waits for nothing in a chat that has failed meanwhile", async () => {
+    await openTwo();
+    const id = sendAfter(3, log("two", 2));
+    serve(accepted(id), { type: "session_state", session_id: "two", state: "failed", seq: 9 }, done("two", 9));
+    expect(texts().slice(-1)).toEqual(["and now?"]);
+    expect(chat.awaitingFirstToken).toBe(false);
+  });
+
+  it("stands once when the log no longer has the start of its turn", async () => {
+    await openTwo();
+    const id = sendAfter(0, []);
+    const known = { role: "user", text: "and now?", tools: [], user_index: 5, folded_turns: 0 };
+    serve(accepted(id), TRIMMED, { ...HISTORY, user_turns: 6, messages: [...HISTORY.messages, known] });
+    serve({ type: "assistant_delta", session_id: "two", delta: "a long reply", seq: 101 });
+    serve({ ...log("two", 1)[3], seq: 102 }, done("two", 102));
+    expect(texts().slice(-2)).toEqual(["and now?", "a long reply"]);
+    expect(texts().filter((text) => text === "and now?")).toHaveLength(1);
+    expect(chat.awaitingFirstToken).toBe(false);
+  });
+
+  it("does not empty a chat whose older part comes late", async () => {
+    const id = "two:mch_0123456789ab";
+    const there = (frame: object) => ({ ...frame, session_id: id });
+    await start();
+    vi.useFakeTimers();
+    open(id);
+    serve(there(TRIMMED));
+    vi.advanceTimersByTime(QUIET_MS);
+    flushSync();
+    sendAfter(0, []);
+    serve(there(HISTORY), ...later(log("two", 3), 100).map(there));
+    expect(texts().slice(0, 2)).toEqual(["old ask 0", "old answer 0"]);
+    expect(numbers().slice().sort((a, b) => a! - b!)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("is found by its words when the engine names no ids", async () => {
+    await openTwo();
+    const old = (seq: number) => ({ type: "replay_done", session_id: "two", seq });
+    const running = log("two", 3).slice(0, -1);
+    sendAfter(5, running);
+    serve(old(11));
+    serve({ ...log("two", 1)[3], seq: 12 }, turn("its-own-id", "and now?", 13));
+    expect(texts().slice(-3)).toEqual(["two ask 3", "two answer 3", "and now?"]);
+    expect(texts().filter((text) => text === "and now?")).toHaveLength(1);
+    expect(numbers()).toEqual([0, 1, 2, 3]);
+  });
+
+  it.each([500, 1500, 5000])("is found by its words when the engine never says that a replay ends, after %i ms", async (ms) => {
+    await start();
+    serve({ type: "hello_ack", version: 1 });
+    vi.useFakeTimers();
+    open("two");
+    serve(...log("two", 3).slice(0, -2));
+    let seq = 10;
+    const write = (until: number) => {
+      for (let at = 0; at < until; at += 500) {
+        vi.advanceTimersByTime(500);
+        serve({ type: "assistant_delta", session_id: "two", delta: ".", seq: ++seq });
+      }
+    };
+    write(ms);
+    sendAfter(0, []);
+    write(HOLD_MS);
+    serve({ ...log("two", 1)[3], seq: ++seq }, turn("its-own-id", "and now?", ++seq));
+    expect(texts().filter((text) => text === "and now?")).toHaveLength(1);
+    expect(texts().at(-1)).toBe("and now?");
+    expect(numbers()).toEqual([0, 1, 2, 3]);
+  });
+
+  it("two in a row are found by their words there too", async () => {
+    await start();
+    serve({ type: "hello_ack", version: 1 });
+    vi.useFakeTimers();
+    open("two");
+    serve(...log("two", 1));
+    vi.advanceTimersByTime(HOLD_MS);
+    flushSync();
+    expect(sendUserMessage("first")).toBe(true);
+    expect(sendUserMessage("second")).toBe(true);
+    flushSync();
+    serve(turn("a", "first", 5), { ...log("two", 1)[3], seq: 6 }, turn("b", "second", 7));
+    expect(texts()).toEqual(["two ask 1", "two answer 1", "first", "second"]);
+    expect(numbers()).toEqual([0, 1, 2]);
+  });
+
+  it("leaves an older question with the same words in place when it is held", async () => {
+    await openTwo();
+    vi.useFakeTimers();
+    const id = sendAfter(0, []);
+    await offline(STALL_MS);
+    online();
+    const messages = HISTORY.messages.map((m) => (m.user_index === 2 ? { ...m, text: "and now?" } : m));
+    serve(TRIMMED, { ...HISTORY, messages }, ...later(log("two", 1), 100), held(105, [id, "and now?"]), done("two", 105));
+    expect(chat.held.map((row) => row.text)).toEqual(["and now?"]);
+    expect(texts().filter((text) => text === "and now?")).toHaveLength(1);
+    expect(numbers()).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  describe("from the queue", () => {
+    const running = (turns: number) => log("two", turns).slice(0, -1);
+    const ended = (seq: number) => ({ ...log("two", 1)[3], seq });
+    const wrote = () => FakeSocket.last.sent.filter((m) => m.type === "user_message").length;
+
+    it.each([0, 3, 12])("stays there when its chat is left after %i frames", async (count) => {
+      await openTwo();
+      serve(...running(4), done("two", 15));
+      expect(sendUserMessage("later 1")).toBe(true);
+      expect(sendUserMessage("later 2")).toBe(true);
+      open("one");
+      open("two");
+      serve(...running(4).slice(0, count));
+      open("one");
+      open("two");
+      serve(...running(4), done("two", 15));
+      expect(wrote()).toBe(0);
+      expect(chat.queued.map((row) => row.text)).toEqual(["later 1", "later 2"]);
+      serve(ended(16));
+      expect(wrote()).toBe(1);
+      expect(texts().at(-1)).toBe("later 1");
+    });
+
+    it.each([false, true])("goes out when the turn is over, over before it opened: %s", async (over) => {
+      await start();
+      selectSession("two", "awaiting_approval");
+      flushSync();
+      expect(sendUserMessage("also this")).toBe(true);
+      serve(...running(4));
+      if (over) serve(ended(16), done("two", 16));
+      else {
+        serve(done("two", 15));
+        expect(wrote()).toBe(0);
+        expect(chat.queued).toHaveLength(1);
+        serve(ended(16));
+      }
+      expect(wrote()).toBe(1);
+      expect(chat.queued).toHaveLength(0);
+      expect(texts().slice(-3)).toEqual(["two ask 4", "two answer 4", "also this"]);
+    });
+
+    it("is not sent after a turn that a restart cut off", async () => {
+      await start();
+      selectSession("two", "awaiting_approval");
+      flushSync();
+      expect(sendUserMessage("also this")).toBe(true);
+      serve(...running(4), { ...ended(16), failed: true, error_code: "interrupted_by_restart" }, done("two", 16));
+      expect(wrote()).toBe(0);
+      expect(chat.queued).toHaveLength(1);
+    });
+  });
+
+  it("gives its files back when refused, whatever was said before", async () => {
+    await openTwo();
+    const file = { name: "shot.png", mime: "image/png", bytes: new Uint8Array([1]) };
+    expect(sendUserMessage("two ask 1", [file as never])).toBe(true);
+    const id = sentId();
+    serve(...log("two", 2), done("two", 8));
+    serve({
+      type: "error",
+      code: "attachment_no_vision",
+      message: "no pictures",
+      session_id: "two",
+      message_id: id,
+    });
+    flushSync();
+    expect(document.body.textContent).toContain("shot.png");
+    expect(chat.messages).toHaveLength(4);
   });
 });

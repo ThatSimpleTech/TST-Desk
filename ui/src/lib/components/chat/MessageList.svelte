@@ -120,13 +120,19 @@
 		const late = setTimeout(show, PLACE_MS);
 		function show(): void {
 			cancelAnimationFrame(frame);
+			// A window nobody sees draws no frames, so `first` has not run.
+			if (height < 0) place();
 			placed = true;
 		}
-		function first(): void {
-			// The virtualizer hears where the list is only when it scrolls, and
-			// a chat that fits never does: it kept drawing the last rows of a
-			// chat past its end, without the first ones.
+		/** The virtualizer hears where the list is only when it scrolls, and a
+		 *  chat that fits never does: it kept drawing the last rows of a chat
+		 *  past its end, without the first ones. */
+		function place(): void {
+			auto?.maybeFollow();
 			el?.dispatchEvent(new Event("scroll"));
+		}
+		function first(): void {
+			place();
 			check();
 		}
 		function check(): void {

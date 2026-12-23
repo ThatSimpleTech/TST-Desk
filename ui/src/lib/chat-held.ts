@@ -66,7 +66,8 @@ export function applyHeldList(
     taken.push(sent);
     for (let i = state.messages.length - 1; i >= 0; i--) {
       const row = state.messages[i];
-      if (row.role === "user" && row.turnId === undefined && row.text === sent) {
+      // A restored row is the engine's own, whatever its words.
+      if (row.role === "user" && row.turnId === undefined && row.restored !== true && row.text === sent) {
         state.messages.splice(i, 1);
         break;
       }

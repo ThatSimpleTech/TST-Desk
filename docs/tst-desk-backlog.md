@@ -16830,15 +16830,27 @@ stop partway with "Jump to latest" showing.
 - [x] A chat left before it finished opening is whole when opened again
 - [x] Scrolling up still stops the following, and "Jump to latest" goes back to it
 - [x] On a slow connection too: the rest of the chat just left, or a long pause, does not make it play back
-- [x] A chat opened with no connection, or cut off partway, shows once when the connection is back
+- [x] A chat opened with no connection, or cut off partway, shows once when the connection is back, its older part included
 - [x] A chat that is working keeps saying so in the list while it opens, and after it is left
 - [x] A chat short enough to fit is there from its first message
 - [x] A chat on a computer whose engine is older than 0.5.14, which does not say when a replay ends, still opens
+- [x] A chat on a paired computer that was asleep opens in one step when it wakes
+- [x] Pairing again after a refused key does not play the open chat back or show its replies twice
+- [x] A message sent while its chat opens stands once, at the end, with the chat whole above it
+- [x] Queued messages stay queued when their chat is left before it finished opening
+- [x] A chat opened while the window is hidden is whole when the window is seen
+- [x] Opening a chat rings for each approval or question that still waits in it, not for its old turns
 
 The window waits for the engine to say that the chat is through. Without a word from it, "Opening this
 chat" goes after 5 seconds, and a chat that stopped coming partway is shown as far as it got after 30.
-An older engine's chat opens once nothing has come for 2 seconds, or after 10 at the latest. While a chat
-that is working opens, Stop is not there yet. A reply that is being written is still formatted again for
+An older engine's chat opens once nothing has come for 2 seconds, or after 10 at the latest, and so does
+the first chat opened on each paired computer: until that computer has said once that a chat is through,
+the window cannot tell that it will. In a new chat on such an older engine, a first reply that takes
+more than a moment to start can show up to 10 seconds late. While a chat that is working opens, Stop is
+not there yet, and a message sent then goes to the engine at once instead of waiting in the queue above
+the box: the engine runs it after the turn it is on. Such a message is not shown if the chat is left and
+opened again before its turn starts, and neither is one sent with Send now: the engine has it, but does
+not say so to a window that opens the chat. A reply that is being written is still formatted again for
 each piece as it arrives.
 
 **Size:** 5 · **Status:** In review
