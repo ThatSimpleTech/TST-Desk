@@ -1880,7 +1880,9 @@ async def _fit_prompt(
     # Near the budget, the next compaction's summary is written while
     # this turn runs, so the turn that reaches it does not wait (TD-5128).
     if summarizer is not None:
-        summarizer.prefetch(messages, tier_cfg, counter, tool_definitions)
+        summarizer.prefetch(
+            messages, tier_cfg, counter, tool_definitions, stopping=session.stop_turn_requested
+        )
 
     # A long turn folds its older steps into one note with its task list
     # (TD-5460), long before the in-turn trim below would start.
@@ -2445,6 +2447,12 @@ async def agent_loop(
 
     # ── Turn loop ───────────────────────────────────────────────────
     while not session.cancel_requested:
+        # TD-5512: the chat is idle now, so a summary held back while the
+        # turn ran slows no answer.
+        if session.compaction_summarizer is not None:
+            session.compaction_summarizer.turn_over(
+                session.conversation, more_waiting=session.pending_user_messages > 0
+            )
         # 1. Wait for user input
         queued = await session.wait_for_user_message()
         if queued is None:

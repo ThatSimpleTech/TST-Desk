@@ -23226,3 +23226,62 @@ goes to a file of its own: the shared one would be rewritten at every start.
 platforms. It runs on a pull request that changes the pinned files or the engine, or by hand.
 
 **Known limits:** American English only. A reply is read as it was when the speaker was tapped.
+
+## 2026-12-23 — TD-5512: a summary written ahead does not slow the answer (Class B)
+
+**Decision:** when the model that answers is the worker's own, on the same server, the summary is
+written after the turn, not during it. Between the steps of a turn was the other choice. There the
+next step would stop it within moments, and a server with one slot would lose the chat's cached
+prompt each time.
+
+**Decision:** the next turn's first request stops a summary that is not finished. The person is
+waiting for the answer and nobody is waiting for the summary. A chat with quick follow-ups may
+therefore reach its compaction without one, and waits for it then.
+
+**Decision:** this follows from the preset, with no new setting. The app knows both tiers' model and
+address. A worker of its own keeps writing while the other tier answers, because there it slows
+nothing. Once it takes over the turn, its summaries wait for the end of the turn too.
+
+**Decision:** this holds for a server of the person's own: one on this computer or its network, or
+any plain `http` address. A hosted service answers calls side by side, so holding its summaries back
+would only make compactions wait. An own server at a public `https` name cannot be told from one. An
+IP address, a name without a dot and the usual private endings count as the person's own.
+
+**Decision:** summaries are written one at a time on every setup. On a hosted service that can cost
+a compaction up to one summary of waiting, after a quick reply just when the chat first passes
+`background_percent`; two at once would wait less there. `summary_timeout_seconds` does not count
+time in the app's own line, behind another summary or for a `model_concurrency` slot. That says
+nothing about the worker. Time in the server's own queue still counts: the app cannot see it.
+
+**Decision:** a summary that failed is tried again once the turn is over, or in the next turn where
+nothing is held back, or by the compaction that needs it. Not at the next step: a worker that is
+down would be asked again at every tool call. When the compaction's own try fails too, each summary
+is asked for once until the worker writes one again. A compaction that finds its summary failed then
+takes the short one at once: a local model too slow for `summary_timeout_seconds` would cost that
+wait every time and still give the short summary. One that was stopped by a quick follow-up, or not
+started yet, is still waited for: skipping that wait too could leave a chat on short summaries after
+its worker is back.
+
+**Decision:** when a turn ends, only a summary still being written that the next turn cannot fold is
+stopped. A finished one stays, however full the turn ended, because it costs nothing more. New ones
+are started there only where they were held back; elsewhere the next turn starts them, as before.
+
+**Decision:** where summaries wait for the end of the turn, a long task that comes near the budget
+by itself is followed by two summaries, one after the other: without that task and with it. The next
+question decides which one is folded. When the task is already over the budget, only the second is
+written.
+
+## 2026-12-23 — TD-5513: a summary asks for low effort (Class B)
+
+**Decision:** a compaction summary sends `reasoning_effort: low` when the worker takes an effort. The
+picker's level was the other choice. It is chosen for the answers, and at a high one the thinking
+alone can pass `summary_max_tokens`, which leaves no summary at all.
+
+**Decision:** a summary keeps temperature 0. Some hosted models may refuse that beside an effort, so
+a request refused as a bad one (HTTP 400) is sent once more without the `low`, as it went out
+before. Leaving the temperature out instead was tried on one model: the summaries of the same six
+spans came out 45% longer in all, and one was cut off at `summary_max_tokens`.
+
+**Decision:** no new setting. A worker that has to think for its summaries can name a top-level
+`reasoning_effort` in its `extra_body`, and that one goes out. It then goes with the worker's other
+requests too, apart from turns and delegates, which keep the picker's level.

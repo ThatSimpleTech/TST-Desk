@@ -16854,3 +16854,66 @@ not say so to a window that opens the chat. A reply that is being written is sti
 each piece as it arrives.
 
 **Size:** 5 · **Status:** In review
+
+### TD-5512 — A summary written ahead does not slow the answer
+
+From `background_percent` of the budget, every turn asked the worker for up to two summaries at the
+moment the answer started. With one model on one server for both, the usual local setup, the answer
+shared the server with them: it came slower, the summaries ran out of time while they waited, and
+the next compaction fell back to the short extractive summary. A summary that had failed was kept as
+if it were ready, so the compaction that needed it did not ask again.
+
+- [x] When the model that answers is also the worker, on one server of the person's own, no summary is written while a turn runs
+- [x] A key with a host of its own counts by that host, which is the server that is called
+- [x] A hosted service (`https` at a public name) still writes during the turn, as before
+- [x] An `https` address that is an IP address, has no dot or has a private ending is the person's own
+- [x] It is written once the turn is over, and the next turn's compaction uses it
+- [x] A new message stops one that is not finished, and it is written after that turn
+- [x] A message already waiting in the queue goes before the summary
+- [x] A compaction that needs a summary at once has it written at once, not behind another
+- [x] On any setup the summaries are written one at a time, one that Stop or a compaction left running included
+- [x] When the summaries wait for the end of the turn, one after a long task that the next turn folds whole covers that task too
+- [x] A preset switch while `/compact` runs leaves it its summary
+- [x] Stop during a compaction leaves the summary it waited for running when the next turn can use it, and it is not asked for twice; otherwise the one the next turn needs is written
+- [x] A message that needs no answer, such as `/goal`, does not leave the next compaction without its summary
+- [x] An image left out of a later request does not make a ready summary useless
+- [x] What a summary that ends between turns cost is in the audit log at once, and is not counted as a turn's; one that ends after the next message has come is recorded with that turn
+- [x] Waiting for another summary, or for a `model_concurrency` slot, does not use up `summary_timeout_seconds`
+- [x] After the turn a summary still being written that the next turn cannot fold is stopped, on any setup, so it does not hold up the one that it can
+- [x] A summary written during a turn is still there for the next one when the turn ends smaller than it was
+- [x] After a preset switch the summaries go to the host the worker's key has now
+- [x] A summary that failed or timed out is tried again after the turn or in the next one, or by the compaction that needs it, not at every step
+- [x] A worker that cannot write a summary makes one compaction wait for a second try; after that, one whose summary has failed does not wait
+- [x] A summary that times out or is stopped closes its connection, also before the first byte of the answer
+- [x] A worker on another server or port, or another model, still writes while the other tier answers
+
+The same model is the same name at the same scheme, host and port; `localhost` and `127.0.0.1` are
+one host. Nothing is started between the steps of a turn: the next step would stop it a moment
+later, and on a server with one slot it would push the chat's own prompt out of the cache each time.
+The price is that a compaction whose summary is not ready waits for it, where before it could find
+it ready, at the cost of every step before it. That happens when the turn before ended under
+`background_percent`, when a quick follow-up stopped its summary, when one long turn reaches the
+budget a second time, when the next turn folds a long task differently than its end suggested, or
+when `/compact` follows a task that was over the budget by itself. Writing one at a time can cost a
+hosted service one summary of waiting after a quick reply. A person's own server at an `https`
+address with a public name looks like a hosted service, so there the summaries still run beside the
+answer unless `background_percent` is 0. On a server with one slot the summary after a turn can
+still push the prompt out of the cache, once a turn. Two things can still share a server with the
+answer: a worker that is another model there, and another chat. `model_concurrency` queues both. A
+stopped summary costs nothing more only if the server ends a request whose caller has hung up.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5513 — A summary is not lost to the model's thinking
+
+A compaction summary went out with no effort at all, so a reasoning model thought at its server's
+usual level. On a long conversation the thinking could use up `summary_max_tokens`: the answer came
+back empty and the compaction fell back to the short extractive summary.
+
+- [x] A worker with `reasoning_effort: true` is asked for `low` effort when it writes a summary
+- [x] A worker that takes no effort is sent none
+- [x] A top-level `reasoning_effort` in the worker's own `extra_body` goes out as it is
+- [x] A model that refuses the request as a bad one (HTTP 400, but not for its length) is asked once more without the `low`, as it was before: some hosted models take no effort beside temperature 0
+- [x] The configuration reference gives the real defaults of `summary_max_tokens` (4096) and `summary` (`model`)
+
+**Size:** 1 · **Status:** In review

@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from .compaction_files import FileAccess
 from .compaction_model import CompactionSummarizer
-from .config import ModelConfig, TierConfig
+from .config import ModelConfig, TierConfig, apply_credential_host
 from .cost import CostTracker
 from .provider import (
     ChatCompletionRequest,
@@ -38,17 +38,23 @@ def attach_summarizer(
 ) -> CompactionSummarizer:
     """Build the session's summarizer, set it, and return it."""
 
+    def called_at(tier: TierConfig) -> TierConfig:
+        # A key can have a host of its own: that is the server that is called.
+        return apply_credential_host(session.config or config, tier)
+
     async def complete(request: ChatCompletionRequest) -> ChatCompletionResponse | ProviderError:
         # The worker as of this call: a preset switch rebinds it.
         worker = summarizer.worker
-        client = await client_for(worker)
+        client = await client_for(called_at(worker))
         response = await complete_streamed(client, request)
         if not isinstance(response, ProviderError) and response.usage is not None:
             tracker.record_off_turn("worker", response.usage, worker, source="compaction")
             await session.event_log.add(tracker.emit_cost_update(session.id))
         return response
 
-    summarizer = CompactionSummarizer(config.compaction, config.tier("worker"), complete, access)
+    summarizer = CompactionSummarizer(
+        config.compaction, config.tier("worker"), complete, access, called_at
+    )
     session.compaction_summarizer = summarizer
     current = asyncio.current_task()
     if current is not None:

@@ -6725,7 +6725,13 @@ class Daemon:
         repaired conversation both reach disk.
         """
         tier = sess.router.active_tier if sess.router is not None else "brain"
-        cost, tokens = await self._cut_turn_spend(sess.id)
+        began: float | None = None
+        for event in sess.event_log.all_events:
+            if isinstance(event, UserTurn) and event.steer is None:
+                began = event.ts or 0.0
+            elif began is not None:
+                began = min(began, event.ts or 0.0)  # the clock can be set back in a turn
+        cost, tokens = await self._cut_turn_spend(sess.id, since=began or 0.0)
         await sess.event_log.add(
             TurnComplete(
                 session_id=sess.id,
@@ -6741,7 +6747,7 @@ class Daemon:
         await sess.conversation_changed()
         log.info("sealed cut turn", extra={"extra_fields": {"session_id": sess.id}})
 
-    async def _cut_turn_spend(self, session_id: str) -> tuple[float, int]:
+    async def _cut_turn_spend(self, session_id: str, *, since: float) -> tuple[float, int]:
         """What the cut turn spent before the restart (TD-5458); 0 when unreadable.
 
         The session's own meter reads every call either way (JOURNEY1-14);
@@ -6751,7 +6757,7 @@ class Daemon:
         if writer is None:
             return 0.0, 0
         try:
-            return await writer.read_cut_turn_spend(session_id, self.data_dir)
+            return await writer.read_cut_turn_spend(session_id, self.data_dir, since)
         except Exception:
             log.exception(
                 "could not read the cut turn's spend",

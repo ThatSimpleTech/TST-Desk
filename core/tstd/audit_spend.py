@@ -332,24 +332,26 @@ def session_spend(
 
 
 def cut_turn_spend(
-    store: GuardedStore | None, session_id: str, folder: Path | None = None
+    store: GuardedStore | None, session_id: str, folder: Path | None = None, since: float = 0.0
 ) -> tuple[float, int]:
     """What a turn a restart cut off had already spent: (dollars, tokens) (TD-5458).
 
     A turn's calls are written with it when it completes; a turn the daemon
     died in leaves them with no turn row, after the session's last one.
-    Their sum is what the sealing ``turn_complete`` reports, not 0.
+    Their sum is what the sealing ``turn_complete`` reports, not 0. A summary
+    written before the turn began, *since*, is no part of it (TD-5512).
     """
-    parts = [part for _, part in read_each(store, partial(_cut, session_id=session_id), folder)]
+    read = partial(_cut, session_id=session_id, since=since)
+    parts = [part for _, part in read_each(store, read, folder)]
     return round(sum(p[0] for p in parts), 6), sum(p[1] for p in parts)
 
 
-def _cut(conn: sqlite3.Connection, session_id: str) -> tuple[float, int]:
+def _cut(conn: sqlite3.Connection, session_id: str, since: float) -> tuple[float, int]:
     row = conn.execute(
         "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens + completion_tokens), 0)"
         " FROM model_calls WHERE session_id = ? AND turn_id IS NULL AND is_classifier = 0"
-        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0)",
-        (session_id, session_id),
+        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0) AND ts >= ?",
+        (session_id, session_id, since),
     ).fetchone()
     return float(row[0] or 0.0), int(row[1] or 0)
 

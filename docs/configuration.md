@@ -127,7 +127,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `computer_use` | mapping | see below | Desktop computer-use sidecar, and the browser the model drives. Omitted in an older user copy is filled from the shipped file at load. Empty `command` is mock-only — the daemon never spawns `mcp/tst-cu-mcp` (with `backend: deskdive` it runs `deskdive mcp`). Empty `grounding.base_url` leaves click targeting on the intended (x, y). |
 | `session` | mapping | see below | On-disk session event-log window. Omitted in an older user copy is filled from the shipped file at load. Zero is invalid, not unbounded. |
 | `clear_tool_results` | mapping | see below | Clear stale tool results before whole turns are compacted (TD-5115). Omitted in an older user copy is filled from the shipped file at load, which turns it on. |
-| `compaction` | mapping | see below | How compaction writes its summary and what it brings back (TD-5128): a worker-written structured summary, written ahead in the background, and the recent files read again. Omitted in an older user copy is filled from the shipped file at load, which turns the worker summary on. A config with the block but no `summary` key is `extractive`. |
+| `compaction` | mapping | see below | How compaction writes its summary and what it brings back (TD-5128): a worker-written structured summary, written ahead in the background, and the recent files read again. Omitted in an older user copy is filled from the shipped file at load, which turns the worker summary on. A config with the block but no `summary` key is `model` too. |
 | `consult` | mapping | see below | Which tiers get the `consult` tool, which asks the brain or the validator one question mid-task, and how many consults one turn may make (TD-5119). Omitted in an older user copy is filled from the shipped file at load: the worker only, two a turn. |
 | `delegate` | mapping | see below | How many model calls one `delegate` child may make (TD-5265). Omitted in an older user copy defaults to 8, what it was before the key existed. |
 | `tools` | mapping | see below | Which tools every request carries (TD-5483, §2 `tools`). Omitted in an older user copy means the default: the core set, the rest loaded on demand. |
@@ -1060,6 +1060,13 @@ message; `/compact` and "Summarize from here" do the same on request
   built-in prompt, answers without the four headings in order. A custom
   prompt's answer only has to be non-empty. Compaction never fails because
   of the worker. `summary: extractive` never calls a model.
+  A worker with `reasoning_effort: true` is asked for `low` here, whatever the
+  picker says: a model that thinks at length can spend all of
+  `summary_max_tokens` on it and leave no summary. A top-level
+  `reasoning_effort` in the worker's own `extra_body` goes out instead; that
+  one also goes with the worker's other requests that set no level of their
+  own. A model that refuses the request as a bad one (HTTP 400, but not for its
+  length) is asked once more without the `low` (TD-5513).
 - **In the background.** Once a request passes `background_percent` of the
   budget, the turns the next compaction can fold are summarized while the
   turn runs. There are two such spans: everything before the previous user
@@ -1070,11 +1077,42 @@ message; `/compact` and "Summarize from here" do the same on request
   before, so this costs about one worker call per turn. When a compaction
   folds one of those spans, the summary is ready and the turn does not wait
   for the worker. Clearing stale tool results does not count as a change.
-  `0` turns writing ahead off. When the worker and the brain are the same
-  local server with one slot (the `local` preset's shape), the summary
-  written ahead queues behind the brain's request, or the brain's behind it,
-  so the turn can slow down; give the worker its own server or slot, or set
-  `0` (TD-5161).
+  The spans are written one at a time. So after a quick reply just when the
+  chat first passes `background_percent`, a hosted service can make the next
+  compaction wait up to one summary longer than two at once would. When the
+  turn ends, one still being written that the next turn cannot fold is
+  stopped. One that failed is tried again after the turn or in the next one,
+  or by the compaction that needs it. When that try fails too, each summary
+  is asked for once, until the worker writes one again: a compaction that
+  finds its summary failed falls back at once. One that is still being
+  written, or was not started yet, is waited for all the same. `0` turns
+  writing ahead off.
+- **When one model does both.** If the model that answers is also the
+  worker, on one server of your own (the `local` preset's shape), a summary
+  written during the turn would slow the answer down. It is written after
+  the turn instead, while the chat is idle, for what the next turn folds.
+  The next turn's first request stops one that is not finished, and it is
+  written after that turn. A message already waiting in the queue goes
+  first. A compaction that finds no summary ready waits for one: when the
+  turn before ended under `background_percent`, when a quick follow-up
+  stopped its summary, when one long turn reaches the budget a second time,
+  when the next turn folds a long task differently than its end suggested,
+  or when `/compact` follows a task that was over the budget by itself. A
+  worker on its own server or port, or another model, writes during the turn
+  as long as the other tier answers. When it takes over the turn itself, its
+  summaries wait for the end of the turn too. The server is the one that is
+  called: a key with a host of its own (`credentials.<id>.base_url`) counts
+  by that host. A hosted service answers calls side by side, so there the
+  summaries are written during the turn as usual. Hosted means an `https`
+  address with a public name. An IP address, a name without a dot, and a
+  name ending in `.local`, `.lan`, `.internal`, `.home.arpa` or `.ts.net`
+  count as your own. If your own server has a public name,
+  `background_percent: 0` keeps summaries away from its answers, and each
+  compaction then waits for its own. On a server with one slot, the summary
+  after a turn can push the chat's prompt out of the cache, so the next
+  answer reads it again; `background_percent: 0` avoids that. All this looks
+  at one chat: to keep other chats' calls apart on the same server, use
+  `model_concurrency` (TD-5512).
 - **Recent files.** After a compaction, the files read (`fs_read`), written
   (`fs_write`) or edited (`fs_edit`) in the folded turns are read again from
   disk, newest first, and go under the summary, headed
@@ -1109,11 +1147,11 @@ message; `/compact` and "Summarize from here" do the same on request
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `summary` | `model` \| `extractive` | `model` in the shipped file | Who writes the summary. A config with the block and no `summary` key is `extractive`. |
+| `summary` | `model` \| `extractive` | `model` | Who writes the summary: the worker, or the app itself with no model call. |
 | `summary_prompt` | string | `""` | Replaces the built-in summary prompt. Empty uses the built-in one, whose four headings the answer must carry. |
-| `summary_max_tokens` | int ≥ 64 | `1200` | The worker's output cap for one summary. An answer cut off there falls back to the extractive summary. |
-| `summary_timeout_seconds` | number > 0 | `120` | How long a compaction waits for the worker before it falls back. |
-| `background_percent` | int 0–99 | `75` | From this share of the compaction budget, the next compaction's summary is written in the background. `0` is off. |
+| `summary_max_tokens` | int ≥ 64 | `4096` | The worker's output cap for one summary, thinking included. An answer cut off there falls back to the extractive summary. |
+| `summary_timeout_seconds` | number > 0 | `120` | How long the worker may take over one summary before the compaction falls back. Time in the app's own line, behind another summary or for a `model_concurrency` slot, does not count; time in the server's queue does. |
+| `background_percent` | int 0–99 | `75` | From this share of the compaction budget, the next compaction's summary is written in the background: during the turn, or after it when one model on your own server does both. `0` is off. |
 | `reinject_files` | int ≥ 0 | `5` | How many recent files come back after a compaction. `0` brings none back. |
 | `reinject_tokens` | int ≥ 0 | `6000` | The most estimated tokens those files may take, before the half-the-headroom cap. |
 | `fold_at_tokens` | int ≥ 0 | `200000` | A turn that runs long folds its older steps into one note, with its task list, once its prompt passes this; a model with a smaller window folds at half its compaction budget. `0` turns folding off (TD-5460). |
@@ -3025,7 +3063,7 @@ for a session with the `set_tier` message.
 | `context_window` | int > 0 | *required* | The compaction budget — see below. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
-| `reasoning_effort` | bool | `false` | When `true`, the picker's effort level (`low`, `medium`, `high`, `xhigh`, `max`) goes out as `reasoning_effort` on this tier's turn requests, and on the requests of delegate and workflow children that run on it (TD-5195). Ultracode is never sent: it is a switch, not a level. Turn it on only for a gateway or provider that supports the field. |
+| `reasoning_effort` | bool | `false` | When `true`, the picker's effort level (`low`, `medium`, `high`, `xhigh`, `max`) goes out as `reasoning_effort` on this tier's turn requests, and on the requests of delegate and workflow children that run on it (TD-5195). A compaction summary sends `low` (TD-5513). Ultracode is never sent: it is a switch, not a level. Turn it on only for a gateway or provider that supports the field. |
 | `free` | bool | `false` | This model costs nothing: your own server on a public address, or a free tier (TD-5458). A remote tier whose prices are all `0` and whose host reports no cost (`usage.cost`) has its calls counted as unpriced, and the cost meter shows its figure as a floor (`$1.20+`) naming the model, never a silent `$0.00`. `true` says `0` is the truth. Loopback and private-network hosts (LAN, Tailscale, `.local`) are taken as free without it. A cost the host reports always wins over the prices. |
 | `extra_body` | map | none | Extra JSON fields added to every chat request the tier makes: the turn, a delegated worker, the after-write review (validator tier), memory distillation (worker tier), and (on the worker tier) the tool-call classifier, DoD polls and judgment calls that run on the worker. They fill in only fields the request did not set itself. For provider-specific settings such as a llama.cpp server's `chat_template_kwargs` — see §3.6. It cannot set `model`, `messages`, `tools`, `tool_choice`, `stream`, `stream_options`, `max_tokens` or `max_completion_tokens`, and its values must be plain JSON; a load error names the problem. Sent as written: never put a key or token here. |
 | `verdict_extra_body` | map | none | Merged over `extra_body` on the worker tier's one-word verdict calls only: the tool-call classifier, DoD polls and judgment calls that run on the worker. Nested maps merge and this map wins a clash. The turn, a delegated worker and memory distillation never send it. Same rules as `extra_body`; it does nothing on the brain and validator tiers. Use it to turn a reasoning model's thinking off for an 8-token answer — see §3.6. |

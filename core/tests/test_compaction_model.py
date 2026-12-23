@@ -224,6 +224,95 @@ async def test_a_preset_switch_moves_summaries_to_the_new_worker() -> None:
     assert request.max_tokens == 900
 
 
+async def _summary_body(tier: TierConfig, **overrides: object) -> dict[str, Any]:
+    """The wire body of one summary request on *tier*."""
+    worker = FakeWorker()
+    helper = summarizer(worker, **overrides)
+    helper.rebind(helper.settings, tier)
+    await compact_auto(conversation(3), tiny_tier(), COUNTER, None, carry="", summarizer=helper)
+    (request,) = worker.requests
+    return request.to_dict()
+
+
+async def test_a_summary_asks_for_little_thinking() -> None:
+    """TD-5513: at its usual level a model can think until summary_max_tokens is gone."""
+    tier = worker_tier().model_copy(update={"reasoning_effort": True, "extra_body": {"top_k": 5}})
+    body = await _summary_body(tier)
+    assert body["reasoning_effort"] == "low"
+    assert body["top_k"] == 5
+    assert body["temperature"] == 0.0
+    assert tier.extra_body == {"top_k": 5}  # the tier's own dict is not written to
+
+
+async def test_a_worker_that_takes_no_effort_gets_none_with_a_summary() -> None:
+    assert "reasoning_effort" not in await _summary_body(worker_tier())
+
+
+async def test_a_summary_keeps_the_effort_the_workers_extra_body_names() -> None:
+    """TD-5513: the one place to say otherwise for a worker that needs to think."""
+    tier = worker_tier().model_copy(
+        update={"reasoning_effort": True, "extra_body": {"reasoning_effort": "high"}}
+    )
+    assert (await _summary_body(tier))["reasoning_effort"] == "high"
+
+
+@pytest.mark.parametrize(
+    ("extra_body", "code", "efforts"),
+    [
+        ({"top_k": 5}, "bad_request", ["low", None]),
+        ({"reasoning_effort": "high"}, "bad_request", ["high"]),
+        ({"top_k": 5}, "context_overflow", ["low"]),
+    ],
+    ids=["refused", "the-workers-own-effort", "too-long"],
+)
+async def test_a_refused_summary_is_asked_for_again_without_the_effort(
+    extra_body: dict[str, Any], code: str, efforts: list[str | None]
+) -> None:
+    """TD-5513: some models refuse an effort beside temperature 0. Without
+    the effort the request is the one that went out before."""
+    asked: list[dict[str, Any]] = []
+
+    async def refuses_an_effort(
+        request: ChatCompletionRequest,
+    ) -> ChatCompletionResponse | ProviderError:
+        asked.append(request.to_dict())
+        if "reasoning_effort" in asked[-1]:
+            return ProviderError(code=code, message="no", status_code=400)
+        return _response(GOOD)
+
+    tier = worker_tier().model_copy(update={"reasoning_effort": True, "extra_body": extra_body})
+    helper = CompactionSummarizer(
+        CompactionConfig(summary="model"), tier, refuses_an_effort, lambda: _access(Path("/x"))
+    )
+    compacted, _ = await compact_auto(
+        conversation(3), tiny_tier(), COUNTER, None, carry="", summarizer=helper
+    )
+    assert [body.get("reasoning_effort") for body in asked] == efforts
+    assert (GOOD in summary_text(compacted)) == (len(efforts) == 2)
+    if len(efforts) == 2:
+        assert asked[1] == {k: v for k, v in asked[0].items() if k != "reasoning_effort"}
+
+
+async def test_a_refused_summary_is_not_asked_for_again_after_a_preset_switch() -> None:
+    """The second request would go to the new worker with the old one's model."""
+    asked: list[ChatCompletionRequest] = []
+
+    async def switches_then_refuses(request: ChatCompletionRequest) -> ProviderError:
+        asked.append(request)
+        helper.rebind(helper.settings, tier.model_copy(update={"slug": "other-worker"}))
+        return ProviderError(code="bad_request", message="no", status_code=400)
+
+    tier = worker_tier().model_copy(update={"reasoning_effort": True})
+    helper = CompactionSummarizer(
+        CompactionConfig(summary="model"), tier, switches_then_refuses, lambda: _access(Path("/x"))
+    )
+    compacted, _ = await compact_auto(
+        conversation(3), tiny_tier(), COUNTER, None, carry="", summarizer=helper
+    )
+    assert len(asked) == 1
+    assert "User: question 0" in summary_text(compacted)
+
+
 async def test_attach_summarizer_calls_the_worker_it_is_rebound_to() -> None:
     from tstd.compaction_wire import attach_summarizer
     from tstd.cost import CostTracker
