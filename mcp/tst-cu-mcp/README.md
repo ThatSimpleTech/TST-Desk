@@ -399,8 +399,9 @@ uv run pytest -q
 >
 > See the 2026-08-18 entry in the repository `DECISIONS.md` for the diagnosis.
 
-The default `pytest` run is headless and passes on any platform. Tests that need
-a real desktop are opt-in:
+The default `pytest` run is headless and passes on any platform. On Linux with
+`Xvfb` installed it also starts private X servers, to prove that an X failure
+does not end the process. Tests that need a real desktop are opt-in:
 
 ```sh
 uv run pytest -m desktop      # reads live OS state, restores what it touches
