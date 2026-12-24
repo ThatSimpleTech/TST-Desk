@@ -6,7 +6,8 @@
 	import { onMount } from 'svelte';
 	import {
 		configEditor,
-		loadConfigEditor,
+		openConfigEditor,
+		recheckConfigFile,
 		startConfigEditor,
 	} from '../config-editor.svelte.js';
 	import { pathKey, visibleKeys } from '../config-editor.js';
@@ -16,7 +17,7 @@
 
 	onMount(() => {
 		startConfigEditor();
-		loadConfigEditor();
+		openConfigEditor();
 	});
 
 	const root = $derived(configEditor.defs[configEditor.root]);
@@ -28,14 +29,17 @@
 	);
 </script>
 
+<svelte:window onfocus={recheckConfigFile} />
+
 <div class="cfg-root">
 	{#if settings.configError}
 		<div class="cfg-broken" role="alert">
-			<p class="cfg-error">config.yaml did not load when the app started: {settings.configError}</p>
+			<p class="cfg-error">config.yaml does not load: {settings.configError}</p>
 			{#if settings.configRunningOn === 'last_good'}
 				<p class="cfg-hint">
 					The app is running on the last copy of config.yaml that worked. Restore puts that
-					copy back and keeps the broken file beside it as config.yaml.damaged-….
+					copy back and keeps the broken file beside it as config.yaml.damaged-…. Or fix the
+					file by hand: the app loads it when you come back here.
 				</p>
 				<button class="cfg-restore" type="button" onclick={restoreLastGoodConfig}
 					>Restore the last working copy</button
@@ -43,7 +47,7 @@
 			{:else}
 				<p class="cfg-hint">
 					There is no earlier working copy, so the app is running on the shipped defaults.
-					Fix config.yaml by hand; the next start uses it once it loads.
+					Fix config.yaml by hand: the app loads it when you come back here.
 				</p>
 			{/if}
 		</div>
@@ -58,11 +62,17 @@
 			Configuration there.
 		</p>
 	{:else if configEditor.status === 'error'}
-		<p class="cfg-error" role="alert">{configEditor.error}</p>
-		<p class="cfg-hint">Fix config.yaml by hand, then reopen this page.</p>
+		<!-- A file that does not load is told above, with what to do about it. -->
+		{#if !settings.configError}
+			<p class="cfg-error" role="alert">{configEditor.error}</p>
+			<p class="cfg-hint">Fix config.yaml by hand, then come back here.</p>
+		{/if}
 	{:else if !root}
 		<p class="cfg-muted" role="status">Loading the configuration…</p>
 	{:else}
+		{#if configEditor.loadedChanges}
+			<p class="cfg-note" role="status">Loaded your changes to config.yaml.</p>
+		{/if}
 		<div class="cfg-searchbar">
 			<input
 				class="cfg-search"

@@ -65,6 +65,15 @@ afterEach(() => {
 });
 
 describe("error copy", () => {
+  it("a model the organisation blocks and a locked key store name themselves (TD-5536)", () => {
+    const blocked = turnFailureCopy("managed_by_policy");
+    expect(blocked?.severity).toBe("banner");
+    expect(blocked?.title).toBe("Your organisation does not allow this model");
+    const locked = turnFailureCopy("keychain_locked");
+    expect(locked?.title).toBe("The key store is locked");
+    for (const spec of [blocked, locked]) expect(spec?.body).not.toContain("API key");
+  });
+
   it("missing key and auth failure are banners naming the fix", () => {
     for (const code of ["missing_api_key", "auth_failed"] as const) {
       const spec = turnFailureCopy(code);

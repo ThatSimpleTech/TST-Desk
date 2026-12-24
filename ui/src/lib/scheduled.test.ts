@@ -28,6 +28,8 @@ import {
 const mocks = vi.hoisted(() => ({
 	handler: null as ((e: DaemonEventUnion) => void) | null,
 	sent: [] as ClientMessageUnion[],
+	/** The engine is away: nothing is sent. */
+	away: false,
 }));
 
 vi.mock("./connection-status.svelte.js", () => ({
@@ -38,6 +40,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 		};
 	},
 	sendToDaemon: (msg: ClientMessageUnion) => {
+		if (mocks.away) return false;
 		mocks.sent.push(msg);
 		return true;
 	},
@@ -86,6 +89,7 @@ function job(over: Partial<JobEntry> & Pick<JobEntry, "id">): JobEntry {
 }
 
 beforeEach(() => {
+	mocks.away = false;
 	mocks.sent.length = 0;
 	resetScheduled();
 	startScheduled();
@@ -248,6 +252,15 @@ describe("workspaceSuggestions", () => {
 });
 
 describe("scheduled store", () => {
+	it("does not wait for an answer to a request that was never sent", () => {
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
+		mocks.away = true;
+		expect(runJob("j1")).toBe(false);
+		expect(scheduled.loading).toBe(false);
+		expect(deleteScheduledJob("j1")).toBe(false);
+		expect(scheduled.loading).toBe(false);
+	});
+
 	it("lists jobs from job_list", () => {
 		refreshJobs();
 		expect(mocks.sent).toEqual([{ type: "list_jobs" }, { type: "list_job_templates" }]);

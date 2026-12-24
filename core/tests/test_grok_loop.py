@@ -28,6 +28,7 @@ from tstd.protocol import (
     ToolCall,
     ToolResult,
     TurnComplete,
+    TurnFailure,
     UserTurn,
 )
 from tstd.session import Session
@@ -614,7 +615,34 @@ async def test_grok_loop_engine_error_is_not_assistant_prose() -> None:
     await asyncio.wait_for(task, timeout=2)
     deltas = [e for e in session.event_log.events_from(1) if isinstance(e, AssistantDelta)]
     assert deltas == []
-    errors = [e for e in session.event_log.events_from(1) if isinstance(e, Error)]
-    assert errors[0].code == "already_started"
     failed = [e for e in session.event_log.events_from(1) if isinstance(e, TurnComplete)]
     assert failed[0].failed is True
+    assert failed[0].error_code == "already_started"
+    assert failed[0].failure == TurnFailure(detail="ACP client already started")
+    # TD-5536: the turn's end says it, once. An error event beside it was a
+    # second pop-up about the same thing.
+    assert [e for e in session.event_log.events_from(1) if isinstance(e, Error)] == []
+
+
+@pytest.mark.asyncio
+async def test_a_missing_grok_program_is_one_reason_on_the_turn(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """TD-5536: the window hears "Grok is not on this computer" once, by its code."""
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("HOME", str(tmp_path))
+    session = Session("/tmp")
+    await session.set_state("running")
+    task = asyncio.create_task(grok_loop(session, binary=""))
+    await session.add_user_message("hi")
+    for _ in range(50):
+        if any(isinstance(e, TurnComplete) for e in session.event_log.events_from(1)):
+            break
+        await asyncio.sleep(0.02)
+    await session.cancel()
+    await asyncio.wait_for(task, timeout=2)
+    events = session.event_log.events_from(1)
+    [end] = [e for e in events if isinstance(e, TurnComplete)]
+    assert (end.failed, end.error_code) == (True, "grok_not_found")
+    assert end.failure is not None and "Install Grok Build" in end.failure.detail
+    assert [e for e in events if isinstance(e, Error)] == []

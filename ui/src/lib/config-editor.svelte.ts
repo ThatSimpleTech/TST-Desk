@@ -38,6 +38,8 @@ export const configEditor = $state({
 	defaults: {} as Record<string, JsonValue>,
 	version: "",
 	file: "",
+	/** Changes made to the file outside the app were loaded while the page was open. */
+	loadedChanges: false,
 	/** Save state per path key; a key with no entry is at rest. */
 	saves: {} as Record<string, FieldSave>,
 	query: "",
@@ -81,6 +83,22 @@ export function startConfigEditor(): () => void {
 		offEvents();
 		offState();
 	};
+}
+
+/** The page opened: what an earlier visit loaded is no longer news. */
+export function openConfigEditor(): void {
+	configEditor.loadedChanges = false;
+	loadConfigEditor();
+}
+
+/**
+ * The window got the focus back, maybe from a text editor: the daemon loads
+ * config.yaml when it changed (TD-5536). What is on screen stays until then.
+ */
+export function recheckConfigFile(): void {
+	if (configEditor.status === "ready" || configEditor.status === "error") {
+		sendToDaemon({ type: "get_config_editor" });
+	}
 }
 
 /** Ask for the whole view. The current one stays on screen until it lands. */
@@ -136,6 +154,7 @@ export function resetConfigEditor(): void {
 	configEditor.defaults = {};
 	configEditor.version = "";
 	configEditor.file = "";
+	configEditor.loadedChanges = false;
 	configEditor.saves = {};
 	configEditor.query = "";
 	configEditor.open = {};
@@ -250,7 +269,12 @@ function apply(event: ConfigEditor): void {
 	configEditor.file = event.file;
 	configEditor.status = "ready";
 	configEditor.error = "";
-	if (event.edit === null) resolveDropped();
+	if (event.loaded_changes) configEditor.loadedChanges = true;
+	if (event.edit === null) {
+		// The other pages read setup_state; after an edit made here, reduce() asks.
+		if (event.loaded_changes) sendToDaemon({ type: "get_setup_state" });
+		resolveDropped();
+	}
 }
 
 function reduce(event: DaemonEventUnion): void {
@@ -278,6 +302,7 @@ function reduce(event: DaemonEventUnion): void {
 				claimInline(event);
 				configEditor.status = event.code === "loopback_only" ? "computer_only" : "error";
 				configEditor.error = event.message;
+				configEditor.loadedChanges = false;
 			} else if (
 				inFlight !== null &&
 				(event.in_reply_to === "set_config_value" || event.in_reply_to === "reset_config_value")

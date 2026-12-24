@@ -20,12 +20,17 @@ import asyncio
 import re
 import sys
 from abc import ABC, abstractmethod
+from typing import ClassVar
 
 from .proc_lifecycle import finish_subprocess
 
 
 class KeychainError(Exception):
     """Raised when a keychain operation fails."""
+
+    #: The ``error_code`` of a turn this ended. On the class, so every path
+    #: that reads a key names the same reason (TD-5536).
+    turn_code: ClassVar[str] = "missing_api_key"
 
 
 class KeychainValueError(KeychainError):
@@ -56,6 +61,8 @@ class KeychainLockedError(KeychainError):
     this to the ``keychain_locked`` error code so the UI can show unlock
     guidance instead of raw CLI stderr.
     """
+
+    turn_code: ClassVar[str] = "keychain_locked"
 
 
 # stderr substrings that mean "keychain is locked / password drifted",

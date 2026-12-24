@@ -123,7 +123,13 @@ from .config_bind import call_config_loader
 from .config_editor import apply_edit, build_view, shipped_defaults
 from .config_editor_checks import ConfigEditRefused, dotted
 from .config_editor_wire import ConfigEdit
-from .config_recovery import load_with_recovery, restore_last_good
+from .config_recovery import (
+    ConfigTrouble,
+    file_version,
+    load_with_recovery,
+    remember_good,
+    restore_last_good,
+)
 from .config_schema import ROOT_MODEL, editor_defs
 from .config_write import (
     delete_mcp_server_entry,
@@ -1306,6 +1312,9 @@ def _shipped_typesafe_base_url() -> str:
     return url.strip() if isinstance(url, str) else ""
 
 
+#: What Settings says when config.yaml was deleted while the daemon runs.
+CONFIG_GONE = "config.yaml is missing"
+
 #: The connection whose message is being handled, or None outside a handler.
 _ANSWERING: ContextVar[object | None] = ContextVar("tstd_answering", default=None)
 
@@ -1608,8 +1617,14 @@ class Daemon:
         # and retried against the default path (TD-4843).
         self.config_path = config_yaml_path(self.data_dir)
         carry_over_old_switch(self.data_dir, self.config_path)
+        # The file as the daemon last read it: a different one was changed
+        # outside the app (TD-5536). Taken before the load, so a change in
+        # between is noticed later instead of missed; a first start's load
+        # writes the file, so there is nothing to take before it.
+        seen = file_version(self.config_path)
         # SETMODEL-04: a config.yaml that does not load never stops the start.
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
+        self._config_seen = seen or file_version(self.config_path)
         self._start_step("read config.yaml")
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
@@ -2319,18 +2334,22 @@ class Daemon:
             for cid, name in items
         ]
 
-    def _reload_user_config(self, *, reconnect_mcp: bool = True) -> None:
+    def _reload_user_config(self, *, reconnect_mcp: bool = True, keep_preset: bool = True) -> None:
         """Re-read this daemon's config.yaml, keep the live preset, drop clients.
 
         ``reconnect_mcp=False``: the caller reloads MCP itself right after.
+        ``keep_preset=False``: the file's own ``active_preset`` counts.
         """
+        seen = file_version(self.config_path)
         loaded = call_config_loader(load_config, self.config_path)
+        self._config_seen = seen or file_version(self.config_path)
+        remember_good(self.config_path)
         network_before = self.config.network
         self.config_trouble = None  # the file loads again
         live = self.config.active_preset
         # A live preset the file no longer has (or none yet, TD-5172) falls
         # back to what the loader chose.
-        keep = live if live in loaded.presets else loaded.active_preset
+        keep = live if keep_preset and live in loaded.presets else loaded.active_preset
         # TD-5419: a pinned model wins over the live one at every reload.
         pinned_here, pinned_preset = loaded.managed.pinned("active_preset")
         if pinned_here and pinned_preset in loaded.presets:
@@ -2351,6 +2370,41 @@ class Daemon:
         self._slug_snapshot = _snapshot_slugs(self.config)
         self._drop_provider_clients()
         self._reprice_open_sessions()
+
+    async def _load_outside_config_changes(self) -> bool:
+        """Run on config.yaml as it is now when it was changed outside the app (TD-5536).
+
+        True when changes were loaded. A file that does not load, or is
+        gone, is left as it is and the running config stays, as at start;
+        ``config_trouble`` says why.
+        """
+        now = await asyncio.to_thread(file_version, self.config_path)
+        if now == self._config_seen:
+            return False
+        mcp_before = self.config.mcp
+        try:
+            if not now:
+                raise ConfigError(CONFIG_GONE)
+            self._reload_user_config(keep_preset=False)
+        except ConfigError as e:
+            self._config_seen = now
+            running_on = self.config_trouble.running_on if self.config_trouble else "last_good"
+            self.config_trouble = ConfigTrouble(str(e), running_on)
+            log.warning(
+                "config.yaml was changed outside the app and does not load, so it is not used",
+                extra={"extra_fields": {"error": str(e)}},
+            )
+            # The asking window too: the error it gets says nothing of what
+            # the daemon runs on.
+            await self._tell_windows_the_setup(exclude=None)
+            return False
+        log.info("config.yaml was changed outside the app; loaded")
+        if self.config.mcp != mcp_before:
+            self._invalidate_stored_probe()
+            await self._mcp.reload(self.config.mcp)
+        # The asking window asks for its own ``setup_state``, as after an edit.
+        await self._tell_other_windows_the_catalog()
+        return True
 
     def _reprice_open_sessions(self) -> None:
         """Open chats price their next calls from the new catalog (TD-5468).
@@ -3162,7 +3216,7 @@ class Daemon:
                 extra={"extra_fields": {"preset": preset, "window": settled.window.tokens}},
             )
             # The answer to a test is not a setup_state, so the asker is told too.
-            await self._tell_other_windows_the_catalog(asker_too=True)
+            await self._tell_windows_the_setup(exclude=None)
 
     def _left_out(self, tier_cfg: TierConfig) -> list[str]:
         """The settings *tier_cfg*'s model refused, so they are not sent (TD-5516)."""
@@ -8343,7 +8397,7 @@ class Daemon:
         """How the read-aloud download stands, to every window and phone (TD-5509)."""
         await self.ws_server.broadcast(ReadAloudState(read_aloud=state).model_dump_json())
 
-    async def _tell_other_windows_the_catalog(self, *, asker_too: bool = False) -> None:
+    async def _tell_other_windows_the_catalog(self) -> None:
         """A model was added, changed, removed or made the default (TD-5236).
 
         ``setup_state`` is otherwise only the reply to whoever asked, so a
@@ -8351,13 +8405,17 @@ class Daemon:
         it reopened Settings. A paired phone shows the same picker, so it
         is told too (TD-5242), with what a remote peer's ``setup_state``
         always leaves out left out. Not the connection being answered: its
-        reply already says it, unless *asker_too*.
+        reply already says it.
         """
+        await self._tell_windows_the_setup(exclude=_ANSWERING.get())
+
+    async def _tell_windows_the_setup(self, *, exclude: object | None) -> None:
+        """Send ``setup_state`` to every window and paired phone but *exclude*."""
         state = scrub_wire_json((await self._setup_state_event()).model_dump_json())
         await self.ws_server.broadcast(
             state,
             loopback_only=True,
-            exclude=None if asker_too else _ANSWERING.get(),
+            exclude=exclude,
             remote_payload=scrub_setup_state(state),
         )
 
@@ -9319,7 +9377,8 @@ class Daemon:
         other Settings writers use; MCP and the active model get theirs too.
         """
         if isinstance(msg, GetConfigEditor):
-            return await self._config_editor_reply(msg.type, None)
+            outside = await self._load_outside_config_changes()
+            return await self._config_editor_reply(msg.type, None, outside)
         action: Literal["set", "reset"] = "set" if isinstance(msg, SetConfigValue) else "reset"
         value = msg.value if isinstance(msg, SetConfigValue) else None
         path = list(msg.path)
@@ -9332,6 +9391,9 @@ class Daemon:
                 action=action, path=path, code="managed", message=refused
             ).model_dump_json()
         try:
+            # Changes made outside the app are in the file this edit goes into,
+            # so the reload below loads them too.
+            outside = file_version(self.config_path) != self._config_seen
             written = apply_edit(self.config_path, action, path, value, msg.version)
         except ConfigEditRefused as e:
             return ConfigValueRejected(
@@ -9377,14 +9439,21 @@ class Daemon:
                 }
             },
         )
-        return await self._config_editor_reply(msg.type, ConfigEdit(action=action, path=path))
+        edit = ConfigEdit(action=action, path=path)
+        return await self._config_editor_reply(msg.type, edit, outside and written is not None)
 
-    async def _config_editor_reply(self, in_reply_to: str, edit: ConfigEdit | None) -> str:
+    async def _config_editor_reply(
+        self, in_reply_to: str, edit: ConfigEdit | None, loaded_changes: bool = False
+    ) -> str:
         """A ``config_editor`` event. The schema and defaults ride on the first only.
 
         Both are fixed for the life of the process, so an edit's ack carries
         the values alone and the window keeps what it has.
         """
+        if not self.config_path.exists():
+            # Building the view would write a file of shipped defaults, which
+            # is not what the daemon runs on.
+            return build_error("config_invalid", CONFIG_GONE, in_reply_to=in_reply_to)
         try:
             view = await asyncio.to_thread(build_view, self.config_path)
         except ConfigEditRefused as e:
@@ -9403,6 +9472,7 @@ class Daemon:
                 version=view.version,
                 file=view.file,
                 edit=edit,
+                loaded_changes=loaded_changes,
             ).model_dump_json()
         except PydanticSerializationError:
             # A hand-written escape such as "\ud800" loads as a lone surrogate,
@@ -9439,7 +9509,10 @@ class Daemon:
             "config.yaml restored from its last working copy",
             extra={"extra_fields": {"kept_as": kept}},
         )
-        return (await self._setup_state_event()).model_dump_json()
+        # Every page that said the file was broken hears it is not, and the
+        # Configuration page gets the contents it could not show (TD-5536).
+        await self._tell_windows_the_setup(exclude=None)
+        return await self._config_editor_reply("restore_last_good_config", None)
 
     def _project_of_workspace(self, real_workspace: str) -> str | None:
         for sess in self.session_registry.all_sessions():

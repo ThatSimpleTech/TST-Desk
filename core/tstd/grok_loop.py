@@ -37,7 +37,6 @@ from .protocol import (
     AssistantDelta,
     AssistantReasoning,
     CostUpdate,
-    Error,
     GrokCommand,
     GrokCommands,
     GrokMode,
@@ -47,6 +46,7 @@ from .protocol import (
     ToolCall,
     ToolResult,
     TurnComplete,
+    TurnFailure,
     UserTurn,
 )
 from .provider import ChatMessage, content_as_text
@@ -727,11 +727,10 @@ def _append_assistant(session: Session, text: str) -> None:
 
 
 async def _fail_turn(session: Session, turn_start: float, exc: GrokEngineError) -> None:
-    # Engine faults are Error events + a failed turn_complete. They are not
-    # assistant prose — putting them in assistant_delta is what printed
-    # "ACP client already started" in the chat bubble.
-    message = exc.message
-    await session.event_log.add(Error(session_id=session.id, code=exc.code, message=message, seq=1))
+    # Engine faults end the turn, with their reason on its end (TD-5530). They
+    # are not assistant prose — putting them in assistant_delta is what printed
+    # "ACP client already started" in the chat bubble — and not an error event
+    # beside it either, which was a second pop-up about the same thing.
     await session.conversation_changed()
     await session.event_log.add(
         TurnComplete(
@@ -742,6 +741,7 @@ async def _fail_turn(session: Session, turn_start: float, exc: GrokEngineError) 
             duration=time.time() - turn_start,
             failed=True,
             error_code=exc.code,
+            failure=TurnFailure(detail=exc.message),
             seq=1,
         )
     )

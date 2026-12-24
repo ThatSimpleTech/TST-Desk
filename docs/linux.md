@@ -40,7 +40,9 @@ API keys go through `secret-tool` (libsecret) over stdin. The service is
 Service running (GNOME Keyring, KWallet, or the desktop's equivalent).
 
 A locked collection is `keychain_locked`, not raw CLI stderr. Unlock the login
-keyring, then retry Store. There is no Keychain Access app on Linux.
+keyring, then retry Store. There is no Keychain Access app on Linux. A chat
+whose model needs a key then says that the key store is locked, not that the
+key is missing (TD-5536): unlock it and press Try again on its card.
 
 `secret-tool` is discovered at call time. The Linux backend is selected
 whenever `sys.platform` is Linux, even if the binary is missing — the first

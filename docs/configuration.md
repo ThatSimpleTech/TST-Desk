@@ -3090,7 +3090,7 @@ Which agent loop new sessions start. The window is always a viewer; this picks w
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `kind` | `native` or `grok` | `native` | `native` is the TST 3-tier OpenAI-compatible loop. `grok` spawns the installed Grok Build CLI over ACP (`grok agent stdio`). Auth for grok stays in `~/.grok/auth.json` — never this file. New sessions pick up a change; a running session keeps the engine it started with. |
+| `kind` | `native` or `grok` | `native` | `native` is the TST 3-tier OpenAI-compatible loop. `grok` spawns the installed Grok Build CLI over ACP (`grok agent stdio`). Auth for grok stays in `~/.grok/auth.json` — never this file. New sessions pick up a change; a running session keeps the engine it started with. Settings → Engine offers Grok once its program is on this computer. A chat whose Grok program is gone says so, with **Use the built-in engine**: it sets `native` here, or the model new chats use when that one runs on Grok, and sends that message in a new chat. |
 | `binary` | string | empty | Path to the `grok` executable. Empty means PATH, then `~/.grok/bin/grok`. |
 
 The Grok CLI itself is unchanged: `grok`, `grok -p`, `grok agent stdio`, SSH, and tmux keep working with or without TST Desk.
@@ -3461,10 +3461,18 @@ In practice you add the `my-mix:` block alongside the shipped presets and change
 `active_preset`. The first-run wizard is the only part of the UI that writes `active_preset`;
 after onboarding, change it by hand here.
 
-**When an edit takes effect.** The model config is read once at daemon start. Changing a preset
-or a tier slug from the UI reloads the file immediately; a hand edit does not, so quit and
-reopen the app to pick it up. Either way, sessions already open keep the tiers they started
-with — only new sessions route on the change.
+**When an edit takes effect.** The model config is read at daemon start and after every change
+made in the app. A hand edit is read when Settings → Configuration is opened, or when you come
+back to the window with that page open: it says "Loaded your changes to config.yaml.", and the
+file's `active_preset` is the model new chats use. Otherwise quit and reopen the app to pick it
+up. Sessions already open keep the tiers they started with — only new sessions route on the
+change.
+
+**When the file does not load.** The daemon keeps running on the last configuration that did,
+leaves your file as it is, and says what is wrong with it in Settings, which offers to put the
+last working copy (`config.yaml.last-good`) back. Your broken file is kept beside it as
+`config.yaml.damaged-<stamp>`. A `config.yaml` that was deleted while the app runs is treated
+the same way.
 
 ### 3.4 Local models, and when `slug` may be omitted
 

@@ -3080,6 +3080,9 @@ class ToolResult(DaemonEvent):
     # TD-5423: a worker's call, as on its ``tool_call``.
     worker_id: str | None = None
     parent_call_id: str | None = None
+    # TD-5536: the call was held back, not broken: it runs once the agent has
+    # written its goal. ``None`` for every other result, and in older logs.
+    waits_for: Literal["goal"] | None = None
 
 
 class ShellOutput(DaemonEvent):
@@ -4117,6 +4120,7 @@ class HooksState(DaemonEvent):
     """
 
     type: Literal["hooks_state"] = "hooks_state"
+    seq: int = 1
     session_id: str
     hooks: list[HookInfo] = Field(default_factory=list)
     workspace_state: str = "none"
@@ -5484,6 +5488,8 @@ class ConfigEditor(DaemonEvent):
     are edited in the file by hand. ``defaults`` holds the reset value of
     each key at a fixed place, by JSON-encoded path. ``version`` identifies
     the file's bytes; ``edit`` names the edit this event acknowledges.
+    ``loaded_changes``: the file had been changed outside the app, and the
+    daemon runs on those changes since this event (TD-5536).
     """
 
     type: Literal["config_editor"] = "config_editor"
@@ -5501,6 +5507,7 @@ class ConfigEditor(DaemonEvent):
     version: str = ""
     file: str = ""
     edit: ConfigEdit | None = None
+    loaded_changes: bool = False
 
 
 ConfigRejectCode = Literal[

@@ -35,6 +35,7 @@ import ChatPane from "./components/chat/ChatPane.svelte";
 import { chat } from "./chat-store.svelte.js";
 import { ws } from "./connection-status.svelte.js";
 import { onboarding, resetOnboarding, start as startOnboarding } from "./onboarding.svelte.js";
+import { setPendingNew } from "./pending-new-session";
 import { ingestEvent, bindClient, session } from "./session-status.svelte.js";
 import { settings } from "./settings.svelte.js";
 import { startSessions } from "./sessions.svelte.js";
@@ -148,6 +149,7 @@ beforeEach(() => {
   settings.presetLabels = { house: "House", spare: "Spare", grok: "Grok" };
   settings.presetEngines = { grok: "grok" };
   settings.activePreset = "house";
+  settings.engine = "native";
   stops = [startOnboarding(), startSessions()];
 });
 
@@ -157,6 +159,7 @@ afterEach(() => {
   for (const stop of stops) stop();
   bindClient(null);
   ws.state = "disconnected";
+  setPendingNew(null);
   session.sessionId = null;
   session.engine = null;
   settings.presets = [];
@@ -252,6 +255,108 @@ describe("a turn that failed at the provider", () => {
     emit({ type: "session_state", session_id: "s2", state: "running" });
     expect(chat.sessionId).toBe("s2");
     expect(sentOf("user_message").map((m) => [m.session_id, m.content])).toEqual([["s2", "plan the trip"]]);
+  });
+
+  it("a model the organisation blocks: says so, and another one sends the message", async () => {
+    await open();
+    ask();
+    fail("managed_by_policy");
+    expect(card()?.textContent).toContain("Your organisation does not allow this model");
+    expect(card()?.textContent).not.toContain("key");
+    expect(buttons()).toEqual(["Pick another model"]);
+    press("Pick another model", card()!);
+    press("Spare", document.querySelector('[role="menu"]')!);
+    tier("spare");
+    expect(sentOf("retry_turn")).toHaveLength(1);
+    answered();
+  });
+
+  it("a locked key store: says how to unlock it, not that the key is missing", async () => {
+    await open();
+    ask();
+    fail("keychain_locked");
+    expect(card()?.textContent).toContain("The key store is locked");
+    expect(card()?.querySelector(".body")?.textContent).toBe("The sentence from the engine.");
+    expect(buttons()).toEqual(["Try again", "Use another model"]);
+    press("Try again", card()!);
+    answered();
+  });
+
+  describe("the Grok program is not on this computer (TD-5536)", () => {
+    const gone = (): void =>
+      fail("grok_not_found", { detail: "Grok CLI not found.", raw: "", model: "", host: "", credential: "" });
+
+    it("one message, whose button answers on the built-in engine", async () => {
+      settings.engine = "grok";
+      await open();
+      session.engine = "grok";
+      ask();
+      gone();
+      expect(card()?.textContent).toContain("Grok Build is not on this computer");
+      expect(buttons()).toEqual(["Use the built-in engine", "Try again"]);
+
+      press("Use the built-in engine", card()!);
+      expect(sentOf("set_engine")).toEqual([{ type: "set_engine", kind: "native" }]);
+      expect(sentOf("new_session")).toEqual([]); // not before the engine changed
+      emit({ type: "setup_state", has_api_key: true, has_model: true, engine: "native", preset_engines: { grok: "grok" }, presets: ["house", "spare", "grok"], active_preset: "house" });
+      // A chat keeps the engine it began on, so the message goes to a new one.
+      expect(sentOf("new_session")).toEqual([{ type: "new_session", session_id: "s1", preset: "house" }]);
+      emit({ type: "session_state", session_id: "s2", state: "running" });
+      expect(sentOf("user_message").map((m) => [m.session_id, m.content])).toEqual([["s2", "plan the trip"]]);
+    });
+
+    it("a model that runs on Grok is left for one that does not", async () => {
+      settings.engine = "native";
+      settings.activePreset = "grok";
+      await open();
+      session.engine = "grok";
+      ask();
+      gone();
+      press("Use the built-in engine", card()!);
+      expect(sentOf("set_engine")).toEqual([]);
+      expect(sentOf("new_session")).toEqual([{ type: "new_session", session_id: "s1", preset: "house" }]);
+      // Later chats too, or the next one would meet the missing program again.
+      expect(sentOf("switch_preset")).toEqual([{ type: "switch_preset", name: "house", make_default: true }]);
+    });
+
+    it("an engine the organisation holds says why on the card", async () => {
+      settings.engine = "grok";
+      await open();
+      session.engine = "grok";
+      ask();
+      gone();
+      press("Use the built-in engine", card()!);
+      emit({ type: "error", session_id: null, code: "managed_by_policy", message: "Your organisation sets this.", in_reply_to: "set_engine" });
+      expect(card()?.textContent).toContain("Your organisation sets this.");
+      expect(sentOf("new_session")).toEqual([]);
+    });
+
+    it("with no other model yet, the button adds one and the message goes to it", async () => {
+      settings.engine = "native";
+      settings.presets = ["grok"];
+      settings.activePreset = "grok";
+      settings.hasModel = false;
+      await open();
+      session.engine = "grok";
+      ask();
+      gone();
+      press("Use the built-in engine", card()!);
+      expect(onboarding.open).toBe(true);
+      onboarding.model.adding = true;
+      emit({ type: "setup_state", has_api_key: true, has_model: true, preset_engines: { grok: "grok" }, presets: ["grok", "mine"], active_preset: "mine" });
+      expect(sentOf("new_session")).toEqual([{ type: "new_session", session_id: "s1", preset: "mine" }]);
+    });
+
+    it("installed since: Try again sends the message once more", async () => {
+      await open();
+      session.engine = "grok";
+      ask();
+      gone();
+      press("Try again", card()!);
+      // Grok keeps its own copy of the chat: the engine can't run its turn again.
+      expect(sentOf("retry_turn")).toEqual([]);
+      expect(sentOf("fork_from").length + sentOf("user_message").length).toBe(1);
+    });
   });
 
   it("no credit: another model or the same one again", async () => {

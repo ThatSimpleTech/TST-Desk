@@ -5,12 +5,15 @@ Never touches the live config: every test works in tmp_path.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-from tests.machine_helpers import Fleet, ask, window
+from tests.machine_helpers import Fleet, ask, recv_until, window
 from tstd.config import default_config_yaml, load_config
 from tstd.config_recovery import last_good_path, load_with_recovery, restore_last_good
 from tstd.config_write import write_config
@@ -95,3 +98,117 @@ async def test_the_daemon_starts_says_why_and_restores(tmp_path: Path, fleet: Fl
     assert restored["config_error"] is None
     assert path.read_text(encoding="utf-8") == GOOD
     assert list(data.glob("config.yaml.damaged-*"))
+
+
+# ── An edit made outside the app while it runs (TD-5536) ──────────────────
+
+
+async def _open_page(ws: Any, reply: str = "config_editor") -> tuple[dict[str, Any], list[Any]]:
+    """Open Settings → Configuration: its reply, and every ``setup_state`` before it."""
+    await ws.send(json.dumps({"type": "get_config_editor"}))
+    states = []
+    async with asyncio.timeout(10):
+        while True:
+            event = json.loads(await ws.recv())
+            if event["type"] == "setup_state":
+                states.append(event)
+            elif event["type"] == reply:
+                return event, states
+
+
+async def test_a_restore_sends_the_page_again(tmp_path: Path, fleet: Fleet) -> None:
+    data = tmp_path / "d"
+    data.mkdir()
+    path = _config(data, GOOD)
+    load_with_recovery(load_config, path)
+    path.write_text(BROKEN, encoding="utf-8")
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        refused, _ = await _open_page(ws, "error")
+        assert refused["code"] == "config_invalid"
+        view = await ask(ws, {"type": "restore_last_good_config"}, "config_editor")
+    assert view["values"]["search"]["max_results"] == daemon.config.search.max_results
+    assert view["defs"], "the page never had its schema: it opened on a broken file"
+
+
+async def test_an_outside_edit_is_in_use_once_the_page_opens(tmp_path: Path, fleet: Fleet) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    async with window(daemon) as ws, window(daemon) as other:
+        first, _ = await _open_page(ws)
+        assert first["loaded_changes"] is False
+        # The app's own edit is not somebody else's.
+        own = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 5}
+        assert (await ask(ws, own, "config_editor"))["loaded_changes"] is False
+        again, _ = await _open_page(ws)
+        assert again["loaded_changes"] is False
+
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text.replace("  max_parallel: 5\n", "  max_parallel: 7\n"), "utf-8")
+        view, _ = await _open_page(ws)
+        assert view["loaded_changes"] is True
+        assert view["values"]["workflow"]["max_parallel"] == 7
+        assert daemon.config.workflow.max_parallel == 7
+        await recv_until(other, lambda e: e["type"] == "setup_state")
+        assert (await _open_page(ws))[0]["loaded_changes"] is False
+    assert last_good_path(path).read_bytes() == path.read_bytes()
+
+
+async def test_a_broken_outside_edit_keeps_the_running_config_and_says_so(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        own = {"type": "set_config_value", "path": ["workflow", "max_parallel"], "value": 5}
+        await ask(ws, own, "config_editor")
+        good = path.read_text(encoding="utf-8")
+        path.write_text(BROKEN, encoding="utf-8")
+        refused, states = await _open_page(ws, "error")
+        assert refused["code"] == "config_invalid"
+        assert states[-1]["config_running_on"] == "last_good" and states[-1]["config_error"]
+        assert daemon.config.workflow.max_parallel == 5
+        assert path.read_text(encoding="utf-8") == BROKEN, "the person's file is left alone"
+
+        # What Restore puts back is what the app runs on, the page's own edit included.
+        await ask(ws, {"type": "restore_last_good_config"}, "config_editor")
+        assert path.read_text(encoding="utf-8") == good
+
+        # Mended by hand instead: the page opens on it, and the trouble is over.
+        path.write_text(BROKEN, encoding="utf-8")
+        await _open_page(ws, "error")
+        path.write_text(good.replace("max_parallel: 5", "max_parallel: 6"), encoding="utf-8")
+        assert (await _open_page(ws))[0]["loaded_changes"] is True
+        state = await ask(ws, {"type": "get_setup_state"}, "setup_state")
+        assert state["config_error"] is None
+        assert daemon.config.workflow.max_parallel == 6
+
+
+async def test_a_file_that_is_gone_keeps_the_running_config(tmp_path: Path, fleet: Fleet) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        good = path.read_bytes()
+        path.unlink()
+        refused, states = await _open_page(ws, "error")
+        assert refused["code"] == "config_invalid" and "missing" in refused["message"]
+        assert states[-1]["config_running_on"] == "last_good"
+        await ask(ws, {"type": "restore_last_good_config"}, "config_editor")
+    assert path.read_bytes() == good
+
+
+async def test_the_model_named_in_an_outside_edit_is_the_one_in_use(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    other = next(n for n in daemon.config.presets if n != daemon.config.active_preset)
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        text = path.read_text(encoding="utf-8")
+        assert "\nactive_preset:" not in text
+        path.write_text(f"{text}\nactive_preset: {other}\n", encoding="utf-8")
+        assert (await _open_page(ws))[0]["loaded_changes"] is True
+    assert daemon.config.active_preset == other

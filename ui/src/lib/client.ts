@@ -27,8 +27,9 @@ import { daemonWsUrl } from "./remote-connect";
  * sequenced it was always dropped and the window never had the card's own
  * text, packaged check of 0.5.13), session_job_source and autonomy_start
  * (TD-5416: the same, found in review of that fix), replay_done
- * (TD-5411), whose seq is the last one replayed: already seen, and
- * user_message_accepted (TD-5508).
+ * (TD-5411), whose seq is the last one replayed: already seen,
+ * user_message_accepted (TD-5508), and hooks_state (TD-5536: the Hooks page
+ * said "No hooks loaded" in every chat with any history).
  *
  * core/tests/test_connection_scoped.py walks every event the daemon sends
  * with a fixed seq and fails on one that names a chat but is not here.
@@ -47,6 +48,7 @@ export const CONNECTION_SCOPED: ReadonlySet<string> = new Set([
   "autonomy_start",
   "replay_done",
   "user_message_accepted",
+  "hooks_state",
 ]);
 
 /**
@@ -263,6 +265,9 @@ export interface ClientSink {
   /** Invoked with each `hello_ack`, before the state turns "connected", so
    *  the daemon's identity (TD-5015) is known to whoever reacts to that. */
   onHandshake?: (ack: HelloAck) => void;
+  /** Invoked with a message `send` could not send, but not with one the window
+   *  sends again by itself (`attachFirst` false). */
+  onUnsent?: (msg: ClientMessageUnion) => void;
   /** Invoked for a frame dropped because it is the rest of a replay the window
    *  let go. The daemon reads the socket in order, so what was attached after
    *  that is still behind it (TD-5511). */
@@ -359,7 +364,10 @@ export class ProtocolClient {
    * socket mid-reconnect.
    */
   send(msg: ClientMessageUnion, attachFirst = true): boolean {
-    if (!this.socket || this.state !== "connected") return false;
+    if (!this.socket || this.state !== "connected") {
+      if (attachFirst) this.sink.onUnsent?.(msg);
+      return false;
+    }
     // Attach-before-send invariant (TD-1713): the daemon fans events out only
     // to attached connections, so a user_message sent unattached is consumed
     // with nothing ever streaming back — the silent stall of 2026-08-14.
@@ -376,8 +384,8 @@ export class ProtocolClient {
   }
 
   /** Open a workspace directory; the daemon answers with session_state. */
-  openWorkspace(path: string): void {
-    this.send({ type: "open_workspace", path });
+  openWorkspace(path: string): boolean {
+    return this.send({ type: "open_workspace", path });
   }
 
   /** Create a fresh session in an existing session's workspace (TD-1701).
@@ -397,18 +405,18 @@ export class ProtocolClient {
   }
 
   /** Turn the model's Fast mode on or off (TD-5176). Acked with tier_state. */
-  setFast(sessionId: string, on: boolean): void {
-    this.send({ type: "set_fast", session_id: sessionId, on });
+  setFast(sessionId: string, on: boolean): boolean {
+    return this.send({ type: "set_fast", session_id: sessionId, on });
   }
 
   /** Turn the session's Ultracode switch on or off (TD-5195). Acked with tier_state. */
-  setUltracode(sessionId: string, on: boolean): void {
-    this.send({ type: "set_ultracode", session_id: sessionId, on });
+  setUltracode(sessionId: string, on: boolean): boolean {
+    return this.send({ type: "set_ultracode", session_id: sessionId, on });
   }
 
   /** Pick the session's reasoning effort. Acked with tier_state. */
-  setEffort(sessionId: string, effort: EffortLevel): void {
-    this.send({ type: "set_effort", session_id: sessionId, effort });
+  setEffort(sessionId: string, effort: EffortLevel): boolean {
+    return this.send({ type: "set_effort", session_id: sessionId, effort });
   }
 
   /** Retarget this session at a catalog preset (TD-1721). Acked with session_list. */

@@ -7,7 +7,14 @@
 	import { chat } from "../../chat-store.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
 	import { failureCard, fixLabel, type FailureFix } from "../../error-copy";
-	import { addFirstModel, fix, saveKey, tryAgain, useAnotherModel } from "../../failure-fix.svelte.js";
+	import {
+		addFirstModel,
+		fix,
+		saveKey,
+		tryAgain,
+		useAnotherModel,
+		useBuiltInEngine,
+	} from "../../failure-fix.svelte.js";
 	import { machineNameFor, sessionMachineUp } from "../../machines.svelte.js";
 	import { settings } from "../../settings.svelte.js";
 
@@ -36,7 +43,7 @@
 		].filter((part) => part !== ""),
 	);
 	const away = $derived(ws.state !== "connected" || !sessionMachineUp(chat.sessionId));
-	const saving = $derived(fix.step === "key");
+	const saving = $derived(fix.step === "key" || fix.step === "engine");
 
 	let typing = $state(false);
 	let key = $state("");
@@ -55,6 +62,7 @@
 		if (what === "key") typing = true;
 		else if (what === "model") useAnotherModel();
 		else if (what === "add") addFirstModel();
+		else if (what === "engine") useBuiltInEngine();
 		else tryAgain();
 	}
 

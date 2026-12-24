@@ -14,19 +14,20 @@ import { openModelPicker } from "./model-picker-open.svelte.js";
 import { onboarding, openAddModel } from "./onboarding.svelte.js";
 import { carryToNew, pendingNewAnchor } from "./pending-new-session";
 import type { DaemonEventUnion, Error as ErrorEvent } from "./protocol";
-import { session, switchModel } from "./session-status.svelte.js";
-import { settings } from "./settings.svelte.js";
+import { newSession } from "./sessions.svelte.js";
+import { session, switchModel, useForNewChats } from "./session-status.svelte.js";
+import { setEngine, settings } from "./settings.svelte.js";
 
 /** `key`: the key is being stored. `picking`: the picker is open.
  *  `switching`: the picked model is on its way. `adding`: the "Add a model"
- *  steps are open. */
-type FixStep = "key" | "picking" | "switching" | "adding";
+ *  steps are open. `engine`: the built-in engine is being set for new chats. */
+type FixStep = "key" | "picking" | "switching" | "adding" | "engine";
 
 export const fix = $state({
 	/** The chat being fixed, or null when no fix is under way. */
 	sessionId: null as string | null,
 	step: null as FixStep | null,
-	/** Why the key was not stored, shown on the card. */
+	/** Why the key or the engine was not stored, shown on the card. */
 	error: "",
 });
 
@@ -46,13 +47,13 @@ function end(error = ""): void {
 	fix.error = error;
 }
 
-/** Ask for the answer again. A computer without `retry_turn` gets the
- *  message once more instead. */
+/** Ask for the answer again. A computer without `retry_turn`, and Grok, which
+ *  keeps its own copy of the chat, get the message once more instead. */
 export function tryAgain(): void {
 	const failure = openFailure(chat.messages);
 	end();
 	if (failure === null || chat.sessionId === null) return;
-	if (failure.again) sendToDaemon({ type: "retry_turn", session_id: chat.sessionId });
+	if (failure.again && session.engine !== "grok") sendToDaemon({ type: "retry_turn", session_id: chat.sessionId });
 	else retryLastUserMessage();
 }
 
@@ -66,7 +67,40 @@ export function saveKey(apiKey: string, credential: string): void {
 		api_key: key,
 		...(credential !== "" ? { credential } : {}),
 	});
-	if (!sent) end("Not saved: TST Desk is reconnecting. Try again in a moment.");
+	if (!sent) end(); // the window has said so (unsent.ts)
+}
+
+/** The Grok program is gone (TD-5536): new chats start on the built-in engine
+ *  again, and the message goes to one, because a chat keeps its engine. */
+export function useBuiltInEngine(): void {
+	begin("engine");
+	if (settings.engine !== "grok") openOnBuiltIn();
+	else if (!setEngine("native")) end();
+}
+
+function openOnBuiltIn(): void {
+	const own = (name: string): boolean => settings.presetEngines[name] !== "grok";
+	const active = settings.activePreset;
+	const model = active !== null && own(active) ? active : settings.presets.find(own);
+	if (model === undefined) {
+		addFirstModel();
+		return;
+	}
+	// New chats would go on meeting the missing program otherwise.
+	if (model !== active) useForNewChats(model);
+	sendInNewChat(model);
+}
+
+function sendInNewChat(model: string): void {
+	if (newSession(model)) carryMessage();
+	end();
+}
+
+/** The waiting message goes along to the chat being opened. */
+function carryMessage(): void {
+	const message = chat.messages.findLast((m) => m.role === "user");
+	if (message === undefined) return;
+	carryToNew({ text: message.text, send: message.attachments === undefined });
 }
 
 export function useAnotherModel(): void {
@@ -81,10 +115,7 @@ function picked(any: boolean): void {
 	else if (!any) end();
 	else if (pendingNewAnchor() !== null && pendingNewAnchor() === fix.sessionId) {
 		// The model runs on another engine, which needs a chat of its own.
-		const message = chat.messages.findLast((m) => m.role === "user");
-		if (message !== undefined) {
-			carryToNew({ text: message.text, send: message.attachments === undefined });
-		}
+		carryMessage();
 		end();
 	} else fix.step = "switching";
 }
@@ -102,20 +133,29 @@ function onEvent(event: DaemonEventUnion): void {
 	}
 	if (event.type === "setup_state") {
 		if (fix.step === "key") tryAgain();
-		else if (fix.step === "adding" && event.active_preset && event.active_preset !== before.active) {
-			// The new model is for new chats; this one moves to it too.
-			fix.step = "switching";
-			switchModel(event.active_preset, { onlyThisChat: true });
+		else if (fix.step === "engine") {
+			if (event.engine === "native") openOnBuiltIn();
+		} else if (fix.step === "adding" && event.active_preset && event.active_preset !== before.active) {
+			// The new model is for new chats; this one moves to it too, unless it
+			// runs on Grok, which a chat keeps.
+			if (session.engine === "grok") sendInNewChat(event.active_preset);
+			else {
+				fix.step = "switching";
+				switchModel(event.active_preset, { onlyThisChat: true });
+			}
 		}
 	} else if (event.type === "tier_state" && event.session_id === fix.sessionId) {
 		if (fix.step === "switching" && event.preset !== before.chat) tryAgain();
 	} else if (event.type === "error" && !event.machine) onError(event);
 }
 
+/** What the steps above send: an error that answers anything else is not theirs. */
+const FIX_VERBS: ReadonlySet<string> = new Set(["set_api_key", "set_engine", "switch_preset"]);
+
 function onError(event: ErrorEvent): void {
-	if (event.in_reply_to && event.in_reply_to !== "set_api_key" && event.in_reply_to !== "switch_preset") return;
+	if (event.in_reply_to && !FIX_VERBS.has(event.in_reply_to)) return;
 	if (event.session_id && event.session_id !== fix.sessionId) return;
-	if (fix.step === "key") {
+	if (fix.step === "key" || fix.step === "engine") {
 		claimInline(event);
 		end(event.message);
 	} else if (fix.step === "switching") end();

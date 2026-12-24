@@ -2135,6 +2135,8 @@ export interface ToolResult extends DaemonEvent {
   /** TD-5423: a worker's call, as on its `tool_call`. */
   worker_id?: string | null;
   parent_call_id?: string | null;
+  /** TD-5536: held back, not broken: it runs once the agent has written its goal. */
+  waits_for?: "goal" | null;
 }
 
 export interface ShellOutput extends DaemonEvent {
@@ -3438,6 +3440,8 @@ export interface ConfigEditor extends DaemonEvent {
   version: string;
   file: string;
   edit: ConfigEdit | null;
+  /** The file had been changed outside the app; those changes are in use since this event (TD-5536). */
+  loaded_changes?: boolean;
 }
 
 export type ConfigRejectCode =

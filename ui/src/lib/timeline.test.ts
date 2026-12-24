@@ -124,6 +124,26 @@ describe("eventToEntry", () => {
     expect(entry!.title).toBe("Not reviewed");
   });
 
+  it("names a call held back until the goal is written, instead of 'Error' (TD-5536)", () => {
+    const held = (waits_for: "goal" | null) =>
+      eventToEntry(
+        evt({
+          type: "tool_result",
+          session_id: "s1",
+          tool_call_id: "tc1",
+          status: "error",
+          output: "Not run.",
+          truncated: false,
+          error_code: "goal_gate",
+          waits_for,
+          seq: 6,
+        }),
+      )!;
+    expect(held("goal").title).toBe("Waiting for the goal first");
+    expect(entryTone(held("goal"))).toBe("warning");
+    expect(held(null).title).toBe("Not run yet"); // held for a question or a check
+  });
+
   it("maps a verify_result to a timeline row, not a chat bubble", () => {
     const entry = eventToEntry(
       evt({

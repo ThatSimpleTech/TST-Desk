@@ -98,7 +98,7 @@ from .cu_verify import ActuationVerifier
 from .discovery import discover_model, resolve_tier_slugs
 from .effort import DEFAULT_EFFORT, with_effort
 from .fallback import BackupChain, TurnBackups, announce_switch, backup_wanted
-from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
+from .goal_steps import GATE_CODE, NO_GOAL, PUNCH_NO_GOAL, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
@@ -1198,14 +1198,12 @@ def _keychain_failure(error: KeychainError) -> StreamResult:
 
     So does a host the machine policy does not allow (TD-5419), by name.
     """
-    from .managed_guard import PolicyRefusal
-
     return StreamResult(
         content="",
         tool_calls={},
         failed=True,
         error_msg=str(error),
-        error_code="managed_by_policy" if isinstance(error, PolicyRefusal) else "missing_api_key",
+        error_code=error.turn_code,
         raw_detail="",
         finish_reason=None,
         reasoning_details=None,
@@ -1538,6 +1536,11 @@ def _batch_calls(
     ]
 
 
+#: The goal gate's texts for a call made before there is a goal. Its other
+#: texts (answer first, check first) share ``GATE_CODE``.
+_NO_GOAL_YET = frozenset({NO_GOAL, PUNCH_NO_GOAL})
+
+
 async def _dispatch_and_append_results(
     dispatcher: ToolDispatcher,
     session: Session,
@@ -1607,6 +1610,7 @@ async def _dispatch_and_append_results(
                 allowed_by=list(r.allowed_by),
                 transcript=list(r.transcript),
                 hooks=list(r.hooks),
+                waits_for="goal" if refused.get(r.tool_call_id) in _NO_GOAL_YET else None,
                 seq=1,
             )
         )
@@ -3131,12 +3135,12 @@ async def agent_loop(
                     turn_start,
                     tracker,
                     failed=True,
-                    error_code="missing_api_key",
+                    error_code=e.turn_code,
                     failure=_provider_failure(config, tier_cfg, str(e)),
                 )
                 log.warning(
-                    "turn failed: no API key in keychain",
-                    extra={"extra_fields": {"session_id": session.id}},
+                    "turn failed: no key to call the model with",
+                    extra={"extra_fields": {"session_id": session.id, "code": e.turn_code}},
                 )
                 if session.autonomy:
                     return

@@ -14,7 +14,13 @@ import { refusedAttrs, type RefusedAttrs } from "./field-error";
 import { claimInline } from "./inline-errors";
 import { newMessageId } from "./message-outbox";
 import { showScheduled } from "./projects.svelte.js";
-import type { DaemonEventUnion, JobEntry, JobRunEntry, JobTemplateEntry } from "./protocol";
+import type {
+	ClientMessageUnion,
+	DaemonEventUnion,
+	JobEntry,
+	JobRunEntry,
+	JobTemplateEntry,
+} from "./protocol";
 import {
 	draftFromJob,
 	emptyDraft,
@@ -198,19 +204,21 @@ export function setParseText(value: string): void {
 	scheduled.parseText = value;
 }
 
+/** Send, and show the page as busy until the answer: with the daemon away there is none. */
+function request(msg: ClientMessageUnion): boolean {
+	ensureStarted();
+	clearErrors();
+	scheduled.loading = sendToDaemon(msg);
+	return scheduled.loading;
+}
+
 /** Ask the daemon to fill the draft from NL. Does not save. */
 export function parseJobRequest(): boolean {
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	return sendToDaemon({ type: "parse_job", text: scheduled.parseText });
+	return request({ type: "parse_job", text: scheduled.parseText });
 }
 
 export function createJob(): boolean {
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	formSent = sendToDaemon({ ...saveFromDraft(scheduled.draft), id: draftId });
+	formSent = request({ ...saveFromDraft(scheduled.draft), id: draftId });
 	return formSent;
 }
 
@@ -245,10 +253,7 @@ export function saveEdit(): boolean {
 	if (id === null) return false;
 	const job = scheduled.items.find((row) => row.id === id);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	const sent = sendToDaemon(saveFromEdit(scheduled.draft, job));
+	const sent = request(saveFromEdit(scheduled.draft, job));
 	if (sent) savePending = true;
 	formSent = sent;
 	return sent;
@@ -257,28 +262,20 @@ export function saveEdit(): boolean {
 export function pauseJob(jobId: string): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	return sendToDaemon(saveFromJob(job, !job.paused));
+	return request(saveFromJob(job, !job.paused));
 }
 
 /** TD-5263: let an agent-proposed job run under skip-all, or not. Keeps its pause. */
 export function setAllowSkipAll(jobId: string, allowed: boolean): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	return sendToDaemon({ ...saveFromJob(job, job.paused), allow_skip_all: allowed });
+	return request({ ...saveFromJob(job, job.paused), allow_skip_all: allowed });
 }
 
 export function deleteScheduledJob(jobId: string): boolean {
 	const job = scheduled.items.find((row) => row.id === jobId);
 	if (job === undefined) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
+	if (!request({ type: "delete_job", job_id: jobId })) return false;
 	// The form was showing this row. Drop it now; a failed delete leaves
 	// the row in the list and the user can open it again.
 	if (scheduled.editingId === jobId) {
@@ -287,22 +284,16 @@ export function deleteScheduledJob(jobId: string): boolean {
 		scheduled.templateId = "";
 		scheduled.draft = freshDraft();
 	}
-	const sent = sendToDaemon({ type: "delete_job", job_id: jobId });
-	if (sent) {
-		scheduled.deleted = [
-			...scheduled.deleted.filter((row) => row.id !== jobId),
-			{ id: jobId, name: job.instruction },
-		];
-	}
-	return sent;
+	scheduled.deleted = [
+		...scheduled.deleted.filter((row) => row.id !== jobId),
+		{ id: jobId, name: job.instruction },
+	];
+	return true;
 }
 
 /** Undo a delete. The job comes back with its place and its history. */
 export function restoreJob(jobId: string): boolean {
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	return sendToDaemon({ type: "restore_job", job_id: jobId });
+	return request({ type: "restore_job", job_id: jobId });
 }
 
 /** Take the "Deleted …" line away. The job stays deleted. */
@@ -312,10 +303,7 @@ export function dismissDeleted(jobId: string): void {
 
 /** End the turn a job is running. Its chat stays. */
 export function stopJob(jobId: string): boolean {
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	return sendToDaemon({ type: "stop_job", job_id: jobId });
+	return request({ type: "stop_job", job_id: jobId });
 }
 
 /** Open or close one job's history. Opening asks for the log. */
@@ -341,10 +329,7 @@ export function toggleJobHistory(jobId: string): void {
 /** Ask the daemon to fire one job now. The schedule stays where it is. */
 export function runJob(jobId: string): boolean {
 	if (!scheduled.items.some((row) => row.id === jobId)) return false;
-	ensureStarted();
-	scheduled.loading = true;
-	clearErrors();
-	return sendToDaemon({ type: "run_job", job_id: jobId });
+	return request({ type: "run_job", job_id: jobId });
 }
 
 /** Fill the draft from a template. Does not send `save_job`. */

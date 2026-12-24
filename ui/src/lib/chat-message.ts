@@ -180,6 +180,11 @@ export interface CheckBlock {
   items: StopCheckItem[];
 }
 
+/** The error code of a call the work loop held back: before the goal is
+ *  written, or before a question or a check is answered (GATE_CODE in
+ *  core/tstd/goal_steps.py). Nothing broke, so it is not shown as a failure. */
+export const HELD_BACK = "goal_gate";
+
 /** One tool call on an assistant row (TD-1902). `status` is unset while
  *  the call is still running — that is what keeps the disclosure open. */
 export interface ToolBlock {
@@ -190,6 +195,8 @@ export interface ToolBlock {
   status?: "success" | "error";
   output?: string;
   errorCode?: string | null;
+  /** What a call that was held back waits for, when the engine said (TD-5536). */
+  waitsFor?: "goal" | null;
   /** Files a `send_file` call put in the chat (TD-5144), in arrival order.
    *  Filled from the session's `artifact_ready` events, which replay on
    *  attach, so the cards come back with the transcript. */

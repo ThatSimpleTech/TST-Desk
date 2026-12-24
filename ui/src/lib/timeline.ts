@@ -20,6 +20,7 @@
 // activity kinds shown here.
 
 import type { ContextCompacted, DaemonEventUnion, AfterWriteRun, ModelFallback, SessionState, TurnComplete, UserTurn } from "./protocol";
+import { HELD_BACK } from "./chat-message";
 import { formatTokens } from "./context-gauge";
 
 /** Presentation category driving visually distinct treatment (AC #6).
@@ -307,9 +308,13 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         title:
           event.error_code === "approval_denied"
             ? "Denied"
-            : event.status === "success"
-              ? "Result"
-              : "Error",
+            : event.waits_for === "goal"
+              ? "Waiting for the goal first"
+              : event.error_code === HELD_BACK
+                ? "Not run yet"
+                : event.status === "success"
+                  ? "Result"
+                  : "Error",
         preview: truncate(event.output),
         details: {
           status: event.status,

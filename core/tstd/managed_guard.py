@@ -12,7 +12,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Iterable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, ClassVar
 from urllib.parse import urlsplit
 
 from .keychain import KeychainError
@@ -31,6 +31,8 @@ class PolicyRefusal(KeychainError):
     A KeychainError, so every caller that already turns a missing key into
     a clear failure of that one call does the same for this.
     """
+
+    turn_code: ClassVar[str] = "managed_by_policy"
 
 
 def remote_off(config: ModelConfig) -> bool:

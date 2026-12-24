@@ -23,6 +23,7 @@
 
 // Never import from ./chat-store here: it imports this module for
 // resetDisclosures, and the cycle leaves one side undefined at init.
+import { HELD_BACK } from "./chat-message";
 import { formatDuration } from "./duration";
 import { toolTarget } from "./tool-step";
 
@@ -154,6 +155,9 @@ export interface ToolFoldState {
   status?: "success" | "error";
   /** The call's arguments; a delegate or workflow fold names its job from them. */
   arguments?: Record<string, unknown>;
+  /** Why it came back as an error, when the engine named it. */
+  errorCode?: string | null;
+  waitsFor?: "goal" | null;
 }
 
 function toolKey(messageId: string, toolCallId: string): string {
@@ -198,7 +202,10 @@ export function toggleRun(messageId: string, runId: string): boolean {
 }
 
 export function toolLabel(block: ToolFoldState): string {
-  const name = block.status === "error" ? `${block.name} failed` : block.name;
+  let name = block.name;
+  if (block.waitsFor === "goal") name += " waiting for the goal first";
+  else if (block.errorCode === HELD_BACK) name += " not run yet";
+  else if (block.status === "error") name += " failed";
   // What the call works on (TD-5195, TD-5522): a path, a command, "3 tasks".
   const detail = toolTarget(block.name, block.arguments);
   return detail === "" ? name : `${name} · ${detail}`;

@@ -225,7 +225,10 @@
 						aria-checked={roles.brainEveryMessage}
 						checked={roles.brainEveryMessage}
 						disabled={settings.savingBrainEveryMessage || managed("brain_every_message")}
-						onchange={(e) => setBrainEveryMessage(e.currentTarget.checked)}
+						onchange={(e) => {
+							// Not sent: the box goes back to what is stored.
+							if (!setBrainEveryMessage(e.currentTarget.checked)) e.currentTarget.checked = roles.brainEveryMessage;
+						}}
 					/>
 				</label>
 			{/if}

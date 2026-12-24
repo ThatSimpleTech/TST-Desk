@@ -49,6 +49,7 @@ import { StoreRetry, UnreachableWatch } from "./remote-watch";
 import { UNREACHABLE_AFTER_MS } from "./connection-banner";
 import { hub, noteHandshake } from "./hub.svelte.js";
 import { refusedForBridged } from "./bridged-id";
+import { unsentNotice } from "./unsent";
 
 export { remoteAttach } from "./remote-attach.svelte.js";
 export {
@@ -180,12 +181,23 @@ function handleResume(): void {
   for (const sub of resumeSubs) sub();
 }
 
-/** Send a client→daemon message. False when no handshaken socket exists. */
+/** ERRORS-05: say that an action was not sent. One notice, however many. */
+function noteUnsent(msg: ClientMessageUnion): void {
+  const spec = unsentNotice(msg);
+  if (spec !== null) notify("unsent", spec);
+}
+
+/** Send a client→daemon message. False when no handshaken socket exists,
+ *  which the person is told (unsent.ts). */
 export function sendToDaemon(msg: ClientMessageUnion): boolean {
   // A verb the hub won't forward for another computer's session would only
   // ask this daemon about a session it doesn't own (TD-5015).
   if (refusedForBridged(msg)) return false;
-  return client?.send(msg) ?? false;
+  if (client === null) {
+    noteUnsent(msg);
+    return false;
+  }
+  return client.send(msg);
 }
 
 /** Send an unconfirmed message again (TD-5508), without opening its chat. */
@@ -468,6 +480,7 @@ function makeClient(): void {
       },
     },
     {
+      onUnsent: noteUnsent,
       onEvent(event) {
         if (!isTauri() && isHandshakeRefusal(event, ws.state)) {
           handleRefusedToken();

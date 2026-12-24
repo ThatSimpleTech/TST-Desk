@@ -26,8 +26,9 @@ from tests.test_peer_outbound import MACHINE, PHONE
 from tstd.cli import _visible_event_line
 from tstd.config import ModelConfig, ProviderRetryConfig
 from tstd.daemon import Daemon
-from tstd.keychain import KeychainError
+from tstd.keychain import KeychainError, KeychainLockedError
 from tstd.loop import agent_loop
+from tstd.managed_guard import PolicyRefusal
 from tstd.mock import MockProvider, Script
 from tstd.peer_policy import outbound_event
 from tstd.protocol import (
@@ -185,6 +186,41 @@ async def test_a_missing_key_names_the_key_to_store(tmp_path: Path) -> None:
     )
     assert _said(session) == ""
     assert all(m.role != "assistant" for m in session.conversation)
+
+
+@pytest.mark.parametrize(
+    ("refusal", "code"),
+    [
+        (
+            PolicyRefusal("mock.local is not a model host your organisation allows"),
+            "managed_by_policy",
+        ),
+        (KeychainLockedError("The login keychain is locked"), "keychain_locked"),
+    ],
+)
+async def test_a_refused_call_ends_with_its_own_reason(
+    tmp_path: Path, refusal: KeychainError, code: str
+) -> None:
+    """TD-5536: neither is a missing key, so the window must not ask for one."""
+    session = Session(str(tmp_path))
+    config = _config(0)
+
+    async def factory(*_args: object) -> ProviderClient:
+        raise refusal
+
+    runner = SessionRunner(
+        session, loop_factory=lambda s: agent_loop(s, TierRouter(), factory, config)
+    )
+    await runner.start()
+    try:
+        await session.add_user_message("hi")
+        failed = await wait_for_turn(session, 1)
+    finally:
+        await runner.cancel()
+
+    assert failed.error_code == code
+    assert failed.failure is not None
+    assert failed.failure.detail == str(refusal)
 
 
 async def test_an_empty_reply_is_not_something_the_agent_said(tmp_path: Path) -> None:

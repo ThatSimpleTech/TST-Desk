@@ -320,7 +320,7 @@ class RefreshingProvider:
                 except KeychainError as exc:
                     self._digest = ""
                     return ProviderError(
-                        code="missing_api_key",
+                        code=exc.turn_code,
                         message=str(exc),
                         retryable=False,
                     )
@@ -364,7 +364,7 @@ class RefreshingProvider:
                     },
                 )
                 return ProviderError(
-                    code="missing_api_key",
+                    code=exc.turn_code,
                     message=str(exc),
                     retryable=False,
                 )

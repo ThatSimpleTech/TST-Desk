@@ -824,7 +824,7 @@ class TestErrorHandling:
         assert isinstance(result, ProviderError)
         assert result.code == "auth_failed"
         assert not result.retryable
-        # Message is actionable — points at the wizard, not a phantom CLI (TD-1102)
+        # Message is actionable — points at Settings, not a phantom CLI (TD-1102)
         assert "API key" in result.message
         assert "Settings → Model " in result.message
 

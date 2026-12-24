@@ -80,6 +80,22 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		title: "No API key stored",
 		body: "Add an API key in Settings → API keys, then resend.",
 	},
+	// TD-5536: neither of these two is a missing key, so adding one can't help.
+	managed_by_policy: {
+		severity: "banner",
+		title: "Your organisation does not allow this model",
+		body: "Pick another model, then resend.",
+	},
+	keychain_locked: {
+		severity: "banner",
+		title: "The key store is locked",
+		body: "The key for this model can't be read until it is unlocked. Unlock it, then resend.",
+	},
+	grok_not_found: {
+		severity: "banner",
+		title: "Grok Build is not on this computer",
+		body: "Install it, or choose the built-in engine in Settings → Engine, then resend.",
+	},
 	// TD-1805: a local tier may leave its model tag to the endpoint, so a
 	// failure here is "no model server ready", never a bad key. A banner
 	// because nothing works until the user acts. The endpoint itself isn't
@@ -271,8 +287,9 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 // ── The card a failed turn ends in (TD-5530) ─────────────────────────────
 
 /** What a card's button does: type a key on the card, pick another model,
- *  add the first one, or ask the same model again. */
-export type FailureFix = "key" | "model" | "add" | "retry";
+ *  add the first one, ask the same model again, or send the message to a chat
+ *  on the built-in engine. */
+export type FailureFix = "key" | "model" | "add" | "retry" | "engine";
 
 export interface FailureCardSpec {
 	title: string;
@@ -296,6 +313,12 @@ const TOO_SLOW: FailureCardSpec = {
 	fixes: RETRY_FIXES,
 };
 
+const GROK_MISSING: FailureCardSpec = {
+	title: "Grok Build is not on this computer",
+	body: "Nothing was lost. The built-in engine can answer in a new chat, or install Grok Build and try again.",
+	fixes: ["engine", "retry"],
+};
+
 /** Codes whose fix the card can name. The rest show the engine's sentence. */
 const FAILURE_CARDS: Record<string, FailureCardSpec> = {
 	auth_failed: {
@@ -313,6 +336,14 @@ const FAILURE_CARDS: Record<string, FailureCardSpec> = {
 		body: "It has a character that can't be sent to a server. Copy the key again, enter it here, and your message is sent.",
 		fixes: KEY_FIXES,
 	},
+	managed_by_policy: {
+		title: "Your organisation does not allow this model",
+		body: "Nothing was lost. Pick another model and your message is sent.",
+		fixes: ["model"],
+	},
+	// The engine's sentence says how to unlock it.
+	keychain_locked: { title: "The key store is locked", body: "", fixes: RETRY_FIXES },
+	grok_not_found: GROK_MISSING,
 	not_found: {
 		title: "The provider doesn't have this model",
 		body: "Nothing was lost. Pick another model and your message is sent again.",
@@ -373,7 +404,7 @@ export function failureCard(
 	detail: string,
 	{ hasModel, elsewhere, host = "" }: { hasModel: boolean; elsewhere: string | null; host?: string },
 ): FailureCardSpec {
-	if (!hasModel && elsewhere === null) {
+	if (!hasModel && elsewhere === null && code !== "grok_not_found") {
 		return {
 			title: "There is no model yet",
 			body: "Nothing was lost. Add a model and your message is sent.",
@@ -391,6 +422,13 @@ export function failureCard(
 			fixes: RETRY_FIXES,
 		};
 	}
+	if (elsewhere !== null && known === GROK_MISSING) {
+		return {
+			title: `Grok Build is not on ${elsewhere}`,
+			body: "Nothing was lost. Install it there and try again.",
+			fixes: ["retry"],
+		};
+	}
 	const title = code === "connection_error" && host !== "" ? `${host} doesn't answer` : known.title;
 	return { ...known, title, body: known.body || detail };
 }
@@ -400,7 +438,8 @@ export function fixLabel(fix: FailureFix, code: string): string {
 	if (fix === "key") return "Enter a new key";
 	if (fix === "add") return "Add a model";
 	if (fix === "retry") return "Try again";
-	return code === "not_found" ? "Pick another model" : "Use another model";
+	if (fix === "engine") return "Use the built-in engine";
+	return code === "not_found" || code === "managed_by_policy" ? "Pick another model" : "Use another model";
 }
 
 /** The copy written for this code, or null when the table has none. */
@@ -643,7 +682,7 @@ export function configBrokenNotice(runningOn: "last_good" | "defaults"): NoticeS
   return {
     severity: "banner",
     title: "config.yaml could not be loaded",
-    body: `TST Desk started on ${on}. Settings, Configuration says what is wrong${restore}.`,
+    body: `TST Desk is running on ${on}. Settings, Configuration says what is wrong${restore}.`,
   };
 }
 

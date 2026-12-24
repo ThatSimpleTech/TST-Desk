@@ -674,10 +674,10 @@ export function setTheme(theme: Theme): void {
 	if (typeof localStorage !== "undefined") localStorage.setItem(THEME_KEY, theme);
 }
 
-export function setEngine(kind: "native" | "grok"): void {
-	settings.savingEngine = true;
-	const sent = sendToDaemon({ type: "set_engine", kind });
-	if (!sent) settings.savingEngine = false;
+/** False when it was not sent. */
+export function setEngine(kind: "native" | "grok"): boolean {
+	settings.savingEngine = sendToDaemon({ type: "set_engine", kind });
+	return settings.savingEngine;
 }
 
 // ── Model ─────────────────────────────────────────────────────────────
@@ -757,12 +757,13 @@ export function saveSlug(tier: string, slug: string): boolean {
 }
 
 /** JOURNEY1-10: turn the edited team's "Brain opens every message" on or off. */
-export function setBrainEveryMessage(on: boolean): void {
+export function setBrainEveryMessage(on: boolean): boolean {
 	const preset = editTarget();
-	if (preset === null) return;
+	if (preset === null) return false;
 	settings.savingBrainEveryMessage = true;
 	const sent = sendToDaemon({ type: "set_brain_every_message", preset, on });
 	if (!sent) settings.savingBrainEveryMessage = false;
+	return sent;
 }
 
 /** SETMODEL-02: give a role that shares an entry through an anchor its own. */
