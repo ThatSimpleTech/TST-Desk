@@ -20,6 +20,8 @@ export interface Runtime {
 	check: string;
 	/** The plan the mock model puts up when a turn plans (TD-5123). */
 	plan: string;
+	/** Asks the mock model for a list and then a command that needs a yes. */
+	job: string;
 }
 
 export function runtime(): Runtime {

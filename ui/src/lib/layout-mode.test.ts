@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -9,12 +9,32 @@ const SHELL = readFileSync(
   "utf-8",
 );
 
+const COMPONENTS = resolve(dirname(fileURLToPath(import.meta.url)), "components");
+
 describe("narrow viewport (TD-3701)", () => {
+  it("every phone style asks the same question as the code (TD-5528)", () => {
+    const files = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const path = resolve(dir, entry.name);
+        if (entry.isDirectory()) return files(path);
+        return entry.name.endsWith(".svelte") ? [path] : [];
+      });
+    const styles = files(COMPONENTS);
+    expect(styles.length).toBeGreaterThan(100);
+    expect(
+      styles.filter((path) => /@media \(max-width: 639px\) \{/.test(readFileSync(path, "utf-8"))),
+    ).toEqual([]);
+  });
+
   it("treats width below 640 as one-pane", () => {
     expect(NARROW_VIEWPORT_PX).toBe(640);
     expect(isNarrowViewport(639)).toBe(true);
     expect(isNarrowViewport(640)).toBe(false);
-    expect(narrowMediaQuery()).toBe("(max-width: 639px)");
+    // TD-5528: a phone on its side is one pane too. The keyboard does not
+    // change the screen's height, so a tablet that is typing stays wide.
+    expect(narrowMediaQuery()).toBe(
+      "(max-width: 639px), (pointer: coarse) and (max-device-height: 499px)",
+    );
   });
 
   it("hides rail and inspector by default when narrow; both stay optional", () => {

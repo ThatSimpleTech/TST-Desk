@@ -780,7 +780,7 @@
 	/* Narrow viewport (TD-3701 breakpoint): overlay to the centre of the
 	   composer instead of hanging off the screen edge. Dropping the wrap's
 	   anchor lets the menu position against the bar, which spans the card. */
-	@media (max-width: 639px) {
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
 		.attach-wrap {
 			position: static;
 		}
@@ -881,5 +881,32 @@
 		font-size: var(--text-xs);
 		text-align: center;
 		color: var(--color-warn);
+	}
+
+	/* A phone on its side has room for the text and its buttons on one line,
+	   and the chat needs the other one. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.composer {
+			padding-top: 0;
+			padding-bottom: calc(var(--kb-inset) + var(--space-2));
+		}
+
+		.card {
+			padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+		}
+
+		.entry {
+			flex-direction: row;
+			align-items: flex-end;
+			gap: var(--space-2);
+		}
+
+		.draft {
+			flex: 1;
+		}
+
+		.bar {
+			flex: none;
+		}
 	}
 </style>

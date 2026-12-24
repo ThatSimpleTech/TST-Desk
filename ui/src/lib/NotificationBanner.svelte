@@ -150,4 +150,30 @@
 	.nb-close:hover {
 		color: var(--color-ink);
 	}
+
+	/* On a phone the buttons go under the text, which then has the whole width. */
+	@media (max-width: 639px) {
+		.nb {
+			flex-wrap: wrap;
+			padding-inline: var(--space-4);
+		}
+
+		.nb-text {
+			flex-basis: calc(100% - var(--space-8));
+		}
+
+		.nb-actions {
+			width: 100%;
+		}
+
+		.nb-close {
+			margin-left: auto;
+		}
+	}
+
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.nb {
+			padding: var(--space-2) var(--space-4);
+		}
+	}
 </style>

@@ -498,4 +498,12 @@
 			color: var(--color-ink-muted);
 		}
 	}
+
+	/* A phone on its side: the slot's line belongs to the chat until there is
+	   something to say. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.turn-status:not(:has(*)) {
+			height: var(--space-2);
+		}
+	}
 </style>

@@ -457,10 +457,18 @@
 		color: var(--color-ink-secondary);
 	}
 
+	/* TD-5528: the bar the card sits in scrolls, and the buttons do not
+	   scroll out of it. The offset covers the bar's own bottom padding. */
 	.actions {
+		position: sticky;
+		bottom: calc(-1 * var(--space-3));
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-2);
+		margin: 0 calc(-1 * var(--space-4)) calc(-1 * var(--space-4));
+		padding: var(--space-2) var(--space-4) var(--space-4);
+		background: var(--color-lifted);
+		border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 	}
 
 	.remember {

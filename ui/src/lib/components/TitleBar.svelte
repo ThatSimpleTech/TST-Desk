@@ -198,4 +198,11 @@
 
 	.cap--warning .cap-fill { background: var(--color-warn); }
 	.cap--danger .cap-fill { background: var(--color-err); }
+
+	/* A phone on its side: one row, and the line under the chat says the step. */
+	@media (pointer: coarse) and (max-device-height: 499px) and (min-width: 780px) {
+		.indicator .step {
+			display: none;
+		}
+	}
 </style>

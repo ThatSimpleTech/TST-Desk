@@ -288,6 +288,9 @@
 		position: relative;
 		flex: 1;
 		min-height: 0;
+		/* Squeezed to nothing, the list's padding still showed a line of it,
+		   drawn over whatever came next. */
+		overflow: hidden;
 	}
 
 	.scroll {
@@ -362,5 +365,12 @@
 
 	.jump:hover {
 		background: var(--color-accent-hover);
+	}
+
+	/* A phone on its side: every line counts. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.scroll {
+			padding-block: var(--space-2) 0;
+		}
 	}
 </style>

@@ -26,6 +26,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 
 import PlanPane from "./components/PlanPane.svelte";
 import TaskStrip from "./components/chat/TaskStrip.svelte";
+import { narrowMediaQuery } from "./layout-mode";
 import { resetRightPane, rightPane } from "./right-pane.svelte.js";
 import { ingestEvent, resetSession } from "./session-status.svelte.js";
 import { currentTask, progressLabel, showTaskStrip, statusLabel } from "./task-list";
@@ -134,6 +135,16 @@ describe("store", () => {
 		rightPane.tab = "files";
 		emit(taskList("s1", PLAN.map((t) => ({ ...t, status: "done" as const }))));
 		expect(rightPane.tab).toBe("files");
+	});
+
+	it("leaves the chat on a phone's screen when a list starts (TD-5528)", () => {
+		vi.stubGlobal("matchMedia", (media: string) => ({ matches: media === narrowMediaQuery() }));
+		focus("s1");
+		emit(taskList("s1", PLAN));
+		expect(rightPane.open).toBe(false);
+		expect(rightPane.tab).toBe("activity");
+		expect(taskListFor("s1")).toEqual(PLAN);
+		vi.unstubAllGlobals();
 	});
 });
 

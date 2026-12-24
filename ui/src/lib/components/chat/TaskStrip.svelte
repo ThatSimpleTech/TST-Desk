@@ -137,4 +137,16 @@
 		overflow-y: auto;
 		padding: 0 var(--space-3) var(--space-2);
 	}
+
+	/* A phone on its side: one line, so the chat above keeps the other. */
+	@media (pointer: coarse) and (max-device-height: 499px) {
+		.summary {
+			flex-direction: row;
+			gap: var(--space-3);
+		}
+
+		.now {
+			max-width: 50%;
+		}
+	}
 </style>
