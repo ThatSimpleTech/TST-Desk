@@ -26,6 +26,7 @@
 	} from '../onboarding.svelte.js';
 	import { MODELS_DOC_URL, openDoc } from '../docs-links';
 	import LocalServerScan from './LocalServerScan.svelte';
+	import ModelWindow from './ModelWindow.svelte';
 
 	let urlInput = $state('');
 	let filter = $state('');
@@ -313,10 +314,13 @@
 								This model doesn't take {form.test.leftOut.join(', ')}, so TST Desk leaves that out.
 							</p>
 						{/if}
+						{#if form.test.window}<ModelWindow window={form.test.window} />{/if}
 					{/if}
 					<div class="actions">
 						{#if form.test && !form.test.ok}
 							<button class="btn" type="button" onclick={testModel}>Try again</button>
+						{:else if form.test?.window?.warning}
+							<button class="btn" type="button" onclick={testModel}>Check again</button>
 						{/if}
 						<button
 							class="btn btn--primary"

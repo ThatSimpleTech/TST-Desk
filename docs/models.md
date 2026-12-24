@@ -242,6 +242,31 @@ presets:
     validator: *local_model
 ```
 
+### Ollama and how much text it holds
+
+TST Desk needs a model that holds about 32,000 tokens (32k): its own
+instructions, your files and the chat all share that space. Ollama picks
+the size itself from your graphics card's memory: 4k below 24 GB, 32k up
+to 48 GB, 256k above that. When a request is longer, it does not say so.
+
+So the walkthrough's test asks Ollama what it really gave the model:
+
+- **32k or more**: that number becomes the model's `context_window`.
+- **Less**: TST Desk asks Ollama for a larger copy, named after your model
+  (`gemma4:12b` becomes `gemma4:12b-tst-desk-32k`), and uses that when it
+  loads. The copy shares your model's files, so it takes no real disk space,
+  and your own model is not changed. A larger window uses more memory, so on
+  a small card the model may answer more slowly. `ollama rm <name>` removes
+  the copy once no model entry uses it.
+- **Less, and Ollama can't**: the walkthrough says so and shows how to
+  raise it, with a **Check again** button. The real, smaller number is
+  saved. If you raise it after closing the walkthrough, set the new number
+  in Settings → Models.
+
+This looks at Ollama on this computer or on your own network. Other local
+servers are left as they are: set `context_window` to what you started
+them with.
+
 ## Prompt caching for Claude models through OpenRouter
 
 A long chat sends the same opening (the tools, the instructions, the
@@ -386,6 +411,7 @@ model's row only warns about a missing key.
 | "No server answered" | Check the URL, and for a local server, that it is running. |
 | "The server lists no models" | A local server may still be loading its model. Wait and try again. |
 | "Please use /v1/responses instead" | The model takes tools only on OpenAI's Responses API, and its server did not answer there. TST Desk switches to that API by itself; if the model's entry says `api: chat`, remove that line. |
+| "Ollama is giving this model 4k of memory" | Follow the steps under the message, then press **Check again**. See [Ollama and how much text it holds](#ollama-and-how-much-text-it-holds). |
 | The test message fails | The detail says why. A model that lists fine but fails a chat is often not a chat model; pick another. |
 
 The full list of keys for an entry is in [configuration.md](configuration.md#a-preset).

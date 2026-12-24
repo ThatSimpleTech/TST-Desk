@@ -416,6 +416,18 @@ describe("Add a model (TD-5172)", () => {
     } as DaemonEventUnion);
     expect(onboarding.model.testing).toBe(false);
     expect(onboarding.model.test).toEqual({ ok: true, reply: "I am working.", detail: "" });
+
+    const window = { tokens: 4096, note: "", warning: "4k is too little.", fixes: [] };
+    emit({
+      type: "model_tested",
+      seq: 1,
+      preset: "my-model",
+      ok: true,
+      reply: "I am working.",
+      detail: "",
+      window,
+    } as DaemonEventUnion);
+    expect(onboarding.model.test?.window).toEqual(window);
   });
 
   it("a refused save shows the daemon's message", () => {

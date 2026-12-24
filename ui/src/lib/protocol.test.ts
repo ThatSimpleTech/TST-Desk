@@ -1446,6 +1446,9 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.ok).toBe(true);
     expect(isString(m.reply)).toBe(true);
     expect(isString(m.detail)).toBe(true);
+    expect(m.window?.tokens).toBe(4096);
+    expect(isString(m.window?.warning)).toBe(true);
+    expect(isString(m.window?.fixes[0].command)).toBe(true);
   });
 
   it("diagnostics_report", () => {

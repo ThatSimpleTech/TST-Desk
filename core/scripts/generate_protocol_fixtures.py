@@ -329,6 +329,7 @@ from tstd.protocol import (
     SwitchPreset,
     TaskList,
     TaskListItem,
+    TestedWindow,
     TestEmail,
     TestModel,
     TierState,
@@ -351,6 +352,7 @@ from tstd.protocol import (
     ValidateApiKey,
     VerifyResult,
     VerifyStarted,
+    WindowFix,
     WorkerJobInfo,
     WorkerJobs,
     WorkerResult,
@@ -1942,7 +1944,15 @@ FIXTURES = {
         error="The server refused the key. Check it and try again.",
     ),
     "model_tested": ModelTested(
-        preset="tst-default", ok=True, reply="I am working.", left_out=["temperature"]
+        preset="tst-default",
+        ok=True,
+        reply="I am working.",
+        left_out=["temperature"],
+        window=TestedWindow(
+            tokens=4096,
+            warning="Ollama is giving this model 4k of memory; TST Desk needs about 32k.",
+            fixes=[WindowFix(text="Stop it and start it with:", command="ollama serve")],
+        ),
     ),
     "preset_roles": PresetRoles(
         preset="budget",

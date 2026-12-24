@@ -2984,7 +2984,18 @@
     "detail": "",
     "left_out": [
       "temperature"
-    ]
+    ],
+    "window": {
+      "tokens": 4096,
+      "note": "",
+      "warning": "Ollama is giving this model 4k of memory; TST Desk needs about 32k.",
+      "fixes": [
+        {
+          "text": "Stop it and start it with:",
+          "command": "ollama serve"
+        }
+      ]
+    }
   },
   "preset_roles": {
     "type": "preset_roles",

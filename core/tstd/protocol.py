@@ -5246,6 +5246,29 @@ class LocalServers(DaemonEvent):
     checked: list[str] = Field(default_factory=list)
 
 
+class WindowFix(BaseModel):
+    """One step that gives the model a larger window (TD-5518)."""
+
+    text: str
+    command: str = ""
+
+
+class TestedWindow(BaseModel):
+    """What Ollama says the tested model holds (TD-5518).
+
+    ``tokens`` is the window a chat gets. ``note`` says what the app changed
+    to get there. ``warning`` is empty when the window is large enough;
+    otherwise it says so, and ``fixes`` holds what the person can do.
+    """
+
+    __test__ = False  # a message, not a pytest class
+
+    tokens: int
+    note: str = ""
+    warning: str = ""
+    fixes: list[WindowFix] = Field(default_factory=list)
+
+
 class ModelTested(DaemonEvent):
     """Reply to ``test_model`` (TD-5172): the model's answer, or why it failed."""
 
@@ -5257,6 +5280,8 @@ class ModelTested(DaemonEvent):
     detail: str = ""
     # TD-5516: settings the model's server refused, so requests go without them.
     left_out: list[str] = Field(default_factory=list)
+    # TD-5518: null when the server does not say what it holds.
+    window: TestedWindow | None = None
 
 
 class PresetRoles(DaemonEvent):

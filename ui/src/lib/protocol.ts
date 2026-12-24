@@ -3299,6 +3299,21 @@ export interface PresetReadiness extends DaemonEvent {
   rows: PresetReady[];
 }
 
+/** TD-5518: one step that gives the model a larger window. */
+export interface WindowFix {
+  text: string;
+  command: string;
+}
+
+/** TD-5518: what Ollama says the tested model holds. `note` is what the
+ *  engine changed to get there; `warning` is empty when it is enough. */
+export interface TestedWindow {
+  tokens: number;
+  note: string;
+  warning: string;
+  fixes: WindowFix[];
+}
+
 export interface ModelTested extends DaemonEvent {
   type: "model_tested";
   seq: number;
@@ -3308,6 +3323,8 @@ export interface ModelTested extends DaemonEvent {
   detail: string;
   /** TD-5516: settings the model's server refused, so requests go without them. */
   left_out?: string[];
+  /** TD-5518: null when the server does not say what it holds. */
+  window?: TestedWindow | null;
 }
 
 /**

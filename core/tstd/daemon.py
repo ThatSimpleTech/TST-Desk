@@ -114,6 +114,7 @@ from .config import (
     credential_base_url,
     is_loopback_url,
     is_openrouter_family,
+    is_private_or_loopback_url,
     load_config,
     resolve_base_url,
     resolve_credential_id,
@@ -293,6 +294,7 @@ from .notify.ntfy import send as send_ntfy_notify
 from .notify.slack import schedule as schedule_slack_notify
 from .notify.slack import send as send_slack_notify
 from .notify.telegram import schedule as schedule_telegram_notify
+from .ollama import OllamaServer, Settled, settle_window, tier_changes
 from .peer_policy import PeerView, outbound_event, service_hosts
 from .phone_never import never_refusal
 from .phone_permissions import (
@@ -577,6 +579,7 @@ from .protocol import (
     SupportBundlePlan,
     SupportBundleSaved,
     SwitchPreset,
+    TestedWindow,
     TestEmail,
     TestModel,
     TierCard,
@@ -2962,7 +2965,61 @@ class Daemon:
             reply=reply[:400],
             detail="The model answered." if reply else "The model answered with no text.",
             left_out=self._left_out(tier_cfg),
+            window=await self._settle_ollama_window(name, tier_cfg),
         )
+
+    async def _settle_ollama_window(self, preset: str, tier_cfg: TierConfig) -> TestedWindow | None:
+        """Make *preset* use the window Ollama really gives its model (TD-5518).
+
+        None for a server that is not Ollama. An injected provider (tests)
+        has no server to ask, and a hosted one is not somebody's Ollama.
+        """
+        base_url = resolve_base_url(self.config, tier_cfg)
+        if self._provider is not None or not is_private_or_loopback_url(base_url):
+            return None
+        slug = tier_cfg.require_slug()
+        credential = resolve_credential_id(tier_cfg, self.config)
+        try:
+            api_key = await get_api_key(credential) if credential else None
+        except (KeychainError, NotImplementedError):
+            return None
+        writable = read_only() is None
+        server = OllamaServer(base_url, api_key, load_timeout=tier_cfg.read_timeout)
+        settled = await settle_window(server, slug, may_change=writable)
+        if settled is None:
+            return None
+        if writable:
+            try:
+                await self._use_window(preset, base_url, slug, settled)
+            except (ConfigError, OSError) as e:
+                return settled.window.model_copy(
+                    update={"warning": f"TST Desk could not save the model's real window: {e}"}
+                )
+        return settled.window
+
+    async def _use_window(self, preset: str, base_url: str, slug: str, settled: Settled) -> None:
+        """Write *settled* to every role of *preset* that runs *slug* there."""
+        changed = False
+        async with self._card_lock:
+            entry = self.config.presets.get(preset)
+            for tier, own in entry.tier_map().items() if entry is not None else ():
+                server = resolve_base_url(self.config, apply_credential_host(self.config, own))
+                values = tier_changes(own, settled)
+                if own.slug != slug or server != base_url or not values:
+                    continue
+                save_tier_values(preset, tier, values, path=self.config_path)
+                # An older card outcome no longer describes these numbers.
+                self._card_results.pop((preset, tier), None)
+                changed = True
+            if changed:
+                self._reload_user_config()
+        if changed:
+            log.info(
+                "ollama window settled",
+                extra={"extra_fields": {"preset": preset, "window": settled.window.tokens}},
+            )
+            # The answer to a test is not a setup_state, so the asker is told too.
+            await self._tell_other_windows_the_catalog(asker_too=True)
 
     def _left_out(self, tier_cfg: TierConfig) -> list[str]:
         """The settings *tier_cfg*'s model refused, so they are not sent (TD-5516)."""
@@ -8046,7 +8103,7 @@ class Daemon:
         """How the read-aloud download stands, to every window and phone (TD-5509)."""
         await self.ws_server.broadcast(ReadAloudState(read_aloud=state).model_dump_json())
 
-    async def _tell_other_windows_the_catalog(self) -> None:
+    async def _tell_other_windows_the_catalog(self, *, asker_too: bool = False) -> None:
         """A model was added, changed, removed or made the default (TD-5236).
 
         ``setup_state`` is otherwise only the reply to whoever asked, so a
@@ -8054,13 +8111,13 @@ class Daemon:
         it reopened Settings. A paired phone shows the same picker, so it
         is told too (TD-5242), with what a remote peer's ``setup_state``
         always leaves out left out. Not the connection being answered: its
-        reply already says it.
+        reply already says it, unless *asker_too*.
         """
         state = scrub_wire_json((await self._setup_state_event()).model_dump_json())
         await self.ws_server.broadcast(
             state,
             loopback_only=True,
-            exclude=_ANSWERING.get(),
+            exclude=None if asker_too else _ANSWERING.get(),
             remote_payload=scrub_setup_state(state),
         )
 

@@ -22,7 +22,7 @@
 import { onEvent, onConnectionState, sendToDaemon } from "./connection-status.svelte.js";
 import { sendKeyCheck, takeVerdict } from "./key-tests.svelte.js";
 import { openWorkspace } from "./session-status.svelte.js";
-import type { DaemonEventUnion, EndpointModel, LocalServer } from "./protocol";
+import type { DaemonEventUnion, EndpointModel, LocalServer, TestedWindow } from "./protocol";
 
 export type WizardStep = "welcome" | "model" | "workspace" | "done";
 export const WIZARD_STEPS: readonly WizardStep[] = ["welcome", "model", "workspace", "done"] as const;
@@ -55,7 +55,13 @@ function blankModelForm() {
 		added: "",
 		testing: false,
 		/** `leftOut`: settings the model's server refused, so they are not sent (TD-5516). */
-		test: null as { ok: boolean; reply: string; detail: string; leftOut?: string[] } | null,
+		test: null as {
+			ok: boolean;
+			reply: string;
+			detail: string;
+			leftOut?: string[];
+			window?: TestedWindow | null;
+		} | null,
 	};
 }
 
@@ -175,7 +181,8 @@ function reduce(event: DaemonEventUnion): void {
 				ok: event.ok,
 				reply: event.reply,
 				detail: event.detail,
-				leftOut: event.left_out
+				leftOut: event.left_out,
+				window: event.window
 			};
 			break;
 		case "error":

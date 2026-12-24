@@ -81,6 +81,8 @@ def _strict(body: dict[str, Any]) -> Reply | None:
 
 
 def _strict_model(call: Call) -> Reply | Events:
+    if call.method == "GET":  # the setup test also asks whether this is Ollama
+        return Reply({"error": "Not Found"}, 404)
     refused = _strict(call.body)
     if refused is not None:
         return refused
@@ -149,8 +151,9 @@ async def test_the_setup_test_works(daemon: Daemon, server: StandIn) -> None:
     tested = await daemon._test_model(None)
     assert tested.ok, tested.detail
     assert tested.reply == "Here you are."
-    assert server.calls[-1].body["max_completion_tokens"] == server.calls[0].body["max_tokens"]
-    assert "max_tokens" not in server.calls[-1].body
+    asked = [call.body for call in server.calls if call.method == "POST"]
+    assert asked[-1]["max_completion_tokens"] == asked[0]["max_tokens"]
+    assert "max_tokens" not in asked[-1]
 
 
 async def test_a_chat_with_a_written_goal_check_works(

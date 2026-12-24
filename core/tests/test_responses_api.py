@@ -77,6 +77,8 @@ def _pointed(call: Call) -> Reply | None:
 
 def _tools_on_responses(call: Call) -> Reply | Events:
     """Chat Completions without tools; with them, only the Responses API."""
+    if call.method == "GET":  # the setup test also asks whether this is Ollama
+        return Reply({"detail": "Not Found"}, 404)
     refused = _pointed(call)
     if refused is not None:
         return refused
@@ -291,9 +293,10 @@ async def test_the_model_entry_can_set_it(
     app = _daemon(server.url, tmp_path, monkeypatch, api="responses")
     assert (await app._test_model(None)).ok
     assert await app._provider_probe() is None
-    assert {call.path for call in server.calls} == {"/v1/responses"}
+    asked = [call for call in server.calls if call.method == "POST"]
+    assert {call.path for call in asked} == {"/v1/responses"}
     # Fewer output tokens than the API takes would be refused.
-    assert server.calls[-1].body["max_output_tokens"] == 16
+    assert asked[-1].body["max_output_tokens"] == 16
 
 
 async def test_an_entry_set_to_chat_stays_there(
