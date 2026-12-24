@@ -36,12 +36,25 @@ async function tappable(target: Locator): Promise<boolean> {
 const back = (page: Page): Promise<boolean> =>
 	page.evaluate(() => (window as unknown as { __tstDeskOnBack: () => boolean }).__tstDeskOnBack());
 
+/** Every test shares one engine, and the walk through Settings leaves its approvals off. */
+async function askAgain(page: Page): Promise<void> {
+	await page.keyboard.press("ControlOrMeta+,");
+	const settings = page.getByRole("dialog", { name: "Settings" });
+	await settings.getByRole("combobox", { name: "Settings page" }).selectOption({ label: "Policy" });
+	const skip = settings.getByRole("switch", { name: "Dangerously skip permissions" });
+	if ((await skip.getAttribute("aria-checked")) === "true") await skip.click();
+	await expect(skip).toHaveAttribute("aria-checked", "false");
+	await page.keyboard.press("Escape");
+	await expect(settings).toHaveCount(0);
+}
+
 test("the chat stays on screen with a list, and Approve is in view both ways up", async ({ page }) => {
 	await installShell(page, runtime());
 	await page.getByRole("button", { name: "Show sessions" }).click();
 	await page.getByRole("button", { name: "New session" }).first().click();
 	const composer = page.getByRole("textbox", { name: "Message composer" });
 	await expect(composer).toBeVisible();
+	await askAgain(page);
 	await composer.fill(runtime().job);
 	await page.getByRole("button", { name: "Send message" }).click();
 
