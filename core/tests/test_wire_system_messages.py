@@ -445,3 +445,46 @@ async def test_other_llama_cpp_render_failures_are_template_errors() -> None:
     assert result.retryable is False
     assert len(hits) == 1
     assert "Unknown (built-in) filter 'items' for type String" in result.message
+
+
+# ── user messages in a row (TD-5530) ─────────────────────────────────────
+
+_IMAGE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,aGk="}}
+
+
+def _text(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def test_user_messages_in_a_row_go_as_one() -> None:
+    stored = [
+        ChatMessage(role="system", content="PROMPT"),
+        ChatMessage(role="user", content="one"),
+        ChatMessage(role="user", content=[_text("look"), _IMAGE]),
+        ChatMessage(role="user", content="two"),
+        ChatMessage(role="assistant", content="Hello."),
+        ChatMessage(role="user", content="three"),
+        ChatMessage(role="user", content=""),
+    ]
+    kept = [m.content for m in stored]
+    assert body_messages(stored) == [
+        {"role": "system", "content": "PROMPT"},
+        {"role": "user", "content": [_text("one"), _text("look"), _IMAGE, _text("two")]},
+        {"role": "assistant", "content": "Hello."},
+        {"role": "user", "content": "three"},
+    ]
+    assert [m.content for m in stored] == kept
+
+
+def test_a_picture_from_a_tool_and_a_message_after_it_go_as_one() -> None:
+    call = ToolCall(id="c1", function=FunctionCall(name="look", arguments="{}"))
+    sent = body_messages(
+        [
+            ChatMessage(role="user", content="look at it"),
+            ChatMessage(role="assistant", tool_calls=[call]),
+            ChatMessage(role="tool", tool_call_id="c1", content=[_text("Here."), _IMAGE]),
+            ChatMessage(role="user", content="and be quick", steer=True),
+        ]
+    )
+    assert [m["role"] for m in sent] == ["user", "assistant", "tool", "user"]
+    assert sent[-1]["content"][-2:] == [_IMAGE, _text("and be quick")]

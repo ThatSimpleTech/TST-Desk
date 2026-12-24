@@ -13,6 +13,7 @@ import asyncio
 import json
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -155,8 +156,31 @@ async def test_a_refused_key_is_not_something_the_agent_said(tmp_path: Path) -> 
         await session.add_user_message("are you there?")
         await wait_for_turn(session, 2)
 
-    # What the model is told after a failure: the two messages, no error.
-    assert server.spoken(1) == [("user", "say hello"), ("user", "are you there?")]
+    # What the model is told after a failure: both messages, no error, and in
+    # one message, since a strict chat template refuses two user messages in a row.
+    assert server.spoken(1) == [("user", "say hello\n\nare you there?")]
+    asked = [m.content for m in session.conversation if m.role == "user"]
+    assert asked == ["say hello", "are you there?"]
+
+
+class _Alternating(_Server):
+    """A server whose chat template takes user and assistant in turn only."""
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        said = [m["role"] for m in json.loads(request.content)["messages"] if m["role"] != "system"]
+        if any(one == two == "user" for one, two in pairwise(said)):
+            status, body = _refusal(400, "Conversation roles must alternate user/assistant/...")
+            return httpx.Response(status, content=body)
+        return super().handle(request)
+
+
+async def test_a_strict_server_answers_again_after_a_failed_turn(tmp_path: Path) -> None:
+    server = _Alternating(_refusal(503, "loading model"), *[_answer("Hello.")] * 3)
+    async with _loop(tmp_path, server) as session:
+        for n, text in enumerate(["one", "two", "three", "four"], start=1):
+            await session.add_user_message(text)
+            await wait_for_turn(session, n)
+        assert [turn.failed for turn in _of(session, TurnComplete)] == [True, False, False, False]
 
 
 async def test_a_missing_key_names_the_key_to_store(tmp_path: Path) -> None:

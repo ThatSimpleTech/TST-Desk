@@ -374,6 +374,35 @@ def _moved_images(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"type": "text", "text": TOOL_IMAGES_INTRO}, *parts]
 
 
+def user_messages_joined(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """User messages in a row as one, in order (TD-5530).
+
+    Some chat templates (Gemma, Mistral) refuse two in a row, and then every
+    request after it. A turn that failed or was stopped before any reply
+    leaves them. Only the request changes: the stored messages stay apart.
+    """
+    out: list[ChatMessage] = []
+    for message in messages:
+        if message.role == "user" and out and out[-1].role == "user":
+            joined = _joined_content(out[-1].content, message.content)
+            out[-1] = replace(out[-1], content=joined)
+        else:
+            out.append(message)
+    return out
+
+
+def _joined_content(first: MessageContent | None, then: MessageContent | None) -> MessageContent:
+    if not first or not then:
+        return first or then or ""
+    if isinstance(first, str) and isinstance(then, str):
+        return f"{first}\n\n{then}"
+    return [
+        part
+        for content in (first, then)
+        for part in ([{"type": "text", "text": content}] if isinstance(content, str) else content)
+    ]
+
+
 def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     """The messages as the request body carries them (TD-5142).
 
@@ -499,8 +528,10 @@ class ChatCompletionRequest:
         return d
 
     def sent_messages(self) -> list[ChatMessage]:
-        """The messages as every API gets them: one system message at most, first."""
-        return wire_messages(tool_images_after_results(current_turn_reasoning(self.messages)))
+        """The messages as every API gets them: one system message at most, first,
+        and never two user messages in a row."""
+        shown = tool_images_after_results(current_turn_reasoning(self.messages))
+        return user_messages_joined(wire_messages(shown))
 
     @staticmethod
     def _message_to_dict(msg: ChatMessage) -> dict[str, Any]:

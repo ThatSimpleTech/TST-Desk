@@ -17280,6 +17280,8 @@ reconnected.
 
 - [x] A failed call ends the turn with its reason on `turn_complete.failure`; nothing is written as
       the agent's reply, and the next request to the model has no error text in it.
+- [x] A server whose chat template takes user and assistant messages in turn only still answers after
+      a failed turn: messages in a row from the person go to the model as one.
 - [x] Refused or missing key: "Enter a new key" opens the key field on the card.
 - [x] No such model: "Pick another model" opens the picker. No model at all: "Add a model".
 - [x] No credit: "Use another model" or "Try again". Server off: "Try again" or "Use another model".

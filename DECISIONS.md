@@ -23506,6 +23506,10 @@ Each entry names the choice and the other option.
   again as a fork, as "Retry" does. Chosen because a fork loses the files, throws away the steps
   the turn had done and leaves a "2/2" version of the message. An engine without `retry_turn`
   still gets the fork.
+- With no assistant line after a failure, the person's next message follows their last one. The
+  request joins them, for every model, as it already joins system messages; the stored chat keeps
+  them apart. Other option: a line in the agent's name such as "(no reply)", which the model would
+  read as its own words.
 - No button to the provider's own page. The config knows a key's name and server address, no page
   to add credit; the card says to add it with the provider.
 - `provider_retry` counts what the engine's retry settings allow, so the default says "of 6".
