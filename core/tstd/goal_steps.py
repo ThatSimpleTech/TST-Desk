@@ -71,6 +71,7 @@ from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import next_open, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
+from .verdict import NOT_FAILED_TO
 from .work_checks import EDIT_TOOLS, NOT_ENDED, WorkChecks, is_change, took_effect
 
 if TYPE_CHECKING:
@@ -197,6 +198,11 @@ _WORD = re.compile(
     r"(?:(?:\*{1,2}|_{1,2})(?=\s|$))?|$)\s*(.*)$",
     re.IGNORECASE | re.DOTALL,
 )
+#: A written fail needs no mark after it: "Fail because the tests break".
+_FAIL = re.compile(
+    rf"^(fail(?:s|ed)?|falls\s+short)\b{NOT_FAILED_TO}(?![-\w])[\s*_`]*(.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
 _KEEP = re.compile(r"^keep\b\s*[:" + _DASHES + r"]?\s*(.*)$", re.IGNORECASE | re.DOTALL)
 
 _STEP_WORDS: dict[str, GoalAnswer] = {
@@ -228,7 +234,8 @@ def read_answer(text: str, scope: Scope) -> tuple[GoalAnswer, str, bool] | None:
     ``kept`` is a "not closer, keep: <why>" for a step.
     """
     first = next((line for line in text.splitlines() if line.strip()), "")
-    match = _WORD.match(_LEAD.sub("", first, count=1))
+    line = _LEAD.sub("", first, count=1)
+    match = _WORD.match(line) or _FAIL.match(line)
     if match is None:
         return None
     word = " ".join(match.group(1).lower().split())

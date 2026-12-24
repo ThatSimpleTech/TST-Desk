@@ -27,6 +27,9 @@ _MARKS = r"[\s\"'\u2018\u2019\u201c\u201d*_`#>~()\[\]{}]*"
 _NOT = r"(?P<neg>(?:not|no|never|cannot|can't|does\s+not|doesn't|did\s+not|didn't)\s+(?:a\s+)?)?"
 #: An unfilled choice ("pass | fail", "pass or fail") states nothing.
 _CHOICE = r"(?!\s*(?:[|/]|or\b))"
+#: After a fail word: "Failed to find a problem" says what the checker could
+#: not do, so it states no verdict, neither a fail nor a pass.
+NOT_FAILED_TO = r"(?!(?<=failed)\s+to\b)"
 #: Labels that state a verdict when the reply never says "verdict".
 _OTHER_LABELS = (
     "result|status|conclusion|answer|review|overall|outcome|decision|assessment|judgment|judgement"
@@ -83,7 +86,7 @@ def read_verdict(
             # ("Passing this would be a mistake").
             *stated(rf"\A\W*{_NOT}{word}\b{_CHOICE}{_MARKS}(?=[:,.;!\u2013\u2014]|-\s)"),
             # A fail needs no punctuation: "Fail because the tests break".
-            *stated(rf"\A\W*(?P<word>{_alternatives(bad)})\b{_CHOICE}(?![-\w])"),
+            *stated(rf"\A\W*(?P<word>{_alternatives(bad)})\b{_CHOICE}{NOT_FAILED_TO}(?![-\w])"),
         ]
     if not found:
         return None

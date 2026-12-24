@@ -53,6 +53,7 @@ _BY_WORD: dict[str, Verdict] = {
     "doubtful": "doubtful",
     "wrong": "wrong",
     "fail": "wrong",
+    "fails": "wrong",
     "failed": "wrong",
 }
 

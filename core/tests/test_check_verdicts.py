@@ -155,7 +155,15 @@ def test_passing_this_would_be_a_mistake_is_not_a_pass() -> None:
 
 @pytest.mark.parametrize(
     "reply",
-    ["Fail, the footer is missing", "**Failed:** no footer", "Falls short, no footer", "No, bare"],
+    [
+        "Fail, the footer is missing",
+        "**Failed:** no footer",
+        "Falls short, no footer",
+        "No, bare",
+        "Fail because the tests break",
+        "Fails to load on a phone",
+        "Falls short because the footer is missing",
+    ],
 )
 def test_a_goal_item_that_fails_is_reopened(reply: str) -> None:
     assert _goal_item(reply) == "failed"
@@ -183,6 +191,18 @@ def test_a_goal_item_that_fails_is_reopened(reply: str) -> None:
 )
 def test_the_drift_check_reads_its_three_answers(reply: str, result: Result) -> None:
     assert _drift(reply) == result
+
+
+@pytest.mark.parametrize("read", [_review, _workflow, _goal_item])
+def test_what_the_checker_could_not_do_is_no_verdict(read: Callable[[str], Result]) -> None:
+    assert read("Failed to find a problem.") == "not checked"
+    assert read("Failed to open the files, so I looked at the diff.") == "not checked"
+    assert read("Failed: the tests break") == "failed"
+
+
+def test_a_workflow_check_reads_every_form_of_fail() -> None:
+    for word in ("wrong", "fail", "fails", "failed"):
+        assert parse_workflow(f"VERDICT: {word}\nthe last row is lost")[0] == "wrong"
 
 
 def test_a_workflow_check_keeps_the_reviewers_own_doubt() -> None:
