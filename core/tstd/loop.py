@@ -131,6 +131,7 @@ from .plan_mode import with_plan_note
 from .plan_review import carry_for
 from .policy import read_guards, save_approved_imports, with_run_rules
 from .progress_guard import ProgressGuard, ToolNote, polls_running, tool_note
+from .prompt_caching import as_asked, caching
 from .prompt_images import cap_prompt_images, drop_answered_tool_images
 from .protocol import (
     AssistantDelta,
@@ -511,6 +512,7 @@ def _stream_turn(
     *,
     max_tokens: int | None = None,
     extra_body: dict[str, Any] | None = None,
+    cache_prompt: bool = False,
     on_retry: Callable[[ProviderError], None] | None = None,
 ) -> AsyncIterator[StreamChunk | ProviderError]:
     """Open a stream from the provider.
@@ -521,7 +523,8 @@ def _stream_turn(
 
     If *tools* is provided, it is passed as the ``tools`` parameter to
     the chat completion request. *max_tokens* and *extra_body* come
-    from the tier (TD-5008). *on_retry* hears each error the provider
+    from the tier (TD-5008). *cache_prompt* asks for prompt caching
+    (TD-5526): the next step starts with this one. *on_retry* hears each error the provider
     retries (TD-5476).
     """
     request = ChatCompletionRequest(
@@ -531,6 +534,7 @@ def _stream_turn(
         stream=True,
         max_tokens=max_tokens,
         extra_body=extra_body,
+        cache_prompt=cache_prompt,
         on_retry=on_retry,
     )
     return provider.chat_completion_stream(request)
@@ -739,6 +743,7 @@ async def _stream_and_parse(
     on_usage: Callable[[Usage], None] | None = None,
     response_id: str | None = None,
     guard: ReplyGuard | None = None,
+    cache_prompt: bool = False,
     on_retry: Callable[[ProviderError], None] | None = None,
 ) -> StreamResult:
     """Call the provider, stream deltas, and accumulate tool calls.
@@ -812,6 +817,7 @@ async def _stream_and_parse(
             ),
             session.router.fast_extra_body if session.router is not None else None,
         ),
+        cache_prompt=cache_prompt,
         on_retry=on_retry,
     )
     try:
@@ -1073,6 +1079,7 @@ async def _stream_turn_reply(
                 on_usage=_calibration_observer(counter, request, tool_definitions),
                 response_id=response_id,
                 guard=guard,
+                cache_prompt=caching(config, cfg) is True,
                 on_retry=heard,
             )
             await asyncio.gather(*notices)
@@ -2161,6 +2168,7 @@ async def agent_loop(
     providers: dict[tuple[str, str, tuple[float | str | None, ...]], ProviderLike] = {}
 
     async def client_for(tier_cfg: TierConfig) -> ProviderLike:
+        tier_cfg = as_asked(config, tier_cfg)
         key = (
             tier_cfg.base_url,
             resolve_credential_id(tier_cfg) or "",

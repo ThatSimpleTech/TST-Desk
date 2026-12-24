@@ -134,6 +134,7 @@ with the reason under the field. Line endings stay as the file has them.
 | `model_concurrency` | mapping | no limits | How many calls one model server answers at once, across the whole daemon (TD-5269). Omitted in an older user copy means no limit, as before. A new install's `config.yaml` sets `loopback_default: 2` (TD-5282). |
 | `workflow` | mapping | see below | Limits for the `workflow` tool, which runs workers side by side while a session's Ultracode switch is on (TD-5195). Omitted means the defaults: 3 at once, 8 a call. |
 | `model_refresh` | mapping | see below | Refresh every model's prices, windows and slug spelling in the background (TD-5197), while Settings → About → Check online in the background is on. Omitted means on, every 24 hours. |
+| `prompt_caching` | list of rules | the shipped list | Hosts and models that keep a prompt for the next request only when asked to (TD-5526, §2 `prompt_caching`): Claude models on OpenRouter and with a key from Anthropic. TST Desk asks by itself where a rule matches. Set `[]` to never ask. Omitted in an older user copy is filled from the shipped file at load. |
 | `vision_models` | list of name patterns | the shipped list | Model names that take images, for a tier with no `vision` line whose server has not said (TD-5435, §2 `vision_models`). Set `[]` to stop matching names. Omitted in an older user copy is filled from the shipped file at load. |
 | `shell` | mapping | see below | The read-only shell list (TD-5103): commands that run without asking. Omitted in an older user copy means the whole built-in list, on. Config can shrink it or switch it off, never add to it. |
 | `remote` | mapping | see below | Opt-in Tailscale bind. Omitted in an older user copy is filled from the shipped file at load. Empty `bind` is loopback only. |
@@ -1421,6 +1422,48 @@ model_refresh:
   auto: true
   every_hours: 12
 ```
+
+### `prompt_caching`
+
+Every step of a chat sends the whole chat again. Most servers keep what they
+have read and charge a fraction for it the next time, by themselves. Claude
+models do so only when the request asks. Each rule names a host and the
+models on it to ask for (TD-5526); the first that matches a tier counts:
+
+| Key | Type | Default | Effect |
+|---|---|---|---|
+| `host` | string | *required* | The host name in the tier's address, such as `openrouter.ai`. |
+| `models` | list of name patterns | *required* | The models, by name without the `provider/` prefix, ignoring case. `*` and `?` are wildcards. |
+| `api` | `chat`, `responses`, `messages` or unset | unset | The API the caching belongs to. The model is asked through it. Unset is Chat Completions. |
+| `cache_read_share` | float ≥ 0 or unset | unset | What reading a kept token costs, as a share of `input_price`. For a host whose model list has no prices. |
+| `cache_write_share` | float ≥ 0 or unset | unset | The same for storing one. |
+
+Where a rule matches, the steps of a chat and of its helpers go out with
+`"cache_control": {"type": "ephemeral"}`, and the host then reads back
+everything up to the last step. Storing costs a little more than plain input,
+so calls that nothing follows (the setup test, a summary, the after-write
+review) do not ask. A `cache_control` of your own in the tier's `extra_body`
+is sent instead, for example with `ttl: 1h`.
+
+Anthropic's Chat Completions endpoint has no caching, so the shipped rules for
+`api.anthropic.com` ask those models through Anthropic's own Messages API
+(§3.6). The shares fill in the two cache prices when a model is added and when
+its card is refreshed, if the host lists none and the entry has none of its
+own.
+
+To turn it off for one model, use the **Prompt caching** switch in Settings →
+Model, or `prompt_cache: false` on its tiers. A gateway of your own that
+passes the marker on takes a rule here:
+
+<!-- verify: model -->
+```yaml
+prompt_caching:
+  - host: gateway.example.com
+    models: [claude-*]
+```
+
+Your list replaces the shipped one, so repeat the shipped rules you still
+need.
 
 ### `vision_models`
 
@@ -3091,13 +3134,14 @@ for a session with the `set_tier` message.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `slug` | string, non-empty | none | The model identifier sent as `model` on every request. Optional **only** when `base_url` is on loopback — see §3.4. `slug:` with no value means the same as leaving it out; `slug: ""` is an error. |
-| `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`, or to `{base_url}/responses` for a model that needs that API (`api`, below). A credential `base_url` wins (TD-1718). |
-| `api` | `chat`, `responses` or unset | unset | Which API the model is asked through (TD-5517). `chat` is Chat Completions, `responses` is OpenAI's Responses API. Unset starts on Chat Completions and moves to the Responses API when the server refuses a request and names it, as OpenAI does for tools on its current models; see §3.6. Set it to skip that first refusal, or to `chat` to never move. |
+| `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`, or to `{base_url}/responses` or `{base_url}/messages` for a model that needs that API (`api`, below). A credential `base_url` wins (TD-1718). |
+| `api` | `chat`, `responses`, `messages` or unset | unset | Which API the model is asked through (TD-5517). `chat` is Chat Completions, `responses` is OpenAI's Responses API, `messages` is Anthropic's Messages API (TD-5526). Unset takes the API of the `prompt_caching` rule that matches the model, if there is one (§2). Otherwise it starts on Chat Completions and moves to the Responses API when the server refuses a request and names it, as OpenAI does for tools on its current models; see §3.6. Set it to skip that first refusal, or to `chat` to never move. |
 | `credential` | string | none | Named key from `credentials`. A bound id is sent even on loopback, and that key's host is used when set. Unbound loopback sends no key. Unbound remote sends the `openrouter` key only when its `base_url` is that key's own host; any other host gets no key and keeps its own URL (DOCS2-05). |
 | `input_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens that were not served from cache. |
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
 | `cache_read_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens served from cache. |
-| `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh does not fill it in; set it by hand from the provider's price list. |
+| `cache_write_price` | float ≥ 0 | unset | Dollars per **million** prompt tokens the provider stores in its cache on a call, when it charges more for those than `input_price` (1.25 times input on Anthropic models). Counted from the response's `prompt_tokens_details.cache_write_tokens`. Unset charges them at `input_price`, which is what the meter did before this key existed (TD-5280). The model-card refresh fills it in when the host's list has it, or a `prompt_caching` rule knows it and the entry has none (TD-5526). |
+| `prompt_cache` | bool | `true` | Ask for prompt caching where a `prompt_caching` rule matches the model (TD-5526, §2). `false` stops asking; a model on Anthropic's own server is then asked through Chat Completions. Settings' **Prompt caching** switch writes it. No effect on a model without a rule. |
 | `context_window` | int > 0 | *required* | The compaction budget — see below. For a model added from Ollama, the walkthrough's test writes the window Ollama reports for it. |
 | `max_output_tokens` | int > 0 | *required* | Sent as `max_tokens` on the tier's requests, and the answer reservation subtracted from `context_window` — see below. A turn's reply that spends all of it thinking, or stops inside a tool call, is asked once more with a larger cap, and a larger cap that worked is where the session's later calls to that model start; see "A reply that spends the whole cap thinking" below (TD-5233, TD-5461). |
 | `vision` | bool or unset | unset | Whether PNG/JPEG/GIF/WebP attachments are accepted on user turns routed to this tier (TD-4705), and whether `fs_read` returns an image file, or PDF page images on request, as an image the model sees (TD-5130). `true` or `false` always wins. Unset follows the model (TD-5435): on when its server's model list says it takes images, otherwise when its name matches `vision_models`, otherwise off — see §2 `vision_models`. Set `true` for a model that reads images but neither says so; set `false` to keep images away from one that does. |
@@ -3317,7 +3361,8 @@ also runs by itself at start and every day (`model_refresh`, §2). From that mod
 |---|---|---|
 | `pricing.prompt` | `input_price` | dollars per token, written per million |
 | `pricing.completion` | `output_price` | dollars per token, written per million |
-| `pricing.input_cache_read` | `cache_read_price` | left alone when the card has none |
+| `pricing.input_cache_read` | `cache_read_price` | left alone when the card has none, unless a `prompt_caching` rule knows it and the entry has no price of its own |
+| `pricing.input_cache_write` | `cache_write_price` | the same |
 | `context_length` | `context_window` | the model's ceiling: only when the server is not on this computer |
 | served window: vLLM `max_model_len`, llama.cpp `meta.n_ctx`, a LiteLLM gateway's `/model/info` `max_input_tokens` | `context_window` | what the server was started with: taken wherever the server runs, and wins over `context_length` (TD-5189) |
 | `top_provider.max_completion_tokens` | `max_output_tokens` | a ceiling: only ever lowers the stored value, never raises it |
@@ -3661,6 +3706,15 @@ applies there too, in that API's own words: `reasoning_effort` becomes `reasonin
 `reasoning: {summary: auto}` asks for a readable summary of the thinking. A server that repeats
 the advice but has no `/responses` gets the request on Chat Completions without the setting it
 refused.
+
+**Claude models with a key from Anthropic.** Anthropic's Chat Completions endpoint has no prompt
+caching, so a `prompt_caching` rule (§2) sends these models to `/v1/messages`, their Messages API
+(TD-5526). `api: chat` in the entry, or `prompt_cache: false`, keeps them on Chat Completions.
+`extra_body` applies here too, in that API's own words: `reasoning_effort` becomes
+`output_config.effort`, and `thinking: {type: adaptive, display: summarized}` asks for a readable
+summary of the thinking. The sealed thinking goes back to the model between tool steps. It is only
+valid after the exact instructions, tools and messages it was written for, so once any of those has
+changed, by a summary for example, it is left out.
 
 **Verdict calls (`verdict_extra_body`).** The tool-call classifier, DoD polls and judgment calls
 that run on the worker ask for a one-word answer in 8 tokens (TD-5012). On a reasoning model

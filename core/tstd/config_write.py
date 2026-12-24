@@ -715,6 +715,8 @@ def save_model_preset(
     max_output_tokens: int,
     input_price: float = 0.0,
     output_price: float = 0.0,
+    cache_read_price: float | None = None,
+    cache_write_price: float | None = None,
     reasoning_effort: bool = True,
     path: Path | None = None,
 ) -> Path:
@@ -755,13 +757,17 @@ def save_model_preset(
     ]
     if credential is not None:
         tier_lines.append(f"      credential: {json.dumps(credential)}")
+    # Unknown: a cached token costs what any other does.
+    cached = input_price if cache_read_price is None else cache_read_price
     tier_lines += [
         f"      input_price: {float(input_price)!r}",
         f"      output_price: {float(output_price)!r}",
-        f"      cache_read_price: {float(input_price)!r}",
+        f"      cache_read_price: {float(cached)!r}",
         f"      context_window: {int(context_window)}",
         f"      max_output_tokens: {int(max_output_tokens)}",
     ]
+    if cache_write_price is not None:
+        tier_lines.append(f"      cache_write_price: {float(cache_write_price)!r}")
     if reasoning_effort:
         tier_lines.append("      reasoning_effort: true")
     block = [

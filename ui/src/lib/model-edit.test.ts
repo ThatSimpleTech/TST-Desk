@@ -38,6 +38,7 @@ import {
 	saveSlug,
 	saveTierCredential,
 	selectedCredential,
+	setPromptCache,
 	settings,
 	startSettings,
 } from "./settings.svelte.js";
@@ -245,5 +246,56 @@ describe("Settings → Model", () => {
 		emit(setupState({ presets: ["api"], preset_labels: { api: "Hosted" }, preset_engines: {} }));
 		const root = open();
 		expect(root.querySelector('select[aria-label="Model to edit"]')).toBeNull();
+	});
+});
+
+describe("the prompt caching switch (TD-5526)", () => {
+	const cards = {
+		brain: { ...CARD, prompt_cache: true },
+		worker: { ...CARD, prompt_cache: false },
+		validator: { ...CARD, prompt_cache: null },
+	};
+
+	function show(): void {
+		component = mount(SettingsModels, { target: document.body });
+		flushSync();
+	}
+
+	function switchOf(role: string): HTMLInputElement | null {
+		return document.querySelector(`input[aria-label="${role} prompt caching"]`);
+	}
+
+	it("shows for the roles that have it, as the daemon says it stands", () => {
+		emit(setupState({ tier_cards: cards }));
+		show();
+		expect(switchOf("Brain")?.checked).toBe(true);
+		expect(switchOf("Worker")?.checked).toBe(false);
+		// Nothing to ask for, or an older daemon that does not say.
+		expect(switchOf("Validator")).toBeNull();
+		emit(setupState());
+		expect(switchOf("Brain")).toBeNull();
+	});
+
+	it("saves on the role of the model being edited, and waits for the answer", () => {
+		chooseEditPreset("local");
+		emit({ ...LOCAL_ROLES, tier_cards: cards } as unknown as DaemonEventUnion);
+		show();
+		mocks.sent = [];
+		switchOf("Brain")?.click();
+		flushSync();
+		expect(mocks.sent).toEqual([
+			{ type: "set_prompt_cache", preset: "local", tier: "brain", on: false },
+		]);
+		expect(switchOf("Brain")?.disabled).toBe(true);
+		emit(setupState());
+		expect(switchOf("Brain")?.disabled).toBe(false);
+	});
+
+	it("is not left greyed out by a refusal", () => {
+		emit(setupState({ tier_cards: cards }));
+		setPromptCache("worker", true);
+		expect(settings.savingPromptCacheTier).toBe("worker");
+		emit({ type: "error", seq: 0, code: "bad_request", message: "no" } as DaemonEventUnion);
+		expect(settings.savingPromptCacheTier).toBeNull();
 	});
 });

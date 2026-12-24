@@ -18,8 +18,9 @@ from typing import TYPE_CHECKING, Any, Literal, Protocol
 if TYPE_CHECKING:
     from .provider import ChatCompletionRequest, ChatCompletionResponse, StreamChunk
 
-#: ``chat`` is Chat Completions. The words of a model entry's ``api`` key.
-ModelApi = Literal["chat", "responses"]
+#: Chat Completions, OpenAI's Responses API, Anthropic's Messages API. The
+#: words of a model entry's ``api`` key.
+ModelApi = Literal["chat", "responses", "messages"]
 
 #: The ``type`` of the one entry on ``ChatMessage.reasoning_details`` that
 #: holds an API's own items for the next request. Not OpenRouter's array:
@@ -33,6 +34,8 @@ _CALL_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _STATUS = {
     "invalid_prompt": 400,
     "invalid_request_error": 400,
+    # Not an error to the API that ends a reply with it, but no answer either.
+    "refusal": 400,
     "authentication_error": 401,
     "billing_error": 402,
     "permission_error": 403,
@@ -71,7 +74,7 @@ class Wire(Protocol):
 
     path: str
 
-    def headers(self, bearer: dict[str, str], api_key: str | None) -> dict[str, str]:
+    def headers(self, bearer: dict[str, str]) -> dict[str, str]:
         """The request headers; *bearer* are the ones Chat Completions takes."""
         ...
 
@@ -94,9 +97,15 @@ def wire_for(api: ModelApi) -> Wire:
     # Here, not at the top: each of them builds on provider.py, which asks
     # this module for them.
     from .wire_chat import ChatWire
+    from .wire_messages import MessagesWire
     from .wire_responses import ResponsesWire
 
-    return ResponsesWire() if api == "responses" else ChatWire()
+    wires: dict[ModelApi, type[Wire]] = {
+        "chat": ChatWire,
+        "responses": ResponsesWire,
+        "messages": MessagesWire,
+    }
+    return wires[api]()
 
 
 def error_event(error: dict[str, Any]) -> tuple[str, int]:

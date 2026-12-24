@@ -119,7 +119,7 @@ RESPONSES_USAGE = {
 }
 
 
-def chat_reply(call: Call, text: str) -> Reply | Events:
+def chat_reply(call: Call, text: str, usage: dict[str, Any] = USAGE) -> Reply | Events:
     """*text* as a Chat Completions server answers, streamed when asked to."""
     if not call.body.get("stream"):
         choice = {
@@ -127,12 +127,12 @@ def chat_reply(call: Call, text: str) -> Reply | Events:
             "message": {"role": "assistant", "content": text},
             "finish_reason": "stop",
         }
-        return Reply({"id": "c1", "model": "m", "choices": [choice], "usage": USAGE})
+        return Reply({"id": "c1", "model": "m", "choices": [choice], "usage": usage})
     return Events(
         (
             {"id": "c1", "choices": [{"index": 0, "delta": {"content": text}}]},
             {"id": "c1", "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
-            {"id": "c1", "choices": [], "usage": USAGE},
+            {"id": "c1", "choices": [], "usage": usage},
             "[DONE]",
         )
     )
@@ -211,3 +211,106 @@ def responses_reply(call: Call, *output: dict[str, Any], **over: Any) -> Reply |
         events.append({"type": "response.output_item.done", "output_index": index, "item": item})
     events.append({"type": f"response.{done['status']}", "response": done})
     return Events([{**event, "sequence_number": n} for n, event in enumerate(events)])
+
+
+# ── Anthropic's Messages API ─────────────────────────────────────────────
+
+MESSAGES_USAGE = {
+    "input_tokens": 15,
+    "cache_creation_input_tokens": 5,
+    "cache_read_input_tokens": 30,
+    "output_tokens": 7,
+}
+
+
+def thinking_block(text: str = "", signature: str = "c2VhbGVk") -> dict[str, Any]:
+    """A thinking block; the text is empty unless a summary was asked for."""
+    return {"type": "thinking", "thinking": text, "signature": signature}
+
+
+def text_block(text: str) -> dict[str, Any]:
+    return {"type": "text", "text": text}
+
+
+def tool_block(ident: str, name: str, given: dict[str, Any]) -> dict[str, Any]:
+    return {"type": "tool_use", "id": ident, "name": name, "input": given}
+
+
+def messages_reply(
+    call: Call,
+    *content: dict[str, Any],
+    stop_reason: str = "end_turn",
+    usage: dict[str, Any] = MESSAGES_USAGE,
+    **over: Any,
+) -> Reply | Events:
+    """*content* as the Messages API answers, streamed when asked to."""
+    whole = {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": call.body.get("model"),
+        "content": list(content),
+        "stop_reason": stop_reason,
+        "stop_sequence": None,
+        "usage": usage,
+        **over,
+    }
+    if not call.body.get("stream"):
+        return Reply(whole)
+    begun = {**whole, "content": [], "stop_reason": None, "usage": {**usage, "output_tokens": 1}}
+    events: list[dict[str, Any]] = [{"type": "message_start", "message": begun}, {"type": "ping"}]
+    for index, block in enumerate(content):
+        opened, deltas = _opened(block)
+        events.append({"type": "content_block_start", "index": index, "content_block": opened})
+        for delta in deltas:
+            events.append({"type": "content_block_delta", "index": index, "delta": delta})
+        events.append({"type": "content_block_stop", "index": index})
+    ending = {"stop_reason": stop_reason, "stop_sequence": None, **over}
+    total = {"output_tokens": usage["output_tokens"]}
+    events.append({"type": "message_delta", "delta": ending, "usage": total})
+    events.append({"type": "message_stop"})
+    return Events(events)
+
+
+def _opened(block: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """*block* as a stream opens it, and the deltas that fill it."""
+    if block["type"] == "text":
+        text = block["text"]
+        pieces = [{"type": "text_delta", "text": part} for part in (text[:3], text[3:])]
+        return {**block, "text": ""}, pieces
+    if block["type"] == "thinking":
+        shown = [{"type": "thinking_delta", "thinking": block["thinking"]}]
+        sealed = [{"type": "signature_delta", "signature": block["signature"]}]
+        return {**block, "thinking": "", "signature": ""}, [*shown, *sealed]
+    if block["type"] == "tool_use":
+        given = json.dumps(block["input"]) if block["input"] else ""
+        parts = ["", given[:5], given[5:]] if given else [""]
+        pieces = [{"type": "input_json_delta", "partial_json": part} for part in parts]
+        return {**block, "input": {}}, pieces
+    return block, []
+
+
+class PromptCache:
+    """What a server that caches on request has kept, counted in characters.
+
+    A prompt is kept up to its last block, and only when the request has the
+    marker. One without it reads nothing either.
+    """
+
+    def __init__(self) -> None:
+        self._kept: list[list[str]] = []
+
+    def split(self, body: dict[str, Any]) -> tuple[int, int, int]:
+        """The sizes of what is read back, newly kept, and neither."""
+        blocks = [json.dumps(part) for part in (*body.get("tools", ()), body.get("system"))]
+        for message in body["messages"]:
+            content = message.get("content")
+            parts = content if isinstance(content, list) else [message]
+            blocks += [json.dumps([message["role"], part]) for part in parts]
+        size = sum(map(len, blocks))
+        if body.get("cache_control") != {"type": "ephemeral"}:
+            return 0, 0, size
+        known = [kept for kept in self._kept if blocks[: len(kept)] == kept]
+        read = sum(map(len, max(known, key=len, default=[])))
+        self._kept.append(blocks)
+        return read, size - read, 0

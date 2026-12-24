@@ -46,8 +46,8 @@ _CONTENT = frozenset({"model", "messages", "input", "instructions", "system", "t
 _PLAIN = frozenset({"temperature"})
 
 #: A server that names what the setting asks for instead of the setting.
-_NO_THINKING = re.compile(r"\bnot support (?:thinking|reasoning)\b", re.IGNORECASE)
-_THINKING_SETTINGS = ("reasoning_effort", "reasoning.effort", "think")
+_NO_THINKING = re.compile(r"\bnot support (?:the )?(?:thinking|reasoning|effort)\b", re.IGNORECASE)
+_THINKING_SETTINGS = ("reasoning_effort", "reasoning.effort", "output_config.effort", "think")
 
 # ``"loc": ["body", "top_k"]`` in JSON, or the Python tuple some servers quote.
 _LOC = re.compile(r"""['"]loc['"]\s*:\s*[\[(]\s*['"]body['"]((?:\s*,\s*['"]\w+['"])+)""")
@@ -314,6 +314,10 @@ def _named(error: ProviderError, settings: Iterable[str]) -> str | None:
     leading = _LEADING_PATH.match(error.message)
     if leading is not None and leading.group(1) in _CONTENT:
         return None
+    if leading is not None and leading.group(1) in settings:
+        # "reasoning: Extra inputs are not permitted": one word, no quotes.
+        path = leading.group().strip().removesuffix(":")
+        return path if path in settings else leading.group(1)
     mentions = [
         (found.start(), -len(setting), setting)
         for setting in settings

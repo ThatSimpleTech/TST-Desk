@@ -16,7 +16,7 @@ from .wires import Reader
 class ChatWire:
     path = "/chat/completions"
 
-    def headers(self, bearer: dict[str, str], api_key: str | None) -> dict[str, str]:
+    def headers(self, bearer: dict[str, str]) -> dict[str, str]:
         return bearer
 
     def body(self, request: ChatCompletionRequest, server: str, *, stream: bool) -> dict[str, Any]:

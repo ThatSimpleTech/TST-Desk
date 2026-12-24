@@ -6,6 +6,7 @@
 		splitSharedRole,
 		saveTierCredential,
 		setBrainEveryMessage,
+		setPromptCache,
 		selectedCredential,
 		credentialHost,
 		closeSettings,
@@ -224,6 +225,25 @@
 						}}
 					/>
 				</label>
+				{#if typeof roles.cards[tier].prompt_cache === "boolean"}
+					<label class="field">
+						<span class="field-name">Prompt caching</span>
+						<input
+							type="checkbox"
+							role="switch"
+							aria-label={`${ROLE[tier].name} prompt caching`}
+							aria-describedby={`${uid}-${tier}-cache`}
+							aria-checked={roles.cards[tier].prompt_cache}
+							checked={roles.cards[tier].prompt_cache}
+							disabled={settings.savingPromptCacheTier === tier || managed(tier)}
+							onchange={(e) => setPromptCache(tier, e.currentTarget.checked)}
+						/>
+					</label>
+					<p class="hint role" id={`${uid}-${tier}-cache`}>
+						The provider keeps the chat so far and charges less to read it again. A change applies
+						to new chats.
+					</p>
+				{/if}
 				{#if (roles.cards[tier].shared_with ?? []).length > 0}
 					<p class="hint role shared">
 						Shared with {(roles.cards[tier].shared_with ?? []).join(", ")}.

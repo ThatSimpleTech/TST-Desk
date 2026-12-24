@@ -317,6 +317,10 @@ class TierConfig(BaseModel):
     # Which API this model is asked through (TD-5517). None: Chat
     # Completions, until the server refuses it and names another one.
     api: ModelApi | None = None
+    # Prompt caching for a model that has it only on request (TD-5526), by
+    # the first ``prompt_caching`` rule that fits. Without one this does
+    # nothing: most servers cache by themselves.
+    prompt_cache: bool = True
     # When true, the picker's effort level goes out as ``reasoning_effort``
     # on this tier's requests. Turn it on only for a gateway or provider
     # that supports the field, so a server that rejects unknown fields
@@ -754,6 +758,23 @@ class LocalServerConfig(BaseModel):
                 "local_servers base_url must be a loopback or private LAN/Tailscale http(s) URL"
             )
         return url
+
+
+class PromptCachingRule(BaseModel):
+    """Models on one host that keep a prompt only when asked to (TD-5526)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = Field(min_length=1)
+    # Patterns as in ``vision_models``.
+    models: list[Annotated[str, Field(min_length=1)]] = Field(min_length=1)
+    # The API the marker belongs to, when it is not Chat Completions. A
+    # model this rule fits is asked through it.
+    api: ModelApi | None = None
+    # What reading and storing cost as a share of the input price, for a
+    # host whose model list has no prices for them.
+    cache_read_share: float | None = Field(default=None, ge=0)
+    cache_write_share: float | None = Field(default=None, ge=0)
 
 
 class ProjectContextConfig(BaseModel):
@@ -2181,6 +2202,10 @@ class ModelConfig(BaseModel):
     # host has not said (TD-5435). fnmatch patterns. The shipped list is in
     # config.yaml; the loader fills it into older copies.
     vision_models: list[Annotated[str, Field(min_length=1)]] = Field(default_factory=list)
+    # Where a request has to ask for prompt caching (TD-5526); the first
+    # rule that fits counts. The shipped list is in config.yaml; the loader
+    # fills it into older copies.
+    prompt_caching: list[PromptCachingRule] = Field(default_factory=list)
     shell: ShellConfig = Field(default_factory=ShellConfig)
     sandbox: SandboxDefaults = Field(default_factory=SandboxDefaults)
     provider_retry: ProviderRetryConfig = Field(default_factory=ProviderRetryConfig)
@@ -2238,6 +2263,8 @@ class ModelConfig(BaseModel):
                 data = {**data, "local_servers": []}
             if data.get("vision_models") is None and "vision_models" in data:
                 data = {**data, "vision_models": []}
+            if data.get("prompt_caching") is None and "prompt_caching" in data:
+                data = {**data, "prompt_caching": []}
         return data
 
     @model_validator(mode="after")
@@ -2576,6 +2603,7 @@ FILLED_FROM_SHIPPED: tuple[str, ...] = (
     "credentials",
     "local_servers",
     "vision_models",
+    "prompt_caching",
 )
 
 

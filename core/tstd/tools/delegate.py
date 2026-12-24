@@ -55,6 +55,7 @@ from ..output_cap import (
     stub_call,
 )
 from ..policy import ApprovalOutcome
+from ..prompt_caching import caching
 from ..prompt_images import cap_prompt_images, drop_answered_tool_images
 from ..protocol import ApprovalWorker, WorkerStep
 from ..provider import (
@@ -738,6 +739,7 @@ async def _child_loop(
             tools=tool_defs or None,
             max_tokens=worker_cfg.max_output_tokens,
             extra_body=extra_body,
+            cache_prompt=caching(runtime.config, worker_cfg) is True,
         )
         resp = await unless_stopped(
             helper_reply(provider, request, runtime.config.provider_retry, session_id=parent.id),

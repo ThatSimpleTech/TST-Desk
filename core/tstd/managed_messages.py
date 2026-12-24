@@ -43,7 +43,8 @@ def _keys(msg: p.ClientMessage) -> list[str]:
         | p.SplitSharedRole
         | p.SetTierCredential
         | p.RefreshModelCards
-        | p.SetTierContextWindow,
+        | p.SetTierContextWindow
+        | p.SetPromptCache,
     ):
         tier = getattr(msg, "tier", None)
         return [f"presets.{msg.preset}.{tier}" if tier else f"presets.{msg.preset}"]

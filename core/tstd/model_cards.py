@@ -47,6 +47,7 @@ from .config import (
     TIER_NAMES,
     ConfigError,
     ModelConfig,
+    PromptCachingRule,
     TierConfig,
     is_loopback_url,
     resolve_base_url,
@@ -56,6 +57,7 @@ from .key_hosts import key_refusal
 from .keychain import KeychainError
 from .model_setup import default_max_output, list_endpoint_models
 from .model_vision import process_vision_store
+from .prompt_caching import cache_prices, find_rule
 from .protocol import EndpointModel, EndpointModels
 
 CardStatus = Literal["ok", "not_listed", "no_pricing", "fetch_failed", "no_slug", "write_failed"]
@@ -93,7 +95,13 @@ class CardResult:
     values: CardValues = field(default_factory=dict)
 
 
-def card_values(tier: TierConfig, card: EndpointModel, *, loopback: bool) -> CardValues:
+def card_values(
+    tier: TierConfig,
+    card: EndpointModel,
+    *,
+    loopback: bool,
+    rule: PromptCachingRule | None = None,
+) -> CardValues:
     """The config values *card* sets for *tier*. A field the card lacks is absent.
 
     ``context_window`` comes from the card only off loopback. The card's
@@ -104,14 +112,19 @@ def card_values(tier: TierConfig, card: EndpointModel, *, loopback: bool) -> Car
     cannot cover, so copying a 900k ceiling would cost every turn. It is also
     taken only when smaller than the context length and the window the tier
     will have, so window minus output reservation stays positive.
+
+    *rule* is the model's ``prompt_caching`` rule: where the card has no
+    cache prices, its shares of the input price stand in (TD-5526).
     """
-    values: CardValues = {}
+    values: CardValues = {**_cache_shares(tier, card, rule)}
     if card.input_price is not None:
         values["input_price"] = card.input_price
     if card.output_price is not None:
         values["output_price"] = card.output_price
     if card.cache_read_price is not None:
         values["cache_read_price"] = card.cache_read_price
+    if card.cache_write_price is not None:
+        values["cache_write_price"] = card.cache_write_price
     window = tier.context_window
     # TD-5189: a served window is taken on loopback too; a ceiling is not.
     taken = card.served_window if loopback else card.context_window
@@ -140,6 +153,23 @@ def card_values(tier: TierConfig, card: EndpointModel, *, loopback: bool) -> Car
     if reply * 2 >= window:
         values["max_output_tokens"] = default_max_output(int(window))
     return values
+
+
+def _cache_shares(
+    tier: TierConfig, card: EndpointModel, rule: PromptCachingRule | None
+) -> dict[str, float]:
+    """Cache prices by *rule*, for the ones nobody has set.
+
+    Add a model writes the input price, or 0 when it knows none, as the
+    price of a cached token. Any other number is the person's own.
+    """
+    price = tier.input_price if card.input_price is None else card.input_price
+    shares = cache_prices(rule, price) if price else {}
+    if tier.cache_read_price not in (0, tier.input_price):
+        shares.pop("cache_read_price", None)
+    if tier.cache_write_price is not None:
+        shares.pop("cache_write_price", None)
+    return shares
 
 
 def changed_values(tier: TierConfig, values: CardValues) -> CardValues:
@@ -172,7 +202,12 @@ def targets(config: ModelConfig, preset: str, tier: str | None = None) -> list[C
     return found
 
 
-def match(target: CardTarget, host: str, listing: EndpointModels) -> CardResult:
+def match(
+    target: CardTarget,
+    host: str,
+    listing: EndpointModels,
+    rule: PromptCachingRule | None = None,
+) -> CardResult:
     """Turn one host's list into the result for *target*."""
     slug = target.config.slug
     if slug is None:
@@ -182,7 +217,7 @@ def match(target: CardTarget, host: str, listing: EndpointModels) -> CardResult:
     card = _listed(listing, slug)
     if card is None:
         return CardResult(target, "not_listed", host, f"{host} does not list {slug}.")
-    values = card_values(target.config, card, loopback=is_loopback_url(host))
+    values = card_values(target.config, card, loopback=is_loopback_url(host), rule=rule)
     if card.id != slug:
         # TD-5197: the same model typed with other capitals. The host's own
         # spelling goes back into config, so the request names it exactly.
@@ -236,7 +271,8 @@ async def refresh_cards(
         if key not in listings:
             listings[key] = await _fetch(config, host, credential, read_key, client)
             process_vision_store().learn(host, listings[key].models, forget_silent=forget_silent)
-        result = match(target, host, listings[key])
+        rule = find_rule(config, host, target.config.slug)
+        result = match(target, host, listings[key], rule)
         _note_missing(host, target.config.slug, result.status)
         results.append(result)
     await process_vision_store().save()

@@ -20,12 +20,12 @@ from .provider import (
     ChatMessage,
     Delta,
     DeltaToolCall,
-    FunctionCall,
     MessageContent,
     StreamChunk,
     ToolCall,
     Usage,
     content_as_text,
+    folded,
     reported_cost,
 )
 from .wires import Reader, call_id, carried, carried_back, error_event
@@ -40,7 +40,7 @@ _FINISH = {"max_output_tokens": "length"}
 class ResponsesWire:
     path = "/responses"
 
-    def headers(self, bearer: dict[str, str], api_key: str | None) -> dict[str, str]:
+    def headers(self, bearer: dict[str, str]) -> dict[str, str]:
         return bearer
 
     def body(self, request: ChatCompletionRequest, server: str, *, stream: bool) -> dict[str, Any]:
@@ -92,29 +92,7 @@ class ResponsesWire:
         self, data: dict[str, Any], request: ChatCompletionRequest, server: str
     ) -> ChatCompletionResponse:
         chunks = _ResponsesReader(request, server).finish(data)
-        parts = [part for chunk in chunks for part in chunk.delta.tool_calls or ()]
-        last = chunks[-1]
-        return ChatCompletionResponse(
-            id=last.id,
-            model=str(data.get("model") or request.model),
-            message=ChatMessage(
-                role="assistant",
-                content="".join(chunk.delta.content or "" for chunk in chunks) or None,
-                tool_calls=[
-                    ToolCall(
-                        id=part.id or "",
-                        function=FunctionCall(
-                            name=part.function_name or "", arguments=part.function_arguments or ""
-                        ),
-                    )
-                    for part in parts
-                ]
-                or None,
-                reasoning_details=last.delta.reasoning_details,
-            ),
-            finish_reason=last.finish_reason,
-            usage=last.usage,
-        )
+        return folded(chunks, str(data.get("model") or request.model))
 
     def reader(self, request: ChatCompletionRequest, server: str) -> Reader:
         return _ResponsesReader(request, server)

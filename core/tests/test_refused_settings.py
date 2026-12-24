@@ -413,6 +413,12 @@ _WORDINGS: list[tuple[str, Refuse, dict[str, Any], set[str]]] = [
         {"max_tokens", "temperature"},
     ),
     (
+        "a message that opens with the setting's name",
+        _when("reasoning", _refusal("reasoning: Extra inputs are not permitted")),
+        {"extra_body": {"reasoning": {"effort": "low"}}},
+        {"max_tokens", "temperature"},
+    ),
+    (
         "one key inside a setting",
         _nested,
         {"extra_body": {"reasoning": {"effort": "low", "exclude": True}}},

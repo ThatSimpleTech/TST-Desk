@@ -101,14 +101,19 @@ def vision_key(base_url: str, slug: str) -> VisionKey:
     return (base_key(base_url), slug.strip().casefold())
 
 
-def name_takes_images(slug: str, patterns: Sequence[str]) -> bool:
-    """Whether *slug*'s model name matches one of *patterns* (``vision_models``).
+def name_matches(slug: str, patterns: Sequence[str]) -> bool:
+    """Whether *slug*'s model name matches one of *patterns*.
 
     The name is the part after the last ``/`` (``openai/gpt-4o`` is
     ``gpt-4o``), compared without regard to case.
     """
     name = slug.strip().casefold().rsplit("/", 1)[-1]
     return any(fnmatchcase(name, pattern.strip().casefold()) for pattern in patterns)
+
+
+def name_takes_images(slug: str, patterns: Sequence[str]) -> bool:
+    """Whether *slug* is one of the models *patterns* (``vision_models``) say take images."""
+    return name_matches(slug, patterns)
 
 
 class VisionStore:

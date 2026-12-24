@@ -16,7 +16,14 @@ import json
 import math
 import random
 import re
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Sequence,
+)
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from email.utils import parsedate_to_datetime
@@ -422,6 +429,11 @@ def wire_messages(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     return out
 
 
+#: Asks for the whole prompt to be kept, up to its last block (TD-5526).
+#: OpenRouter and Anthropic's own API take the same field.
+CACHE_CONTROL = {"type": "ephemeral"}
+
+
 @dataclass
 class ChatCompletionRequest:
     """A chat completion request to the OpenAI-compatible API."""
@@ -448,6 +460,11 @@ class ChatCompletionRequest:
     # server's slots (TD-5269) and False as it leaves it, so a caller with
     # a time limit of its own can leave the wait out of it (TD-5512).
     on_line: Callable[[bool], None] | None = field(default=None, compare=False, repr=False)
+    # The next request starts with this one's messages, and its model keeps
+    # a prompt only when asked to (TD-5526, prompt_caching.py). Off for a
+    # one-off call: storing costs more than plain input, and nothing would
+    # read it back.
+    cache_prompt: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize to the OpenAI-compatible JSON request body."""
@@ -477,6 +494,8 @@ class ChatCompletionRequest:
             # set, such as the classifier's temperature 0.0, wins.
             for key, value in self.extra_body.items():
                 d.setdefault(key, value)
+        if self.cache_prompt:
+            d.setdefault("cache_control", dict(CACHE_CONTROL))
         return d
 
     def sent_messages(self) -> list[ChatMessage]:
@@ -1038,17 +1057,37 @@ async def collect_stream(
     reply: some servers leave the finish reason off and send ``[DONE]``,
     and :class:`ProviderClient` reports a body that ends with neither.
     """
+    chunks: list[StreamChunk] = []
+    async for item in stream:
+        if isinstance(item, ProviderError):
+            return item
+        chunks.append(item)
+    if not chunks:
+        return ProviderError(
+            code="empty_stream",
+            message="The provider closed the stream without sending anything.",
+            retryable=False,
+        )
+    reply = folded(chunks, model)
+    if reply.finish_reason is None and needs_finish:
+        return ProviderError(
+            code="stream_interrupted",
+            message="The stream ended before the answer finished; the partial "
+            "answer was discarded.",
+            retryable=False,
+        )
+    return reply
+
+
+def folded(chunks: Iterable[StreamChunk], model: str) -> ChatCompletionResponse:
+    """A reply's chunks as one response."""
     response_id = ""
     content: list[str] = []
     details: list[dict[str, Any]] = []
     calls: dict[int, dict[str, str]] = {}
     finish_reason: str | None = None
     usage: Usage | None = None
-    saw_chunk = False
-    async for item in stream:
-        if isinstance(item, ProviderError):
-            return item
-        saw_chunk = True
+    for item in chunks:
         response_id = response_id or item.id
         delta = item.delta
         if delta.content:
@@ -1067,19 +1106,6 @@ async def collect_stream(
             usage = item.usage
         if item.finish_reason:
             finish_reason = item.finish_reason
-    if not saw_chunk:
-        return ProviderError(
-            code="empty_stream",
-            message="The provider closed the stream without sending anything.",
-            retryable=False,
-        )
-    if finish_reason is None and needs_finish:
-        return ProviderError(
-            code="stream_interrupted",
-            message="The stream ended before the answer finished; the partial "
-            "answer was discarded.",
-            retryable=False,
-        )
     tool_calls = [
         ToolCall(id=c["id"], function=FunctionCall(name=c["name"], arguments=c["arguments"]))
         for _, c in sorted(calls.items())
@@ -1121,6 +1147,8 @@ _OVERFLOW_PHRASES: tuple[str, ...] = (
     "context_length_exceeded",
     "contextwindowexceedederror",
     "prompt is too long",
+    # Anthropic: "input length and `max_tokens` exceed context limit" (TD-5526).
+    "exceed context limit",
     # llama.cpp: "request (N tokens) exceeds the available context size" (TD-5177).
     "exceeds the available context size",
     "exceed_context_size_error",
@@ -1411,7 +1439,7 @@ class ProviderClient:
                     response = await self._client.post(
                         f"{self.base_url}{wire.path}",
                         json=call.body,
-                        headers=wire.headers(self._headers(), self.api_key),
+                        headers=wire.headers(self._headers()),
                     )
             except TimeoutError:
                 log.warning("provider request passed total_timeout")
@@ -1561,7 +1589,7 @@ class ProviderClient:
                     "POST",
                     f"{self.base_url}{wire.path}",
                     json=call.body,
-                    headers=wire.headers(self._headers(), self.api_key),
+                    headers=wire.headers(self._headers()),
                 ) as sse:
                     # Check for error responses
                     if not sse.response.is_success:

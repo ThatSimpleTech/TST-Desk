@@ -671,7 +671,9 @@
     "credential": "openrouter",
     "context_window": 128000,
     "input_price": null,
-    "output_price": null
+    "output_price": null,
+    "cache_read_price": null,
+    "cache_write_price": null
   },
   "test_model": {
     "type": "test_model",
@@ -3004,6 +3006,7 @@
         "input_price": 3.0,
         "output_price": 15.0,
         "cache_read_price": null,
+        "cache_write_price": null,
         "max_output_tokens": null,
         "vision": null
       },
@@ -3014,6 +3017,7 @@
         "input_price": null,
         "output_price": null,
         "cache_read_price": null,
+        "cache_write_price": null,
         "max_output_tokens": null,
         "vision": null
       }
@@ -3271,6 +3275,7 @@
             "input_price": null,
             "output_price": null,
             "cache_read_price": null,
+            "cache_write_price": null,
             "max_output_tokens": null,
             "vision": null
           },
@@ -3281,6 +3286,7 @@
             "input_price": null,
             "output_price": null,
             "cache_read_price": null,
+            "cache_write_price": null,
             "max_output_tokens": null,
             "vision": null
           }

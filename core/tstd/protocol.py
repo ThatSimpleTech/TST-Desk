@@ -1520,6 +1520,9 @@ class AddModel(ClientMessage):
     context_window: int | None = Field(default=None, gt=0)
     input_price: float | None = Field(default=None, ge=0)
     output_price: float | None = Field(default=None, ge=0)
+    # TD-5526: what the server's list says for its cache. Additive.
+    cache_read_price: float | None = Field(default=None, ge=0)
+    cache_write_price: float | None = Field(default=None, ge=0)
 
 
 class TestModel(ClientMessage):
@@ -1796,6 +1799,20 @@ class SetTierContextWindow(ClientMessage):
     preset: str = Field(min_length=1)
     tier: str = Field(min_length=1)
     context_window: int = Field(ge=1024, le=16_777_216)
+
+
+class SetPromptCache(ClientMessage):
+    """A role's "Prompt caching" switch in Settings (TD-5526).
+
+    Narrow like ``set_tier_context_window``: two names and a boolean.
+    Written to ``presets.<preset>.<tier>.prompt_cache``; acked with
+    ``setup_state``. Applied to new sessions.
+    """
+
+    type: Literal["set_prompt_cache"] = "set_prompt_cache"
+    preset: str = Field(min_length=1)
+    tier: str = Field(min_length=1)
+    on: bool
 
 
 def _refuse_mcp_values(value: Any) -> Any:
@@ -4665,6 +4682,11 @@ class TierCard(BaseModel):
     # Settings can say what an unset ``vision`` comes to. Additive.
     vision: bool = False
     vision_source: VisionSource = "none"
+    # TD-5526: None is "the same as input". Additive.
+    cache_write_price: float | None = None
+    # Whether this role's chats ask the server to keep them, for a model
+    # that caches only when asked to. None: nothing to switch. Additive.
+    prompt_cache: bool | None = None
 
 
 class CredentialSummary(BaseModel):
@@ -5315,6 +5337,9 @@ class EndpointModel(BaseModel):
 
     ``vision`` is whether the server says the model reads images (TD-5435),
     ``None`` when it does not say. Additive.
+
+    ``cache_write_price`` is from ``pricing.input_cache_write`` (TD-5526).
+    Additive.
     """
 
     id: str
@@ -5323,6 +5348,7 @@ class EndpointModel(BaseModel):
     input_price: float | None = None
     output_price: float | None = None
     cache_read_price: float | None = None
+    cache_write_price: float | None = None
     max_output_tokens: int | None = None
     vision: bool | None = None
 
@@ -6585,6 +6611,7 @@ ClientMessageT = Annotated[
     | SetBrainEveryMessage
     | RefreshModelCards
     | SetTierContextWindow
+    | SetPromptCache
     | SetCredential
     | DeleteCredential
     | SetTierCredential
@@ -6906,6 +6933,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "set_brain_every_message",
         "refresh_model_cards",
         "set_tier_context_window",
+        "set_prompt_cache",
         "set_credential",
         "delete_credential",
         "set_tier_credential",

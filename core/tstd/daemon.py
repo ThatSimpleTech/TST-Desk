@@ -339,6 +339,7 @@ from .preset_write import (
     duplicate_preset,
     save_preset_label,
 )
+from .prompt_caching import as_asked, cache_prices, caching, find_rule
 from .protocol import (
     AddGrokPreset,
     AddModel,
@@ -555,6 +556,7 @@ from .protocol import (
     SetPlan,
     SetPreset,
     SetPresetLabel,
+    SetPromptCache,
     SetRemoteAttach,
     SetSessionPreset,
     SetSessionStar,
@@ -840,6 +842,7 @@ _CARD_FIELD_NAMES = {
     "input_price": "input price",
     "output_price": "output price",
     "cache_read_price": "cache price",
+    "cache_write_price": "cache write price",
     "context_window": "context",
     "max_output_tokens": "reply limit",
 }
@@ -1923,7 +1926,7 @@ class Daemon:
         self._gates.configure(self.config.model_concurrency)
         client.gate = self._gates.for_url(base_url)
         client.refused = self._refused_settings
-        client.api = tier_cfg.api
+        client.api = as_asked(self.config, tier_cfg).api
         return client
 
     async def _brain_client(self) -> ProviderClient:
@@ -1968,6 +1971,7 @@ class Daemon:
         if self._provider is not None:
             return self._provider
         cred_id = resolve_credential_id(tier_cfg, self.config) or ""
+        tier_cfg = as_asked(self.config, tier_cfg)
         # The client carries its timeouts, so a tier or backup (TD-5120)
         # with other timeouts on the same host and key gets its own.
         cache_key = (base_url, cred_id, tier_cfg.timeout_key())
@@ -2558,6 +2562,23 @@ class Daemon:
         )
         return None
 
+    def _set_prompt_cache(self, preset: str, tier: str, on: bool) -> str | None:
+        """Turn prompt caching for one role on or off, then reload (TD-5526).
+
+        Returns an error reply to send instead of ``setup_state``, or None.
+        """
+        try:
+            targets(self.config, preset, tier)
+            apply_edit(self.config_path, "set", ["presets", preset, tier, "prompt_cache"], on)
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
+        log.info(
+            "prompt caching changed",
+            extra={"extra_fields": {"preset": preset, "tier": tier, "on": on}},
+        )
+        return None
+
     def _tier_cards(
         self, tiers: dict[str, TierConfig], preset: str | None = None
     ) -> dict[str, TierCard]:
@@ -2583,6 +2604,8 @@ class Daemon:
                 shared_with=shared_with(text, owner, name) if text else [],
                 vision=support.on,
                 vision_source=support.source,
+                cache_write_price=tier.cache_write_price,
+                prompt_cache=caching(self.config, tier),
             )
         return cards
 
@@ -2819,7 +2842,7 @@ class Daemon:
         else:
             client = await self._build_client(tier_cfg)
         client.refused = self._refused_settings
-        client.api = tier_cfg.api
+        client.api = as_asked(self.config, tier_cfg).api
         # Diagnostic / key-validation probes fail fast rather than burning
         # turn-level exponential backoff against an unreachable endpoint.
         existing = getattr(client, "retry_config", None)
@@ -2919,6 +2942,12 @@ class Daemon:
                 credential = await self._store_named_key(api_key, None, msg.label.strip(), base_url)
                 self._invalidate_stored_probe()
             window = msg.context_window or default_context_window(base_url)
+            input_price = msg.input_price or 0.0
+            # TD-5526: the server's own cache prices, or what a rule knows of them.
+            cached = cache_prices(find_rule(self.config, base_url, msg.slug), input_price)
+            for price in ("cache_read_price", "cache_write_price"):
+                if (listed := getattr(msg, price)) is not None:
+                    cached[price] = listed
             save_model_preset(
                 name,
                 label=msg.label,
@@ -2928,8 +2957,10 @@ class Daemon:
                 credential=credential,
                 context_window=window,
                 max_output_tokens=default_max_output(window),
-                input_price=msg.input_price or 0.0,
+                input_price=input_price,
                 output_price=msg.output_price or 0.0,
+                cache_read_price=cached.get("cache_read_price"),
+                cache_write_price=cached.get("cache_write_price"),
                 path=self.config_path,
             )
             save_active_preset(name, self.config_path)
@@ -3085,7 +3116,8 @@ class Daemon:
     def _left_out(self, tier_cfg: TierConfig) -> list[str]:
         """The settings *tier_cfg*'s model refused, so they are not sent (TD-5516)."""
         base_url = resolve_base_url(self.config, tier_cfg)
-        return self._refused_settings.left_out(base_url, tier_cfg.slug or "", tier_cfg.api)
+        api = as_asked(self.config, tier_cfg).api
+        return self._refused_settings.left_out(base_url, tier_cfg.slug or "", api)
 
     def _left_out_note(self) -> str:
         """A sentence for each model of the open entry that refused a setting."""
@@ -6583,6 +6615,12 @@ class Daemon:
 
         if isinstance(msg, SetTierContextWindow):
             refused = self._set_tier_context_window(msg.preset, msg.tier, msg.context_window)
+            if refused is not None:
+                return refused
+            return (await self._setup_state_event()).model_dump_json()
+
+        if isinstance(msg, SetPromptCache):
+            refused = self._set_prompt_cache(msg.preset, msg.tier, msg.on)
             if refused is not None:
                 return refused
             return (await self._setup_state_event()).model_dump_json()

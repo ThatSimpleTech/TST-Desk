@@ -49,6 +49,8 @@ function blankModelForm() {
 		contextWindow: null as number | null,
 		inputPrice: null as number | null,
 		outputPrice: null as number | null,
+		cacheReadPrice: null as number | null,
+		cacheWritePrice: null as number | null,
 		adding: false,
 		addError: "",
 		/** The preset add_model wrote (the active one after the ack). */
@@ -316,6 +318,8 @@ export function pickManualModel(slug: string): void {
 	form.contextWindow = null;
 	form.inputPrice = null;
 	form.outputPrice = null;
+	form.cacheReadPrice = null;
+	form.cacheWritePrice = null;
 	if (form.label === "") form.label = labelFromSlug(trimmed);
 	form.listError = "";
 	form.sub = "label";
@@ -328,6 +332,8 @@ export function pickModel(row: EndpointModel): void {
 	form.contextWindow = row.context_window ?? null;
 	form.inputPrice = row.input_price ?? null;
 	form.outputPrice = row.output_price ?? null;
+	form.cacheReadPrice = row.cache_read_price ?? null;
+	form.cacheWritePrice = row.cache_write_price ?? null;
 	if (form.label === "") form.label = labelFromSlug(row.id);
 	form.sub = "label";
 }
@@ -350,6 +356,8 @@ export function addModel(label: string, description: string): void {
 		...(form.contextWindow !== null ? { context_window: form.contextWindow } : {}),
 		...(form.inputPrice !== null ? { input_price: form.inputPrice } : {}),
 		...(form.outputPrice !== null ? { output_price: form.outputPrice } : {}),
+		...(form.cacheReadPrice !== null ? { cache_read_price: form.cacheReadPrice } : {}),
+		...(form.cacheWritePrice !== null ? { cache_write_price: form.cacheWritePrice } : {}),
 	});
 	if (!sent) {
 		form.adding = false;

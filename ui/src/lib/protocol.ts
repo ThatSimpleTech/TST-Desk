@@ -877,6 +877,9 @@ export interface AddModel extends ClientMessage {
   context_window?: number | null;
   input_price?: number | null;
   output_price?: number | null;
+  // TD-5526: the server's prices for reading and storing cached input.
+  cache_read_price?: number | null;
+  cache_write_price?: number | null;
 }
 
 // TD-5172: one short test message to a preset's model (default: active).
@@ -995,6 +998,14 @@ export interface SetTierContextWindow extends ClientMessage {
   preset: string;
   tier: string;
   context_window: number;
+}
+
+/** TD-5526: turn prompt caching for one tier on or off. Acked with setup_state. */
+export interface SetPromptCache extends ClientMessage {
+  type: "set_prompt_cache";
+  preset: string;
+  tier: string;
+  on: boolean;
 }
 
 /** TD-5185: re-read prices and limits from each tier's host and write them
@@ -1754,6 +1765,7 @@ export type ClientMessageUnion =
   | SetBrainEveryMessage
   | RefreshModelCards
   | SetTierContextWindow
+  | SetPromptCache
   | SetCredential
   | DeleteCredential
   | SetTierCredential
@@ -3285,6 +3297,11 @@ export interface TierCard {
   /** TD-5435: whether this role takes images now, and what decided it. Additive. */
   vision?: boolean;
   vision_source?: VisionSource;
+  /** TD-5526: what storing a cached token costs; null when it is the input price. Additive. */
+  cache_write_price?: number | null;
+  /** TD-5526: whether this role asks for prompt caching; null when its model
+   *  needs no asking or has none. Additive. */
+  prompt_cache?: boolean | null;
 }
 
 export interface CredentialSummary {
@@ -3305,6 +3322,8 @@ export interface EndpointModel {
   output_price?: number | null;
   // TD-5185: pricing.input_cache_read and top_provider.max_completion_tokens.
   cache_read_price?: number | null;
+  // TD-5526: pricing.input_cache_write.
+  cache_write_price?: number | null;
   max_output_tokens?: number | null;
   // TD-5435: whether the server says the model reads images; null when it does not say.
   vision?: boolean | null;

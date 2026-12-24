@@ -192,6 +192,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "set_plan",
         "set_preset",
         "set_preset_label",
+        "set_prompt_cache",
         "set_remote_attach",
         "set_session_preset",
         "set_session_star",

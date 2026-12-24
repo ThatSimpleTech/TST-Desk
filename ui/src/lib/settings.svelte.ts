@@ -147,6 +147,8 @@ export const settings = $state({
 	refreshingCards: false,
 	// TD-5189: the tier whose context window is being saved.
 	savingWindowTier: null as string | null,
+	/** Tier whose prompt caching switch is being saved (TD-5526). */
+	savingPromptCacheTier: null as string | null,
 	/** Tier whose credential save is in flight. */
 	savingCredentialTier: null as string | null,
 	/** Policy section. Rules are per-workspace, so they need a session. */
@@ -297,6 +299,7 @@ export function resetSettings(): void {
 	settings.editRoles = null;
 	settings.refreshingCards = false;
 	settings.savingWindowTier = null;
+	settings.savingPromptCacheTier = null;
 	settings.savingCredentialTier = null;
 	settings.rules = [];
 	settings.rulesSessionId = null;
@@ -473,6 +476,7 @@ function reduce(event: DaemonEventUnion): void {
 		settings.savingWindowTier = null;
 		// A refused switch must not leave it greyed out (TD-5393 review).
 		settings.savingBrainEveryMessage = false;
+		settings.savingPromptCacheTier = null;
 	}
 	if (event.type === "preset_roles" && event.preset === settings.editPreset) {
 		settings.editRoles = {
@@ -510,6 +514,7 @@ function reduce(event: DaemonEventUnion): void {
 		// refresh_model_cards.
 		settings.refreshingCards = false;
 		settings.savingWindowTier = null;
+		settings.savingPromptCacheTier = null;
 		settings.savingTier = null;
 		settings.savingCredentialTier = null;
 		// TD-5241: setup_state describes the active model. One being edited
@@ -777,6 +782,15 @@ export function saveContextWindow(tier: string, window: number): void {
 	settings.savingWindowTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_context_window", preset, tier, context_window: window });
 	if (!sent) settings.savingWindowTier = null;
+}
+
+/** TD-5526: turn prompt caching for one role of the edited model on or off. */
+export function setPromptCache(tier: string, on: boolean): void {
+	const preset = editTarget();
+	if (preset === null) return;
+	settings.savingPromptCacheTier = tier;
+	const sent = sendToDaemon({ type: "set_prompt_cache", preset, tier, on });
+	if (!sent) settings.savingPromptCacheTier = null;
 }
 
 /** Host the selected named key talks to, or null to keep the tier URL. */

@@ -8,9 +8,11 @@ function dollars(value: number): string {
 
 /** "$2.00 in / $10.00 out per million, cache $0.20, 1048576 context". */
 export function cardLine(card: TierCard): string {
+	const stored = card.cache_write_price ?? null;
 	return (
 		`${dollars(card.input_price)} in / ${dollars(card.output_price)} out per million, ` +
-		`cache ${dollars(card.cache_read_price)}, ${card.context_window} context`
+		`cache ${dollars(card.cache_read_price)}` +
+		`${stored === null ? "" : ` (stored at ${dollars(stored)})`}, ${card.context_window} context`
 	);
 }
 

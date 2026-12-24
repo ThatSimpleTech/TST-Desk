@@ -18,6 +18,12 @@ describe("cardLine", () => {
 		);
 	});
 
+	it("adds what storing costs when that has a price of its own", () => {
+		const line = cardLine({ ...base, cache_write_price: 2.5 });
+		expect(line).toContain("cache $0.20 (stored at $2.50), 1048576 context");
+		expect(cardLine({ ...base, cache_write_price: null })).toBe(cardLine(base));
+	});
+
 	it("keeps sub-cent prices readable", () => {
 		expect(cardLine({ ...base, input_price: 0.075, cache_read_price: 0.0075 })).toContain(
 			"$0.075 in",
