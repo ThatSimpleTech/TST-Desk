@@ -93,11 +93,9 @@ FAILS = [
     "{BAD} - the tests break",
     "The parser drops the last row.\n\nverdict: {bad}",
     "The parser drops the last row.\n{BAD}",
-    # Both words: a written fail wins wherever it is.
+    # Both, given in the same way: the fail wins wherever it is.
     "verdict: {good}\nOn a second look the last row is lost.\nverdict: {bad}",
     "verdict: {bad}\nThe header would be verdict: {good} on its own.",
-    "Result: {bad}\nVerdict: {good}",
-    "{bad}: the footer\n\nverdict: {good}",
     "verdict: {good}\n\n**{BAD}**",
     "{good}: header\n{bad}: footer",
     "- Header: {good}\n- Footer: {BAD}",
@@ -154,7 +152,6 @@ def test_every_way_of_writing_fail_is_a_fail(name: str, written: str) -> None:
         "Verdict: The change fails",
         "I would fail this.",
         "I'd fail this change.",
-        "Passed.\nActually, wait: it fails.",
     ],
 )
 def test_a_fail_in_plain_words_is_a_fail(reply: str) -> None:
@@ -177,6 +174,28 @@ PASSES = [
     "verdict: {good}\n\n**{Bad}:**\n- none",
     "Verdict: \u2705 {GOOD}",
     '{{"{good}": true, "{bad}": false}}',
+    # What follows the answer is about the work, also when it counts nothing.
+    "verdict: {good}\n0 issues found.",
+    "verdict: {good} (0 issues)",
+    "verdict: {good} - 0 problems",
+    "**verdict: {good}**\n\n0 of 12 tests fail",
+    "verdict: {good}\n\nNone.",
+    "Verdict: {GOOD}\n\n**0 findings**",
+    "{GOOD}\n0 failures.",
+    "{GOOD} - 0 errors",
+    "{GOOD} (0 failed)",
+    # Or when it has the bad word in it.
+    "{GOOD}\nIt is {bad}.",
+    "{GOOD}. It is {bad}.",
+    "{GOOD}\nButton colour: {bad}",
+    'verdict: {good}\nOn error it sets status: "{bad}", as asked.',
+    "verdict: {good}\nWhen the upload breaks the result is {bad}.",
+    "verdict: {good}\nIt sets {good} = False, then retries.",
+    "verdict: {good}\n{Bad}: nothing",
+    "Status: {GOOD}\n- Old code: {BAD}\n- New code: {GOOD}",
+    # An answer in the form that was asked for beats one in another form.
+    "Result: {bad}\nVerdict: {good}",
+    "{bad}: the footer\n\nverdict: {good}",
 ]
 
 
@@ -184,8 +203,16 @@ PASSES = [
 @pytest.mark.parametrize("written", PASSES)
 def test_a_stated_pass_is_a_pass(name: str, written: str) -> None:
     read, good, bad = CHECKERS[name]
-    reply = written.format(good=good, bad=bad, GOOD=good.upper(), Bad=bad.capitalize())
+    marks = {"GOOD": good.upper(), "BAD": bad.upper(), "Bad": bad.capitalize()}
+    reply = written.format(good=good, bad=bad, **marks)
     assert read(reply) == "passed", reply
+
+
+@pytest.mark.parametrize("why", ["\n0 of 3 tests pass", "\n\nNone.", " (0 of 3)", " - 0 of 3"])
+@pytest.mark.parametrize("name", list(CHECKERS))
+def test_a_stated_fail_is_a_fail_whatever_it_counts(name: str, why: str) -> None:
+    read, _, bad = CHECKERS[name]
+    assert read(f"verdict: {bad}{why}") == read(f"{bad.upper()}{why}") == "failed"
 
 
 def test_a_tally_without_a_fail_is_a_pass() -> None:
@@ -286,3 +313,4 @@ def test_a_workflow_check_reads_every_form_of_fail() -> None:
 def test_a_workflow_check_keeps_the_reviewers_own_doubt() -> None:
     assert parse_workflow("VERDICT: doubtful\nno source")[0] == "doubtful"
     assert parse_workflow("VERDICT: confirmed\nVERDICT: doubtful")[0] == "doubtful"
+    assert parse_workflow("Doubtful: no source")[0] == "doubtful"

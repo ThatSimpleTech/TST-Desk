@@ -9,8 +9,9 @@ rule holds for all of them:
 
 - a check has three results: passed, failed, or **not checked**;
 - no answer, or one that states no verdict, is not checked, never passed;
-- a written fail is a fail wherever the reply states it: a reply that says
-  both is not a pass.
+- the answer in the form that was asked for decides. What the reply says about
+  the work beside it ("it sets status: failed") does not, but a reply that
+  gives that same kind of answer twice, once as a fail, is not a pass.
 """
 
 from __future__ import annotations
@@ -35,8 +36,11 @@ _NOT = (
 _IS = r"(?:is\b\s*:?|(?:would|should)\s+be\b|[:=\-\u2013\u2014])"
 #: An unfilled choice ("pass | fail", "pass or fail") states nothing.
 _CHOICE = r"(?!\s*(?:[|/]|or\b))"
-#: Nor does a word with nothing under it: "Failed: 0", '"fail": false'.
-_NONE = r"(?!\W{0,12}(?:0\b(?!\.\d)|(?:none|false)\b[\"'*_`\s]*(?:[.,;})\]]|$|\n)))"
+#: A fail word with nothing under it states none: "Failed: 0", '"fail": false'.
+_NOTHING_UNDER = re.compile(
+    r"[\"'*_`]*\s*[:=]\W{0,12}(?:0\b(?!\.\d)|(?:none|false)\b[\"'*_`\s]*(?:[.,;})\]]|$|\n))",
+    re.IGNORECASE | re.MULTILINE,
+)
 #: After a fail word: "Failed to find a problem" says what the checker could
 #: not do, so it states no verdict, neither a fail nor a pass.
 NOT_FAILED_TO = r"(?!(?<=failed)\s+to\b)"
@@ -44,7 +48,7 @@ NOT_FAILED_TO = r"(?!(?<=failed)\s+to\b)"
 _ENDS = r"(?=[\"'\u2019\u201d*_`)\]}]*\s*(?:[.,;!}]|\n|$))"
 #: A count of what passed that goes on to what failed: "passed 3, failed 2".
 _TALLY_WITH_FAILS = re.compile(
-    r"\W*\d+\b[^.;\"\n]*?\b(?:fail\w*\W+[1-9]|[1-9]\d*\s+(?:\w+\s+)?fail)", re.IGNORECASE
+    r"[ \t:=]*\d+\b[^.;\"\n]*?\b(?:fail\w*\W+[1-9]|[1-9]\d*\s+(?:\w+\s+)?fail)", re.IGNORECASE
 )
 #: What a one-sentence verdict is about.
 _WORK = (
@@ -77,12 +81,12 @@ def read_verdict(
     """The verdict *reply* states, or None when it states none (not checked).
 
     *words* maps each word (lower case) to its verdict, and *worst_first*
-    orders the verdicts: when a reply states several, the worst one is its
-    verdict. A word counts as a statement after ``verdict:`` anywhere (also
-    as JSON or in markdown). Only without one does a good word count after
-    another label (``result:``), alone on a line, or at the start of the
-    reply; a bad one counts there in any case. A negated good word ("not a
-    pass") is the worst verdict.
+    orders the verdicts. A reply is read for one kind of answer after the
+    other: a word after ``verdict:`` (also as JSON or in markdown), then a word
+    that is the answer (alone on its line, opening the reply, after
+    ``result:``), then a sentence that says the work fails. The first kind it
+    has decides, by the worst verdict given that way. A negated good word
+    ("not a pass") is the worst verdict.
     """
     worst, best = worst_first[0], worst_first[-1]
 
@@ -97,56 +101,54 @@ def read_verdict(
                 verdict = worst
             elif verdict == best and _TALLY_WITH_FAILS.match(reply, match.end("word")):
                 verdict = worst
+            elif verdict == worst and "word" in groups:
+                if _NOTHING_UNDER.match(reply, match.end("word")):
+                    continue
             found.append(Stated(verdict, match.end()))
         return found
 
     any_word = _alternatives(list(words))
     good = _alternatives([w for w, verdict in words.items() if verdict == best])
     bad = _alternatives([w for w, verdict in words.items() if verdict == worst])
-    found = stated(_after_verdict(any_word, bad))
-    found += stated(
-        _fails_beside_a_verdict(good, bad) if found else _without_label(any_word, good, bad)
-    )
-    if not found:
-        return None
-    return min(found, key=lambda s: (worst_first.index(s.verdict), s.end))
+    for kind in (_after_verdict, _as_the_answer, _in_a_sentence):
+        if found := stated(kind(any_word, good, bad)):
+            return min(found, key=lambda s: (worst_first.index(s.verdict), s.end))
+    return None
 
 
 _FLAGS = re.IGNORECASE | re.MULTILINE
 
 
-def _after_verdict(any_word: str, bad: str) -> list[str]:
+def _after_verdict(any_word: str, good: str, bad: str) -> list[str]:
     return [
-        rf"\bverdict\b{_MARKS}{_IS}{_MARKS}{_NOT}(?P<word>{any_word})\b{_CHOICE}{_NONE}",
+        rf"\bverdict\b{_MARKS}{_IS}{_MARKS}{_NOT}(?P<word>{any_word})\b{_CHOICE}",
         # A fail needs no colon: "Verdict FAIL". Nor a word: "Verdict: \u274c".
-        rf"\bverdict\b{_MARKS}(?P<word>{bad})\b{_CHOICE}{_NONE}{NOT_FAILED_TO}",
+        rf"\bverdict\b{_MARKS}(?P<word>{bad})\b{_CHOICE}{NOT_FAILED_TO}",
         rf"\bverdict\b{_MARKS}{_IS}[\s*_`]*[\u274c\u2717\u2718\U0001f44e]",
+        # Nor the label, when it is all its line says: "**FAIL**".
+        rf"^[^\w\n]*(?P<word>{bad})\b[^\w\n:]*$",
     ]
 
 
-def _fails_beside_a_verdict(good: str, bad: str) -> list[str]:
-    """The ways to write a fail that count whatever ``verdict:`` says elsewhere."""
+def _as_the_answer(any_word: str, good: str, bad: str) -> list[str]:
+    word = rf"(?P<word>{any_word})\b"
     return [
-        rf"\b(?:{_OTHER_LABELS})\b{_MARKS}{_IS}{_MARKS}(?:an?\s+)?(?P<word>{bad})\b{_ENDS}",
-        # Alone on its line, or opening it: "**FAIL**", "Fail: the footer".
-        rf"^[^\w\n]*(?P<word>{bad})\b{_CHOICE}{_NONE}(?:[^\w\n]*$|[\"'*_`]*:)",
+        rf"\b(?:{_OTHER_LABELS})\b{_MARKS}{_IS}{_MARKS}{_NOT}{word}{_CHOICE}",
+        # Alone on its line: "FAIL", "**Passed.**".
+        rf"^[^\w\n]*{_NOT}{word}[^\w\n:]*$",
+        # At the start, as the answer and not as part of a sentence
+        # ("Passing this would be a mistake").
+        rf"\A\W*{_NOT}{word}{_CHOICE}(?={_MARKS}(?:[:,.;!\u2013\u2014]|-\s)|\s*\()",
+        # A fail needs no punctuation: "Fail because the tests break".
+        rf"\A\W*(?P<word>{bad})\b{_CHOICE}{NOT_FAILED_TO}(?![-\w])",
+        # It may open any line: "Fail: the footer".
+        rf"^[^\w\n]*(?P<word>{bad})\b[\"'*_`]*:",
         rf"\b(?:{good})\b[\"'*_`]*\s*[:=]\s*[\"'*_`]*(?:false|no)\b{_ENDS}",
     ]
 
 
-def _without_label(any_word: str, good: str, bad: str) -> list[str]:
-    """The ways a reply that never says ``verdict:`` states one."""
-    word = rf"(?P<word>{any_word})\b"
+def _in_a_sentence(any_word: str, good: str, bad: str) -> list[str]:
     return [
-        *_fails_beside_a_verdict(good, bad),
-        rf"\b(?:{_OTHER_LABELS})\b{_MARKS}{_IS}{_MARKS}{_NOT}{word}{_CHOICE}{_NONE}",
-        # Alone on its line: "FAIL", "**Passed.**".
-        rf"^[^\w\n]*{_NOT}{word}{_NONE}[^\w\n]*$",
-        # At the start, as the answer and not as part of a sentence
-        # ("Passing this would be a mistake").
-        rf"\A\W*{_NOT}{word}{_CHOICE}{_NONE}{_MARKS}(?=[:,.;!\u2013\u2014]|-\s)",
-        # A fail needs no punctuation: "Fail because the tests break".
-        rf"\A\W*(?P<word>{bad})\b{_CHOICE}{_NONE}{NOT_FAILED_TO}(?![-\w])",
         # After any label: "Footer: FAIL".
         rf"(?:[:=\u2192]|->){_FEW_MARKS}(?P<word>{bad})\b[^\w\n]*$",
         # A sentence that says no more than this: "The change does not pass."
