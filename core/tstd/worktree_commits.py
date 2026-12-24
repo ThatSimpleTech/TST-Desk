@@ -22,7 +22,9 @@ from .worktree_results import shown
 _HEADS = "refs/heads/"
 #: How git's log of ``HEAD`` words a checkout or switch, in every language.
 _MOVED = "checkout: moving from "
-_RESET = "reset: moving to "
+#: And a branch put on another commit: by a reset, or started again there
+#: (``checkout -B``, ``switch -C``).
+_RESET = ("reset: moving to ", "branch: Reset to ")
 
 
 @dataclass(frozen=True)
@@ -102,10 +104,11 @@ async def _named(repo_top: Path, tip: str, hint: str, env: Mapping[str, str]) ->
 async def _left_places(path: Path, base: str, env: Mapping[str, str]) -> list[tuple[str, str, str]]:
     """``(arrived at, left at, branch or commit left)`` for each place ``HEAD`` moved on from.
 
-    A checkout leaves a place, and so does a reset that takes commits off
-    the branch. Not when the same files were committed again after it: that
-    is how several commits are made into one. An amend or a rebase writes
-    its commits anew, so what they replace is not counted.
+    A checkout leaves a place, and so does a reset, or a branch started
+    again elsewhere, that takes commits off the branch. Not when the same
+    files were committed again after it: that is how several commits are
+    made into one. An amend or a rebase writes its commits anew, so what
+    they replace is not counted.
     """
     rc, out, _err = await run_git(
         path, "log", "-g", "-z", "--format=%H %T %gs", "HEAD", "--", env=env

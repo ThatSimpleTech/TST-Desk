@@ -17328,6 +17328,8 @@ whatever was checked out, and could say "Merged" with nothing merged.
 
 - [x] The question names ignored results, commits on another branch and commits on no branch, a line
       each, before anything is removed
+- [x] Commits that a reset, or starting the branch again (`git checkout -B`, `git switch -C`), took off
+      their branch are among them
 - [x] The same count decides for a scheduled job's end, for deleting a chat, for a helper's end and
       for a helper cut off by a restart: a copy with such a result stays
 - [x] Merge back merges what is really checked out, copies the ignored results into the project, and

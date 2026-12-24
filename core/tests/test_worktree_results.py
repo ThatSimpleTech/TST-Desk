@@ -105,15 +105,36 @@ async def test_a_commit_on_no_branch_is_named_and_merged(tmp_path: Path) -> None
     assert not on_disk(wt.path)
 
 
-async def test_commits_a_reset_took_off_the_branch_are_named(tmp_path: Path) -> None:
+@pytest.mark.parametrize("restart", ["reset -q --hard", "checkout -q -B", "switch -q -C"])
+async def test_commits_taken_off_the_branch_are_named(tmp_path: Path, restart: str) -> None:
     repo = make_repo(tmp_path / "repo")
     wt = await opened(repo, tmp_path)
     tip = commit(wt.path, "prices.txt", "New prices")
-    git(Path(wt.path), "reset", "-q", "--hard", wt.base)
+    onto = [wt.base] if restart.startswith("reset") else [wt.branch, wt.base]
+    git(Path(wt.path), *restart.split(), *onto)
 
     assert f"1 commit on no branch: {tip[:7]} New prices" in await question(wt)
     assert not await settle(wt)
     assert on_disk(wt.path)
+
+
+async def test_a_branch_started_again_beside_other_work_loses_nothing(tmp_path: Path) -> None:
+    """The dropped commit is asked about too, and stays findable after the merge."""
+    repo = make_repo(tmp_path / "repo")
+    wt = await opened(repo, tmp_path)
+    here = Path(wt.path)
+    git(here, "switch", "-qc", "feature")
+    dropped = commit(here, "prices.txt", "New prices")
+    git(here, "checkout", "-q", "-B", "feature", wt.base)
+    commit(here, "phone.txt", "New phone number")
+
+    asked = await question(wt)
+    assert "1 commit on the branch feature" in asked
+    assert f"1 commit on no branch: {dropped[:7]} New prices" in asked
+
+    await close(wt, "merge", title="t")
+    assert on_disk(str(repo / "phone.txt"))
+    assert git(repo, "branch", "--contains", dropped) != ""
 
 
 async def test_commits_made_into_one_are_counted_once(tmp_path: Path) -> None:
