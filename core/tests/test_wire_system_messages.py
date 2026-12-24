@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from tests.test_compaction import pad, run_session, tiny_config
 from tests.test_context_fit import _forge_config, _run
@@ -485,6 +486,28 @@ def test_user_messages_of_two_turns_stay_apart() -> None:
         {"role": "user", "content": "two"},
     ]
     assert [m.role for m in stored] == ["user", "user"]
+
+
+@pytest.mark.parametrize("worked", [False, True], ids=["at-once", "after-a-tool"])
+def test_a_summary_after_a_turn_without_a_reply_leaves_no_two_user_messages(worked: bool) -> None:
+    """ "Summarize from here" on the message after a turn that failed (TD-5530)."""
+    call = ToolCall(id="c1", function=FunctionCall(name="look", arguments="{}"))
+    work = [
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(role="tool", tool_call_id="c1", content="Here."),
+    ]
+    sent = body_messages(
+        [
+            ChatMessage(role="user", content="one"),
+            *(work if worked else []),
+            ChatMessage(role="system", content="SUMMARY"),
+            ChatMessage(role="user", content="two"),
+        ]
+    )
+    roles = ["user", *(["assistant", "tool"] if worked else []), "assistant", "user"]
+    assert [m["role"] for m in sent] == roles
+    assert sent[-2]["content"] == NO_REPLY
+    assert sent[-1]["content"] == "SUMMARY\n\ntwo"
 
 
 def test_a_picture_from_a_tool_and_a_message_after_it_go_as_one() -> None:

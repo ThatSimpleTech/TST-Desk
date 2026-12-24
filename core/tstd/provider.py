@@ -383,14 +383,19 @@ def unanswered_turns_closed(messages: Sequence[ChatMessage]) -> list[ChatMessage
 
     Some chat templates (Gemma, Mistral) refuse two user messages in a row, and
     then every request after it. Mistral's count neither tool results nor the
-    calls, so a turn that failed at work leaves two as well. Only the request
-    changes: the stored chat, and the window, have no such line.
+    calls, so a turn that failed at work leaves two as well. A summary between
+    the two messages goes into the second (:func:`wire_messages`), so the line
+    stands before it. Only the request changes: the stored chat, and the
+    window, have no such line.
     """
     out: list[ChatMessage] = []
     for message in messages:
-        starts_a_turn = message.role == "user" and not message.steer
-        if starts_a_turn and out and out[-1].role in ("user", "tool"):
-            out.append(ChatMessage(role="assistant", content=NO_REPLY))
+        if message.role == "user" and not message.steer:
+            end = len(out)
+            while end and out[end - 1].role == "system":
+                end -= 1
+            if end and out[end - 1].role in ("user", "tool"):
+                out.insert(end, ChatMessage(role="assistant", content=NO_REPLY))
         out.append(message)
     return out
 
