@@ -308,6 +308,11 @@
 						>
 							{form.test.ok ? `It replied: “${form.test.reply}”` : form.test.detail}
 						</p>
+						{#if form.test.leftOut?.length}
+							<p class="hint">
+								This model doesn't take {form.test.leftOut.join(', ')}, so TST Desk leaves that out.
+							</p>
+						{/if}
 					{/if}
 					<div class="actions">
 						{#if form.test && !form.test.ok}

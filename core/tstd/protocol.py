@@ -5255,6 +5255,8 @@ class ModelTested(DaemonEvent):
     ok: bool
     reply: str = ""
     detail: str = ""
+    # TD-5516: settings the model's server refused, so requests go without them.
+    left_out: list[str] = Field(default_factory=list)
 
 
 class PresetRoles(DaemonEvent):

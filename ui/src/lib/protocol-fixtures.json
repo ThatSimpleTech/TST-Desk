@@ -2981,7 +2981,10 @@
     "preset": "tst-default",
     "ok": true,
     "reply": "I am working.",
-    "detail": ""
+    "detail": "",
+    "left_out": [
+      "temperature"
+    ]
   },
   "preset_roles": {
     "type": "preset_roles",

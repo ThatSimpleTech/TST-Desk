@@ -1941,7 +1941,9 @@ FIXTURES = {
         base_url="https://api.example.com/v1",
         error="The server refused the key. Check it and try again.",
     ),
-    "model_tested": ModelTested(preset="tst-default", ok=True, reply="I am working."),
+    "model_tested": ModelTested(
+        preset="tst-default", ok=True, reply="I am working.", left_out=["temperature"]
+    ),
     "preset_roles": PresetRoles(
         preset="budget",
         tier_slugs={"brain": "vendor/model-a", "worker": None},

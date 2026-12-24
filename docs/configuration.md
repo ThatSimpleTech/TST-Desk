@@ -1066,7 +1066,8 @@ message; `/compact` and "Summarize from here" do the same on request
   `reasoning_effort` in the worker's own `extra_body` goes out instead; that
   one also goes with the worker's other requests that set no level of their
   own. A model that refuses the request as a bad one (HTTP 400, but not for its
-  length) is asked once more without the `low` (TD-5513).
+  length) is asked once more without the `low` (TD-5513). When the refusal names
+  the setting, that is remembered for the model (§3.6).
 - **In the background.** Once a request passes `background_percent` of the
   budget, the turns the next compaction can fold are summarized while the
   turn runs. There are two such spans: everything before the previous user
@@ -3612,6 +3613,16 @@ The reserved fields are `model`, `messages`, `tools`, `tool_choice`, `stream`,
 output cap). Values must be plain JSON: strings, numbers, booleans, null, lists and maps. YAML
 reads an unquoted `2026-10-09` as a date, so quote dates and times, or the config fails to
 load with `extra_body must be plain JSON`.
+
+**A setting the server refuses.** Some models do not take every setting of a request: one wants
+`max_completion_tokens` in place of `max_tokens`, another takes no `temperature` or no
+`reasoning_effort`. When a server answers HTTP 400 or 422 and names such a setting, TST Desk sends
+the request again at once without it, or under the name the server asks for (TD-5516). That goes
+for the fields TST Desk sends itself and for the ones in `extra_body`, on every call to the model.
+When only the value was refused, another value is still sent. What it found is kept for that model
+on that server until the engine stops, so the first request after a restart may be refused once
+more. A field left out this way is named in the reply to **Test**, in Doctor's `provider` row and in the log
+(`model server refused a setting`). A refusal that names no setting is not sent again.
 
 **Verdict calls (`verdict_extra_body`).** The tool-call classifier, DoD polls and judgment calls
 that run on the worker ask for a one-word answer in 8 tokens (TD-5012). On a reasoning model

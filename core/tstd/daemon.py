@@ -641,6 +641,7 @@ from .remote_devices import (
     RemoteDeviceRegistry,
     pairing_code_event,
 )
+from .request_adapt import RefusedSettings
 from .rewind_handlers import preview_restore, restore_files
 from .router import TierRouter
 from .sandbox import Enforcement, egress
@@ -1527,6 +1528,8 @@ class Daemon:
         self._slug_snapshot = _snapshot_slugs(self.config)
         # TD-5269: one count per model server, shared across sessions.
         self._gates = EndpointGates(self.config.model_concurrency)
+        # TD-5516: the settings each model refused, for every client built here.
+        self._refused_settings = RefusedSettings()
         # TD-5185: last model-card refresh per (preset, tier), this run only.
         self._card_results: dict[tuple[str, str], CardResult] = {}
         # A background refresh and a Settings one never write at once (TD-5197).
@@ -1855,6 +1858,7 @@ class Daemon:
         # TD-5269: every client for one server shares that server's count.
         self._gates.configure(self.config.model_concurrency)
         client.gate = self._gates.for_url(base_url)
+        client.refused = self._refused_settings
         return client
 
     async def _brain_client(self) -> ProviderClient:
@@ -2749,6 +2753,7 @@ class Daemon:
             )
         else:
             client = await self._build_client(tier_cfg)
+        client.refused = self._refused_settings
         # Diagnostic / key-validation probes fail fast rather than burning
         # turn-level exponential backoff against an unreachable endpoint.
         existing = getattr(client, "retry_config", None)
@@ -2954,7 +2959,22 @@ class Daemon:
             ok=True,
             reply=reply[:400],
             detail="The model answered." if reply else "The model answered with no text.",
+            left_out=self._left_out(tier_cfg),
         )
+
+    def _left_out(self, tier_cfg: TierConfig) -> list[str]:
+        """The settings *tier_cfg*'s model refused, so they are not sent (TD-5516)."""
+        base_url = resolve_base_url(self.config, tier_cfg)
+        return self._refused_settings.left_out(base_url, tier_cfg.slug or "")
+
+    def _left_out_note(self) -> str:
+        """A sentence for each model of the open entry that refused a setting."""
+        notes = {
+            tier_cfg.slug: f". {tier_cfg.slug} refuses, so it is not sent: {', '.join(names)}"
+            for tier_cfg in self.config.tiers().values()
+            if (names := self._left_out(tier_cfg))
+        }
+        return "".join(notes.values())
 
     # ── Diagnostics (TD-1104 doctor) ──────────────────────────────────
 
@@ -3007,9 +3027,10 @@ class Daemon:
 
         base_url = resolve_base_url(self.config, self.config.tier("brain"))
         if err is None:
+            reachable = f"reachable at {base_url}{self._left_out_note()}"
             return [
                 DiagnosticCheck(name="api_key", status="ok", detail="accepted by the provider"),
-                DiagnosticCheck(name="provider", status="ok", detail=f"reachable at {base_url}"),
+                DiagnosticCheck(name="provider", status="ok", detail=reachable),
             ]
         if err.code in ("connection_error", "timeout"):
             return [

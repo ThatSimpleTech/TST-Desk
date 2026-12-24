@@ -54,7 +54,8 @@ function blankModelForm() {
 		/** The preset add_model wrote (the active one after the ack). */
 		added: "",
 		testing: false,
-		test: null as { ok: boolean; reply: string; detail: string } | null,
+		/** `leftOut`: settings the model's server refused, so they are not sent (TD-5516). */
+		test: null as { ok: boolean; reply: string; detail: string; leftOut?: string[] } | null,
 	};
 }
 
@@ -170,7 +171,12 @@ function reduce(event: DaemonEventUnion): void {
 			break;
 		case "model_tested":
 			onboarding.model.testing = false;
-			onboarding.model.test = { ok: event.ok, reply: event.reply, detail: event.detail };
+			onboarding.model.test = {
+				ok: event.ok,
+				reply: event.reply,
+				detail: event.detail,
+				leftOut: event.left_out
+			};
 			break;
 		case "error":
 			if (onboarding.model.adding) {

@@ -30,6 +30,7 @@ from .keychain import invalid_key_message, unsendable_key_position
 from .logging import get_logger
 from .net import direct_transport
 from .net_log import REQUEST_HOOKS
+from .request_adapt import RefusedSettings
 
 log = get_logger("tstd.provider")
 
@@ -1340,6 +1341,9 @@ class ProviderClient:
         # TD-5269: the count this server's calls share, daemon-wide. None is
         # no limit. Set by whoever builds the client (``Daemon._build_client``).
         self.gate: asyncio.Semaphore | None = None
+        # TD-5516: what each model here was found to refuse. A client built
+        # by the daemon gets the engine's own, so all of them share it.
+        self.refused = RefusedSettings()
         self._client = client or httpx.AsyncClient(
             timeout=self.timeout.to_httpx_timeout(),
             follow_redirects=True,
@@ -1387,6 +1391,18 @@ class ProviderClient:
                 return await _exchange()
 
         async def _exchange() -> ChatCompletionResponse | ProviderError:
+            # TD-5516: a setting the server refuses by name is left out, or
+            # renamed as it asks, at once and in the same slot.
+            call = self.refused.open(self.base_url, request.model, body)
+            while True:
+                answer = await _send(call.body)
+                if not isinstance(answer, ProviderError):
+                    call.accepted()
+                    return answer
+                if not call.adapt(answer):
+                    return call.final(answer)
+
+        async def _send(body: dict[str, Any]) -> ChatCompletionResponse | ProviderError:
             if (invalid := self._invalid_key()) is not None:
                 return invalid
             try:
@@ -1508,12 +1524,33 @@ class ProviderClient:
             # server would go on generating into a socket nobody reads.
             async with (
                 self._slot(request.on_line),
-                contextlib.aclosing(_stream_exchange()) as exchange,
+                contextlib.aclosing(_stream_accepted()) as exchange,
             ):
                 async for chunk in exchange:
                     yield chunk
 
-        async def _stream_exchange() -> AsyncGenerator[StreamChunk | ProviderError, None]:
+        async def _stream_accepted() -> AsyncGenerator[StreamChunk | ProviderError, None]:
+            # TD-5516: as in ``chat_completion``. A refusal is the first and
+            # only thing its exchange yields, so nothing is shown twice.
+            call = self.refused.open(self.base_url, request.model, body)
+            while True:
+                refused = False
+                async with contextlib.aclosing(_stream_exchange(call.body)) as exchange:
+                    async for chunk in exchange:
+                        if not isinstance(chunk, ProviderError):
+                            call.accepted()
+                        elif call.adapt(chunk):
+                            refused = True
+                            break
+                        else:
+                            chunk = call.final(chunk)
+                        yield chunk
+                if not refused:
+                    return
+
+        async def _stream_exchange(
+            body: dict[str, Any],
+        ) -> AsyncGenerator[StreamChunk | ProviderError, None]:
             if (invalid := self._invalid_key()) is not None:
                 yield invalid
                 return

@@ -65,6 +65,22 @@ describe("Add a model step", () => {
 		expect(rows[1]).toBe("vendor/model-b");
 	});
 
+	it("names the settings the model refused", async () => {
+		onboarding.model.sub = "test";
+		onboarding.model.test = {
+			ok: true,
+			reply: "I am working.",
+			detail: "",
+			leftOut: ["max_tokens", "temperature"],
+		};
+		await tick();
+		expect(document.querySelector(".hint")?.textContent).toContain("max_tokens, temperature");
+
+		onboarding.model.test = { ok: true, reply: "I am working.", detail: "", leftOut: [] };
+		await tick();
+		expect(document.querySelector(".hint")).toBeNull();
+	});
+
 	it("names it, then shows the test reply", async () => {
 		onboarding.model.slug = "vendor/model-a";
 		onboarding.model.label = "model-a";

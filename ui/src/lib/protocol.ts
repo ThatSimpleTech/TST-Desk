@@ -3306,6 +3306,8 @@ export interface ModelTested extends DaemonEvent {
   ok: boolean;
   reply: string;
   detail: string;
+  /** TD-5516: settings the model's server refused, so requests go without them. */
+  left_out?: string[];
 }
 
 /**

@@ -91,6 +91,9 @@ picker (**Add a model**) or from Settings → Models.
    becomes the model for new chats.
 6. **Test.** TST Desk sends the model one short message and shows the
    reply. If it fails, the message says why; fix it and press **Try again**.
+   Some models refuse a setting that others take, such as `temperature`.
+   TST Desk then leaves that setting out for this model and says so here
+   ([configuration.md](configuration.md#36-provider-specific-request-fields-extra_body)).
 
 Then pick a workspace folder and start chatting.
 
