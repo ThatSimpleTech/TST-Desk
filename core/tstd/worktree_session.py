@@ -17,7 +17,9 @@ and what closing one does to the session. The git calls are in
   Ignored files ``.tst/worktree-include`` names are copied, and the
   config's ``worktree.setup`` runs once, only from a trusted file.
 - Closing keeps, merges back or removes the worktree; an unchanged one is
-  always removed. The session then works in the main checkout.
+  always removed. One with changes, commits on any branch or none, or
+  results git ignores (TD-5532) is closed only with the user's choice, made
+  with those in view. The session then works in the main checkout.
 """
 
 from __future__ import annotations
@@ -51,15 +53,15 @@ from .worktree import (
     changes,
     check_out,
     check_out_part,
-    commit_all,
     copy_included,
     find_repo,
     folder_for,
     main_dirty_count,
-    merge_back,
+    note_given,
     remove,
     run_setup,
 )
+from .worktree_close import merge_back, name_list, park, question
 from .worktree_config import carry_config
 
 log = get_logger("tstd.worktree")
@@ -72,15 +74,7 @@ class WorktreeHasChanges(Exception):
 
     def __init__(self, wt: SessionWorktree, found: WorktreeChanges) -> None:
         self.found = found
-        parts = []
-        if found.files:
-            parts.append(f"{found.files} changed file{'s' if found.files != 1 else ''}")
-        if found.commits:
-            parts.append(f"{found.commits} commit{'s' if found.commits != 1 else ''}")
-        super().__init__(
-            f"The worktree on {wt.branch} has {' and '.join(parts)}. "
-            "Keep it, merge it back, or remove it."
-        )
+        super().__init__(question(wt, found))
 
 
 @dataclass(frozen=True)
@@ -250,6 +244,9 @@ def start_setup(
     sess.worktree_files = files
     wt = sess.worktree
     assert wt is not None
+    # A setup trusted later runs in a copy the agent has worked in: what is
+    # there by then may be a result, so only the first run records.
+    fresh = not wt.filled
 
     async def _run() -> None:
         try:
@@ -270,12 +267,25 @@ def start_setup(
                     note = f"Setup did not run: {e}"
                 finally:
                     wt.setup, wt.setup_note = ("ok" if ok else "failed"), note
+            if fresh:
+                await _note_given(wt)
             await on_done(sess)
         finally:
             files.set()
             ready.set()
 
     return asyncio.create_task(_run())
+
+
+async def _note_given(wt: SessionWorktree) -> None:
+    """Best effort: without the record more is named at the close, never less."""
+    try:
+        await note_given(wt, sanitized_env())
+    except _FAILURES as e:
+        log.warning(
+            "worktree's first files not recorded",
+            extra={"extra_fields": {"path": wt.path, "error": str(e)}},
+        )
 
 
 async def finish_checkout(wt: SessionWorktree) -> None:
@@ -289,6 +299,7 @@ async def finish_checkout(wt: SessionWorktree) -> None:
         return
     try:
         await check_out(Path(wt.path), sanitized_env())
+        await _note_given(wt)
     except _FAILURES as e:
         log.warning(
             "worktree checkout not finished",
@@ -310,10 +321,18 @@ async def discard(wt: SessionWorktree) -> None:
 
 
 async def settle(wt: SessionWorktree) -> bool:
-    """Remove *wt* when it has no changes. True when it was removed."""
+    """Remove *wt* when it has no changes. True when it was removed.
+
+    Nobody is there to ask, so the log says what stayed and where.
+    """
     env = sanitized_env()
     try:
-        if (await changes(wt, env)).changed:
+        found = await changes(wt, env)
+        if found.changed:
+            log.info(
+                "worktree kept",
+                extra={"extra_fields": {"path": wt.path, "holds": question(wt, found)}},
+            )
             return False
         await remove(wt, env, delete_branch=True)
     except _FAILURES as e:
@@ -342,11 +361,17 @@ async def close(wt: SessionWorktree, action: CloseAction | None, *, title: str) 
         if action == "keep":
             return f"Kept the worktree at {wt.path} on {wt.branch}."
         if action == "merge":
-            line = await merge_back(wt, f"{title}\n\nTST Desk session on {wt.branch}.", env)
-            await remove(wt, env, delete_branch=True)
-            return line
+            message = f"{title}\n\nTST Desk session on {wt.branch}."
+            done = await merge_back(wt, found, message, env)
+            if not done.folder_stays:
+                await remove(wt, env, delete_branch=not done.branch_stays)
+            return done.note
         await remove(wt, env, delete_branch=True)
-        return f"Removed the worktree on {wt.branch} and its changes."
+        note = f"Removed the worktree on {wt.branch} and its changes."
+        others = [n.branch for n in found.lines if n.branch and n.branch != wt.branch]
+        if others:
+            note += f" Still in the repository: {name_list(others)}."
+        return note
     except (GitRawError, OSError, TimeoutError) as e:
         raise WorktreeError(str(e)) from e
 
@@ -399,14 +424,27 @@ async def settle_child(wt: SessionWorktree, task: str) -> str:
             await remove(wt, env, delete_branch=True)
             return "The worker changed nothing in its worktree, so it was removed."
         line = task.strip().splitlines()[0][:72] if task.strip() else "delegated task"
-        await commit_all(Path(wt.path), f"{line}\n\nTST Desk delegate on {wt.branch}.", env)
-        await remove(wt, env, delete_branch=False)
+        message = f"{line}\n\nTST Desk delegate on {wt.branch}."
+        done = await park(Path(wt.repo_top), Path(wt.path), wt.branch, found, message, env)
+        if not done.only_here:
+            await remove(wt, env, delete_branch=False)
     except (WorktreeError, GitRawError, OSError, TimeoutError) as e:
         return f"The worker's worktree at {wt.path} could not be tidied: {e}"
-    return (
-        f"The worker's changes are committed on branch {wt.branch}, not in your files. "
-        f"Review with `git diff HEAD...{wt.branch}` and take them with `git merge {wt.branch}`."
-    )
+    said = []
+    if done.commit != wt.base:
+        said.append(
+            f"The worker's changes are committed on branch {done.branch}, not in your files. "
+            f"Review with `git diff HEAD...{done.branch}` and take them with "
+            f"`git merge {done.branch}`."
+        )
+    said += done.others
+    if done.only_here:
+        said.append(
+            f"The worker's folder {wt.path} stays: only it has {name_list(done.only_here)}; "
+            "no branch does. Copy what you need, then remove the folder with "
+            f"`git worktree remove --force {wt.path}`."
+        )
+    return " ".join(said)
 
 
 def rehome(sess: Session) -> SessionWorktree | None:

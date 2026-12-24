@@ -4,43 +4,69 @@ A worker is a task in the daemon and dies with it. On revive the last
 ``worker_jobs`` list comes back with every live worker marked
 ``interrupted``. A worker that had its own worktree has what was in the
 folder committed on its branch and the folder removed, as a settled child's
-would be. Nothing is re-run: that would spend without the person asking.
+would be; a folder with the only copy of a file git ignores stays (TD-5532).
+Nothing is re-run: that would spend without the person asking.
 The next turn's first model call is told.
 """
 
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import Sequence
 from pathlib import Path
 
-from .git_raw import GitRawError, run_git
+from .git_raw import GitRawError, checked_git, run_git
 from .logging import get_logger
 from .protocol import DaemonEvent, WorkerJobs
 from .session import Session
 from .tools.shell import sanitized_env
-from .worktree import commit_all
+from .worktree import BRANCH_PREFIX, SessionWorktree, WorktreeError, changes
+from .worktree_close import name_list, park
 
 log = get_logger("tstd.worker_restore")
 
 
-async def _settle_folder(path: Path, task: str) -> str:
+async def _settle_folder(path: Path, branch: str | None, task: str) -> str:
     env = sanitized_env()
     if not await asyncio.to_thread(path.is_dir):
         return ""
     try:
         line = task.strip().splitlines()[0][:72] if task.strip() else "delegated task"
-        await commit_all(path, f"{line}\n\nTST Desk delegate, interrupted by a restart.", env)
-        rc, out, _err = await run_git(
+        out = await checked_git(
             path, "rev-parse", "--path-format=absolute", "--git-common-dir", env=env
         )
-        if rc != 0:
-            return f"The worker's worktree at {path} could not be tidied."
-        top = Path(out.decode().strip()).parent
-        await run_git(top, "worktree", "remove", "--force", "--force", str(path), env=env)
-    except (GitRawError, OSError, TimeoutError) as e:
+        top = Path(os.fsdecode(out).strip()).parent
+        tips = [(await checked_git(at, "rev-parse", "HEAD", env=env)).strip() for at in (path, top)]
+        base = await checked_git(top, "merge-base", *(t.decode() for t in tips), env=env)
+        wt = SessionWorktree(
+            path=str(path),
+            branch=branch or f"{BRANCH_PREFIX}{path.name}",
+            project=str(top),
+            repo_top=str(top),
+            prefix="",
+            base=base.decode().strip(),
+        )
+        done = await park(
+            top,
+            path,
+            wt.branch,
+            await changes(wt, env),
+            f"{line}\n\nTST Desk delegate, interrupted by a restart.",
+            env,
+        )
+        if done.only_here:
+            kept = f"The folder {path} stays: only it has {name_list(done.only_here)}."
+        else:
+            await run_git(top, "worktree", "remove", "--force", "--force", str(path), env=env)
+            kept = ""
+    except (WorktreeError, GitRawError, OSError, TimeoutError) as e:
         return f"The worker's worktree at {path} could not be tidied: {e}"
-    return "What it had changed is committed on its branch; the folder was removed."
+    if not kept:
+        said = "What it had changed is committed on its branch; the folder was removed."
+    else:
+        said = f"What it had changed is committed on its branch. {kept}"
+    return " ".join([said, *done.others])
 
 
 async def restore_workers(session: Session, events: Sequence[DaemonEvent]) -> int:
@@ -51,7 +77,7 @@ async def restore_workers(session: Session, events: Sequence[DaemonEvent]) -> in
     cut = session.workers.restore(last.workers)
     for job in cut:
         if job.worktree_path:
-            job.summary = await _settle_folder(Path(job.worktree_path), job.task)
+            job.summary = await _settle_folder(Path(job.worktree_path), job.branch, job.task)
             job.worktree_path = None
     if cut:
         await session.workers.changed(cut[0])

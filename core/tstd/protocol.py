@@ -1383,12 +1383,13 @@ class CloseWorktree(ClientMessage):
 
     ``action`` is what happens to a worktree with changes: ``keep`` leaves
     its folder and branch on disk, ``merge`` commits its changes on the
-    branch and merges the branch into the main checkout, ``remove``
-    deletes both. An unchanged worktree is removed whatever ``action``
-    says, and with no ``action`` a changed one is refused with
-    ``worktree_has_changes`` so the window can ask. Either way the session
-    then works in the main checkout. Refused mid-turn. Answered with
-    ``session_list``.
+    branch checked out there, merges that branch into the main checkout
+    and copies the results git ignores there, ``remove`` deletes both. An
+    unchanged worktree is removed whatever ``action`` says, and with no
+    ``action`` a changed one is refused with ``worktree_has_changes``,
+    whose message names what it holds, a line each (TD-5532), so the
+    window can ask. Either way the session then works in the main
+    checkout. Refused mid-turn. Answered with ``session_list``.
     """
 
     type: Literal["close_worktree"] = "close_worktree"

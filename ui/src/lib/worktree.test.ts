@@ -215,6 +215,24 @@ describe("the rail row", () => {
 		expect(sessions.closeWorktreeFor).toBeNull();
 		expect(hasButton("Merge back")).toBe(false);
 	});
+
+	it("names what the worktree holds, a line each, before anything is chosen (TD-5532)", async () => {
+		await mountRow();
+		sessions.menuFor = "sess-1";
+		await tick();
+		button("Close worktree…").click();
+		await tick();
+		const message =
+			"The worktree on tst/wt/1a2b3c4d has:\n" +
+			"• 1 commit on the branch new-phone\n" +
+			"• 1 file git ignores: build/flyer.pdf\n" +
+			"Keep it, merge it back, or remove it.";
+		emit({ type: "error", seq: 1, session_id: "sess-1", code: "worktree_has_changes", message });
+		await tick();
+		const dialog = document.querySelector('[role="alertdialog"]');
+		expect(dialog?.querySelector(".holds")?.textContent).toBe(message);
+		expect(document.activeElement?.textContent?.trim()).toBe("Keep");
+	});
 });
 
 describe("the start screen", () => {

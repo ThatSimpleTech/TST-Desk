@@ -1847,11 +1847,19 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
   daemon makes (TD-5157). A file a filter would rewrite (git-lfs) is checked out as git
   stores it; `worktree.setup: "git lfs pull"` fetches the real files.
 - **Closing.** A row's **Close worktree…** keeps it (its folder and branch stay on disk),
-  merges it back (its changes are committed on the branch and the branch is merged into the
-  main checkout; a merge that would conflict, or a main checkout in the middle of a merge or
-  rebase, is refused and nothing changes) or removes it with its changes. An unchanged
-  worktree is removed whichever you pick. The session then works in the main checkout. While
+  merges it back (its changes are committed on the branch checked out there and that branch is
+  merged into the main checkout; a merge that would conflict, or a main checkout in the middle
+  of a merge or rebase, is refused and nothing changes) or removes it with its changes. An
+  unchanged worktree is removed whichever you pick. The session then works in the main checkout. While
   it closes, a new message to the session is refused with a note to send it again (TD-5161).
+- **What counts as a change (TD-5532).** Uncommitted files; commits, also on a branch the agent
+  made or on no branch; and files git ignores, such as a flyer in `build/`. The question names
+  them. Merging back copies the ignored files into the project; it never writes over a file
+  there, and keeps the worktree's folder when something could not be copied. Installed
+  packages and caches (`node_modules`, a virtualenv, `__pycache__`) are not counted, nor is
+  what `.tst/worktree-include` or `worktree.setup` put there, unless it changed since. A
+  folder like `dist` or `build` could be either, so it is named. Edits inside a submodule are
+  named too, and stay in the worktree's folder: merging back does not take them.
 - **Removed on its own when unchanged:** when its session is deleted, and when a scheduled
   run ends. A worktree with changes is never removed without your choice: deleting its
   session leaves it on disk on its branch, and a scheduled run's stays with its session.
@@ -1866,7 +1874,9 @@ the folder; its `worktree_state` note says why, and `tst run` prints it.
 - **Delegated workers.** `delegate` with `worktree: true` gives the child its own worktree
   from the parent's last commit. The child is told that worktree as its root, the one its
   tools work in. Its changes come back committed on its branch, which the parent reviews and
-  merges through the shell; the folder is removed.
+  merges through the shell; the folder is removed. When only the folder has something, such as
+  a file git ignores, it stays, and the child's report says where it is and how to remove it
+  (TD-5532).
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

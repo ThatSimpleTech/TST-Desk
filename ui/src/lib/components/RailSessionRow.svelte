@@ -260,7 +260,7 @@
 			{#if sessions.worktreeAsk === null}
 				<p class="commit-copy">Checking the worktree…</p>
 			{:else}
-				<p class="commit-copy">{sessions.worktreeAsk}</p>
+				<p class="commit-copy holds">{sessions.worktreeAsk}</p>
 				<div class="commit-btns">
 					<!-- The safe choice takes focus (TD-5405). -->
 					<button class="btn" type="button" use:autofocus title={CLOSE_WORKTREE_HINTS.keep} onclick={() => closeWorktree('keep')}>
@@ -587,6 +587,12 @@
 		font-size: var(--text-xs);
 		line-height: var(--leading-normal);
 		color: var(--color-ink-secondary);
+	}
+
+	/* One line per thing the worktree holds, names of any length (TD-5532). */
+	.holds {
+		white-space: pre-line;
+		overflow-wrap: anywhere;
 	}
 
 	.commit-btns {

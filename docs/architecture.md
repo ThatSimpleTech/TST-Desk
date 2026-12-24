@@ -516,6 +516,20 @@ An unchanged worktree is removed on close, on delete, and when a scheduled run e
 delegate child asked for `worktree: true` gets its own from the parent's last commit; its
 changes come back committed on its branch for the parent to merge.
 
+What counts as changed (TD-5532): uncommitted files; commits, wherever they are
+(`worktree_commits`: what the copy has checked out against its starting commit, its own
+branch, and the places its `HEAD` left, on a branch the agent made or on none); and results
+git ignores (`worktree_results`). Ignored files are left out only when they are known to be no
+result: TST Desk's own `.tst` files, what was there before the first turn and is unchanged
+(recorded in the worktree's git directory as `tst-desk-given.json`), what the main checkout has
+byte for byte, and what a package manager or tool installs or caches in a folder that is its
+own by name (`node_modules`, `__pycache__`) or by a marker file (`pyvenv.cfg`). Anything else is
+named, `dist` and `build` included. Files in a repository inside the copy (a submodule) are
+judged the same way, since git reports no edit there. `worktree_close.merge_back` merges the commit that is
+checked out, copies the ignored results into the main checkout without writing over a file
+there, and keeps the folder when something could go nowhere. A helper's folder with the only
+copy of a file stays, and its note says so.
+
 `delegate` with `agent: <name>` runs a named worker (TD-5133) from `.tst/agents/*.md` or
 `~/.tstdesk/agents/*.md` (`context/workers.py`; user-global wins on a name). It is the same
 one-level child with the definition's tool allow list (a subset of one built-in kind's tools),
@@ -899,10 +913,10 @@ of them except `set_device_trust`, `set_phone_permission`, `add_machine` and `st
 | `new_session` | yes | Create a fresh session in an existing session's workspace: the folder it was opened on, never its worktree, so a git folder gets another worktree (TD-5126). An optional `preset` opens the new session on that catalog preset, with its engine, instead of the active one (TD-5235); it changes neither the active preset nor the anchor session. |
 | `archive_session` | yes | File a session away, or restore it. Never a kill. |
 | `set_session_star` | yes | Star or unstar a session. Machine-wide. Acked with `session_list` (TD-3003). |
-| `delete_session` | yes | Destroy a session and its event log. Refused mid-turn. Its worktree goes too when unchanged; one with changes stays on disk on its branch (TD-5126). |
+| `delete_session` | yes | Destroy a session and its event log. Refused mid-turn. Its worktree goes too when unchanged; one with changes, commits on any branch or none, or results git ignores stays on disk (TD-5126, TD-5532). |
 | `move_session` | yes | Reassign a session to another workspace, keeping its id and log. |
 | `rename_session` | yes | Set a session's display title, or restore the auto-title when empty. Metadata only. |
-| `close_worktree` | yes | Close a session's git worktree (TD-5126). `action` is `keep` (folder and branch stay on disk), `merge` (commit its changes on the branch, merge the branch into the main checkout; refused with nothing changed on a conflict or a mid-merge checkout) or `remove`. An unchanged worktree is removed whatever `action` says; with no `action`, one with changes is refused with `worktree_has_changes` so the window can ask. The session then works in the folder it was opened on. Refused mid-turn (`session_busy`) and while setup runs (`worktree_busy`). Acked with `session_list`. Not a machine-peer verb. |
+| `close_worktree` | yes | Close a session's git worktree (TD-5126). `action` is `keep` (folder and branch stay on disk), `merge` (commit its changes, merge the branch or commit checked out there into the main checkout and copy the results git ignores there; refused with nothing changed on a conflict or a mid-merge checkout) or `remove`. An unchanged worktree is removed whatever `action` says; with no `action`, one with changes is refused with `worktree_has_changes`, whose message names what it holds a line each (TD-5532), so the window can ask. The session then works in the folder it was opened on. Refused mid-turn (`session_busy`) and while setup runs (`worktree_busy`). Acked with `session_list`. Not a machine-peer verb. |
 | `get_setup_state` | — | Ask for the onboarding state: key presence, presets, active preset. |
 | `set_api_key` | — | Store an API key in the OS keychain. Optional `base_url` is the host that key talks to (TD-1722). From a paired phone this is the phone permission `models_and_keys` (`phone_permission_off` without it, TD-5296). |
 | `validate_api_key` | — | Probe a key with one cheap live call. A saved key is probed only at a model that uses it or at its own host (TD-5182). |
