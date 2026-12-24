@@ -28,6 +28,7 @@
 	} from "../../chat-store.svelte.js";
 	import { undeliveredLine } from "../../chat-delivery";
 	import { isChatOpening } from "../../chat-opening.svelte.js";
+	import { boxText, isNewChatBox, sendOnceOpen, setBoxText } from "../../new-chat-box.svelte.js";
 	import { loadCommands, startCommands } from "../../commands.svelte.js";
 	import { ws } from "../../connection-status.svelte.js";
 	import { localWorkspacePath, session, setPlan } from "../../session-status.svelte.js";
@@ -102,7 +103,7 @@
 	const sendable = $derived(canSend(chat.sessionId, ws.state, machineUp));
 	/** Why a message can't go out right now, though it can be written (UI-07). */
 	const sendHeld = $derived.by(() => {
-		if (chat.sessionId === null || sendable) return null;
+		if (chat.sessionId === null || sendable || isNewChatBox()) return null;
 		if (ws.state !== "connected") return "Reconnecting - your message will stay here";
 		return machineName === null ? "Not reachable right now" : unreachableNotice(machineName);
 	});
@@ -136,6 +137,10 @@
 	// (TD-5109), and `/plan` turns read-only plan mode on or off (TD-5123).
 	// Grok sessions keep their own slash commands.
 	function submitDraft(text: string, attachments: readonly AttachmentDraft[]): void {
+		if (isNewChatBox()) {
+			sendOnceOpen({ text, files: attachments, send: () => submitDraft(text, attachments) });
+			return;
+		}
 		const grokEngine = session.engine === "grok";
 		const plan = grokEngine ? null : parsePlanCommand(text);
 		if (plan !== null && (plan.kind === "send" || attachments.length === 0)) {
@@ -326,7 +331,7 @@
 			disabled={chat.sessionId === null}
 			held={sendHeld}
 			running={showCancel(chat.turnState) || chat.awaitingFirstToken || chat.reviewRunning}
-			bind:value={chat.draft}
+			bind:value={boxText, setBoxText}
 			bind:returned={chat.refusedSend}
 			limits={session.attachmentLimits}
 			allowImages={session.vision}

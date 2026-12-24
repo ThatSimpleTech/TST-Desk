@@ -49,6 +49,7 @@ import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
 import { focusComposer } from "./composer-focus";
+import { openNewChatBox, setBoxText, takeNewChatBox } from "./new-chat-box.svelte.js";
 import { claimInline } from "./inline-errors";
 import {
 	answersPendingNew,
@@ -359,6 +360,7 @@ function reduce(event: DaemonEventUnion): void {
 	if (event.session_id !== chat.sessionId && answersPendingNew(event.session_id)) {
 		const anchor = pendingNewAnchor();
 		const carried = takeCarried();
+		const typed = takeNewChatBox();
 		setPendingNew(null);
 		// The new session shares the anchor's workspace by definition; the
 		// anchor's row is the authoritative path, session-status the fallback.
@@ -371,7 +373,9 @@ function reduce(event: DaemonEventUnion): void {
 		focusSession(event.session_id, event.state, workspacePath);
 		focusComposer();
 		if (carried?.send) sendUserMessage(carried.text);
-		else if (carried !== null) chat.draft = carried.text;
+		for (const message of typed.sends) message.send();
+		const kept = carried?.send === false ? carried.text : "";
+		setBoxText([kept, typed.text].filter((part) => part.trim() !== "").join("\n\n"));
 		refresh();
 		return;
 	}
@@ -551,13 +555,20 @@ export function newSession(preset?: string): boolean {
 			? ({ type: "new_session", session_id: anchor } as const)
 			: ({ type: "new_session", session_id: anchor, preset } as const);
 	if (!sendToDaemon(message)) return false;
-	setPendingNew(anchor, knownIds());
-	showHome();
+	awaitNewChat(anchor);
 	return true;
 }
 
-function knownIds(): string[] {
-	return sessions.rows.map((r) => r.sessionId);
+/** A new_session for *anchor* went out: its chat opens with the answer, and
+ *  what is typed until then is for it. */
+function awaitNewChat(anchor: string): void {
+	setPendingNew(
+		anchor,
+		sessions.rows.map((r) => r.sessionId),
+	);
+	openNewChatBox();
+	showHome();
+	focusComposer();
 }
 
 /** Directory picker for the no-anchor fallback, wired by the shell.
@@ -643,8 +654,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
 	}
 	if (pendingNewAnchor() !== null) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchor.sessionId })) return false;
-	setPendingNew(anchor.sessionId, knownIds());
-	showHome();
+	awaitNewChat(anchor.sessionId);
 	return true;
 }
 
@@ -656,8 +666,7 @@ export function newSessionFrom(anchorId: string): boolean {
 	if (!sessions.rows.some((r) => r.sessionId === anchorId)) return false;
 	if (!sessionMachineUp(anchorId)) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchorId })) return false;
-	setPendingNew(anchorId, knownIds());
-	showHome();
+	awaitNewChat(anchorId);
 	return true;
 }
 

@@ -12,6 +12,7 @@
 // list and the filter.
 
 import { machineOf } from "./bridged-id";
+import { giveBackNewChatBox } from "./new-chat-box.svelte.js";
 import type { Error as ErrorEvent } from "./protocol";
 
 /** How long a new_session may go unanswered before New works again. Above the
@@ -65,12 +66,10 @@ export function setPendingNew(next: string | null, there: Iterable<string> = [])
   anchor = next;
   known = new Set(there);
   carried = null;
+  // Whatever the new chat did not take (TD-5527).
+  giveBackNewChatBox();
   if (next === null) return;
-  timer = setTimeout(() => {
-    timer = null;
-    anchor = null;
-    carried = null;
-  }, NEW_SESSION_REPLY_MS);
+  timer = setTimeout(() => setPendingNew(null), NEW_SESSION_REPLY_MS);
 }
 
 /** True for an error that answers the pending new_session: one naming the

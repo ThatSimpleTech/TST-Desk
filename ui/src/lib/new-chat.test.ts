@@ -71,6 +71,23 @@ const settled = async (): Promise<void> => {
   flushSync();
 };
 
+const type = (words: string): void => {
+  box().value = words;
+  box().dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+};
+const enter = (): void => {
+  box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  flushSync();
+};
+const messages = () => FakeSocket.last.sent.filter((m) => m.type === "user_message").map((m) => [m.session_id, m.content]);
+/** The engine's answer to New chat. */
+const opened = async (): Promise<void> => {
+  serve(running("2efd37ad-new"), list(row("2efd37ad-new", null, 2), row("aaaa1111-old", "The old chat", 1)));
+  serve(replayed("2efd37ad-new"));
+  await settled();
+};
+
 const HOME: ShortcutContext = { workspaceMenuOpen: false, paletteOpen: false, modalOpen: false, turnLive: false };
 const press = (over: object) =>
   resolveShortcut({ key: "n", metaKey: false, ctrlKey: false, ...over }, HOME);
@@ -131,6 +148,69 @@ describe("a new chat", () => {
     [...document.querySelectorAll<HTMLButtonElement>(".menu button")].find((b) => b.textContent?.includes("Rename"))!.click();
     flushSync();
     expect(document.querySelector<HTMLInputElement>('[aria-label="Session name"]')!.value).toBe("");
+  });
+});
+
+describe("while a new chat opens", () => {
+  it("takes what is typed into the new chat, and leaves the old one its own words", async () => {
+    type("half a thought");
+    newSession();
+    await settled();
+    expect(document.activeElement).toBe(box());
+    expect(box().value).toBe("");
+    type("words for the new chat");
+    await opened();
+    expect(chat.sessionId).toBe("2efd37ad-new");
+    expect(box().value).toBe("words for the new chat");
+    expect(messages()).toEqual([]);
+
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(box().value).toBe("half a thought");
+  });
+
+  it("sends what Enter sent to the new chat, in order, and keeps what came after", async () => {
+    newSession();
+    type("plan the trip");
+    enter();
+    type("by train");
+    enter();
+    type("and");
+    expect(messages()).toEqual([]);
+    await opened();
+    expect(messages()).toEqual([
+      ["2efd37ad-new", "plan the trip"],
+      ["2efd37ad-new", "by train"],
+    ]);
+    expect(box().value).toBe("and");
+  });
+
+  it("gives the words back when no chat could be opened", async () => {
+    type("half a thought");
+    newSession();
+    type("plan the trip");
+    enter();
+    type("by train");
+    serve({ type: "error", seq: 1, session_id: "aaaa1111-old", code: "session_not_found", message: "No such chat." });
+    await settled();
+    expect(messages()).toEqual([]);
+    expect(box().value).toBe("half a thought\n\nplan the trip\n\nby train");
+  });
+
+  it("leaves a chat opened in the meantime alone", async () => {
+    serve(list(row("bbbb2222-other", "Another chat", 2), row("aaaa1111-old", "The old chat", 1)));
+    newSession();
+    type("plan the trip");
+    selectRow("bbbb2222-other");
+    await settled();
+    expect(box().value).toBe("");
+    type("for the other chat");
+    await opened();
+    expect(box().value).toBe("plan the trip");
+    serve(list(row("2efd37ad-new", null, 3), row("bbbb2222-other", "Another chat", 2)));
+    selectRow("bbbb2222-other");
+    await settled();
+    expect(box().value).toBe("for the other chat");
   });
 });
 
