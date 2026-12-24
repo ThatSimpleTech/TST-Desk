@@ -17,14 +17,19 @@
 
 	const shown = $derived(readAloud.messageId !== null && (!overDialog || modal.open));
 	let strip: HTMLElement | undefined = $state();
+	/** Counts the window's changes of size: the strip is measured again. */
+	let resized = $state(0);
 
 	$effect(() => {
 		if (!overDialog) return;
+		void resized;
 		const height = shown && onePane() ? (strip?.offsetHeight ?? 0) : 0;
 		document.documentElement.style.setProperty('--stop-clear', `${height}px`);
 		return () => document.documentElement.style.removeProperty('--stop-clear');
 	});
 </script>
+
+<svelte:window onresize={() => (resized += 1)} />
 
 {#if shown}
 	<button

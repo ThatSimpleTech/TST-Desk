@@ -23638,6 +23638,8 @@ Each entry names the choice and the other option.
   separate decision.
 - The microphone shows as soon as the switch is On, also with no server yet. The other option was
   to refuse On until a server is set; that would be a rule the row did not ask for.
+- On is refused, and nothing is written, when the organisation does not allow the server. It used
+  to stay in the file, so dictation would have turned itself on once the policy changed.
 - Stop over a dialog is a second copy of the button. The other option was to lift the whole top
   bar above dialogs, which would make the rest of the bar usable behind one.
 

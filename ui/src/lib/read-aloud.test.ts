@@ -420,6 +420,11 @@ describe("Stop in the top bar (TD-5538)", () => {
 		await Promise.resolve();
 		flushSync();
 		expect(room()).toBe("44px");
+		// Turned on its side, the strip is another height.
+		height.mockReturnValue(30);
+		window.dispatchEvent(new Event("resize"));
+		flushSync();
+		expect(room()).toBe("30px");
 		press(overDialog() ?? undefined);
 		expect(room()).toBe("0px");
 		closeSettings();

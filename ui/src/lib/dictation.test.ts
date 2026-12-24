@@ -163,6 +163,32 @@ describe("hold-to-talk", () => {
 			expect(dictation.error).toBeNull();
 		});
 
+		it("a refusal that comes late leaves a newer recording alone", async () => {
+			const refuse: (() => void)[] = [];
+			(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockImplementationOnce(
+				() => new Promise((_, reject) => refuse.push(() => reject(new Error("NotAllowedError")))),
+			);
+			const first = beginHold();
+			await endHold();
+			const second = beginHold();
+			open[0](stream());
+			await second;
+			expect(dictation.holding).toBe(true);
+			refuse[0]();
+			await first;
+			expect(dictation.error).toBeNull();
+		});
+
+		it("a quick click that is refused still says so", async () => {
+			(navigator.mediaDevices.getUserMedia as ReturnType<typeof vi.fn>).mockImplementationOnce(
+				() => Promise.reject(new Error("NotAllowedError")),
+			);
+			const press = beginHold();
+			await endHold();
+			await press;
+			expect(dictation.error).toBe(COPY.denied);
+		});
+
 		it("neither does a press the system took away", async () => {
 			const press = beginHold();
 			cancelHold();

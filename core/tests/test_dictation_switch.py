@@ -178,9 +178,11 @@ async def test_a_file_that_cannot_be_written_says_so_to_the_switch(tmp_path: Pat
 async def test_a_server_the_organisation_does_not_allow_is_named_as_the_reason(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _write(tmp_path, speech="https://speech.other.example/v1")
+    path = _write(tmp_path, speech="https://speech.other.example/v1")
+    before = path.read_bytes()
     policy = parse_policy("allow:\n  model_hosts: [models.corp.example]\n", tmp_path / "p.yaml")
     monkeypatch.setattr(config_module, "read_policy", lambda: policy)
     reply = await _switch(_daemon(tmp_path), True)
+    assert path.read_bytes() == before, "a refused On would turn dictation on by itself later"
     assert (reply["type"], reply["in_reply_to"]) == ("error", "set_voice")
     assert "organisation" in reply["message"]

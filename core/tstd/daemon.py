@@ -9370,17 +9370,18 @@ class Daemon:
         refused = managed_guard.locked_refusal(self.config, ["speech.enabled"])
         if refused is not None:
             return build_error("managed_by_policy", refused)
-        try:
-            write_switch(self.config_path, msg.enabled)
-            self._reload_user_config()
-        except (ConfigEditRefused, ConfigError) as e:
-            return build_error("bad_request", str(e))
-        if msg.enabled and not self.config.speech.enabled:
+        server = self.config.speech.base_url
+        if msg.enabled and server and managed_guard.host_refusal(self.config.managed, server):
             return build_error(
                 "managed_by_policy",
                 "Dictation stays off: your organisation does not allow the server set in "
                 "speech.base_url.",
             )
+        try:
+            write_switch(self.config_path, msg.enabled)
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_config_editor(

@@ -106,7 +106,8 @@ export async function beginHold(): Promise<void> {
 	try {
 		stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
 	} catch {
-		dictation.error = COPY.denied;
+		// A press since then may be recording: its microphone did open.
+		if (!dictation.holding) dictation.error = COPY.denied;
 		return;
 	}
 	if (mine !== press) {
@@ -128,6 +129,7 @@ export async function beginHold(): Promise<void> {
 		if (event.data.size > 0) chunks.push(event.data);
 	};
 	recorder.start();
+	dictation.error = null;
 	dictation.holding = true;
 	holdTimer = setTimeout(() => {
 		void endHold();
