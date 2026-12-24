@@ -236,6 +236,29 @@ class TestDodPoller:
         assert poll.results[0].green
         assert not poll.results[1].green
 
+    @pytest.mark.parametrize("reply", ["", "I cannot tell", RuntimeError("model down"), None])
+    async def test_an_item_nobody_judged_is_not_checked(
+        self, tmp_path: Path, reply: str | Exception | None
+    ) -> None:
+        """TD-5520: still not green, so the run goes on, but nobody called it red."""
+
+        async def _ask(_prompt: str) -> str:
+            if isinstance(reply, Exception):
+                raise reply
+            return str(reply)
+
+        session = Session(str(tmp_path))
+        session.charter = make_charter(definition_of_done=["The page loads"])
+        poller = make_dod_poller(
+            session,
+            dispatcher=make_shell_dispatcher(tmp_path),
+            ask_worker=None if reply is None else _ask,
+        )
+        poll = await poller()
+        assert not poll.all_green
+        assert not poll.results[0].green
+        assert not poll.results[0].decided
+
 
 # ── Scheduler ────────────────────────────────────────────────────────────
 

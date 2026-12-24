@@ -69,9 +69,9 @@ from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import next_open, set_task_list
-from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, ShellChecks, add_note, is_change, is_check
+from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
-from .worker_jobs import STOPPED_CODE
+from .work_checks import EDIT_TOOLS, NOT_ENDED, WorkChecks, is_change, took_effect
 
 if TYPE_CHECKING:
     from .session import Session
@@ -89,13 +89,6 @@ MAX_ASKS = 2
 
 #: The longest ``undo_note`` a ``goal_check`` event carries.
 _UNDO_NOTE_CHARS = 300
-
-#: Calls that wait while a "not sure" step is checked. Shell can run the check.
-EDIT_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
-
-#: Writing whose check is a re-read against the request (TD-5481). Not
-#: HTML: a page is visual, so its check is a screenshot.
-DOC_SUFFIXES = frozenset({".md", ".markdown", ".txt", ".rst", ".adoc", ".tex", ".org"})
 
 _NOTE_CHARS = 500
 _REASON_CHARS = 500
@@ -142,9 +135,6 @@ NO_CHECK_YET = (
 #: What the record says of a "yes" with no check behind it, and the item's note.
 _UNCHECKED = "Yes, with no check after the last edit"
 _NO_CHECK_NOTE = "No check ran after the last edit"
-
-#: How a check that runs as a background job fell short so far.
-_NOT_ENDED = "has not finished"
 
 
 def goal_line(goal: WorkGoal | None) -> str:
@@ -197,7 +187,7 @@ _LEAD = re.compile(
 #: line's end follows it (TD-5502): "No problem, the tests pass" is not a no.
 #: A hyphen inside a word ("No-op") is not a dash.
 _WORD = re.compile(
-    r"^(not\s+closer|closer|not\s+sure|unsure|yes|no)\b[\s*_`]*"
+    r"^(not\s+closer|closer|not\s+sure|unsure|yes|no|fail(?:s|ed)?|falls\s+short)\b[\s*_`]*"
     r"(?:(?:[:,.\u2013\u2014]|(?<!\w)-|-(?!\w))[:,.;!" + _DASHES + r"]*"
     # The mark that closes "**Yes:** ...", not one that opens the reason.
     r"(?:(?:\*{1,2}|_{1,2})(?=\s|$))?|$)\s*(.*)$",
@@ -219,6 +209,11 @@ _ITEM_WORDS: dict[str, GoalAnswer] = {
     # A model may answer an item in the step's words; they mean the same.
     "closer": "closer",
     "not closer": "not_closer",
+    # A written fail is a no, however it is put (TD-5520).
+    "fail": "not_closer",
+    "fails": "not_closer",
+    "failed": "not_closer",
+    "falls short": "not_closer",
 }
 
 
@@ -254,7 +249,7 @@ def _yes_needs(run: str, shortfall: str | None) -> str:
             f"Run {run} now."
         )
     text = f" Yes needs a check that passes after your last edit, and the last one {shortfall}. "
-    if shortfall == _NOT_ENDED:
+    if shortfall == NOT_ENDED:
         return text + "Read it with shell_job_output until it ends, or run it again."
     return (
         text + f"Fix what it found, then run {run} again. If it cannot pass, mark the item "
@@ -271,21 +266,6 @@ def _with_note(item: TaskListItem, text: str) -> TaskListItem:
 def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
     """True when the batch writes a goal: its changes may run with it."""
     return any(name == "task_list" and arguments.get("goal") for name, arguments in calls)
-
-
-def _doc_path(name: str, arguments: Mapping[str, Any], root: Path | None) -> Path | None:
-    """The document file a file tool call names, resolved, or None."""
-    path = arguments.get("path")
-    if name not in ("fs_write", "fs_edit", "fs_read") or not isinstance(path, str):
-        return None
-    resolved = Path(root, path).resolve() if root is not None else Path(path).resolve()
-    return resolved if resolved.suffix.lower() in DOC_SUFFIXES else None
-
-
-def _took_effect(result: ToolResult) -> bool:
-    """Whether the call did something: it succeeded, or it is a helper that was
-    cut off, whose edits so far are in the files (TD-5501)."""
-    return result.status == "success" or result.error_code == STOPPED_CODE
 
 
 class TurnGoalSteps:
@@ -316,17 +296,8 @@ class TurnGoalSteps:
         self.undone_this_reply = False
         self.needs_check = False
         self._check_first = CHECK_FIRST
-        # An edit ran and no check has passed since: a "yes" per item needs one.
-        self.unchecked = False
-        # How the check that ran since that edit fell short, as the notes say
-        # it, or None when none ran (TD-5502).
-        self.shortfall: str | None = None
-        # The background jobs that are checks begun since the last edit.
-        self._shell_checks = ShellChecks(session)
-        self._edited = False
-        # The documents the latest edits since a check wrote, or None when
-        # one was not a document: re-reading one of them is their check.
-        self._docs: set[Path] | None = set()
+        # A "yes" per item needs a check that passed after the last edit.
+        self._checks = WorkChecks(session)
         self.step_seq: int | None = None
         # The change tools the step ran, for the note when nothing can undo it.
         self._step_tools: list[str] = []
@@ -353,6 +324,16 @@ class TurnGoalSteps:
             return False
         router = session.router
         return not (router is not None and router.plan_mode)
+
+    @property
+    def unchecked(self) -> bool:
+        """An edit ran and no check has passed since."""
+        return self._checks.unchecked
+
+    @property
+    def shortfall(self) -> str | None:
+        """How the check that ran since the last edit fell short, or None."""
+        return self._checks.shortfall
 
     def _root(self) -> Path | None:
         path = self.session.workspace_path
@@ -474,11 +455,13 @@ class TurnGoalSteps:
             if result.error_code != GATE_CODE
         ]
         root = self._root()
-        self._track_checks(ran, root)
+        # Only a check ends the wait for one.
+        if self._checks.track(ran, root):
+            self.needs_check = False
         tools = [
             name
             for name, arguments, result in ran
-            if _took_effect(result) and is_change(name, arguments, root)
+            if took_effect(result) and is_change(name, arguments, root)
         ]
         changed = bool(tools)
         joins = self._step_open and not self.needs_check
@@ -508,47 +491,6 @@ class TurnGoalSteps:
             return
         self.asks = 0
         await self._note(messages, self.question())
-
-    def _track_checks(
-        self, ran: Sequence[tuple[str, Mapping[str, Any], ToolResult]], root: Path | None
-    ) -> None:
-        """Whether a check ran after the batch's last edit; only a check ends a wait for one."""
-        for name, arguments, result in ran:  # in the order they ran (TD-5500)
-            if not _took_effect(result):
-                continue
-            if name in EDIT_TOOLS:
-                if not self.unchecked:
-                    self._docs = set()
-                self.unchecked = self._edited = True
-                self.shortfall = None
-                self._shell_checks.forget()
-                doc = _doc_path(name, arguments, root)
-                self._docs = None if doc is None or self._docs is None else {*self._docs, doc}
-            elif is_check(name, arguments, root):
-                self.needs_check = False
-                self._checked(self._shell_checks.exit_code(result) if name == "shell" else 0)
-            elif self._shell_checks.reads(name, arguments):
-                self._checked(self._shell_checks.job_exit_code(arguments))
-            elif name == "fs_read" and self._docs:
-                if _doc_path(name, arguments, root) in self._docs:
-                    self.needs_check = False
-                    self._checked(0)
-
-    def _checked(self, code: int | None) -> None:
-        """A check ran and ended with *code*, or has not ended (None) (TD-5502).
-
-        The latest to end counts: tests that fail after a build that passed
-        leave the edit unchecked again. One that has not ended says nothing
-        yet, so a dev server started after the tests passed takes nothing back.
-        """
-        if code == 0:
-            self.unchecked = False
-            self.shortfall = None
-        elif code is not None:
-            self.unchecked = self._edited
-            self.shortfall = f"exited with code {code}"
-        elif self.unchecked:
-            self.shortfall = _NOT_ENDED
 
     async def at_cut(self, messages: list[ChatMessage]) -> None:
         """The reply was cut and the turn goes on: pass on what it led to, or ask again."""

@@ -14,6 +14,8 @@ export function todoFromEvent(event: TodoLoop): TodoNote {
     openItems: event.open_items ?? 0,
     nextItem: event.next_item ?? null,
     goal: event.goal ?? null,
+    ...(event.blocked_items?.length ? { blocked: event.blocked_items } : {}),
+    ...(event.check ? { check: event.check } : {}),
   };
 }
 
@@ -59,6 +61,12 @@ function items(n: number): string {
   return `${n} ${n === 1 ? "item" : "items"}`;
 }
 
+/** What the review could not finish, after its one line (TD-5520). */
+function blocked(note: TodoNote): string {
+  if (!note.blocked?.length) return "";
+  return `; blocked: ${note.blocked.map((name) => `“${name}”`).join(", ")}`;
+}
+
 /** The note's one line. */
 export function todoLabel(note: TodoNote): string {
   switch (note.kind) {
@@ -71,9 +79,13 @@ export function todoLabel(note: TodoNote): string {
     case "review_started":
       return `Review round ${note.round}: re-running each item's check`;
     case "review_clean":
-      return `Review round ${note.round} found nothing to fix`;
+      return `Review round ${note.round} found nothing to fix${blocked(note)}`;
+    case "review_failed":
+      return `Review round ${note.round} ended with a check that still fails${note.check ? `: ${note.check}` : ""}${blocked(note)}`;
+    case "review_unchecked":
+      return `Review round ${note.round} not checked: no check ran to its end${blocked(note)}`;
     case "review_limit":
-      return `Review stopped at the limit of ${note.round} rounds; the last round still changed files`;
+      return `Review stopped at the limit of ${note.round} rounds; the last round still changed files${blocked(note)}`;
     case "paused":
       return `Paused: the agent stopped twice with ${items(note.openItems)} open`;
     case "goal_set":

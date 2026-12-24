@@ -372,7 +372,12 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
         id: `verify:${event.seq}`,
         kind: "verify",
         seq: event.seq,
-        title: event.pending ? "Verify pending" : `Verify ${event.verdict}`,
+        // TD-5520: a review with no readable answer is not a verdict.
+        title: event.pending
+          ? "Verify pending"
+          : event.verdict === "error"
+            ? "Not reviewed"
+            : `Verify ${event.verdict}`,
         preview: event.summary,
         details: {
           verdict: event.verdict,

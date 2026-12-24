@@ -3695,6 +3695,8 @@ TodoLoopKind = Literal[
     "sent_back",
     "review_started",
     "review_clean",
+    "review_failed",
+    "review_unchecked",
     "review_limit",
     "paused",
     "goal_set",
@@ -3709,7 +3711,10 @@ class TodoLoop(DaemonEvent):
     one. ``sent_back``: the model ended the turn with items open and was
     sent back to ``next_item``. ``review_started``: every item was done
     or blocked, so review round ``round`` began. ``review_clean``: that
-    round added nothing, so the turn ends. ``review_limit`` (TD-5485):
+    round changed nothing and its last check passed, so the turn ends.
+    ``review_failed`` (TD-5520): it changed nothing and its last check,
+    ``check``, failed. ``review_unchecked``: no check ran to its end in it.
+    Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
     ends although it changed the work. ``paused``: the model ended
     twice in a row with items open and nothing done in between, so the
@@ -3725,6 +3730,8 @@ class TodoLoop(DaemonEvent):
     open_items: int = Field(default=0, ge=0)
     next_item: str | None = Field(default=None, max_length=200)
     goal: WorkGoal | None = None
+    blocked_items: list[str] = Field(default_factory=list, max_length=50)
+    check: str | None = Field(default=None, max_length=200)
 
 
 GoalAnswer = Literal["closer", "not_closer", "not_sure", "unanswered"]

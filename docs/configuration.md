@@ -1357,8 +1357,9 @@ flipping the switch never changes a request's tools or system message.
 - With `check` on (the default), each task that finishes is checked by a
   separate read-only child on the validator tier, against the files and
   the writer's branch, before its result comes back: `confirmed`,
-  `doubtful` or `wrong`, with up to five lines of reasons. A failed task is
-  not checked. The model gets every result, in task order, in one capped
+  `doubtful` or `wrong`, with up to five lines of reasons. A check with no
+  verdict, or one that did not finish, is `not checked`. A failed task gets
+  no check. The model gets every result, in task order, in one capped
   reply.
 - Every worker and checker is a model call on its tier, priced at that
   tier's rates and held to the session's caps (§4.2). The call asks for

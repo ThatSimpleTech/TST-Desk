@@ -109,6 +109,21 @@ describe("eventToEntry", () => {
     expect(denied!.details.error_code).toBe("approval_denied");
   });
 
+  it("says a review with no answer was not a review (TD-5520)", () => {
+    const entry = eventToEntry(
+      evt({
+        type: "verify_result",
+        session_id: "s1",
+        verdict: "error",
+        summary: "The reviewer gave no answer, so this change was not reviewed.",
+        cost: 0,
+        pending: false,
+        seq: 13,
+      }),
+    );
+    expect(entry!.title).toBe("Not reviewed");
+  });
+
   it("maps a verify_result to a timeline row, not a chat bubble", () => {
     const entry = eventToEntry(
       evt({

@@ -120,6 +120,21 @@ describe("wording", () => {
     expect(label("paused", { open_items: 1 })).toBe("Paused: the agent stopped twice with 1 item open");
   });
 
+  it("never calls a failed or missing check clean, and names what is blocked (TD-5520)", () => {
+    const label = (kind: TodoLoop["kind"], extra: Partial<TodoLoop> = {}) =>
+      todoLabel(todoFromEvent(todo(kind, { round: 1, ...extra }) as TodoLoop));
+    expect(label("review_failed", { check: "pytest -q" })).toBe(
+      "Review round 1 ended with a check that still fails: pytest -q",
+    );
+    expect(label("review_unchecked")).toBe("Review round 1 not checked: no check ran to its end");
+    expect(label("review_clean", { blocked_items: ["Deploy", "Sign the build"] })).toBe(
+      "Review round 1 found nothing to fix; blocked: “Deploy”, “Sign the build”",
+    );
+    for (const kind of ["review_failed", "review_unchecked"] as const) {
+      expect(label(kind)).not.toContain("nothing to fix");
+    }
+  });
+
   it("renders as one line", () => {
     component = mount(TodoNoteRow, {
       target,

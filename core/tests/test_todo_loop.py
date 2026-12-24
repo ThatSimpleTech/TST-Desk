@@ -87,6 +87,10 @@ def _kinds(session: Session) -> list[str]:
     return [e.kind for e in session.event_log.all_events if isinstance(e, TodoLoop)]
 
 
+def _loop_events(session: Session) -> list[TodoLoop]:
+    return [e for e in session.event_log.all_events if isinstance(e, TodoLoop)]
+
+
 def _notes(session: Session) -> list[str]:
     """Every note the loop gave the model: on a tool result, or as a user message."""
     found: list[str] = []
@@ -547,7 +551,8 @@ async def test_two_idle_stops_with_open_items_pause_the_turn(tmp_path: Path) -> 
 
     await session.resume()
     await wait_for_turn(session, 1)
-    assert _kinds(session) == ["sent_back", "paused", "sent_back", "review_started", "review_clean"]
+    # The review ran nothing, so it is not checked (TD-5520).
+    assert _kinds(session)[2:] == ["sent_back", "review_started", "review_unchecked"]
 
 
 async def test_a_blocked_item_closes_the_list(tmp_path: Path) -> None:
@@ -900,12 +905,45 @@ async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Pa
     await wait_for_turn(session, 1)
 
     assert _notes(session)[1:] == [PUNCH_CHECKS_FAILED.format(code=4)]
-    assert _kinds(session) == ["review_started", "review_clean"]
+    # It still failed, so the round is not one that found nothing (TD-5520).
+    assert _kinds(session) == ["review_started", "review_failed"]
+    ended = _loop_events(session)[-1]
+    assert ended.check is not None and "sys.exit(4)" in ended.check
     assert len(_brain(mock)) == 6
 
 
 def _quick(code: int, **extra: Any) -> Script:
     return _call("shell", command=_python(f"import sys; sys.exit({code})"), **extra)
+
+
+@pytest.mark.parametrize(
+    ("round_calls", "kind"),
+    [
+        ([_quick(0)], "review_clean"),
+        ([_quick(0), _quick(5)], "review_failed"),
+        ([], "review_unchecked"),
+    ],
+    ids=["passed", "failed-last", "nothing-ran"],
+)
+@pytest.mark.parametrize("mode", ["enforce", "end_check"])
+async def test_only_a_check_that_passed_ends_the_review_clean(
+    tmp_path: Path, mode: LoopEnforcement, round_calls: list[Script], kind: str
+) -> None:
+    """TD-5520: a failed check, or none, never reads as nothing to fix."""
+    says = [_say("All good."), _say("Nothing more to do.")]
+    script = [
+        _list(("Header", "done"), ("Deploy", "blocked"), note="Needs the login"),
+        _say("All done."),
+        *round_calls,
+        *says,
+    ]
+    session, _ = await _run(tmp_path, script, mode=mode, review="punch_list")
+    await wait_for_turn(session, 1)
+
+    assert _kinds(session) == ["review_started", kind]
+    ended = _loop_events(session)[-1]
+    assert ended.blocked_items == ["Deploy"]
+    assert (ended.check is None) == (kind != "review_failed")
 
 
 _SLOW = _python("import time; time.sleep(20)")
@@ -1004,7 +1042,8 @@ async def test_punch_list_end_check_goes_through_the_request(tmp_path: Path) -> 
     assert _notes(session) == [PUNCH_END_CHECK]
     assert "Re-read the user's request" in PUNCH_END_CHECK
     assert "gaps and contacts between objects" in PUNCH_END_CHECK
-    assert _kinds(session) == ["review_started", "review_clean"]
+    # A folder listing runs nothing and looks at nothing (TD-5520).
+    assert _kinds(session) == ["review_started", "review_unchecked"]
 
 
 async def test_the_tool_is_worded_for_the_review(tmp_path: Path) -> None:

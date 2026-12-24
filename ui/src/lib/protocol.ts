@@ -3787,6 +3787,8 @@ export type TodoLoopKind =
   | "sent_back"
   | "review_started"
   | "review_clean"
+  | "review_failed"
+  | "review_unchecked"
   | "review_limit"
   | "paused"
   | "goal_set"
@@ -3802,6 +3804,10 @@ export interface TodoLoop extends DaemonEvent {
   next_item: string | null;
   /** The new goal, on `goal_set` and `goal_changed` (TD-5466). */
   goal?: WorkGoal | null;
+  /** The items left blocked, on the events that end a review (TD-5520). */
+  blocked_items?: string[];
+  /** The check that still fails, on `review_failed` (TD-5520). */
+  check?: string | null;
 }
 
 /** The agent's answer to whether its work brought the project closer to its

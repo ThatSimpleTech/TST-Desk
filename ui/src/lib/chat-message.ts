@@ -129,6 +129,10 @@ export interface TodoNote {
   nextItem: string | null;
   /** The new goal on `goal_set` / `goal_changed` (TD-5466). */
   goal: WorkGoal | null;
+  /** The items a review left blocked (TD-5520). */
+  blocked?: string[];
+  /** The check that still fails on `review_failed` (TD-5520). */
+  check?: string;
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),

@@ -1,0 +1,190 @@
+"""TD-5520: a check has three results, and only a stated pass is a pass.
+
+One table over every place that asks a model whether work is right: no
+answer is not checked, and every way of writing a fail is a fail.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Literal
+
+import pytest
+
+from tstd.autonomy.dod import parse_dod_verdict
+from tstd.autonomy.supervisor import parse_drift_answer
+from tstd.autonomy.verify import parse_verdict as parse_review
+from tstd.goal_steps import read_answer
+from tstd.tools.workflow import parse_verdict as parse_workflow
+
+Result = Literal["passed", "failed", "not checked"]
+
+
+def _review(reply: str) -> Result:
+    verdict, _ = parse_review(reply)
+    return {"pass": "passed", "fail": "failed", "error": "not checked"}[verdict]  # type: ignore[return-value]
+
+
+def _done_check(reply: str) -> Result:
+    return {True: "passed", False: "failed", None: "not checked"}[parse_dod_verdict(reply)]  # type: ignore[return-value]
+
+
+def _workflow(reply: str) -> Result:
+    verdict, _ = parse_workflow(reply)
+    return {"confirmed": "passed", "wrong": "failed"}.get(verdict, "not checked")  # type: ignore[return-value]
+
+
+def _goal_item(reply: str) -> Result:
+    answer = read_answer(reply, "item")
+    if answer is None:
+        return "not checked"
+    return {"closer": "passed", "not_closer": "failed", "not_sure": "not checked"}[answer[0]]  # type: ignore[return-value]
+
+
+def _drift(reply: str) -> Result:
+    result = parse_drift_answer(reply)
+    if result.unparseable:
+        assert not result.drift_detected
+        return "not checked"
+    return "failed" if result.drift_detected else "passed"
+
+
+#: Each checker with its own words for a pass and a fail.
+CHECKERS: dict[str, tuple[Callable[[str], Result], str, str]] = {
+    "review": (_review, "pass", "fail"),
+    "done-check": (_done_check, "green", "red"),
+    "workflow": (_workflow, "confirmed", "wrong"),
+}
+
+NO_ANSWER = [
+    "",
+    "   \n\n ",
+    "I could not open the files.",
+    "Hello from mock provider",
+    "Let me look at the diff first.",
+    "The service is unavailable, please try again.",
+]
+
+
+@pytest.mark.parametrize("reply", NO_ANSWER)
+@pytest.mark.parametrize("read", [_review, _done_check, _workflow, _goal_item, _drift])
+def test_no_answer_is_not_checked(read: Callable[[str], Result], reply: str) -> None:
+    assert read(reply) == "not checked"
+
+
+FAILS = [
+    "verdict: {bad}",
+    "Verdict: {BAD}",
+    "**Verdict: {bad}**",
+    "**Verdict:** {bad}",
+    "**VERDICT**: `{bad}`",
+    "verdict - {bad}",
+    "verdict = {bad}",
+    "The verdict is {bad}.",
+    "My verdict is: {bad}",
+    '{{"verdict": "{bad}", "why": "the tests break"}}',
+    "Result: {bad}",
+    "{BAD}",
+    "**{BAD}**",
+    "  {bad}.  ",
+    "{BAD}: the tests break",
+    "{BAD} because the tests break",
+    "{BAD} - the tests break",
+    "The parser drops the last row.\n\nverdict: {bad}",
+    "The parser drops the last row.\n{BAD}",
+    # Both words: a written fail wins wherever it is.
+    "verdict: {good}\nOn a second look the last row is lost.\nverdict: {bad}",
+    "verdict: {bad}\nThe header would be verdict: {good} on its own.",
+    # A pass that is denied.
+    "verdict: not {good}",
+    "Verdict: not a {good}",
+]
+
+
+@pytest.mark.parametrize("name", list(CHECKERS))
+@pytest.mark.parametrize("written", FAILS)
+def test_every_way_of_writing_fail_is_a_fail(name: str, written: str) -> None:
+    read, good, bad = CHECKERS[name]
+    reply = written.format(good=good, bad=bad, BAD=bad.upper())
+    assert read(reply) == "failed", reply
+
+
+PASSES = [
+    "verdict: {good}",
+    "**Verdict: {good}**\nThe diff matches the tests.",
+    '{{"verdict": "{good}"}}',
+    "The diff matches the tests.\nVerdict: {good}",
+    "{GOOD}",
+    "{GOOD}: nothing to fix.",
+    # The bad word in the reasons is not a verdict.
+    "verdict: {good}\nThe old {bad} path is gone.",
+]
+
+
+@pytest.mark.parametrize("name", list(CHECKERS))
+@pytest.mark.parametrize("written", PASSES)
+def test_a_stated_pass_is_a_pass(name: str, written: str) -> None:
+    read, good, bad = CHECKERS[name]
+    reply = written.format(good=good, bad=bad, GOOD=good.upper())
+    assert read(reply) == "passed", reply
+
+
+UNSTATED = [
+    # An unfilled choice from the instructions.
+    "verdict: {good} | {bad}",
+    "verdict: {good}/{bad}",
+    "verdict: {good} or {bad}",
+    # The word in a sentence that says something else.
+    "{Good} is what I would say if the tests had run",
+    "I would not call this {good} or {bad} yet.",
+]
+
+
+@pytest.mark.parametrize("name", list(CHECKERS))
+@pytest.mark.parametrize("written", UNSTATED)
+def test_a_word_in_passing_is_no_verdict(name: str, written: str) -> None:
+    read, good, bad = CHECKERS[name]
+    reply = written.format(good=good, bad=bad, Good=good.capitalize())
+    assert read(reply) == "not checked", reply
+
+
+def test_passing_this_would_be_a_mistake_is_not_a_pass() -> None:
+    assert _review("Passing this would be a mistake.") != "passed"
+    assert _review("Verdict: pass would be wrong here, so verdict: fail") == "failed"
+
+
+@pytest.mark.parametrize(
+    "reply",
+    ["Fail, the footer is missing", "**Failed:** no footer", "Falls short, no footer", "No, bare"],
+)
+def test_a_goal_item_that_fails_is_reopened(reply: str) -> None:
+    assert _goal_item(reply) == "failed"
+
+
+@pytest.mark.parametrize(
+    ("reply", "result"),
+    [
+        ("YES\nNO\nYES", "passed"),
+        ("1. YES, it serves it\n2. NO DRIFT\n3. YES: the tests pass", "passed"),
+        ("1. NO, the work left the objective\n2. DRIFT\n3. YES", "failed"),
+        ("**1.** YES\n**2.** DRIFTED\n**3.** YES", "failed"),
+        ("1. Does it serve the objective? YES\n2. Has it drifted? NO\n3. Progress? YES", "passed"),
+        ("1. Does it serve the objective? YES\n2. Has it drifted? NO\n3. Progress? NO", "failed"),
+        # One clear answer that says drift is enough.
+        ("1. NO, it left the objective\n2. hard to say\n3. YES", "failed"),
+        ("1. YES\n2. hard to say\n3. YES", "not checked"),
+        # Two of the three: nobody judged the third.
+        ("YES\nNO", "not checked"),
+        # A sentence that starts with the word is not the word.
+        ("No problem, it serves the objective\nNo issues\nYes", "not checked"),
+        # The same question answered both ways.
+        ("1. YES\n2. NO\n3. YES\n1. NO", "not checked"),
+    ],
+)
+def test_the_drift_check_reads_its_three_answers(reply: str, result: Result) -> None:
+    assert _drift(reply) == result
+
+
+def test_a_workflow_check_keeps_the_reviewers_own_doubt() -> None:
+    assert parse_workflow("VERDICT: doubtful\nno source")[0] == "doubtful"
+    assert parse_workflow("VERDICT: confirmed\nVERDICT: doubtful")[0] == "doubtful"
