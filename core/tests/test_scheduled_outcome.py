@@ -20,7 +20,7 @@ from tstd.protocol import ApprovalRequest
 from tstd.scheduler.edit import apply_job_edit
 from tstd.scheduler.history import history_path, list_runs
 from tstd.scheduler.models import DeliverTo, Job
-from tstd.scheduler.runner import InFlight
+from tstd.scheduler.runner import NOT_TRUSTED_NOTE, InFlight
 from tstd.scheduler.store import get_job, save_job
 from tstd.session import Session
 
@@ -48,11 +48,13 @@ ASKS = Script(kind="tool_call", tool_name="shell", tool_arguments='{"command": "
 
 
 async def _run(
-    tmp_path: Path, script: list[Script], deliver_to: DeliverTo = "window"
+    tmp_path: Path, script: list[Script], deliver_to: DeliverTo = "window", rules: str = ""
 ) -> tuple[Daemon, Path]:
     data, work = tmp_path / "data", tmp_path / "ws"
     data.mkdir()
     work.mkdir()
+    if rules:
+        (work / "AGENTS.md").write_text(rules, encoding="utf-8")
     job = Job(
         id="report",
         workspace=str(work),
@@ -90,6 +92,17 @@ async def test_a_job_with_something_blocked_needs_you_and_says_what(tmp_path: Pa
         # The chat it ran in keeps saying so in the list, too.
         rows = json.loads(await daemon._handle_list_sessions())["sessions"]
         assert [row["attention"] for row in rows] == ["needs_you"]
+    finally:
+        await daemon._shutdown()
+
+
+@pytest.mark.folder_trust
+async def test_what_it_needs_comes_before_the_note_about_the_folder(tmp_path: Path) -> None:
+    daemon, data = await _run(tmp_path, BLOCKED, rules="Be brief.\n")
+    try:
+        lines = (_stored(data).last_summary or "").splitlines()
+        assert lines[0].startswith(LEFT)
+        assert lines[1] == NOT_TRUSTED_NOTE
     finally:
         await daemon._shutdown()
 

@@ -161,7 +161,8 @@
 			<span class="row-text">
 				<span class="row-title" title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
 				<span class="row-sub">
-					{rowSubtitle(row)}{#if statusWord !== null} · <span class="row-state">{statusWord}</span>{/if}
+					<span class="row-where">{rowSubtitle(row)}</span>
+					{#if statusWord !== null}· <span class="row-state">{statusWord}</span>{/if}
 				</span>
 				{#if hit !== null}
 					<span class="row-hit" title={`Turn ${hit.turn}, ${hit.role === 'user' ? 'you' : 'the assistant'}: ${hit.snippet}`}>
@@ -485,12 +486,19 @@
 		font-size: var(--text-xs);
 		font-family: var(--font-sans);
 		color: var(--color-ink-muted);
-		overflow: hidden;
-		text-overflow: ellipsis;
+		display: flex;
+		gap: var(--space-1);
 		white-space: nowrap;
 	}
 
+	.row-where {
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	/* The word that says what the chat needs is never the part cut off (TD-5521). */
 	.row-state {
+		flex: none;
 		color: var(--color-ink-secondary);
 	}
 
