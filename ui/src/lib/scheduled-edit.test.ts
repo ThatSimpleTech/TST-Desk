@@ -223,6 +223,24 @@ describe("edit in the store", () => {
 		expect(scheduled.editingId).toBeNull();
 	});
 
+	it("an older engine's answer to a create is not the edit's", () => {
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
+		setDraftField("workspace", "/ws/proj");
+		setDraftField("instruction", "water the plants");
+		setDraftField("cadence", "every 1 hour");
+		createJob();
+		const made = lastSave().id!;
+		editJob("j1");
+		setDraftField("instruction", "count the mail");
+		saveEdit();
+		const rows = [job({ id: "j1" }), job({ id: made })];
+		emit({ type: "job_list", seq: 1, jobs: rows });
+		expect(scheduled.editingId).toBe("j1");
+		expect(scheduled.draft.instruction).toBe("count the mail");
+		emit({ type: "job_list", seq: 1, jobs: rows });
+		expect(scheduled.editingId).toBeNull();
+	});
+
 	it("adopts the viewer zone only when a legacy cadence changes", () => {
 		emit({ type: "job_list", seq: 1, jobs: [row()] });
 		editJob("j1");

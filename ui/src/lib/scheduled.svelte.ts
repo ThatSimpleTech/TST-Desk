@@ -414,7 +414,8 @@ function reduce(event: DaemonEventUnion): void {
 		// must not take away the words beside a field being corrected.
 		scheduled.error = null;
 		syncOpenHistory(event.jobs);
-		if (event.jobs.some((row) => row.id === draftId)) {
+		const created = event.jobs.some((row) => row.id === draftId);
+		if (created) {
 			draftId = newMessageId();
 			// A row may have been opened, and saved, while the create was
 			// under way: that form and its answer are the row's.
@@ -425,8 +426,9 @@ function reduce(event: DaemonEventUnion): void {
 			}
 		}
 		// A run that starts or ends sends the list too: only the one that
-		// names the row answers its save. An older engine names none.
-		if (savePending && (event.saved === undefined || event.saved === scheduled.editingId)) {
+		// names the row answers its save. An older engine names none, and its
+		// first list with a new job in it answers the create.
+		if (savePending && (event.saved === undefined ? !created : event.saved === scheduled.editingId)) {
 			savePending = false;
 			formSent = false;
 			scheduled.editingId = null;
