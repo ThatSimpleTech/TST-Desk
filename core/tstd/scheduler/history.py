@@ -56,6 +56,9 @@ _LOCKS: dict[str, threading.Lock] = {}
 #: In memory, so a deleted job's log is off the disk at once. A run or an
 #: approval that ends meanwhile is written here, not to a file nobody owns.
 _KEPT: dict[str, list[JobRun]] = {}
+#: Logs whose job came back. A run stamped while the job was gone may be
+#: written after the undo, and its line belongs in the job's log then.
+_RESTORED: set[str] = set()
 
 
 @dataclass(frozen=True)
@@ -201,7 +204,7 @@ def append_run(
         note=note,
     )
     with _history_lock(path):
-        if deleted and str(path) not in _KEPT:
+        if deleted and str(path) not in _KEPT and str(path) not in _RESTORED:
             return record
         runs = _load(path)
         runs.append(record)
@@ -304,6 +307,7 @@ def delete_history(data_dir: str | Path, job_id: str) -> None:
     path = history_path(data_dir, job_id)
     with _history_lock(path):
         _KEPT[str(path)] = _read_runs(path)
+        _RESTORED.discard(str(path))
         path.unlink(missing_ok=True)
 
 
@@ -312,6 +316,7 @@ def restore_history(data_dir: str | Path, job_id: str) -> None:
     path = history_path(data_dir, job_id)
     with _history_lock(path):
         runs = _KEPT.pop(str(path), [])
+        _RESTORED.add(str(path))
         if runs:
             _write_runs(path, runs)
 
@@ -321,6 +326,7 @@ def forget_history(data_dir: str | Path, job_id: str) -> None:
     path = history_path(data_dir, job_id)
     with _history_lock(path):
         _KEPT.pop(str(path), None)
+        _RESTORED.discard(str(path))
 
 
 def _load(path: Path) -> list[JobRun]:

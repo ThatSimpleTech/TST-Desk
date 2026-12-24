@@ -177,21 +177,20 @@ async def _run_linked(
         note=note,
         deleted=stamped is None,
     )
-    if stamped is None:
-        # Deleted during the turn. Do not write the row back.
-        return
+    # A job deleted during its turn still says how the turn ended, as a run
+    # that was not chained does. Its row is not written back.
     await deliver_job(
         deliver,
         data_dir,
         stamped,
-        stamped.deliver_to,
+        (stamped or child).deliver_to,
         result.summary,
         now,
         body=result.report,
         outcome=result.outcome,
         started_at=recorded.started_at,
     )
-    if result.ok:
+    if stamped is not None and result.ok:
         log.info(
             "scheduled chain continued",
             extra={"extra_fields": {"job_id": child.id, "depth": depth}},

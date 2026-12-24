@@ -14,7 +14,7 @@ import pytest
 from tests.test_loop import make_config
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
-from tstd.scheduler.history import history_path, list_runs
+from tstd.scheduler.history import append_run, history_path, list_runs
 from tstd.scheduler.models import Job
 from tstd.scheduler.park import follow_parked
 from tstd.scheduler.runner import InFlight, RecordingDeliver, TurnResult, run_due_jobs
@@ -178,6 +178,35 @@ async def test_its_history_comes_back_with_the_run_that_ended_meanwhile(
     assert restored.next_run == _NEXT_SLOT
     assert restored.last_summary == "second"
     assert [run.summary for run in list_runs(tmp_path, "inbox")] == ["second", "first"]
+
+
+def test_a_job_restored_before_its_runs_line_is_written_keeps_the_line(
+    tmp_path: Path, workspace: Path
+) -> None:
+    save_job(tmp_path, _job(workspace))
+
+    def line(summary: str) -> None:
+        append_run(
+            tmp_path,
+            "inbox",
+            started_at=_NOW,
+            scheduled_for=None,
+            trigger="manual",
+            status="ok",
+            summary=summary,
+            session_id=None,
+            deleted=True,
+        )
+
+    delete_job(tmp_path, "inbox")
+    assert restore_job(tmp_path, "inbox") is not None
+    line("ended while it was deleted")
+    assert [run.summary for run in list_runs(tmp_path, "inbox")] == ["ended while it was deleted"]
+    # A new job under the id does not get the old one's line.
+    delete_job(tmp_path, "inbox")
+    save_job(tmp_path, _job(workspace))
+    line("not this job's")
+    assert list_runs(tmp_path, "inbox") == []
 
 
 async def test_an_approval_answered_while_deleted_does_not_hold_it_after(
