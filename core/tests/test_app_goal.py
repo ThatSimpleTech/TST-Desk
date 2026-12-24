@@ -34,7 +34,7 @@ from tstd.protocol import (
     UserTurn,
     WorkGoal,
 )
-from tstd.provider import ChatMessage
+from tstd.provider import ChatMessage, content_as_text
 from tstd.session import Session
 from tstd.session_goal import goal_directive
 from tstd.task_list import (
@@ -49,6 +49,7 @@ pytestmark = pytest.mark.goal_gate
 
 ASKED = "Build a one-page site for the bakery, with its opening hours."
 BUILT = [_say("Built the page.")] * 6
+_PICTURE = {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}
 
 
 # ── Helpers ──────────────────────────────────────────────────────────────
@@ -395,10 +396,7 @@ def test_only_what_was_typed_is_quoted() -> None:
     assert _asked("go on", _text(sent)) == ASKED
     picture = ChatMessage(
         role="user",
-        content=[
-            {"type": "text", "text": ASKED},
-            {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}},
-        ],
+        content=[{"type": "text", "text": ASKED}, _PICTURE],
     )
     assert _asked("go on", picture) == ASKED
     assert _asked("[Images attached: shot.png]") is None
@@ -433,6 +431,10 @@ def test_words_from_a_branch_that_was_left_are_not_quoted() -> None:
     # The event holds the message as the model got it, the time it was sent included.
     noted = with_sent_note(ASKED, sent_now(None))
     kept = reset.model_copy(update={"content": noted, "user_turns": 1})
+    assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
+    # With a picture the message has parts, and the event joins their text.
+    parts = with_sent_note([{"type": "text", "text": ASKED}, _PICTURE], sent_now(None))
+    kept = reset.model_copy(update={"content": content_as_text(parts), "user_turns": 1})
     assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
 
 

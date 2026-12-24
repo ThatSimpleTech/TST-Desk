@@ -393,8 +393,6 @@ class TurnTodoLoop:
             await self._event("review_started")
             return "retry"
         self.at_limit = self.review_round >= self.review_rounds > 0
-        # A round that ended before something sent the job on was not the end.
-        self.round_unchecked = False
         if open_items(items):
             if self.sent_back and self.calls_since_end == 0:
                 if not self.at_limit:
@@ -404,6 +402,8 @@ class TurnTodoLoop:
             await self.send_back(messages)
             return "retry"
         if self.at_limit and self.round_edits:
+            # By the round's own checks: an edit that never landed proves nothing.
+            self.round_unchecked = self._round_end() == "review_unchecked"
             await self._event("review_limit")
             return "end"
         if self.review_round == 0 or self.round_edits:

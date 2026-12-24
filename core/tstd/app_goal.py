@@ -106,7 +106,9 @@ def _logged(events: Sequence[DaemonEvent]) -> list[str]:
             # An edited message is logged again as its own turn; a branch that
             # was chosen is not, and the turns after it are not named here.
             if event.user_turns is not None:
-                turns.append(typed_text(event.content))
+                # The parts of a message with a picture are joined by one newline,
+                # and a note is found after a blank line.
+                turns.append(typed_text(event.content.replace("\n", "\n\n")))
                 turns.extend([""] * (event.user_turns - len(turns)))
     return turns
 

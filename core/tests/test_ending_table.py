@@ -215,6 +215,25 @@ async def test_a_different_pass_before_the_last_round_is_not_checked(project: Pa
     assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
 
 
+@pytest.mark.parametrize(
+    ("ran", "outcome"), [([], "unchecked"), ([BUILD], "checked")], ids=["nothing run", "a pass"]
+)
+async def test_an_edit_that_failed_in_the_last_round_is_no_check(
+    project: Path, ran: list[str | Script], outcome: str
+) -> None:
+    """The build passed before the round. The round's own checks say how it ends."""
+    script = [
+        *_calls([_write(), BUILD]),
+        _list(("Fix the cart", "done", None)),
+        _say("Fixed."),
+        *_calls([_write("y", path="../outside.txt"), *ran]),
+        *[_say("That is all.")] * 4,
+    ]
+    kinds, ended = _ended(await _job(project, script, review_rounds=1))
+    assert kinds == ["review_started", "review_limit"]
+    assert ended.outcome == outcome
+
+
 async def test_a_last_round_a_hook_sent_on_is_judged_by_its_own_checks(project: Path) -> None:
     """The round first ended with nothing run; then the hook asked, and the check passed."""
     asked = project / "asked"
