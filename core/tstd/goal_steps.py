@@ -71,7 +71,7 @@ from .step_undo import StepPreimages, StepUndo, uncopied_labels
 from .task_list import next_open, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
-from .verdict import NOT_FAILED_TO
+from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, WorkChecks, is_change, took_effect
 
 if TYPE_CHECKING:
@@ -185,7 +185,12 @@ def item_check_question(goal: WorkGoal | None, items: Sequence[str]) -> str:
 #: Dashes a model may put after a label or a word: hyphen, en and em dash.
 _DASHES = "\\-\u2013\u2014"
 _LEAD = re.compile(
-    r"^[\s>*_`#\u2022" + _DASHES + r"]*(?:(?:answer|step|item)\s*[:" + _DASHES + r"]\s*)?[\s*_`]*",
+    r"^[\s>*_`#\u2022"
+    + SIGNS
+    + _DASHES
+    + r"]*(?:(?:answer|step|item)\s*[:"
+    + _DASHES
+    + r"]\s*)?[\s*_`]*",
     re.IGNORECASE,
 )
 #: The word is the answer only when a comma, colon, dash, full stop or the
@@ -200,7 +205,7 @@ _WORD = re.compile(
 )
 #: A written fail needs no mark after it: "Fail because the tests break".
 _FAIL = re.compile(
-    rf"^(fail(?:s|ed)?|falls\s+short)\b{NOT_FAILED_TO}(?![-\w])[\s*_`]*(.*)$",
+    rf"^(?:it\s+)?(fail(?:s|ed|ing|ure)?|falls\s+short)\b{NOT_FAILED_TO}(?![-\w])[\s*_`:]*(.*)$",
     re.IGNORECASE | re.DOTALL,
 )
 _KEEP = re.compile(r"^keep\b\s*[:" + _DASHES + r"]?\s*(.*)$", re.IGNORECASE | re.DOTALL)
@@ -223,6 +228,8 @@ _ITEM_WORDS: dict[str, GoalAnswer] = {
     "fail": "not_closer",
     "fails": "not_closer",
     "failed": "not_closer",
+    "failing": "not_closer",
+    "failure": "not_closer",
     "falls short": "not_closer",
 }
 

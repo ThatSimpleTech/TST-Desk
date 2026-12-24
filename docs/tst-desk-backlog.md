@@ -17060,7 +17060,9 @@ review round whose own check failed, or that ran none, ended with "found nothing
 - [x] A check has three results: passed, failed, or not checked. No answer, or one that states no
       verdict, is not checked in the review, the done-check, the goal's items, the drift check and
       the workflow reviewer
-- [x] A written fail is a fail in markdown, in JSON, on a later line, and next to a pass
+- [x] A written fail is a fail in markdown, in JSON, on a later line, and next to a pass; also with a
+      sign before it, in a one-sentence verdict ("The change does not pass."), under another label
+      ("Footer: FAIL"), and as `"pass": false` or a count ("passed 3, failed 2")
 - [x] A drift check nobody answered leaves the last good point and the drift count alone, shows in the
       window, and the next check covers that part too
 - [x] "Found nothing to fix" is only said of a round whose last check passed; a failed check is named,

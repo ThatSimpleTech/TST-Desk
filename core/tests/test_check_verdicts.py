@@ -6,6 +6,7 @@ answer is not checked, and every way of writing a fail is a fail.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from typing import Literal
 
@@ -95,9 +96,33 @@ FAILS = [
     # Both words: a written fail wins wherever it is.
     "verdict: {good}\nOn a second look the last row is lost.\nverdict: {bad}",
     "verdict: {bad}\nThe header would be verdict: {good} on its own.",
+    "Result: {bad}\nVerdict: {good}",
+    "{bad}: the footer\n\nverdict: {good}",
+    "verdict: {good}\n\n**{BAD}**",
+    "{good}: header\n{bad}: footer",
+    "- Header: {good}\n- Footer: {BAD}",
     # A pass that is denied.
     "verdict: not {good}",
     "Verdict: not a {good}",
+    '{{"{good}": false}}',
+    '{{"{good}": false, "why": "the tests break"}}',
+    # A sign, an article or no colon before the word.
+    "Verdict: \u274c {BAD}",
+    "**Verdict:** \u274c {Bad}",
+    "## Verdict\n\n\u274c {BAD} - tests break",
+    "Verdict: \u274c",
+    "Verdict {BAD}",
+    "Verdict \u2192 {BAD}",
+    "Verdict -> {BAD}",
+    "Verdict: a {bad}",
+    "My verdict would be {BAD}",
+    # A sentence that is the verdict.
+    "This is {bad}.",
+    "The change is {bad}.",
+    "Verdict: this is {bad}.",
+    "I read the diff. It is {bad}.",
+    "I read the diff. {BAD}.",
+    "It is not {good}.",
 ]
 
 
@@ -105,8 +130,35 @@ FAILS = [
 @pytest.mark.parametrize("written", FAILS)
 def test_every_way_of_writing_fail_is_a_fail(name: str, written: str) -> None:
     read, good, bad = CHECKERS[name]
-    reply = written.format(good=good, bad=bad, BAD=bad.upper())
+    reply = written.format(good=good, bad=bad, BAD=bad.upper(), Bad=bad.capitalize())
     assert read(reply) == "failed", reply
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Status: passed 3, failed 2",
+        "Result: passed 10 tests, 2 failed",
+        "Verdict: passed 3, failed 2",
+        '{"passed": false}',
+        "Verdict: failing",
+        "Verdict: failure",
+        "Verdict: rejected",
+        "Verdict: not passing",
+        "Failure: no tests",
+        "This fails.",
+        "The change fails the review.",
+        "The change does not pass.",
+        "This change doesn't pass.",
+        "It's a fail.",
+        "Verdict: The change fails",
+        "I would fail this.",
+        "I'd fail this change.",
+        "Passed.\nActually, wait: it fails.",
+    ],
+)
+def test_a_fail_in_plain_words_is_a_fail(reply: str) -> None:
+    assert _review(reply) == "failed"
 
 
 PASSES = [
@@ -118,6 +170,13 @@ PASSES = [
     "{GOOD}: nothing to fix.",
     # The bad word in the reasons is not a verdict.
     "verdict: {good}\nThe old {bad} path is gone.",
+    "verdict: {good}\nWithout the guard it is {bad}. With it, it is not.",
+    "verdict: {good}\nBefore the change: {bad}. After it: {good}.",
+    # Nothing under the bad word.
+    "{bad}: 0\nverdict: {good}",
+    "verdict: {good}\n\n**{Bad}:**\n- none",
+    "Verdict: \u2705 {GOOD}",
+    '{{"{good}": true, "{bad}": false}}',
 ]
 
 
@@ -125,8 +184,13 @@ PASSES = [
 @pytest.mark.parametrize("written", PASSES)
 def test_a_stated_pass_is_a_pass(name: str, written: str) -> None:
     read, good, bad = CHECKERS[name]
-    reply = written.format(good=good, bad=bad, GOOD=good.upper())
+    reply = written.format(good=good, bad=bad, GOOD=good.upper(), Bad=bad.capitalize())
     assert read(reply) == "passed", reply
+
+
+def test_a_tally_without_a_fail_is_a_pass() -> None:
+    assert _review("Status: passed 3, failed 0") == "passed"
+    assert _review("Result: passed 10 tests, 0 failed") == "passed"
 
 
 UNSTATED = [
@@ -137,6 +201,9 @@ UNSTATED = [
     # The word in a sentence that says something else.
     "{Good} is what I would say if the tests had run",
     "I would not call this {good} or {bad} yet.",
+    "This is {bad} on the old code, so I looked at the new one.",
+    "verdict: not {bad}",
+    '{{"{bad}": false}}',
 ]
 
 
@@ -146,6 +213,13 @@ def test_a_word_in_passing_is_no_verdict(name: str, written: str) -> None:
     read, good, bad = CHECKERS[name]
     reply = written.format(good=good, bad=bad, Good=good.capitalize())
     assert read(reply) == "not checked", reply
+
+
+@pytest.mark.parametrize("bit", ["\u2192 ", ": **", ". ", "> ", "verdict ", "passed 1 ", "\n"])
+def test_a_reply_that_repeats_itself_is_read_at_once(bit: str) -> None:
+    started = time.perf_counter()
+    _review(bit * 20_000)
+    assert time.perf_counter() - started < 2
 
 
 def test_passing_this_would_be_a_mistake_is_not_a_pass() -> None:
@@ -163,6 +237,10 @@ def test_passing_this_would_be_a_mistake_is_not_a_pass() -> None:
         "Fail because the tests break",
         "Fails to load on a phone",
         "Falls short because the footer is missing",
+        "\u274c No, broken",
+        "It fails",
+        "Failing: no footer",
+        "Failure: no footer",
     ],
 )
 def test_a_goal_item_that_fails_is_reopened(reply: str) -> None:

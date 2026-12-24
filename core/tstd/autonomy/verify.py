@@ -137,9 +137,13 @@ _VERDICT_WORDS: dict[str, VerifyVerdict] = {
     "pass": "pass",
     "passes": "pass",
     "passed": "pass",
+    "passing": "pass",
     "fail": "fail",
     "fails": "fail",
     "failed": "fail",
+    "failing": "fail",
+    "failure": "fail",
+    "rejected": "fail",
     "error": "error",
 }
 
