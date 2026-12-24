@@ -72,7 +72,8 @@ def command_from_dod(item: str) -> str | None:
 
 def parse_dod_verdict(text: str) -> bool | None:
     """Read GREEN/RED from a worker reply.  Anything else is ``None``: not checked."""
-    stated = read_verdict(text, {"green": True, "red": False}, worst_first=(False, True))
+    words = {"green": True, "red": False}
+    stated = read_verdict(text, words, worst_first=(False, True), one_word=True)
     return stated.verdict if stated is not None else None
 
 

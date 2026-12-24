@@ -96,7 +96,6 @@ FAILS = [
     # Both, given in the same way: the fail wins wherever it is.
     "verdict: {good}\nOn a second look the last row is lost.\nverdict: {bad}",
     "verdict: {bad}\nThe header would be verdict: {good} on its own.",
-    "verdict: {good}\n\n**{BAD}**",
     "{good}: header\n{bad}: footer",
     "- Header: {good}\n- Footer: {BAD}",
     # A pass that is denied.
@@ -206,6 +205,61 @@ def test_a_stated_pass_is_a_pass(name: str, written: str) -> None:
     marks = {"GOOD": good.upper(), "BAD": bad.upper(), "Bad": bad.capitalize()}
     reply = written.format(good=good, bad=bad, **marks)
     assert read(reply) == "passed", reply
+
+
+_TABLE = "| Claim | Finding |\n|---|---|\n| 1. adds a total | in the diff |"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        f"\n{_TABLE}",
+        f"\n\n{_TABLE}",
+        "\n/src/cart.js returns 0 for an empty list.",
+        "\n\n// api/cart.js is right",
+        "\n\nOr rather: the header is there and the test covers it.",
+    ],
+    ids=["table", "blank-line-and-table", "path", "comment", "or"],
+)
+def test_what_starts_the_next_line_is_no_unfilled_choice(after: str) -> None:
+    """A "|" on the verdict's own line is one ("pass | fail"), a table under it is not."""
+    assert _review(f"verdict: pass{after}") == "passed"
+    assert _review(f"verdict: fail{after}") == "failed"
+    for word in ("confirmed", "doubtful", "wrong"):
+        verdict, reasons = parse_workflow(f"VERDICT: {word}{after}")
+        assert verdict == word
+        assert reasons.splitlines()[0] == after.strip().splitlines()[0]
+    assert _done_check(f"GREEN{after}") == "passed"
+
+
+@pytest.mark.parametrize(
+    "beside",
+    [
+        "\n\nBefore the change the run ended with\n```\n{BAD}\n```\nNow it is clean.",
+        "\n\nThe old run said:\n> {BAD}",
+        "\nStates covered:\n- pending\n- {bad}\n- done",
+        "\nStates covered:\n* {bad}\n* done",
+    ],
+    ids=["code", "quote", "list", "star-list"],
+)
+@pytest.mark.parametrize("name", list(CHECKERS))
+def test_only_the_asked_for_form_counts_beside_the_answer(name: str, beside: str) -> None:
+    """A lone "FAILED" in a quote or a list is about the work (TD-5520)."""
+    read, good, bad = CHECKERS[name]
+    asked = good.upper() if name == "done-check" else f"verdict: {good}"
+    assert read(asked + beside.format(bad=bad, BAD=bad.upper())) == "passed"
+
+
+def test_a_word_beside_the_answer_counts_where_a_word_was_asked_for() -> None:
+    """A reviewer was asked for "verdict: ...", the goal's judge for one word."""
+    assert _review("verdict: pass\n\n**FAIL**") == "passed"
+    assert _workflow("VERDICT: confirmed\n\n**WRONG**") == "passed"
+    assert _done_check("GREEN\n\n**RED**") == _done_check("GREEN\nRED") == "failed"
+    assert _done_check("verdict: green\nRED") == "failed"
+    assert _done_check("GREEN\nStatus: red dot shown when offline") == "passed"
+    # With no answer beside it, a quoted or listed word is all there is.
+    assert _done_check("```\nRED\n```") == _done_check("- RED") == _done_check("> RED") == "failed"
+    assert _done_check("```\nGREEN\n```") == "passed"
 
 
 @pytest.mark.parametrize("why", ["\n0 of 3 tests pass", "\n\nNone.", " (0 of 3)", " - 0 of 3"])

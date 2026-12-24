@@ -34,8 +34,9 @@ _NOT = (
     r"(?:an?\s+)?"
 )
 _IS = r"(?:is\b\s*:?|(?:would|should)\s+be\b|[:=\-\u2013\u2014])"
-#: An unfilled choice ("pass | fail", "pass or fail") states nothing.
-_CHOICE = r"(?!\s*(?:[|/]|or\b))"
+#: An unfilled choice ("pass | fail", "pass or fail") states nothing. It is on
+#: one line: a table may start on the next.
+_CHOICE = r"(?![ \t]*(?:[|/]|or\b))"
 #: A fail word with nothing under it states none: "Failed: 0", '"fail": false'.
 _NOTHING_UNDER = re.compile(
     r"[\"'*_`]*\s*[:=]\W{0,12}(?:0\b(?!\.\d)|(?:none|false)\b[\"'*_`\s]*(?:[.,;})\]]|$|\n))",
@@ -76,7 +77,11 @@ def _alternatives(words: Sequence[str]) -> str:
 
 
 def read_verdict(
-    reply: str, words: Mapping[str, V], *, worst_first: Sequence[V]
+    reply: str,
+    words: Mapping[str, V],
+    *,
+    worst_first: Sequence[V],
+    one_word: bool = False,
 ) -> Stated[V] | None:
     """The verdict *reply* states, or None when it states none (not checked).
 
@@ -87,12 +92,16 @@ def read_verdict(
     ``result:``), then a sentence that says the work fails. The first kind it
     has decides, by the worst verdict given that way. A negated good word
     ("not a pass") is the worst verdict.
+
+    *one_word* is for a checker that was asked for the word alone: a line that
+    says no more than the word is then of the first kind too, unless it is in a
+    list or a quote.
     """
     worst, best = worst_first[0], worst_first[-1]
 
-    def stated(patterns: Sequence[str]) -> list[Stated[V]]:
+    def stated(patterns: Sequence[str], text: str = reply) -> list[Stated[V]]:
         found: list[Stated[V]] = []
-        for match in (m for p in patterns for m in re.finditer(p, reply, _FLAGS)):
+        for match in (m for p in patterns for m in re.finditer(p, text, _FLAGS)):
             groups = match.groupdict()
             verdict = words[groups["word"].lower()] if groups.get("word") else worst
             if groups.get("neg"):
@@ -111,12 +120,26 @@ def read_verdict(
     good = _alternatives([w for w, verdict in words.items() if verdict == best])
     bad = _alternatives([w for w, verdict in words.items() if verdict == worst])
     for kind in (_after_verdict, _as_the_answer, _in_a_sentence):
-        if found := stated(kind(any_word, good, bad)):
+        found = stated(kind(any_word, good, bad))
+        if one_word and kind is _after_verdict:
+            found += stated([_alone(any_word)], _CODE_BLOCK.sub(_blank, reply))
+        if found:
             return min(found, key=lambda s: (worst_first.index(s.verdict), s.end))
     return None
 
 
 _FLAGS = re.IGNORECASE | re.MULTILINE
+_CODE_BLOCK = re.compile(r"^[ \t]*(```|~~~).*?^[ \t]*\1", re.MULTILINE | re.DOTALL)
+
+
+def _blank(match: re.Match[str]) -> str:
+    """As long as the match, so that what follows keeps its place."""
+    return re.sub(r"[^\n]", " ", match[0])
+
+
+def _alone(any_word: str) -> str:
+    """The word alone on its line, not as a list item or in a quote."""
+    return rf"^(?![ \t]*(?:[-+*\u2022][ \t]|>))[^\w\n]*{_NOT}(?P<word>{any_word})\b[^\w\n:]*$"
 
 
 def _after_verdict(any_word: str, good: str, bad: str) -> list[str]:
@@ -125,8 +148,6 @@ def _after_verdict(any_word: str, good: str, bad: str) -> list[str]:
         # A fail needs no colon: "Verdict FAIL". Nor a word: "Verdict: \u274c".
         rf"\bverdict\b{_MARKS}(?P<word>{bad})\b{_CHOICE}{NOT_FAILED_TO}",
         rf"\bverdict\b{_MARKS}{_IS}[\s*_`]*[\u274c\u2717\u2718\U0001f44e]",
-        # Nor the label, when it is all its line says: "**FAIL**".
-        rf"^[^\w\n]*(?P<word>{bad})\b[^\w\n:]*$",
     ]
 
 
