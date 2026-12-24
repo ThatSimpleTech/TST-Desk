@@ -12,6 +12,7 @@
 // them at the store as well. Never a dead click, from either direction.
 
 import type { IconName } from "./icons";
+import type { SessionAttention } from "./protocol";
 
 /** The function surfaces the rail offers above session history. */
 export type RailSurface = "home" | "projects" | "artifacts" | "scheduled" | "code";
@@ -148,8 +149,14 @@ export function railSections(
 // group at the top (they are already sorted first). Pure so the day
 // boundaries — the part that is easy to get wrong across midnight — are
 // asserted without rendering the rail.
+//
+// Above all of them stand the chats with something to tell (TD-5523): they
+// wait for the person, failed or were cut off. The compact list never hides
+// one, however many newer chats there are.
 
-export type RailGroupId = "starred" | "recent" | "today" | "yesterday" | "week" | "earlier";
+export type RailGroupId =
+	| "attention"
+	| "starred" | "recent" | "today" | "yesterday" | "week" | "earlier";
 
 export interface RailRowGroup<T> {
 	id: RailGroupId;
@@ -160,6 +167,7 @@ export interface RailRowGroup<T> {
 export const RECENT_LIMIT = 5;
 
 const GROUP_LABELS: Record<RailGroupId, string> = {
+	attention: "Needs attention",
 	starred: "Starred",
 	recent: "Recent",
 	today: "Today",
@@ -168,12 +176,52 @@ const GROUP_LABELS: Record<RailGroupId, string> = {
 	earlier: "Earlier",
 };
 
-const GROUP_ORDER: readonly RailGroupId[] = ["starred", "today", "yesterday", "week", "earlier"];
+const GROUP_ORDER: readonly RailGroupId[] = [
+	"attention",
+	"starred",
+	"today",
+	"yesterday",
+	"week",
+	"earlier",
+];
+
+/** What the attention rules read of a row. A row without the fields (an older
+ *  engine on another computer) simply has nothing to tell. */
+export interface AttentionRow {
+	state?: string;
+	attention?: SessionAttention | null;
+	archived?: boolean;
+}
+
+/** The order inside the group: what stands still for the person comes first.
+ *  A new reason must take its place here, or this does not compile. */
+const ATTENTION_RANK: Record<SessionAttention, number> = { waiting: 0, failed: 1, cut_off: 1 };
+
+/** Why *row* belongs on top, or null (TD-5523). Waiting follows the row's
+ *  state, which this window hears first for the chat it shows; the rest is
+ *  the engine's word. A filed-away chat asks for nothing, and a reason this
+ *  build does not know (a newer engine) reads as none. */
+export function rowAttention(row: AttentionRow): SessionAttention | null {
+	if (row.archived === true) return null;
+	if (row.state !== undefined && needsAttention(row.state)) return "waiting";
+	const told = row.attention ?? null;
+	return told === null || told === "waiting" || !(told in ATTENTION_RANK) ? null : told;
+}
+
+function attentionFirst<T extends AttentionRow>(rows: readonly T[]): T[] {
+	const rank = (row: T): number => ATTENTION_RANK[rowAttention(row) ?? "cut_off"];
+	return rows.filter((row) => rowAttention(row) !== null).sort((a, b) => rank(a) - rank(b));
+}
+
+/** *rows* with the ones that need attention moved to the front. */
+export function withAttentionFirst<T extends AttentionRow>(rows: readonly T[]): T[] {
+	return [...attentionFirst(rows), ...rows.filter((row) => rowAttention(row) === null)];
+}
 
 /** Bucket rows by the local calendar day of their `updatedAt`, keeping the
  *  incoming order inside each bucket. Empty buckets are omitted, so a list
  *  of only today's sessions renders one heading, not five. */
-export function groupRowsByRecency<T extends { updatedAt: string; starred: boolean }>(
+export function groupRowsByRecency<T extends { updatedAt: string; starred: boolean } & AttentionRow>(
 	rows: readonly T[],
 	nowMs: number = Date.now(),
 ): RailRowGroup<T>[] {
@@ -191,7 +239,10 @@ export function groupRowsByRecency<T extends { updatedAt: string; starred: boole
 	const yesterday = dayStart(1);
 	const weekStart = dayStart(6);
 	const buckets = new Map<RailGroupId, T[]>();
+	const attention = attentionFirst(rows);
+	if (attention.length > 0) buckets.set("attention", attention);
 	for (const row of rows) {
+		if (rowAttention(row) !== null) continue;
 		let id: RailGroupId;
 		if (row.starred) {
 			id = "starred";
@@ -222,12 +273,12 @@ export interface RailDisplay<T> {
 	canCollapse: boolean;
 }
 
-/** Group sessions for the left rail: by default show Starred + a compact
- *  "Recent" section with only the latest few chats, and hide older chats
- *  behind a "Show all" toggle. Search, Archived, Starred-only, and expanded
+/** Group sessions for the left rail: by default show what needs attention,
+ *  Starred + a compact "Recent" section with only the latest few chats, and
+ *  hide older chats behind a "Show all" toggle. Search, Archived, Starred-only, and expanded
  *  mode show every matching row grouped by recency. */
 export function groupRowsForRail<
-	T extends { sessionId: string; updatedAt: string; starred: boolean },
+	T extends { sessionId: string; updatedAt: string; starred: boolean } & AttentionRow,
 >(
 	rows: readonly T[],
 	options: {
@@ -241,8 +292,9 @@ export function groupRowsForRail<
 	} = {},
 ): RailDisplay<T> {
 	const limit = options.limit ?? RECENT_LIMIT;
-	const starred = rows.filter((r) => r.starred);
-	const nonStarred = rows.filter((r) => !r.starred);
+	const attention = attentionFirst(rows);
+	const starred = rows.filter((r) => r.starred && rowAttention(r) === null);
+	const nonStarred = rows.filter((r) => !r.starred && rowAttention(r) === null);
 	const canCollapse =
 		!options.filtering &&
 		!options.archivedView &&
@@ -258,6 +310,9 @@ export function groupRowsForRail<
 	}
 
 	const groups: RailRowGroup<T>[] = [];
+	if (attention.length > 0) {
+		groups.push({ id: "attention", label: GROUP_LABELS.attention, rows: attention });
+	}
 	if (starred.length > 0) {
 		groups.push({ id: "starred", label: GROUP_LABELS.starred, rows: starred });
 	}
@@ -514,37 +569,47 @@ export function accountRow(
 
 // ── Attention (navigation round, 2026-09) ─────────────────────────────────
 //
-// One session state needs the user rather than the daemon: parked on an
-// approval. The rail counts those across the workspace so a wait in a
-// session you are not looking at is visible from any other, and from the
-// collapsed strip. Archived rows are left out — a filed session's wait is
-// not on the shelf you are working from.
+// Two session states need the user rather than the daemon: parked on an
+// approval, a question or a plan, and paused. The rail counts those across
+// the workspace so a wait in a session you are not looking at is visible
+// from any other, and from the collapsed strip. Archived rows are left out —
+// a filed session's wait is not on the shelf you are working from.
 
-export const ATTENTION_STATE = "awaiting_approval";
+const WAITING_STATES: ReadonlySet<string> = new Set(["awaiting_approval", "paused"]);
 
 export function needsAttention(state: string): boolean {
-	return state === ATTENTION_STATE;
+	return WAITING_STATES.has(state);
 }
 
-export function attentionCount(rows: readonly { state: string; archived?: boolean }[]): number {
-	let n = 0;
-	for (const row of rows) {
-		if (row.archived !== true && needsAttention(row.state)) n += 1;
-	}
-	return n;
+export function attentionCount(rows: readonly AttentionRow[]): number {
+	return rows.filter((row) => rowAttention(row) === "waiting").length;
 }
 
-/** Hover copy for the count: how many, and what they wait on. */
+/** What the count's button says it does: it opens the first of them (TD-5523). */
 export function attentionHint(count: number): string {
 	return count === 1
-		? "1 session is waiting for your approval"
-		: `${count} sessions are waiting for your approval`;
+		? "1 chat is waiting for you. Open it"
+		: `${count} chats are waiting for you. Open the first one`;
+}
+
+/** The chat the count's button opens: the first waiting one as the rail draws
+ *  them, passing over the chat already open while another waits too. */
+export function firstWaitingId(
+	rows: readonly (AttentionRow & { sessionId: string })[],
+	order: readonly string[],
+	activeId: string | null,
+): string | null {
+	const waiting = new Set(
+		rows.filter((row) => rowAttention(row) === "waiting").map((row) => row.sessionId),
+	);
+	const ids = order.filter((id) => waiting.has(id));
+	return ids.find((id) => id !== activeId) ?? ids[0] ?? null;
 }
 
 // ── Keyboard order (navigation round, 2026-09) ────────────────────────────
 //
-// ⌘⌥↑ / ⌘⌥↓ and ⌘1…⌘9 walk the rail in the order it is drawn: starred
-// first, then newest to oldest (groupRowsByRecency), on whatever shelf and
+// ⌘⌥↑ / ⌘⌥↓ and ⌘1…⌘9 walk the rail in the order it is drawn: what needs
+// attention, starred, then newest to oldest (groupRowsByRecency), on whatever shelf and
 // filter the rail is showing. Pure over the grouped rows so the shell owns
 // no rail geometry.
 

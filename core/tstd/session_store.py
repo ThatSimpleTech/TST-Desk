@@ -112,6 +112,10 @@ class SessionRecord:
     # "ultracode" means Max with the switch on. None on a row written before
     # the field (revive then uses the configured defaults).
     effort: str | None = None
+    # How the last turn ended when nobody has opened the chat since
+    # (TD-5523): "failed" or "cut_off", the marks a restart has to keep.
+    # None: nothing to tell.
+    attention: str | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept
     # and written back as they were, so running an older build once never
     # drops a row or the field. Not a field of the stored row itself.
@@ -209,6 +213,7 @@ class SessionStore:
             plan_mode=existing.plan_mode if existing else False,
             model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
+            attention=existing.attention if existing else None,
         )
         self._records[session_id] = record
         await self._persist()
@@ -344,6 +349,19 @@ class SessionStore:
         if record.plan_mode is on:
             return True
         record.plan_mode = on
+        await self._persist()
+        return True
+
+    async def set_attention(self, session_id: str, attention: str | None) -> bool:
+        """Set or clear the mark on a failed or cut-off chat (TD-5523).
+
+        Returns True when it changed. Not use: opening a chat clears its
+        mark and must not move it to the top of the newest-first list.
+        """
+        record = self._records.get(session_id)
+        if record is None or record.attention == attention:
+            return False
+        record.attention = attention
         await self._persist()
         return True
 

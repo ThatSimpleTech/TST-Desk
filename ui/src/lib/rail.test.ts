@@ -441,8 +441,8 @@ describe("attention", () => {
 	});
 
 	it("reads as a sentence in the singular and the plural", () => {
-		expect(attentionHint(1)).toBe("1 session is waiting for your approval");
-		expect(attentionHint(3)).toBe("3 sessions are waiting for your approval");
+		expect(attentionHint(1)).toBe("1 chat is waiting for you. Open it");
+		expect(attentionHint(3)).toBe("3 chats are waiting for you. Open the first one");
 	});
 });
 

@@ -14,7 +14,7 @@ import hmac
 import json
 import re
 import secrets
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import (
     BaseModel,
@@ -4464,6 +4464,9 @@ class SessionWorktreeInfo(BaseModel):
     setup_note: str = ""
 
 
+SessionAttention = Literal["waiting", "failed", "cut_off"]
+
+
 class SessionSummary(BaseModel):
     """One entry in a ``session_list`` response."""
 
@@ -4510,6 +4513,17 @@ class SessionSummary(BaseModel):
     # The git worktree this session works in (TD-5126); ``workspace_path``
     # stays the folder it was opened on. Additive: None in that folder.
     worktree: SessionWorktreeInfo | None = None
+    # Why the chat belongs on top of the list (TD-5523). ``waiting``: it
+    # cannot go on without the person (an approval, a question, a plan, a
+    # pause). ``failed`` / ``cut_off``: how its last turn ended, until the
+    # chat is opened or runs again. Additive: None is nothing to tell.
+    attention: SessionAttention | None = None
+
+    @field_validator("attention", mode="before")
+    @classmethod
+    def _unknown_attention_is_none(cls, value: Any) -> Any:
+        """A newer build's reason reads as none here instead of costing the whole row."""
+        return value if value in get_args(SessionAttention) else None
 
 
 class SessionList(DaemonEvent):

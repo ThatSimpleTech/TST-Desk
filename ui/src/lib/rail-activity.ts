@@ -9,13 +9,13 @@
 // The bound pane's evidentiary turnState overlays that for the attached
 // row so the dot moves with the composer, not the next list refresh.
 
-import type { SessionState, SessionSummary } from "./protocol";
+import type { SessionAttention, SessionState, SessionSummary } from "./protocol";
 import { isTerminal } from "./session-binding";
 
 /** Display cap for rail / recents names. Storage stays at 60 (TD-3001). */
 export const ROW_TITLE_MAX_LEN = 20;
 
-export type RowActivity = "working" | "waiting" | "paused" | "failed" | "finished";
+export type RowActivity = "working" | "waiting" | "paused" | "failed" | "cut_off" | "finished";
 
 export type ActivityTone = "info" | "warning" | "danger" | "success" | "muted";
 
@@ -25,6 +25,8 @@ export interface ActivityRow {
 	state: SessionSummary["state"];
 	busy: boolean;
 	title: string | null;
+	/** Why the chat stands on top of the list (TD-5523), daemon truth. */
+	attention?: SessionAttention | null;
 }
 
 /** Overlay from the pane that follows one session (TD-1714 evidence). */
@@ -39,6 +41,7 @@ export const ACTIVITY_LABELS: Record<RowActivity, string> = {
 	waiting: "Awaiting approval",
 	paused: "Paused",
 	failed: "Failed",
+	cut_off: "Cut off",
 	finished: "Finished",
 };
 
@@ -46,19 +49,27 @@ export const ACTIVITY_LABELS: Record<RowActivity, string> = {
 export function activityTone(activity: RowActivity): ActivityTone {
 	if (activity === "working") return "info";
 	if (activity === "waiting" || activity === "paused") return "warning";
-	if (activity === "failed") return "danger";
+	if (activity === "failed" || activity === "cut_off") return "danger";
 	return "muted";
 }
 
 /** Turn activity for a rail row. The bound overlay wins for that session. */
 export function rowActivity(row: ActivityRow, bound?: BoundTurn): RowActivity {
 	if (bound !== undefined && bound.sessionId === row.sessionId) {
-		return activityFromBound(bound, row.state);
+		return activityFromBound(bound, row);
 	}
 	return activityFromRow(row);
 }
 
-function activityFromBound(bound: BoundTurn, state: SessionSummary["state"]): RowActivity {
+/** How the last turn ended, when the engine still marks it (TD-5523): until
+ *  the chat is opened or runs again. */
+function lastTurn(row: Pick<ActivityRow, "attention">): RowActivity {
+	if (row.attention === "failed" || row.attention === "cut_off") return row.attention;
+	return "finished";
+}
+
+function activityFromBound(bound: BoundTurn, row: ActivityRow): RowActivity {
+	const state = row.state;
 	if (bound.turnState === "awaiting_approval") return "waiting";
 	if (bound.turnState === "paused") return "paused";
 	if (bound.turnState === "failed") return "failed";
@@ -69,7 +80,7 @@ function activityFromBound(bound: BoundTurn, state: SessionSummary["state"]): Ro
 		if (state === "awaiting_approval") return "waiting";
 		if (state === "paused") return "paused";
 		if (state === "failed") return "failed";
-		return "finished";
+		return lastTurn(row);
 	}
 	if (isTerminal(bound.turnState)) return "finished";
 	return activityFromRow({ sessionId: "", state, busy: false, title: null });
@@ -80,7 +91,7 @@ function activityFromRow(row: ActivityRow): RowActivity {
 	if (row.state === "paused") return "paused";
 	if (row.state === "failed") return "failed";
 	if (row.busy && !isTerminal(row.state)) return "working";
-	return "finished";
+	return lastTurn(row);
 }
 
 /** Daemon display title, or the short id. Never truncated. */

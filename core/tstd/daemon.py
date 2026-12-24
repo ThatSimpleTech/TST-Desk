@@ -527,6 +527,7 @@ from .protocol import (
     ScanLocalServers,
     SearchSessions,
     SendQueued,
+    SessionAttention,
     SessionJobSource,
     SessionList,
     SessionSummary,
@@ -801,6 +802,11 @@ from .ws import WebSocketServer
 _INDEXED_KINDS = frozenset(
     {"user_turn", "assistant_delta", "assistant_retract", "conversation_reset"}
 )
+
+# A chat in one of these cannot go on without the person (TD-5523).
+_WAITS_FOR_PERSON = frozenset({"awaiting_approval", "paused"})
+# How long a pushed session list waits for more changes to join it.
+_LIST_PUSH_SECONDS = 0.05
 
 log = get_logger("tstd.daemon")
 
@@ -1562,8 +1568,13 @@ class Daemon:
         # The 0.5.4 start-up fix: chats revive after the port opens.
         self._restore_pending: dict[str, SessionRecord] = {}
         # PERF-02: (state, event_count) a revive would give each waiting chat,
-        # from its log tail, for the list until it is first used.
-        self._waiting_rows: dict[str, tuple[str, int]] = {}
+        # from its log tail, for the list until it is first used; and whether
+        # a turn of it was cut off (TD-5523).
+        self._waiting_rows: dict[str, tuple[str, int, bool]] = {}
+        # TD-5523: the session list on its way to every window, and whether a
+        # row changed since it was built.
+        self._list_push: asyncio.Task[None] | None = None
+        self._list_changed = False
         self._restore_locks: dict[str, asyncio.Lock] = {}
         self._restore_progress: tuple[int, int] = (0, 0)
         self._restore_done = asyncio.Event()
@@ -4016,6 +4027,8 @@ class Daemon:
             self._streaming_tasks.clear()
 
         # Cancel remaining daemon tasks (e.g. the parent watchdog)
+        if self._list_push is not None:
+            self._tasks.append(self._list_push)
         for task in self._tasks:
             task.cancel()
         if self._tasks:
@@ -4263,13 +4276,18 @@ class Daemon:
             self._start_step(f"checked {done}/{len(order)} chats")
         return caught
 
-    async def _waiting_row(self, record: SessionRecord, tail: LogTail | None) -> tuple[str, int]:
+    async def _waiting_row(
+        self, record: SessionRecord, tail: LogTail | None
+    ) -> tuple[str, int, bool]:
         """The state and event count a revive would give a chat, from its tail.
 
         Revive starts the loop of a chat with a saved conversation, so it
         lists as running; a chat without one stays at a terminal state, or is
         interrupted. A crash mid-turn reads the same: the turn is sealed when
-        the chat is first used.
+        the chat is first used. Until then the third value says a turn was cut
+        off (TD-5523). A chat without a conversation is never sealed, so its
+        cut counts only while its stored state is still from before the
+        restart: once it was opened, it was seen.
         """
         has_conversation = await asyncio.to_thread(
             self._session_persist.has_conversation, record.session_id
@@ -4280,7 +4298,10 @@ class Daemon:
             state = record.state
         else:
             state = "interrupted"
-        return state, tail.last_seq if tail is not None else 0
+        cut_off = (has_conversation or record.state not in TERMINAL_STATES) and (
+            await asyncio.to_thread(self._session_persist.turn_open, record.session_id, tail)
+        )
+        return state, tail.last_seq if tail is not None else 0, cut_off
 
     async def _index_behind(self, session_id: str, tail: LogTail | None) -> bool:
         """Whether the chat's log holds text the search index has not seen.
@@ -4375,6 +4396,8 @@ class Daemon:
             await self._seal_cut_review(sess, loaded.events)
         if final_state != record.state:
             await self._session_store.update_state(record.session_id, final_state, touch=False)
+            if loaded is not None and open_turn(loaded.events):
+                await self._mark(record.session_id, "cut_off")
         log.info(
             "restored session",
             extra={
@@ -4595,6 +4618,28 @@ class Daemon:
         except Exception:
             log.exception("failed to push scheduled job list")
 
+    def _announce_list(self) -> None:
+        """Send every window the fresh session list: a row changed (TD-5523).
+
+        A window hears only the chat it is attached to, so it cannot know that
+        another one failed or stopped to ask. Changes that come together share
+        one list.
+        """
+        self._list_changed = True
+        if self._list_push is None or self._list_push.done():
+            self._list_push = asyncio.create_task(self._push_list(), name="session-list")
+
+    async def _push_list(self) -> None:
+        while self._list_changed:
+            await asyncio.sleep(_LIST_PUSH_SECONDS)
+            self._list_changed = False
+            await self.hub.push_rows()
+
+    async def _mark(self, session_id: str, attention: SessionAttention | None) -> None:
+        """Set or clear how the chat's last turn ended, and tell every window (TD-5523)."""
+        if await self._session_store.set_attention(session_id, attention):
+            self._announce_list()
+
     async def _scheduled_run_turn(self, workspace: Path, message: str) -> TurnResult:
         """In-process ``tst run``: one session, one message, no nested daemon."""
         result = await run_turn_on_daemon(self, workspace, message, self._in_flight)
@@ -4676,18 +4721,25 @@ class Daemon:
             # every start, as the stop logs its cancel. Stamped as use, each
             # restart re-sorted the rail by revive order (TD-5201).
             used = event.state != "running" and event.reason != SHUTDOWN_REASON
+            row = self._session_store.get(event.session_id)
+            waited = row is not None and row.state in _WAITS_FOR_PERSON
             await self._session_store.update_state(event.session_id, event.state, touch=used)
+            if waited != (event.state in _WAITS_FOR_PERSON):
+                self._announce_list()
         elif isinstance(event, TurnComplete) and isinstance(session_id, str):
             # LIVE2-08: the entry this turn ran on has seen the conversation.
             ran = self.session_registry.get(session_id)
             if ran is not None and not event.failed:
                 self._turn_entries.setdefault(session_id, set()).add(ran.preset)
             await self._apply_pending_preset(session_id)
+            cut = event.error_code == INTERRUPTED_BY_RESTART
+            await self._mark(session_id, ("cut_off" if cut else "failed") if event.failed else None)
         elif isinstance(event, UserTurn):
             # A turn is use: the rail's newest-first order, quick entry and
             # `tst run --continue` all read updated_at as "used last", and a
             # turn changes no state (TD-5111).
             await self._session_store.touch(event.session_id)
+            await self._mark(event.session_id, None)
         elif isinstance(event, TierState):
             # Every plan-mode change logs tier_state, so this is the one place
             # the row learns it; a restart reads it back (TD-5123).
@@ -8163,6 +8215,12 @@ class Daemon:
         session_id = session.id
         conn_key = (id(connection), session_id)
 
+        # TD-5523: somebody opened the chat, so how its last turn ended is
+        # seen. Opening replays from the first event; a client that picks up
+        # after a broken connection asks for the rest only, and opened nothing.
+        if msg.from_seq == 1:
+            await self._mark(session_id, None)
+
         # A second attach on the same connection supersedes the first — the
         # resume path re-attaches unconditionally (TD-1716), so this is a
         # routine event, not an anomaly.  Cancel the old streamer before the
@@ -8443,6 +8501,12 @@ class Daemon:
                 if sess is None and record.session_id in self._restore_pending
                 else None
             )
+            if sess is not None and record.state in _WAITS_FOR_PERSON:
+                attention: str | None = "waiting"
+            elif waiting is not None and waiting[2]:
+                attention = "cut_off"
+            else:
+                attention = record.attention
             summaries.append(
                 SessionSummary(
                     session_id=record.session_id,
@@ -8461,6 +8525,7 @@ class Daemon:
                         if sess is not None
                         else SessionWorktree.from_record(record.worktree)
                     ),
+                    attention=cast(Any, attention),
                 )
             )
         summaries.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)

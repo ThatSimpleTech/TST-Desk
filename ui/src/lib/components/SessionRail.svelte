@@ -47,6 +47,7 @@
 		toggleCollapsed,
 		selectRow,
 		newSession,
+		openFirstWaiting,
 		activityTone,
 		ACTIVITY_LABELS,
 		liveActivity,
@@ -187,7 +188,7 @@
 		isTauri() ? THIS_COMPUTER : (hub.desktopName ?? remoteAttach.desktopName ?? THIS_COMPUTER)
 	);
 	let computers = $derived(paired ? computerSections(rows, machines.list, localTitle) : []);
-	let strip = $derived(paired ? stripRows(rows, machines.list) : rows);
+	let strip = $derived(stripRows(rows, machines.list));
 	// The history section badges what it actually lists, so the count can
 	// never disagree with the rows under it — and its heading names the shelf
 	// you are on, which is the only thing distinguishing the two.
@@ -202,9 +203,9 @@
 			sessions.showStarredOnly
 		)
 	);
-	// Sessions parked on an approval, archived ones aside: the one state that
-	// needs the user, counted across the workspace so a wait in a session you
-	// are not looking at shows from any other — and from the collapsed strip.
+	// Sessions waiting for the person, archived ones aside, counted across the
+	// workspace so a wait in a session you are not looking at shows from any
+	// other — and from the collapsed strip. The count opens the first of them.
 	let attention = $derived(attentionCount(sessions.rows));
 
 	// ↑ / ↓ inside the list walk the rows (RailSessionRow marks each attach
@@ -250,7 +251,15 @@
 		>
 		<RailFunctions compact />
 		{#if attention > 0}
-			<span class="mini-attention" role="status" title={attentionHint(attention)}>{attention}</span>
+			<span role="status">
+				<button
+					class="mini-attention"
+					type="button"
+					title={attentionHint(attention)}
+					aria-label={attentionHint(attention)}
+					onclick={openFirstWaiting}>{attention}</button
+				>
+			</span>
 		{/if}
 		<div class="mini-list">
 			{#each strip as row (row.sessionId)}
@@ -314,8 +323,16 @@
 				<span class="badge">{history.badge}</span>
 			{/if}
 			{#if attention > 0}
-				<span class="badge badge--attention" role="status" title={attentionHint(attention)}>
-					{attention} waiting
+				<span role="status">
+					<button
+						class="badge badge--attention"
+						type="button"
+						title={attentionHint(attention)}
+						aria-label={attentionHint(attention)}
+						onclick={openFirstWaiting}
+					>
+						{attention} waiting
+					</button>
 				</span>
 			{/if}
 			<div class="shelf-group">
@@ -505,14 +522,20 @@
 		line-height: var(--leading-relaxed);
 	}
 
-	/* How many sessions are waiting on you. Amber like the state dot, but a
-	   tint with a rule rather than a fill, so it reads as a count and not a
-	   button — and ink on it, which holds up in both themes. */
+	/* How many sessions are waiting on you, and the way to the first one
+	   (TD-5523). Amber like the state dot, a tint with ink on it, which holds
+	   up in both themes. */
 	.badge--attention {
 		color: var(--color-ink);
 		background: color-mix(in srgb, var(--color-warn) 22%, var(--color-lifted));
 		border-color: var(--color-warn);
 		white-space: nowrap;
+		cursor: pointer;
+	}
+
+	.badge--attention:hover,
+	.mini-attention:hover {
+		background: color-mix(in srgb, var(--color-warn) 38%, var(--color-lifted));
 	}
 
 	/* Shelf toggle (TD-1715): the heading says where you are, this says where
@@ -685,6 +708,7 @@
 		font-size: var(--text-xs);
 		font-weight: var(--weight-semibold);
 		font-variant-numeric: tabular-nums;
+		cursor: pointer;
 	}
 
 	.mini-list {

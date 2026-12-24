@@ -2489,7 +2489,8 @@
           "main_dirty": 2,
           "setup": "running",
           "setup_note": ""
-        }
+        },
+        "attention": null
       }
     ]
   },
@@ -2530,7 +2531,8 @@
         "title": "hello world",
         "preset": "tst-default",
         "busy": false,
-        "worktree": null
+        "worktree": null,
+        "attention": null
       },
       {
         "session_id": "sess-2",
@@ -2545,7 +2547,8 @@
         "title": null,
         "preset": "",
         "busy": false,
-        "worktree": null
+        "worktree": null,
+        "attention": null
       }
     ]
   },

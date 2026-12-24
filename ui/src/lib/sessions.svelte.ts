@@ -42,11 +42,12 @@ import {
 	workspaceName,
 } from "./session-status.svelte.js";
 import { showHome, showProjects, showArtifacts, showScheduled, showCode, projects } from "./projects.svelte.js";
-import { railFunctions, type RailSurface } from "./rail";
+import { firstWaitingId, railFunctions, type RailSurface } from "./rail";
 import { rowActivity, type BoundTurn, type RowActivity } from "./rail-activity";
 import { showCancel } from "./chat-store";
 import { isBridged, machineOf } from "./bridged-id";
-import { sessionMachineUp } from "./machines.svelte.js";
+import { sessionOrderAcross } from "./machines";
+import { machines, sessionMachineUp } from "./machines.svelte.js";
 import { failsPendingNew, pendingNewAnchor, setPendingNew } from "./pending-new-session";
 import {
 	applySearchResults,
@@ -56,6 +57,7 @@ import {
 } from "./session-search.svelte.js";
 import type {
 	DaemonEventUnion,
+	SessionAttention,
 	SessionSearchHit,
 	SessionSummary,
 	SessionWorktreeInfo,
@@ -107,6 +109,9 @@ export interface SessionRow {
 	/** The git worktree this session works in (TD-5126), null in its folder.
 	 *  Daemon truth from session_list. */
 	worktree: SessionWorktreeInfo | null;
+	/** Why the chat stands on top of the list, null when nothing (TD-5523).
+	 *  Daemon truth from session_list, pushed when it changes. */
+	attention?: SessionAttention | null;
 }
 
 export const sessions = $state({
@@ -262,6 +267,7 @@ function reduce(event: DaemonEventUnion): void {
 				busy: s.busy === true,
 				machine: s.machine ?? machineOf(s.session_id),
 				worktree: s.worktree ?? null,
+				attention: s.attention ?? null,
 			}))
 			.sort((a, b) => {
 				if (a.starred !== b.starred) return a.starred ? -1 : 1;
@@ -424,6 +430,16 @@ export function selectRow(sessionId: string): void {
 	snapshotBoundActivity();
 	selectChatSession(row.sessionId, row.state);
 	focusSession(row.sessionId, row.state, row.workspacePath);
+}
+
+/** The "N waiting" count's button (TD-5523): open the first chat that waits
+ *  for the person, on whatever shelf, filter or page the window is. */
+export function openFirstWaiting(): void {
+	const shelf = sessions.rows.filter((r) => !r.archived);
+	const id = firstWaitingId(shelf, sessionOrderAcross(shelf, machines.list), chat.sessionId);
+	if (id === null) return;
+	selectRow(id);
+	showHome();
 }
 
 /** Stamp the leaving session's turn evidence onto its row so the rail

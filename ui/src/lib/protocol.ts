@@ -2744,7 +2744,13 @@ export interface SessionSummary {
   /** TD-5126: the git worktree this session works in; `workspace_path`
    *  stays the folder it was opened on. Null/absent in that folder. */
   worktree?: SessionWorktreeInfo | null;
+  /** TD-5523: why the chat belongs on top of the list. `waiting`: it cannot
+   *  go on without the person. `failed` / `cut_off`: how its last turn ended,
+   *  until the chat is opened or runs again. Null/absent: nothing to tell. */
+  attention?: SessionAttention | null;
 }
+
+export type SessionAttention = "waiting" | "failed" | "cut_off";
 
 export interface SessionList extends DaemonEvent {
   type: "session_list";
