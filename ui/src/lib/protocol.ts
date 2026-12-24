@@ -2435,9 +2435,10 @@ export interface BoundaryUpdate extends DaemonEvent {
 export type TurnOutcome = "checked" | "unchecked" | "needs_you";
 
 /** One thing a job leaves for the person (TD-5521): an item the agent marked
- *  blocked, one it never finished, or a check that still fails. */
+ *  blocked, one it never finished, a check that still fails, or the goal it
+ *  never wrote (TD-5524). */
 export interface TurnNeed {
-  kind: "blocked" | "open" | "check";
+  kind: "goal" | "blocked" | "open" | "check";
   text: string;
   reason?: string | null;
 }

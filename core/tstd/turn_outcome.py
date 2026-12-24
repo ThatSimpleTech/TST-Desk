@@ -30,7 +30,12 @@ _REASON_CHARS = 500
 # How many a one-line text names before it counts the rest; the chat lists all.
 _LINE_NEEDS = 5
 
-_NEED_WORDS = {"blocked": "blocked", "open": "not done", "check": "check still fails"}
+_NEED_WORDS = {
+    "goal": "no goal",
+    "blocked": "blocked",
+    "open": "not done",
+    "check": "check still fails",
+}
 
 
 @dataclass(frozen=True)
@@ -52,9 +57,9 @@ def turn_ending(
     if router is not None and router.plan_mode:
         return None
     work = todo.work
-    if not (work.edited or todo.touched or stop_check.outcome):
+    if not (work.edited or todo.touched or stop_check.outcome or steps.goalless):
         return None
-    needs = [*_items(todo), *_checks(todo, stop_check)]
+    needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
     if needs:
         return TurnEnding("needs_you", needs)
     if stop_check.outcome == "passed":
@@ -63,6 +68,16 @@ def turn_ending(
     if judged and stop_check.outcome is None and not steps.left_unanswered:
         return TurnEnding("checked")
     return TurnEnding("unchecked")
+
+
+def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
+    """The goal nobody wrote, when that is why the changes did not run (TD-5524)."""
+    if not steps.goalless:
+        return []
+    count = steps.goalless_calls
+    changes = "1 change was" if count == 1 else f"{count} changes were"
+    text = "The agent never wrote its goal, so its changes were not made"
+    return [TurnNeed(kind="goal", text=text, reason=f"{changes} sent back")]
 
 
 def _items(todo: TurnTodoLoop) -> list[TurnNeed]:

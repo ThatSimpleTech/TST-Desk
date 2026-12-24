@@ -29,7 +29,7 @@ from tstd.goal_steps import (
     step_question,
 )
 from tstd.mock import MockProvider, Script
-from tstd.protocol import GoalCheck, TaskList, TaskListItem, TodoLoop, WorkGoal
+from tstd.protocol import GoalCheck, TaskList, TaskListItem, TodoLoop, TurnComplete, WorkGoal
 from tstd.protocol import ToolResult as ToolResultEvent
 from tstd.provider import content_as_text
 from tstd.router import TierRouter
@@ -113,8 +113,10 @@ async def _run(
     goal_check: GoalCheckMode = "per_change",
     review: LoopReview = "basic",
     dispatcher: ToolDispatcher | None = None,
+    scheduled: bool = False,
 ) -> tuple[Session, MockProvider]:
     session = Session(str(workspace))
+    session.scheduled_run = scheduled
     dispatcher = dispatcher or make_shell_dispatcher(workspace)
     mock = MockProvider(sequences={"test-brain": brain})
     loop = LoopConfig(enforcement=mode, goal_check=goal_check, review=review)
@@ -160,6 +162,65 @@ async def test_a_change_with_no_goal_comes_back_unrun(tmp_path: Path) -> None:
     # It ran once the goal was written.
     assert (repo / "notes.txt").read_text() == "hello\n"
     assert session.work_goal == WorkGoal(**GOAL)
+
+
+def _goalless_end(session: Session) -> TurnComplete:
+    ended = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    assert [(e.outcome, e.failed) for e in ended] == [("needs_you", False)]
+    assert [need.kind for need in ended[0].needs] == ["goal"]
+    return ended[0]
+
+
+@pytest.mark.parametrize("tool", ["file", "shell"])
+@pytest.mark.parametrize("scheduled", [False, True], ids=["chat", "scheduled"])
+async def test_a_model_that_never_writes_a_goal_ends_as_needs_you(
+    tmp_path: Path, tool: str, scheduled: bool
+) -> None:
+    """TD-5524: sixty edits, none with a goal, used to end as a finished job."""
+    edits = [
+        _write(f"v{n}\n") if tool == "file" else _call("shell", command=f"echo v{n} > notes.txt")
+        for n in range(60)
+    ]
+    session, mock = await _run(tmp_path, [*edits, _say("Written.")], scheduled=scheduled)
+    await wait_for_turn(session, 1, 6.0)
+    # Told three times; the fourth reply with no goal ends the turn.
+    assert len(mock.calls) == 4
+    assert _goalless_end(session).needs[0].reason == "4 changes were sent back"
+    assert not (tmp_path / "notes.txt").exists()
+
+
+async def test_a_job_whose_changes_were_all_sent_back_is_not_done(tmp_path: Path) -> None:
+    script = [_write("hello\n"), _say("Written.")]
+    session, _ = await _run(tmp_path, script)
+    await wait_for_turn(session, 1, 6.0)
+    assert _goalless_end(session).needs[0].reason == "1 change was sent back"
+
+
+async def test_a_goal_after_three_refusals_goes_on_as_usual(tmp_path: Path) -> None:
+    script = [
+        *[_write(f"v{n}\n") for n in range(3)],
+        _list(("Write the notes", "in_progress")),
+        _write("hello\n"),
+        _say("Closer: I read it back and it says hello."),
+        *FINISH,
+    ]
+    session, _ = await _run(tmp_path, script)
+    await wait_for_turn(session, 1, 6.0)
+    assert (tmp_path / "notes.txt").read_text() == "hello\n"
+    ended = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    assert all(need.kind != "goal" for e in ended for need in e.needs)
+
+
+async def test_several_changes_in_one_reply_are_one_refusal(tmp_path: Path) -> None:
+    """A model that sends five edits at once is told once, not cut off."""
+    edits = [("fs_write", {"path": f"{n}.txt", "content": "x"}) for n in range(5)]
+    steps = TurnGoalSteps(Session(str(tmp_path)), "turn", review="basic")
+    for reply in range(1, 5):
+        for name, arguments in edits:
+            assert steps.refusal(name, arguments, goal_in_batch=False) == NO_GOAL
+        steps.before_batch()
+        assert steps.gave_up_on_goal is (reply == 4)
+    assert steps.goalless_calls == 20
 
 
 async def test_a_goal_written_in_the_same_batch_lets_the_change_run(tmp_path: Path) -> None:

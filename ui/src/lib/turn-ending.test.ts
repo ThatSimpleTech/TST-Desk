@@ -14,6 +14,7 @@ const NEEDS: TurnNeed[] = [
   { kind: "blocked", text: "Deploy the page", reason: "No login for the host" },
   { kind: "open", text: "Write the footer", reason: null },
   { kind: "check", text: "npm test", reason: "exited with code 1" },
+  { kind: "goal", text: "The agent never wrote its goal", reason: "4 changes were sent back" },
 ];
 
 let seq = 1;
@@ -76,6 +77,7 @@ describe("a job's ending in the chat", () => {
       "Blocked: Deploy the page No login for the host",
       "Not done: Write the footer",
       "Check still fails: npm test exited with code 1",
+      "No goal: The agent never wrote its goal 4 changes were sent back",
     ]);
   });
 

@@ -87,6 +87,10 @@ GATE_CODE = "goal_gate"
 #: How many times a reply that does not answer is asked again.
 MAX_ASKS = 2
 
+#: How many replies in a turn may come back for want of a goal (TD-5524). The
+#: next one that still has none ends the turn, and the person is told.
+GOAL_REFUSALS = 3
+
 #: The longest ``undo_note`` a ``goal_check`` event carries.
 _UNDO_NOTE_CHARS = 300
 
@@ -295,6 +299,11 @@ class TurnGoalSteps:
         # The latest question about finished items got no answer at all, so
         # nothing says they meet the goal's bar (TD-5521).
         self.left_unanswered = False
+        # Changes sent back because no goal is written, and the replies that
+        # sent them (TD-5524).
+        self.goalless_calls = 0
+        self._goalless_replies = 0
+        self._goalless_now = False
         self.acted = False
         self.undone_this_reply = False
         self.needs_check = False
@@ -429,6 +438,8 @@ class TurnGoalSteps:
         if self.unanswered:
             return f"Not run: answer the question first.\n{self.question()}"
         if self.session.work_goal is None and not goal_in_batch:
+            self.goalless_calls += 1
+            self._goalless_now = True
             return self._no_goal
         if self.undone_this_reply:
             return UNDONE
@@ -436,8 +447,21 @@ class TurnGoalSteps:
             return self._check_first.format(check=self._check_hint())
         return None
 
+    @property
+    def goalless(self) -> bool:
+        """Changes came back for want of a goal, and none has been written since."""
+        return self.goalless_calls > 0 and self.session.work_goal is None
+
+    @property
+    def gave_up_on_goal(self) -> bool:
+        """The model was asked :data:`GOAL_REFUSALS` times and still wrote no goal (TD-5524)."""
+        return self.goalless and self._goalless_replies > GOAL_REFUSALS
+
     def before_batch(self) -> None:
         """Mark where the batch starts in the log, and the list before it."""
+        # Counted by reply: one reply's five edits are one time it was told.
+        self._goalless_replies += self._goalless_now
+        self._goalless_now = False
         # A checkpoint records the log's seq when it commits, which can be
         # this one: the rewind takes commits after its seq, so start one back.
         # The previous step's commits all sit at or before it.

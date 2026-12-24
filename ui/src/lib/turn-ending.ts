@@ -24,6 +24,7 @@ export function endingTitle(ending: Pick<TurnEnding, "outcome">): string {
 }
 
 const NEEDS: Record<TurnNeed["kind"], string> = {
+  goal: "No goal",
   blocked: "Blocked",
   open: "Not done",
   check: "Check still fails",

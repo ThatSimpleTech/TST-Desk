@@ -3561,10 +3561,11 @@ class TurnNeed(BaseModel):
     """One thing a turn that ended as ``needs_you`` leaves for the person (TD-5521).
 
     ``blocked`` and ``open`` are items of the task list, ``check`` a check
-    that still fails. ``reason`` is the item's note, or how the check failed.
+    that still fails, and ``goal`` the goal the agent never wrote (TD-5524).
+    ``reason`` is the item's note, or how the check failed.
     """
 
-    kind: Literal["blocked", "open", "check"]
+    kind: Literal["goal", "blocked", "open", "check"]
     text: str = Field(max_length=200)
     reason: str | None = Field(default=None, max_length=500)
 

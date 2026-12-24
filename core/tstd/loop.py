@@ -3583,6 +3583,18 @@ async def agent_loop(
                         messages, [call for call, _ in ran], [result for _, result in ran]
                     )
                     await steps.after_batch(messages, batch, collected)
+                    # TD-5524: asked for its goal again and again, and still
+                    # none: more of the same helps nobody, so the person is told.
+                    if steps.gave_up_on_goal:
+                        await _emit_turn_complete(
+                            session,
+                            tier,
+                            turn_start,
+                            tracker,
+                            ending=turn_ending(todo, steps, stop_check),
+                        )
+                        session.snapshot_branches()
+                        break
                     if session.autonomy and session.autonomy_class_c:
                         await _emit_turn_complete(session, tier, turn_start, tracker)
                         session.snapshot_branches()

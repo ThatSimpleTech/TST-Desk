@@ -228,10 +228,11 @@ def test_the_ending_in_one_line() -> None:
         {"kind": "blocked", "text": "Deploy", "reason": "No login"},
         {"kind": "open", "text": "Footer", "reason": None},
         {"kind": "check", "text": "pytest -q", "reason": "E  assert 1\n2 failed"},
+        {"kind": "goal", "text": "None was written", "reason": None},
     ]
     assert ending_line("needs_you", left) == (
         "Needs you: blocked: Deploy (No login); not done: Footer; "
-        "check still fails: pytest -q (2 failed)"
+        "check still fails: pytest -q (2 failed); no goal: None was written"
     )
     assert ending_line(None, []) is None
 
