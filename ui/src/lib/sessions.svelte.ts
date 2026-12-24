@@ -49,6 +49,7 @@ import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
 import { focusComposer } from "./composer-focus";
+import { claimInline } from "./inline-errors";
 import { failsPendingNew, pendingNewAnchor, setPendingNew, takeCarried } from "./pending-new-session";
 import {
 	applySearchResults,
@@ -317,13 +318,16 @@ function reduce(event: DaemonEventUnion): void {
 		requestRefreshIfIdle();
 		return;
 	}
+	// The question is the answer to it, so no second notice says it (TD-5532).
 	if (event.type === "error" && event.code === "worktree_has_changes") {
+		claimInline(event);
 		sessions.closeWorktreeFor = event.session_id ?? sessions.closeWorktreeFor;
 		sessions.worktreeAsk = event.message;
 		sessions.refusal = null;
 		return;
 	}
 	if (event.type === "error" && WORKTREE_REFUSALS.has(event.code)) {
+		if (sessions.closeWorktreeFor !== null) claimInline(event);
 		sessions.refusal = event.message;
 		return;
 	}

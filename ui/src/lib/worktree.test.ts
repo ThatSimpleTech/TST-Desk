@@ -44,6 +44,7 @@ import RailSessionRow from "./components/RailSessionRow.svelte";
 import WorktreeNotice from "./components/chat/WorktreeNotice.svelte";
 import { CLOSE_WORKTREE_ACTION, rowActions } from "./rail";
 import { closeRowMenus, resetSessions, sessions, startSessions } from "./sessions.svelte.js";
+import { claimedInline } from "./inline-errors";
 import { worktreeNotice } from "./worktree-notice";
 
 const WT: SessionWorktreeInfo = {
@@ -232,6 +233,26 @@ describe("the rail row", () => {
 		const dialog = document.querySelector('[role="alertdialog"]');
 		expect(dialog?.querySelector(".holds")?.textContent).toBe(message);
 		expect(document.activeElement?.textContent?.trim()).toBe("Keep");
+	});
+
+	const refused = (code: string) =>
+		({ type: "error", seq: 1, session_id: "sess-1", code, message: "It has 1 changed file." }) as const;
+
+	it("says the question once: beside the question, and not in a notice too (TD-5532)", async () => {
+		await mountRow();
+		const question = refused("worktree_has_changes");
+		emit(question);
+		expect(claimedInline(question)).toBe(true);
+		const inDialog = refused("worktree_failed");
+		emit(inDialog);
+		expect(claimedInline(inDialog)).toBe(true);
+	});
+
+	it("leaves a refusal to the notices when no dialog is there to say it", async () => {
+		await mountRow();
+		const alone = refused("worktree_failed");
+		emit(alone);
+		expect(claimedInline(alone)).toBe(false);
 	});
 });
 
