@@ -23427,6 +23427,9 @@ Each entry names the choice and the other option.
 - The job ends and asks for the person, and the app does not write the goal itself. Other option:
   fill it in from the message that started the job and say so in the chat. That is the owner's
   call and is still open; the gate counts what it needs either way.
+- Commands that only look are a list of their own (`look_only.py`), apart from the permission list
+  of read-only commands (TD-5103). Other option: add them to that list. That would also let them
+  run without being asked about, which is a different question.
 
 ### TD-5525 — Money spent is saved after each model call
 

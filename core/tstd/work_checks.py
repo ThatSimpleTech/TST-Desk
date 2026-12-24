@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .autonomy.dod import shell_exit_code
+from .look_only import looks_only
 from .scratch import SCRATCH_PARTS
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
@@ -27,7 +28,8 @@ if TYPE_CHECKING:
     from .tools.results import ToolResult
 
 #: Tools whose call changes the work. ``shell`` is a change unless the
-#: fixed read-only list (TD-5103) covers the whole command line.
+#: fixed read-only list (TD-5103) covers the whole command line, or every
+#: command of it only looks (:mod:`tstd.look_only`).
 CHANGING_TOOLS = frozenset({"fs_write", "fs_edit", "delegate", "workflow"})
 
 #: The fixed read-only list as the matcher takes it.
@@ -36,10 +38,10 @@ _READ_ONLY = frozenset(READ_ONLY_ENTRIES)
 
 def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
     """True when the call changes the work: a write, an edit, a delegate, or a shell
-    command the read-only list does not cover."""
+    command that does more than look (``df``, ``which`` and ``uname`` only look)."""
     if name in CHANGING_TOOLS:
         return True
-    return _off_the_list(name, arguments, root)
+    return _off_the_list(name, arguments, root) and not looks_only(str(arguments.get("command")))
 
 
 def _off_the_list(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:

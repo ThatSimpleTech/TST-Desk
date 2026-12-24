@@ -185,15 +185,33 @@ async def test_a_model_that_never_writes_a_goal_ends_as_needs_you(
     await wait_for_turn(session, 1, 6.0)
     # Told three times; the fourth reply with no goal ends the turn.
     assert len(mock.calls) == 4
-    assert _goalless_end(session).needs[0].reason == "4 changes were sent back"
+    need = _goalless_end(session).needs[0]
+    kind, left = ("changes", "were not made") if tool == "file" else ("commands", "did not run")
+    assert need.text == f"The agent never wrote its goal, so its {kind} {left}"
+    assert need.reason == f"4 {kind} were sent back"
     assert not (tmp_path / "notes.txt").exists()
 
 
-async def test_a_job_whose_changes_were_all_sent_back_is_not_done(tmp_path: Path) -> None:
-    script = [_write("hello\n"), _say("Written.")]
-    session, _ = await _run(tmp_path, script)
+@pytest.mark.parametrize("refusals", [1, 3])
+async def test_an_answer_after_a_few_refusals_ends_as_any_other(
+    tmp_path: Path, refusals: int
+) -> None:
+    """Only a model that goes on ignoring the goal needs the person (TD-5524)."""
+    tries = [_call("shell", command="curl -s localhost/health")] * refusals
+    session, _ = await _run(tmp_path, [*tries, *[_say("The server is up.")] * 3])
     await wait_for_turn(session, 1, 6.0)
-    assert _goalless_end(session).needs[0].reason == "1 change was sent back"
+    ended = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    assert [(e.outcome, e.needs) for e in ended] == [(None, [])]
+
+
+async def test_a_question_answered_by_looking_needs_no_goal(tmp_path: Path) -> None:
+    """``df`` and ``uname`` change nothing, so they run and the person gets the answer."""
+    looks = [_call("shell", command=c) for c in ("df -h .", "uname -a", "which sh", "id", "date")]
+    session, _ = await _run(tmp_path, [*looks, *[_say("Your disk is 40% full.")] * 3])
+    await wait_for_turn(session, 1, 6.0)
+    assert [r.status for r in _results(session)] == ["success"] * 5
+    ended = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    assert [(e.outcome, e.needs) for e in ended] == [(None, [])]
 
 
 async def test_a_goal_after_three_refusals_goes_on_as_usual(tmp_path: Path) -> None:

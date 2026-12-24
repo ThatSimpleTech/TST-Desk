@@ -57,7 +57,7 @@ def turn_ending(
     if router is not None and router.plan_mode:
         return None
     work = todo.work
-    if not (work.edited or todo.touched or stop_check.outcome or steps.goalless):
+    if not (work.edited or todo.touched or stop_check.outcome or steps.gave_up_on_goal):
         return None
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
     if needs:
@@ -71,13 +71,26 @@ def turn_ending(
 
 
 def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
-    """The goal nobody wrote, when that is why the changes did not run (TD-5524)."""
-    if not steps.goalless:
+    """The goal nobody wrote, once the turn ended for want of it (TD-5524).
+
+    A command may have been meant only to look, so it is not called a change.
+    """
+    if not steps.gave_up_on_goal:
         return []
     count = steps.goalless_calls
-    changes = "1 change was" if count == 1 else f"{count} changes were"
-    text = "The agent never wrote its goal, so its changes were not made"
-    return [TurnNeed(kind="goal", text=text, reason=f"{changes} sent back")]
+    if steps.goalless_edits == count:
+        left, calls = "changes were not made", "changes"
+    elif steps.goalless_edits == 0:
+        left, calls = "commands did not run", "commands"
+    else:
+        left, calls = "commands and changes did not run", "calls"
+    return [
+        TurnNeed(
+            kind="goal",
+            text=f"The agent never wrote its goal, so its {left}",
+            reason=f"{count} {calls} were sent back",
+        )
+    ]
 
 
 def _items(todo: TurnTodoLoop) -> list[TurnNeed]:

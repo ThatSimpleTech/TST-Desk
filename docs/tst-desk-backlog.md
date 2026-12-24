@@ -17150,8 +17150,10 @@ Nothing ended that. A scripted model that never wrote one had sixty edits in a r
 
 - [x] The goal stays required before any change
 - [x] A turn that has had three replies sent back for want of a goal ends at the fourth as "Needs you",
-      which says no goal was written and how many changes were sent back
-- [x] A turn whose every change was sent back never ends as done, however few there were
+      which says no goal was written and how many changes, or commands, were sent back
+- [x] A turn that stops before that, with an answer, ends as it did before: it is no job
+- [x] A command that only looks (`df`, `uname`, `which`, `id`, `node --version`, a file outside the
+      folder) is no change, so it needs no goal and a plain question gets its answer
 - [x] Several changes in one reply count as one; a goal written after the third refusal goes on as usual
 
 **Size:** 2 · **Depends on:** TD-5466, TD-5521 · **Status:** In review

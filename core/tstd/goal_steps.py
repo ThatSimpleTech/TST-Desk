@@ -309,6 +309,7 @@ class TurnGoalSteps:
         # Changes sent back because no goal is written, and the replies that
         # sent them (TD-5524).
         self.goalless_calls = 0
+        self.goalless_edits = 0
         self._goalless_replies = 0
         self._goalless_now = False
         self.acted = False
@@ -446,6 +447,7 @@ class TurnGoalSteps:
             return f"Not run: answer the question first.\n{self.question()}"
         if self.session.work_goal is None and not goal_in_batch:
             self.goalless_calls += 1
+            self.goalless_edits += name in EDIT_TOOLS
             self._goalless_now = True
             return self._no_goal
         if self.undone_this_reply:
