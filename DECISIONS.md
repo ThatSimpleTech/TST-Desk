@@ -23309,7 +23309,7 @@ after output began is no longer asked for again, as in a turn.
 does. The work check, consult, web extract, summaries and memory distill still refuse one: they act
 on the reply as a verdict or store it, and half of one would pass for the whole.
 
-## 2026-12-24 — TD-5516..TD-5539: nothing looks broken (Class B)
+## 2026-12-24 — TD-5516..TD-5540: nothing looks broken (Class B)
 
 Each entry names the choice and the other option.
 
@@ -23422,17 +23422,38 @@ Each entry names the choice and the other option.
 
 ### TD-5525 — Money spent is saved after each model call
 
-- ## 2026-12-23 — TD-5525: a model call names its turn by a key, not by the turn row's number
-  (Class B) **Decision:** Schema v12 adds one column, `turn_key`, to `turns` and `model_calls`: a
-  random id made at a turn's first call and written on the call at once and on the turn's row when
-  it completes. The log never changes a row, and a turn's row number is not known while the turn
-  runs, so the old `turn_id` cannot be filled in for a call written first. The other options were
-  to write the turn's row when the turn starts (its cost, tokens and duration are only known at
-  the end, so they would need a second table, and every reader of `turns` would see zeros) or a
-  table of links written at the end (it would name row numbers, which mean nothing when a damaged
-  log is set aside between the call and the turn's end). `turn_id` stays for rows from before v12
-  and is read from either. As with every schema step, a version from before this one sets a v12
-  `audit.db` aside as `audit.db.newer-*`, still reads its spend, and starts a new log.
+- A model call names its turn by a key, not by the turn row's number. Schema v12 adds one column,
+  `turn_key`, to `turns` and `model_calls`: a random id made at a turn's first call and written on
+  the call at once and on the turn's row when it completes. The log never changes a row, and a
+  turn's row number is not known while the turn runs, so the old `turn_id` cannot be filled in for
+  a call written first. The other options were to write the turn's row when the turn starts (its
+  cost, tokens and duration are only known at the end, so they would need a second table, and
+  every reader of `turns` would see zeros) or a table of links written at the end (it would name
+  row numbers, which mean nothing when a damaged log is set aside between the call and the turn's
+  end). `turn_id` stays for rows from before v12 and is read from either. As with every schema
+  step, a version from before this one sets a v12 `audit.db` aside as `audit.db.newer-*`, still
+  reads its spend, and starts a new log.
+
+### TD-5526 — Claude models keep the chat in the provider's cache by themselves
+
+- An entry that already points at Anthropic's own address moves to the Messages API by itself. The
+  other option was a switch that starts off, which leaves people paying full price without
+  knowing. `prompt_cache: false` or `api: chat` keeps such an entry on Chat Completions.
+- Hosts, models, API and price shares are rules in `config.yaml`, first match wins. The other
+  option, learning it from the server as in TD-5517, does not work here: a server that is not
+  asked to cache says nothing.
+- Only the steps of a chat and of its helpers ask. The other option was every request; a one-off
+  call would pay 1.25 times for something nobody reads back.
+- One marker at the top of the request, which caches up to the last block. The other option was
+  markers on chosen blocks; the docs give no gain from it for a chat that only grows.
+- API version `2023-06-01` is sent. The docs recommend the latest one, which refuses sampling
+  settings; with this one they go out as the person set them, and one a model refuses is left out
+  as in TD-5516.
+- Thinking is dropped when the messages before it, the tools or the reply's own text changed (a
+  summary, for example), because the newest models refuse it with an error then. The app compares
+  a digest it keeps with the thinking.
+- A refusal (an ordinary reply with `stop_reason: refusal`) is reported as an error with code 400,
+  the way the Responses path does it.
 
 ### TD-5527 — A new chat has a name, a cursor and a key
 
@@ -23466,24 +23487,67 @@ Each entry names the choice and the other option.
   behind Review. A file with invisible characters opens the full text without being asked. Other
   option: Review first, always, which adds a step the one-touch trust took out on purpose.
 
+### TD-5530 — A provider error is a card with the button that fixes it
+
+- The engine runs the failed turn again (`retry_turn`). Other option: the window sends the message
+  again as a fork, as "Retry" does. Chosen because a fork loses the files, throws away the steps
+  the turn had done and leaves a "2/2" version of the message. An engine without `retry_turn`
+  still gets the fork.
+- No button to the provider's own page. The config knows a key's name and server address, no page
+  to add credit; the card says to add it with the provider.
+- `provider_retry` counts what the engine's retry settings allow, so the default says "of 6".
+- A chat on another computer: the card names that computer and has no key field, and the server
+  address and key name stay on it.
+- Chats on the Grok engine keep today's notices; `retry_turn` is refused there
+  (`retry_unsupported`), because that engine keeps the conversation itself.
+- When the card shows, the notice at the top of the window for the same failure does not.
+- `tst run` prints the reason on stderr after the code, and its JSON `error.message` is the
+  reason; before, it was part of the reply. A scheduled run's result and mail add the reason to
+  the reply.
+- Text that had been streamed before the failure stays on screen and, as before, is not part of
+  the conversation the model gets.
+- Messages that wait in the queue still go out right after a failed turn, as before; Try again
+  then answers them together.
+- A failed check or a stopped loop (`stop_check_failed`, `loop_crashed`) is not a failed model
+  call: the agent's own words stay as they are, and the card does not show.
+
+### TD-5531 — The moving background stays on the start screen, not behind a chat
+
+- The background is hidden behind chats for everyone, with a switch to keep it. "Also behind
+  chats" starts off on every device, also where a background was picked before, so the plain chat
+  reaches the people it is for. The other option was to keep it on for those who had picked a
+  background themselves; they would have kept the slow scrolling without knowing why. Click
+  ripples go with the background, because they are part of what moves behind the text. A
+  background picked in Settings while a chat is open is therefore not seen behind the dialog; the
+  line under the switch says why.
+- The background does not pause while scrolling. The finding also asked to stop the motion while
+  scrolling or streaming. With the default there is nothing left to stop. For "Also behind chats"
+  a pause while scrolling was built and measured, and taken out again: Classic took 44 to 46 ms a
+  frame with the pause and 44 to 66 ms without it, and Galaxy and Aurora scroll as fast as Off
+  either way. A pause while an answer is written was not built or measured. What costs the time in
+  Classic is the glow around its dots, which is drawn again under the moving text even when it
+  stands still (21 to 26 ms without the glow, 46 to 49 ms with it). With Motion switched off,
+  where the orbit stands in its resting pose instead of a paused one, a frame takes 25 to 27 ms.
+  Drawing the orbit on a canvas like the other backgrounds would be the way to make that choice
+  fast; it is not part of this story.
+
 ### TD-5532 — Closing a chat's own copy never throws a result away
 
-- ## 2026-12-23 — TD-5532: results are told from setup products by who owns the folder, and named
-  when unsure (Class B) **Decision:** An ignored file is left out of the question only when it is
-  known to be no result: it was there before the agent's first turn and has not changed (a record
-  in the worktree's git directory), the project has the same bytes at the same path, or it is in a
-  folder a tool owns by name (`node_modules`, `__pycache__` …) or by a marker file (`pyvenv.cfg`,
-  `composer/installed.json`). `dist`, `build`, `out`, `target` and `coverage` are always named,
-  and so is a loose file lying in `node_modules`. The other option was to leave out the usual
-  build folders too. Fewer questions, but a finished program or a printed flyer often sits exactly
-  there, and the wrong guess deletes it. ## 2026-12-23 — TD-5532: Merge back takes the checked-out
-  commit and copies ignored results whole or not at all (Class B) **Decision:** Merge back merges
-  what the worktree has checked out. Commits made elsewhere are not merged: they stay on their
-  branch, or get one (`tst/wt/<id>-2`), and the note names them. Ignored results are copied into
-  the project, one listed folder whole or not at all, and never over a different file there; when
-  one does not fit, the worktree's folder stays. Other options: merge every branch the agent made
-  (it may have left one on purpose), or write the newer file over the project's (git could not
-  bring the old one back).
+- Results are told from setup products by who owns the folder, and named when unsure. An ignored
+  file is left out of the question only when it is known to be no result: it was there before the
+  agent's first turn and has not changed (a record in the worktree's git directory), the project
+  has the same bytes at the same path, or it is in a folder a tool owns by name (`node_modules`,
+  `__pycache__` …) or by a marker file (`pyvenv.cfg`, `composer/installed.json`). `dist`, `build`,
+  `out`, `target` and `coverage` are always named, and so is a loose file lying in `node_modules`.
+  The other option was to leave out the usual build folders too. Fewer questions, but a finished
+  program or a printed flyer often sits exactly there, and the wrong guess deletes it.
+- Merge back takes the checked-out commit and copies ignored results whole or not at all. Merge
+  back merges what the worktree has checked out. Commits made elsewhere are not merged: they stay
+  on their branch, or get one (`tst/wt/<id>-2`), and the note names them. Ignored results are
+  copied into the project, one listed folder whole or not at all, and never over a different file
+  there; when one does not fit, the worktree's folder stays. Other options: merge every branch the
+  agent made (it may have left one on purpose), or write the newer file over the project's (git
+  could not bring the old one back).
 
 ### TD-5533 — A scheduled job keeps what you change while it runs
 
@@ -23527,14 +23591,85 @@ Each entry names the choice and the other option.
 - The notice counts what waits and no longer names the chat; Review goes to the card, which does.
   Other option: the chat's name in the notice, which was cut off on a phone.
 
+### TD-5536 — Messages name the real reason
+
+- An action taken without a connection is told, not kept and sent later. A kept action could land
+  minutes afterwards, when the person has changed their mind or done it another way. A message
+  being written stays in the box, as before.
+- A new message type is told by default. `unsent.ts` lists the ones that stay quiet: what the
+  window sends by itself, and what already says so in place. A Settings form that shows "Not
+  saved" beside its field takes the pop-up away.
+- "Use the built-in engine" sends the message to a new chat, because a chat keeps the engine it
+  started with. It also changes what new chats use, so the next one does not meet the missing
+  program.
+- `tool_result.waits_for` is a field of its own. Other option: read the gate's error code in the
+  window. That code is shared by other refusals of the same gate.
+- An outside edit of `active_preset` changes the model in use, like the same edit on the page.
+- A deleted `config.yaml` counts as broken (the app keeps running on what it has). Other option:
+  write the shipped defaults, which would lose the person's settings without asking.
+
+### TD-5537 — Eight small faults in setup, new chat, Scheduled and Settings
+
+- The engine names the field at fault. The other option was for the window to read it out of the
+  message text; that breaks when the wording changes, and the window would be guessing.
+- `in_reply_to` for forms is filled in at one place in the engine, where a form's message is
+  handled, not at each refusal.
+- A settings form empties itself only when the engine's own answer shows the value is there. The
+  other option was to empty on Save and put the text back on a refusal. A typed key or password
+  therefore stays in its (hidden) field until the answer comes, usually a moment.
+- The window no longer drops a model window under 1,024 without a word, and no longer replaces a
+  port that is not a number with 587. The engine's limits did not change; its answer is shown.
+- The refusal for an MCP address on another computer now says how it can be allowed (Import, or
+  `allow_remote: true`), in place of "loopback".
+- Finished one-offs are in a closed group under the live jobs. The other option was to leave them
+  in the list; after a few reminders they would push the live jobs out of view.
+
+### TD-5538 — Stop for reading aloud, a microphone that lets go, a dictation switch that works
+
+- What the switch sets: `speech.enabled` in config.yaml, one setting for the switch, the
+  microphone and the Configuration page. The other option was to keep `voice.yaml` as the switch
+  and have the microphone read that; then turning `speech.enabled` on in Configuration would have
+  done nothing.
+- `voice.yaml` is read once more at the start: an On is moved to `speech.enabled` and the old file
+  is set to off. Someone who switched dictation on earlier and saw nothing happen will now see a
+  microphone.
+- The server is `speech.base_url`, or `voice.base_url` when that is empty. The `voice` block stays
+  so nobody's file breaks. Having two blocks for one thing is still confusing; merging them is a
+  separate decision.
+- The microphone shows as soon as the switch is On, also with no server yet. The other option was
+  to refuse On until a server is set; that would be a rule the row did not ask for.
+- Stop over a dialog is a second copy of the button. The other option was to lift the whole top
+  bar above dialogs, which would make the rest of the bar usable behind one.
+
 ### TD-5539 — On Linux, desktop control cannot take the engine down
 
-- ## 2026-12-24 — TD-5539: X failures are handled where a connection is opened, in the engine's
-  process (Class B) **Decision:** One small module, `backends/linux_xlib.py`, opens every X11
-  connection of `tst-cu-mcp` and sets the process's X error handlers first. The other option was
-  to move the ring, or all of desktop control, out of the engine into a helper process: a crash
-  there could never reach the chats, but it is a much larger change to how the packaged app
-  starts, stops and pauses desktop control, and with these causes fixed nothing is known that
-  still ends the process. The handlers count for the whole process; nothing else in the engine
-  sets any. A lost connection is left open on purpose (one socket per logout): closing it while
-  another thread is inside a call on it could crash.
+- X failures are handled where a connection is opened, in the engine's process. One small module,
+  `backends/linux_xlib.py`, opens every X11 connection of `tst-cu-mcp` and sets the process's X
+  error handlers first. The other option was to move the ring, or all of desktop control, out of
+  the engine into a helper process: a crash there could never reach the chats, but it is a much
+  larger change to how the packaged app starts, stops and pauses desktop control, and with these
+  causes fixed nothing is known that still ends the process. The handlers count for the whole
+  process; nothing else in the engine sets any. A lost connection is left open on purpose (one
+  socket per logout): closing it while another thread is inside a call on it could crash.
+
+### TD-5540 — Very long chats open at once, and very long answers keep up with the model
+
+- A streamed reply is drawn block by block, with a rest in proportion to the cost.
+  `markdown-live.ts` reads the whole text with the Markdown reader each time, finds the first
+  block that differs from what is on screen and draws from there. Reading all of it keeps the
+  result right when a later piece changes an earlier block (a link defined at the end, a heading
+  underlined late), and it is the cheap part. The rest between drawings is needed as well: one
+  list, table or code block of 5,000 words is a single block, and drawn for every piece it was
+  still 30 s (list) and 96 s (table, code) behind. The other option was the rest alone, in one
+  file: smaller, but the whole answer jumps to a new drawing each time and selected text is lost,
+  where now finished blocks keep their place on the page. One known difference, only while the
+  text is being written: loose text after an unclosed raw `<table>` tag can stand on the other
+  side of the table until the answer ends.
+- Stored pieces of an answer stay one event each. Joining them on disk or when a chat is sent is
+  not done. Every event of a chat has its own number, the window takes a jump in the numbers for
+  lost events and connects again, and a window that lost its connection in the middle of an answer
+  asks for the rest from a number inside it. Merging the pieces on disk or in the log would break
+  that for every window already installed, a phone among them. Merging them only while a chat is
+  sent would need a new field and a hello feature, would save no disk, and would not help the old
+  phones the finding is about, because they would not ask for it. What is left to gain is small: a
+  finished 5,000-word answer (about 5,000 events, 0.85 MB) opens in 0.25 s.

@@ -17165,6 +17165,40 @@ the calls. A turn can run for hours.
 
 **Size:** 3 · **Status:** In review
 
+### TD-5526 — Claude models keep the chat in the provider's cache by themselves
+
+Every step of a chat sends the whole chat again. Claude models charge a fraction for the part they
+have read before, but only when the request asks, and the app asked only if a person had written
+the right lines of YAML under every role. With a key from Anthropic itself there was no way at all:
+their OpenAI-compatible endpoint has no caching.
+
+- [x] The second step of a chat reads its start from the cache, on OpenRouter and with a direct Anthropic key, with nothing to set up; the cost meter counts the reads and the writes at their own prices
+- [x] Which hosts and models are asked, and through which API, stands in `config.yaml` under `prompt_caching`; a gateway of your own takes one more rule there
+- [x] A direct Anthropic key works through Anthropic's own Messages API behind the same client: system text, images, tool calls and results, tools, effort, output cap, streaming, usage, errors, cut-off replies, refusals and Stop
+- [x] The model's thinking goes back untouched between tool steps, and is left out once what came before it has changed
+- [x] Settings → Model has a **Prompt caching** switch for each role that runs such a model; it writes `prompt_cache` on that role alone
+- [x] Adding a model and Refresh from servers take over the prices for reading and storing from the host's list, or the rule's shares of the input price when the host lists none
+- [x] Calls that nothing follows (setup test, key test, summary, after-write review) do not ask, because storing costs more than plain input
+- [x] A `cache_control` written by hand in `extra_body` is sent as it is
+
+Checked against stand-in servers that answer as the docs describe, not against Anthropic or
+OpenRouter themselves. The code was written before its test was run; the failing run was made by
+switching off the one argument that asks for caching.
+
+Not covered: Anthropic's model list is read as far as its first page (20 models by default), and
+its window sizes (`max_input_tokens`, `max_tokens`) are not read, so the window is set by hand.
+Whether that list answers without the `anthropic-version` header was not checked. A model's name
+can be typed in either way.
+
+Pages read, on platform.claude.com under `/docs/en/`: `cli-sdks-libraries/libraries/openai-sdk`,
+`build-with-claude/prompt-caching`, `build-with-claude/streaming`,
+`build-with-claude/preserved-thinking` (and its `prefix-checks` and
+`fix-bound-to-a-different-conversation`), `build-with-claude/thinking/reference/blocks`,
+`build-with-claude/refusals-and-fallback/reference/responses`, `api/overview`, `api/versioning`,
+`api/models/list`; and `openrouter.ai/docs/guides/best-practices/prompt-caching.md`.
+
+**Size:** 8 · **Status:** In review
+
 ### TD-5527 — A new chat has a name, a cursor and a key
 
 UIDESK-08, UIDESK-10. The chat list called a new chat by a code ("2efd37ad"). The engine saved the
@@ -17225,6 +17259,50 @@ said so.
       one click away), `folder-trust.test.ts`, `test_not_loaded.py`
 
 **Size:** 3 · **Depends on:** TD-5522 · **Status:** In review
+
+### TD-5530 — A provider error is a card with the button that fixes it
+
+UIDESK-11, UIPHONE-08, old:UI-07. A failed model call was written into the reply as "I encountered an
+error: …". It read as the agent's own words, was sent back to the model with the next message, and its
+fix was a hunt through Settings or `config.yaml`. The message box was locked while the window
+reconnected.
+
+- [x] A failed call ends the turn with its reason on `turn_complete.failure`; nothing is written as
+      the agent's reply, and the next request to the model has no error text in it.
+- [x] Refused or missing key: "Enter a new key" opens the key field on the card.
+- [x] No such model: "Pick another model" opens the picker. No model at all: "Add a model".
+- [x] No credit: "Use another model" or "Try again". Server off: "Try again" or "Use another model".
+- [x] After the fix the waiting message is answered by itself, with its files and the work the turn
+      had already done. If anything else happened in the chat meanwhile, nothing is sent.
+- [x] A picked model that needs a chat of its own (another engine) takes the message there; with
+      files, the words wait in the new chat's message box.
+- [x] "Trying again (2 of 4)" shows while the engine waits before the next try.
+- [x] The engine's sentence, the model, server, key name, code and the provider's own reply are
+      behind Details, scrubbed of keys.
+- [x] An older chat's "I encountered an error: …" line shows on the same card and is no longer sent
+      to the model.
+- [x] An earlier failure keeps its reason, without buttons.
+- [x] The message box can be written in while the window reconnects; only Send is held ("Reconnecting
+      - your message will stay here") and the draft stays.
+- [x] Wrong key, missing model, no credit, server off and no model each ended in an answer in the
+      built window without opening Settings.
+
+**Size:** 5 · **Status:** In review
+
+### TD-5531 — The moving background stays on the start screen, not behind a chat
+
+Moving dots, a ring and two clouds of light sat behind every chat by default. Where the window is painted
+without a graphics card, that made scrolling a long chat about two and a half times slower and kept an
+idle window drawing all the time.
+
+- [x] The background shows on the start screen, in an empty chat and on the other screens without a chat; once a message is on screen nothing of it is drawn: no canvas, no orbit, no veil, no click ripples, no frame scheduled
+- [x] It does not flash up while one chat gives way to the next
+- [x] Settings → Appearance has "Also behind chats", off to begin with, kept per device like the other background choices; a line under it says where the background shows
+- [x] Software drawing, chat of 320 messages: a frame while scrolling takes 16.5 to 17.6 ms with Classic and 16.5 ms with Off (before: 42 to 45 ms)
+- [x] An idle window with a chat open does 2 ms of page work in 5 s, the same as with Off (before: 128 ms)
+- [ ] Holding the background still while a chat scrolls or an answer is written, for people who switch "Also behind chats" on: not done, see the decision
+
+**Size:** 2 · **Status:** In review
 
 ### TD-5532 — Closing a chat's own copy never throws a result away
 
@@ -17303,10 +17381,91 @@ that an approval waits lay over the Close button of the dialog under it.
 - [x] The notice says "1 approval is waiting" and has Review, which closes the dialog and goes to the card.
       On a phone it is a strip at the top, and what is open starts below it
 - [x] Tests: `e2e/phone.spec.ts` (412 × 839, with normal and with large text: every Settings page fits and
-      can be closed, Back closes Settings, then the list of chats, then nothing), `back.test.ts`,
+      can be closed, Back closes Settings, then the list of chats, then
+      nothing, and a project's Pin button is on the screen), `back.test.ts`,
       `approval-waiting-notice.test.ts`, `PairLinkTest.kt`
 
 **Size:** 3 · **Depends on:** TD-5528 · **Status:** In review
+
+### TD-5536 — Messages name the real reason
+
+PLATFORM-02, PLATFORM-03, LEAD-04, SCHEDVOICE-09, nov:PROTO-01, nov:ERRORS-05. A model the
+organisation blocks was called a missing key, a repair that worked still read as broken, a helper
+that has to wait for the goal read as "delegate failed", a missing Grok program failed every new
+chat, the Hooks page never loaded its list, and an action taken without a connection vanished.
+
+- [x] A turn refused by the organisation's policy ends with `managed_by_policy`. The card says the
+      organisation does not allow the model and offers "Pick another model".
+- [x] A locked key store ends the turn with `keychain_locked`. The card says to unlock it, and "Try
+      again" then answers the message.
+- [x] After "Restore the last working copy" the Configuration page shows the keys again.
+- [x] A `config.yaml` changed outside the app is loaded when the page opens or the window gets the
+      focus, and the page says "Loaded your changes to config.yaml." A broken one is named, the app
+      keeps the last copy that worked, and nothing is overwritten.
+- [x] A helper refused by the goal gate reads "delegate waiting for the goal first", not "failed".
+- [x] Settings, Engine holds Grok Build until the program is found, with an install link and "Check
+      again". A chat that meets a missing program shows one card; "Use the built-in engine" answers
+      the message in a new chat and is used for later chats.
+- [x] The Hooks page loads its list.
+- [x] An action taken while the window has no connection says "Not done", and effort, fast mode,
+      budget and the other controls do not show a value that was never sent.
+- [x] Picking a default model in the app does not read as a change made outside it.
+- [x] Looked at in the built window at desktop and phone size, light and dark.
+
+**Size:** 5 · **Status:** In review
+
+### TD-5537 — Eight small faults in setup, new chat, Scheduled and Settings
+
+Each was found by using the window: buttons below the edge of a short window, a "+" that seemed to do nothing,
+a form that closed itself, refusals shown as "Daemon error: bad_request", a finished job offered "Resume",
+an unreadable button on the dark theme, and a switch that read `off` as a mistake.
+
+- [x] The setup card fits a 683x360 window, a desktop and a phone: it scrolls, with its buttons in view
+- [x] The setup card's errors are announced, tied to the URL, key or label field, and that field has the cursor
+- [x] "+" shows the new chat's message box from Projects, Artifacts, Scheduled and Code
+- [x] "Advanced options" in the Scheduled form stay open while other fields are filled in, and open by themselves when a refused field is inside
+- [x] A refused Scheduled form keeps what was typed and says what is wrong in plain words beside the field
+- [x] The same holds for MCP servers and tokens, named keys, email, a model's window and Spending
+- [x] A one-off that has run says Done, sits under "Finished (N)", has no Resume and can be run again; one that failed, was missed or needs you stays among the live jobs and says so
+- [x] "Add app" uses the ink colour of the theme
+- [x] `loop.enforcement: off` without quotes means off; the sandbox, verify, audit forwarding and MCP tool search settings already took it and now have a test
+
+The `error` event has two optional parts: `in_reply_to`, the message it answers, and `fields`, the plain words
+for each field at fault. An older window ignores them, and an older log still loads.
+
+`setup_state` and `job_list` name what they answer too (`in_reply_to`, `saved`), so a form waits for its own
+answer. A key that replaces a stored one looks stored in every `setup_state`.
+
+Not changed: at phone width the Scheduled page keeps its two columns, which leaves the content narrow.
+
+**Size:** 5 · **Status:** In review
+
+### TD-5538 — Stop for reading aloud, a microphone that lets go, a dictation switch that works
+
+The only Stop for a reply being read aloud sat under that reply, so it scrolled out of sight and was missing on
+every other page. A quick click on the microphone, let go before the microphone had opened, left it recording.
+And the dictation switch in Settings wrote a file of its own (`voice.yaml`) while the microphone in the message
+box read `speech.enabled`: On showed no microphone, and with dictation already set up by hand it sent the
+recording to the other, empty, server setting.
+
+- [x] While a reply is read aloud, or its voice is being made ready, "Stop reading" is in the top bar on every page, at every scroll position
+- [x] Over Settings and every other dialog, which cover the top bar, the same button sits at the bottom of the window; it works by mouse and by Tab
+- [x] On a phone, where a dialog fills the screen, it is a strip along the bottom and the dialog ends above it, so it covers no control
+- [x] A pop-up message does not cover it
+- [x] A microphone that opens after the button was let go, or after the press was cancelled, is closed at once and records nothing
+- [x] The switch in Settings → Appearance sets `speech.enabled` in config.yaml, the setting the microphone reads, so On puts the microphone in the message box and Off takes it away
+- [x] When no server for turning speech into text is set, the words under the switch say so, before and after switching it on, and "Set the server" opens Settings → Configuration at that setting
+- [x] When the switch can't be changed (a config.yaml that does not load, an organisation's policy, no connection), the reason is beside it
+- [x] A server set under `speech` keeps working when the switch is On; a server set only under `voice` is used too
+- [x] A switch left On by an earlier version stays On
+
+TST Desk still ships no speech-to-text server, so On alone gives the microphone but no text until an address is
+set. Pressing the microphone then says that.
+
+Not changed: Escape does not stop the reading. The microphone still has no keyboard way to hold it, and its
+errors show only in its tooltip and to screen readers.
+
+**Size:** 3 · **Status:** In review
 
 ### TD-5539 — On Linux, desktop control cannot take the engine down
 
@@ -17326,5 +17485,22 @@ key was enough, if that window had just closed.
 
 Not run: the packaged AppImage itself. The engine ran from source with the packaged app's driver
 switched on.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5540 — Very long chats open at once, and very long answers keep up with the model
+
+Opening a chat with thousands of steps froze the window for seconds: for every step the timeline
+searched all its entries for an approval card that was nearly always absent. And while a long answer
+was written, the window drew the whole answer again for every piece, so a 5,000-word answer from a fast
+model ended half a minute or more after the model had finished.
+
+- [x] The timeline finds a step's approval card in a table. 5,000 steps: 0.6 to 0.7 s to the newest message on screen (before: 3.8 to 4.3 s, one block of 4 s; both windows on the same busy computer)
+- [x] A test counts the entries read while 5,000 steps come in, so it does not depend on the computer's speed
+- [x] Only the blocks of an answer that changed are drawn again; a drawing is followed by a rest of three times what it cost, and the pieces that come meanwhile are drawn together
+- [x] 5,000 words at 100 words a second end 0.0 to 0.1 s behind the model, for mixed text, one single list, one table and one code block (before, on the same busy computer: 22 s for the list, 33 to 46 s for mixed text, 62 s for the table, 70 s for the code)
+- [x] What is on screen is what a drawing of the whole text gives, after every single character of a reply with headings, nested lists, tables, code, math, a diagram, links defined at the end, quotes and raw HTML; also for pieces of 1 to 24 characters, Windows line ends, and text taken back
+- [x] The end of an answer is drawn at once, never after a rest, and compared with a drawing of the whole text
+- [ ] Joining the stored pieces of an answer into fewer events: not done, see the decision
 
 **Size:** 3 · **Status:** In review
