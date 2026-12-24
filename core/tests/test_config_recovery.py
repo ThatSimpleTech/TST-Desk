@@ -12,9 +12,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 from tests.machine_helpers import Fleet, ask, recv_until, window
-from tstd.config import default_config_yaml, load_config
+from tstd.config import ConfigError, McpConfig, default_config_yaml, load_config
 from tstd.config_recovery import last_good_path, load_with_recovery, restore_last_good
 from tstd.config_write import write_config
 
@@ -229,3 +230,156 @@ async def test_the_model_named_in_an_outside_edit_is_the_one_in_use(
         path.write_text(f"{text}\nactive_preset: {other}\n", encoding="utf-8")
         assert (await _open_page(ws))[0]["loaded_changes"] is True
     assert daemon.config.active_preset == other
+
+
+# ── The file goes away, or was changed outside, and then a setting is saved ──
+
+_SAVES: list[dict[str, Any]] = [
+    {"type": "set_voice", "enabled": True},
+    {"type": "set_engine", "kind": "native"},
+    {"type": "set_credential", "credential": "work", "name": "Work"},
+    {"type": "set_tier_context_window", "preset": "P", "tier": "worker", "context_window": 90_000},
+    {"type": "set_email_notify", "enabled": True, "method": "smtp", "host": "mail.test"},
+    {"type": "set_mcp_server", "id": "notes", "transport": "stdio", "command": ["notes"]},
+    {"type": "delete_mcp_server", "id": "notes"},
+    {"type": "set_brain_every_message", "preset": "P", "on": True},
+    {
+        "type": "set_judgments",
+        "verification": True,
+        "semantic_breaker": True,
+        "candidate_selection": False,
+    },
+    {"type": "set_tier_credential", "preset": "P", "tier": "worker"},
+    {"type": "set_tier_slug", "preset": "P", "tier": "worker", "slug": "vendor/other"},
+    {"type": "set_prompt_cache", "preset": "P", "tier": "worker", "on": False},
+    {"type": "set_preset_label", "name": "P", "label": "Mine"},
+    {"type": "duplicate_preset", "source": "P", "label": "Copy"},
+    {"type": "switch_preset", "name": "P", "make_default": True},
+    {"type": "set_preset", "name": "P"},
+    {"type": "refresh_model_cards", "preset": "P"},
+    {"type": "set_config_value", "path": ["search", "max_results"], "value": 7},
+]
+
+
+def _save(message: dict[str, Any], daemon: Any) -> dict[str, Any]:
+    """*message*, on the preset the daemon has."""
+    return {k: daemon.config.active_preset if v == "P" else v for k, v in message.items()}
+
+
+@pytest.mark.parametrize("message", _SAVES, ids=lambda m: m["type"])
+async def test_a_setting_saved_after_the_file_went_away_writes_no_defaults(
+    message: dict[str, Any], tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    path.write_text(path.read_text(encoding="utf-8") + "\n# mine\n", encoding="utf-8")
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        before, copy = daemon.config, last_good_path(path).read_text(encoding="utf-8")
+        assert "# mine" in copy
+        path.unlink()
+        await ws.send(json.dumps(_save(message, daemon)))
+        # Answered, and the connection stands.
+        await ws.send(json.dumps({"type": "get_config_editor"}))
+        page = await recv_until(ws, lambda e: e.get("in_reply_to") == "get_config_editor")
+        assert (page["type"], page["message"]) == ("error", "config.yaml is missing")
+        assert not path.exists(), "the shipped defaults took the file's place"
+        assert last_good_path(path).read_text(encoding="utf-8") == copy
+        assert daemon.config.presets == before.presets
+        await ask(ws, {"type": "restore_last_good_config"}, "config_editor")
+    assert "# mine" in path.read_text(encoding="utf-8")
+
+
+def test_a_file_never_loaded_is_still_made_from_the_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.yaml"
+    assert load_config(path).presets
+    path.unlink()
+    with pytest.raises(ConfigError, match="missing"):
+        load_config(path)
+
+
+async def test_a_model_changed_outside_counts_when_a_setting_is_saved_next(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        other = next(n for n in daemon.config.presets if n != daemon.config.active_preset)
+        text = path.read_text(encoding="utf-8")
+        assert "\nactive_preset:" not in text
+        path.write_text(f"{text}\nactive_preset: {other}\n", encoding="utf-8")
+        await ask(ws, {"type": "set_voice", "enabled": False}, "setup_state")
+        assert daemon.config.active_preset == other
+
+
+async def test_a_value_already_changed_outside_is_loaded_when_the_page_saves_it(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        edit = {"type": "set_config_value", "path": ["search", "max_results"], "value": 7}
+        await ask(ws, edit, "config_editor")
+        path.write_text(
+            path.read_text(encoding="utf-8").replace("max_results: 7", "max_results: 9"),
+            encoding="utf-8",
+        )
+        reply = await ask(ws, {**edit, "value": 9}, "config_editor")
+        assert reply["loaded_changes"] is True
+        assert daemon.config.search.max_results == 9
+
+
+async def test_a_page_edit_brings_in_what_was_changed_outside(
+    tmp_path: Path, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    reloaded: list[str] = []
+
+    async def record(config: McpConfig) -> None:
+        reloaded.append(config.tool_search.mode)
+
+    monkeypatch.setattr(daemon._mcp, "reload", record)
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        other = next(n for n in daemon.config.presets if n != daemon.config.active_preset)
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
+        data["active_preset"] = other
+        data["mcp"] = {**data["mcp"], "tool_search": {"mode": "off"}}
+        path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+        edit = {"type": "set_config_value", "path": ["search", "max_results"], "value": 7}
+        reply = await ask(ws, edit, "config_editor")
+        assert reply["loaded_changes"] is True
+        assert (await _open_page(ws))[0]["loaded_changes"] is False
+    assert daemon.config.active_preset == other
+    assert daemon.config.search.max_results == 7
+    assert reloaded == ["off"]
+
+
+async def test_saving_the_email_settings_is_no_change_made_outside(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        form = {"type": "set_email_notify", "enabled": True, "method": "smtp", "host": "mail.test"}
+        await ask(ws, form, "setup_state")
+        assert "mail.test" in daemon.config_path.read_text(encoding="utf-8")
+        view, _ = await _open_page(ws)
+        assert view["loaded_changes"] is False
+
+
+async def test_with_no_copy_to_restore_it_says_what_the_app_runs_on(
+    tmp_path: Path, fleet: Fleet
+) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        daemon.config_path.unlink()
+        last_good_path(daemon.config_path).unlink()
+        await _open_page(ws, "error")
+        refused = await ask(ws, {"type": "restore_last_good_config"}, "error")
+    assert refused["code"] == "no_last_good_config"
+    assert "shipped defaults" not in refused["message"]

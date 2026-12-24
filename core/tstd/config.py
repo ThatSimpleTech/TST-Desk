@@ -2560,8 +2560,19 @@ def _seed_source() -> Traversable:
     return resources.files("tstd").joinpath(_DEFAULT_CONFIG_RESOURCE)
 
 
+#: What a reader or a writer of a config.yaml that went away is told (TD-5536).
+CONFIG_GONE = "config.yaml is missing"
+
+#: The files this process has loaded. One that goes missing after that was
+#: taken away from outside. The shipped defaults in its place would be loaded
+#: over the settings in use, and copied over ``config.yaml.last-good``.
+_loaded_files: set[Path] = set()
+
+
 def ensure_user_config(path: Path | None = None) -> Path:
     """Copy the shipped default config to the resolved path if missing.
+
+    :class:`ConfigError` when this process had loaded the file before.
 
     Returns that path. ``None`` is the library file
     (:func:`config_yaml_path`). Both streams are closed before return,
@@ -2570,6 +2581,8 @@ def ensure_user_config(path: Path | None = None) -> Path:
     """
     config_path = path if path is not None else config_yaml_path()
     if not config_path.exists():
+        if config_path in _loaded_files:
+            raise ConfigError(CONFIG_GONE)
         config_path.parent.mkdir(parents=True, exist_ok=True)
         source = _seed_source()
         with source.open("rb") as src, config_path.open("wb") as dst:
@@ -2592,7 +2605,9 @@ def load_config(path: Path | None = None) -> ModelConfig:
             validation. Messages name the offending key.
     """
     config_path = ensure_user_config(path)
-    return config_from_data(_load_yaml(config_path), config_path)
+    config = config_from_data(_load_yaml(config_path), config_path)
+    _loaded_files.add(config_path)
+    return config
 
 
 # Top-level sections a user copy from before they existed is given from the

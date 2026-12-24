@@ -97,6 +97,7 @@ from .card_write import save_tier_values
 from .chat_history import restorable_history
 from .code_feed import FeedWatcher, resolve_folder, wire_frame
 from .config import (
+    CONFIG_GONE,
     DEFAULT_CREDENTIAL_ID,
     PICKER_GROUPS,
     STRICT_SECTIONS,
@@ -1020,6 +1021,43 @@ _FORMS = frozenset(
 )
 
 
+#: Messages that write config.yaml. What was changed in the file outside the
+#: app is loaded first, so the reload after the write does not pass it off as
+#: known (TD-5536). The Configuration page does it itself, to say so.
+_WRITES_CONFIG = frozenset(
+    {
+        "add_grok_preset",
+        "add_model",
+        "delete_credential",
+        "delete_mcp_secret",
+        "delete_mcp_server",
+        "delete_preset",
+        "duplicate_preset",
+        "import_mcp_servers",
+        "refresh_model_cards",
+        "remove_remote_device",
+        "set_api_key",
+        "set_brain_every_message",
+        "set_credential",
+        "set_email_notify",
+        "set_engine",
+        "set_judgments",
+        "set_mcp_secret",
+        "set_mcp_server",
+        "set_preset",
+        "set_preset_label",
+        "set_prompt_cache",
+        "set_tier_context_window",
+        "set_tier_credential",
+        "set_tier_slug",
+        "set_voice",
+        "split_shared_role",
+        "switch_preset",
+        "test_model",
+    }
+)
+
+
 def _name_form(reply: str | None, kind: str) -> str | None:
     """*reply* to a form, naming the form it answers (TD-5537).
 
@@ -1318,7 +1356,6 @@ def _shipped_typesafe_base_url() -> str:
 
 
 #: What Settings says when config.yaml was deleted while the daemon runs.
-CONFIG_GONE = "config.yaml is missing"
 
 #: The connection whose message is being handled, or None outside a handler.
 _ANSWERING: ContextVar[object | None] = ContextVar("tstd_answering", default=None)
@@ -1630,6 +1667,8 @@ class Daemon:
         # SETMODEL-04: a config.yaml that does not load never stops the start.
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
         self._config_seen = seen or file_version(self.config_path)
+        # Changes made outside were loaded, and no Configuration page said so yet.
+        self._outside_untold = False
         self._start_step("read config.yaml")
         _name_log_hosts(self.config)
         # TD-5424: the OS certificate store, network.ca_file, network.proxy.
@@ -2388,16 +2427,15 @@ class Daemon:
         if known:
             self._config_seen = file_version(self.config_path)
 
-    async def _load_outside_config_changes(self) -> bool:
+    async def _load_outside_config_changes(self) -> None:
         """Run on config.yaml as it is now when it was changed outside the app (TD-5536).
 
-        True when changes were loaded. A file that does not load, or is
-        gone, is left as it is and the running config stays, as at start;
-        ``config_trouble`` says why.
+        A file that does not load, or is gone, is left as it is and the
+        running config stays, as at start; ``config_trouble`` says why.
         """
         now = await asyncio.to_thread(file_version, self.config_path)
         if now == self._config_seen:
-            return False
+            return
         mcp_before = self.config.mcp
         try:
             if not now:
@@ -2414,14 +2452,14 @@ class Daemon:
             # The asking window too: the error it gets says nothing of what
             # the daemon runs on.
             await self._tell_windows_the_setup(exclude=None)
-            return False
+            return
+        self._outside_untold = True
         log.info("config.yaml was changed outside the app; loaded")
         if self.config.mcp != mcp_before:
             self._invalidate_stored_probe()
             await self._mcp.reload(self.config.mcp)
         # The asking window asks for its own ``setup_state``, as after an edit.
         await self._tell_other_windows_the_catalog()
-        return True
 
     def _reprice_open_sessions(self) -> None:
         """Open chats price their next calls from the new catalog (TD-5468).
@@ -2488,6 +2526,9 @@ class Daemon:
                 if target.config.slug is None and target.fallback is None:
                     await check_vision(self.config, target.config, get_api_key, forget_silent=True)
         await self._announce_vision()
+        # Before the writes: the reload after them would pass a change made
+        # outside meanwhile off as known (TD-5536).
+        await self._load_outside_config_changes()
         wrote = False
         for result in results:
             changes = changed_values(result.target.config, result.values)
@@ -3215,6 +3256,7 @@ class Daemon:
         """Write *settled* to every role of *preset* that runs *slug* there."""
         changed = False
         async with self._card_lock:
+            await self._load_outside_config_changes()
             entry = self.config.presets.get(preset)
             for tier, own in entry.tier_map().items() if entry is not None else ():
                 server = resolve_base_url(self.config, apply_credential_host(self.config, own))
@@ -5186,6 +5228,9 @@ class Daemon:
 
         if isinstance(msg, Drain):
             return await self._drain_turns(msg)
+
+        if msg.type in _WRITES_CONFIG:
+            await self._load_outside_config_changes()
 
         if isinstance(msg, OpenWorkspace):
             # Validate before creating anything (TD-1103): a nonexistent or
@@ -9360,9 +9405,11 @@ class Daemon:
         from .notify.email_settings import apply_email_notify
 
         try:
-            await apply_email_notify(self.config, msg, self.config_path)
+            await apply_email_notify(self.config, msg, self.config_path, self._write_config)
         except EmailNotifyError as exc:
             return build_error("bad_request", exc.message, fields=exc.fields)
+        except ConfigError as exc:
+            return build_error("bad_request", str(exc))
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_set_voice(self, msg: SetVoice) -> str:
@@ -9395,8 +9442,8 @@ class Daemon:
         other Settings writers use; MCP and the active model get theirs too.
         """
         if isinstance(msg, GetConfigEditor):
-            outside = await self._load_outside_config_changes()
-            return await self._config_editor_reply(msg.type, None, outside)
+            await self._load_outside_config_changes()
+            return await self._config_editor_reply(msg.type, None)
         action: Literal["set", "reset"] = "set" if isinstance(msg, SetConfigValue) else "reset"
         value = msg.value if isinstance(msg, SetConfigValue) else None
         path = list(msg.path)
@@ -9408,10 +9455,14 @@ class Daemon:
             return ConfigValueRejected(
                 action=action, path=path, code="managed", message=refused
             ).model_dump_json()
+        # Changes made outside the app are in the file this edit goes into, and
+        # count with it. A refused edit loads nothing.
+        now = file_version(self.config_path)
+        outside = now != self._config_seen
+        mcp_before = self.config.mcp
+        if not now:
+            await self._load_outside_config_changes()  # every window hears it is gone
         try:
-            # Changes made outside the app are in the file this edit goes into,
-            # so the reload below loads them too.
-            outside = file_version(self.config_path) != self._config_seen
             written = apply_edit(self.config_path, action, path, value, msg.version)
         except ConfigEditRefused as e:
             return ConfigValueRejected(
@@ -9432,10 +9483,13 @@ class Daemon:
                 code="write_failed",
                 message="this key could not be written; edit config.yaml by hand",
             ).model_dump_json()
-        if written is not None:
+        if written is None:
+            # The file says it already, perhaps by an edit made outside.
+            await self._load_outside_config_changes()
+        else:
             try:
                 # An mcp.* edit reloads MCP below; don't restart it twice.
-                self._reload_user_config(reconnect_mcp=path[0] != "mcp")
+                self._reload_user_config(reconnect_mcp=path[0] != "mcp", keep_preset=not outside)
             except ConfigError as e:
                 reason = f"Saved, but the config no longer loads: {e}"
                 return build_error("bad_request", reason, in_reply_to=msg.type)
@@ -9444,9 +9498,12 @@ class Daemon:
                 picked = written.active_preset
                 self.config = self.config.model_copy(update={"active_preset": picked})
                 self._slug_snapshot = _snapshot_slugs(self.config)
-            if path[0] == "mcp":
+            if path[0] == "mcp" or (outside and self.config.mcp != mcp_before):
                 self._invalidate_stored_probe()
                 await self._mcp.reload(self.config.mcp)
+            if outside:
+                self._outside_untold = True
+                await self._tell_other_windows_the_catalog()
         log.info(
             "config value edited",
             extra={
@@ -9458,11 +9515,9 @@ class Daemon:
             },
         )
         edit = ConfigEdit(action=action, path=path)
-        return await self._config_editor_reply(msg.type, edit, outside and written is not None)
+        return await self._config_editor_reply(msg.type, edit)
 
-    async def _config_editor_reply(
-        self, in_reply_to: str, edit: ConfigEdit | None, loaded_changes: bool = False
-    ) -> str:
+    async def _config_editor_reply(self, in_reply_to: str, edit: ConfigEdit | None) -> str:
         """A ``config_editor`` event. The schema and defaults ride on the first only.
 
         Both are fixed for the life of the process, so an edit's ack carries
@@ -9477,6 +9532,7 @@ class Daemon:
         except ConfigEditRefused as e:
             return build_error("config_invalid", e.message, in_reply_to=in_reply_to)
         first = edit is None
+        loaded_changes, self._outside_untold = self._outside_untold, False
         try:
             return ConfigEditor(
                 root=ROOT_MODEL,
@@ -9514,10 +9570,12 @@ class Daemon:
         try:
             kept = await asyncio.to_thread(restore_last_good, self.config_path)
             if kept is None:
+                on_defaults = self.config_trouble and self.config_trouble.running_on == "defaults"
+                runs_on = "the shipped defaults" if on_defaults else "the settings it has"
                 return build_error(
                     "no_last_good_config",
                     "There is no last working copy of config.yaml to restore. Fix the "
-                    "file by hand; the app runs on the shipped defaults until then.",
+                    f"file by hand; the app runs on {runs_on} until then.",
                     in_reply_to="restore_last_good_config",
                 )
             self._reload_user_config()

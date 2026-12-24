@@ -17401,7 +17401,9 @@ chat, the Hooks page never loaded its list, and an action taken without a connec
 - [x] After "Restore the last working copy" the Configuration page shows the keys again.
 - [x] A `config.yaml` changed outside the app is loaded when the page opens or the window gets the
       focus, and the page says "Loaded your changes to config.yaml." A broken one is named, the app
-      keeps the last copy that worked, and nothing is overwritten.
+      keeps the last copy that worked, and nothing is overwritten: a setting saved while the file is
+      missing is refused with the reason, and the last working copy stays.
+- [x] A setting saved right after an outside edit does not hide that edit: it is loaded first.
 - [x] A helper refused by the goal gate reads "delegate waiting for the goal first", not "failed".
 - [x] Settings, Engine holds Grok Build until the program is found, with an install link and "Check
       again". A chat that meets a missing program shows one card; "Use the built-in engine" answers

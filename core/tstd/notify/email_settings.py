@@ -8,6 +8,7 @@ renderer a scheduled job uses.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -39,8 +40,21 @@ This is a short sample of how a scheduled report will look.
 _TEST_SUBJECT = "TST Desk test"
 
 
-async def apply_email_notify(config: ModelConfig, msg: SetEmailNotify, path: Path) -> None:
-    """Persist the form onto *config* and *path*. Raises ``EmailNotifyError``."""
+def _just(save: Callable[[], object]) -> None:
+    save()
+
+
+async def apply_email_notify(
+    config: ModelConfig,
+    msg: SetEmailNotify,
+    path: Path,
+    write: Callable[[Callable[[], object]], None] = _just,
+) -> None:
+    """Persist the form onto *config* and *path*. Raises ``EmailNotifyError``.
+
+    *write* runs the writer of config.yaml, so the daemon knows the change
+    as its own (TD-5536).
+    """
     try:
         email = EmailNotifyConfig(
             enabled=msg.enabled,
@@ -67,7 +81,7 @@ async def apply_email_notify(config: ModelConfig, msg: SetEmailNotify, path: Pat
     # On the loop, with no await between its read and its write, like every
     # config.yaml writer: in a worker thread it could interleave with a
     # Settings → Configuration edit and drop it (TD-5203).
-    save_email_notify(email, path)
+    write(lambda: save_email_notify(email, path))
     config.notify.email = email
 
 

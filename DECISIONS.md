@@ -23609,7 +23609,9 @@ Each entry names the choice and the other option.
   window. That code is shared by other refusals of the same gate.
 - An outside edit of `active_preset` changes the model in use, like the same edit on the page.
 - A deleted `config.yaml` counts as broken (the app keeps running on what it has). Other option:
-  write the shipped defaults, which would lose the person's settings without asking.
+  write the shipped defaults, which would lose the person's settings without asking. Only a file
+  this run of the app had loaded counts as deleted; with no file at the start, one is made as
+  before.
 
 ### TD-5537 — Eight small faults in setup, new chat, Scheduled and Settings
 
