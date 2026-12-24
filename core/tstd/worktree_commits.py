@@ -22,6 +22,7 @@ from .worktree_results import shown
 _HEADS = "refs/heads/"
 #: How git's log of ``HEAD`` words a checkout or switch, in every language.
 _MOVED = "checkout: moving from "
+_RESET = "reset: moving to "
 
 
 @dataclass(frozen=True)
@@ -99,18 +100,33 @@ async def _named(repo_top: Path, tip: str, hint: str, env: Mapping[str, str]) ->
 
 
 async def _left_places(path: Path, base: str, env: Mapping[str, str]) -> list[tuple[str, str, str]]:
-    """``(arrived at, left at, branch or commit left)`` for each place ``HEAD`` moved on from."""
-    rc, out, _err = await run_git(path, "log", "-g", "-z", "--format=%H %gs", "HEAD", "--", env=env)
+    """``(arrived at, left at, branch or commit left)`` for each place ``HEAD`` moved on from.
+
+    A checkout leaves a place, and so does a reset that takes commits off
+    the branch. Not when the same files were committed again after it: that
+    is how several commits are made into one. An amend or a rebase writes
+    its commits anew, so what they replace is not counted.
+    """
+    rc, out, _err = await run_git(
+        path, "log", "-g", "-z", "--format=%H %T %gs", "HEAD", "--", env=env
+    )
     if rc != 0:
         return []  # the user keeps no such log: only where it stands is known
+    log = [e.split(" ", 2) for e in reversed(os.fsdecode(out).split("\0")) if e]  # oldest first
     places = []
     arrived = at = base
-    for entry in reversed([e for e in os.fsdecode(out).split("\0") if e]):  # oldest first
-        commit, _space, what = entry.partition(" ")
+    files = ""
+    for i, (commit, tree, what) in enumerate(log):
         if what.startswith(_MOVED):
             places.append((arrived, at, what.removeprefix(_MOVED).partition(" to ")[0]))
             arrived = commit
-        at = commit
+        elif (
+            what.startswith(_RESET)
+            and files not in [later for _commit, later, _what in log[i:]]
+            and not await is_ancestor(path, at, commit, env)
+        ):
+            places.append((arrived, at, ""))
+        at, files = commit, tree
     return places
 
 

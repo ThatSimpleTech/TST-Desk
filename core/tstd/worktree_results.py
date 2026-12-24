@@ -322,17 +322,28 @@ def bring(found: Iterable[IgnoredResult], top: Path, main_top: Path) -> tuple[li
 
 
 def _copy_all(rels: Iterable[str], top: Path, main_top: Path) -> bool:
-    for rel in rels:
-        dst = main_top / rel
-        if os.path.lexists(dst):  # the same file, or it would not fit
-            continue
-        try:
-            dst.parent.mkdir(parents=True, exist_ok=True)
+    """Copy each file; when one fails, take away what this call made."""
+    folders: list[Path] = []
+    files: list[Path] = []
+    try:
+        for rel in rels:
+            dst = main_top / rel
+            if os.path.lexists(dst):  # the same file, or it would not fit
+                continue
+            missing = [p for p in dst.parents if not os.path.lexists(p)]
+            for folder in reversed(missing):
+                folder.mkdir()
+                folders.append(folder)
+            files.append(dst)
             shutil.copy2(top / rel, dst, follow_symlinks=False)
-        except OSError:
+    except OSError:
+        for made in reversed(files):
             with contextlib.suppress(OSError):
-                dst.unlink()  # never half a file under the real name
-            return False
+                made.unlink()
+        for folder in reversed(folders):
+            with contextlib.suppress(OSError):
+                folder.rmdir()
+        return False
     return True
 
 

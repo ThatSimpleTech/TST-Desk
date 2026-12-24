@@ -9,6 +9,7 @@ agent began are no results, so such a copy still closes without a question.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -102,6 +103,32 @@ async def test_a_commit_on_no_branch_is_named_and_merged(tmp_path: Path) -> None
     assert f"up to {tip[:7]}, which were on no branch" in note
     assert (repo / "prices.txt").read_text(encoding="utf-8") == "New prices\n"
     assert not on_disk(wt.path)
+
+
+async def test_commits_a_reset_took_off_the_branch_are_named(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path / "repo")
+    wt = await opened(repo, tmp_path)
+    tip = commit(wt.path, "prices.txt", "New prices")
+    git(Path(wt.path), "reset", "-q", "--hard", wt.base)
+
+    assert f"1 commit on no branch: {tip[:7]} New prices" in await question(wt)
+    assert not await settle(wt)
+    assert on_disk(wt.path)
+
+
+async def test_commits_made_into_one_are_counted_once(tmp_path: Path) -> None:
+    """Squashed, then reworded: the older versions are not work of their own."""
+    repo = make_repo(tmp_path / "repo")
+    wt = await opened(repo, tmp_path)
+    here = Path(wt.path)
+    commit(here, "a.txt", "One")
+    commit(here, "b.txt", "Two")
+    git(here, "reset", "-q", "--soft", wt.base)
+    git(here, "commit", "-qm", "Both")
+    git(here, "commit", "-q", "--amend", "-m", "Both files")
+
+    found = await changes(wt, sanitized_env())
+    assert [(line.commits, line.branch) for line in found.lines] == [(1, wt.branch)]
 
 
 async def test_all_three_in_one_copy_are_named_and_none_is_lost(tmp_path: Path) -> None:
@@ -356,6 +383,29 @@ async def test_merge_back_keeps_a_copy_when_a_file_cannot_be_copied(
     assert "stays" in note and "build/flyer.pdf" in note
     assert not (repo / "build" / "flyer.pdf").exists()
     assert on_disk(f"{wt.path}/build/flyer.pdf")
+
+
+async def test_a_folder_that_cannot_be_copied_whole_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = make_repo(tmp_path / "repo")
+    wt = await opened(repo, tmp_path)
+    for name in ("a.pdf", "deep/b.pdf", "z.pdf"):
+        put(wt.path, f"build/{name}", f"{name}\n")
+    real, copied = shutil.copy2, []
+
+    def fills_up(src: Path, dst: Path, *, follow_symlinks: bool) -> None:
+        if len(copied) == 2:
+            raise OSError(28, "No space left on device")
+        real(src, dst, follow_symlinks=follow_symlinks)
+        copied.append(dst)
+
+    monkeypatch.setattr(worktree_results.shutil, "copy2", fills_up)
+    note = await close(wt, "merge", title="t")
+
+    assert len(copied) == 2 and "stays" in note
+    assert not (repo / "build").exists()
+    assert on_disk(f"{wt.path}/build/a.pdf")
 
 
 async def test_a_link_in_the_project_does_not_carry_a_result_out_of_it(tmp_path: Path) -> None:
