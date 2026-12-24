@@ -371,6 +371,9 @@
 		min-height: 0;
 		overflow-y: auto;
 		overscroll-behavior: contain;
+		/* Room for the ring around a focused field, which the scroller cuts. */
+		margin-inline: calc(-1 * var(--space-1));
+		padding-inline: var(--space-1);
 	}
 
 	.head {
