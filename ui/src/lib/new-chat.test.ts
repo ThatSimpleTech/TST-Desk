@@ -14,6 +14,7 @@ import { closePalette, openPalette, paletteEntries, runPaletteEntry } from "./pa
 import CommandPalette from "./components/CommandPalette.svelte";
 import { newSession, resetSessions, selectRow, startSessions } from "./sessions.svelte.js";
 import { resolveShortcut, type ShortcutContext } from "./shortcuts";
+import { narrowMediaQuery } from "./layout-mode";
 
 class FakeSocket {
   static last: FakeSocket;
@@ -157,7 +158,7 @@ describe("the cursor", () => {
   });
 
   it("stays where it is on a phone, where it would raise the keyboard", async () => {
-    vi.stubGlobal("matchMedia", (media: string) => ({ matches: media === "(max-width: 639px)", media }));
+    vi.stubGlobal("matchMedia", (media: string) => ({ matches: media === narrowMediaQuery(), media }));
     box().blur();
     serve(list(row("bbbb2222-two", "Two", 2), row("aaaa1111-old", "The old chat", 1)));
     selectRow("bbbb2222-two");

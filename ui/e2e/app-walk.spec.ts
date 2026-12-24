@@ -238,8 +238,10 @@ async function walkMessageActions(): Promise<void> {
 	await expect(chat.getByText("Say hello once more")).toBeVisible();
 
 	// TD-5109: the model's copy becomes a summary; this window keeps every row.
+	// The walk's model answers with plain words, so the row says there is no
+	// summary (TD-5519).
 	await chat.getByRole("button", { name: "Summarize from here" }).first().click();
-	await expect(page.getByText("Summarized from a message").first()).toBeAttached();
+	await expect(page.getByText("Summary failed, messages shortened").first()).toBeAttached();
 	await expect(chat.getByText("Say hello once more")).toBeVisible();
 
 	// TD-5125: the files only, so a summarized turn still offers it. The git

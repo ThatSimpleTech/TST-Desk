@@ -20,6 +20,7 @@ import pytest
 
 from tests.test_loop import make_config
 from tstd import cli, cli_run
+from tstd.chat_history_rows import typed_text
 from tstd.cli_run import RunError, UsageError, pick_session, read_message
 from tstd.cli_turn import (
     EXIT_APPROVAL_NEEDED,
@@ -29,15 +30,9 @@ from tstd.cli_turn import (
     EXIT_USAGE,
 )
 from tstd.daemon import Daemon
-from tstd.local_time import SENT_NOTE_PREFIX
 from tstd.mock import MockProvider, Script
 from tstd.protocol import TurnComplete, UserTurn
 from tstd.provider import ChatCompletionRequest, ProviderError, StreamChunk
-
-
-def _typed(sent: object) -> str:
-    """A sent message without the line with the day and the time under it (TD-5534)."""
-    return str(sent).partition(f"\n\n{SENT_NOTE_PREFIX}")[0]
 
 
 class _Echo(MockProvider):
@@ -47,7 +42,7 @@ class _Echo(MockProvider):
         self, request: ChatCompletionRequest
     ) -> AsyncIterator[StreamChunk | ProviderError]:
         last = next(m for m in reversed(request.messages) if m.role == "user")
-        self._default = Script(kind="stream", content=f"echo: {_typed(last.content)}")
+        self._default = Script(kind="stream", content=f"echo: {typed_text(last.content)}")
         async for chunk in super().chat_completion_stream(request):
             yield chunk
 
@@ -280,7 +275,7 @@ class TestExistingSession:
             assert session is not None
             turns = [e.content for e in session.event_log.all_events if isinstance(e, UserTurn)]
             # The request that answered "second", before shutdown's distill call.
-            sent = [_typed(m.content) for m in provider.calls[-1].messages if m.role == "user"]
+            sent = [typed_text(m.content) for m in provider.calls[-1].messages if m.role == "user"]
         finally:
             await _stop(daemon, task)
         assert code == EXIT_OK
