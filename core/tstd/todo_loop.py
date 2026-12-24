@@ -274,6 +274,8 @@ class TurnTodoLoop:
             [(name, args, result) for (name, args), result in zip(calls, results, strict=True)],
             root,
         )
+        listed = any(name == "task_list" for name, _ in calls)
+        self.touched = self.touched or listed
         if not self.active() or not calls:
             return
         self.tool_calls += len(calls)
@@ -284,8 +286,7 @@ class TurnTodoLoop:
                 1 for name, arguments in calls if changes_the_work(name, arguments, root)
             )
         self.calls_since_list += len(calls)
-        if any(name == "task_list" for name, _ in calls):
-            self.touched = True
+        if listed:
             self.calls_since_list = 0
         changed = any(is_change(name, arguments, root) for name, arguments in calls)
         if changed or self.tool_calls >= LIST_ASK_AFTER_CALLS:

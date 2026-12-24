@@ -1,0 +1,289 @@
+"""How a job ends: done and checked, done and not checked, or needs you (TD-5521).
+
+Each test runs the real agent loop against the scripted mock provider and
+reads the turn's end as the window gets it.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.test_dispatch import make_config, start_loop, wait_for_turn
+from tests.test_shell_tools import _python, make_shell_dispatcher
+from tests.test_stop_check import _boundary
+from tstd.alert_text import message_for
+from tstd.cli import _visible_event_line
+from tstd.cli_turn import _TurnReader as _Reader
+from tstd.config import LoopConfig, LoopEnforcement
+from tstd.mock import MockProvider, Script
+from tstd.protocol import TurnComplete, TurnNeed, TurnOutcome
+from tstd.router import TierRouter
+from tstd.session import Session
+from tstd.turn_outcome import ending_line
+
+GOAL = {"request": "Build the page", "quality": "Loads fast", "check": "Open it"}
+
+
+def _list(*items: tuple[str, str, str | None]) -> Script:
+    tasks = [{"content": c, "status": s, **({"note": n} if n else {})} for c, s, n in items]
+    arguments = json.dumps({"goal": GOAL, "tasks": tasks})
+    return Script(kind="tool_call", tool_name="task_list", tool_arguments=arguments)
+
+
+def _call(name: str, **arguments: Any) -> Script:
+    return Script(kind="tool_call", tool_name=name, tool_arguments=json.dumps(arguments))
+
+
+def _say(text: str = "Done.") -> Script:
+    return Script(kind="text", content=text)
+
+
+def _exits(code: int) -> Script:
+    return _call("shell", command=_python(f"import sys; sys.exit({code})"))
+
+
+def _write(content: str = "x") -> Script:
+    return _call("fs_write", path="page.py", content=content)
+
+
+async def _end(
+    tmp_path: Path,
+    script: list[Script],
+    *,
+    mode: LoopEnforcement = "enforce",
+    review_rounds: int = 5,
+    scheduled: bool = False,
+    checks: list[str] | None = None,
+    plan: bool = False,
+) -> TurnComplete:
+    session = Session(str(tmp_path))
+    session.scheduled_run = scheduled
+    if checks is not None:
+        session.boundary_config = _boundary(*checks, max_retries=0)
+    dispatcher = make_shell_dispatcher(tmp_path)
+    mock = MockProvider(sequences={"test-brain": script})
+    router = TierRouter(lead_turns=80)
+    router.set_plan(plan)
+    loop = LoopConfig(enforcement=mode, review_rounds=review_rounds)
+    config = make_config().model_copy(update={"loop": loop})
+    runner = await start_loop(session, router, mock, config, dispatcher.registry, dispatcher)
+    await session.add_user_message("Build the page.")
+    await wait_for_turn(session, 1)
+    await runner.cancel()
+    ended = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    return ended[-1]
+
+
+# ── Needs you ────────────────────────────────────────────────────────────
+
+
+async def test_a_job_with_everything_blocked_needs_you(tmp_path: Path) -> None:
+    paused = "The desktop is paused"
+    script = [
+        _list(("Edit the slide", "blocked", paused), ("Export it", "blocked", "No slide yet")),
+        *[_say("I could not do any of it.")] * 3,
+    ]
+    ended = await _end(tmp_path, script)
+    assert (ended.outcome, ended.failed) == ("needs_you", False)
+    assert ended.needs == [
+        TurnNeed(kind="blocked", text="Edit the slide", reason=paused),
+        TurnNeed(kind="blocked", text="Export it", reason="No slide yet"),
+    ]
+
+
+async def test_only_the_blocked_item_is_listed(tmp_path: Path) -> None:
+    script = [
+        _list(
+            ("Header", "in_progress", None),
+            ("Footer", "pending", None),
+            ("Deploy", "pending", None),
+        ),
+        _write(),
+        _exits(0),
+        _list(
+            ("Header", "done", None), ("Footer", "done", None), ("Deploy", "blocked", "No login")
+        ),
+        _say("Yes, the script ran."),
+        _exits(0),
+        *[_say()] * 3,
+    ]
+    ended = await _end(tmp_path, script)
+    assert ended.outcome == "needs_you"
+    assert ended.needs == [TurnNeed(kind="blocked", text="Deploy", reason="No login")]
+
+
+@pytest.mark.parametrize("rounds", [1, 5])
+async def test_a_check_that_still_fails_after_the_last_round_needs_you(
+    tmp_path: Path, rounds: int
+) -> None:
+    script = [
+        _list(("Header", "in_progress", None)),
+        _write(),
+        _exits(0),
+        _list(("Header", "done", None)),
+        _say("Yes, the script ran."),
+        # The review round: it edits, and its check fails to the end.
+        _write("y"),
+        *[_exits(4), _say()] * 6,
+    ]
+    ended = await _end(tmp_path, script, review_rounds=rounds)
+    assert ended.outcome == "needs_you"
+    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 4")]
+    assert "sys.exit(4)" in ended.needs[0].text
+
+
+async def test_a_done_check_that_still_fails_needs_you(tmp_path: Path) -> None:
+    check = "$ " + _python("import sys; print('2 failed'); sys.exit(1)")
+    ended = await _end(tmp_path, [_say()], checks=[check])
+    assert (ended.failed, ended.error_code) == (True, "stop_check_failed")
+    assert ended.outcome == "needs_you"
+    assert ended.needs[0].kind == "check"
+    assert "2 failed" in (ended.needs[0].reason or "")
+
+
+async def test_a_scheduled_job_that_stops_early_ends_with_its_open_items(tmp_path: Path) -> None:
+    """Nobody is there to resume it, so it does not pause."""
+    script = [_list(("Header", "in_progress", None), ("Footer", "pending", None)), _say(), _say()]
+    ended = await _end(tmp_path, script, scheduled=True)
+    assert ended.outcome == "needs_you"
+    assert [(n.kind, n.text) for n in ended.needs] == [("open", "Header"), ("open", "Footer")]
+
+
+# ── Done ─────────────────────────────────────────────────────────────────
+
+
+async def test_a_job_whose_last_check_passed_is_done_and_checked(tmp_path: Path) -> None:
+    script = [
+        _list(("Header", "in_progress", None)),
+        _write(),
+        _exits(0),
+        _list(("Header", "done", None)),
+        _say("Yes, the script ran."),
+        _exits(0),
+        *[_say()] * 3,
+    ]
+    ended = await _end(tmp_path, script)
+    assert (ended.outcome, ended.needs) == ("checked", [])
+
+
+async def test_a_done_check_that_passed_checks_the_job(tmp_path: Path) -> None:
+    ended = await _end(tmp_path, [_say()], checks=["$ " + _python("pass")])
+    assert ended.outcome == "checked"
+
+
+@pytest.mark.parametrize(
+    "script",
+    [
+        [_write(), _say(), _say()],
+        [_exits(0), _write(), _say(), _say()],
+        [_list(("Read up on it", "done", None)), _say(), _say(), _say()],
+    ],
+    ids=["no-check", "changed-after-its-check", "list-with-no-check"],
+)
+async def test_a_job_nothing_checked_is_done_not_checked(
+    tmp_path: Path, script: list[Script]
+) -> None:
+    ended = await _end(tmp_path, script, mode="off")
+    assert (ended.outcome, ended.needs) == ("unchecked", [])
+
+
+async def test_the_last_round_allowed_that_still_edits_is_not_checked(tmp_path: Path) -> None:
+    script = [
+        _list(("Header", "in_progress", None)),
+        _write(),
+        _exits(0),
+        _list(("Header", "done", None)),
+        _say("Yes, the script ran."),
+        _exits(0),
+        _write("y"),
+        *[_say()] * 3,
+    ]
+    ended = await _end(tmp_path, script, review_rounds=1)
+    assert ended.outcome == "unchecked"
+
+
+# ── No job ───────────────────────────────────────────────────────────────
+
+
+async def test_a_question_and_its_answer_have_no_outcome(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("a")
+    script = [_call("fs_read", path="a.txt"), _say("It says a.")]
+    ended = await _end(tmp_path, script)
+    assert (ended.outcome, ended.needs) == (None, [])
+
+
+async def test_a_plan_has_no_outcome(tmp_path: Path) -> None:
+    ended = await _end(tmp_path, [_say("Here is the plan.")], plan=True, checks=["$ false"])
+    assert ended.outcome is None
+
+
+def test_the_ending_in_one_line() -> None:
+    assert ending_line("checked", []) == "Done and checked"
+    assert ending_line("unchecked", []) == "Done, not checked"
+    left = [
+        {"kind": "blocked", "text": "Deploy", "reason": "No login"},
+        {"kind": "open", "text": "Footer", "reason": None},
+        {"kind": "check", "text": "pytest -q", "reason": "E  assert 1\n2 failed"},
+    ]
+    assert ending_line("needs_you", left) == (
+        "Needs you: blocked: Deploy (No login); not done: Footer; "
+        "check still fails: pytest -q (2 failed)"
+    )
+    assert ending_line(None, []) is None
+
+
+def test_a_long_list_is_counted_after_the_first_five() -> None:
+    needs = [{"kind": "open", "text": f"Item {n}", "reason": None} for n in range(1, 8)]
+    line = ending_line("needs_you", needs) or ""
+    assert line.endswith("not done: Item 5; and 2 more")
+
+
+# ── Where it is said ─────────────────────────────────────────────────────
+
+
+def _ended(outcome: TurnOutcome | None) -> TurnComplete:
+    needs = [TurnNeed(kind="blocked", text="Deploy", reason="No login")]
+    return TurnComplete(
+        session_id="s1",
+        tokens=1,
+        cost=0,
+        tier="brain",
+        duration=0.1,
+        outcome=outcome,
+        needs=needs if outcome == "needs_you" else [],
+        seq=1,
+    )
+
+
+ENDINGS: list[tuple[TurnOutcome, str]] = [
+    ("checked", "Done and checked"),
+    ("unchecked", "Done, not checked"),
+    ("needs_you", "Needs you: blocked: Deploy (No login)"),
+]
+
+
+@pytest.mark.parametrize(("outcome", "line"), ENDINGS)
+async def test_the_alert_and_the_command_line_say_it(
+    outcome: TurnOutcome, line: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    event = _ended(outcome)
+    assert message_for(event) == line
+    assert _visible_event_line(event.model_dump()) == line
+
+    text = _Reader(session_id="s1", output="text", ours=True, content=None)
+    done = await text.feed(None, event.model_dump())
+    printed = capsys.readouterr()
+    assert (printed.out, printed.err.strip()) == ("", line)
+    assert done is not None
+    assert done.exit_code == 0
+    assert done.as_json()["outcome"] == outcome
+    assert done.as_json()["needs"] == [n.model_dump() for n in event.needs]
+
+
+def test_a_turn_that_was_no_job_is_said_as_before() -> None:
+    assert message_for(_ended(None)) == "Turn complete: The agent finished a turn"
+    assert _visible_event_line(_ended(None).model_dump()) == "turn complete"

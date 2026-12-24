@@ -3552,6 +3552,23 @@ class BoundaryUpdate(DaemonEvent):
     folder_trust: FolderTrust | None = None
 
 
+#: How a job ended (TD-5521): its last check passed, no check says so, or
+#: something is left that a person has to look at.
+TurnOutcome = Literal["checked", "unchecked", "needs_you"]
+
+
+class TurnNeed(BaseModel):
+    """One thing a turn that ended as ``needs_you`` leaves for the person (TD-5521).
+
+    ``blocked`` and ``open`` are items of the task list, ``check`` a check
+    that still fails. ``reason`` is the item's note, or how the check failed.
+    """
+
+    kind: Literal["blocked", "open", "check"]
+    text: str = Field(max_length=200)
+    reason: str | None = Field(default=None, max_length=500)
+
+
 class TurnComplete(DaemonEvent):
     """Summary of a completed turn.
 
@@ -3567,6 +3584,11 @@ class TurnComplete(DaemonEvent):
     thinking, after one retry with a larger cap where there was room
     (TD-5233), and ``empty_completion`` when it ended without writing
     anything and did not stop at the cap.
+
+    ``outcome`` says how a job ended (TD-5521), and ``needs`` what it leaves
+    for the person when that is ``needs_you``. It is ``None`` for a turn that
+    was no job (a question answered), one that failed on an error or was
+    stopped, plan mode, unattended steps, the grok engine and older daemons.
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -3577,6 +3599,8 @@ class TurnComplete(DaemonEvent):
     duration: float = Field(ge=0)
     failed: bool = False
     error_code: str | None = None
+    outcome: TurnOutcome | None = None
+    needs: list[TurnNeed] = Field(default_factory=list)
 
 
 class ContextCompacted(DaemonEvent):

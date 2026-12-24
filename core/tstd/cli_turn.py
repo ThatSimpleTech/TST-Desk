@@ -54,6 +54,7 @@ from .cli_approvals import prompt_approval
 from .cli_questions import prompt_questions
 from .cli_questions import summary as question_summary
 from .logging import REDACTED
+from .turn_outcome import ending_line
 
 Status = Literal["success", "refused", "approval_needed", "error"]
 Output = Literal["text", "json", "ndjson"]
@@ -102,6 +103,10 @@ class TurnOutcome:
     cost: float = 0.0
     error_code: str | None = None
     error_message: str | None = None
+    # TD-5521: how the job ended (``checked``, ``unchecked``, ``needs_you``) and
+    # what it leaves for the person. None and empty for a turn that was no job.
+    ending: str | None = None
+    needs: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def exit_code(self) -> int:
@@ -118,6 +123,8 @@ class TurnOutcome:
             "reply": self.reply,
             "cost": self.cost,
             "error": error,
+            "outcome": self.ending,
+            "needs": self.needs,
         }
 
 
@@ -189,6 +196,8 @@ class _TurnReader:
     # taken back out of the reply (TD-5159).
     reply: list[tuple[str | None, str]] = field(default_factory=list)
     cost: float = 0.0
+    ending: str | None = None
+    needs: list[dict[str, Any]] = field(default_factory=list)
     refusals: list[_Refusal] = field(default_factory=list)
     tool_names: dict[str, str] = field(default_factory=dict)
     line_open: bool = False
@@ -208,6 +217,8 @@ class _TurnReader:
             cost=self.cost,
             error_code=code,
             error_message=message,
+            ending=self.ending,
+            needs=self.needs,
         )
 
     def end_line(self) -> None:
@@ -394,6 +405,12 @@ class _TurnReader:
     def _complete(self, event: dict[str, Any]) -> TurnOutcome:
         self.end_line()
         self.cost = float(event.get("cost") or 0.0)
+        self.ending = event.get("outcome")
+        self.needs = [need for need in event.get("needs") or [] if isinstance(need, dict)]
+        # TD-5521: stderr, like the done-check's line; stdout stays the reply.
+        line = ending_line(self.ending, self.needs)
+        if line is not None and self.output == "text":
+            print(line, file=sys.stderr)
         if event.get("failed"):
             code = str(event.get("error_code") or "turn_failed")
             print(code, file=sys.stderr)

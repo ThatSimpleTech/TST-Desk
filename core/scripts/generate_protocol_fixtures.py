@@ -341,6 +341,7 @@ from tstd.protocol import (
     Transcript,
     TrustWorkspaceConfig,
     TurnComplete,
+    TurnNeed,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -1150,6 +1151,19 @@ FIXTURES = {
         failed=True,
         error_code="auth_failed",
         seq=13,
+    ),
+    "turn_complete_needs_you": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="needs_you",
+        needs=[
+            TurnNeed(kind="blocked", text="Deploy the page", reason="No login for the host"),
+            TurnNeed(kind="check", text="npm test", reason="exited with code 1"),
+        ],
+        seq=14,
     ),
     "tier_state": TierState(
         session_id="sess-1",

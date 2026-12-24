@@ -208,6 +208,7 @@ from .tools.tool_search import TOOL_SEARCH_NAME
 from .tools.typed_text import mask_typed_text
 from .turn_fold import FoldState, fold_long_turn
 from .turn_images import drop_unsendable_images
+from .turn_outcome import TurnEnding, turn_ending
 from .worker_turn import inject_worker_notes, owes_the_turn, wait_for_workers
 from .workspace_trust import trusted_imports
 from .worktree_config import config_home, refresh_config
@@ -536,6 +537,7 @@ async def _emit_turn_complete(
     tracker: CostTracker,
     failed: bool = False,
     error_code: str | None = None,
+    ending: TurnEnding | None = None,
 ) -> None:
     """Emit a ``turn_complete`` event with cost and duration.
 
@@ -544,6 +546,7 @@ async def _emit_turn_complete(
 
     ``failed``/``error_code`` make a failed turn machine-visible so the UI
     can key tailored copy off the provider's typed code (TD-1008).
+    ``ending`` is how the job ended, for a turn that was one (TD-5521).
     """
     await session.workers.stop_all("the turn ended")
     # TD-5476: thinking held for the running turn goes with it.
@@ -558,6 +561,8 @@ async def _emit_turn_complete(
             duration=round(duration, 3),
             failed=failed,
             error_code=error_code,
+            outcome=ending.outcome if ending is not None else None,
+            needs=ending.needs if ending is not None else [],
             seq=1,  # overwritten by event log
         )
     )
@@ -3639,6 +3644,14 @@ async def agent_loop(
             # starts a review round; a round that changed nothing, or the last
             # one loop.review_rounds allows, ends it.
             todo_end = await todo.at_turn_end(messages)
+            # TD-5521: nobody is there to resume a scheduled run, so it ends
+            # with its open items listed instead of waiting out its limit.
+            if todo_end == "pause" and session.scheduled_run:
+                await _emit_turn_complete(
+                    session, tier, turn_start, tracker, ending=turn_ending(todo, steps, stop_check)
+                )
+                session.snapshot_branches()
+                break
             if todo_end == "pause":
                 await todo.on_pause()
                 await session.pause_at_cap(todo.pause_reason()[:_GUARD_REASON_LIMIT])
@@ -3665,6 +3678,7 @@ async def agent_loop(
                 tracker,
                 failed=checked == "failed",
                 error_code="stop_check_failed" if checked == "failed" else None,
+                ending=turn_ending(todo, steps, stop_check),
             )
             await maybe_verify_after_turn(
                 session, config, tracker, client_for, assembler, calibration

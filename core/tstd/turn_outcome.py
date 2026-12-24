@@ -1,0 +1,128 @@
+"""How a job ended: done and checked, done and not checked, or it needs the person (TD-5521).
+
+A turn whose every item was blocked, or whose last check still failed, ended
+like any other: "Turn complete". For a scheduled job that label is the first
+thing the person sees. The loop already knows better, so the turn's end says
+which of the three it was, and lists what is left with its reason. It is a
+report, made once the turn is over: it stops nothing and sends nothing back.
+
+Only a job has an outcome: a turn that wrote a file, worked from a list, or
+was judged by a done-check. A question and its answer have none, and neither
+do plan mode, unattended steps and helpers, which have their own ends.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from .protocol import TurnComplete, TurnNeed, TurnOutcome
+from .task_list import open_items
+
+if TYPE_CHECKING:
+    from .goal_steps import TurnGoalSteps
+    from .stop_check import TurnStopCheck
+    from .todo_loop import TurnTodoLoop
+
+_TEXT_CHARS = 200
+_REASON_CHARS = 500
+# How many a one-line text names before it counts the rest; the chat lists all.
+_LINE_NEEDS = 5
+
+_NEED_WORDS = {"blocked": "blocked", "open": "not done", "check": "check still fails"}
+
+
+@dataclass(frozen=True)
+class TurnEnding:
+    """The outcome, and what it leaves for the person when it needs them."""
+
+    outcome: TurnOutcome
+    needs: list[TurnNeed] = field(default_factory=list)
+
+
+def turn_ending(
+    todo: TurnTodoLoop, steps: TurnGoalSteps, stop_check: TurnStopCheck
+) -> TurnEnding | None:
+    """How the turn these three watched ended, or None when it was no job."""
+    session = todo.session
+    router = session.router
+    if session.autonomy or session.delegate_depth >= 1:
+        return None
+    if router is not None and router.plan_mode:
+        return None
+    work = todo.work
+    if not (work.edited or todo.touched or stop_check.outcome):
+        return None
+    needs = [*_items(todo), *_checks(todo, stop_check)]
+    if needs:
+        return TurnEnding("needs_you", needs)
+    if stop_check.outcome == "passed":
+        return TurnEnding("checked")
+    judged = work.last == "passed" and not work.unchecked
+    if judged and stop_check.outcome is None and not steps.left_unanswered:
+        return TurnEnding("checked")
+    return TurnEnding("unchecked")
+
+
+def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
+    """The list's items that are not done, when the turn worked from it."""
+    if not todo.touched:
+        return []
+    items = todo.session.task_list
+    blocked = [
+        TurnNeed(kind="blocked", text=item.content, reason=item.note)
+        for item in items
+        if item.status == "blocked"
+    ]
+    return [
+        *blocked,
+        *(
+            TurnNeed(kind="open", text=item.content, reason=item.note)
+            for _, item in open_items(items)
+        ),
+    ]
+
+
+def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
+    """The check that still fails: the done-check's items, or the turn's own last one."""
+    if stop_check.outcome == "failed":
+        return [
+            TurnNeed(kind="check", text=item[:_TEXT_CHARS], reason=detail[-_REASON_CHARS:] or None)
+            for item, detail in stop_check.failing
+        ]
+    work = todo.work
+    if stop_check.outcome == "passed" or work.last != "failed":
+        return []
+    return [TurnNeed(kind="check", text=work.last_command or "check", reason=work.shortfall)]
+
+
+def ending_line(outcome: str | None, needs: Iterable[Mapping[str, Any]]) -> str | None:
+    """The ending in one line of plain text, for an alert, a receipt and the command line.
+
+    *needs* is the event's list as JSON has it, which is what a client reads.
+    """
+    if outcome == "checked":
+        return "Done and checked"
+    if outcome == "unchecked":
+        return "Done, not checked"
+    if outcome != "needs_you":
+        return None
+    lines = [_need_line(need) for need in needs]
+    more = len(lines) - _LINE_NEEDS
+    if more > 0:
+        lines[_LINE_NEEDS:] = [f"and {more} more"]
+    left = "; ".join(lines)
+    return f"Needs you: {left}" if left else "Needs you"
+
+
+def _need_line(need: Mapping[str, Any]) -> str:
+    words = _NEED_WORDS.get(str(need.get("kind")), "left")
+    # A check's report can run over many lines; the last says how it ended.
+    reason = str(need.get("reason") or "").strip().rpartition("\n")[2]
+    return f"{words}: {need.get('text')}" + (f" ({reason})" if reason else "")
+
+
+def ending_of(event: TurnComplete) -> str | None:
+    """:func:`ending_line` for the event itself."""
+    return ending_line(event.outcome, [need.model_dump() for need in event.needs])

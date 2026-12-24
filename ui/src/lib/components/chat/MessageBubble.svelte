@@ -29,6 +29,7 @@
 	import ToolFold from "./ToolFold.svelte";
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
+	import TurnEndingRow from "./TurnEndingRow.svelte";
 	import NoticeRow from "./NoticeRow.svelte";
 	import ReadAloudButton from "./ReadAloudButton.svelte";
 	import ReadAloudNote from "./ReadAloudNote.svelte";
@@ -166,6 +167,8 @@
 						<TodoNoteRow note={part.todo} />
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
+					{:else if part.kind === "ending"}
+						<TurnEndingRow ending={part.ending} />
 					{:else if part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an

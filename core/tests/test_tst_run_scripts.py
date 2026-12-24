@@ -354,7 +354,17 @@ class TestJsonOutput:
             await _stop(daemon, task)
         assert code == EXIT_OK
         result = _json_line(capsys.readouterr().out)
-        assert set(result) == {"reply", "session_id", "cost", "status", "error"}
+        assert set(result) == {
+            "reply",
+            "session_id",
+            "cost",
+            "status",
+            "error",
+            "outcome",
+            "needs",
+        }
+        # A question and its answer is no job (TD-5521).
+        assert (result["outcome"], result["needs"]) == (None, [])
         assert result["status"] == "success"
         assert result["reply"] == "echo: hi"
         assert result["session_id"] == sid

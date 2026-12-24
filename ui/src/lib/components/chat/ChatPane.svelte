@@ -158,6 +158,7 @@
 			live: showCancel(chat.turnState),
 			stalled: chat.turnStalled,
 			error: chat.lastTurnError,
+			outcome: chat.lastTurnOutcome,
 			undelivered,
 			caughtUp: chat.caughtUp && ws.state === "connected",
 		});

@@ -8,6 +8,7 @@ import { machineOf } from "./bridged-id";
 import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact } from "./redact";
+import { endingFromEvent, endingTitle, needLine } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
  *  (TD-5015). Null for a handle the list doesn't name yet. */
@@ -77,6 +78,15 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		};
 	}
 	if (event.type === "turn_complete") {
+		// TD-5521: a job says how it ended, and what it leaves for the person.
+		const ending = event.failed ? null : endingFromEvent(event);
+		if (ending !== null) {
+			return {
+				title: onWhere(endingTitle(ending), event.session_id, nameOf),
+				body: banner(ending.needs.map(needLine).join("; ")) || "The agent finished the job",
+				kind: "turn",
+			};
+		}
 		return {
 			title: onWhere(event.failed ? "Turn failed" : "Turn complete", event.session_id, nameOf),
 			body: event.failed ? failedTurnBody(event.error_code) : "The agent finished a turn",

@@ -112,6 +112,21 @@ describe("noticeFor", () => {
 		expect(noticeFor(turn(true))?.title).toBe("Turn failed");
 	});
 
+	it("says how a job ended, and what it leaves for the person (TD-5521)", () => {
+		const ended = (outcome: string, needs: unknown[] = []) =>
+			noticeFor({ ...turn(), outcome, needs } as unknown as DaemonEventUnion);
+		expect(ended("checked")).toMatchObject({ title: "Done and checked", body: "The agent finished the job" });
+		expect(ended("unchecked")?.title).toBe("Done, not checked");
+		const needs = [
+			{ kind: "blocked", text: "Deploy", reason: "No login" },
+			{ kind: "check", text: "npm test", reason: "2 failed\nexited with code 1" },
+		];
+		expect(ended("needs_you", needs)).toMatchObject({
+			title: "Needs you",
+			body: "Blocked: Deploy (No login); Check still fails: npm test (exited with code 1)",
+		});
+	});
+
 	it("says why a turn failed in the window's words, not the raw code (TD-5233)", () => {
 		expect(noticeFor(turn(true, "output_cap_thinking"))?.body).toBe("Model ran out of room to answer");
 		expect(noticeFor(turn(true, "empty_completion"))?.body).toBe("No answer");

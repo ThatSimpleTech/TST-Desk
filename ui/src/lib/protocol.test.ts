@@ -1059,6 +1059,13 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect(m.error_code).toBe("auth_failed");
   });
 
+  it("turn_complete_needs_you", () => {
+    const m = fixtures.turn_complete_needs_you as TurnComplete;
+    expect(m.outcome).toBe("needs_you");
+    expect(m.needs?.map((need) => need.kind)).toEqual(["blocked", "check"]);
+    expect((fixtures.turn_complete as TurnComplete).outcome).toBeNull();
+  });
+
   it("context_compacted", () => {
     const m = fixtures.context_compacted as ContextCompacted;
     expect(m.type).toBe("context_compacted");

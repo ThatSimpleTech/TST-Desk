@@ -1,0 +1,110 @@
+// @vitest-environment jsdom
+//
+// TD-5521: how a job ended, in the chat. The daemon sends the outcome on
+// `turn_complete`; the window words it and never works it out itself.
+
+import { afterEach, describe, expect, it } from "vitest";
+import { flushSync, mount, unmount } from "svelte";
+import type { DaemonEventUnion, TurnNeed, TurnOutcome } from "./protocol";
+import MessageBubble from "./components/chat/MessageBubble.svelte";
+import { createChatState, createChatStore, type ChatDeps } from "./chat-store";
+import { createAnnouncer, endedLine } from "./reply-announce";
+
+const NEEDS: TurnNeed[] = [
+  { kind: "blocked", text: "Deploy the page", reason: "No login for the host" },
+  { kind: "open", text: "Write the footer", reason: null },
+  { kind: "check", text: "npm test", reason: "exited with code 1" },
+];
+
+let seq = 1;
+let component: ReturnType<typeof mount> | null = null;
+const target = document.createElement("div");
+
+function ev(event: Record<string, unknown>): DaemonEventUnion {
+  seq += 1;
+  return { session_id: "s1", seq, ...event } as DaemonEventUnion;
+}
+
+function ended(outcome: TurnOutcome | null | undefined, needs: TurnNeed[] = []): DaemonEventUnion {
+  const turn = { tokens: 1, cost: 0, tier: "brain", duration: 1, failed: false, error_code: null };
+  return ev({ type: "turn_complete", ...turn, ...(outcome === undefined ? {} : { outcome, needs }) });
+}
+
+function chat() {
+  const deps: ChatDeps = { send: () => true, attach: () => {}, detach: () => {} };
+  const state = createChatState();
+  const store = createChatStore(deps, state);
+  const row = { state: "idle", created_at: "2026-12-24T10:00:00Z", updated_at: "2026-12-24T10:00:00Z" };
+  const flags = { event_count: 0, archived: false, starred: false };
+  const sessions = [{ session_id: "s1", workspace_path: "/w", ...row, ...flags }];
+  store.applyEvent({ type: "session_list", seq: 1, sessions } as unknown as DaemonEventUnion);
+  store.applyEvent(ev({ type: "user_turn", turn_id: "t1", content: "build the page" }));
+  store.applyEvent(ev({ type: "assistant_delta", delta: "All done." }));
+  return { state, apply: (e: DaemonEventUnion) => store.applyEvent(e) };
+}
+
+function show(event: DaemonEventUnion): HTMLElement | null {
+  const { state, apply } = chat();
+  apply(event);
+  const message = state.messages[state.messages.length - 1];
+  component = mount(MessageBubble, { target, props: { message } });
+  flushSync();
+  return target.querySelector<HTMLElement>(".ending");
+}
+
+afterEach(() => {
+  if (component !== null) void unmount(component);
+  component = null;
+  target.replaceChildren();
+});
+
+describe("a job's ending in the chat", () => {
+  it.each([
+    ["checked", "Done and checked"],
+    ["unchecked", "Done, not checked"],
+  ] as const)("%s is one line on the reply", (outcome, line) => {
+    expect(show(ended(outcome))?.textContent?.trim()).toBe(line);
+  });
+
+  it("needs you: every item left is listed with its reason", () => {
+    const row = show(ended("needs_you", NEEDS));
+    expect(row?.querySelector(".title")?.textContent).toBe("Needs you");
+    const items = [...(row?.querySelectorAll("li") ?? [])].map((li) =>
+      li.textContent?.replace(/\s+/g, " ").trim(),
+    );
+    expect(items).toEqual([
+      "Blocked: Deploy the page No login for the host",
+      "Not done: Write the footer",
+      "Check still fails: npm test exited with code 1",
+    ]);
+  });
+
+  it.each([
+    ["was no job", null],
+    ["came from an older daemon", undefined],
+  ])("a turn that %s ends as it did before", (_name, outcome) => {
+    expect(show(ended(outcome))).toBeNull();
+  });
+
+  it("is the reply's last part, and the reply is sealed", () => {
+    const { state, apply } = chat();
+    apply(ended("checked"));
+    const message = state.messages[state.messages.length - 1];
+    expect(message).toMatchObject({ text: "All done.", complete: true });
+    expect(message.parts?.map((part) => part.kind)).toEqual(["text", "ending"]);
+    expect(state.lastTurnOutcome).toBe("checked");
+    apply(ev({ type: "user_turn", turn_id: "t2", content: "and now?" }));
+    expect(state.lastTurnOutcome).toBeNull();
+  });
+});
+
+describe("what a screen reader is told", () => {
+  it("adds how the job ended to the reply line", () => {
+    expect(endedLine(null)).toBe("Reply ready");
+    expect(endedLine(null, "needs_you")).toBe("Reply ready. Needs you");
+    const say = createAnnouncer();
+    const now = { sessionId: "s1", live: true, stalled: false, error: null, caughtUp: true };
+    say(now);
+    expect(say({ ...now, live: false, outcome: "unchecked" })).toBe("Reply ready. Done, not checked");
+  });
+});

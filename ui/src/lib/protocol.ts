@@ -2429,6 +2429,19 @@ export interface BoundaryUpdate extends DaemonEvent {
   folder_trust?: FolderTrust | null;
 }
 
+/** How a job ended (TD-5521). `checked`: its last check passed and ran
+ *  after the last edit. `unchecked`: nothing says so. `needs_you`: something
+ *  is left for the person, listed in `needs`. */
+export type TurnOutcome = "checked" | "unchecked" | "needs_you";
+
+/** One thing a job leaves for the person (TD-5521): an item the agent marked
+ *  blocked, one it never finished, or a check that still fails. */
+export interface TurnNeed {
+  kind: "blocked" | "open" | "check";
+  text: string;
+  reason?: string | null;
+}
+
 export interface TurnComplete extends DaemonEvent {
   type: "turn_complete";
   session_id: string;
@@ -2440,6 +2453,9 @@ export interface TurnComplete extends DaemonEvent {
   // notifications can key tailored copy off the typed cause.
   failed: boolean;
   error_code: string | null;
+  /** Null for a turn that was no job, and absent from an older daemon. */
+  outcome?: TurnOutcome | null;
+  needs?: TurnNeed[];
 }
 
 export interface SteeringReloaded extends DaemonEvent {

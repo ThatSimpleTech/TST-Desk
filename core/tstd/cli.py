@@ -39,6 +39,7 @@ from .config import DEFAULT_MAX_RUN_SECONDS
 from .logging import user_data_dir
 from .protocol import PROTOCOL_VERSION
 from .provider import RetryConfig, worst_case_retry_seconds
+from .turn_outcome import ending_line
 from .ws import read_port_file
 
 if TYPE_CHECKING:
@@ -302,7 +303,8 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
     if typ == "turn_complete":
         if event.get("failed"):
             return f"turn failed: {event.get('error_code') or 'turn_failed'}"
-        return "turn complete"
+        # TD-5521: how the job ended, and what it leaves for the person.
+        return ending_line(event.get("outcome"), event.get("needs") or []) or "turn complete"
     return None
 
 

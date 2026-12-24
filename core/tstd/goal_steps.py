@@ -292,6 +292,9 @@ class TurnGoalSteps:
         self.deferred_items: list[str] = []
         self.asks = 0
         self.unanswered = False
+        # The latest question about finished items got no answer at all, so
+        # nothing says they meet the goal's bar (TD-5521).
+        self.left_unanswered = False
         self.acted = False
         self.undone_this_reply = False
         self.needs_check = False
@@ -372,9 +375,12 @@ class TurnGoalSteps:
                 self.unanswered = True
                 return
             await self._record(scope, "unanswered", None)
+            self.left_unanswered = self.left_unanswered or scope == "item"
             await self._clear()
             return
         answer, reason, kept = found
+        if scope == "item":
+            self.left_unanswered = False
         if scope == "step":
             await self._act_on_step(answer, reason, kept, messages)
         else:

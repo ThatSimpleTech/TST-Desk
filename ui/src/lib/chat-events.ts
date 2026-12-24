@@ -21,6 +21,7 @@ import type { DaemonEventUnion, SessionState, SessionSummary, TurnAttachment } f
 import { sentFileFromEvent, type SentFileRef } from "./sent-files";
 import { checkFromEvent } from "./stop-check";
 import { goalFromEvent, todoFromEvent } from "./todo-loop";
+import { endingFromEvent } from "./turn-ending";
 import { chooseBoundSession, isTerminal } from "./session-binding";
 import { windowBindSessionId } from "./window-bind";
 
@@ -363,6 +364,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // A new turn, from this pane or another device: the cut one is no
       // longer the last, so its Continue goes (TD-5019).
       state.lastTurnError = null;
+      state.lastTurnOutcome = null;
       // TD-5508: the row we sent with this id. What came while it was on its
       // way (the rest of an earlier turn) sits after it, so it moves to where
       // its turn begins.
@@ -562,7 +564,13 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "turn_complete": {
       if (event.session_id !== state.sessionId) return;
+      const ending = endingFromEvent(event);
+      if (ending !== null) {
+        const row = currentAssistant(ctx, eventMs(event));
+        pushPart(row, { kind: "ending", ending }, clockOf(event));
+      }
       sealInFlightAssistant(state, clockOf(event));
+      state.lastTurnOutcome = event.outcome ?? null;
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;

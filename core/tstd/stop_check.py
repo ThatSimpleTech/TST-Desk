@@ -143,6 +143,10 @@ class TurnStopCheck:
         self.dispatcher = dispatcher
         self.ask_worker = ask_worker
         self.attempts = 0
+        # How the latest check came out, and the items it judged red with
+        # what they reported: the turn's ending says so (TD-5521).
+        self.outcome: StopCheckOutcome | None = None
+        self.failing: list[tuple[str, str]] = []
 
     def items(self) -> list[tuple[str, Source]]:
         """The workspace's checks, then the session's goal."""
@@ -188,6 +192,10 @@ class TurnStopCheck:
             return "stopped"
         results = list(zip(poll.results, [source for _, source in items], strict=True))
         outcome = outcome_for(poll, self.attempts, cfg.max_retries)
+        self.outcome = outcome
+        self.failing = [
+            (r.item, r.detail.strip()) for r in poll.results if r.decided and not r.green
+        ]
         if session.goal is not None and any(
             source == "goal" and result.decided for result, source in results
         ):

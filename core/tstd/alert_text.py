@@ -17,6 +17,7 @@ from .protocol import (
 )
 from .protocol import SessionState as SessionStateEvent
 from .questions import question_text
+from .turn_outcome import ending_of
 
 _PAUSED_FALLBACK = "The chat is waiting for you"
 
@@ -35,7 +36,9 @@ def message_for(event: DaemonEvent) -> str | None:
         if event.failed:
             detail = event.error_code or "The turn did not finish"
             return f"Turn failed: {detail}"
-        return "Turn complete: The agent finished a turn"
+        # TD-5521: a job says how it ended, and what it leaves for the person.
+        ending = ending_of(event)
+        return ending or "Turn complete: The agent finished a turn"
     return waiting_text(event)
 
 

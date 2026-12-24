@@ -12,6 +12,8 @@ import type {
   StopCheck,
   StopCheckItem,
   TodoLoopKind,
+  TurnNeed,
+  TurnOutcome,
   WorkGoal,
   WorkerStep,
 } from "./protocol";
@@ -108,7 +110,8 @@ export type ChatPart =
   | { kind: "tool"; tool: ToolBlock }
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
-  | { kind: "goal"; goal: GoalNote };
+  | { kind: "goal"; goal: GoalNote }
+  | { kind: "ending"; ending: TurnEnding };
 
 /** One step's thinking on an assistant row (TD-5470). `startedAt` is the
  *  epoch ms of its first delta; `ms` is how long it ran, set once the step
@@ -133,6 +136,13 @@ export interface TodoNote {
   blocked?: string[];
   /** The check that still fails on `review_failed` (TD-5520). */
   check?: string;
+}
+
+/** How the job on this reply ended (TD-5521), from its `turn_complete`,
+ *  which replays on attach. */
+export interface TurnEnding {
+  outcome: TurnOutcome;
+  needs: TurnNeed[];
 }
 
 /** The agent's answer about a step or an item against its goal (TD-5466),

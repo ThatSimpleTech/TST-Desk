@@ -1699,7 +1699,9 @@
     "tier": "worker",
     "duration": 2.5,
     "failed": false,
-    "error_code": null
+    "error_code": null,
+    "outcome": null,
+    "needs": []
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1710,7 +1712,33 @@
     "tier": "brain",
     "duration": 0.4,
     "failed": true,
-    "error_code": "auth_failed"
+    "error_code": "auth_failed",
+    "outcome": null,
+    "needs": []
+  },
+  "turn_complete_needs_you": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "needs_you",
+    "needs": [
+      {
+        "kind": "blocked",
+        "text": "Deploy the page",
+        "reason": "No login for the host"
+      },
+      {
+        "kind": "check",
+        "text": "npm test",
+        "reason": "exited with code 1"
+      }
+    ]
   },
   "tier_state": {
     "type": "tier_state",
@@ -2206,7 +2234,9 @@
     "round": 0,
     "open_items": 2,
     "next_item": "Fix the date parser",
-    "goal": null
+    "goal": null,
+    "blocked_items": [],
+    "check": null
   },
   "todo_loop_goal_changed": {
     "type": "todo_loop",
@@ -2220,7 +2250,9 @@
       "request": "Dates before 1970 and after 2038 parse correctly",
       "quality": "Every date test passes and no other test breaks",
       "check": "pytest tests/test_dates.py, then the full suite"
-    }
+    },
+    "blocked_items": [],
+    "check": null
   },
   "goal_check": {
     "type": "goal_check",
