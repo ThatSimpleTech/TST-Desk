@@ -3868,7 +3868,7 @@ class TodoLoop(DaemonEvent):
     or blocked, so review round ``round`` began. ``review_clean``: that
     round changed nothing and its last check passed, so the turn ends.
     ``review_failed`` (TD-5520): it changed nothing and its last check,
-    ``check``, failed. ``review_unchecked``: no check ran to its end in it.
+    ``check``, failed. ``review_unchecked``: no check gave a clear result in it.
     Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
     ends although it changed the work. ``paused``: the model ended

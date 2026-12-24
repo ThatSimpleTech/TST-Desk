@@ -17065,6 +17065,12 @@ review round whose own check failed, or that ran none, ended with "found nothing
       window, and the next check covers that part too
 - [x] "Found nothing to fix" is only said of a round whose last check passed; a failed check is named,
       and so are the items left blocked
+- [x] A check that failed still fails until the same check passes or the work is changed: another
+      command after it (`mkdir`, `git commit`, a build that passes) does not settle it
+- [x] An exit code counts only when it is the check's own: tests piped into `tail`, or followed by
+      `; echo done`, are not checked. Making a folder, git, printing and installing are not checks
+- [x] One-off code that failed and was replaced by other one-off code is not checked: whether both
+      check the same thing cannot be told
 - [x] The window says "Not reviewed" where a review gave no verdict
 
 **Size:** 5 · **Depends on:** TD-4204, TD-5124, TD-5195, TD-5459, TD-5502 · **Status:** In review
@@ -17077,8 +17083,10 @@ whose check still failed after the last review round. Only the agent's own words
 
 - [x] A turn that was a job ends as `checked`, `unchecked` or `needs_you` on `turn_complete`; a
       question and its answer, a plan, a stopped turn and an unattended step have no outcome
-- [x] `needs_you` lists the blocked items, the items never finished, and the check that still fails,
-      each with its reason
+- [x] `needs_you` lists the blocked items, the items never finished, and every check that still
+      fails, each with its reason
+- [x] A goal in words that a model judged met does not hide a command that failed: the job still needs
+      you. A done-check that runs a command and passes does settle it
 - [x] The reply shows it, and so do the desktop notice, the phone and chat alerts, `tst run` (stderr,
       and `outcome` and `needs` in `--output json`), `tst attach`, the chat list and a scheduled
       job's receipt
@@ -17089,7 +17097,7 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A scheduled run whose model stops twice with items open ends with them listed, since nobody is
       there to resume it
 
-- [x] Tests: `test_turn_outcome.py`, `test_scheduled_outcome.py`, `test_session_attention.py`,
+- [x] Tests: `test_turn_outcome.py`, `test_turn_checks.py`, `test_scheduled_outcome.py`, `test_session_attention.py`,
       `turn-ending.test.ts`, `scheduled.test.ts`, `rail-attention.test.ts`
 
 **Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review

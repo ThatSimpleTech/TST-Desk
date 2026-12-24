@@ -39,6 +39,11 @@ def is_change(name: str, arguments: Mapping[str, Any], root: Path | None) -> boo
     command the read-only list does not cover."""
     if name in CHANGING_TOOLS:
         return True
+    return _off_the_list(name, arguments, root)
+
+
+def _off_the_list(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+    """True for a shell command the read-only list does not cover."""
     if name != "shell":
         return False
     command = arguments.get("command")
@@ -78,7 +83,7 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
     """
     if name.startswith(("browser_", "desktop_")):
         return True
-    return name == "shell" and is_change(name, arguments, root)
+    return _off_the_list(name, arguments, root)
 
 
 #: The job a shell result says it started, or moved the command to (TD-5137).
@@ -189,7 +194,7 @@ class WorkChecks:
                 continue  # a check script in the scratch folder leaves the last check standing
             if name in EDIT_TOOLS:
                 self._edit(_doc_path(name, arguments, root))
-            elif is_check(name, arguments, root):
+            elif self._counts(name, arguments, root):
                 checked = True
                 command = _command(name, arguments)
                 job = self._shell.started(result) if name == "shell" else None
@@ -203,6 +208,10 @@ class WorkChecks:
                 checked = True
                 self._checked(0, name)
         return checked
+
+    def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
+        """Whether the call is a check."""
+        return is_check(name, arguments, root)
 
     def _edit(self, doc: Path | None) -> None:
         if not self.unchecked:
@@ -231,7 +240,7 @@ class WorkChecks:
             return
         self.ended += 1
         self.last = "passed" if code == 0 else "failed"
-        self.last_command = command
+        self.last_command = _shown(command)
         if code == 0:
             self.unchecked = False
             self.shortfall = None
@@ -246,9 +255,12 @@ class WorkChecks:
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:
-    """The check as a person knows it: its command line, or the tool's name."""
+    """The check's command line, or the tool's name."""
     command = arguments.get("command")
-    if name != "shell" or not isinstance(command, str):
-        return name
+    return command if name == "shell" and isinstance(command, str) else name
+
+
+def _shown(command: str) -> str:
+    """The check as a person knows it, on one line."""
     line = " ".join(command.split())
     return line if len(line) <= _COMMAND_CHARS else line[: _COMMAND_CHARS - 1] + "…"

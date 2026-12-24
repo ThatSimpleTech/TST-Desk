@@ -113,6 +113,17 @@ PUNCH_CHECKS_UNENDED = (
 )
 CHECK_STILL_RUNS = "is still running in the background"
 CHECK_NOT_RUN = "was refused, failed to start or did not run to its end"
+CHECK_SAYS_NOTHING = (
+    "ended with another command's exit code (a pipe, or a command after it), so nothing says "
+    "whether it passed"
+)
+
+#: ``punch_list``: a check that failed earlier has not passed since, though others did.
+PUNCH_CHECK_STANDS = (
+    f"{NOTE_PREFIX} A check still fails: `{{command}}` exited with code {{code}} and has not "
+    "passed since. Fix what it found and run it again, or add an item for the problem. If it "
+    "cannot pass, say so in your final reply."
+)
 
 REMIND_NO_LIST = (
     f"{NOTE_PREFIX} Reminder: this task has several steps. Keep a todo list with task_list."

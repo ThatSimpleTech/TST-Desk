@@ -83,7 +83,7 @@ export function todoLabel(note: TodoNote): string {
     case "review_failed":
       return `Review round ${note.round} ended with a check that still fails${note.check ? `: ${note.check}` : ""}${blocked(note)}`;
     case "review_unchecked":
-      return `Review round ${note.round} not checked: no check ran to its end${blocked(note)}`;
+      return `Review round ${note.round} not checked: no check gave a clear result${blocked(note)}`;
     case "review_limit":
       return `Review stopped at the limit of ${note.round} rounds; the last round still changed files${blocked(note)}`;
     case "paused":

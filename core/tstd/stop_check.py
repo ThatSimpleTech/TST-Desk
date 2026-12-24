@@ -147,6 +147,9 @@ class TurnStopCheck:
         # what they reported: the turn's ending says so (TD-5521).
         self.outcome: StopCheckOutcome | None = None
         self.failing: list[tuple[str, str]] = []
+        # A command was among the last done-check's items, not only words that
+        # a model judged from the reply.
+        self.ran_command = False
 
     def items(self) -> list[tuple[str, Source]]:
         """The workspace's checks, then the session's goal."""
@@ -193,6 +196,7 @@ class TurnStopCheck:
         results = list(zip(poll.results, [source for _, source in items], strict=True))
         outcome = outcome_for(poll, self.attempts, cfg.max_retries)
         self.outcome = outcome
+        self.ran_command = any(result.via == "shell" for result in poll.results)
         self.failing = [
             (r.item, r.detail.strip()) for r in poll.results if r.decided and not r.green
         ]

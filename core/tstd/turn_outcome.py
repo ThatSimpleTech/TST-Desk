@@ -100,16 +100,19 @@ def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
 
 
 def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
-    """The check that still fails: the done-check's items, or the turn's own last one."""
+    """The checks that still fail: the done-check's items, or the turn's own.
+
+    A goal in words is judged from the reply, so meeting it does not settle a
+    command that failed; a done-check that runs commands does (it is the check).
+    """
     if stop_check.outcome == "failed":
         return [
             TurnNeed(kind="check", text=item[:_TEXT_CHARS], reason=detail[-_REASON_CHARS:] or None)
             for item, detail in stop_check.failing
         ]
-    work = todo.work
-    if stop_check.outcome == "passed" or work.last != "failed":
+    if stop_check.outcome == "passed" and stop_check.ran_command:
         return []
-    return [TurnNeed(kind="check", text=work.last_command or "check", reason=work.shortfall)]
+    return [TurnNeed(kind="check", text=f.command, reason=f.reason) for f in todo.work.failed]
 
 
 def ending_line(outcome: str | None, needs: Iterable[Mapping[str, Any]]) -> str | None:

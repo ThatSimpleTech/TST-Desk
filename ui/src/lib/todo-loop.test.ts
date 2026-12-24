@@ -126,7 +126,9 @@ describe("wording", () => {
     expect(label("review_failed", { check: "pytest -q" })).toBe(
       "Review round 1 ended with a check that still fails: pytest -q",
     );
-    expect(label("review_unchecked")).toBe("Review round 1 not checked: no check ran to its end");
+    expect(label("review_unchecked")).toBe(
+      "Review round 1 not checked: no check gave a clear result",
+    );
     expect(label("review_clean", { blocked_items: ["Deploy", "Sign the build"] })).toBe(
       "Review round 1 found nothing to fix; blocked: “Deploy”, “Sign the build”",
     );

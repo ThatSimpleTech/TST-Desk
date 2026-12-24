@@ -46,8 +46,9 @@ the request names, down to a detail or a placement, is its own item with
 a check, and the review re-reads the request, then checks each item by
 the kind of work (close-ups and a measured scene for visual and 3D work,
 tests for code, a real run for an app). Only a call that runs the work or
-looks at it (:func:`is_check`) counts as a review round's check, and a
-command that exits non-zero does not (TD-5502). ``basic``
+looks at it (:func:`is_check`) counts as a review round's check. A command
+that exits non-zero does not (TD-5502), nor does one whose exit code says
+nothing about the work (:mod:`tstd.check_commands`). ``basic``
 keeps the wording and counting from before, so the two can be compared.
 
 A note that follows a step's tool results is added to the last result
@@ -64,6 +65,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
+from .job_checks import JobChecks
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
@@ -71,8 +73,10 @@ from .task_list import next_open, open_items, pinned_text
 from .todo_notes import CHECK_GUIDE as CHECK_GUIDE
 from .todo_notes import (
     CHECK_NOT_RUN,
+    CHECK_SAYS_NOTHING,
     CHECK_STILL_RUNS,
     PAUSE_REASON,
+    PUNCH_CHECK_STANDS,
     PUNCH_CHECKS_FAILED,
     PUNCH_CHECKS_UNENDED,
     REMIND_NO_LIST,
@@ -80,7 +84,7 @@ from .todo_notes import (
     REVIEW_TEXTS,
 )
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
-from .work_checks import ShellChecks, WorkChecks, changes_the_work, is_change, is_check
+from .work_checks import ShellChecks, changes_the_work, is_change, is_check
 
 if TYPE_CHECKING:
     from .session import Session
@@ -238,7 +242,7 @@ class TurnTodoLoop:
         self.round_shortfall: str | None = None
         self._shell_checks = ShellChecks(session)
         # The whole turn's edits and checks: how a round, and the job, end.
-        self.work = WorkChecks(session)
+        self.work = JobChecks(session)
         # How many checks had ended when the round began.
         self._ended_before = 0
         self.round_nudged = False
@@ -315,7 +319,9 @@ class TurnTodoLoop:
         checks = self._shell_checks
         for (name, arguments), result in zip(calls, results, strict=True):
             polled = checks.reads(name, arguments)
-            if not polled and not is_check(name, arguments, root):
+            line = self.work.line_of(name, arguments)
+            counts = line is not None if name == "shell" else is_check(name, arguments, root)
+            if not polled and not counts:
                 continue
             state = CHECK_STILL_RUNS
             if polled:
@@ -328,13 +334,21 @@ class TurnTodoLoop:
                     state = CHECK_NOT_RUN  # it timed out
             if code is not None and code < 0:
                 code, state = None, CHECK_NOT_RUN  # killed, by its time limit say
+            if code is not None and line is not None and line.passed(code) is None:
+                code, state = None, CHECK_SAYS_NOTHING
             if code == 0:
                 self.round_calls += 1
             elif code is not None:
                 self.round_calls = 0
                 self.round_shortfall = PUNCH_CHECKS_FAILED.format(code=code)
-            elif self.round_calls == 0:
+            elif self.round_calls == 0 or (state == CHECK_SAYS_NOTHING and self.work.last is None):
+                self.round_calls = 0
                 self.round_shortfall = PUNCH_CHECKS_UNENDED.format(state=state)
+        if self.round_calls and self.work.failed:
+            # Others passed; the one that failed still does.
+            fails = self.work.failed[-1]
+            self.round_calls = 0
+            self.round_shortfall = PUNCH_CHECK_STANDS.format(command=fails.command, code=fails.code)
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""

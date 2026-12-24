@@ -23374,6 +23374,14 @@ Each entry names the choice and the other option.
   model is down, which nobody asked for.
 - `loop.review: basic` still counts any call as the round's check, as its definition says, so the
   two modes stay comparable. A failed check ends the round as failed in both.
+- A check is known by its command, without what only wraps it or changes its output (`cd app &&`,
+  `uv run`, `-q`, a pipe), so a rerun is seen as the same check. Other option: any later command
+  that ends with 0 settles a failed one, as before. That is how "found nothing to fix" followed
+  tests that failed.
+- The review round and the job's ending read commands this way. The goal's question about finished
+  items keeps its older, looser reading, so it asks no more often than before.
+- What is not a check is a short list in `check_commands.py`; a command that is on no list still
+  counts as one, so a job can end as checked because an unrelated program ran well.
 
 ### TD-5521 — A job says how it ended: checked, not checked, or needs you
 
