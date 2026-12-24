@@ -5,7 +5,7 @@
 // everything that stops it. Only the socket and the sound output are faked.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { flushSync, mount, unmount } from "svelte";
+import { flushSync, mount, tick, unmount, type Component } from "svelte";
 
 type Sent = Record<string, unknown>;
 const socket = vi.hoisted(() => ({
@@ -92,10 +92,16 @@ class FakeAudio {
 
 import { formatBytes } from "./attachments";
 import { chat, initChat, selectSession, teardownChat } from "./chat-store.svelte.js";
+import ApprovalWaitingNotice from "./components/ApprovalWaitingNotice.svelte";
 import MessageBubble from "./components/chat/MessageBubble.svelte";
+import ReadAloudStop from "./components/ReadAloudStop.svelte";
+import SettingsPane from "./components/SettingsPane.svelte";
+import TitleBar from "./components/TitleBar.svelte";
 import type { ChatMessage } from "./chat-message";
 import type { ReadAloudInfo } from "./protocol";
+import { focusables } from "./modal";
 import { readAloud, startReadAloud, stopReadAloud } from "./read-aloud.svelte.js";
+import { closeSettings, openSettings } from "./settings.svelte.js";
 
 const SIZE = 130_738_574;
 const SHOWN = formatBytes(SIZE);
@@ -338,6 +344,64 @@ describe("playing", () => {
 		press(speaker(target));
 		expect(asked()).toEqual([]);
 		expect(target.querySelector("[role=alert]")?.textContent).toContain("nothing to read");
+	});
+});
+
+describe("Stop in the top bar (TD-5538)", () => {
+	const inBar = () => document.querySelector<HTMLButtonElement>(".titlebar button.reading");
+	const overDialog = () => document.querySelector<HTMLButtonElement>("button.reading[data-modal-live]");
+
+	function add(component: Component<Record<string, never>>): void {
+		const target = document.createElement("div");
+		document.body.append(target);
+		shown.push(mount(component, { target }));
+		flushSync();
+	}
+
+	it("is there from the tap to the last word, waiting included, and stops it", () => {
+		voice("ready");
+		add(TitleBar);
+		expect(inBar()).toBeNull();
+		const button = speaker(show("m1", REPLY));
+		press(button);
+		expect(inBar()?.textContent?.trim()).toBe("Stop reading");
+		answer(asked()[0].id);
+		const { sources } = output();
+		press(inBar() ?? undefined);
+		expect(sources[0].stopped).toBe(true);
+		expect(readAloud.messageId).toBeNull();
+		expect(inBar()).toBeNull();
+		expect(button.title).toBe("Read aloud");
+	});
+
+	it("is there over Settings, which covers the top bar, and works by keyboard", async () => {
+		voice("ready");
+		add(TitleBar);
+		add(ApprovalWaitingNotice);
+		add(SettingsPane);
+		shown.push(mount(ReadAloudStop, { target: document.body, props: { overDialog: true } }));
+		press(speaker(show("m1", REPLY)));
+		expect(overDialog()).toBeNull();
+		openSettings("appearance");
+		await tick();
+		await Promise.resolve();
+		flushSync();
+		expect(overDialog()?.inert).toBeFalsy();
+		const dialog = document.querySelector<HTMLElement>("[role=dialog]")!;
+		// Shift+Tab from the dialog's first control reaches it, Tab goes back in.
+		const tab = (shiftKey: boolean) =>
+			(document.activeElement ?? document.body).dispatchEvent(
+				new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }),
+			);
+		focusables(dialog)[0].focus();
+		tab(true);
+		expect(document.activeElement).toBe(overDialog());
+		tab(false);
+		expect(dialog.contains(document.activeElement)).toBe(true);
+		press(overDialog() ?? undefined);
+		expect(readAloud.messageId).toBeNull();
+		expect(overDialog()).toBeNull();
+		closeSettings();
 	});
 });
 

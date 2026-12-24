@@ -1694,10 +1694,9 @@ class RemoteConfig(BaseModel):
 class VoiceConfig(BaseModel):
     """Optional speech-to-text endpoint for hold-to-talk (TD-4701).
 
-    Empty ``base_url`` means the composer uses OS dictation only. A filled
-    URL is an OpenAI-compatible ``/audio/transcriptions`` root; the host
-    comes from this file, never from Python. Dictation itself is off until
-    Settings turns it on (``voice.yaml`` in the daemon's data directory).
+    Used when ``speech.base_url`` is empty (TD-5538). A filled URL is an
+    OpenAI-compatible ``/audio/transcriptions`` root; the host comes from
+    this file, never from Python. ``speech.enabled`` is the on/off.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -2840,8 +2839,8 @@ def _apply_managed(config: ModelConfig, policy: ManagedPolicy, yours: dict[str, 
     if voice.base_url.strip() and not policy.host_allowed(voice.base_url):
         voice.base_url = ""
         refused.append(
-            "Voice input uses the computer's own dictation: the transcription host is "
-            "not one your organisation allows."
+            "The server in voice.base_url is not used for dictation: its host is not one "
+            "your organisation allows."
         )
     aloud = config.read_aloud
     if not all(policy.host_allowed(u) for u in (aloud.model_url, aloud.packages_url) if u):

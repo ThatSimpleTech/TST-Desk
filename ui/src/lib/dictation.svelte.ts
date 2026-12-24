@@ -42,6 +42,9 @@ let chunks: Blob[] = [];
 let holdTimer: ReturnType<typeof setTimeout> | null = null;
 let replyTimer: ReturnType<typeof setTimeout> | null = null;
 let inFlight = false;
+/** Counts presses and releases, so a microphone that opens late knows whether
+ *  the press that asked for it is still down (TD-5538). */
+let press = 0;
 
 export function onTranscript(handler: (text: string) => void): () => void {
 	listeners.add(handler);
@@ -98,11 +101,16 @@ export async function beginHold(): Promise<void> {
 		dictation.error = COPY.unsupported;
 		return;
 	}
+	const mine = ++press;
 	let stream: MediaStream;
 	try {
 		stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
 	} catch {
 		dictation.error = COPY.denied;
+		return;
+	}
+	if (mine !== press) {
+		stopTracks(stream);
 		return;
 	}
 	media = stream;
@@ -127,6 +135,7 @@ export async function beginHold(): Promise<void> {
 }
 
 export async function endHold(): Promise<void> {
+	press++;
 	if (!dictation.holding && recorder === null) return;
 	dictation.holding = false;
 	clearHoldTimer();
@@ -150,6 +159,7 @@ export async function endHold(): Promise<void> {
 }
 
 export function cancelHold(): void {
+	press++;
 	dictation.holding = false;
 	clearHoldTimer();
 	const rec = recorder;

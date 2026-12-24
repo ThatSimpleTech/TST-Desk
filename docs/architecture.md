@@ -878,8 +878,8 @@ of them except `set_device_trust`, `set_phone_permission`, `add_machine` and `st
 | `set_skip_all_approvals` | — | Turn skip-all (dangerously skip permissions) on or off. Machine-wide; every ask including shell and Class C runs as auto; caps do not pause; `never` still refuses. Acked with `setup_state`. Turning it **on** from a paired phone is the phone permission `approval_switches`: refused with `phone_permission_off` unless the computer switched it on, and when a phone does, the computer's windows get `phone_change`. Turning it off is open to a phone (TD-5283). |
 | `set_load_global_memory` | — | Turn global memory on or off. Machine-wide; off never reads `~/.tstdesk/memory/`. Acked with `setup_state` (TD-2603). |
 | `set_coworker` | — | Turn coworker mode on or off. Machine-wide; persists `{user_data_dir}/coworker.yaml`. Acked with `setup_state` (TD-2905). |
-| `set_voice` | — | Turn hold-to-talk dictation on or off. Machine-wide; persists `{user_data_dir}/voice.yaml`. Default off. Acked with `setup_state` (TD-4701). |
-| `transcribe` | — | Hold-to-talk audio. POSTs a clip to `voice.base_url` or `speech.base_url`. Refused when dictation is off or no endpoint is configured. Acked with `transcript`. Not a tool (TD-4701). |
+| `set_voice` | — | Turn hold-to-talk dictation on or off. Machine-wide; writes `speech.enabled` in config.yaml, the setting the microphone reads (TD-5538). Default off. Acked with `setup_state` (TD-4701). |
+| `transcribe` | — | Hold-to-talk audio. POSTs a clip to `speech.base_url`, or to `voice.base_url` when that is empty. Refused when dictation is off or no endpoint is configured. Acked with `transcript`. Not a tool (TD-4701). |
 | `install_read_aloud` | — | Download the read-aloud voice to this computer (TD-5509). Machine-wide. Acked with `read_aloud_state`, which then goes to every window and phone as the download moves. |
 | `read_aloud` | — | Speak one sentence (TD-5509): the window's own `id` and the `text`. Answered with `read_aloud_audio`, in the order asked. |
 | `stop_read_aloud` | — | Forget the sentences this window asked for and has not been sent (TD-5509). No reply. |

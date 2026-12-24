@@ -15,6 +15,7 @@
 	import ContextGauge from './ContextGauge.svelte';
 	import CostMeter from './CostMeter.svelte';
 	import CuKillSwitch from './CuKillSwitch.svelte';
+	import ReadAloudStop from './ReadAloudStop.svelte';
 	import WorkspacePicker from './WorkspacePicker.svelte';
 
 	interface Props {
@@ -59,6 +60,7 @@
 <div class="titlebar">
 	<WorkspacePicker {pickDirectory} />
 	<CuKillSwitch />
+	<ReadAloudStop />
 	{#if settings.skipAllApprovals}
 		<!-- APPROVE-05: while approvals are off it says so, everywhere. -->
 		<button

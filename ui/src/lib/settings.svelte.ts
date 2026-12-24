@@ -928,8 +928,8 @@ export function setCoworker(enabled: boolean): void {
 }
 
 /** Turn hold-to-talk dictation on or off (TD-4701). Acked with setup_state. */
-export function setVoice(enabled: boolean): void {
-	sendToDaemon({ type: "set_voice", enabled });
+export function setVoice(enabled: boolean): boolean {
+	return sendToDaemon({ type: "set_voice", enabled });
 }
 
 /** Turn remote attach on or off (TD-3603). Acked with setup_state. */

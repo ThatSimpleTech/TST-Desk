@@ -832,16 +832,18 @@ the connection expired and tells the user to reconnect.
 Hold-to-talk dictation (TD-4701). Off by default. There is no cloud
 speech URL and no Web Speech API path. The window records only while
 the control is held, then the daemon POSTs to
-`{base_url}/audio/transcriptions`. Empty `base_url` is unconfigured:
-the control (when `enabled`) tells the user to set this key. Optional
+`{base_url}/audio/transcriptions`. With `base_url` empty,
+`voice.base_url` is used; with both empty, dictation has no server: the
+microphone shows (when `enabled`) and Settings → Appearance says what is
+needed. Optional
 `credential` is a named keychain id used as a Bearer token; the secret
 is never this file. Omit `credential` for a keyless loopback whisper
 server.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `enabled` | bool | `false` | When false, the hold-to-talk control is hidden. |
-| `base_url` | string | *empty* | OpenAI-compatible transcriptions root, including `/v1`. Empty disables even if `enabled` is true. No shipped cloud URL. |
+| `enabled` | bool | `false` | When false, the hold-to-talk control is hidden. The "Hold-to-talk dictation" switch in Settings → Appearance writes this key. |
+| `base_url` | string | *empty* | OpenAI-compatible transcriptions root, including `/v1`. Empty uses `voice.base_url`. No shipped cloud URL. |
 | `model` | string | *empty* | Transcriptions `model` field. Empty omits it (local servers often have a default). |
 | `timeout_seconds` | float > 0 | `30` | How long the POST may run. |
 | `credential` | string | *empty* | Named keychain id sent as `Authorization: Bearer`: a lowercase slug, never another keychain item's name. Empty sends no key. |
@@ -3095,11 +3097,11 @@ The Grok CLI itself is unchanged: `grok`, `grok -p`, `grok agent stdio`, SSH, an
 
 ### `voice`
 
-Hold-to-talk dictation (TD-4701). The Settings toggle is off by default and lives in `voice.yaml` in the daemon's data directory (the platform directory above when `--data-dir` is omitted), not this file. This block only names a transcription endpoint. Empty `base_url` means the composer uses OS dictation (no network from `tstd`). Works with whichever engine the session is running — it fills the composer, it does not talk to the agent loop.
+Hold-to-talk dictation (TD-4701). This block only names a transcription endpoint, used when `speech.base_url` is empty; `speech.enabled` turns dictation on or off, here and in Settings (TD-5538). Works with whichever engine the session is running — it fills the composer, it does not talk to the agent loop.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|
-| `base_url` | string | *empty* | OpenAI-compatible `/v1` root. `tstd` POSTs `{base_url}/audio/transcriptions`. Empty disables the endpoint path. The host is configuration, never Python. |
+| `base_url` | string | *empty* | OpenAI-compatible `/v1` root. `tstd` POSTs `{base_url}/audio/transcriptions`. Empty names none. The host is configuration, never Python. |
 | `credential` | string | *empty* | Named key from the catalog: a lowercase slug, never another keychain item's name. Required when `base_url` is off-box; omit on loopback. |
 | `timeout_seconds` | float > 0 | `30` | How long to wait for the transcription response. |
 

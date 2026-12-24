@@ -12,7 +12,6 @@
 		setSection,
 		setTheme,
 		setCoworker,
-		setVoice,
 		setRemoteAttach,
 		rotateRemoteToken,
 		loadRules,
@@ -36,6 +35,7 @@
 	import SettingsAbout from './SettingsAbout.svelte';
 	import SettingsConfig from './SettingsConfig.svelte';
 	import CuIndicatorToggles from './CuIndicatorToggles.svelte';
+	import DictationSwitch from './DictationSwitch.svelte';
 	import SettingsBackground from './SettingsBackground.svelte';
 	import CuPolicyPane from './CuPolicyPane.svelte';
 	import SettingsBrowserLogins from './SettingsBrowserLogins.svelte';
@@ -172,23 +172,7 @@
 						>
 					</div>
 					<p class="hint" id="{uid}-switch-1-help">Stay running when the window closes. Quit always exits.</p>
-					<div class="keep-running">
-						<p class="keep-title" id="{uid}-switch-2">Hold-to-talk dictation</p>
-						<button
-							class="choice"
-							class:choice--active={settings.voiceEnabled}
-							type="button"
-							role="switch"
-							aria-labelledby="{uid}-switch-2"
-							aria-describedby="{uid}-switch-2-help"
-							aria-checked={settings.voiceEnabled}
-							onclick={() => setVoice(!settings.voiceEnabled)}
-							>{settings.voiceEnabled ? 'On' : 'Off'}</button
-						>
-					</div>
-					<p class="hint" id="{uid}-switch-2-help">
-						Hold the mic button in the composer to dictate text.
-					</p>
+					<DictationSwitch />
 					<CuIndicatorToggles />
 				{:else if settings.section === 'devices'}
 					<div class="keep-running keep-running--first">

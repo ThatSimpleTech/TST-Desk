@@ -2931,9 +2931,9 @@ export interface SetupState extends DaemonEvent {
   engine?: "native" | "grok";
   grok_available?: boolean;
   grok_binary?: string | null;
-  /** Hold-to-talk. Additive, default off. */
+  /** The dictation switch: the same bit as `speech_enabled` (TD-5538). Additive, default off. */
   voice_enabled?: boolean;
-  /** Whether config.yaml names a transcription URL — never the URL. */
+  /** Whether config.yaml names a transcription URL, never the URL. */
   voice_has_endpoint?: boolean;
   /** TD-5509: the speaker button. Additive; an older daemon omits it. */
   read_aloud?: ReadAloudInfo | null;

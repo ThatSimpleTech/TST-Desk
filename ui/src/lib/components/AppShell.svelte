@@ -113,6 +113,7 @@
 	import { chat, cancelTurn } from '../chat-store.svelte.js';
 	import { showCancel } from '../chat-store';
 	import { workspaces, closeWorkspaceMenu } from '../workspaces.svelte.js';
+	import ReadAloudStop from './ReadAloudStop.svelte';
 	import RemoteConnectForm from './RemoteConnectForm.svelte';
 	import { installBack, isBackPress } from '../back';
 	import { narrowMediaQuery } from '../layout-mode';
@@ -713,6 +714,8 @@
 <CuPermissionsPane />
 <CommandPalette />
 <RemoteConnectForm />
+<!-- Last: Tab reaches it after the open dialog's own controls. -->
+<ReadAloudStop overDialog />
 
 <style>
 	.pane-failed {

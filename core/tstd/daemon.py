@@ -200,6 +200,12 @@ from .desktop.permissions import (
 from .desktop.protocol import DesktopError
 from .device_trust import DeviceTrustStore
 from .device_trust_handler import handle_set_device_trust
+from .dictation import (
+    carry_over_old_switch,
+    has_server,
+    heard_by_voice_block,
+    write_switch,
+)
 from .discovery import resolve_tier_slugs
 from .effort import effort_record, read_effort_record
 from .endpoint_gate import EndpointGates
@@ -772,10 +778,7 @@ from .turn_seal import (
 from .voice import (
     MAX_AUDIO_BYTES,
     VoiceError,
-    load_voice,
-    save_voice,
     transcribe_audio,
-    voice_has_endpoint,
 )
 from .worker_restore import restore_workers
 from .workspace_pins import load_workspace_pins, save_workspace_pins
@@ -1003,6 +1006,7 @@ _FORMS = frozenset(
         "set_spend_cap",
         "set_tier_context_window",
         "set_tier_slug",
+        "set_voice",
     }
 )
 
@@ -1603,6 +1607,7 @@ class Daemon:
         # A zero-arg test double still injects; a real loader is not caught
         # and retried against the default path (TD-4843).
         self.config_path = config_yaml_path(self.data_dir)
+        carry_over_old_switch(self.data_dir, self.config_path)
         # SETMODEL-04: a config.yaml that does not load never stops the start.
         self.config, self.config_trouble = load_with_recovery(cached_config, self.config_path)
         self._start_step("read config.yaml")
@@ -1698,7 +1703,6 @@ class Daemon:
         self._start_step("opened workspace trust")
         self.load_global_memory = load_global_memory(self.data_dir)
         self.coworker_enabled = load_coworker(self.data_dir)
-        self.voice_enabled = load_voice(self.data_dir)
         self.read_aloud = ReadAloud(
             self.data_dir, lambda: self.config.read_aloud, self._tell_read_aloud
         )
@@ -2140,8 +2144,8 @@ class Daemon:
             engine=engine_kind,
             grok_available=grok_ok,
             grok_binary=str(grok_path) if grok_path is not None else None,
-            voice_enabled=self.voice_enabled,
-            voice_has_endpoint=voice_has_endpoint(self.config.voice),
+            voice_enabled=self.config.speech.enabled,
+            voice_has_endpoint=has_server(self.config),
             read_aloud=self.read_aloud.info(),
             cu_enabled=self.cu_policy.enabled,
             cu_mode=self.cu_policy.mode,
@@ -2188,7 +2192,7 @@ class Daemon:
                 for origin in (self.phone_store.origin_of(sid),)
             ],
             speech_enabled=self.config.speech.enabled,
-            speech_ready=self.config.speech.enabled and bool(self.config.speech.base_url),
+            speech_ready=self.config.speech.enabled and has_server(self.config),
             email=await self._email_notify_state(),
             github=await self._github_connector_state(),
             microsoft=await self._microsoft_connector_state(),
@@ -5945,12 +5949,10 @@ class Daemon:
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetVoice):
-            self.voice_enabled = msg.enabled
-            save_voice(self.data_dir, msg.enabled)
-            return (await self._setup_state_event()).model_dump_json()
+            return await self._handle_set_voice(msg)
 
         if isinstance(msg, Transcribe):
-            if self.voice_enabled:
+            if heard_by_voice_block(self.config):
                 try:
                     import binascii
 
@@ -9286,6 +9288,24 @@ class Daemon:
             await apply_email_notify(self.config, msg, self.config_path)
         except EmailNotifyError as exc:
             return build_error("bad_request", exc.message, fields=exc.fields)
+        return (await self._setup_state_event()).model_dump_json()
+
+    async def _handle_set_voice(self, msg: SetVoice) -> str:
+        """The dictation switch: ``speech.enabled``, which the microphone reads (TD-5538)."""
+        refused = managed_guard.locked_refusal(self.config, ["speech.enabled"])
+        if refused is not None:
+            return build_error("managed_by_policy", refused)
+        try:
+            write_switch(self.config_path, msg.enabled)
+            self._reload_user_config()
+        except (ConfigEditRefused, ConfigError) as e:
+            return build_error("bad_request", str(e))
+        if msg.enabled and not self.config.speech.enabled:
+            return build_error(
+                "managed_by_policy",
+                "Dictation stays off: your organisation does not allow the server set in "
+                "speech.base_url.",
+            )
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_config_editor(

@@ -686,8 +686,9 @@ class SetCoworker(ClientMessage):
 class SetVoice(ClientMessage):
     """Turn hold-to-talk dictation on or off (TD-4701).
 
-    Machine-wide, no session. Persists ``{user_data_dir}/voice.yaml``.
-    The daemon answers with ``setup_state``. Default off. No always-on mic.
+    Machine-wide, no session. Writes ``speech.enabled`` in config.yaml, which
+    the microphone reads (TD-5538). The daemon answers with ``setup_state``.
+    Default off. No always-on mic.
     """
 
     type: Literal["set_voice"] = "set_voice"
@@ -4986,8 +4987,9 @@ class SetupState(DaemonEvent):
     engine: Literal["native", "grok"] = "native"
     grok_available: bool = False
     grok_binary: str | None = None
-    # TD-4701: hold-to-talk. Additive, default off. voice_has_endpoint is
-    # whether config.yaml names a transcription URL — never the URL itself.
+    # TD-4701: the dictation switch. Additive, default off. The same bit as
+    # ``speech_enabled`` below (TD-5538). voice_has_endpoint is whether
+    # config.yaml names a transcription URL, never the URL itself.
     voice_enabled: bool = False
     voice_has_endpoint: bool = False
     # TD-5509: the speaker button. Additive; None from an older daemon.
