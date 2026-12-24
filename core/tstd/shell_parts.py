@@ -44,8 +44,8 @@ class Part:
     words: tuple[str, ...]
     #: What stands between the command before it and this one.
     joint: Joint
-    #: Its output goes to a file.
-    writes: bool = False
+    #: The files its output goes to.
+    targets: tuple[str, ...] = ()
     #: It decides an ``if`` or a loop.
     condition: bool = False
     #: It was left running: the line went on without it.
@@ -59,6 +59,11 @@ class Part:
     closes: str = ""
     #: How many ``$( … )`` it stands in. Those a command holds come right before it.
     depth: int = 0
+
+    @property
+    def writes(self) -> bool:
+        """Its output goes to a file."""
+        return bool(self.targets)
 
     @property
     def timed(self) -> bool:
@@ -150,7 +155,7 @@ def _joint(gap: str) -> Joint:
 
 def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     posix = host_dialects()[-1] == "posix"
-    words, writes = _without_redirects(seg.raw_words(), posix)
+    words, targets = _without_redirects(seg.raw_words(), posix)
     start = peel_all(words)
     ran = words[start:]
     if not ran and any(word.startswith("-") for word in words):
@@ -160,7 +165,7 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     return Part(
         words=tuple(words if asks else ran),
         joint=joint,
-        writes=writes,
+        targets=tuple(targets),
         condition=bool(words) and words[0] in _CONDITIONS,
         background=background,
         fed=tuple(seg.bodies),
@@ -168,10 +173,10 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     )
 
 
-def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], bool]:
-    """*raw* without its redirects and quotes, and whether a redirect writes a file."""
+def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], list[str]]:
+    """*raw* without its redirects and quotes, and the files the redirects write."""
     words: list[str] = []
-    writes = False
+    targets: list[str] = []
     sign = ""  # of a redirect whose target comes next
     for piece in (piece for word in raw for piece in _cut(word, posix)):
         redirect = _REDIRECT.match(piece)
@@ -182,9 +187,10 @@ def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], bool]:
         if redirect is not None:
             sign, target = redirect.groups()
         if target:
-            writes = writes or _to_a_file(sign, unquote(target, posix))
+            target = unquote(target, posix)
+            targets += [target] if _to_a_file(sign, target) else []
             sign = ""
-    return words, writes
+    return words, targets
 
 
 def _to_a_file(sign: str, target: str) -> bool:

@@ -27,6 +27,7 @@ from .look_only import part_looks
 from .plain_checks import plainly_a_check
 from .policy_shell_words import SHELLS, program_name, run_strings
 from .shell_parts import Part, parts
+from .tools.shell_write_forms import perl_files
 
 #: One check, however its line was wrapped: its program and its arguments, after
 #: ``cd <folder>`` when it runs in another folder than the workspace.
@@ -36,8 +37,8 @@ CheckName = tuple[str, ...]
 _NOT_CHECKS = frozenset(
     {".", "awk", "cat", "chmod", "chown", "cp", "disown", "exit", "export", "file"}
     | {"find", "for", "git", "grep", "gunzip", "gzip", "jobs", "kill", "killall", "less"}
-    | {"ln", "ls", "mkdir", "more", "mv", "pkill", "popd", "pushd", "pwd", "read", "return"}
-    | {"rg", "rm", "rmdir", "sed", "set", "source", "stat", "tail", "tar", "tee", "touch"}
+    | {"ln", "ls", "mkdir", "more", "mv", "patch", "pkill", "popd", "pushd", "pwd", "read"}
+    | {"return", "rg", "rm", "rmdir", "sed", "set", "source", "stat", "tail", "tar", "tee", "touch"}
     | {"trap", "uniq", "unset", "unzip", "venv", "wait", "xargs", "zip"}
 )
 #: Looks, but at the work: `test -f dist/app.js` says whether the build made it.
@@ -160,13 +161,11 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     found = parts(command)
     if found is None:
         return CheckLine({0: (line,)})
-    only = found[-1]
-    if not any(part is not only and not part.depth for part in found) and _is_shell(only):
-        scripts = run_strings(list(only.words), True)
-        if scripts:
-            inner = read_line(scripts[0][0], root)
-            return replace(inner, timed=only.timed) if inner and only.timed else inner
-    folders = _folders(found, root)
+    script = script_of(found)
+    if script is not None:
+        inner = read_line(script, root)
+        return replace(inner, timed=True) if inner and found[-1].timed else inner
+    folders = folders_of(found, root)
     checks: dict[int, CheckName] = {}
     plain: set[CheckName] = set()
     for k, part in enumerate(found):
@@ -197,8 +196,13 @@ def changes_files(command: str) -> bool:
     return any(_changes_files(part) for part in parts(command) or ())
 
 
-def _is_shell(part: Part) -> bool:
-    return bool(part.words) and program_name(part.words[0]) in SHELLS
+def script_of(found: Sequence[Part]) -> str | None:
+    """The script of a line that is one ``bash -c "…"``."""
+    words = found[-1].words if [part.depth for part in found].count(0) == 1 else ()
+    if not words or program_name(words[0]) not in SHELLS:
+        return None
+    scripts = run_strings(list(words), True)
+    return scripts[0][0] if scripts else None
 
 
 def _changes_files(part: Part) -> bool:
@@ -212,7 +216,7 @@ def _changes_files(part: Part) -> bool:
     return words[0] in _FILE_CHANGERS
 
 
-def _folders(found: Sequence[Part], root: Path | None) -> list[str]:
+def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:
     """The folder each command runs in, as the ``cd`` before it says; "" is *root*."""
     here, earlier = "", ""
     outer: list[str] = []  # where the shell was at every group that is still open
@@ -246,6 +250,8 @@ def _is_check(part: Part) -> bool:
     words = bare(part.words)
     if not words or words[0] in _NOT_CHECKS or _installs(words) or _asks_version(words):
         return False
+    if words[0] == "perl" and perl_files(words[1:]) is not None:
+        return False  # `perl -pi` edits files, as `sed -i` does
     return words[0] in _CHECKS_BY_LOOKING or not part_looks(replace(part, words=tuple(words)))
 
 

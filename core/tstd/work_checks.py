@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from .autonomy.dod import shell_exit_code
 from .look_only import looks_only
 from .scratch import SCRATCH_PARTS
+from .shell_edits import shell_edits
 from .shell_read_only import READ_ONLY_ENTRIES
 from .shell_read_only import match as read_only_match
 from .worker_jobs import STOPPED_CODE
@@ -56,11 +57,15 @@ def _off_the_list(name: str, arguments: Mapping[str, Any], root: Path | None) ->
 
 def changes_the_work(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
     """True for a call whose change a review round must check again: a file write or
-    edit outside the chat's scratch folder, a delegate or a workflow.
+    edit outside the chat's scratch folder, by a file tool or a shell command that
+    says so (:mod:`tstd.shell_edits`), a delegate or a workflow.
 
     A check script the model writes to its scratch folder is how it checks,
-    not a change to the work. The shell is left out: a test run is a check.
+    not a change to the work.
     """
+    if name == "shell":
+        edits = shell_edits(str(arguments.get("command") or ""), root)
+        return bool(edits.before or edits.after)
     if name not in CHANGING_TOOLS:
         return False
     path = arguments.get("path")
@@ -206,22 +211,44 @@ class WorkChecks:
                 continue  # a check script in the scratch folder leaves the last check standing
             if name in EDIT_TOOLS:
                 self._edit(_doc_path(name, arguments, root))
+            elif name == "shell":
+                checked = self._ran(arguments, result, root) or checked
             elif self._counts(name, arguments, root):
                 checked = True
-                command = _command(name, arguments)
-                job = self._shell.started(result) if name == "shell" else None
-                if job is not None:
-                    self._commands[job] = command
-                self._checked(self._shell.exit_code(result) if name == "shell" else 0, command)
+                self._checked(0, name)
             elif self._shell.reads(name, arguments):
                 command = self._commands.get(str(arguments["job_id"]), name)
-                self._checked(self._shell.job_exit_code(arguments, result), command)
+                code = self._shell.job_exit_code(arguments, result)
+                self._checked(code, command)
+                if code is not None:
+                    self._wrote(shell_edits(command, root).after, root)
             elif self._rereads(name, arguments, root):
                 checked = True
                 self._checked(0, name)
             else:
                 self._other(name, arguments)
         return checked
+
+    def _ran(self, arguments: Mapping[str, Any], result: ToolResult, root: Path | None) -> bool:
+        """A command ran: what it edited, and True when it was a check too."""
+        command = _command("shell", arguments)
+        edits = shell_edits(command, root)
+        self._wrote(edits.before, root)
+        job = self._shell.started(result)
+        counts = self._counts("shell", arguments, root) and not edits.only
+        if counts:
+            if job is not None:
+                self._commands[job] = command
+            self._checked(self._shell.exit_code(result), command)
+        elif not edits.only:
+            self._other("shell", arguments)
+        if job is None or not counts:
+            self._wrote(edits.after, root)
+        return counts
+
+    def _wrote(self, files: Sequence[str], root: Path | None) -> None:
+        for file in files:
+            self._edit(_doc_path("fs_write", {"path": file}, root))
 
     def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """Whether the call is a check."""

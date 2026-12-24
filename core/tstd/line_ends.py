@@ -113,7 +113,7 @@ def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
         for word in () if found[k].depth else found[k].led:
             name, _, value = word.partition("=")
             if name == saved.group(1) and _LAST_CODE.match(value):
-                leave = Part(("exit", "$?"), ";", False, False)
+                leave = Part(("exit", "$?"), ";")
                 return [*found[:k], leave], "PIPESTATUS" in value
     return found, False
 
