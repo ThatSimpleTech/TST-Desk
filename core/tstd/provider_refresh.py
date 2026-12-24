@@ -138,6 +138,7 @@ def _rejected(credential_name: str, base_url: str, error: ProviderError) -> Prov
         message=rejected_key_message(credential_name, base_url, status),
         status_code=status,
         retryable=False,
+        detail=error.detail,
     )
 
 

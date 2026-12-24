@@ -35,6 +35,7 @@
 	import { unreachableNotice } from "../../machines";
 	import { canSend, formatTurnDuration, showCancel } from "../../chat-store";
 	import { retryLine } from "../../chat-retract";
+	import { startFailureFix } from "../../failure-fix.svelte.js";
 	import type { AttachmentDraft } from "../../attachments";
 	import { parseCompactCommand } from "../../context-gauge";
 	import { parsePlanCommand, type PlanCommand } from "../../plan-review";
@@ -63,10 +64,12 @@
 		initChat();
 		const offWakeup = startWakeup();
 		const offCommands = startCommands();
+		const offFix = startFailureFix();
 		return () => {
 			teardownChat();
 			offWakeup();
 			offCommands();
+			offFix();
 		};
 	});
 
@@ -96,6 +99,12 @@
 		keepDraft();
 	});
 	const sendable = $derived(canSend(chat.sessionId, ws.state, machineUp));
+	/** Why a message can't go out right now, though it can be written (UI-07). */
+	const sendHeld = $derived.by(() => {
+		if (chat.sessionId === null || sendable) return null;
+		if (ws.state !== "connected") return "Reconnecting - your message will stay here";
+		return machineName === null ? "Not reachable right now" : unreachableNotice(machineName);
+	});
 	// TD-5126: the bound chat's worktree, from the daemon's session list.
 	const boundWorktree = $derived(
 		sessions.rows.find((r) => r.sessionId === chat.sessionId)?.worktree ?? null,
@@ -236,6 +245,8 @@
 				<!-- TD-5508: the engine does not have the message, so nothing is
 				     working on it. It goes out again on the reconnect. -->
 				<span class="stalled">{undelivered}</span>
+			{:else if ws.state !== "connected" && sendHeld !== null}
+				<span class="stalled">{sendHeld}</span>
 			{:else if chat.turnStalled}
 				<!-- TD-1713: 25s with no first token — stop shimmering, say what
 				     we know. Cancel stays live below; the first delta recovers this. -->
@@ -244,8 +255,13 @@
 				<!-- TD-5159/TD-5183/TD-5233: the provider went quiet or cut the
 				     reply off partway, or thinking used the output limit; the
 				     daemon withdrew it and is asking again. -->
+				<!-- TD-5530: the call failed and the engine waits before the next try. -->
 				<span class="shimmer"
-					>{chat.retryingReply ? retryLine(chat.retryReason) : workingVerb(waitElapsedMs)}…</span
+					>{chat.tryingAgain
+						? `Trying again (${chat.tryingAgain.attempt} of ${chat.tryingAgain.of})`
+						: chat.retryingReply
+							? retryLine(chat.retryReason)
+							: workingVerb(waitElapsedMs)}…</span
 				>
 				{#if waitElapsedMs >= 2000}
 					<span class="elapsed">for {formatTurnDuration(waitElapsedMs / 1000)}</span>
@@ -298,7 +314,8 @@
 		<!-- TD-5529: one line, only while the project's own files wait. -->
 		<FolderTrustCard />
 		<Composer
-			disabled={!sendable}
+			disabled={chat.sessionId === null}
+			held={sendHeld}
 			running={showCancel(chat.turnState) || chat.awaitingFirstToken || chat.reviewRunning}
 			bind:value={chat.draft}
 			bind:returned={chat.refusedSend}

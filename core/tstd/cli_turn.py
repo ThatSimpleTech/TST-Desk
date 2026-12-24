@@ -413,8 +413,11 @@ class _TurnReader:
             print(line, file=sys.stderr)
         if event.get("failed"):
             code = str(event.get("error_code") or "turn_failed")
-            print(code, file=sys.stderr)
-            return self.outcome("error", code, code)
+            # TD-5530: the reason came as text of the reply before; it is no
+            # part of the reply now, so it goes with the code.
+            detail = str((event.get("failure") or {}).get("detail") or "")
+            print(f"{code}: {detail}" if detail else code, file=sys.stderr)
+            return self.outcome("error", code, detail or code)
         if event.get("error_code") == "hook_blocked":
             # A user_prompt hook refused the message itself (TD-5134).
             self.refusals.append(_Refusal(tool="user_prompt", code="hook_blocked"))

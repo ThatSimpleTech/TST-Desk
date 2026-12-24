@@ -11,7 +11,9 @@
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
 	import { createAutoScroll, isAtBottom, observeSize, type AutoScroll } from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
+	import FailureCard from "./FailureCard.svelte";
 	import MessageBubble from "./MessageBubble.svelte";
+	import { openFailure } from "../../chat-failure";
 	import Icon from "../Icon.svelte";
 	import { chatJump } from "../../chat-jump.svelte.js";
 	import { registerTranscript, scrollBy, transcriptKey } from "../../transcript-keys";
@@ -272,6 +274,10 @@
 						{turnLive}
 						{onretry}
 					/>
+					{#if messages[row.index].failure}
+						{@const failure = messages[row.index].failure!}
+						<FailureCard {failure} open={!turnLive && failure === openFailure(messages)} />
+					{/if}
 				</div>
 			{/each}
 		</div>

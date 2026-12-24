@@ -1,0 +1,77 @@
+// A turn whose model call failed (TD-5530).
+//
+// The engine used to write the failure into the reply as "I encountered an
+// error: …", which read as the agent's own words. Now `turn_complete` carries
+// it, and it is noted on the turn's last row for the card under it. A log (or
+// another computer) from before still has the line in the reply's text: it is
+// taken off the row and shown on the same card.
+
+import { isBridged } from "./bridged-id";
+import type { ChatMessage, FailedTurn } from "./chat-message";
+import type { TurnComplete } from "./protocol";
+
+/** How the line began that an engine before TD-5530 wrote as a reply
+ *  (`OLD_FAILURE_LINE` in core/tstd/turn_retry.py). */
+const OLD_FAILURE_LINE = "I encountered an error: ";
+
+interface FailureState {
+  sessionId: string | null;
+  messages: ChatMessage[];
+}
+
+/** Note a failed turn on its last row, so the card shows under it. */
+export function noteFailure(state: FailureState, event: TurnComplete): void {
+  const row = lastRow(state.messages, (m) => m.role !== "notice");
+  if (row === undefined || !event.failed) return;
+  const code = event.error_code ?? "";
+  if (event.failure) {
+    row.failure = { ...event.failure, code, again: true };
+    return;
+  }
+  const detail = takeOldLine(row);
+  if (detail === null) return;
+  const again = !isBridged(state.sessionId);
+  row.failure = { detail, raw: "", model: "", host: "", credential: "", code, again };
+  // Nothing else was said: the row was only ever the error.
+  if (row.text === "" && row.reasoning === undefined && (row.parts?.length ?? 0) === 0) {
+    const at = state.messages.indexOf(row);
+    const before = state.messages[at - 1];
+    if (before === undefined) return;
+    before.failure = row.failure;
+    state.messages.splice(at, 1);
+  }
+}
+
+/** The turn runs again: its card goes. */
+export function clearFailure(messages: ChatMessage[]): void {
+  const row = lastRow(messages, (m) => m.failure !== undefined);
+  if (row !== undefined) delete row.failure;
+}
+
+/** The failed turn the chat ends on, or null: only that one can be fixed. */
+export function openFailure(messages: readonly ChatMessage[]): FailedTurn | null {
+  return lastRow(messages, (m) => m.role !== "notice")?.failure ?? null;
+}
+
+function lastRow(
+  messages: readonly ChatMessage[],
+  is: (message: ChatMessage) => boolean,
+): ChatMessage | undefined {
+  for (let i = messages.length - 1; i >= 0; i--) if (is(messages[i])) return messages[i];
+  return undefined;
+}
+
+/** Cut an old failure line off the end of the row, and return its words. */
+function takeOldLine(row: ChatMessage): string | null {
+  if (row.role !== "assistant") return null;
+  const at = row.text.lastIndexOf(OLD_FAILURE_LINE);
+  if (at < 0) return null;
+  const line = row.text.slice(at);
+  row.text = row.text.slice(0, at);
+  const last = row.parts?.[row.parts.length - 1];
+  if (last?.kind === "text" && last.text.endsWith(line)) {
+    last.text = last.text.slice(0, last.text.length - line.length);
+    if (last.text === "") row.parts?.pop();
+  }
+  return line.slice(OLD_FAILURE_LINE.length).trim();
+}

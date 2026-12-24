@@ -167,6 +167,7 @@ PHONE_OPEN: frozenset[str] = frozenset(
         "reset_cu_permissions",
         "restore_files",
         "resume",
+        "retry_turn",
         "review_plan",
         "revoke_policy_rule",
         "rotate_remote_token",

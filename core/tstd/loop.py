@@ -139,10 +139,13 @@ from .protocol import (
     ContextCompacted,
     DaemonEvent,
     DecisionLogged,
+    ProviderRetry,
     RuleActivated,
     SteeringReloaded,
     TierState,
     TurnComplete,
+    TurnFailure,
+    TurnRetried,
     UserTurn,
 )
 from .protocol import CheckpointNotice as CheckpointNoticeEvent
@@ -167,6 +170,7 @@ from .provider import (
 from .provider import (
     ToolDefinition as ProviderToolDefinition,
 )
+from .provider_refresh import host_label
 from .reply_guard import ReplyGuard, user_blocks
 from .reply_retry import (
     GUARDED_CODE,
@@ -532,6 +536,28 @@ def _stream_turn(
     return provider.chat_completion_stream(request)
 
 
+# How much of a provider's own reply a failure keeps for the window's Details.
+_RAW_FAILURE_CHARS = 2000
+
+
+def _provider_failure(
+    config: ModelConfig, tier_cfg: TierConfig, detail: str, *, raw: str = ""
+) -> TurnFailure:
+    """A failed model call as the window's card needs it (TD-5530).
+
+    It goes on ``turn_complete`` and nowhere else: as an assistant message it
+    read as the agent's own words, and the model was sent it with every
+    message after.
+    """
+    return TurnFailure(
+        detail=detail,
+        raw=redact_secrets(raw)[:_RAW_FAILURE_CHARS],
+        model=tier_cfg.slug or "",
+        host=host_label(tier_cfg.base_url),
+        credential=resolve_credential_id(tier_cfg, config) or "",
+    )
+
+
 async def _emit_turn_complete(
     session: Session,
     tier: TierName,
@@ -540,6 +566,7 @@ async def _emit_turn_complete(
     failed: bool = False,
     error_code: str | None = None,
     ending: TurnEnding | None = None,
+    failure: TurnFailure | None = None,
 ) -> None:
     """Emit a ``turn_complete`` event with cost and duration.
 
@@ -549,6 +576,7 @@ async def _emit_turn_complete(
     ``failed``/``error_code`` make a failed turn machine-visible so the UI
     can key tailored copy off the provider's typed code (TD-1008).
     ``ending`` is how the job ended, for a turn that was one (TD-5521).
+    ``failure`` is what the window's card says about it (TD-5530).
     """
     await session.workers.stop_all("the turn ended")
     # TD-5476: thinking held for the running turn goes with it.
@@ -566,6 +594,7 @@ async def _emit_turn_complete(
             outcome=ending.outcome if ending is not None else None,
             needs=ending.needs if ending is not None else [],
             not_loaded=session.not_loaded,
+            failure=failure,
             seq=1,  # overwritten by event log
         )
     )
@@ -984,10 +1013,23 @@ async def _stream_turn_reply(
     ate_cap = [raise_cap]
     echoing = session.reasoning_echo.echoes(tier_cfg)
 
+    # TD-5530: the call is waiting to be tried again; the window says which
+    # try comes next. The provider tells of it in a plain call, so each
+    # notice is a task of its own, done before the reply is read further.
+    notices: list[asyncio.Task[DaemonEvent]] = []
+
     def heard(error: ProviderError) -> None:
         # A refusal a provider retry got past still teaches (TD-5476).
         if asks_for_reasoning(error.status_code, error.message, error.detail):
             _learn_echo(session, tier_cfg, model_slug, messages)
+        notice = ProviderRetry(
+            session_id=session.id,
+            attempt=len(notices) + 2,
+            of=config.provider_retry.max_retries + 1,
+            code=error.code,
+            seq=1,
+        )
+        notices.append(asyncio.create_task(session.event_log.add(notice)))
 
     def attempt(response_id: str) -> Awaitable[StreamResult]:
         cfg = tier_cfg
@@ -1008,6 +1050,7 @@ async def _stream_turn_reply(
                 )
 
         async def run() -> StreamResult:
+            notices.clear()  # each call has its own tries
             # JOURNEY1-10: say who writes this response, before its text.
             await session.event_log.add(
                 AssistantModel(
@@ -1032,6 +1075,7 @@ async def _stream_turn_reply(
                 guard=guard,
                 on_retry=heard,
             )
+            await asyncio.gather(*notices)
             last_trip[0] = (
                 result.error_msg.rsplit(": ", 1)[-1] if result.error_code == GUARDED_CODE else None
             )
@@ -2492,8 +2536,14 @@ async def agent_loop(
         if session.config is not None:
             session.hooks.user = session.config.hooks
         session.hooks.stop_blocks = 0
-        prompt_hooks = await session.hooks.run("user_prompt", {"prompt": queued.display})
-        if prompt_hooks.block is not None:
+        # TD-5530: a turn tried again already passed them, with the context
+        # they added in its message.
+        prompt_hooks = (
+            None
+            if queued.retry
+            else await session.hooks.run("user_prompt", {"prompt": queued.display})
+        )
+        if prompt_hooks is not None and prompt_hooks.block is not None:
             await _refuse_prompt(session, queued, prompt_hooks.block, router.active_tier, tracker)
             continue
         # TD-5124: ``/goal`` is TST Desk's own command, never a skill's.
@@ -2568,23 +2618,31 @@ async def agent_loop(
             from .tools.workflow import with_ultracode_note
 
             provider_content = with_ultracode_note(provider_content)
-        # TD-5134: session_start's context rides on the first turn after it.
-        hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
-        session.hooks.pending_context = []
-        provider_content = with_hook_context(provider_content, hook_context.strip())
-        messages.append(ChatMessage(role="user", content=provider_content))
-        await session.event_log.add(
-            UserTurn(
-                session_id=session.id,
-                turn_id=queued.id,
-                content=queued.display,
-                run_permissions=queued.run_permissions,
-                line_comments=queued.line_comments,
-                typed=queued.typed,
-                attachments=queued.attachments,
-                seq=1,
+        if prompt_hooks is None:
+            # TD-5530: the message is in the conversation from the first try,
+            # its files and notes with it, and a goal it set is set.
+            goal_command = None
+            await session.event_log.add(
+                TurnRetried(session_id=session.id, turn_id=queued.id, seq=1)
             )
-        )
+        else:
+            # TD-5134: session_start's context rides on the first turn after it.
+            hook_context = "\n\n".join([*session.hooks.pending_context, prompt_hooks.context])
+            session.hooks.pending_context = []
+            provider_content = with_hook_context(provider_content, hook_context.strip())
+            messages.append(ChatMessage(role="user", content=provider_content))
+            await session.event_log.add(
+                UserTurn(
+                    session_id=session.id,
+                    turn_id=queued.id,
+                    content=queued.display,
+                    run_permissions=queued.run_permissions,
+                    line_comments=queued.line_comments,
+                    typed=queued.typed,
+                    attachments=queued.attachments,
+                    seq=1,
+                )
+            )
         if goal_command is not None and goal_command.kind == "set":
             await set_goal(session, goal_command.text, "set")
         await session.conversation_changed()
@@ -2664,8 +2722,6 @@ async def agent_loop(
         try:
             await resolve_tier_slugs(config)
         except ModelDiscoveryError as e:
-            messages.append(ChatMessage(role="assistant", content=f"I encountered an error: {e}"))
-            await session.conversation_changed()
             await _emit_turn_complete(
                 session,
                 router.active_tier,
@@ -2673,6 +2729,7 @@ async def agent_loop(
                 tracker,
                 failed=True,
                 error_code="model_unresolved",
+                failure=TurnFailure(detail=str(e), host=host_label(e.endpoint)),
             )
             log.warning(
                 "turn failed: no model resolved for the endpoint",
@@ -2801,10 +2858,6 @@ async def agent_loop(
                 try:
                     tier_cfg.slug = await discover_model(tier_cfg.base_url, tier="worker")
                 except ModelDiscoveryError as e:
-                    messages.append(
-                        ChatMessage(role="assistant", content=f"I encountered an error: {e}")
-                    )
-                    await session.conversation_changed()
                     await _emit_turn_complete(
                         session,
                         tier,
@@ -2812,6 +2865,7 @@ async def agent_loop(
                         tracker,
                         failed=True,
                         error_code="model_unresolved",
+                        failure=TurnFailure(detail=str(e), host=host_label(e.endpoint)),
                     )
                     log.warning(
                         "turn failed: no model resolved for the local worker",
@@ -3063,21 +3117,6 @@ async def agent_loop(
             try:
                 provider = await client_for(tier_cfg)
             except KeychainError as e:
-                keychain_msg = f"I encountered an error: {e}"
-                messages.append(
-                    ChatMessage(
-                        role="assistant",
-                        content=keychain_msg,
-                    )
-                )
-                await session.event_log.add(
-                    AssistantDelta(
-                        session_id=session.id,
-                        delta=keychain_msg,
-                        seq=1,
-                    )
-                )
-                await session.conversation_changed()
                 await _emit_turn_complete(
                     session,
                     tier,
@@ -3085,6 +3124,7 @@ async def agent_loop(
                     tracker,
                     failed=True,
                     error_code="missing_api_key",
+                    failure=_provider_failure(config, tier_cfg, str(e)),
                 )
                 log.warning(
                     "turn failed: no API key in keychain",
@@ -3303,9 +3343,10 @@ async def agent_loop(
                     break
 
                 if error_code in SIZE_REFUSALS:
-                    # The raw body is for the log. Assistant text is built
-                    # below from the configured window, once shrinking the
-                    # request and sending it again has not got it in (TD-5456).
+                    # The raw body is for the log. The card's sentence is
+                    # built below from the configured window, once shrinking
+                    # the request and sending it again has not got it in
+                    # (TD-5456).
                     raw = redact_secrets(raw_detail or error_msg)[:2000]
                     log.warning(
                         "provider context overflow",
@@ -3342,26 +3383,23 @@ async def agent_loop(
                     shrunk=size_retries > 0,
                     status=reply.status_code,
                 )
-                messages.append(
-                    ChatMessage(
-                        role="assistant",
-                        content=failure_msg,
-                    )
-                )
-                # The message has to reach the event log too, not just the
-                # persisted conversation: without a delta the chat pane shows
-                # nothing at all on a failed turn — live or on replay — and a
-                # turn that answers with silence reads as a hung app.
-                await session.event_log.add(
-                    AssistantDelta(
-                        session_id=session.id,
-                        delta=failure_msg,
-                        seq=1,
-                    )
-                )
-                await session.conversation_changed()
+                # The sentence has to reach the event log: without it the chat
+                # pane shows nothing at all on a failed turn, live or on
+                # replay, and a turn that answers with silence reads as a hung
+                # app.
                 await _emit_turn_complete(
-                    session, tier, turn_start, tracker, failed=True, error_code=error_code
+                    session,
+                    tier,
+                    turn_start,
+                    tracker,
+                    failed=True,
+                    error_code=error_code,
+                    failure=_provider_failure(
+                        config,
+                        tier_cfg,
+                        failure_msg,
+                        raw=raw_detail or ("" if error_msg == failure_msg else error_msg),
+                    ),
                 )
                 log.warning(
                     "turn failed",
@@ -3421,15 +3459,6 @@ async def agent_loop(
                     sent=sent_cap,
                     near_full=prompt_tokens >= budget_threshold(tier_cfg),
                 )
-                messages.append(ChatMessage(role="assistant", content=empty_msg))
-                await session.conversation_changed()
-                await session.event_log.add(
-                    AssistantDelta(
-                        session_id=session.id,
-                        delta=empty_msg,
-                        seq=1,
-                    )
-                )
                 await _emit_turn_complete(
                     session,
                     tier,
@@ -3437,6 +3466,7 @@ async def agent_loop(
                     tracker,
                     failed=True,
                     error_code=empty_code,
+                    failure=_provider_failure(config, tier_cfg, empty_msg),
                 )
                 log.warning(
                     "turn failed: empty completion",

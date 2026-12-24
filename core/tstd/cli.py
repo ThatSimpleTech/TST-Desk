@@ -302,7 +302,9 @@ def _visible_event_line(event: dict[str, Any]) -> str | None:
         return PLAN_WAITING
     if typ == "turn_complete":
         if event.get("failed"):
-            return f"turn failed: {event.get('error_code') or 'turn_failed'}"
+            detail = (event.get("failure") or {}).get("detail")
+            code = f"turn failed: {event.get('error_code') or 'turn_failed'}"
+            return f"{code}: {detail}" if detail else code
         # TD-5521: how the job ended, and what it leaves for the person.
         return ending_line(event.get("outcome"), event.get("needs") or []) or "turn complete"
     return None

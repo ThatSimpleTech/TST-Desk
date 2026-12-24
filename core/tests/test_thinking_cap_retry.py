@@ -146,6 +146,12 @@ def _last_assistant(session: Session) -> str:
     return str([m for m in session.conversation if m.role == "assistant"][-1].content)
 
 
+def _why(turn: TurnComplete) -> str:
+    """The sentence on the failed turn's card (TD-5530)."""
+    assert turn.failure is not None
+    return turn.failure.detail
+
+
 # ── The retry ───────────────────────────────────────────────────────────
 
 
@@ -173,7 +179,7 @@ async def test_both_attempts_at_the_cap_fail_naming_the_setting(tmp_path: Path) 
     assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
     assert _caps(mock) == [_CAP, _RAISED]
     assert len(_of(session, AssistantRetract)) == 1
-    text = _last_assistant(session)
+    text = _why(turn)
     assert text == (
         "No answer: the model used its whole output limit thinking, even at a raised limit of "
         "131,072 tokens. Raise max_output_tokens for the brain tier (presets.test.brain), now "
@@ -181,7 +187,7 @@ async def test_both_attempts_at_the_cap_fail_naming_the_setting(tmp_path: Path) 
     )
     # The context is far from full, so starting over is not the advice.
     assert "new chat may help" not in text and "new session" not in text.lower()
-    assert _shown(session) == text
+    assert _shown(session) == ""
 
 
 async def test_an_empty_reply_not_at_the_cap_is_asked_once_more(tmp_path: Path) -> None:
@@ -206,7 +212,7 @@ async def test_two_empty_replies_fail_the_turn(tmp_path: Path) -> None:
     assert (turn.failed, turn.error_code) == (True, "empty_completion")
     assert len(_brain_calls(mock)) == 2
     assert not _of(session, AssistantRetract)
-    assert _last_assistant(session) == _NO_ANSWER
+    assert _why(turn) == _NO_ANSWER
 
 
 async def test_max_retries_zero_turns_it_off(tmp_path: Path) -> None:
@@ -215,7 +221,7 @@ async def test_max_retries_zero_turns_it_off(tmp_path: Path) -> None:
     assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
     assert _caps(mock) == [_CAP]
     assert not _of(session, AssistantRetract)
-    assert _last_assistant(session) == (
+    assert _why(turn) == (
         "No answer: the model used its whole output limit (4,096 tokens) thinking. Raise "
         "max_output_tokens for the brain tier (presets.test.brain) in Settings → "
         "Configuration. New chats use the new limit."
@@ -235,7 +241,7 @@ async def test_a_refused_larger_cap_keeps_the_first_reply(
     # The cause is the cap, not the refusal of the larger one.
     assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
     assert _caps(mock) == [_CAP, _RAISED]
-    assert "(4,096 tokens)" in _last_assistant(session)
+    assert "(4,096 tokens)" in _why(turn)
     # No tighter retry for an overflow, and nothing elided for one.
     assert not _of(session, ContextCompacted)
     (warning,) = [r for r in caplog.records if "larger output cap was refused" in r.getMessage()]
@@ -256,7 +262,7 @@ async def test_no_retry_when_the_window_has_no_room_for_double(tmp_path: Path) -
     assert (turn.failed, turn.error_code) == (True, "output_cap_thinking")
     assert _caps(mock) == [_CAP]
     assert not _of(session, AssistantRetract)
-    assert "(4,096 tokens)" in _last_assistant(session)
+    assert "(4,096 tokens)" in _why(turn)
 
 
 async def test_the_larger_cap_is_bounded_by_the_room_in_the_window(tmp_path: Path) -> None:
@@ -376,7 +382,7 @@ async def test_a_backup_that_thought_to_its_cap_names_its_own_setting(tmp_path: 
         ("test-backup", 8_192),
         ("test-backup", 131_072),
     ]
-    assert _last_assistant(session) == (
+    assert _why(turn) == (
         "No answer: the model used its whole output limit thinking, even at a raised limit of "
         "131,072 tokens. Raise max_output_tokens for the brain tier's backup "
         "(presets.test.brain.fallbacks[0]), now 8,192, in Settings → Configuration. New chats "
@@ -423,7 +429,7 @@ async def test_a_near_full_context_adds_the_new_chat_note(
 ) -> None:
     # A single turn cannot be compacted, so the prompt stays past the
     # budget (0.8 of 7000) and leaves no room for a larger cap.
-    session, turn, mock = await _run(
+    _, turn, mock = await _run(
         tmp_path,
         [script, script],
         _config(cap=1_000, window=8_000),
@@ -433,14 +439,14 @@ async def test_a_near_full_context_adds_the_new_chat_note(
     assert (turn.failed, turn.error_code) == (True, code)
     # No room for a larger cap; an empty reply is still asked once more.
     assert len(_brain_calls(mock)) == (2 if code == "empty_completion" else 1)
-    assert _last_assistant(session).endswith(" " + _CONTEXT_NOTE)
+    assert _why(turn).endswith(" " + _CONTEXT_NOTE)
 
 
 async def test_the_note_is_left_out_when_the_context_is_not_near_full(tmp_path: Path) -> None:
-    session, _, _ = await _run(
+    _, turn, _ = await _run(
         tmp_path, [Script(kind="stream", reasoning="Hmm")] * 2, _config(cap=1_000, window=8_000)
     )
-    assert _last_assistant(session) == _NO_ANSWER
+    assert _why(turn) == _NO_ANSWER
 
 
 # ── The larger cap sticks for the rest of the call ──────────────────────

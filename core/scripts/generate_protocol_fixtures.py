@@ -224,6 +224,7 @@ from tstd.protocol import (
     PresetRoles,
     PreviewMcpImport,
     PreviewRestoreFiles,
+    ProviderRetry,
     Question,
     QuestionAnswer,
     QuestionAnswered,
@@ -250,6 +251,7 @@ from tstd.protocol import (
     RestoreFiles,
     RestoreJob,
     Resume,
+    RetryTurn,
     ReviewPlan,
     RevokePolicyRule,
     RuleActivated,
@@ -344,7 +346,9 @@ from tstd.protocol import (
     Transcript,
     TrustWorkspaceConfig,
     TurnComplete,
+    TurnFailure,
     TurnNeed,
+    TurnRetried,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -419,6 +423,7 @@ FIXTURES = {
         ],
     ),
     "fork_from": ForkFrom(session_id="sess-1", user_index=0, content="hello again"),
+    "retry_turn": RetryTurn(session_id="sess-1"),
     "set_branch": SetBranch(session_id="sess-1", user_index=0, sibling_index=1),
     # TD-5125: "Restore files to here" and the preview it shows first.
     # TD-5131: the composer's chip count for a staged document.
@@ -1154,6 +1159,13 @@ FIXTURES = {
         duration=0.4,
         failed=True,
         error_code="auth_failed",
+        failure=TurnFailure(
+            detail="Authentication failed.",
+            raw='{"error":{"message":"invalid key"}}',
+            model="test-brain-slug",
+            host="mock.local",
+            credential="mock",
+        ),
         seq=13,
     ),
     "turn_complete_needs_you": TurnComplete(
@@ -1168,6 +1180,10 @@ FIXTURES = {
             TurnNeed(kind="check", text="npm test", reason="exited with code 1"),
         ],
         seq=14,
+    ),
+    "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),
+    "provider_retry": ProviderRetry(
+        session_id="sess-1", attempt=2, of=4, code="connection_error", seq=15
     ),
     "tier_state": TierState(
         session_id="sess-1",

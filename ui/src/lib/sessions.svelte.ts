@@ -32,7 +32,7 @@ import {
 	ws,
 } from "./connection-status.svelte.js";
 import { isChatUnheard } from "./chat-opening.svelte.js";
-import { chat, selectSession as selectChatSession } from "./chat-store.svelte.js";
+import { chat, selectSession as selectChatSession, sendUserMessage } from "./chat-store.svelte.js";
 import { forgetChat } from "./message-outbox";
 import {
 	focusSession,
@@ -49,7 +49,7 @@ import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
 import { focusComposer } from "./composer-focus";
-import { failsPendingNew, pendingNewAnchor, setPendingNew } from "./pending-new-session";
+import { failsPendingNew, pendingNewAnchor, setPendingNew, takeCarried } from "./pending-new-session";
 import {
 	applySearchResults,
 	contentHit,
@@ -354,6 +354,7 @@ function reduce(event: DaemonEventUnion): void {
 		machineOf(event.session_id) === machineOf(pendingNewAnchor())
 	) {
 		const anchor = pendingNewAnchor();
+		const carried = takeCarried();
 		setPendingNew(null);
 		// The new session shares the anchor's workspace by definition; the
 		// anchor's row is the authoritative path, session-status the fallback.
@@ -365,6 +366,8 @@ function reduce(event: DaemonEventUnion): void {
 		selectChatSession(event.session_id, event.state);
 		focusSession(event.session_id, event.state, workspacePath);
 		focusComposer();
+		if (carried?.send) sendUserMessage(carried.text);
+		else if (carried !== null) chat.draft = carried.text;
 		refresh();
 		return;
 	}
@@ -466,6 +469,7 @@ function applyTurnEvidence(event: DaemonEventUnion): boolean {
 	if (event.type === "tool_call" && event.worker_id) return true;
 	if (
 		event.type === "user_turn" ||
+		event.type === "turn_retried" ||
 		event.type === "assistant_delta" ||
 		event.type === "assistant_reasoning" ||
 		event.type === "assistant_retract" ||

@@ -21,7 +21,29 @@ import type { Error as ErrorEvent } from "./protocol";
 export const NEW_SESSION_REPLY_MS = 15_000;
 
 let anchor: string | null = null;
+let carried: CarriedMessage | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+
+/** A message that goes with the person into the new chat (TD-5530): the one a
+ *  failed turn left unanswered, when the model picked for it needs a chat of
+ *  its own. `send` is false when it had files, which only its chat still has:
+ *  then the words wait in the message box. */
+export interface CarriedMessage {
+  text: string;
+  send: boolean;
+}
+
+/** Take *message* into the chat the pending new_session opens. */
+export function carryToNew(message: CarriedMessage): void {
+  if (anchor !== null) carried = message;
+}
+
+/** The message for the chat that just opened, once. */
+export function takeCarried(): CarriedMessage | null {
+  const message = carried;
+  carried = null;
+  return message;
+}
 
 /** The anchor of the new_session in flight, or null. */
 export function pendingNewAnchor(): string | null {
@@ -33,10 +55,12 @@ export function setPendingNew(next: string | null): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   anchor = next;
+  carried = null;
   if (next === null) return;
   timer = setTimeout(() => {
     timer = null;
     anchor = null;
+    carried = null;
   }, NEW_SESSION_REPLY_MS);
 }
 

@@ -28,7 +28,7 @@ from tstd.context_fit import (
 )
 from tstd.loop import agent_loop
 from tstd.mock import MockProvider, Script
-from tstd.protocol import AssistantDelta, ContextCompacted
+from tstd.protocol import AssistantDelta, ContextCompacted, TurnComplete
 from tstd.provider import ChatMessage, FunctionCall, content_as_text
 from tstd.provider import ToolCall as ProviderToolCall
 from tstd.router import TierRouter
@@ -89,6 +89,12 @@ def _assistant_text(session: Session) -> str:
     return "".join(
         event.delta for event in session.event_log.all_events if isinstance(event, AssistantDelta)
     )
+
+
+def _failure_detail(turn: TurnComplete) -> str:
+    """The sentence the window's card shows for a failed turn (TD-5530)."""
+    assert turn.failure is not None
+    return turn.failure.detail
 
 
 async def _run(
@@ -300,10 +306,7 @@ def test_raw_json_is_not_assistant_prose() -> None:
         context_window=32768,
         status=400,
     )
-    assert text == (
-        "I encountered an error: The provider refused the request "
-        "(400: temperature must be between 0 and 2)."
-    )
+    assert text == ("The provider refused the request (400: temperature must be between 0 and 2).")
     assert "RAWJSONTOKEN" not in text
     assert "{" not in text
 
@@ -315,7 +318,7 @@ def test_clean_provider_prose_is_kept() -> None:
         model="gateway-model",
         context_window=32768,
     )
-    assert text == "I encountered an error: Authentication failed."
+    assert text == "Authentication failed."
 
 
 # ── Loop ────────────────────────────────────────────────────────────────
@@ -414,7 +417,7 @@ async def test_overflow_shrinks_twice_then_fails_clean(
     assert len(mock.calls) == 3
     assert turn.failed is True
     assert turn.error_code == "context_overflow"
-    shown = _assistant_text(session)
+    shown = _failure_detail(turn)
     assert "gateway-model" in shown
     assert "32768" in shown
     assert SHRUNK_NOTE in shown
@@ -463,7 +466,7 @@ async def test_overflow_retry_elides_to_half_the_budget(tmp_path: Path) -> None:
     half = max(1, budget_threshold(config.tier("brain")) // 2)
     assert second <= half
     assert second < first
-    shown = _assistant_text(session)
+    shown = _failure_detail(turn)
     assert "32769" not in shown
     assert "litellm" not in shown.lower()
     assert "gateway-model" in shown
@@ -489,7 +492,7 @@ async def test_raw_upstream_json_is_not_assistant_text(tmp_path: Path) -> None:
     assert turn.failed is True
     assert turn.error_code == "bad_request"
     assert config.tier("brain").context_window == 32768
-    shown = _assistant_text(session)
+    shown = _failure_detail(turn)
     assert "RAWJSONTOKEN" not in shown
     assert "The provider refused the request (400: temperature must be between 0 and 2)." in shown
     for message in session.conversation:

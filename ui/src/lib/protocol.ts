@@ -150,6 +150,12 @@ export interface SubmitLineComments extends ClientMessage {
 }
 
 /** Replace a past user turn and fork from there (TD-1708). */
+/** TD-5530: run the failed last turn again, on the conversation as it is. */
+export interface RetryTurn extends ClientMessage {
+  type: "retry_turn";
+  session_id: string;
+}
+
 export interface ForkFrom extends ClientMessage {
   type: "fork_from";
   session_id: string;
@@ -1646,6 +1652,7 @@ export type ClientMessageUnion =
   | RemoveQueued
   | SubmitLineComments
   | ForkFrom
+  | RetryTurn
   | CompactContext
   | SetBranch
   | PreviewRestoreFiles
@@ -2477,6 +2484,39 @@ export interface TurnComplete extends DaemonEvent {
   needs?: TurnNeed[];
   /** The project files this turn started without (TD-5529): "AGENTS.md and 2 more". */
   not_loaded?: string | null;
+  // TD-5530: what went wrong, when a model call failed. Absent on any other
+  // end, and from a daemon before it, which wrote the sentence as a reply.
+  failure?: TurnFailure | null;
+}
+
+/** Why a model call failed (TD-5530). `detail` is the engine's sentence and
+ *  `raw` the start of the provider's own reply. `credential` is the stored
+ *  key the call used, "" when it used none; it and `host` are "" for a chat
+ *  on another computer. */
+export interface TurnFailure {
+  detail: string;
+  raw: string;
+  model: string;
+  host: string;
+  credential: string;
+}
+
+/** TD-5530: the failed last turn runs again (`retry_turn`). `turn_id` is the
+ *  `user_turn` it runs again; a `turn_complete` ends it. */
+export interface TurnRetried extends DaemonEvent {
+  type: "turn_retried";
+  session_id: string;
+  turn_id: string | null;
+}
+
+/** TD-5530: a model call failed and is tried again after a wait. `attempt` is
+ *  the try that comes next, `of` how many there are in all. */
+export interface ProviderRetry extends DaemonEvent {
+  type: "provider_retry";
+  session_id: string;
+  attempt: number;
+  of: number;
+  code: string;
 }
 
 export interface SteeringReloaded extends DaemonEvent {
@@ -4494,6 +4534,8 @@ export type DaemonEventUnion =
   | CostUpdate
   | BoundaryUpdate
   | TurnComplete
+  | TurnRetried
+  | ProviderRetry
   | TierState
   | ContextCompacted
   | ContextUsage

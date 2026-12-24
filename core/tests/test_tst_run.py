@@ -180,8 +180,10 @@ class TestRunAgainstMockDaemon:
         finally:
             await _stop_daemon(daemon, task)
         assert code == 1
-        err = capsys.readouterr().err
-        assert "auth_failed" in err
+        said = capsys.readouterr()
+        # TD-5530: the reason is no part of the reply, so it goes with the code.
+        assert "auth_failed: nope" in said.err
+        assert "nope" not in said.out
 
     async def test_opens_a_session_when_daemon_already_has_one(self, tmp_path: Path) -> None:
         data_dir = tmp_path / "data"

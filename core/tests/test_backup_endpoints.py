@@ -471,7 +471,7 @@ class TestTheBackupAnswers:
     async def test_a_backup_with_no_stored_key_fails_the_turn_saying_so(
         self, tmp_path: Path
     ) -> None:
-        run, endpoints, turn = await _one_turn(
+        _, endpoints, turn = await _one_turn(
             tmp_path,
             {PRIMARY: _refused, BACKUP: lambda _: _answer("unreachable")},
             _config(BACKUP_TIER, retries=0),
@@ -480,7 +480,8 @@ class TestTheBackupAnswers:
 
         assert (turn.failed, turn.error_code) == (True, "missing_api_key")
         assert endpoints.count(BACKUP) == 0
-        assert "API key not found" in run.shown()
+        assert turn.failure is not None
+        assert "API key not found" in turn.failure.detail
 
 
 class TestWhatDoesNotMove:

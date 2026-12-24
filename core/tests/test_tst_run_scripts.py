@@ -391,6 +391,7 @@ class TestJsonOutput:
         result = _json_line(capsys.readouterr().out)
         assert result["status"] == "error"
         assert result["error"]["code"] == "auth_failed"
+        assert (result["error"]["message"], result["reply"]) == ("no", "")
         assert result["session_id"]
 
     async def test_no_daemon_is_still_one_object(

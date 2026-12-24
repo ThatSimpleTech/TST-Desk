@@ -61,6 +61,7 @@
 
 	let {
 		disabled = false,
+		held = null,
 		running = false,
 		value = $bindable(""),
 		limits,
@@ -71,6 +72,9 @@
 		returned = $bindable(null),
 	}: {
 		disabled?: boolean;
+		/** Why a message can't be sent right now, or null (old:UI-07). It can
+		    still be written; only what needs the engine is held. */
+		held?: string | null;
 		/** A turn is in flight; the send button becomes stop. */
 		running?: boolean;
 		/** Draft text — bindable so the greeting's suggestion chips can insert
@@ -355,7 +359,7 @@
 			...picks.drafts.map((d, i) => ({ ...d, id: `d${i}` })),
 		];
 		// TD-1709: attached files alone are a message worth sending.
-		if ((text === "" && outgoing.length === 0) || disabled) return;
+		if ((text === "" && outgoing.length === 0) || disabled || held !== null) return;
 		onsubmit(text, outgoing);
 		value = "";
 		attachments = [];
@@ -526,7 +530,7 @@
 					<ModelControls />
 				</div>
 				<div class="actions">
-					<DictationButton {disabled} ontranscript={appendDictation} />
+					<DictationButton disabled={disabled || held !== null} ontranscript={appendDictation} />
 					<div class="attach-wrap">
 						<input
 							bind:this={picker}
@@ -589,7 +593,7 @@
 							</div>
 						{/if}
 					</div>
-					{#if running && !disabled}
+					{#if running && !disabled && held === null}
 						<button
 							type="button"
 							class="send"
@@ -603,8 +607,8 @@
 						<button
 							type="button"
 							class="send"
-							{disabled}
-							title="Send message"
+							disabled={disabled || held !== null}
+							title={held ?? "Send message"}
 							onclick={submit}
 							aria-label="Send message"
 						>

@@ -94,7 +94,7 @@ describe("error copy", () => {
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).not.toBe("Turn failed");
     expect(spec?.body).not.toContain("model_unresolved");
-    expect(spec?.body).toContain("slug:");
+    expect(spec?.body).toContain("pick another model"); // TD-5530: the fix in the window
     expect(spec?.body).toMatch(/diagnostics/i);
   });
 
@@ -114,7 +114,7 @@ describe("error copy", () => {
     expect(spec?.severity).toBe("banner");
     expect(spec?.title).toBe("Context window exceeded");
     expect(spec?.body).toMatch(/context window/i);
-    expect(spec?.body).toMatch(/config\.yaml/);
+    expect(spec?.body).toMatch(/[Ss]witch/); // TD-5530: the fix in the window
     expect(spec?.body).not.toMatch(/ContextWindowExceeded|litellm|maximum context length/i);
   });
 

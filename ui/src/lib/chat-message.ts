@@ -12,6 +12,7 @@ import type {
   StopCheck,
   StopCheckItem,
   TodoLoopKind,
+  TurnFailure,
   TurnNeed,
   TurnOutcome,
   WorkGoal,
@@ -94,6 +95,17 @@ export interface ChatMessage {
   /** Where the latest model response began on this assistant row, so an
    *  `assistant_retract` can take it back off (TD-5159, chat-retract.ts). */
   responseMark?: ResponseMark;
+  /** The turn ended here because a model call failed (TD-5530): the card
+   *  under this row says why and offers the fix. Nobody said it. */
+  failure?: FailedTurn;
+}
+
+/** A failed turn as its card needs it (TD-5530), from `turn_complete`. */
+export interface FailedTurn extends TurnFailure {
+  code: string;
+  /** The engine can run the turn again. False for a computer that runs a
+   *  version without `retry_turn`: there the message is sent again. */
+  again: boolean;
 }
 
 /** One ordered entry on an assistant row: a text segment, a tool call, a

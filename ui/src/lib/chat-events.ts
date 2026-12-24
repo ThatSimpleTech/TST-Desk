@@ -9,6 +9,7 @@ import type { BranchSnaps } from "./chat-fork";
 import { applyHeldList, clearHeldPending } from "./chat-held";
 import { applyHistory, nextUserIndex, noteTrimmed, numberUnconfirmed, unconfirmed } from "./chat-history";
 import { markResponse, withdrawResponse } from "./chat-retract";
+import { clearFailure, noteFailure } from "./chat-failure";
 import type { Delivery } from "./chat-delivery";
 import type { ChatMessage, ChatPart, ChatState, ToolBlock } from "./chat-store";
 import type { MessageQueue } from "./chat-queue";
@@ -41,7 +42,7 @@ export interface BindHold {
 /** Collaborators the reducer may touch. The store keeps the rest. */
 export interface ChatEventContext {
   state: ChatState;
-  wait: Pick<FirstTokenWait, "begin" | "end">;
+  wait: Pick<FirstTokenWait, "begin" | "end" | "again">;
   queue: Pick<MessageQueue, "flushHead" | "settle" | "hasWaiting" | "release">;
   /** Messages the daemon has not confirmed (TD-5508, chat-delivery.ts). */
   delivery: Omit<Delivery, "send" | "bound" | "reconnected" | "stopped">;
@@ -585,6 +586,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // said; the client never clocks turns itself (AGENTS §6).
       state.lastTurnDuration = event.duration;
       state.lastTurnError = event.error_code ?? null;
+      noteFailure(state, event);
       ctx.forks.saveActive(state);
       // The loop is free: the queue's head becomes the next turn (TD-1704).
       // Only here, never on a terminal session_state — the daemon refuses
@@ -603,6 +605,21 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       // turn runs is still the daemon's to say (AGENTS §6), so a refusal
       // that crossed this event cannot leave the window holding one.
       if (ctx.queue.hasWaiting()) wait.begin();
+      return;
+    }
+    case "turn_retried": {
+      // TD-5530: the failed turn runs again on the conversation as it is, so
+      // its card goes and nothing is added.
+      if (event.session_id !== state.sessionId) return;
+      clearFailure(state.messages);
+      state.lastTurnError = null;
+      state.turnState = "running";
+      wait.begin();
+      return;
+    }
+    case "provider_retry": {
+      if (event.session_id !== state.sessionId) return;
+      wait.again(event.attempt, event.of);
       return;
     }
     case "session_state": {
@@ -665,6 +682,9 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
         if (event.in_reply_to === "send_queued") wait.end();
         return;
       }
+      // A refused Try again (TD-5530) sent no message to give back; the
+      // toast says why, and the card stays.
+      if (event.in_reply_to === "retry_turn") return;
       if (event.in_reply_to === "fork_from") {
         // An Edit or Retry was refused (TD-5158): a summarized message, a
         // turn still running, a drain. The editor has closed, so the text

@@ -429,6 +429,20 @@ class ForkFrom(ClientMessage):
     content: str
 
 
+class RetryTurn(ClientMessage):
+    """Run the last turn again after it failed (TD-5530).
+
+    The message, its files and the work done before the failure are still in
+    the conversation, so nothing is sent again: the turn goes on from where
+    it stopped, on the model and key in use now. Refused while a turn is in
+    flight, and when the last turn did not fail. The daemon answers with
+    ``turn_retried``.
+    """
+
+    type: Literal["retry_turn"] = "retry_turn"
+    session_id: str
+
+
 class CompactContext(ClientMessage):
     """Compact the conversation now (TD-5109).
 
@@ -3601,6 +3615,22 @@ class TurnNeed(BaseModel):
     reason: str | None = Field(default=None, max_length=500)
 
 
+class TurnFailure(BaseModel):
+    """What went wrong at the model's provider, for the window's card (TD-5530).
+
+    ``detail`` is the sentence for it and ``raw`` the provider's own reply,
+    cut short, when it had one. ``credential`` is the stored key the call
+    uses, empty when it sends none, so the window can take a new one. The
+    model never reads any of this.
+    """
+
+    detail: str
+    raw: str = ""
+    model: str = ""
+    host: str = ""
+    credential: str = ""
+
+
 class TurnComplete(DaemonEvent):
     """Summary of a completed turn.
 
@@ -3625,6 +3655,10 @@ class TurnComplete(DaemonEvent):
     ``not_loaded`` names the project files the turn started without, because
     the folder's trust card was unanswered or declined (TD-5529): "AGENTS.md
     and 2 more". ``None`` when it had them all.
+
+    ``failure`` says more about a call to a model that failed (TD-5530).
+    Before it existed the same sentence was logged as an
+    ``assistant_delta`` starting "I encountered an error: ".
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -3638,6 +3672,34 @@ class TurnComplete(DaemonEvent):
     outcome: TurnOutcome | None = None
     needs: list[TurnNeed] = Field(default_factory=list)
     not_loaded: str | None = None
+    failure: TurnFailure | None = None
+
+
+class TurnRetried(DaemonEvent):
+    """The failed last turn runs again (TD-5530, ``retry_turn``).
+
+    It starts a turn as ``user_turn`` does, without a new message: ``turn_id``
+    is the ``user_turn`` it runs again. A ``turn_complete`` ends it.
+    """
+
+    type: Literal["turn_retried"] = "turn_retried"
+    session_id: str
+    turn_id: str
+
+
+class ProviderRetry(DaemonEvent):
+    """A call to the model failed and is tried again after a wait (TD-5530).
+
+    ``attempt`` is the try that comes next, 2 for the first repeat, and
+    ``of`` how many there are in all (``provider_retry.max_retries`` plus the
+    first). ``code`` is the failure's error code.
+    """
+
+    type: Literal["provider_retry"] = "provider_retry"
+    session_id: str
+    attempt: int = Field(ge=1)
+    of: int = Field(ge=1)
+    code: str
 
 
 class ContextCompacted(DaemonEvent):
@@ -6433,6 +6495,7 @@ ClientMessageT = Annotated[
     | ListPolicyRules
     | RevokePolicyRule
     | ForkFrom
+    | RetryTurn
     | CompactContext
     | SetBranch
     | PreviewRestoreFiles
@@ -6624,6 +6687,8 @@ DaemonEventT = Annotated[
     | CostUpdate
     | BoundaryUpdate
     | TurnComplete
+    | TurnRetried
+    | ProviderRetry
     | TierState
     | ContextCompacted
     | ContextUsage
@@ -6750,6 +6815,7 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "list_policy_rules",
         "revoke_policy_rule",
         "fork_from",
+        "retry_turn",
         "compact_context",
         "set_branch",
         "preview_restore_files",
@@ -6941,6 +7007,8 @@ _KNOWN_EVENT_TYPES = frozenset(
         "cost_update",
         "boundary_update",
         "turn_complete",
+        "turn_retried",
+        "provider_retry",
         "tier_state",
         "context_compacted",
         "context_usage",

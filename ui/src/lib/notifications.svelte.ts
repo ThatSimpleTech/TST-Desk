@@ -146,7 +146,9 @@ export function notifyEvent(event: DaemonEventUnion): void {
 				for (const n of [...banners]) if (n.key === "turn:output_cap_thinking") dismiss(n.id);
 				break;
 			}
-			{
+			// TD-5530: the chat shows a card with the reason and its fix. A second
+			// message about it would only name the way through Settings.
+			if (!event.failure) {
 				const spec = turnFailureCopy(event.error_code);
 				if (spec !== null) notify(`turn:${event.error_code}`, spec);
 			}

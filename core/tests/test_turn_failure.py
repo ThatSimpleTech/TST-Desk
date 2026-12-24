@@ -76,11 +76,13 @@ class TestFailedTurnWire:
         assert session.state != "failed"
         assert session.state != "cancelled"
 
-        # ...and "carries" means on the wire, not just in the persisted
-        # conversation. A failed turn that emits no delta leaves the chat pane
-        # blank, which reads as an app that stopped responding rather than one
-        # that hit a provider error.
-        assert "Authentication failed." in assistant_text(session)
+        # ...and "carries" means on the wire. A failed turn that says nothing
+        # leaves the chat pane blank, which reads as an app that stopped
+        # responding rather than one that hit a provider error. TD-5530: it
+        # comes with the turn's end, not as the agent's words.
+        assert turn.failure is not None
+        assert "Authentication failed." in turn.failure.detail
+        assert assistant_text(session) == ""
 
     async def test_failed_turn_is_visible_in_the_transcript(self, tmp_path: Path) -> None:
         """A provider refusal reaches the chat pane, not just the log file."""
@@ -108,7 +110,8 @@ class TestFailedTurnWire:
 
         # The provider's own actionable wording survives to the user — the
         # whole point of a typed cause is that the fix is nameable.
-        shown = assistant_text(session)
+        assert turn.failure is not None
+        shown = turn.failure.detail
         assert "Insufficient credits" in shown
         assert "https://example.test/credits" in shown
 
@@ -157,6 +160,7 @@ class TestFailedTurnWire:
         assert session.state == "running"
         # And the user is told why, in the chat, rather than watching a turn
         # end with no output at all.
-        assert "API key not found in keychain." in assistant_text(session)
+        assert turn.failure is not None
+        assert "API key not found in keychain." in turn.failure.detail
 
         await runner.cancel()

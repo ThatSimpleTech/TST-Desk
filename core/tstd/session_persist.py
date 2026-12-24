@@ -259,7 +259,8 @@ class LogTail:
 
 
 # The events that start and end a turn.
-_TURN_EDGES = frozenset({"user_turn", "turn_complete"})
+_TURN_STARTS = frozenset({"user_turn", "turn_retried"})
+_TURN_EDGES = _TURN_STARTS | {"turn_complete"}
 
 
 def _turn_edge(raw: bytes) -> str | None:
@@ -581,7 +582,7 @@ class SessionPersist:
         if tail is not None:
             for _seq, kind in reversed(tail.events):
                 if kind in _TURN_EDGES:
-                    return kind == "user_turn"
+                    return kind in _TURN_STARTS
             if tail.whole:
                 return False
         path = self.dir_for(session_id) / _EVENTS
@@ -597,7 +598,7 @@ class SessionPersist:
                     for raw in reversed(lines):
                         edge = _turn_edge(raw)
                         if edge is not None:
-                            return edge == "user_turn"
+                            return edge in _TURN_STARTS
                     end = start
         except OSError:
             return False

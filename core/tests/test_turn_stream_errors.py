@@ -21,7 +21,7 @@ import pytest
 from tests.test_dispatch import attach_auto_approver, make_config, wait_for_turn
 from tstd.config import ProviderRetryConfig
 from tstd.loop import agent_loop
-from tstd.protocol import AssistantDelta, TurnComplete
+from tstd.protocol import TurnComplete
 from tstd.provider import (
     ChatCompletionRequest,
     ChatMessage,
@@ -659,14 +659,12 @@ class TestTurn:
         assert turn.failed is True
         assert turn.error_code == "stream_interrupted"
         # The cut-off text is not kept as the model's answer.
-        assert _assistant_messages(session) == [
-            "I encountered an error: The provider reported an error partway through "
+        assert _assistant_messages(session) == []
+        assert turn.failure is not None
+        assert turn.failure.detail == (
+            "The provider reported an error partway through "
             "the reply (upstream failed). The partial reply was discarded. Resend to retry."
-        ]
-        shown = "".join(
-            e.delta for e in session.event_log.all_events if isinstance(e, AssistantDelta)
         )
-        assert "I encountered an error" in shown
         # Asked again twice first, each attempt withdrawn (TD-5183).
         assert gateway.requests == 3
 

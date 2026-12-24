@@ -466,7 +466,8 @@ async def test_a_refusal_that_never_clears_fails_after_two_shrinks(tmp_path: Pat
     assert turn.error_code == "context_length_exceeded"
     assert mock.sent_images == [0, 3, 2, 2]
     assert len(_size_rows(session)) == 2
-    assert SHRUNK_NOTE in _shown(session)
+    assert turn.failure is not None
+    assert SHRUNK_NOTE in turn.failure.detail
     assert count_images(session.conversation) == KEEP_NEWEST
 
 

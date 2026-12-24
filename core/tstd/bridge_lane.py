@@ -31,7 +31,9 @@ from .bridge_wire import bridged_id, rewrite_from_remote
 from .protocol import scrub_wire_json
 
 # Session events that can change a row (state, busy, updated_at, title).
-ROW_EVENTS = frozenset({"session_state", "turn_complete", "approval_request", "user_turn"})
+ROW_EVENTS = frozenset(
+    {"session_state", "turn_complete", "turn_retried", "approval_request", "user_turn"}
+)
 
 
 def _verb(upstream: dict[str, Any]) -> str | None:

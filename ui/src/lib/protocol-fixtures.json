@@ -69,6 +69,10 @@
     "user_index": 0,
     "content": "hello again"
   },
+  "retry_turn": {
+    "type": "retry_turn",
+    "session_id": "sess-1"
+  },
   "set_branch": {
     "type": "set_branch",
     "session_id": "sess-1",
@@ -1706,7 +1710,8 @@
     "error_code": null,
     "outcome": null,
     "needs": [],
-    "not_loaded": null
+    "not_loaded": null,
+    "failure": null
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1720,7 +1725,14 @@
     "error_code": "auth_failed",
     "outcome": null,
     "needs": [],
-    "not_loaded": null
+    "not_loaded": null,
+    "failure": {
+      "detail": "Authentication failed.",
+      "raw": "{\"error\":{\"message\":\"invalid key\"}}",
+      "model": "test-brain-slug",
+      "host": "mock.local",
+      "credential": "mock"
+    }
   },
   "turn_complete_needs_you": {
     "type": "turn_complete",
@@ -1745,7 +1757,22 @@
         "reason": "exited with code 1"
       }
     ],
-    "not_loaded": null
+    "not_loaded": null,
+    "failure": null
+  },
+  "turn_retried": {
+    "type": "turn_retried",
+    "seq": 14,
+    "session_id": "sess-1",
+    "turn_id": "turn-1"
+  },
+  "provider_retry": {
+    "type": "provider_retry",
+    "seq": 15,
+    "session_id": "sess-1",
+    "attempt": 2,
+    "of": 4,
+    "code": "connection_error"
   },
   "tier_state": {
     "type": "tier_state",
@@ -4217,6 +4244,7 @@
     "rename_session",
     "restore_files",
     "resume",
+    "retry_turn",
     "review_plan",
     "run_verify",
     "send_queued",

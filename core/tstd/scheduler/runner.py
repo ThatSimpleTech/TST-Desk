@@ -752,7 +752,8 @@ async def _await_scheduled_turn(
     # A stopped run's half answer is in its chat. An email of it alone would
     # not say that it was stopped.
     stopped = code == STOPPED_ERROR_CODE
-    report = None if stopped else final_assistant_text(session.event_log.all_events) or None
+    text = final_assistant_text(session.event_log.all_events)
+    report = None if stopped else _with_reason(session, text) or None
     outcome, needs_you = job_ending(session)
     return TurnResult(
         summary,
@@ -802,6 +803,18 @@ def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
     return None, None
 
 
+def _with_reason(session: Session, text: str) -> str:
+    """*text*, then why the turn failed when a model call did (TD-5530).
+
+    The reason is no part of the reply, and a receipt or a mail without it
+    would only have the code.
+    """
+    ends = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    if not ends or ends[-1].failure is None:
+        return text
+    return f"{text}\n\n{ends[-1].failure.detail}".strip()
+
+
 def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     """``(summary, failed, error_code)`` for the turn just finished.
 
@@ -826,6 +839,7 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     text = "".join(shown_deltas(session.event_log.all_events)).strip()
     if failed_code is None and (needs_you := job_ending(session)[1]):
         return f"{needs_you}\n{text}".rstrip(), False, None
+    text = _with_reason(session, text)
     if text:
         return text, failed_code is not None, failed_code
     if failed_code is not None:

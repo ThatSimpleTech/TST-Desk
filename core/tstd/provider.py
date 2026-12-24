@@ -1105,9 +1105,8 @@ def auth_failure_message() -> str:
     """Actionable guidance for authentication failures (HTTP 401)."""
     return (
         "Authentication failed. Fix one of these and retry: "
-        "1) re-enter a valid API key for this provider — open the setup "
-        "wizard from the gear in the title bar, "
-        "2) check that the provider base_url in config.yaml "
+        "1) enter a valid API key for this provider, "
+        "2) check in Settings → Models that the server address "
         "matches the key's provider, "
         "3) verify the key has not expired or been revoked."
     )
@@ -1214,8 +1213,7 @@ def template_error_message(reason: str) -> str:
     detail = f": {reason.rstrip('.')}." if reason else "."
     return (
         f"The model server's chat template refused this conversation{detail} "
-        "Resending won't help. Start a fresh session, or switch the tier "
-        "to another model in config.yaml."
+        "Resending won't help. Use another model, or start a new chat."
     )
 
 
@@ -1223,9 +1221,8 @@ def context_length_message(provider_detail: str = "") -> str:
     """Actionable guidance for context-window-exceeded errors (HTTP 413)."""
     msg = (
         "The request exceeded the model's context window. "
-        "Reduce the conversation or tool results (start a new session, "
-        "trim the prompt), or switch the tier to a model with a larger "
-        "context window in config.yaml."
+        "Reduce the conversation or tool results (start a new chat, "
+        "trim the prompt), or use a model with a larger context window."
     )
     if provider_detail:
         msg = f"{msg} Provider detail: {provider_detail}"

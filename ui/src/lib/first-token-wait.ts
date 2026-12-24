@@ -23,6 +23,9 @@ export interface FirstTokenWaitState {
   /** Why that reply was withdrawn, as the daemon named it, so the Working
    *  line can say what the retry changes (TD-5233). Null when not retrying. */
   retryReason: string | null;
+  /** The model call failed and is tried again after a wait (TD-5530): which
+   *  try comes next, of how many. Null when no such wait runs. */
+  tryingAgain: { attempt: number; of: number } | null;
 }
 
 /** First-token watchdog (TD-1713): a wait this long with no assistant_delta
@@ -39,6 +42,9 @@ export interface FirstTokenWait {
   /** Stop waiting — the token landed, the turn resolved, or the session the
    *  wait belonged to went away. Drops the stall flag with it. */
   end(): void;
+  /** The call failed and is tried again (TD-5530): the wait goes on, and the
+   *  Working line counts the tries. */
+  again(attempt: number, of: number): void;
   /** Re-judge a wait in progress from the wall clock, after a suspension the
    *  timer slept through (TD-1716). */
   resume(): void;
@@ -95,7 +101,16 @@ export function createFirstTokenWait(state: FirstTokenWaitState): FirstTokenWait
       state.awaitingSince = null;
       state.retryingReply = false;
       state.retryReason = null;
+      state.tryingAgain = null;
       clearStallTimer();
+    },
+
+    again(attempt: number, of: number): void {
+      this.begin();
+      // A provider that answers with a failure is not a silent one.
+      state.turnStalled = false;
+      state.tryingAgain = { attempt, of };
+      arm();
     },
 
     /** A suspended webview's timers do not fire, and the OS hands back the

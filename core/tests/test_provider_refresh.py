@@ -485,7 +485,8 @@ class TestHttpxClose:
             assert isinstance(result, ProviderError)
             assert result.code == API_KEY_REJECTED
             assert result.message == EXACT_401
-            assert result.detail == ""
+            # TD-5530: kept for the card's Details; the sentence says none of it.
+            assert "unauthorized" in result.detail
             assert len(clients) == 2
             assert clients[0].is_closed is False
             assert clients[1].is_closed is True
@@ -514,7 +515,8 @@ class TestHttpxClose:
             assert isinstance(result, ProviderError)
             assert result.code == API_KEY_REJECTED
             assert result.message == EXACT_401
-            assert result.detail == ""
+            # TD-5530: kept for the card's Details; the sentence says none of it.
+            assert "unauthorized" in result.detail
             assert "Authentication failed" not in result.message
             assert len(clients) == 2
             assert clients[0].is_closed is True
@@ -749,13 +751,12 @@ def _assistant(session: Session) -> str:
 
 
 def _assert_window_rejection(session: Session, complete: TurnComplete, sentence: str) -> None:
-    """The code and the chat text the window actually renders for this turn."""
+    """The code and the sentence the window's card shows for this turn."""
     assert complete.failed is True
     assert complete.error_code == API_KEY_REJECTED
-    deltas = [
-        event.delta for event in session.event_log.all_events if isinstance(event, AssistantDelta)
-    ]
-    assert deltas[-1] == f"I encountered an error: {sentence}"
+    assert complete.failure is not None
+    assert complete.failure.detail == sentence
+    assert sentence not in _assistant(session)
 
 
 class TestDaemonCache:
@@ -928,7 +929,8 @@ class TestLoop:
             reject[OLD] = status
             failed = await harness.turn()
             _assert_window_rejection(harness.session, failed, sentence)
-            shown = _assistant(harness.session)
+            assert failed.failure is not None
+            shown = failed.failure.detail
             assert sentence in shown
             assert sentence in _log_blob(caplog)
             assert "http://" not in shown

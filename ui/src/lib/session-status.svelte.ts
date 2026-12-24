@@ -236,6 +236,7 @@ export function ingestEvent(event: DaemonEventUnion): void {
       session.visionSource = event.vision_source ?? "none";
       break;
     case "user_turn":
+    case "turn_retried":
       session.turnActive = true;
       break;
     case "turn_complete":

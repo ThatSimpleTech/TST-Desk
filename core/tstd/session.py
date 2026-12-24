@@ -76,6 +76,7 @@ from .shell_jobs import ShellJobs
 from .size_recovery import SizeLimits
 from .task_list import follow_branch
 from .turn_fold import FoldState
+from .turn_retry import ends_in_failure_line, last_turn, last_turn_failed
 from .turn_seal import crashed_turn
 from .worker_jobs import WorkerJobs, stopper
 from .workspace_trust import TrustStore, WorkspaceConfigView
@@ -141,6 +142,9 @@ class QueuedUserMessage:
     # TD-5534: when it was sent and where; the model reads it as a line after
     # the message. None for text no person sent.
     sent: SentAt | None = None
+    # TD-5530: the failed last turn again. Its message is in the
+    # conversation already, so the loop adds none.
+    retry: bool = False
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -1934,6 +1938,38 @@ class Session:
         sent = await asyncio.to_thread(sent_now, self.person_zone)
         await self.add_user_message(QueuedUserMessage(display=text, provider=text, sent=sent))
         return self._emit_reset(user_index, text)
+
+    def retry_turn(self) -> str | None:
+        """Run the failed last turn again on the conversation as it stands (TD-5530).
+
+        Returns a refusal code, or None once the loop has it. Nothing goes in
+        the queue file: a restart before the turn starts leaves the chat as
+        it was, failed and ready to be tried again. A ``tst run`` turn keeps
+        its deny rules only, as one held over a restart does (TD-5161).
+        """
+        if self.engine == "grok":
+            return "retry_unsupported"
+        if self.turn_in_flight:
+            return "turn_in_progress"
+        events = self.event_log.all_events
+        if not last_turn_failed(events):
+            return "nothing_to_retry"
+        if ends_in_failure_line(self.conversation):
+            del self.conversation[-1]
+        turn = last_turn(events)
+        text = turn.content if turn is not None else ""
+        rules = turn.run_permissions if turn is not None else None
+        self._open_turns += 1
+        self._user_message_queue.put_nowait(
+            QueuedUserMessage(
+                display=text,
+                provider=text,
+                id=turn.turn_id if turn is not None else str(uuid.uuid4()),
+                run_permissions=RunPermissions(deny=rules.deny) if rules and rules.deny else None,
+                retry=True,
+            )
+        )
+        return None
 
     def compact_refusal(self, user_index: int | None = None) -> str | None:
         """Why :meth:`compact_now` would refuse before calling the worker, or None.

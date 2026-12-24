@@ -70,6 +70,8 @@ export interface ChatState {
   /** The withdrawn reply's `assistant_retract` reason while retrying, else
    *  null: the Working line words a retry by it (TD-5233). */
   retryReason: string | null;
+  /** A failed model call is tried again after a wait (TD-5530). */
+  tryingAgain: { attempt: number; of: number } | null;
   /** Seconds the last turn took, as measured by the daemon on turn_complete.
    *  The UI never times turns itself (AGENTS §6). Cleared on the next send. */
   lastTurnDuration: number | null;
@@ -208,6 +210,7 @@ export function createChatState(): ChatState {
     awaitingSince: null,
     retryingReply: false,
     retryReason: null,
+    tryingAgain: null,
     lastTurnDuration: null,
     lastTurnError: null,
     lastTurnOutcome: null,

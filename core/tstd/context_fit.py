@@ -482,9 +482,9 @@ def _fit_result(
 def overflow_user_message(model: str, context_window: int) -> str:
     """Short failure text. The window is the configured one, contiguous digits."""
     return (
-        f"{model} is configured for a {context_window}-token context window, "
-        "and this turn does not fit. Switch the tier to a larger-context model "
-        "in config.yaml, or start a fresh session."
+        f"{model} is set up with a {context_window}-token context window, "
+        "and this turn does not fit. Use a model with a larger one, or start "
+        "a new chat."
     )
 
 
@@ -497,13 +497,14 @@ def transcript_failure_text(
     shrunk: bool = False,
     status: int = 0,
 ) -> str:
-    """Assistant text for a failed turn. Never the raw upstream body.
+    """The sentence for a failed turn. Never the raw upstream body.
 
     A context overflow names the configured model and window. Any other
     error whose message is upstream JSON becomes one plain sentence, so
     the error card (keyed by ``error_code``) is what tells the user the
-    fix. Prose we already wrote — auth, credits, a missing key — is
-    kept and prefixed the way the chat pane has always shown failures.
+    fix. Prose we already wrote — auth, credits, a missing key — is kept.
+    It goes to the window on ``turn_complete``, not into the conversation
+    (TD-5530).
     *shrunk* says the loop already shrank a "too big" request and sent it
     again (TD-5456), so the text does not suggest only what it tried.
     *status* is the HTTP status, when there was one: a 5xx reads as a
@@ -516,7 +517,7 @@ def transcript_failure_text(
         detail = worded if worded is not None else error_msg
     if shrunk and error_code in ("context_overflow", "context_length_exceeded"):
         detail = f"{detail} {SHRUNK_NOTE}"
-    return f"I encountered an error: {detail}"
+    return detail
 
 
 #: Said after a "too big" failure the loop already tried to shrink (TD-5456).

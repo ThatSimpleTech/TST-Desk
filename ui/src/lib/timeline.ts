@@ -666,6 +666,15 @@ export class Timeline {
       this._entries.push(turnEntry(event, this._turns));
       return;
     }
+    if (event.type === "turn_retried") {
+      // TD-5530: the failed turn runs again, so its header is open again.
+      const turn = this._findTurn();
+      if (turn !== null) {
+        turn.details.status = "running";
+        turn.details.error_code = null;
+      }
+      return;
+    }
     if (event.type === "turn_complete") {
       this._closeTurn(event);
       return;

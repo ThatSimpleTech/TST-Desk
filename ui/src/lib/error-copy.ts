@@ -87,12 +87,12 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	model_unresolved: {
 		severity: "banner",
 		title: "No local model available",
-		body: "The local model server didn't return a model. Start it and resend, or set slug: in config.yaml. Check diagnostics in Settings → About for details.",
+		body: "The local model server didn't return a model. Start it and resend, or pick another model. Check diagnostics in Settings → About for details.",
 	},
 	auth_failed: {
 		severity: "banner",
 		title: "API key rejected",
-		body: "The provider rejected the stored key (401). Update it in Settings → API keys and check the server URL in config.yaml.",
+		body: "The provider rejected the stored key (401). Update it in Settings → API keys and check the server address there.",
 	},
 	// The daemon re-read the keychain and the key was unchanged (TD-4840).
 	// The chat message names the credential and host; this banner is the
@@ -140,7 +140,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	context_overflow: {
 		severity: "banner",
 		title: "Context window exceeded",
-		body: "This turn exceeds the model's context window in config.yaml. Switch to a larger-context model or start a new chat.",
+		body: "This turn exceeds the model's context window. Switch to a larger-context model or start a new chat.",
 	},
 	server_error: { severity: "toast", title: "Provider error", body: "The provider returned an internal error (500). Resend in a moment." },
 	// TD-5142. The model server could not turn this conversation into a
@@ -180,7 +180,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		title: "Request refused",
 		body: "The provider refused the request. Its reason is in the chat. If this repeats, copy diagnostics and report it.",
 	},
-	not_found: { severity: "toast", title: "Model not found", body: "The provider does not serve this model (404). Check the tier model slugs in config.yaml." },
+	not_found: { severity: "toast", title: "Model not found", body: "The provider does not serve this model (404). Pick another model." },
 	// Transport/parse failures — live codes emitted by provider.py exception
 	// paths (verify against _STATUS_CODE_MAP alone and you'd miss these).
 	timeout: {
@@ -249,7 +249,7 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 	stream_stalled: {
 		severity: "toast",
 		title: "Provider went quiet",
-		body: "The provider stopped responding (stream_idle_timeout). Resend to retry, or raise stream_idle_timeout in config.yaml.",
+		body: "The provider stopped responding (stream_idle_timeout). Resend to retry, or raise stream_idle_timeout in Settings → Configuration.",
 	},
 	// TD-5233: a reasoning model spent the tier's whole max_output_tokens
 	// thinking and wrote no answer, even after the daemon's one retry with a
@@ -267,6 +267,141 @@ const TURN_ERROR_COPY: Record<string, NoticeSpec> = {
 		body: "The model ended its turn without writing anything. Resend to try again; if it keeps happening, try another model.",
 	},
 };
+
+// ── The card a failed turn ends in (TD-5530) ─────────────────────────────
+
+/** What a card's button does: type a key on the card, pick another model,
+ *  add the first one, or ask the same model again. */
+export type FailureFix = "key" | "model" | "add" | "retry";
+
+export interface FailureCardSpec {
+	title: string;
+	body: string;
+	/** In order; the first is the one that fixes it. */
+	fixes: FailureFix[];
+}
+
+const KEY_FIXES: FailureFix[] = ["key", "model", "retry"];
+const RETRY_FIXES: FailureFix[] = ["retry", "model"];
+
+const BUSY_PROVIDER: FailureCardSpec = {
+	title: "The provider had a problem",
+	body: "Nothing was lost. Try again in a moment, or use another model.",
+	fixes: RETRY_FIXES,
+};
+
+const TOO_SLOW: FailureCardSpec = {
+	title: "The provider took too long to answer",
+	body: "Nothing was lost. Try again, or use another model.",
+	fixes: RETRY_FIXES,
+};
+
+/** Codes whose fix the card can name. The rest show the engine's sentence. */
+const FAILURE_CARDS: Record<string, FailureCardSpec> = {
+	auth_failed: {
+		title: "The provider refused your key",
+		body: "Nothing was lost. Enter a new key and your message is sent again.",
+		fixes: KEY_FIXES,
+	},
+	missing_api_key: {
+		title: "There is no key for this model yet",
+		body: "Nothing was lost. Enter the key and your message is sent.",
+		fixes: KEY_FIXES,
+	},
+	invalid_api_key: {
+		title: "The saved key can't be used",
+		body: "It has a character that can't be sent to a server. Copy the key again, enter it here, and your message is sent.",
+		fixes: KEY_FIXES,
+	},
+	not_found: {
+		title: "The provider doesn't have this model",
+		body: "Nothing was lost. Pick another model and your message is sent again.",
+		fixes: ["model", "retry"],
+	},
+	model_unresolved: {
+		title: "The model server has no model ready",
+		body: "Nothing was lost. Start the model server and try again, or use another model.",
+		fixes: RETRY_FIXES,
+	},
+	insufficient_credits: {
+		title: "There is no credit left with the provider",
+		body: "Nothing was lost. Use another model, or add credit with the provider and try again.",
+		fixes: ["model", "retry"],
+	},
+	quota_exhausted: {
+		title: "Your quota with the provider is used up",
+		body: "Nothing was lost. Use another model, or raise the quota with the provider and try again.",
+		fixes: ["model", "retry"],
+	},
+	connection_error: {
+		title: "The model server doesn't answer",
+		body: "Nothing was lost. Check that it is on, then try again, or use another model.",
+		fixes: RETRY_FIXES,
+	},
+	timeout: TOO_SLOW,
+	gateway_timeout: TOO_SLOW,
+	stream_stalled: TOO_SLOW,
+	server_error: BUSY_PROVIDER,
+	bad_gateway: BUSY_PROVIDER,
+	service_unavailable: BUSY_PROVIDER,
+	provider_unavailable: BUSY_PROVIDER,
+	overloaded: BUSY_PROVIDER,
+	rate_limited: {
+		title: "Too many requests to the provider",
+		body: "Nothing was lost. Wait a moment and try again, or use another model.",
+		fixes: RETRY_FIXES,
+	},
+	forbidden: { title: "The provider refused access", body: "", fixes: ["model", "retry"] },
+	template_error: { title: "This model can't read this conversation", body: "", fixes: ["model"] },
+	context_overflow: { title: "This turn is too long for the model", body: "", fixes: ["model"] },
+	context_length_exceeded: { title: "The conversation is too long for the model", body: "", fixes: RETRY_FIXES },
+	output_cap_thinking: { title: "The model ran out of room to answer", body: "", fixes: ["model", "retry"] },
+};
+FAILURE_CARDS.api_key_rejected = FAILURE_CARDS.auth_failed;
+
+/**
+ * What the card says for a failed turn, and the buttons it has.
+ *
+ * *detail* is the engine's own sentence: the text for a code without copy of
+ * its own. *hasModel* is false on a computer with no model yet, where adding
+ * one is the only fix. *elsewhere* names the computer a chat on another one
+ * runs on: its keys and models are set up over there. *host* is the server the
+ * call went to, when the engine said.
+ */
+export function failureCard(
+	code: string,
+	detail: string,
+	{ hasModel, elsewhere, host = "" }: { hasModel: boolean; elsewhere: string | null; host?: string },
+): FailureCardSpec {
+	if (!hasModel && elsewhere === null) {
+		return {
+			title: "There is no model yet",
+			body: "Nothing was lost. Add a model and your message is sent.",
+			fixes: ["add"],
+		};
+	}
+	const known = FAILURE_CARDS[code];
+	if (known === undefined) {
+		return { title: TURN_ERROR_COPY[code]?.title ?? "The turn failed", body: detail, fixes: RETRY_FIXES };
+	}
+	if (elsewhere !== null && known.fixes[0] === "key") {
+		return {
+			title: known.title,
+			body: `Nothing was lost. Enter the key on ${elsewhere}, then try again, or use another model.`,
+			fixes: RETRY_FIXES,
+		};
+	}
+	const title = code === "connection_error" && host !== "" ? `${host} doesn't answer` : known.title;
+	return { ...known, title, body: known.body || detail };
+}
+
+/** A button's label. */
+export function fixLabel(fix: FailureFix, code: string): string {
+	if (fix === "key") return "Enter a new key";
+	if (fix === "add") return "Add a model";
+	if (fix === "retry") return "Try again";
+	return code === "not_found" ? "Pick another model" : "Use another model";
+}
 
 /** The copy written for this code, or null when the table has none. */
 export function namedTurnFailureCopy(errorCode: string): NoticeSpec | null {

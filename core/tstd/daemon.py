@@ -511,6 +511,7 @@ from .protocol import (
     RestoreJob,
     RestoreLastGoodConfig,
     Resume,
+    RetryTurn,
     ReviewPlan,
     RevokeFolderTrust,
     RevokePolicyRule,
@@ -593,6 +594,7 @@ from .protocol import (
     TrustedFolder,
     TrustWorkspaceConfig,
     TurnComplete,
+    TurnRetried,
     UsageExported,
     UsageReport,
     UsageRollup,
@@ -885,6 +887,16 @@ _BRANCH_REFUSALS: dict[str, str] = {
     ),
 }
 
+# Why the failed last turn was not run again (``retry_turn``, TD-5530).
+_RETRY_REFUSALS: dict[str, str] = {
+    "turn_in_progress": "This chat is already running a turn.",
+    "retry_unsupported": (
+        "Grok Build keeps its own copy of this chat and cannot run a message again. "
+        "Send the message again."
+    ),
+    "nothing_to_retry": "The last message in this chat did not fail, so there is nothing to retry.",
+}
+
 
 def _window_says(window: Sequence[DaemonEvent], event: DaemonEvent) -> bool:
     """Whether the newest *window* event of *event*'s type says what *event* says.
@@ -915,6 +927,24 @@ def _folder_busy_refusal(session: Session, msg_type: str, **extra: Any) -> str |
         session_id=session.id,
         in_reply_to=msg_type,
         **extra,
+    )
+
+
+async def _missing_folder_refusal(session: Session, msg_type: str) -> str | None:
+    """``workspace_missing`` when the chat's folder was moved or deleted (ERRORS-02).
+
+    A turn would recreate the old path and write into an empty ghost.
+    """
+    folder = session.workspace_path
+    if not folder or await asyncio.to_thread(Path(folder).is_dir):
+        return None
+    return build_error(
+        "workspace_missing",
+        f"This chat's folder is gone: {folder}. "
+        "If it moved, use Move in the chat's menu in the sidebar to point "
+        "it at the new place. The message was not sent.",
+        session_id=session.id,
+        in_reply_to=msg_type,
     )
 
 
@@ -1012,6 +1042,7 @@ _TURN_STARTS = (
     SubmitLineComments,
     SendQueued,
     ForkFrom,
+    RetryTurn,
     RunGrokCommand,
     ApproveGrokPlan,
     StartAutonomy,
@@ -4742,7 +4773,7 @@ class Daemon:
                 self._turn_entries.setdefault(session_id, set()).add(ran.preset)
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
-        elif isinstance(event, UserTurn):
+        elif isinstance(event, UserTurn | TurnRetried):
             # A turn is use: the rail's newest-first order, quick entry and
             # `tst run --continue` all read updated_at as "used last", and a
             # turn changes no state (TD-5111).
@@ -5079,19 +5110,8 @@ class Daemon:
                     session_id=msg.session_id,
                     in_reply_to=msg.type,
                 )
-            # ERRORS-02: the chat's folder was moved or deleted. A turn
-            # would recreate the old path and write into an empty ghost.
-            if found.workspace_path and not await asyncio.to_thread(
-                Path(found.workspace_path).is_dir
-            ):
-                return build_error(
-                    "workspace_missing",
-                    f"This chat's folder is gone: {found.workspace_path}. "
-                    "If it moved, use Move in the chat's menu in the sidebar to point "
-                    "it at the new place. The message was not sent.",
-                    session_id=msg.session_id,
-                    in_reply_to=msg.type,
-                )
+            if (gone := await _missing_folder_refusal(found, msg.type)) is not None:
+                return gone
             # TD-5161: a restore or worktree close is rewriting the folder;
             # a turn started now would write into it (or into a folder
             # about to be deleted).
@@ -5291,6 +5311,9 @@ class Daemon:
                 )
             await found.event_log.add(result)
             return None
+
+        if isinstance(msg, RetryTurn):
+            return await self._handle_retry_turn(msg)
 
         if isinstance(msg, ExtractAttachment):
             found = self.session_registry.get(msg.session_id)
@@ -6889,7 +6912,9 @@ class Daemon:
         tier = sess.router.active_tier if sess.router is not None else "brain"
         began: float | None = None
         for event in sess.event_log.all_events:
-            if isinstance(event, UserTurn) and event.steer is None:
+            if isinstance(event, TurnRetried) or (
+                isinstance(event, UserTurn) and event.steer is None
+            ):
                 began = event.ts or 0.0
             elif began is not None:
                 began = min(began, event.ts or 0.0)  # the clock can be set back in a turn
@@ -6980,6 +7005,40 @@ class Daemon:
             )
         log.info(
             "held message sent" if isinstance(msg, SendQueued) else "held message removed",
+            extra={"extra_fields": {"session_id": msg.session_id}},
+        )
+        return None
+
+    async def _handle_retry_turn(self, msg: RetryTurn) -> str | None:
+        """Run the failed last turn again (TD-5530). ``turn_retried`` is the answer.
+
+        The same refusals as a new message, then the ones of
+        :meth:`Session.retry_turn`.
+        """
+        found = self.session_registry.get(msg.session_id)
+        if found is None:
+            return build_error(
+                "session_not_found", f"Session {msg.session_id!r} not found", in_reply_to=msg.type
+            )
+        runner = self.session_registry.get_runner(msg.session_id)
+        if found.state in TERMINAL_STATES or runner is None or not runner.is_running:
+            return build_error(
+                "session_not_running",
+                f"This session is {found.state} and can no longer run turns. "
+                "Start a new session and send the message there.",
+                session_id=msg.session_id,
+                in_reply_to=msg.type,
+            )
+        if (gone := await _missing_folder_refusal(found, msg.type)) is not None:
+            return gone
+        if (busy := _folder_busy_refusal(found, msg.type)) is not None:
+            return busy
+        if (code := found.retry_turn()) is not None:
+            return build_error(
+                code, _RETRY_REFUSALS[code], session_id=msg.session_id, in_reply_to=msg.type
+            )
+        log.info(
+            "failed turn runs again",
             extra={"extra_fields": {"session_id": msg.session_id}},
         )
         return None

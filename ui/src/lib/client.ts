@@ -85,6 +85,8 @@ const KNOWN_EVENT_TYPES = new Set([
   "cost_update",
   "boundary_update",
   "turn_complete",
+  "turn_retried", // TD-5530
+  "provider_retry", // TD-5530
   "tier_state",
   "context_compacted",
   "context_usage",
