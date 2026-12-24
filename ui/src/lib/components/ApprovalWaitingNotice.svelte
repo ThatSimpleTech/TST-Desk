@@ -17,8 +17,11 @@
 
 	let shown = $derived(modal.open && pending.length > 0);
 	let strip: HTMLElement | undefined = $state();
+	/** Counts the window's changes of size: the strip is measured again. */
+	let resized = $state(0);
 
 	$effect(() => {
+		void resized;
 		const height = shown && onePane() ? (strip?.offsetHeight ?? 0) : 0;
 		document.documentElement.style.setProperty('--notice-clear', `${height}px`);
 		return () => document.documentElement.style.removeProperty('--notice-clear');
@@ -33,6 +36,8 @@
 		if (card !== undefined) focusApprovalCard(card);
 	}
 </script>
+
+<svelte:window onresize={() => (resized += 1)} />
 
 <!-- Always mounted: a live region that appears with its text is often not
      read. Some screen readers treat what is outside an open aria-modal

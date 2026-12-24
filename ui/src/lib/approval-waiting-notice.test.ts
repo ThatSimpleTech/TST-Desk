@@ -86,6 +86,25 @@ describe("the approval-waiting notice", () => {
     card.remove();
   });
 
+  it("keeps its room when the phone is turned", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    pending.push({ sessionId: "s1", toolCallId: "tc-1" } as (typeof pending)[number]);
+    const dialog = document.createElement("div");
+    dialog.setAttribute("aria-modal", "true");
+    document.body.appendChild(dialog);
+    const strip = target.querySelector(".notice") as HTMLElement;
+    let height = 48;
+    Object.defineProperty(strip, "offsetHeight", { get: () => height });
+    await settle();
+    const room = () => document.documentElement.style.getPropertyValue("--notice-clear");
+    expect(room()).toBe("48px");
+    height = 30;
+    window.dispatchEvent(new Event("resize"));
+    flushSync();
+    expect(room()).toBe("30px");
+    vi.unstubAllGlobals();
+  });
+
   it("says nothing over a modal when no card waits", async () => {
     const dialog = document.createElement("div");
     dialog.setAttribute("aria-modal", "true");
