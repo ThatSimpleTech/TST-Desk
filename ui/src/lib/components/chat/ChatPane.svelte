@@ -45,6 +45,7 @@
 	import Composer from "./Composer.svelte";
 	import MessageList from "./MessageList.svelte";
 	import BackgroundHost from "../backgrounds/BackgroundHost.svelte";
+	import { setChatShown } from "../../backgrounds/store.svelte.js";
 	import HeldMessages from "./HeldMessages.svelte";
 	import QueuedMessages from "./QueuedMessages.svelte";
 	import FolderTrustCard from "../FolderTrustCard.svelte";
@@ -109,6 +110,14 @@
 	const boundWorktree = $derived(
 		sessions.rows.find((r) => r.sessionId === chat.sessionId)?.worktree ?? null,
 	);
+
+	// The background belongs to the start screen and goes when messages take
+	// its place (TD-5531). A chat still on its way changes nothing yet: from
+	// one chat to the next the background would flash up in between.
+	$effect(() => {
+		if (!isChatOpening(chat.sessionId)) setChatShown(chat.messages.length > 0);
+	});
+	$effect(() => () => setChatShown(false));
 
 	// Working-line clock (TD-1713): ticks only while a first-token wait is in
 	// flight, so the verb rotation and elapsed readout cost nothing at rest.
@@ -192,7 +201,7 @@
 
 <div class="chat-pane">
 	<!-- The picked background's chat-pane layer (TD-5202): Classic's header
-	     light and dust (TD-1750), the veil behind the text, click ripples. -->
+	     light and dust (TD-1750), click ripples. -->
 	<BackgroundHost layer="chat" />
 	<div class="column">
 		{#if isChatOpening(chat.sessionId)}

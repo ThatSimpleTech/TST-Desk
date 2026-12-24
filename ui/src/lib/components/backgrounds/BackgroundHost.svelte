@@ -9,8 +9,9 @@
 	// listeners go with it, and nothing reloads.
 	//
 	// Off renders nothing at all here, so it costs nothing: no canvas, no
-	// listener, no frame.
-	import { animates, ripplesLive } from "../../backgrounds/prefs";
+	// listener, no frame. Neither does a window with a chat's messages on
+	// screen, unless "Also behind chats" is on (TD-5531).
+	import { animates, ripplesLive, shows } from "../../backgrounds/prefs";
 	import { background } from "../../backgrounds/store.svelte.js";
 	import ClassicChatLayer from "./ClassicChatLayer.svelte";
 	import RippleLayer from "./RippleLayer.svelte";
@@ -26,7 +27,9 @@
 	const veilColour = $derived(veil === null ? null : veilFill(veil, background.strength));
 </script>
 
-{#if layer === "window"}
+{#if !shows(background)}
+	<!-- a chat: the plain ground -->
+{:else if layer === "window"}
 	{#if WindowLayer}
 		<WindowLayer {animate} fill="window" />
 	{/if}

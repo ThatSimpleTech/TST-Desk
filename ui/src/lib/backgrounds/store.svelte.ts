@@ -1,6 +1,7 @@
 // The background preference for this window (TD-5202): which background,
-// whether it moves, whether clicks ripple and how strongly the veil quiets
-// it, plus the OS reduced-motion answer that overrides both toggles.
+// whether it moves, whether clicks ripple, whether it stays behind a chat and
+// how strongly the veil quiets it, plus what the window adds to that: the OS
+// reduced-motion answer, and whether a chat is on screen.
 //
 // It is read at import time, not on mount, so the first frame already
 // paints the stored choice: someone who picked Off never sees Classic
@@ -9,6 +10,7 @@
 import { type BackgroundId } from "./catalog";
 import {
 	BACKGROUND_KEY,
+	BEHIND_CHATS_KEY,
 	LAST_ON_KEY,
 	MOTION_KEY,
 	RIPPLES_KEY,
@@ -39,6 +41,7 @@ function hostWindow(): Window | undefined {
 export const background: BackgroundLive = $state({
 	...readPrefs(deviceStorage()),
 	reducedMotion: reduceQuery(hostWindow())?.matches ?? false,
+	chatShown: false,
 });
 
 /** What the palette's toggle turns back on from Off. Kept here as well as
@@ -52,6 +55,7 @@ export function loadBackground(): void {
 	background.id = prefs.id;
 	background.motion = prefs.motion;
 	background.ripples = prefs.ripples;
+	background.behindChats = prefs.behindChats;
 	background.strength = prefs.strength;
 	lastOn = prefs.id !== "off" ? prefs.id : readLastOn(store);
 }
@@ -82,6 +86,16 @@ export function setBackgroundRipples(on: boolean): void {
 	writeItem(deviceStorage(), RIPPLES_KEY, flagValue(on));
 }
 
+export function setBackgroundBehindChats(on: boolean): void {
+	background.behindChats = on;
+	writeItem(deviceStorage(), BEHIND_CHATS_KEY, flagValue(on));
+}
+
+/** The chat pane says whether it has messages on screen. */
+export function setChatShown(shown: boolean): void {
+	background.chatShown = shown;
+}
+
 /** Subtle or Vivid veil behind the panes; Off and Classic have none to change. */
 export function setBackgroundStrength(strength: BackgroundStrength): void {
 	background.strength = strength;
@@ -103,7 +117,7 @@ export function startBackground(win: Window | undefined = hostWindow()): () => v
 		};
 		const onStorage = (event: StorageEvent): void => {
 			// Every background key starts with this one: the choice, Motion,
-			// Click ripples, Strength and the last one on.
+			// Click ripples, Also behind chats, Strength and the last one on.
 			if (event.key === null || event.key.startsWith(BACKGROUND_KEY)) loadBackground();
 		};
 		onReduce();

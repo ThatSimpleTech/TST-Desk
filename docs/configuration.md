@@ -4639,13 +4639,16 @@ about a second, without waiting for the agent's next action. Wayland has no real
 of screenshots, and a grab also hides it, so it cannot appear in the frame. This
 is not a second hardware pointer.
 
-**Background**, **Strength**, **Motion** and **Click ripples** (TD-5202) are not keys in this file either.
+**Background**, **Strength**, **Also behind chats**, **Motion** and **Click ripples** (TD-5202, TD-5531) are not keys in this file either.
 Settings → Appearance keeps them per device, like the theme, in the window's local storage:
 a phone and a computer on one daemon each keep their own. Background is Off (the plain
 ground, nothing drawn), Classic (the default: the orbit halo, the header light and the
 dust), Galaxy, Deep space, Aurora, Constellations or Fireflies; the command palette's
-**Toggle background** switches it off and back. Motion off holds a still frame of the same
-background, and Click ripples turns the ring of light from a click in the chat off on its
+**Toggle background** switches it off and back. The background shows on the start screen and
+on the other screens without a chat; behind a chat's messages the page is plain, which also
+saves the drawing work while a chat is open. **Also behind chats** (off by default) keeps it,
+and the click ripples, there too. Motion off holds a still frame of the same
+background, and Click ripples turns the ring of light from a click in the chat pane off on its
 own. When the system asks for reduced motion, backgrounds hold still and clicks do not
 ripple, whatever the switches say. While another window has the focus (a click into a
 preview inside the app does not count), the background holds its last frame and draws nothing new, then carries on from there when you come back;
