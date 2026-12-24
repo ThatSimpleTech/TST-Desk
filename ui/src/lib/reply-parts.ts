@@ -47,7 +47,7 @@ function folds(block: ToolBlock, rowComplete: boolean): boolean {
 }
 
 function quietTodo(note: TodoNote): boolean {
-	return note.kind !== "paused" && note.kind !== "goal_changed";
+	return note.kind !== "paused" && note.kind !== "goal_changed" && !note.byApp;
 }
 
 function quietGoal(note: GoalNote): boolean {

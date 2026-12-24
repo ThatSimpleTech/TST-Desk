@@ -15,7 +15,7 @@ import pytest
 
 from tests.test_dispatch import make_config
 from tests.test_turn_outcome import _exits
-from tstd.config import LoopConfig, LoopEnforcement
+from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement
 from tstd.daemon import Daemon, _job_entry
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ApprovalRequest
@@ -55,6 +55,8 @@ async def _run(
     deliver_to: DeliverTo = "window",
     rules: str = "",
     checks: list[Script] | None = None,
+    instruction: str = "Send the report",
+    review_rounds: int = DEFAULT_REVIEW_ROUNDS,
 ) -> tuple[Daemon, Path]:
     data, work = tmp_path / "data", tmp_path / "ws"
     data.mkdir()
@@ -64,7 +66,7 @@ async def _run(
     job = Job(
         id="report",
         workspace=str(work),
-        instruction="Send the report",
+        instruction=instruction,
         cadence="every 1 hour",
         next_run="2026-08-21T17:45:00+00:00",
         deliver_to=deliver_to,
@@ -74,7 +76,8 @@ async def _run(
     # The first two answers are the brain's; the worker model takes over after.
     said = {"test-brain": script, "test-worker": checks or []}
     daemon = Daemon(data_dir=data, provider=MockProvider(sequences=said))
-    daemon.config = make_config()
+    loop = LoopConfig(review_rounds=review_rounds)
+    daemon.config = make_config().model_copy(update={"loop": loop})
     daemon.skip_all_approvals = checks is not None
     try:
         await asyncio.wait_for(daemon.run_due_jobs(NOW), timeout=20)
@@ -150,6 +153,62 @@ async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
         assert first.endswith("(exited with code 3)") and reply.startswith("It is right.")
         ((_, told),) = daemon._scheduler_deliver.records
         assert told.startswith(first) and told.count("Done, not checked") == 1
+    finally:
+        await daemon._shutdown()
+
+
+@pytest.mark.parametrize("left", ["check", "item"])
+async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, left: str) -> None:
+    """Nobody will look again, so the person is told, with everything still open."""
+    script = [_list("completed"), _say("It is right.")]
+    after = [_list("in_progress")] if left == "item" else []
+    checks = [_exits(3), _exits(0), *after, *[_say("I sent it.")] * 3]
+    daemon, data = await _run(tmp_path, script, checks=checks, review_rounds=1)
+    try:
+        job, (run,) = _stored(data), list_runs(data, "report")
+        assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
+        assert (run.status, run.outcome) == ("ok", "needs_you")
+        first = (job.last_summary or "").split("\n", 1)[0]
+        assert first.startswith("Needs you: not done: Send it" if after else "Needs you: ")
+        assert "has not passed: " in first and "(exited with code 3)" in first
+        ((_, told),) = daemon._scheduler_deliver.records
+        assert told.startswith(first)
+        rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+        assert [row["attention"] for row in rows] == ["needs_you"]
+    finally:
+        await daemon._shutdown()
+
+
+def _edit(n: int) -> Script:
+    page = {"path": "report.html", "content": f"v{n}"}
+    return Script(kind="tool_call", tool_name="fs_write", tool_arguments=json.dumps(page))
+
+
+@pytest.mark.goal_gate
+async def test_the_goal_the_app_writes_is_the_jobs_own_text(tmp_path: Path) -> None:
+    """TD-5524: a scheduled job whose model never writes a goal does its work."""
+    checks = [*[_edit(n) for n in range(2, 6)], *[_say("I sent it.")] * 6]
+    daemon, data = await _run(tmp_path, [_edit(0), _edit(1)], checks=checks)
+    try:
+        job = _stored(data)
+        session = daemon.session_registry.get(job.last_session_id or "")
+        assert session is not None and session.work_goal is not None
+        assert session.work_goal.request == "Send the report"
+        assert (tmp_path / "ws" / "report.html").read_text() == "v5"
+        assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
+    finally:
+        await daemon._shutdown()
+
+
+@pytest.mark.goal_gate
+async def test_a_job_that_says_nothing_to_do_needs_you(tmp_path: Path) -> None:
+    checks = [_edit(n) for n in range(2, 60)]
+    daemon, data = await _run(tmp_path, [_edit(0), _edit(1)], checks=checks, instruction="continue")
+    try:
+        assert _stored(data).last_outcome == "needs_you"
+        ((_, told),) = daemon._scheduler_deliver.records
+        assert told.startswith("Needs you: no goal: ") and "no message says what to do" in told
+        assert not (tmp_path / "ws" / "report.html").exists()
     finally:
         await daemon._shutdown()
 

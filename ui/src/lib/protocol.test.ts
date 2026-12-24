@@ -1163,6 +1163,9 @@ describe("Daemon event fixtures match TypeScript types", () => {
     const changed = fixtures.todo_loop_goal_changed as TodoLoop;
     expect(changed.kind).toBe("goal_changed");
     expect(changed.goal?.check).toBe("pytest tests/test_dates.py, then the full suite");
+    expect(changed.by_app).toBe(false);
+    const byApp = fixtures.todo_loop_goal_by_app as TodoLoop;
+    expect([byApp.kind, byApp.by_app]).toEqual(["goal_set", true]);
   });
 
   it("todo_loop (TD-5459)", () => {
@@ -1664,7 +1667,7 @@ describe("All fixtures have required shape", () => {
       "tool_result_truncated", "tool_result_diff", "tool_result_read_only", "tool_result_denied",
       "shell_output", "tool_progress", "approval_request", "approval_request_always_allow", "question_request", "question_answered", "plan_review", "plan_reviewed", "plan_reviewed_rejected", "plan_pinned", "decision_logged",
       "checkpoint_notice", "verify_result", "cost_update", "boundary_update", "boundary_update_config_trust", "turn_complete", "turn_retried", "provider_retry",
-      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "todo_loop", "todo_loop_goal_changed", "goal_check", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
+      "tier_state", "tier_state_plan", "tier_state_ultracode", "context_compacted", "context_compacted_manual", "context_compacted_inflight_trim", "context_compacted_clear_stale", "context_compacted_size_refusal", "context_compacted_fold", "context_usage", "task_list", "todo_loop", "todo_loop_goal_changed", "todo_loop_goal_by_app", "goal_check", "shell_jobs", "stop_check", "session_goal", "worktree_state", "worktree_state_closed", "session_list_worktree", "steering_reloaded", "rule_activated", "tier_switched",
       "model_fallback", "context_usage_fallback", "tier_state_fallback",
       "instruction_stack", "instruction_files", "command_list", "context_pins", "session_search_results", "memory_files", "charter", "autonomy_start", "autonomy_summary", "memory_proposal", "steering_proposal", "steering_decision", "session_list", "policy_rules", "error",
       "error_with_session", "setup_state", "api_key_validated", "endpoint_models", "local_servers", "model_tested",

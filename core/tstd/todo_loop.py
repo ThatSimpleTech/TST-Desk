@@ -258,6 +258,9 @@ class TurnTodoLoop:
         # The round that ended the turn had no clear result: the job is not
         # called checked under a line that says so.
         self.round_unchecked = False
+        # The turn ended in the last round ``review_rounds`` allows: nobody
+        # looks again, so what is left needs the person (TD-5521).
+        self.at_limit = False
 
     def active(self) -> bool:
         """False for ``off``, plan mode, unattended runs and delegate children."""
@@ -371,7 +374,11 @@ class TurnTodoLoop:
         return None
 
     async def at_turn_end(self, messages: list[ChatMessage]) -> TodoEnd:
-        """The model ended the turn: send it back, start a review, pause, or end."""
+        """The model ended the turn: send it back, start a review, pause, or end.
+
+        Two stops in a row with items open pause the turn, except in the last
+        round allowed: there the job ends, and says that it needs the person.
+        """
         items = self.session.task_list
         if not self.active() or self.mode == "remind" or not self.touched or not items:
             return "end"
@@ -385,12 +392,16 @@ class TurnTodoLoop:
             await self._note(messages, self.texts.end_check)
             await self._event("review_started")
             return "retry"
+        self.at_limit = self.review_round >= self.review_rounds > 0
         if open_items(items):
             if self.sent_back and self.calls_since_end == 0:
-                return "pause"
+                if not self.at_limit:
+                    return "pause"
+                await self._event("review_limit")
+                return "end"
             await self.send_back(messages)
             return "retry"
-        if self.review_round and self.round_edits and self.review_round >= self.review_rounds > 0:
+        if self.at_limit and self.round_edits:
             await self._event("review_limit")
             return "end"
         if self.review_round == 0 or self.round_edits:

@@ -9,7 +9,10 @@ closer to the stated goal, at top quality? On top of the todo loop
   is_change``) comes back unrun until the session holds a goal: the
   user's request in the model's words, what top quality means, and how it
   will be checked. The model writes it with ``task_list``; it heads the
-  list and rides with it at the end of every request.
+  list and rides with it at the end of every request. A model that goes on
+  without one is offered ``task_list`` alone for one request; when that
+  brings none, the app writes it from the user's own message
+  (TD-5524, :mod:`tstd.app_goal`), and the work goes on.
 - **Each changing step is asked** (``loop.goal_check: per_change``).
   After a batch in which a change ran and its result came back, a note
   asks: closer, not closer or not sure, and why, resting on something seen
@@ -60,15 +63,18 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
+from pydantic import ValidationError
+
 from .after_write import WRITE_TOOLS
+from .app_goal import app_goal
 from .config import GoalCheckMode, LoopEnforcement, LoopReview
 from .file_rewind import apply_rewind, plan_rewind
 from .file_rewind_log import RewindError
 from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
-from .provider import ChatMessage
+from .provider import ChatMessage, ToolDefinition
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
-from .task_list import next_open, set_task_list
+from .task_list import goal_from_call, next_open, note_goal_change, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
 from .verdict import NOT_FAILED_TO, SIGNS
@@ -87,10 +93,6 @@ GATE_CODE = "goal_gate"
 
 #: How many times a reply that does not answer is asked again.
 MAX_ASKS = 2
-
-#: How many replies in a turn may come back for want of a goal (TD-5524). The
-#: next one that still has none ends the turn, and the person is told.
-GOAL_REFUSALS = 3
 
 #: The longest ``undo_note`` a ``goal_check`` event carries.
 _UNDO_NOTE_CHARS = 300
@@ -113,6 +115,24 @@ PUNCH_NO_GOAL = (
     "it will be checked) and your todo list: first every concrete thing the user's message "
     "names, each as its own item with its check (each deliverable, detail and placement), then "
     "your own steps. " + PUNCH_CHECK_GUIDE + " Then make this call again."
+)
+
+#: After ``NO_GOAL`` the second time (TD-5524).
+LIST_ONLY = (
+    "The next request offers only task_list, so write the goal there. Every other tool comes "
+    "back right after."
+)
+
+#: The model answered in words where a goal was asked for.
+STILL_NO_GOAL = (
+    f"{NOTE_PREFIX} The goal is still not written, so nothing you tried has run. {LIST_ONLY}"
+)
+
+#: What the model is told of the goal the app wrote for it.
+APP_WROTE = (
+    NOTE_PREFIX + " You wrote no goal, so the app wrote it from the user's message. Goal: "
+    "{goal.request} Top quality means: {goal.quality} Check: {goal.check} You may rewrite it "
+    "with task_list. Every tool is back: go on with the work, or say what you need from the user."
 )
 
 UNDONE = (
@@ -282,8 +302,23 @@ def _with_note(item: TaskListItem, text: str) -> TaskListItem:
 
 
 def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
-    """True when the batch writes a goal: its changes may run with it."""
-    return any(name == "task_list" and arguments.get("goal") for name, arguments in calls)
+    """True when the batch writes a goal: its changes may run with it.
+
+    A goal ``task_list`` cannot save is none (TD-5524), nor is one with no
+    items: an empty list clears the goal.
+    """
+    return any(
+        name == "task_list" and arguments.get("tasks") and _is_goal(arguments.get("goal"))
+        for name, arguments in calls
+    )
+
+
+def _is_goal(goal: Any) -> bool:
+    try:
+        goal_from_call(goal)
+    except (ValidationError, KeyError, TypeError):
+        return False
+    return True
 
 
 class TurnGoalSteps:
@@ -297,6 +332,7 @@ class TurnGoalSteps:
         goal_check: GoalCheckMode = "per_item",
         *,
         review: LoopReview = "punch_list",
+        asked: str = "",
     ) -> None:
         self.session = session
         self._no_goal = NO_GOAL if review == "basic" else PUNCH_NO_GOAL
@@ -319,6 +355,14 @@ class TurnGoalSteps:
         self.goalless_edits = 0
         self._goalless_replies = 0
         self._goalless_now = False
+        # The message that started the job: the app's goal is made of its words.
+        self._asked = asked
+        # The next request offers ``task_list`` alone; then the reply to it is
+        # being read, and a goal it does not write the app does.
+        self._only_list = False
+        self._last_chance = False
+        #: No message says what to do, so not even the app could write a goal.
+        self.gave_up_on_goal = False
         self.acted = False
         self.undone_this_reply = False
         self.needs_check = False
@@ -384,6 +428,11 @@ class TurnGoalSteps:
         self.unanswered = False
         self.acted = False
         self.undone_this_reply = False
+        self._last_chance, self._only_list = self._only_list, False
+        goalless = self._last_chance and self.session.work_goal is None
+        if goalless and self.active() and not sets_goal(calls):
+            # Before the gate reads the reply's calls, so that they run.
+            await self._write_goal(messages)
         if not self.active() or not self.asks_steps or self.pending is None:
             return
         scope = self.pending
@@ -456,7 +505,9 @@ class TurnGoalSteps:
             self.goalless_calls += 1
             self.goalless_edits += name in EDIT_TOOLS
             self._goalless_now = True
-            return self._no_goal
+            if self._goalless_replies == 0 or self.gave_up_on_goal:
+                return self._no_goal
+            return f"{self._no_goal} {LIST_ONLY}"
         if self.undone_this_reply:
             return UNDONE
         if self.needs_check and name in EDIT_TOOLS:
@@ -468,16 +519,44 @@ class TurnGoalSteps:
         """Changes came back for want of a goal, and none has been written since."""
         return self.goalless_calls > 0 and self.session.work_goal is None
 
-    @property
-    def gave_up_on_goal(self) -> bool:
-        """The model was asked :data:`GOAL_REFUSALS` times and still wrote no goal (TD-5524)."""
-        return self.goalless and self._goalless_replies > GOAL_REFUSALS
+    def offered(self, tools: list[ToolDefinition] | None) -> list[ToolDefinition] | None:
+        """*tools*, or ``task_list`` alone once the goal was asked for twice (TD-5524).
+
+        Then writing the goal is the one thing the model can do. A tool is not
+        forced: not every provider takes a forced choice.
+        """
+        if tools is None or not self._only_list or not self.active():
+            return tools
+        alone = [t for t in tools if t.function is not None and t.function.name == "task_list"]
+        return alone or tools
+
+    async def _write_goal(self, messages: Sequence[ChatMessage]) -> None:
+        """Write the goal in the person's words, or give up when no message has any."""
+        session = self.session
+        goal = app_goal(self._asked, messages, session.event_log.all_events)
+        if goal is None:
+            self.gave_up_on_goal = True
+            return
+        await set_task_list(session, session.task_list, goal)
+        await note_goal_change(session, None, goal, by_app=True)
+        self._goal_written()
+        # A reply in plain text does not end the turn: the work is still to do.
+        self.acted = True
+        self._held.append(APP_WROTE.format(goal=goal))
+
+    def _goal_written(self) -> None:
+        """There is a goal: a later one that goes missing is asked for from the start."""
+        self.goalless_calls = 0
+        self.goalless_edits = 0
+        self._goalless_replies = 0
 
     def before_batch(self) -> None:
         """Mark where the batch starts in the log, and the list before it."""
         # Counted by reply: one reply's five edits are one time it was told.
-        self._goalless_replies += self._goalless_now
-        self._goalless_now = False
+        if self._goalless_now:
+            self._goalless_now = False
+            self._goalless_replies += 1
+            self._only_list = self._goalless_replies > 1
         # A checkpoint records the log's seq when it commits, which can be
         # this one: the rewind takes commits after its seq, so start one back.
         # The previous step's commits all sit at or before it.
@@ -491,10 +570,17 @@ class TurnGoalSteps:
         results: Sequence[ToolResult],
     ) -> None:
         """Ask about the step when a change ran, or about items newly marked done."""
-        if not self.active() or not self.asks_steps:
+        active = self.active()
+        if self.session.work_goal is not None:
+            self._goal_written()
+        elif active and self._last_chance and not self.gave_up_on_goal:
+            # The list-only reply named a goal, and ``task_list`` did not save it.
+            await self._write_goal(messages)
+        if active:
+            await self._flush(messages)
+        if not active or not self.asks_steps:
             await self.preimages.end_batch(None)
             return
-        await self._flush(messages)
         ran = [
             (name, arguments, result)
             for (name, arguments), result in zip(calls, results, strict=False)
@@ -547,12 +633,20 @@ class TurnGoalSteps:
             await self._note(messages, self.question())
 
     async def at_turn_end(self, messages: list[ChatMessage]) -> Literal["end", "retry"]:
-        """The reply that ended the turn: ask again, or go on after acting on its answer."""
+        """The reply that ended the turn: ask again, or go on after acting on its answer.
+
+        Words after a call came back for want of a goal are not one (TD-5524):
+        the goal is asked for with nothing else on offer.
+        """
         if not self.active():
             await self.preimages.clear()
             return "end"
         await self.at_cut(messages)
         if self.unanswered or self.acted:
+            return "retry"
+        if self.goalless and not self.gave_up_on_goal:
+            self._only_list = True
+            await self._note(messages, STILL_NO_GOAL)
             return "retry"
         await self.preimages.clear()
         return "end"

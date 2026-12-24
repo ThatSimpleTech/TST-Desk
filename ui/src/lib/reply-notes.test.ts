@@ -80,6 +80,7 @@ describe("the loop's notes on a reply", () => {
     const parts = [
       text("Working."),
       todo("goal_changed"),
+      todo("goal_set", { byApp: true }),
       goal("Header", "the menu overlaps", { answer: "not_closer" }),
       goal("Footer", "no check ran", { answer: "not_sure" }),
       goal("", "the test broke", { scope: "step", answer: "not_closer" }),

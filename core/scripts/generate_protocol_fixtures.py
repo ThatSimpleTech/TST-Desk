@@ -14,6 +14,7 @@ from pathlib import Path
 # Add core to path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from tstd.app_goal import APP_CHECK, APP_QUALITY
 from tstd.audit_wire import AuditChainCheck, AuditFilters, AuditRow
 from tstd.config_editor_wire import ConfigEdit, ConfigField, ConfigModelDef, ConfigNode
 from tstd.peer_policy import FORWARDED_VERBS
@@ -1560,6 +1561,17 @@ FIXTURES = {
             quality="Every date test passes and no other test breaks",
             check="pytest tests/test_dates.py, then the full suite",
         ),
+        seq=19,
+    ),
+    "todo_loop_goal_by_app": TodoLoop(
+        session_id="sess-1",
+        kind="goal_set",
+        goal=WorkGoal(
+            request="Fix the dates before 1970",
+            quality=APP_QUALITY,
+            check=APP_CHECK,
+        ),
+        by_app=True,
         seq=19,
     ),
     "goal_check": GoalCheck(

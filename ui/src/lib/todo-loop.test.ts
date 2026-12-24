@@ -117,6 +117,12 @@ describe("wording", () => {
     expect(label("review_limit", { round: 5 })).toBe(
       "Review stopped at the limit of 5 rounds; the last round still changed files",
     );
+    expect(label("review_limit", { round: 5, open_items: 2, blocked_items: ["Deploy"] })).toBe(
+      "Review stopped at the limit of 5 rounds; 2 items still open; blocked: “Deploy”",
+    );
+    expect(label("review_limit", { round: 1, open_items: 1 })).toBe(
+      "Review stopped at the limit of 1 round; 1 item still open",
+    );
     expect(label("paused", { open_items: 1 })).toBe("Paused: the agent stopped twice with 1 item open");
   });
 
@@ -233,6 +239,17 @@ describe("the goal (TD-5466)", () => {
     expect(label({ scope: "item", item: "Footer", answer: "not_closer", reason: "misaligned" })).toBe(
       "“Footer” falls short, reopened: misaligned",
     );
+  });
+
+  it("says when the app wrote the goal, and from whose words (TD-5524)", () => {
+    const note = todoFromEvent(fixtures.todo_loop_goal_by_app as TodoLoop);
+    expect(note.byApp).toBe(true);
+    expect(todoLabel(note)).toBe(
+      "The agent wrote no goal, so the app wrote it from your message: Fix the dates before 1970",
+    );
+    // An older engine sends no such field: the goal is the agent's.
+    const { by_app: _, ...older } = fixtures.todo_loop_goal_by_app as TodoLoop;
+    expect(todoLabel(todoFromEvent(older as TodoLoop))).toBe("Goal set: Fix the dates before 1970");
   });
 
   it("shows a goal change, never silently", () => {

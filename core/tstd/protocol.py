@@ -3828,6 +3828,7 @@ class WorkGoal(BaseModel):
 
     ``request`` is the user's request in the model's words, ``quality`` what
     top quality means for this task, and ``check`` how it will be checked.
+    When the model writes none, ``request`` is the user's own words (TD-5524).
     """
 
     request: str = Field(min_length=1, max_length=600)
@@ -3877,11 +3878,14 @@ class TodoLoop(DaemonEvent):
     in it, or ``check`` has not passed, though another did.
     Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
-    ends although it changed the work. ``paused``: the model ended
+    ends although it changed the work, or although ``open_items`` are left
+    and the model stopped twice (TD-5521). ``paused``: the model ended
     twice in a row with items open and nothing done in between, so the
     turn waits for the user. ``goal_set`` and ``goal_changed`` (TD-5466):
     the model wrote its goal, or changed it, and ``goal`` is the new one,
-    so a goal never drifts out of the user's sight.
+    so a goal never drifts out of the user's sight. ``by_app`` (TD-5524,
+    additive) on a ``goal_set``: the model wrote none, so the app did, from
+    the user's own message.
 
     ``round_limit`` (TD-5522) is how many review rounds this turn may run, so
     a window can say "round 1 of up to 5"; 0 when nothing counts them.
@@ -3895,6 +3899,7 @@ class TodoLoop(DaemonEvent):
     open_items: int = Field(default=0, ge=0)
     next_item: str | None = Field(default=None, max_length=200)
     goal: WorkGoal | None = None
+    by_app: bool = False
     blocked_items: list[str] = Field(default_factory=list, max_length=50)
     check: str | None = Field(default=None, max_length=200)
 

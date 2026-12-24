@@ -145,6 +145,8 @@ export interface TodoNote {
   nextItem: string | null;
   /** The new goal on `goal_set` / `goal_changed` (TD-5466). */
   goal: WorkGoal | null;
+  /** The app wrote the goal, from the person's own message (TD-5524). */
+  byApp?: boolean;
   /** The items a review left blocked (TD-5520). */
   blocked?: string[];
   /** The check that still fails on `review_failed` (TD-5520). */

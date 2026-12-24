@@ -23423,9 +23423,17 @@ Each entry names the choice and the other option.
   error.
 - A turn is a job when it wrote a file, worked from a list, or was judged by a done-check. Other
   option: every turn. A question would then end as "Done, not checked", which is noise.
-- When the five review rounds are used up, the job ends with the outcome its checks give: one that
-  failed with nothing passed after it is "Needs you", an edit no check followed is "Done, not
-  checked".
+- When the review rounds are used up (five, unless `loop.review_rounds` says otherwise), a job with
+  an item open or blocked, or with a check that failed and has not passed since, is "Needs you" and
+  lists all of it. It ends there and does not pause, so the person gets the usual alert with the
+  whole list. The owner decided that. Other options: pause and wait, or end as "Done, not checked".
+- That is the one place where a failed check with a different pass after it is "Needs you". Before
+  the last round it is "Done, not checked", because a later round can still run it. After the last
+  round nothing will. A check that gave no result and never failed stays "Done, not checked", and
+  when the last round's fixes were followed by passing checks the job is judged as any other.
+- "Used up" means that the turn ends in the last round allowed, whether or not that round changed a
+  file. With `review_rounds: 0` they are never used up.
+- Handing a job that is stuck to a stronger model is not built. It is a question of its own.
 - A scheduled run that needs you keeps the status `ok` and carries the outcome beside it, and no
   retry is made: a second try would meet the same blocked step. Other option: record it as failed.
 - Whether its follow-on job starts is as it was. With the loop set to `enforce`, not when items
@@ -23465,9 +23473,24 @@ Each entry names the choice and the other option.
 
 ### TD-5524 — A model that never writes its goal does not leave a job that looks finished
 
-- The job ends and asks for the person, and the app does not write the goal itself. Other option:
-  fill it in from the message that started the job and say so in the chat. That is the owner's
-  call and is still open; the gate counts what it needs either way.
+- A goal is never skipped. The first reply with a change and no goal is told to write one. When the
+  next one has none either, one request offers only `task_list`. When that brings no goal, the app
+  writes it and the work goes on. The owner decided that the app may. Other option: end the job as
+  "Needs you", which is what happens now only when no message says what to do.
+- The one-tool request does not force a tool choice, since not every provider takes one. It has
+  another tool list than the requests around it, so where a provider caches the start of a request,
+  that one request is read in full.
+- The request is the person's own words, from the message that started the job, cut to the field's
+  600 characters. A bare go-ahead ("continue", "yes", "do it") names no work, so the last message
+  that does is taken. Quality and check are one fixed line each. No model is called and nothing is
+  made up about the task. Other option: have a model write the goal, which costs a call and can put
+  words in the person's mouth.
+- Go-aheads are known by a list of English and Spanish words, the app's two languages. In another
+  language a bare "continue" is taken as the request.
+- Words after a call came back count as going on without a goal. So a question whose command came
+  back costs two more requests than before; it still ends as no job.
+- The chat says that the app wrote the goal, in full ink, and the model may rewrite it. The to-do
+  list stays the model's: the app adds no items to it.
 - Commands that only look are a list of their own (`look_only.py`), apart from the permission list
   of read-only commands (TD-5103). Other option: add them to that list. That would also let them
   run without being asked about, which is a different question.

@@ -2321,6 +2321,7 @@
     "open_items": 2,
     "next_item": "Fix the date parser",
     "goal": null,
+    "by_app": false,
     "blocked_items": [],
     "check": null
   },
@@ -2338,6 +2339,25 @@
       "quality": "Every date test passes and no other test breaks",
       "check": "pytest tests/test_dates.py, then the full suite"
     },
+    "by_app": false,
+    "blocked_items": [],
+    "check": null
+  },
+  "todo_loop_goal_by_app": {
+    "type": "todo_loop",
+    "seq": 19,
+    "session_id": "sess-1",
+    "kind": "goal_set",
+    "round": 0,
+    "round_limit": 0,
+    "open_items": 0,
+    "next_item": null,
+    "goal": {
+      "request": "Fix the dates before 1970",
+      "quality": "Everything the request names is there and works.",
+      "check": "Run or open the result and compare it with the request, point by point."
+    },
+    "by_app": true,
     "blocked_items": [],
     "check": null
   },

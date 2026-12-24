@@ -3908,7 +3908,8 @@ export interface TaskListItem {
  *  changed it (TD-5122). The newest one is the list; empty clears it. */
 /** The goal the agent wrote for its work, heading its list (TD-5466). */
 export interface WorkGoal {
-  /** The user's request, in the agent's words. */
+  /** The user's request, in the agent's words, or in the user's own when the
+   *  app wrote it (TD-5524). */
   request: string;
   /** What top quality means for this task. */
   quality: string;
@@ -3950,6 +3951,9 @@ export interface TodoLoop extends DaemonEvent {
   next_item: string | null;
   /** The new goal, on `goal_set` and `goal_changed` (TD-5466). */
   goal?: WorkGoal | null;
+  /** On `goal_set`: the agent wrote no goal, so the app wrote it from the
+   *  user's own message (TD-5524). */
+  by_app?: boolean;
   /** The items left blocked, on the events that end a review (TD-5520). */
   blocked_items?: string[];
   /** The check that still fails, on `review_failed`, or that has not passed, on

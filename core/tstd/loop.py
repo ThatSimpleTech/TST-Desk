@@ -2810,6 +2810,7 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.goal_check,
             review=config.loop.review,
+            asked=queued.typed or queued.display,
         )
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
@@ -2855,7 +2856,9 @@ async def agent_loop(
                 config.loop.enforcement,
                 config.loop.review,
             )
-            tool_definitions = offered_tools(turn_tool_definitions, tier, config.consult)
+            tool_definitions = steps.offered(
+                offered_tools(turn_tool_definitions, tier, config.consult)
+            )
             tier_cfg = effective_tier(config, tier, cu_heavy=cu_heavy)
             if (
                 tier == "worker"
@@ -3642,8 +3645,8 @@ async def agent_loop(
                         messages, [call for call, _ in ran], [result for _, result in ran]
                     )
                     await steps.after_batch(messages, batch, collected)
-                    # TD-5524: asked for its goal again and again, and still
-                    # none: more of the same helps nobody, so the person is told.
+                    # TD-5524: no goal, and no message says what to do: more
+                    # of the same helps nobody, so the person is told.
                     if steps.gave_up_on_goal:
                         await _emit_turn_complete(
                             session,
@@ -3714,10 +3717,12 @@ async def agent_loop(
             # TD-5459: open items send the model back; a finished list
             # starts a review round; a round that changed nothing, or the last
             # one loop.review_rounds allows, ends it.
-            todo_end = await todo.at_turn_end(messages)
+            no_goal = steps.gave_up_on_goal
+            todo_end = "end" if no_goal else await todo.at_turn_end(messages)
             # TD-5521: nobody is there to resume a scheduled run, so it ends
             # with its open items listed instead of waiting out its limit.
-            if todo_end == "pause" and session.scheduled_run:
+            # TD-5524: a job that nobody says what to do ends the same way.
+            if no_goal or (todo_end == "pause" and session.scheduled_run):
                 await _emit_turn_complete(
                     session, tier, turn_start, tracker, ending=turn_ending(todo, steps, stop_check)
                 )

@@ -221,9 +221,12 @@ def goal_from_call(goal: dict[str, object]) -> WorkGoal:
 
 
 async def note_goal_change(
-    session: Session, previous: WorkGoal | None, goal: WorkGoal | None
+    session: Session, previous: WorkGoal | None, goal: WorkGoal | None, *, by_app: bool = False
 ) -> None:
-    """Log a goal the model wrote or changed, so it never drifts unseen (TD-5466)."""
+    """Log a goal the model wrote or changed, so it never drifts unseen (TD-5466).
+
+    *by_app*: the app wrote it, from the person's message (TD-5524).
+    """
     if goal is None or goal == previous:
         return
     await session.event_log.add(
@@ -231,6 +234,7 @@ async def note_goal_change(
             session_id=session.id,
             kind="goal_set" if previous is None else "goal_changed",
             goal=goal,
+            by_app=by_app,
             seq=1,
         )
     )

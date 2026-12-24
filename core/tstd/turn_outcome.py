@@ -68,8 +68,12 @@ def turn_ending(
         return None
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
     settled = stop_check.outcome == "passed" and stop_check.ran_command
-    unsettled = [] if settled else _left("unsettled", work.unsettled)
-    if needs:
+    open_checks = [] if settled else work.unsettled
+    unsettled = _left("unsettled", open_checks)
+    # The last round allowed is over, so no round will run a check that failed
+    # and has not passed since, whatever else passed after it.
+    given_up = todo.at_limit and any(check.failed for check in open_checks)
+    if needs or given_up:
         return TurnEnding("needs_you", [*needs, *unsettled])
     if unsettled:
         return TurnEnding("unchecked", unsettled)
@@ -82,7 +86,7 @@ def turn_ending(
 
 
 def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
-    """The goal nobody wrote, once the turn ended for want of it (TD-5524).
+    """The goal nobody could write, once the turn ended for want of it (TD-5524).
 
     A command may have been meant only to look, so it is not called a change.
     """
@@ -98,7 +102,7 @@ def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
     return [
         TurnNeed(
             kind="goal",
-            text=f"The agent never wrote its goal, so its {left}",
+            text=f"The agent wrote no goal, and no message says what to do, so its {left}",
             reason=f"{count} {calls} were sent back",
         )
     ]

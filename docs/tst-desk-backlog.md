@@ -17114,6 +17114,9 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A scheduled run whose model stops twice with items open ends with them listed, since nobody is
       there to resume it. With the loop set to `enforce` it starts no follow-on job, as before, when
       it waited until its time limit. In the other modes the follow-on job starts, as before
+- [x] When the last review round allowed is over, a job with an item open or blocked, or a check that
+      failed and has not passed since, is `needs_you`, with all of it listed; it ends and does not
+      pause. With nothing left it is judged as any other job
 - [x] The chat stays at its end when a job ends. The box under the chat goes, the notes fold and the
       ending appears in one step, the browser moves the scroll up to fit, and the chat took that for the
       reader scrolling up: the ending could sit below the edge, behind "Jump to latest"
@@ -17174,14 +17177,25 @@ Nothing ended that. A scripted model that never wrote one had sixty edits in a r
 "Built the page.", and the turn ended as an ordinary finished one with no file on disk.
 
 - [x] The goal stays required before any change
-- [x] A turn that has had three replies sent back for want of a goal ends at the fourth as "Needs you",
-      which says no goal was written and how many changes, or commands, were sent back
-- [x] A turn that stops before that, with an answer, ends as it did before: it is no job
+- [x] After a second reply with a change and no goal, one request offers only `task_list`; every other
+      tool is back in the next one
+- [x] When that brings no goal, words included, the app writes it and the work goes on: the request in
+      the person's own words, cut to the field's length, with one fixed line each for quality and check
+- [x] A bare go-ahead is never the request: the last message that says what to do is. A scheduled
+      job's is its own text
+- [x] The chat says that the app wrote the goal from the person's message, and the model is told that
+      it may rewrite it; the app adds nothing to the to-do list
+- [x] Only when no message says what to do does the job end as "Needs you", which says so and how many
+      changes, or commands, were sent back
+- [x] The model that had sixty edits sent back builds the page
+- [x] A question whose command came back is still no job
 - [x] A command that only looks (`df`, `uname`, `which`, `id`, `node --version`, a file outside the
       folder) is no change, so it needs no goal and a plain question gets its answer
-- [x] Several changes in one reply count as one; a goal written after the third refusal goes on as usual
+- [x] Several changes in one reply count as one; a goal the model writes itself goes on as usual
+- [x] Tests: `test_app_goal.py`, `test_goal_steps.py`, `test_scheduled_outcome.py`, `todo-loop.test.ts`,
+      `reply-notes.test.ts`
 
-**Size:** 2 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
+**Size:** 3 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
 
 ### TD-5525 — Money spent is saved after each model call
 

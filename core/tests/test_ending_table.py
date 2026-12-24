@@ -24,6 +24,8 @@ from tests.test_turn_checks import _ended, _job, _run, _shell
 from tests.test_turn_outcome import _call, _list, _say, _write
 from tstd.config import LoopEnforcement
 from tstd.mock import Script
+from tstd.protocol import SessionState as SessionStateEvent
+from tstd.protocol import TodoLoop, TurnComplete
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
@@ -168,6 +170,75 @@ async def test_the_ending_of_a_row(project: Path, row: Row, review: bool) -> Non
         left = [need.text for need in ended.needs if need.kind != "blocked"]
         assert len(told) == bool(left)
         assert all(f"`{command}`" in told[0] for command in left)
+
+
+# ── The review rounds are used up ────────────────────────────────────────
+
+#: What the last round allowed runs, and how the job must end after it.
+LAST_ROUND = [
+    # The one ending the limit changes: nobody will look again.
+    Row("a different pass", [_write("y"), TEST, BUILD], "needs_you", [TEST], FAILS),
+    Row("a different pass, no edit", [TEST, BUILD], "needs_you", [TEST], FAILS),
+    Row("no result after it", [TEST, _write("y"), PIPED], "needs_you", [TEST], FAILS),
+    Row("still fails", [_write("y"), BUILD, TEST], "needs_you", [TEST], FAILS),
+    Row("blocked", [_write("y"), TEST], "needs_you", ["Publish it"], blocked="No login"),
+    # Nothing is left, so the job is judged as in the table.
+    Row("fixed", [TEST, _fix("test"), TEST, BUILD], "checked", [], FAILS),
+    Row("fixed, not run again", [TEST, BUILD, _fix("test"), BUILD], "needs_you", [TEST], FAILS),
+    Row("never failed", [_write("y"), PIPED, BUILD], "unchecked", [PIPED]),
+]
+
+
+async def _review(project: Path, row: Row, rounds: int) -> tuple[list[str], TurnComplete]:
+    """The end of a job whose first review round runs the row's commands."""
+    for check, code in row.codes.items():
+        (project / f"{check}.code").write_text(str(code), encoding="utf-8")
+    left = [("Publish it", "blocked", row.blocked)] if row.blocked else []
+    done = _list(("Fix the cart", "done", None), *left)
+    script = [_write(), done, _say("Fixed."), *_calls(row.commands), *[_say("I ran it.")] * 6]
+    return _ended(await _job(project, script, review_rounds=rounds))
+
+
+@pytest.mark.parametrize("row", LAST_ROUND, ids=lambda row: row.number)
+async def test_the_ending_after_the_last_round_allowed(project: Path, row: Row) -> None:
+    kinds, ended = await _review(project, row, rounds=1)
+    assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
+    assert kinds.count("review_started") == 1
+
+
+async def test_a_different_pass_before_the_last_round_is_not_checked(project: Path) -> None:
+    """The limit is the one place where this ending needs the person."""
+    row = Row("a different pass", [TEST, BUILD], "unchecked", [TEST], FAILS)
+    _, ended = await _review(project, row, rounds=2)
+    assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
+
+
+@pytest.mark.parametrize("scheduled", [False, True], ids=["chat", "scheduled"])
+async def test_an_item_left_open_in_the_last_round_ends_the_job(
+    project: Path, scheduled: bool
+) -> None:
+    """Before the limit the chat pauses and waits; after it nobody is asked to resume."""
+    (project / "test.code").write_text("1", encoding="utf-8")
+    script = [
+        _write(),
+        _list(("Fix the cart", "done", None)),
+        _say("Fixed."),
+        *_calls([TEST, BUILD]),
+        _list(("Fix the cart", "done", None), ("Fix the total", "in_progress", None)),
+        *[_say("The total is still wrong.")] * 4,
+    ]
+    session = await _job(project, script, review_rounds=1, scheduled=scheduled)
+    kinds, ended = _ended(session)
+    assert ended.outcome == "needs_you"
+    assert [need.text for need in ended.needs] == ["Fix the total", TEST]
+    assert kinds == ["review_started", "review_limit"]
+    events = session.event_log.all_events
+    loop = [e for e in events if isinstance(e, TodoLoop)]
+    # Told once that the item is open, as in any round; then the job ends.
+    assert [e.kind for e in loop][-3:] == ["review_started", "sent_back", "review_limit"]
+    assert "paused" not in [e.kind for e in loop]
+    assert (loop[-1].open_items, loop[-1].next_item) == (1, "Fix the total")
+    assert not any(isinstance(e, SessionStateEvent) and e.state == "paused" for e in events)
 
 
 async def test_row_8_a_program_that_is_not_there_does_not_need_you(project: Path) -> None:

@@ -14,6 +14,7 @@ export function todoFromEvent(event: TodoLoop): TodoNote {
     openItems: event.open_items ?? 0,
     nextItem: event.next_item ?? null,
     goal: event.goal ?? null,
+    ...(event.by_app ? { byApp: true } : {}),
     ...(event.blocked_items?.length ? { blocked: event.blocked_items } : {}),
     ...(event.check ? { check: event.check } : {}),
   };
@@ -67,6 +68,19 @@ function blocked(note: TodoNote): string {
   return `; blocked: ${note.blocked.map((name) => `“${name}”`).join(", ")}`;
 }
 
+/** Why the last review round was the end: it still changed files, or the
+ *  agent stopped with work open (TD-5521). */
+function atLimit(note: TodoNote): string {
+  const rounds = `${note.round} ${note.round === 1 ? "round" : "rounds"}`;
+  const left = note.openItems > 0 ? `${items(note.openItems)} still open` : "the last round still changed files";
+  return `Review stopped at the limit of ${rounds}; ${left}${blocked(note)}`;
+}
+
+function goalSet(note: TodoNote): string {
+  const lead = note.byApp ? "The agent wrote no goal, so the app wrote it from your message" : "Goal set";
+  return note.goal ? `${lead}: ${note.goal.request}` : lead;
+}
+
 /** The note's one line. */
 export function todoLabel(note: TodoNote): string {
   switch (note.kind) {
@@ -87,11 +101,11 @@ export function todoLabel(note: TodoNote): string {
         ? `Review round ${note.round} not checked: ${note.check} has not passed${blocked(note)}`
         : `Review round ${note.round} not checked: no check gave a clear result${blocked(note)}`;
     case "review_limit":
-      return `Review stopped at the limit of ${note.round} rounds; the last round still changed files${blocked(note)}`;
+      return atLimit(note);
     case "paused":
       return `Paused: the agent stopped twice with ${items(note.openItems)} open`;
     case "goal_set":
-      return note.goal ? `Goal set: ${note.goal.request}` : "Goal set";
+      return goalSet(note);
     case "goal_changed":
       return note.goal ? `Goal changed: ${note.goal.request}` : "Goal changed";
   }

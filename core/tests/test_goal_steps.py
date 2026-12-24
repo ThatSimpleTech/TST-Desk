@@ -19,6 +19,7 @@ from tstd.config import GoalCheckMode, LoopConfig, LoopEnforcement, LoopReview
 from tstd.goal_steps import (
     CHECK_FIRST,
     GATE_CODE,
+    LIST_ONLY,
     MAX_ASKS,
     NO_CHECK_YET,
     NO_GOAL,
@@ -31,7 +32,7 @@ from tstd.goal_steps import (
 from tstd.mock import MockProvider, Script
 from tstd.protocol import GoalCheck, TaskList, TaskListItem, TodoLoop, TurnComplete, WorkGoal
 from tstd.protocol import ToolResult as ToolResultEvent
-from tstd.provider import content_as_text
+from tstd.provider import FunctionDefinition, ToolDefinition, content_as_text
 from tstd.router import TierRouter
 from tstd.session import Session
 from tstd.shell_jobs import ShellJob
@@ -176,19 +177,21 @@ def _goalless_end(session: Session) -> TurnComplete:
 async def test_a_model_that_never_writes_a_goal_ends_as_needs_you(
     tmp_path: Path, tool: str, scheduled: bool
 ) -> None:
-    """TD-5524: sixty edits, none with a goal, used to end as a finished job."""
+    """TD-5524: "continue" is all anyone said, so not even the app has a goal to write."""
     edits = [
         _write(f"v{n}\n") if tool == "file" else _call("shell", command=f"echo v{n} > notes.txt")
         for n in range(60)
     ]
-    session, mock = await _run(tmp_path, [*edits, _say("Written.")], scheduled=scheduled)
+    script = [*edits, _say("Written.")]
+    session, mock = await _run(tmp_path, script, "continue", scheduled=scheduled)
     await wait_for_turn(session, 1, 6.0)
-    # Told three times; the fourth reply with no goal ends the turn.
-    assert len(mock.calls) == 4
+    # Told twice; the reply that could only write the goal ends the turn.
+    assert len(mock.calls) == 3
     need = _goalless_end(session).needs[0]
     kind, left = ("changes", "were not made") if tool == "file" else ("commands", "did not run")
-    assert need.text == f"The agent never wrote its goal, so its {kind} {left}"
-    assert need.reason == f"4 {kind} were sent back"
+    why = "The agent wrote no goal, and no message says what to do"
+    assert need.text == f"{why}, so its {kind} {left}"
+    assert need.reason == f"3 {kind} were sent back"
     assert not (tmp_path / "notes.txt").exists()
 
 
@@ -196,7 +199,7 @@ async def test_a_model_that_never_writes_a_goal_ends_as_needs_you(
 async def test_an_answer_after_a_few_refusals_ends_as_any_other(
     tmp_path: Path, refusals: int
 ) -> None:
-    """Only a model that goes on ignoring the goal needs the person (TD-5524)."""
+    """A question is still no job, with the goal the app wrote for it (TD-5524)."""
     tries = [_call("shell", command="curl -s localhost/health")] * refusals
     session, _ = await _run(tmp_path, [*tries, *[_say("The server is up.")] * 3])
     await wait_for_turn(session, 1, 6.0)
@@ -214,9 +217,9 @@ async def test_a_question_answered_by_looking_needs_no_goal(tmp_path: Path) -> N
     assert [(e.outcome, e.needs) for e in ended] == [(None, [])]
 
 
-async def test_a_goal_after_three_refusals_goes_on_as_usual(tmp_path: Path) -> None:
+async def test_a_goal_after_two_refusals_goes_on_as_usual(tmp_path: Path) -> None:
     script = [
-        *[_write(f"v{n}\n") for n in range(3)],
+        *[_write(f"v{n}\n") for n in range(2)],
         _list(("Write the notes", "in_progress")),
         _write("hello\n"),
         _say("Closer: I read it back and it says hello."),
@@ -233,12 +236,15 @@ async def test_several_changes_in_one_reply_are_one_refusal(tmp_path: Path) -> N
     """A model that sends five edits at once is told once, not cut off."""
     edits = [("fs_write", {"path": f"{n}.txt", "content": "x"}) for n in range(5)]
     steps = TurnGoalSteps(Session(str(tmp_path)), "turn", review="basic")
-    for reply in range(1, 5):
+    tools = [
+        ToolDefinition(function=FunctionDefinition(name=name)) for name in ("fs_write", "task_list")
+    ]
+    for told, offered in ((NO_GOAL, tools), (f"{NO_GOAL} {LIST_ONLY}", tools[1:])):
         for name, arguments in edits:
-            assert steps.refusal(name, arguments, goal_in_batch=False) == NO_GOAL
+            assert steps.refusal(name, arguments, goal_in_batch=False) == told
         steps.before_batch()
-        assert steps.gave_up_on_goal is (reply == 4)
-    assert steps.goalless_calls == 20
+        assert steps.offered(tools) == offered
+    assert steps.goalless_calls == 10
 
 
 async def test_a_goal_written_in_the_same_batch_lets_the_change_run(tmp_path: Path) -> None:
