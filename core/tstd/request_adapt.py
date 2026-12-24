@@ -16,17 +16,22 @@ again.
 The wording is the only thing to go by, since servers do not share a code
 for this. ``error.param`` and the ``loc`` of a validation error are used
 when they are there.
+
+A refusal can also name the API to use instead (TD-5517). OpenAI's current
+models take function tools only on ``/v1/responses`` and say so. The
+request then goes there, and that is kept in the same way.
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .logging import get_logger
+from .wires import ModelApi
 
 if TYPE_CHECKING:
     from .provider import ProviderError
@@ -49,8 +54,15 @@ _LOC = re.compile(r"""['"]loc['"]\s*:\s*[\[(]\s*['"]body['"]((?:\s*,\s*['"]\w+['
 # ``messages.0.content: ...``: the path a validation message opens with.
 _LEADING_PATH = re.compile(r"\s*([A-Za-z_]\w*)(?:[.\[]\S*)?: ")
 _INSTEAD = re.compile(
-    r"\b(?:use|did you mean|replaced (?:by|with)|renamed to|in favou?r of)\s+"
+    r"\b(?:use|did you mean|replaced (?:by|with)|(?:renamed|moved) to|in favou?r of)\s+"
     r"(?:the\s+)?(?:parameter\s+)?['\"`]?([A-Za-z]\w*(?:\.\w+)*)",
+    re.IGNORECASE,
+)
+
+# "Please use /v1/responses instead", "only supported in v1/responses". Not
+# the address of a help page that happens to be about it.
+_RESPONSES = re.compile(
+    r"(?<![\w./-])/?v\d/responses\b|(?:^|[\s'\"`(])/responses\b|\bResponses API\b",
     re.IGNORECASE,
 )
 
@@ -107,17 +119,37 @@ class RefusedSettings:
     """
 
     def __init__(self) -> None:
-        self._known: dict[tuple[str, str], list[Refusal]] = {}
+        # By API too: they name their settings differently.
+        self._known: dict[tuple[str, str, ModelApi], list[Refusal]] = {}
+        self._apis: dict[tuple[str, str], ModelApi] = {}
 
-    def open(self, server: str, model: str, body: dict[str, Any]) -> Adapting:
-        """One call's request, already without what is known to be refused."""
-        for refusal in self._known.get((server, model), ()):
+    def open(
+        self,
+        server: str,
+        model: str,
+        body_for: Callable[[ModelApi], dict[str, Any]],
+        api: ModelApi | None = None,
+    ) -> Adapting:
+        """One call's request, already without what is known to be refused.
+
+        *body_for* writes the request for an API. *api* is the one the model
+        entry names; None goes by what the server said so far.
+        """
+        return Adapting(self, server, model, body_for, api)
+
+    def api(self, server: str, model: str) -> ModelApi:
+        return self._apis.get((server, model), "chat")
+
+    def without_known(
+        self, server: str, model: str, api: ModelApi, body: dict[str, Any]
+    ) -> dict[str, Any]:
+        for refusal in self._known.get((server, model, api), ()):
             if refusal.applies_to(body):
                 body = refusal.change(body)
-        return Adapting(self, server, model, body)
+        return body
 
-    def learn(self, server: str, model: str, refusals: Iterable[Refusal]) -> None:
-        known = self._known.setdefault((server, model), [])
+    def learn(self, server: str, model: str, api: ModelApi, refusals: Iterable[Refusal]) -> None:
+        known = self._known.setdefault((server, model, api), [])
         for refusal in refusals:
             if refusal in known:
                 continue
@@ -135,9 +167,19 @@ class RefusedSettings:
                 },
             )
 
-    def left_out(self, server: str, model: str) -> list[str]:
+    def learn_api(self, server: str, model: str, api: ModelApi) -> None:
+        if self.api(server, model) == api:
+            return
+        self._apis[server, model] = api
+        log.info(
+            "model server asked for another API",
+            extra={"extra_fields": {"base_url": server, "model": model, "api": api}},
+        )
+
+    def left_out(self, server: str, model: str, api: ModelApi | None = None) -> list[str]:
         """The settings that are not sent to *model*, for a person to read."""
-        known = self._known.get((server.rstrip("/"), model), ())
+        server = server.rstrip("/")
+        known = self._known.get((server, model, api or self.api(server, model)), ())
         return [refusal.label() for refusal in known if not refusal.sent_as]
 
 
@@ -145,21 +187,51 @@ class Adapting:
     """One call's request while the server's refusals are worked through."""
 
     def __init__(
-        self, memory: RefusedSettings, server: str, model: str, body: dict[str, Any]
+        self,
+        memory: RefusedSettings,
+        server: str,
+        model: str,
+        body_for: Callable[[ModelApi], dict[str, Any]],
+        api: ModelApi | None,
     ) -> None:
-        self.body = body
         self._memory = memory
         self._server = server
         self._model = model
+        self._body_for = body_for
+        # An entry that names its API is never sent to another one.
+        self._may_move = api is None
         self._made: list[Refusal] = []
         self._first: ProviderError | None = None
+        # The refusal that named the other API, while that one is tried.
+        self._pointer: ProviderError | None = None
+        self._ask(api or memory.api(server, model))
+
+    def _ask(self, api: ModelApi) -> None:
+        self.api: ModelApi = api
+        self.body = self._memory.without_known(self._server, self._model, api, self._body_for(api))
+        self._made = []
 
     def adapt(self, error: ProviderError) -> bool:
         """Change the request so *error* does not happen again; False when it cannot be.
 
-        Every change takes a setting out or gives it its one new name, so
-        this ends however long a server goes on refusing.
+        Every change takes a setting out or gives it its one new name, and
+        the API changes once at most, so this ends however long a server
+        goes on refusing.
         """
+        if self._may_move and self.api == "chat" and _points_to_responses(error):
+            self._may_move = False
+            self._pointer = error
+            self._ask("responses")
+            return True
+        if self._pointer is not None and error.status_code in (404, 405):
+            # A gateway handed on the model's advice and has no such path.
+            # What is left is what the refusal says about the request itself.
+            error, self._pointer = self._pointer, None
+            self._ask("chat")
+            self._first = error
+        return self._leave_out(error)
+
+    def _leave_out(self, error: ProviderError) -> bool:
         if error.status_code not in (400, 422) or error.retryable:
             return False
         if error.code not in ("bad_request", "request_refused"):
@@ -184,21 +256,35 @@ class Adapting:
 
     def accepted(self) -> None:
         """The server took the request as it stands now: keep what that needed."""
+        if self._pointer is not None:
+            self._memory.learn_api(self._server, self._model, self.api)
+            self._pointer = None
         if self._made:
-            self._memory.learn(self._server, self._model, self._made)
+            self._memory.learn(self._server, self._model, self.api, self._made)
             self._made = []
 
     def final(self, error: ProviderError) -> ProviderError:
         """The error to hand on when the request stays refused.
 
         A server that now misses what was left out ("max_tokens: Field
-        required") is answering our change. The first refusal is about what
+        required") is answering our change, and one without the API it was
+        said to have is answering our move. The first refusal is about what
         was asked for, so that is the one a person can act on.
         """
+        if self._first is None:
+            return error
+        if error.status_code in (404, 405):
+            return self._first
         removed = [made.setting for made in self._made if not made.sent_as]
-        if self._first is not None and error.status_code in (400, 422):
-            return self._first if _named(error, removed) is not None else error
+        if error.status_code in (400, 422) and _named(error, removed) is not None:
+            return self._first
         return error
+
+
+def _points_to_responses(error: ProviderError) -> bool:
+    if error.status_code not in (400, 404, 422) or error.retryable:
+        return False
+    return _RESPONSES.search(f"{error.message}\n{error.detail}") is not None
 
 
 def _settings(body: dict[str, Any], prefix: str = "") -> Iterator[str]:

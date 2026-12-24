@@ -2112,7 +2112,7 @@ async def agent_loop(
     # The key and timeouts are part of the key too, as in the daemon's own
     # cache: a backup on the same host with a second key, or other
     # timeouts, gets a client of its own (TD-5120).
-    providers: dict[tuple[str, str, tuple[float | None, ...]], ProviderLike] = {}
+    providers: dict[tuple[str, str, tuple[float | str | None, ...]], ProviderLike] = {}
 
     async def client_for(tier_cfg: TierConfig) -> ProviderLike:
         key = (

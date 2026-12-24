@@ -110,6 +110,13 @@ class StandIn:
 
 
 USAGE = {"prompt_tokens": 50, "completion_tokens": 7, "total_tokens": 57}
+RESPONSES_USAGE = {
+    "input_tokens": 50,
+    "input_tokens_details": {"cached_tokens": 30, "cache_write_tokens": 5},
+    "output_tokens": 7,
+    "output_tokens_details": {"reasoning_tokens": 4},
+    "total_tokens": 57,
+}
 
 
 def chat_reply(call: Call, text: str) -> Reply | Events:
@@ -129,3 +136,78 @@ def chat_reply(call: Call, text: str) -> Reply | Events:
             "[DONE]",
         )
     )
+
+
+def reasoning_item(ident: str = "rs_1", sealed: str = "c2VhbGVk") -> dict[str, Any]:
+    """A Responses API reasoning item as ``store: false`` returns it."""
+    return {"type": "reasoning", "id": ident, "summary": [], "encrypted_content": sealed}
+
+
+def text_item(text: str, **extra: Any) -> dict[str, Any]:
+    part = {"type": "output_text", "text": text, "annotations": []}
+    return {
+        "type": "message",
+        "id": "msg_1",
+        "status": "completed",
+        "role": "assistant",
+        "content": [part],
+        **extra,
+    }
+
+
+def call_item(call_id: str, name: str, arguments: str) -> dict[str, Any]:
+    return {
+        "type": "function_call",
+        "id": f"fc_{call_id}",
+        "call_id": call_id,
+        "name": name,
+        "arguments": arguments,
+        "status": "completed",
+    }
+
+
+def responses_reply(call: Call, *output: dict[str, Any], **over: Any) -> Reply | Events:
+    """*output* as the Responses API answers, streamed when asked to."""
+    done = {
+        "id": "resp_1",
+        "object": "response",
+        "model": call.body.get("model"),
+        "status": "completed",
+        "error": None,
+        "incomplete_details": None,
+        "output": list(output),
+        "usage": RESPONSES_USAGE,
+        **over,
+    }
+    if not call.body.get("stream"):
+        return Reply(done)
+    events: list[dict[str, Any]] = [
+        {"type": "response.created", "response": {**done, "status": "in_progress", "output": []}}
+    ]
+    for index, item in enumerate(output):
+        at = {"output_index": index, "item_id": item["id"]}
+        opened = {**item, "status": "in_progress"}
+        if item["type"] == "function_call":
+            opened["arguments"] = ""
+        if item["type"] == "message":
+            opened["content"] = []
+        events.append({"type": "response.output_item.added", "output_index": index, "item": opened})
+        if item["type"] == "function_call":
+            whole = item["arguments"]
+            for piece in (whole[:5], whole[5:]):
+                events.append(
+                    {"type": "response.function_call_arguments.delta", **at, "delta": piece}
+                )
+            events.append(
+                {"type": "response.function_call_arguments.done", **at, "arguments": whole}
+            )
+        if item["type"] == "message":
+            for number, part in enumerate(item["content"]):
+                kind = "refusal" if part["type"] == "refusal" else "output_text"
+                text = part.get("refusal") or part.get("text")
+                here = {**at, "content_index": number}
+                events.append({"type": f"response.{kind}.delta", **here, "delta": text})
+                events.append({"type": f"response.{kind}.done", **here})
+        events.append({"type": "response.output_item.done", "output_index": index, "item": item})
+    events.append({"type": f"response.{done['status']}", "response": done})
+    return Events([{**event, "sequence_number": n} for n, event in enumerate(events)])

@@ -385,6 +385,7 @@ model's row only warns about a missing key.
 | "returned HTTP 404" when listing models | The URL is not the API URL. Most servers want the one that ends in `/v1`. |
 | "No server answered" | Check the URL, and for a local server, that it is running. |
 | "The server lists no models" | A local server may still be loading its model. Wait and try again. |
+| "Please use /v1/responses instead" | The model takes tools only on OpenAI's Responses API, and its server did not answer there. TST Desk switches to that API by itself; if the model's entry says `api: chat`, remove that line. |
 | The test message fails | The detail says why. A model that lists fine but fails a chat is often not a chat model; pick another. |
 
 The full list of keys for an entry is in [configuration.md](configuration.md#a-preset).

@@ -1538,7 +1538,7 @@ class Daemon:
         # image, so a second refusal does not ask again while one is out.
         self._vision_checks: set[tuple[str, str]] = set()
         self._provider = provider
-        self._clients: dict[tuple[str, str, tuple[float | None, ...]], ProviderLike] = {}
+        self._clients: dict[tuple[str, str, tuple[float | str | None, ...]], ProviderLike] = {}
         self._pending_memory: dict[str, DistillEmit] = {}
         # Built when the daemon starts serving — the audit database only
         # appears on disk once the daemon actually runs (TD-902).
@@ -1859,6 +1859,7 @@ class Daemon:
         self._gates.configure(self.config.model_concurrency)
         client.gate = self._gates.for_url(base_url)
         client.refused = self._refused_settings
+        client.api = tier_cfg.api
         return client
 
     async def _brain_client(self) -> ProviderClient:
@@ -2754,6 +2755,7 @@ class Daemon:
         else:
             client = await self._build_client(tier_cfg)
         client.refused = self._refused_settings
+        client.api = tier_cfg.api
         # Diagnostic / key-validation probes fail fast rather than burning
         # turn-level exponential backoff against an unreachable endpoint.
         existing = getattr(client, "retry_config", None)
@@ -2965,7 +2967,7 @@ class Daemon:
     def _left_out(self, tier_cfg: TierConfig) -> list[str]:
         """The settings *tier_cfg*'s model refused, so they are not sent (TD-5516)."""
         base_url = resolve_base_url(self.config, tier_cfg)
-        return self._refused_settings.left_out(base_url, tier_cfg.slug or "")
+        return self._refused_settings.left_out(base_url, tier_cfg.slug or "", tier_cfg.api)
 
     def _left_out_note(self) -> str:
         """A sentence for each model of the open entry that refused a setting."""

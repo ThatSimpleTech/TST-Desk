@@ -223,6 +223,9 @@ _MODEL_HELP: dict[str, str | tuple[str, str]] = {
     "TierConfig.slug": "The model id sent as model. Optional on a loopback endpoint, where "
     "it is read from /v1/models.",
     "TierConfig.base_url": "The OpenAI-compatible endpoint. A bound key's own host wins over this.",
+    "TierConfig.api": "Which API the model is asked through: chat (Chat Completions) or "
+    "responses (OpenAI's Responses API). Not set: chat, until the server refuses it and "
+    "names the other.",
     "TierConfig.input_price": ("Dollars per million prompt tokens not served from cache.", USD),
     "TierConfig.output_price": ("Dollars per million completion tokens.", USD),
     "TierConfig.cache_read_price": ("Dollars per million prompt tokens served from cache.", USD),

@@ -3065,7 +3065,8 @@ for a session with the `set_tier` message.
 | Key | Type | Default | Effect |
 |---|---|---|---|
 | `slug` | string, non-empty | none | The model identifier sent as `model` on every request. Optional **only** when `base_url` is on loopback — see §3.4. `slug:` with no value means the same as leaving it out; `slug: ""` is an error. |
-| `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`. A credential `base_url` wins (TD-1718). |
+| `base_url` | string | *required* | The OpenAI-compatible endpoint when the bound credential has no host of its own. Requests go to `{base_url}/chat/completions`, or to `{base_url}/responses` for a model that needs that API (`api`, below). A credential `base_url` wins (TD-1718). |
+| `api` | `chat`, `responses` or unset | unset | Which API the model is asked through (TD-5517). `chat` is Chat Completions, `responses` is OpenAI's Responses API. Unset starts on Chat Completions and moves to the Responses API when the server refuses a request and names it, as OpenAI does for tools on its current models; see §3.6. Set it to skip that first refusal, or to `chat` to never move. |
 | `credential` | string | none | Named key from `credentials`. A bound id is sent even on loopback, and that key's host is used when set. Unbound loopback sends no key. Unbound remote sends the `openrouter` key only when its `base_url` is that key's own host; any other host gets no key and keeps its own URL (DOCS2-05). |
 | `input_price` | float ≥ 0 | *required* | Dollars per **million** prompt tokens that were not served from cache. |
 | `output_price` | float ≥ 0 | *required* | Dollars per **million** completion tokens. |
@@ -3623,6 +3624,17 @@ When only the value was refused, another value is still sent. What it found is k
 on that server until the engine stops, so the first request after a restart may be refused once
 more. A field left out this way is named in the reply to **Test**, in Doctor's `provider` row and in the log
 (`model server refused a setting`). A refusal that names no setting is not sent again.
+
+**A model that needs the Responses API.** OpenAI's current models take tools only on
+`/v1/responses` and refuse them on Chat Completions with a message that says so. TST Desk then
+sends the request there and uses that API for every later call to that model on that server
+(TD-5517), also until the engine stops. `api: responses` in the model's entry goes there from the
+first call. Requests carry `store: false`, so the provider is asked not to keep the conversation;
+the model's sealed reasoning goes back to it between tool steps and is never shown. `extra_body`
+applies there too, in that API's own words: `reasoning_effort` becomes `reasoning.effort`, and
+`reasoning: {summary: auto}` asks for a readable summary of the thinking. A server that repeats
+the advice but has no `/responses` gets the request on Chat Completions without the setting it
+refused.
 
 **Verdict calls (`verdict_extra_body`).** The tool-call classifier, DoD polls and judgment calls
 that run on the worker ask for a one-word answer in 8 tokens (TD-5012). On a reasoning model

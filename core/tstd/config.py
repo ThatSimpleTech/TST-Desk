@@ -49,6 +49,7 @@ from .net import is_private_or_loopback_url as is_private_or_loopback_url
 from .preset_overrides import PresetOverrides, merged_sections
 from .provider import TimeoutConfig
 from .shell_read_only import READ_ONLY_ENTRIES
+from .wires import ModelApi
 
 TierName = Literal["brain", "worker", "validator"]
 TIER_NAMES: tuple[TierName, ...] = ("brain", "worker", "validator")
@@ -313,6 +314,9 @@ class TierConfig(BaseModel):
     # else whether the name is in ``vision_models``; neither means off.
     # See model_vision.takes_images.
     vision: bool | None = None
+    # Which API this model is asked through (TD-5517). None: Chat
+    # Completions, until the server refuses it and names another one.
+    api: ModelApi | None = None
     # When true, the picker's effort level goes out as ``reasoning_effort``
     # on this tier's requests. Turn it on only for a gateway or provider
     # that supports the field, so a server that rejects unknown fields
@@ -371,17 +375,18 @@ class TierConfig(BaseModel):
     # backup can never be priced as the free local model it stands in for.
     fallbacks: list[TierConfig] = Field(default_factory=list)
 
-    def timeout_key(self) -> tuple[float, float, float | None, float | None]:
-        """The timeouts a provider client is built with, as a cache key.
+    def timeout_key(self) -> tuple[float | str | None, ...]:
+        """What a provider client carries besides its server and key, as a cache key.
 
-        A client carries its timeouts, so two tiers, or a tier and its
-        backup (TD-5120), may share one only when these match too.
+        Its timeouts and, since TD-5517, its ``api``. Two tiers, or a tier
+        and its backup (TD-5120), may share one only when these match too.
         """
         return (
             self.connect_timeout,
             self.read_timeout,
             self.total_timeout,
             self.stream_idle_timeout,
+            self.api,
         )
 
     def timeouts(self) -> TimeoutConfig:
