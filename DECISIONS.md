@@ -23308,3 +23308,233 @@ after output began is no longer asked for again, as in a turn.
 **Decision:** a helper accepts a reply that ends with `[DONE]` and no `finish_reason`, as a turn
 does. The work check, consult, web extract, summaries and memory distill still refuse one: they act
 on the reply as a verdict or store it, and half of one would pass for the whole.
+
+## 2026-12-24 — TD-5516..TD-5539: nothing looks broken (Class B)
+
+Each entry names the choice and the other option.
+
+### TD-5516 — A setting the model's server refuses is left out or renamed, and remembered
+
+- What a model refuses is learned from the server's own refusal and kept in memory only. Other
+  option: write it into `config.yaml` or ship a table of models. A table goes stale and would put
+  model names in the app; a saved entry would go on leaving a setting out after the server learned
+  to take it.
+- A refusal that is about the value drops only that value; a refusal that is about the name drops
+  the setting. When the wording doesn't say which, it counts as the value, so less is lost.
+
+### TD-5517 — A model that takes tools only on the Responses API works in a chat
+
+- The API is found by the server's own refusal, not by host or model name. The other option was a
+  list of hosts and models in config; it goes stale with every new model. The price is one refused
+  request per model and engine start, which `api: responses` saves.
+- `store: false` on every request, so the provider is asked not to keep the conversation. The
+  other option was `previous_response_id`, which sends less but leaves the chat on OpenAI's side
+  and breaks when the app shortens the history.
+- The APIs share one client (`ProviderClient`) and differ in a "wire" (`wires.py`). The other
+  option was a second client class with its own retries, timeouts and Stop.
+- The reasoning items ride in the existing `reasoning_details` field under their own type, so
+  sessions and compaction needed no change.
+- Thinking summaries are not asked for. `reasoning: {summary: auto}` in `extra_body` turns them
+  on.
+
+### TD-5518 — Setup asks Ollama how much text it really holds, and for more when that is too little
+
+- A larger window is asked for with a second model name (`/api/create`, `num_ctx`). The other
+  option was loading the model once through Ollama's own API with `options.num_ctx`; the next
+  request on the OpenAI-compatible route does not carry the option, so it would not last. The
+  price is an extra name in `ollama list`; docs/models.md says how to remove it.
+- 32,768 is asked for, not the 64,000 Ollama's docs suggest for coding tools, because the row says
+  about 32k and a larger window needs more memory.
+- Only the test at the end of setup writes the window. The background refresh of model cards does
+  not ask `/api/ps`: it shows how the model is loaded at that moment, which another program can
+  change.
+- The paths `/api/ps`, `/api/show`, `/api/create`, `/api/generate`, `/api/delete` are in code, the
+  address comes from the model's entry.
+
+### TD-5519 — A failed summary keeps the last good one, and the compaction row says so
+
+- Over the cap, tool lines go before what was said, instead of strictly oldest first. In a long
+  run of tool steps the newest 2,000 characters are only tool lines, and the decision made before
+  them would be lost.
+- The opening request is kept only while there is no model's summary; after that the summary's
+  Goal says it.
+- A line "[Messages, shortened; the oldest may be left out]" separates the two parts in the text
+  the model reads. The next extract finds the good summary by it. Extracts saved by an older
+  version have no such line and are kept whole (they are at most 2,000 characters).
+- `test_second_compaction_folds_prior_summary_in` pinned the nested header of the old extract; it
+  now asks that the oldest turn's text is there, under one header.
+
+### TD-5520 — A failed or missing check never reads as a pass
+
+- One reader (`verdict.py`) for the review, the done-check and the workflow reviewer. When a reply
+  states both verdicts the worse one counts, wherever it stands. Other option: the first or the
+  last one. A wrong fail costs one look; a wrong pass is never looked at.
+- An item nobody could judge still counts as not met for an unattended run's breakers, as before.
+  Other option: leave their counts alone. That would let a run go on for longer when the judging
+  model is down, which nobody asked for.
+- `loop.review: basic` still counts any call as the round's check, as its definition says, so the
+  two modes stay comparable. A failed check ends the round as failed in both.
+
+### TD-5521 — A job says how it ended: checked, not checked, or needs you
+
+- The outcome is beside `failed`, not instead of it. `tst run` still exits 0 and a scheduled job
+  still counts as run when nothing failed, so scripts, chains and retries behave as before. Other
+  option: a new exit code for "needs you". That would break scripts that treat non-zero as an
+  error.
+- A turn is a job when it wrote a file, worked from a list, or was judged by a done-check. Other
+  option: every turn. A question would then end as "Done, not checked", which is noise.
+- When the five review rounds are used up, the job ends with the outcome its last check gives: a
+  check that still fails is "Needs you", an edit no check followed is "Done, not checked".
+- A scheduled run that needs you keeps the status `ok` and carries the outcome beside it. A
+  follow-on job still starts and no retry is made: a second try would meet the same blocked step.
+  Other option: record it as failed.
+
+### TD-5522 — One status that is true, with the step it is on
+
+- Two more words than the five in the plan, "Stopped" (the person pressed Stop) and "Cut off" (the
+  engine restarted in the middle of the turn). Neither is done and neither failed. Other option:
+  call both Failed, which blames the work for something the person or a restart did.
+- The status reports the current step and never judges whether the work gets anywhere: no progress
+  check, no timer, no warning. Other option: a "seems stuck" state, which is a progress check
+  under another name.
+
+### TD-5523 — Chats that need you stay on top of the list
+
+- One optional field, `attention`, on the session row instead of a flag for each reason. A value
+  this build does not know reads as none, so an older window or a paired computer never loses the
+  row.
+- A failed or cut-off mark goes when the chat is opened from its start or takes its next turn. The
+  other option was to clear it when the turn ends in an open window; a failure nobody read would
+  then be gone after a restart. So a failure in the chat you are looking at keeps its mark until
+  you open it again.
+- A chat that was waiting when the engine stopped lists as cut off, not waiting: its question went
+  with the old process, so there is nothing left to answer.
+- The mark for a failed turn is stored when the turn ends, so chats that failed before this
+  version have none. "Cut off" is read from the log, so it covers old chats too.
+- "Waiting" covers approvals, questions, plans and paused chats. The count used to cover approvals
+  only.
+
+### TD-5524 — A model that never writes its goal does not leave a job that looks finished
+
+- The job ends and asks for the person, and the app does not write the goal itself. Other option:
+  fill it in from the message that started the job and say so in the chat. That is the owner's
+  call and is still open; the gate counts what it needs either way.
+
+### TD-5525 — Money spent is saved after each model call
+
+- ## 2026-12-23 — TD-5525: a model call names its turn by a key, not by the turn row's number
+  (Class B) **Decision:** Schema v12 adds one column, `turn_key`, to `turns` and `model_calls`: a
+  random id made at a turn's first call and written on the call at once and on the turn's row when
+  it completes. The log never changes a row, and a turn's row number is not known while the turn
+  runs, so the old `turn_id` cannot be filled in for a call written first. The other options were
+  to write the turn's row when the turn starts (its cost, tokens and duration are only known at
+  the end, so they would need a second table, and every reader of `turns` would see zeros) or a
+  table of links written at the end (it would name row numbers, which mean nothing when a damaged
+  log is set aside between the call and the turn's end). `turn_id` stays for rows from before v12
+  and is read from either. As with every schema step, a version from before this one sets a v12
+  `audit.db` aside as `audit.db.newer-*`, still reads its spend, and starts a new log.
+
+### TD-5527 — A new chat has a name, a cursor and a key
+
+- The cursor also goes to the message box at launch, when nothing else has it. Other option: only
+  after a click. Chosen because the finding counted 45 Tab presses from a reload to the box.
+- Ctrl/Cmd+N does nothing behind an open dialog (as the model keys do). Other option: start the
+  chat behind it. Chosen because the new chat could not be seen.
+- With the cursor in the message box, Escape stops a running turn (TD-5406), so opening a working
+  chat and pressing Escape now stops it, as it already did for someone typing there.
+- Not built, not in the row: a key that only focuses the message box, and one Tab stop for the
+  message tools (both named in UIDESK-10's FIX and BETTER).
+- In a plain browser tab Ctrl/Cmd+N belongs to the browser; the desktop app gets it. Names of
+  chats on another paired computer still arrive with that computer's next list (up to about 30 s)
+  unless that chat is open here (about a second).
+
+### TD-5528 — On a phone the chat stays, and Approve is in view
+
+- A phone on its side is told by a touch screen less than 500 px high, not by the window's height,
+  so a tablet whose keyboard is open keeps its panes. Other option: the window's height, which
+  changes the layout each time a keyboard opens.
+- On a phone's side the approval card may take 60 % of the height instead of 40 %, so more than
+  one line of the command can be read next to Approve. Other option: keep 40 %, which left one
+  line.
+
+### TD-5529 — The answer is the agent's words, and the trust question is one line
+
+- An item that did not meet the goal, or that nobody could check, stays in the answer; only the
+  notes that say all is well fold away. Other option: fold every note, which hides the one the
+  person would act on.
+- Trusting is one click in the line, as it was one click in the card, and the text of the files is
+  behind Review. A file with invisible characters opens the full text without being asked. Other
+  option: Review first, always, which adds a step the one-touch trust took out on purpose.
+
+### TD-5532 — Closing a chat's own copy never throws a result away
+
+- ## 2026-12-23 — TD-5532: results are told from setup products by who owns the folder, and named
+  when unsure (Class B) **Decision:** An ignored file is left out of the question only when it is
+  known to be no result: it was there before the agent's first turn and has not changed (a record
+  in the worktree's git directory), the project has the same bytes at the same path, or it is in a
+  folder a tool owns by name (`node_modules`, `__pycache__` …) or by a marker file (`pyvenv.cfg`,
+  `composer/installed.json`). `dist`, `build`, `out`, `target` and `coverage` are always named,
+  and so is a loose file lying in `node_modules`. The other option was to leave out the usual
+  build folders too. Fewer questions, but a finished program or a printed flyer often sits exactly
+  there, and the wrong guess deletes it. ## 2026-12-23 — TD-5532: Merge back takes the checked-out
+  commit and copies ignored results whole or not at all (Class B) **Decision:** Merge back merges
+  what the worktree has checked out. Commits made elsewhere are not merged: they stay on their
+  branch, or get one (`tst/wt/<id>-2`), and the note names them. Ignored results are copied into
+  the project, one listed folder whole or not at all, and never over a different file there; when
+  one does not fit, the worktree's folder stays. Other options: merge every branch the agent made
+  (it may have left one on purpose), or write the newer file over the project's (git could not
+  bring the old one back).
+
+### TD-5533 — A scheduled job keeps what you change while it runs
+
+- Deleted jobs are kept in memory until the engine stops, not on disk. The other option was a
+  trash in the store with a number of days. Delete should mean the text is gone from the computer,
+  and a trash needs a limit, a page and a way to empty it.
+- The Undo line has no timer. The other option was a notice that goes away after some seconds; a
+  person who needs longer to read or to reach the button would lose the job.
+- A stopped run keeps the status `failed` with its own words. The other option was a new status
+  `stopped`. An older build cannot read a job file with a status it does not know.
+- A time set during a run stands: the run does not move it on, and does not put a retry over it.
+  The other option was to advance the job as usual, which undoes the edit.
+- The window makes the new job's id, one per form, and the engine treats a repeated id as the same
+  job. The other option was a separate request id with a list of answered requests in the engine.
+- Ending the chat of a scheduled run ends the run. Before, the run waited for its time limit.
+  Shutting the engine down does not count as ending the chat.
+
+### TD-5534 — The agent knows the day and your time
+
+- The line is written into the message once and stays there. The other option was to add today's
+  line to the latest message only when a request is built; the turn would then change on the next
+  request, and a local server would have to read the chat again from that turn.
+- The line comes after the person's words, before the plan, ultracode and hook notes. In front of
+  them it would change how a message that starts with a command or a skill name reads.
+- A Grok turn that starts with "/" has no line, since Grok reads what follows as the command's
+  argument.
+- An edited one-off time sends the window's zone, not the job's old one. A person who types
+  "10:00" means their own clock.
+- A template's time typed without a zone stays without one and is read where the template is used,
+  as "tomorrow at 9:00" already was.
+- Windows gets no zone table. The other option was a new dependency (tzlocal) for the one case
+  where no window is involved.
+
+### TD-5535 — On a phone, Back closes what is open, and Settings is one column
+
+- Back asks the window what to close and leaves the app only when the window says there is
+  nothing. Other option: a history entry for each thing that opens, which also has to be cleaned
+  up each time one closes some other way.
+- Back does not answer an approval card, although Escape denies it: Back is pressed to leave, and
+  a denial ends the step. Other option: the same as Escape.
+- The notice counts what waits and no longer names the chat; Review goes to the card, which does.
+  Other option: the chat's name in the notice, which was cut off on a phone.
+
+### TD-5539 — On Linux, desktop control cannot take the engine down
+
+- ## 2026-12-24 — TD-5539: X failures are handled where a connection is opened, in the engine's
+  process (Class B) **Decision:** One small module, `backends/linux_xlib.py`, opens every X11
+  connection of `tst-cu-mcp` and sets the process's X error handlers first. The other option was
+  to move the ring, or all of desktop control, out of the engine into a helper process: a crash
+  there could never reach the chats, but it is a much larger change to how the packaged app
+  starts, stops and pauses desktop control, and with these causes fixed nothing is known that
+  still ends the process. The handlers count for the whole process; nothing else in the engine
+  sets any. A lost connection is left open on purpose (one socket per logout): closing it while
+  another thread is inside a call on it could crash.

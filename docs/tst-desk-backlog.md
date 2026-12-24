@@ -16952,3 +16952,379 @@ times. A gateway that retries by itself added its own copies of the same request
 - [x] The configuration reference says which timeouts apply to a helper
 
 **Size:** 2 · **Depends on:** TD-5146, TD-5152, TD-5159 · **Status:** In review
+
+## Nothing looks broken (2026-12-24)
+
+From a check of the whole app in December 2026. Each story starts with what a person saw. They came
+first because each one made working software look broken, or lost something a person had made. A goal
+first, the to-do list as what drives the work, and the look, find, work through and repeat loop stay
+as TD-5459 and TD-5466 set them.
+
+### TD-5516 — A setting the model's server refuses is left out or renamed, and remembered
+
+Every request carries `max_tokens`, the app's own calls carry `temperature: 0`, and some carry `reasoning_effort`. Current hosted models refuse one or more of these with HTTP 400. The app handed that error on, so the setup test, every chat message, the summary, the goal check, the work check and the other side calls failed on a model that works.
+
+- [x] A 400 or 422 that names a setting of the request is answered by sending the request again at once without it, or under the name the server asks for (`max_tokens` → `max_completion_tokens`). It isn't one of the timed retries and waits for nothing.
+- [x] It sits in the provider client, for streamed and whole answers and for an error inside a 200, so every caller has it: setup test, key check, chat, summary, goal check, work check, supervisor, memory distillation, web extract.
+- [x] What worked is remembered per server and model and shared by all clients of the engine. The next request is right the first time. Another model on the same server is asked as usual.
+- [x] When only a value was refused (`reasoning_effort: minimal`), another value is still sent.
+- [x] A refusal that names no setting, a full context window and a chat-template error are sent once and handled as before. Messages, tools and the model name are never left out.
+- [x] When the server then complains that the setting is missing, the first refusal is shown and nothing is remembered.
+- [x] What is left out is in the log (`model server refused a setting`, once per setting), under the setup test's reply (new optional field `left_out` on `model_tested`) and in Doctor's `provider` row.
+- [x] The summary's own second try from TD-5513 stays: it also covers a refusal that names nothing.
+
+The memory lasts as long as the engine. After a restart the first request to such a model is refused once per setting again. There is no line in the chat itself when a setting is left out during a turn, because the chat has no place for such a notice today.
+
+**Size:** 5 · **Status:** In review
+
+### TD-5517 — A model that takes tools only on the Responses API works in a chat
+
+OpenAI's current models refuse function tools on Chat Completions, some outright and some once
+reasoning is on, and the refusal points at `/v1/responses`. Every chat sends tools, so none of
+these models got past the first message with a person's own OpenAI key.
+
+- [x] A chat with tools works against a server that refuses tools on Chat Completions: the refused request goes to `/v1/responses` at once, the tool runs, and the reply arrives
+- [x] The choice is made by what the server says, not by a model name or URL, and is remembered per server and model; another model on the same server is still asked on Chat Completions first
+- [x] `api: responses` or `api: chat` in a model's entry sets it by hand, for the chat, the setup test and the key test
+- [x] System text, user text and images, assistant text, tool calls and results, tools, effort, output cap and `extra_body` are all carried over, streamed and not streamed
+- [x] The model's reasoning items go back untouched, in their place before the call they led to, and only to the model and server that wrote them; `store: false` is sent
+- [x] Usage is read with its cached and cache-write tokens, so the cost meter stays right
+- [x] Errors inside the stream, a reply cut off by the output cap, a refusal and Stop behave as on Chat Completions
+- [x] A gateway that repeats the advice but has no `/responses` gets the request on Chat Completions without the setting it refused, and that is remembered too
+
+Checked against a stand-in server that answers as the docs describe, not against OpenAI itself.
+What was learned lasts until the engine stops, as in TD-5516. Pages read for the wire format, all
+on developers.openai.com: `/api/docs/guides/migrate-to-responses`, `/api/docs/guides/reasoning`,
+`/api/docs/guides/function-calling`, `/api/docs/guides/streaming-responses`,
+`/api/reference/resources/responses/methods/create`,
+`/api/reference/resources/responses/streaming-events`; and the event types in the public
+`openai-python` repository (`src/openai/types/responses/`).
+
+**Size:** 5 · **Status:** In review
+
+### TD-5518 — Setup asks Ollama how much text it really holds, and for more when that is too little
+
+The walkthrough assumed 32,768 tokens for every server on this computer. Ollama picks the window
+from the graphics card: 4,096 below 24 GiB, 256k from 48 GiB. At 4,096 not even the app's own text
+fits, and nothing said so; at 256k most of the window went unused.
+
+- [x] After the test message is answered, the engine asks Ollama's `/api/ps` what the model is loaded with and writes that as `context_window` on every role of the entry; the reply's room (`max_output_tokens`) follows it
+- [x] Below 32k it asks Ollama for a larger copy of the model (`/api/create` with `num_ctx`, named `<model>-tst-desk-32k`), loads it, and uses it only when `/api/ps` then says it holds more. The person's own model is not changed, and setup says which name is used now
+- [x] When Ollama refuses, runs out of memory or ignores the setting, the copy made for the try is removed, the real small number is saved, and setup shows a warning with the exact steps for the computer Ollama runs on and a **Check again** button; Continue stays
+- [x] A copy that was there before (another entry may use it) is never removed
+- [x] A model that itself holds less than 32k gets its own maximum and a line that says to choose another model
+- [x] A server that is not Ollama is left as it was; a hosted one is never asked
+- [x] The window shows only what the engine sent (`model_tested.window`, optional); a data folder of a newer version gets the warning and no change
+
+Checked against a stand-in Ollama, not a real one: the window by graphics card, the silent cut and
+the copy's behaviour are from Ollama's docs. Pages read, all on docs.ollama.com:
+`/context-length`, `/faq`, `/modelfile`, `/api/openai-compatibility`, `/api/ps`, `/api/create`,
+`/api/delete`, `/api/errors`, `/api-reference/show-model-details`. The OpenAI-compatible route has
+no setting for the window; those docs name a model with `num_ctx` as the way.
+
+Not covered: an entry added before this story, and a window raised after setup was closed, are not
+asked again (only setup sends the test message); the number can be set in Settings → Models, and
+docs/models.md says so. LM Studio and other local servers still get the assumed 32,768.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5519 — A failed summary keeps the last good one, and the compaction row says so
+
+When every try for one summary failed, the plain extract that stands in for it put the old summary
+first and cut everything at 2,000 characters. A good summary lost its lower headings, the newer
+messages were gone, and the chat showed a normal "Context compacted" row.
+
+- [x] The extract keeps the last summary the worker wrote whole, all four headings, and puts the messages since then under it, about 200 characters of each and 2,000 in all
+- [x] Over the 2,000, tool calls and results go first, then the oldest messages; the newest decision stays, in a chat and in a long run of tool steps
+- [x] When it fails again and again, the good summary stays whole and the messages of all the failures share the 2,000, so the text does not pile up
+- [x] When no summary was ever written, the first request stays with the newest messages
+- [x] What a long turn wrote in its folded steps (TD-5460) is shortened like other messages
+- [x] `context_compacted` has an optional `fallback`: why there is no new summary (no answer in time, cut off, not a summary, or the provider's message)
+- [x] The compaction's row in the Activity pane reads "Summary failed, messages shortened" with the reason; the row's details have it too
+- [x] `summary: extractive` is a choice, not a failure: its row is as before
+
+The chat itself has no compaction row, only the Activity pane has, so that is where it shows.
+
+Not built: the finding also suggests asking the main model when the helper failed. The row does not
+ask for it. The next compaction asks the helper again, as before.
+
+**Size:** 2 · **Status:** In review
+
+### TD-5520 — A failed or missing check never reads as a pass
+
+Six places ask a model whether work is right, and each treated a missing answer its own way. The
+after-write review called unclear prose a pass, and also some replies that said fail. An unattended
+run's drift check with no readable answer saved the unchecked state as the last good point. And a
+review round whose own check failed, or that ran none, ended with "found nothing to fix".
+
+- [x] A check has three results: passed, failed, or not checked. No answer, or one that states no
+      verdict, is not checked in the review, the done-check, the goal's items, the drift check and
+      the workflow reviewer
+- [x] A written fail is a fail in markdown, in JSON, on a later line, and next to a pass
+- [x] A drift check nobody answered leaves the last good point and the drift count alone, shows in the
+      window, and the next check covers that part too
+- [x] "Found nothing to fix" is only said of a round whose last check passed; a failed check is named,
+      and so are the items left blocked
+- [x] The window says "Not reviewed" where a review gave no verdict
+
+**Size:** 5 · **Depends on:** TD-4204, TD-5124, TD-5195, TD-5459, TD-5502 · **Status:** In review
+
+### TD-5521 — A job says how it ended: checked, not checked, or needs you
+
+A job in which every item was marked blocked ended like any other: a normal turn, "Review round 1
+found nothing to fix", and for a scheduled job a receipt that said it ran. The same was true of a job
+whose check still failed after the last review round. Only the agent's own words said otherwise.
+
+- [x] A turn that was a job ends as `checked`, `unchecked` or `needs_you` on `turn_complete`; a
+      question and its answer, a plan, a stopped turn and an unattended step have no outcome
+- [x] `needs_you` lists the blocked items, the items never finished, and the check that still fails,
+      each with its reason
+- [x] The reply shows it, and so do the desktop notice, the phone and chat alerts, `tst run` (stderr,
+      and `outcome` and `needs` in `--output json`), `tst attach`, the chat list and a scheduled
+      job's receipt
+- [x] A scheduled job says "Done and checked", "Done, not checked" or "Needs you" where it said "Ran":
+      in its row, its history, the notice and the message, with what it needs in the receipt
+- [x] A chat whose job needs you is marked "Needs you" on top of the chat list, also after a restart,
+      until it is opened or runs again
+- [x] A scheduled run whose model stops twice with items open ends with them listed, since nobody is
+      there to resume it
+
+- [x] Tests: `test_turn_outcome.py`, `test_scheduled_outcome.py`, `test_session_attention.py`,
+      `turn-ending.test.ts`, `scheduled.test.ts`, `rail-attention.test.ts`
+
+**Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review
+
+### TD-5522 — One status that is true, with the step it is on
+
+The title bar said "Running" for as long as a chat's engine was up, so an hour after the last answer
+it still ran. During the review the to-do strip above the message box disappeared, because every item
+was done, and nothing said that the work was being checked. A long turn was a column of rows that all
+read `fs_read`. And a server that names every tool call the same showed two steps as one.
+
+- [x] The title bar says one of Working, Checking, Waiting for you, Done or Failed, from the turn and
+      not from the session's life, with the step beside it: "Reading app.py", "Running npm test",
+      "round 1 of up to 5". A chat in which nothing ran has no status
+- [x] The strip above the message box stays for as long as a turn works on a list, says "Checking the
+      work, round 1 of up to 5" in the review, and goes when the turn ends. Without a list the line
+      above the message box says the step
+- [x] A step's row names its file, its command (first 60 characters), its site or its query, and a run
+      of finished calls to one tool is one row, "fs_read × 12", that opens to the calls and says how
+      many failed
+- [x] Every tool call of a chat has an id of its own: one the server used before, or left empty, gets a
+      fresh one before the log, the approval or the conversation reads it
+- [x] Tests: `work-status.test.ts` (Checking from `review_started` to the end of the review, Done when
+      the turn ends, and nothing at rest), `tool-step.test.ts`, `test_call_ids.py`
+
+**Size:** 3 · **Depends on:** TD-5459, TD-5521 · **Status:** In review
+
+### TD-5523 — Chats that need you stay on top of the list
+
+A chat that asked a question, failed or was cut off by a restart sank in the list like any other. With
+more than five newer chats it was hidden behind "Show all", and after a restart nothing said which
+chats had stopped halfway until each one was opened. The "1 waiting" count could not be clicked.
+
+- [x] Chats that wait for you, failed or were cut off form a "Needs attention" group on top of the list, each with its mark; the ones that wait come first
+- [x] Newer chats never push one of them out: the group is outside the five "Recent" rows, and it leads the "Show all" view, the narrow strip and the keyboard order as well
+- [x] After a restart the marks are there before any chat is opened, also for a turn longer than the part of the log the list reads
+- [x] Opening the chat, or running it again, takes a "Failed" or "Cut off" mark away for good, also across a restart; a reconnect does not
+- [x] A window that shows another chat gets the mark without asking
+- [x] "1 waiting" is a button, in the narrow strip too, and opens the first chat that waits, from any page and any filter
+- [x] The list reads only the end of a log, not the whole of it
+- [x] Archived chats are left out, and a reason a newer engine sends is ignored, not an error
+
+**Size:** 3 · **Status:** In review
+
+### TD-5524 — A model that never writes its goal does not leave a job that looks finished
+
+Under `loop.enforcement: enforce` a change comes back unrun until the model has written its goal.
+Nothing ended that. A scripted model that never wrote one had sixty edits in a row sent back, said
+"Built the page.", and the turn ended as an ordinary finished one with no file on disk.
+
+- [x] The goal stays required before any change
+- [x] A turn that has had three replies sent back for want of a goal ends at the fourth as "Needs you",
+      which says no goal was written and how many changes were sent back
+- [x] A turn whose every change was sent back never ends as done, however few there were
+- [x] Several changes in one reply count as one; a goal written after the third refusal goes on as usual
+
+**Size:** 2 · **Depends on:** TD-5466, TD-5521 · **Status:** In review
+
+### TD-5525 — Money spent is saved after each model call
+
+The audit writer held a turn's model calls in memory until the turn's row was written. A crash, a
+power cut or a forced kill in the middle of a turn lost them all: after the restart the turn was
+closed at $0, the chat's meter and its spend limit started too low, and the usage report never saw
+the calls. A turn can run for hours.
+
+- [x] Each model call is written to the audit log as soon as it finishes
+- [x] The real engine killed with SIGKILL during a turn's fourth call: after a restart the cut turn reports the cost of the three finished calls, and the chat's total starts from it
+- [x] The next turn's calls are added once: the chat's total, the usage report and the log agree
+- [x] A finished turn's calls still name their turn, in the usage export too; calls of a cancelled or cut turn, a classifier and a summary written between turns name none
+- [x] A finished turn's calls are never counted as a cut turn's, also when the clock was set back
+- [x] The hash chain holds: a log from schema v11 or older is brought to v12 and still verifies, and an older kept file still reads
+- [x] The configuration and architecture references say when a call is written
+
+**Size:** 3 · **Status:** In review
+
+### TD-5527 — A new chat has a name, a cursor and a key
+
+UIDESK-08, UIDESK-10. The chat list called a new chat by a code ("2efd37ad"). The engine saved the
+real name at the first message but told no window, so a chat that only talked kept the code until a
+reload. After New chat the cursor stayed on the "+" button, so what was typed next went nowhere,
+and no key started a chat.
+
+- [x] An unnamed chat is called "New chat" in the list, the project page and the command palette;
+      renaming one starts from an empty box, so leaving the box does not save "New chat" as its name.
+- [x] The first message's words are the name the moment it is sent: the engine pushes the list to
+      every window, also while the reply is still being written (measured 89 to 114 ms, two windows).
+- [x] After New chat, and after opening a chat from the list or the palette, the cursor is in the
+      message box on desktop widths; on a phone width it is not, because it would raise the keyboard.
+- [x] A chat the window opens by itself (at launch) gets the cursor only when no field has it.
+- [x] Ctrl+N / Cmd+N starts a new chat, once per press and not behind an open dialog. It is listed
+      in the command palette, on the "+" button and in the README, and clashes with no other key
+      in shortcuts.ts or the desktop menu.
+
+**Size:** 2 · **Status:** In review
+
+### TD-5528 — On a phone the chat stays, and Approve is in view
+
+When the agent wrote its to-do list, a phone swapped the chat for the Plan pane, so the reply the person
+was reading went away. A long command pushed Approve and Deny under the edge of the screen. And a phone
+on its side was taken for a small desktop: three panes, two header rows and no chat.
+
+- [x] A new list opens the Plan pane only where it fits beside the chat. On a phone the line above the
+      message box shows the list
+- [x] Approve and Deny stay at the bottom of the card while a long command scrolls behind them
+- [x] A phone on its side uses the phone's layout: one pane, one header row where the phone is wide
+      enough, a message box and a list line of one row each
+- [x] The pause notice gives its text the phone's whole width, with the buttons under it
+- [x] Tests: `e2e/phone.spec.ts` (a real engine writes a list and asks for a 24-line command; Approve, Deny
+      and the last message can be tapped upright and on the side without scrolling), `task-list.test.ts`,
+      `layout-mode.test.ts` (every phone style asks the same question)
+
+**Size:** 3 · **Depends on:** TD-5522 · **Status:** In review
+
+### TD-5529 — The answer is the agent's words, and the trust question is one line
+
+A one-line fix came back with about seven of the loop's own notes between the agent's sentences: the
+goal it set, each item that met it, each review round. And while a project's own instructions waited
+for trust, the question took over a quarter of every chat, the agent worked without them, and no reply
+said so.
+
+- [x] The loop's notes of a reply gather behind one line under it, "Notes on the work · 7", that opens to
+      all of them. What the person must know stays where it happened: a pause, a changed goal, an item
+      that was reopened, a step that was undone
+- [x] The agent's one-line answer to a question only the loop asked is not shown twice: when the note
+      repeats it word for word it goes with the note. The last thing a reply says is never taken away
+- [x] The trust question is one line above the message box, "AGENTS.md and 2 more not loaded", with Trust,
+      Run without and Review, which opens the files as before. A file with characters that show as nothing
+      still opens them by itself
+- [x] `turn_complete` carries `not_loaded`, the project files the turn started without, and the reply says
+      "Ran without AGENTS.md and 2 more"
+- [x] A notice in the corner starts above that line, never over its buttons
+- [x] Tests: `reply-notes.test.ts` (the one-line-fix example shows only the agent's words, with the notes
+      one click away), `folder-trust.test.ts`, `test_not_loaded.py`
+
+**Size:** 3 · **Depends on:** TD-5522 · **Status:** In review
+
+### TD-5532 — Closing a chat's own copy never throws a result away
+
+A chat's worktree was judged by its uncommitted files and the commits on the branch TST Desk made.
+A flyer in a folder git ignores, a commit on a branch the agent made and a commit on no branch
+counted as nothing: the folder was removed without a question. Merge back merged TST Desk's branch
+whatever was checked out, and could say "Merged" with nothing merged.
+
+- [x] The question names ignored results, commits on another branch and commits on no branch, a line
+      each, before anything is removed
+- [x] The same count decides for a scheduled job's end, for deleting a chat, for a helper's end and
+      for a helper cut off by a restart: a copy with such a result stays
+- [x] Merge back merges what is really checked out, copies the ignored results into the project, and
+      says "Merged" only when it merged
+- [x] It never writes over a file in the project; what can go nowhere else keeps the folder, by name
+- [x] A copy with only installed packages and caches still closes without a question
+- [x] What `.tst/worktree-include` or `worktree.setup` put there is left out until it changes
+- [x] A helper's work reaches its branch wherever it committed, and its note names a file only its
+      folder has
+- [x] Edits inside a submodule are named, and stay in the folder
+
+**Size:** 5 · **Depends on:** TD-5126, TD-5161, TD-5187 · **Status:** In review
+
+### TD-5533 — A scheduled job keeps what you change while it runs
+
+A run saved the job as it was when the run started. A pause, an edit or a delete made during the run
+was undone when it ended, and a deleted job came back. A run started by the clock showed nothing until
+it was over and could not be stopped from its card. A double click on Create made two jobs. A deleted
+job was gone for good after one click.
+
+- [x] Pause, an edit, a new time and a delete made during a run each survive its end; the run adds only its own result
+- [x] The card says "Running…" with a Stop button for a run started by the clock, by Run now or as a follow-on
+- [x] Stop ends the run at once, also when it lands before the chat is open; the card says "Stopping…" until it is over
+- [x] A stopped run is recorded as failed, "stopped before it finished"; it is not retried and starts no follow-on job
+- [x] Two quick clicks on Create make one job; the same form sent twice is one job to the engine too
+- [x] After Delete the page says "Deleted …" with Undo; Undo brings the job back with its place, its links and its history
+- [x] A run that ends after its job was deleted still delivers its result, and its line is in the history after an Undo
+- [x] Restoring a job from a phone needs the same permission as creating one; Stop does not
+
+A deleted job is kept in the engine's memory until the engine stops. Nothing of it stays on disk. The
+line with Undo stays until Undo, its close button, or a restart of the window or the engine. It shows
+only in the window that deleted the job.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5534 — The agent knows the day and your time
+
+The model was never told the date, so "tomorrow at 9" was a guess. A time without a zone, in the agent's
+proposal or in the "Next run" field, was read as UTC, so the card and the run were hours off.
+
+- [x] Each message from the person ends, for the model, with one line: weekday, date, local time and IANA zone
+- [x] The line is not in the opening text: that text and the tool list are the same bytes on two days, and earlier turns stay as they were sent
+- [x] The zone comes from the window that sent the message; without one, or with an unknown name, from the engine's own computer
+- [x] The line also goes with a message that joins a running turn, a message sent again after a restart (with the new time), review comments, an edited message and a Grok turn
+- [x] The chat, the saved history, search and "schedule this chat" show only what the person typed
+- [x] "Tomorrow at 9" gives a card for tomorrow at 9 in the person's zone; the tool's text says to leave the zone out for the person's own
+- [x] "Next run" typed without a zone is read in the person's zone, on a new job and on an edit
+- [x] A stored job without a zone keeps running on UTC; pausing or editing its other fields does not change that
+
+A scheduled run's message is dated in the job's zone. Each continue step of an autonomous run is dated too,
+because a run can go on for days. On Windows the computer does not name an IANA zone: the window sends it,
+and a message without one (from `tst run`) has the local time and the UTC offset only.
+
+**Size:** 3 · **Status:** In review
+
+### TD-5535 — On a phone, Back closes what is open, and Settings is one column
+
+Back on an Android phone left the app, whatever was open. Settings kept its menu beside the page, so on
+a 412 px screen the page got half of it, and with large text its buttons ran off the edge. The notice
+that an approval waits lay over the Close button of the dialog under it.
+
+- [x] Back closes one thing at a time: a menu or dialog, then the side pane, then the list of chats, then
+      the board. With nothing open it leaves the app, as before. It never answers an approval
+- [x] Settings on a phone is the whole screen, with its pages in one menu at the top and a Close button
+      that is easy to hit. Rows wrap, so nothing is cut off with large text
+- [x] The notice says "1 approval is waiting" and has Review, which closes the dialog and goes to the card.
+      On a phone it is a strip at the top, and what is open starts below it
+- [x] Tests: `e2e/phone.spec.ts` (412 × 839, with normal and with large text: every Settings page fits and
+      can be closed, Back closes Settings, then the list of chats, then nothing), `back.test.ts`,
+      `approval-waiting-notice.test.ts`, `PairLinkTest.kt`
+
+**Size:** 3 · **Depends on:** TD-5528 · **Status:** In review
+
+### TD-5539 — On Linux, desktop control cannot take the engine down
+
+The packaged Linux app drives X11 inside the engine's own process. Two things ended that process, and
+every running chat with it. The coloured ring of Full control passed the 64-bit display pointer to
+`XCreateWindow` as a 32-bit number (no declared argument types), which crashed at the first desktop
+step. And Xlib's own answer to a failed request is to exit: reading the front window after a click or a
+key was enough, if that window had just closed.
+
+- [x] Every X call of the ring and of the X11 backend declares its argument types; a key code is read as the one byte it is
+- [x] A failed X request returns its failure to the caller, in all three places that open a connection (desktop steps, ring, takeover watch)
+- [x] 400 windows opened and closed while the front window, all windows and the window under a point are read: the process is still up
+- [x] The ring is lit and put out in ten processes one after another, and its colour is really on the screen
+- [x] The real engine with the packaged app's driver: ten turns of 30 desktop steps in Full control, over 3,000 windows closed meanwhile, all steps worked and the engine is up; the same in Background. Before the change it ended within seconds in both
+- [x] When the X server itself goes away (a logout), desktop steps fail and the engine stays up; on a new server with the same display name the next step works again, with the ring and the takeover watch. This needs libX11 1.7 or newer
+- [x] The tests start their own Xvfb and are skipped only where it is not installed; the CI job installs it
+
+Not run: the packaged AppImage itself. The engine ran from source with the packaged app's driver
+switched on.
+
+**Size:** 3 · **Status:** In review
