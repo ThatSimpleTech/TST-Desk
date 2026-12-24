@@ -1847,6 +1847,8 @@ export interface HelloAck {
   /** TD-5508: this daemon confirms a `user_message` that carries an id and
    *  drops a second copy. Absent from an older daemon. */
   message_ids?: boolean;
+  /** TD-5530: this daemon takes `retry_turn`. Absent from an older daemon. */
+  retry_turn?: boolean;
 }
 
 /** Out-of-band reply to `pair` (TD-5014), like `hello_ack`: not a sequenced

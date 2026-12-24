@@ -95,7 +95,7 @@
 				</button>
 			</form>
 		{/if}
-		{#if fix.error !== ""}<p class="error" role="alert">{fix.error}</p>{/if}
+		{#if fix.error !== "" && fix.sessionId === chat.sessionId}<p class="error" role="alert">{fix.error}</p>{/if}
 		<div class="fixes">
 			{#each spec.fixes as what, i (what)}
 				{#if !(what === "key" && typing)}

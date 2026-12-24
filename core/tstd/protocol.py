@@ -7299,11 +7299,13 @@ def build_hello_ack(machine_id: str | None = None, desktop_name: str | None = No
     me". Sent only after the token checked out. ``message_ids`` (TD-5508):
     this daemon takes a ``user_message``'s ``message_id``, and passes it on
     for a chat on another computer; one that does not would drop it there.
+    ``retry_turn`` (TD-5530): it can run a failed turn again.
     """
     payload: dict[str, Any] = {
         "type": "hello_ack",
         "version": PROTOCOL_VERSION,
         "message_ids": True,
+        "retry_turn": True,
     }
     if machine_id is not None:
         payload["machine_id"] = machine_id

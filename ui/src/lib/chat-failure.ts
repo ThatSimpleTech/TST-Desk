@@ -8,6 +8,7 @@
 
 import { isBridged } from "./bridged-id";
 import type { ChatMessage, FailedTurn } from "./chat-message";
+import { hub } from "./hub.svelte.js";
 import type { TurnComplete } from "./protocol";
 
 /** How the line began that an engine before TD-5530 wrote as a reply
@@ -28,13 +29,13 @@ export function noteFailure(state: FailureState, event: TurnComplete): void {
   if (row === undefined || !event.failed) return;
   const code = event.error_code ?? "";
   if (event.failure) {
-    row.failure = { ...event.failure, code, again: true };
+    row.failure = { ...event.failure, code, again: hub.retryTurn };
     return;
   }
   if (NO_CALL_FAILED.has(code)) return;
   const detail = takeOldLine(row);
   if (detail === null) return;
-  const again = !isBridged(state.sessionId);
+  const again = hub.retryTurn && !isBridged(state.sessionId);
   row.failure = { detail, raw: "", model: "", host: "", credential: "", code, again };
   // Nothing else was said: the row was only ever the error.
   if (row.text === "" && row.reasoning === undefined && (row.parts?.length ?? 0) === 0) {

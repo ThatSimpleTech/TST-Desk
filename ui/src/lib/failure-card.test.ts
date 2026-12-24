@@ -35,10 +35,11 @@ import ChatPane from "./components/chat/ChatPane.svelte";
 import { chat } from "./chat-store.svelte.js";
 import { ws } from "./connection-status.svelte.js";
 import { onboarding, resetOnboarding, start as startOnboarding } from "./onboarding.svelte.js";
+import { hub } from "./hub.svelte.js";
 import { setPendingNew } from "./pending-new-session";
 import { ingestEvent, bindClient, session } from "./session-status.svelte.js";
 import { settings } from "./settings.svelte.js";
-import { startSessions } from "./sessions.svelte.js";
+import { selectRow, startSessions } from "./sessions.svelte.js";
 
 let app: ReturnType<typeof mount> | null = null;
 let stops: (() => void)[] = [];
@@ -100,6 +101,16 @@ function press(label: string, root: ParentNode = document): void {
   flushSync();
 }
 
+/** Put a key in on the card and press Save. */
+function enterKey(key: string): void {
+  press("Enter a new key", card()!);
+  const field = card()!.querySelector<HTMLInputElement>('input[type="password"]')!;
+  field.value = key;
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+  flushSync();
+  press("Save and send", card()!);
+}
+
 /** The turn runs again and is answered: no card, one reply. */
 function answered(): void {
   emit({ type: "turn_retried", turn_id: "t1" });
@@ -150,6 +161,7 @@ beforeEach(() => {
   settings.presetEngines = { grok: "grok" };
   settings.activePreset = "house";
   settings.engine = "native";
+  hub.retryTurn = true;
   stops = [startOnboarding(), startSessions()];
 });
 
@@ -472,6 +484,44 @@ describe("a turn that failed at the provider", () => {
     expect(card()!.querySelector("details")!.textContent).toContain("Old words.");
     press("Try again", card()!);
     expect(sentOf("retry_turn")).toHaveLength(1);
+  });
+
+  it("on an engine from before the card, the buttons send the message once more", async () => {
+    hub.retryTurn = false;
+    await open();
+    ask();
+    emit({ type: "assistant_delta", delta: "I encountered an error: Old words." });
+    fail("auth_failed", null);
+    enterKey("sk-new");
+    emit({ type: "setup_state", has_api_key: true, presets: ["house"], active_preset: "house" });
+    expect(sentOf("retry_turn")).toHaveLength(0);
+    expect([...sentOf("fork_from"), ...sentOf("user_message")]).toMatchObject([
+      { session_id: "s1", content: "plan the trip" },
+    ]);
+  });
+
+  it("why a fix failed stands on that chat's card only, and goes with the next message", async () => {
+    await open();
+    emit({ type: "session_list", sessions: [CHAT, { ...CHAT, session_id: "s2" }] });
+    ask();
+    fail("auth_failed");
+    enterKey("sk-new");
+    emit({ type: "error", session_id: null, code: "keychain_locked", message: "The key store is locked." });
+    expect(card()!.textContent).toContain("The key store is locked.");
+
+    selectRow("s2");
+    emit({ type: "user_turn", session_id: "s2", turn_id: "t9", content: "another question" });
+    emit({ type: "turn_complete", session_id: "s2", tokens: 0, cost: 0, tier: "brain", duration: 1, failed: true, error_code: "insufficient_credits", failure: FAILURE });
+    emit({ type: "replay_done", session_id: "s2" });
+    expect(card()!.textContent).toContain("Details");
+    expect(card()!.textContent).not.toContain("The key store is locked.");
+
+    selectRow("s1");
+    ask("plan it again");
+    fail("server_error");
+    emit({ type: "replay_done" });
+    expect(card()!.textContent).toContain("Details");
+    expect(card()!.textContent).not.toContain("The key store is locked.");
   });
 
   it("a model that fails right after the hand-over: the card is the last thing, with its buttons", async () => {

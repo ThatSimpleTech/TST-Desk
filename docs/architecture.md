@@ -653,7 +653,8 @@ viewer, `"bridge"` says this is another computer's hub, and `"history"` asks att
 `conversation_history` (TD-5201: the window asks, `tst attach` does not; a hub's lanes ask and the
 hub passes it on only to a viewer that asked), and `"replay_done"` asks attach to mark the end of
 its replay with `replay_done` (TD-5411, the window). Unknown names are ignored. `message_ids: true`
-in the ack says this daemon confirms a `user_message` by its id and drops a copy (TD-5508).
+in the ack says this daemon confirms a `user_message` by its id and drops a copy (TD-5508), and
+`retry_turn: true` that it can run a failed turn again (TD-5530).
 
 A phone that is not paired yet sends `pair` instead of `hello` as its first frame (TD-5014).
 The daemon checks the one-time code, mints that device a key, answers with a bare `pair_ok`

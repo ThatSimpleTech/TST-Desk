@@ -40,6 +40,7 @@ from tstd.protocol import (
     TurnFailure,
     TurnRetried,
     UserTurn,
+    build_hello_ack,
 )
 from tstd.provider import ChatMessage, ProviderClient, RetryConfig
 from tstd.router import TierRouter
@@ -322,6 +323,10 @@ async def test_retry_runs_the_same_message_once_more_with_its_files(tmp_path: Pa
         assert not session.turn_in_flight
 
     assert server.asked[0] == server.asked[1]
+
+
+def test_the_handshake_says_the_engine_can_retry() -> None:
+    assert json.loads(build_hello_ack())["retry_turn"] is True
 
 
 async def test_retry_is_refused_when_nothing_failed(tmp_path: Path) -> None:

@@ -103,8 +103,8 @@ export interface ChatMessage {
 /** A failed turn as its card needs it (TD-5530), from `turn_complete`. */
 export interface FailedTurn extends TurnFailure {
   code: string;
-  /** The engine can run the turn again. False for a computer that runs a
-   *  version without `retry_turn`: there the message is sent again. */
+  /** The engine can run the turn again. False where it, or the computer the
+   *  chat is on, has no `retry_turn`: there the message is sent again. */
   again: boolean;
 }
 

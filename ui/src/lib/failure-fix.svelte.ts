@@ -24,7 +24,7 @@ import { setEngine, settings } from "./settings.svelte.js";
 type FixStep = "key" | "picking" | "switching" | "adding" | "engine";
 
 export const fix = $state({
-	/** The chat being fixed, or null when no fix is under way. */
+	/** The chat being fixed, or the one `error` is about; else null. */
 	sessionId: null as string | null,
 	step: null as FixStep | null,
 	/** Why the last button did not lead to an answer, shown on the card. */
@@ -42,7 +42,7 @@ function begin(step: FixStep): void {
 }
 
 function end(error = ""): void {
-	fix.sessionId = null;
+	fix.sessionId = error === "" ? null : chat.sessionId;
 	fix.step = null;
 	fix.error = error;
 }
@@ -141,7 +141,11 @@ let names = false;
 
 function onEvent(event: DaemonEventUnion): void {
 	if (event.type === "setup_state") names = event.in_reply_to !== undefined;
-	if (fix.step === null) return;
+	if (fix.step === null) {
+		// Why the last fix failed says nothing about the next message.
+		if (event.type === "user_turn" && event.session_id === fix.sessionId) end();
+		return;
+	}
 	if (fix.sessionId !== chat.sessionId || openFailure(chat.messages) === null) {
 		end();
 		return;

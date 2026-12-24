@@ -17292,6 +17292,8 @@ reconnected.
 - [x] No credit: "Use another model" or "Try again". Server off: "Try again" or "Use another model".
 - [x] After the fix the waiting message is answered by itself, with its files and the work the turn
       had already done. If anything else happened in the chat meanwhile, nothing is sent.
+- [x] With an engine from before `retry_turn`, the same buttons send the message once more.
+- [x] Why a fix failed stands on that chat's card only, and goes with the next message.
 - [x] A picked model that needs a chat of its own (another engine) takes the message there; with
       files, the words wait in the new chat's message box.
 - [x] "Trying again (2 of 4)" shows while the engine waits before the next try.
