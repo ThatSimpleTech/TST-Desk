@@ -75,7 +75,7 @@ def line_end(
 ) -> LineEnd:
     """What *code* says of *checks*, places in *found*. Those in *sure* did not fail."""
     kept, whole_pipe = _with_the_saved_code(found)
-    sets = [part.words[1:] for part in found if part.words[:1] == ("set",)]
+    sets = [part.words[1:] for part in found if part.words[:1] == ("set",) and not part.depth]
     walk = _Walk(
         kept,
         checks,
@@ -110,7 +110,7 @@ def _with_the_saved_code(found: Sequence[Part]) -> tuple[Sequence[Part], bool]:
     if saved is None:
         return found, "PIPESTATUS" in last[1]
     for k in range(len(found) - 2, 0, -1):
-        for word in found[k].led:
+        for word in () if found[k].depth else found[k].led:
             name, _, value = word.partition("=")
             if name == saved.group(1) and _LAST_CODE.match(value):
                 leave = Part(("exit", "$?"), ";", False, False)
@@ -132,13 +132,14 @@ class _Walk:
         *,
         strict: bool,
         whole_pipe: bool,
+        span: range | None = None,
     ) -> None:
         self._found = found
         self._checks = checks
         self._sure = sure
         self._strict = strict
         self._whole_pipe = whole_pipe
-        self._tokens = list(_tokens(found))
+        self._tokens = list(_tokens(found, range(len(found)) if span is None else span))
         self._at = 0
 
     def _peek(self) -> str | int | None:
@@ -236,7 +237,29 @@ class _Walk:
         return _join(ran, _follow(None, asked.fail, _Ends(zero=assumed)))
 
     def _ran(self, k: int) -> _Ends:
+        inner = _inner(self._found, k)
+        if not inner:
+            return self._own(k)
+        # `$( … )` does not inherit `set -e`, but it does `pipefail`.
+        walk = _Walk(
+            self._found,
+            self._checks,
+            self._sure,
+            strict=False,
+            whole_pipe=self._whole_pipe,
+            span=inner,
+        )
+        part, ends = self._found[k], walk.line().shut
+        if part.words or not _assigns(part):
+            return _follow(ends.zero, ends.fail, self._own(k))
+        # `R=$(npm test)` ends with the code of the tests.
+        return _Ends(ends.fail, ends.zero) if _turned(part) else ends
+
+    def _own(self, k: int) -> _Ends:
+        """How the command itself ends, whatever ran in its ``$( … )``."""
         part = self._found[k]
+        if not part.words or part.words[0] == "for":
+            return _NOTHING
         program, code = part.words[0], part.words[1:2]
         if program in ("exit", "return"):
             if not code or _LAST_CODE.match(code[0]):
@@ -255,26 +278,51 @@ class _Walk:
         if k in self._sure:
             return _Ends(zero=passed)
         failed = _Way({k: frozenset({_FAILED})}, frozenset({k}))
-        # `if ! npm test; then exit 1; fi`
-        turned = part.condition and "!" in part.led
-        return _Ends(failed, passed) if turned else _Ends(passed, failed)
+        return _Ends(failed, passed) if _turned(part) else _Ends(passed, failed)
 
 
-def _tokens(found: Sequence[Part]) -> Iterator[str | int]:
-    """The line as signs, brackets, keywords, and commands by their place."""
-    for k, part in enumerate(found):
-        if k:
+def _turned(part: Part) -> bool:
+    """``if ! npm test; then exit 1; fi``."""
+    return part.condition and "!" in part.led
+
+
+def _assigns(part: Part) -> bool:
+    return any("=" in word for word in part.led)
+
+
+def _inner(found: Sequence[Part], k: int) -> range:
+    """The places of the commands in the ``$( … )`` of command *k*: right before it."""
+    start = k
+    while start and found[start - 1].depth > found[k].depth:
+        start -= 1
+    return range(start, k)
+
+
+def _tokens(found: Sequence[Part], span: range) -> Iterator[str | int]:
+    """The line as signs, brackets, keywords, and commands by their place.
+
+    Of *span* only the commands as deep as its last: each reads its own inner ones.
+    """
+    if not span:
+        return
+    last = span[-1]
+    places = [k for k in span if found[k].depth == found[last].depth]
+    for k in places:
+        part = found[k]
+        if k != places[0]:
             yield part.joint or ";"
         yield from part.opens
         yield from (word for word in part.led if word in _KEYWORDS)
         if part.words[:1] == ("for",):
             yield "for"
-        elif part.words:
+            if _inner(found, k):
+                yield k
+        elif part.words or _inner(found, k):
             yield k
-        elif any("=" in word for word in part.led):
+        elif _assigns(part):
             yield ""  # `x=1` is a command that ends with 0
         yield from part.closes
-    if found and found[-1].background:
+    if found[last].background:
         yield "&"
 
 

@@ -75,6 +75,9 @@ class Scanner:
         self.depth = depth
         self.segs: list[Seg] = []
         self.complete = True
+        #: Each `$( … )`, `<( … )` and backtick outside all others: its span, and
+        #: the commands in it. Only read by :mod:`tstd.shell_parts`.
+        self.inner: list[tuple[int, int, str]] = []
         self._heredocs: list[Heredoc] = []
         self._subs = 0  # how many $( … ) we are inside
         self._nest = 0  # how many $( and ${ we are inside
@@ -260,6 +263,8 @@ class Scanner:
             raise Incomplete
         self._heredocs = outside
         self._subs -= 1
+        if not self._subs:
+            self.inner.append((start, self.i - 1, self.text[start : self.i - 1]))
         self._nest -= 1
 
     def _dquote(self) -> None:
@@ -332,6 +337,8 @@ class Scanner:
             raise Incomplete
         escapes = r"\\`$\"" if in_dquote else r"\\`$"
         inner = re.sub(rf"\\([{escapes}])", r"\1", self.text[self.i + 1 : j])
+        if not self._subs:
+            self.inner.append((self.i + 1, j, inner))
         self.i = j + 1
         self._nested(inner, self.dialect)
 

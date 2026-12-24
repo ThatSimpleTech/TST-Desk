@@ -1,0 +1,119 @@
+"""The command behind what only starts it: ``uv run``, ``docker exec``, ``npx`` (TD-5521).
+
+``docker compose exec -T app npm test`` runs ``npm test``. Read as a run of
+``docker`` it said nothing about the tests. Only the forms listed here are
+looked through; a word this misses leaves the command as it was written.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+from .policy_shell_words import program_name
+
+
+@dataclass(frozen=True)
+class _Runner:
+    """The words that start another command."""
+
+    words: tuple[str, ...]
+    #: Its options whose value is a word of its own.
+    valued: frozenset[str] = frozenset()
+    #: The word before the command says where it runs: a container, a service.
+    place: bool = False
+    #: It runs a Python script or, after ``-m``, a module.
+    python: bool = False
+
+
+_CONTAINER = frozenset(
+    {"-e", "--env", "--env-file", "-u", "--user", "-w", "--workdir", "--detach-keys", "--index"}
+)
+_COMPOSE = _CONTAINER | {"-f", "--file", "-p", "--project-name", "--profile", "--ansi"}
+_COMPOSE_RUN = _COMPOSE | frozenset(
+    {"--project-directory", "-v", "--volume", "--name", "--entrypoint", "-l", "--label"}
+    | {"--publish", "--cap-add", "--cap-drop", "--pull"}
+)
+_UV = frozenset(
+    {"--with", "--python", "-p", "--extra", "--group", "--only-group", "--project"}
+    | {"--directory", "--package", "--env-file"}
+)
+_COVERAGE = frozenset(
+    {"--source", "--omit", "--include", "--rcfile", "--data-file", "--context", "--concurrency"}
+)
+_NPM = frozenset({"-w", "--workspace", "--prefix", "--package"})
+_RUNNERS = (
+    _Runner(("uv", "run"), _UV),
+    _Runner(("poetry", "run"), frozenset({"-C", "--directory", "-P", "--project"})),
+    _Runner(("pipenv", "run")),
+    _Runner(("python", "-m"), frozenset({"-W", "-X"})),
+    _Runner(("coverage", "run"), _COVERAGE, python=True),
+    _Runner(("npx",), frozenset({"-p", "--package"})),
+    _Runner(("npm", "exec"), _NPM),
+    _Runner(("pnpm", "exec"), frozenset({"-C", "--dir", "-F", "--filter"})),
+    _Runner(("bundle", "exec"), frozenset({"--gemfile"})),
+    _Runner(("cross-env",)),
+    _Runner(("docker", "exec"), _CONTAINER, place=True),
+    _Runner(("docker", "compose", "exec"), _COMPOSE, place=True),
+    _Runner(("docker", "compose", "run"), _COMPOSE_RUN, place=True),
+)
+_PYTHON = re.compile(r"^python[0-9.]*$")
+_ASSIGNS = re.compile(r"^[A-Za-z_]\w*=")
+#: Their short names for ``test``.
+_SHORT_TEST = {"npm": frozenset({"t", "tst"}), "pnpm": frozenset({"t", "tst"})}
+
+
+def bare(words: Sequence[str]) -> list[str]:
+    """*words* from the program that does the work, without its folder."""
+    left = list(words)
+    if not left:
+        return left
+    left[0] = program_name(left[0])
+    if _PYTHON.match(left[0]):
+        left[0] = "python"
+    elif left[0] == "docker-compose":
+        left[:1] = ["docker", "compose"]
+    for runner in _RUNNERS:
+        if behind := _behind(left, runner):
+            return bare(behind)
+    return _test_in_full(left)
+
+
+def _behind(words: Sequence[str], runner: _Runner) -> list[str]:
+    """The command *runner* starts in *words*; empty when it starts none."""
+    at = 0
+    for word in runner.words:
+        if words[at : at + 1] != [word]:
+            at = _past_options(words, at, runner)
+        if words[at : at + 1] != [word]:
+            return []
+        at += 1
+    at = _past_options(words, at, runner)
+    if runner.place:
+        at += 1
+    behind = list(words[at:])
+    module = behind[:1] == ["-m"] and runner.words[-1] == "run"
+    return ["python", *behind] if behind and (module or runner.python) else behind
+
+
+def _past_options(words: Sequence[str], at: int, runner: _Runner) -> int:
+    """The place of the first word from *at* that is no option, value or ``A=1``."""
+    while at < len(words):
+        word = words[at]
+        if word == "--":
+            return at + 1
+        if word == "-m" or not (word.startswith("-") or _ASSIGNS.match(word)):
+            return at
+        at += 2 if word in runner.valued else 1
+    return at
+
+
+def _test_in_full(words: list[str]) -> list[str]:
+    """``npm t`` as ``npm test``."""
+    for k, word in enumerate(words[1:], 1):
+        if word in ("run", "--") or not word.startswith("-"):
+            if word in _SHORT_TEST.get(words[0], ()):
+                words[k] = "test"
+            break
+    return words

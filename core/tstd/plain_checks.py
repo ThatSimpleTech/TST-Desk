@@ -68,8 +68,9 @@ def plainly_a_check(words: Sequence[str]) -> bool:
         return True
     if program in _TASK_RUNNERS:
         return not _LOOKS_UP & set(rest[:1]) and _any_says(rest)
-    if tuple(words[:2]) == ("docker", "compose"):
-        rest = rest[1:]
+    if rest[:1] == ["compose"]:
+        # `docker compose build`, or a service named for what it does: `run --rm test`.
+        rest = rest[2:] if rest[1:2] == ["run"] else rest[1:]
     return _any_says(rest[:1])
 
 

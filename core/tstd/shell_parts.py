@@ -57,6 +57,8 @@ class Part:
     #: The brackets of the groups that begin with it, and of those that end with it.
     opens: str = ""
     closes: str = ""
+    #: How many ``$( … )`` it stands in. Those a command holds come right before it.
+    depth: int = 0
 
     @property
     def timed(self) -> bool:
@@ -67,11 +69,13 @@ class Part:
 def parts(command: str) -> list[Part] | None:
     """The commands *command* runs one after the other, or None when it cannot be cut.
 
-    A command inside ``$( … )`` is part of the word it stands in, not of the list.
+    A command inside ``$( … )`` or backticks comes before the one whose word it
+    makes, in a group of its own and one deeper.
     """
-    segs = _scan(command)
-    if segs is None:
+    scanner = _scanned(command)
+    if not scanner.complete:
         return None
+    segs = scanner.segs
     outer = [s for s in segs if not s.foreign and not any(_holds(o, s) for o in segs)]
     outer.sort(key=lambda s: s.start)
     found: list[Part] = []
@@ -87,8 +91,22 @@ def parts(command: str) -> list[Part] | None:
             found[-1] = replace(last, closes=last.closes + ends, background=part.background)
         else:
             begins = opens + ("{" if first == ["{"] else "")
+            for start, end, text in scanner.inner:
+                if seg.start <= start and end <= seg.end:
+                    found.extend(_inside(text))
             found.append(replace(part, opens=begins, closes=_brackets(")", gap)))
         joint, opens = behind, _brackets("(", gap)
+    return found
+
+
+def _inside(text: str) -> list[Part]:
+    """The commands of one ``$( … )``, as the group they are."""
+    found = [replace(part, depth=part.depth + 1) for part in parts(text) or ()]
+    if not found:
+        return []
+    first = next(k for k, part in enumerate(found) if part.depth == 1)
+    found[first] = replace(found[first], opens="(" + found[first].opens)
+    found[-1] = replace(found[-1], closes=found[-1].closes + ")")
     return found
 
 
@@ -103,14 +121,14 @@ def _redirects(seg: Seg) -> bool:
 
 def every_part(command: str) -> list[Part] | None:
     """Every command *command* can run, those inside ``$( … )`` and ``sh -c`` too."""
-    segs = _scan(command)
-    return None if segs is None else [_part(seg, "") for seg in segs]
+    scanner = _scanned(command)
+    return [_part(seg, "") for seg in scanner.segs] if scanner.complete else None
 
 
-def _scan(command: str) -> list[Seg] | None:
+def _scanned(command: str) -> Scanner:
     scanner = Scanner(command, host_dialects()[-1], 0)
     scanner.run()
-    return scanner.segs if scanner.complete else None
+    return scanner
 
 
 def _holds(outer: Seg, inner: Seg) -> bool:

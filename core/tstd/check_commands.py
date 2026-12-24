@@ -9,7 +9,8 @@ them its exit code speaks (:mod:`tstd.line_ends`).
 What is not a check: looking and printing, moving files about, git, and
 installing packages. They get the work ready, or show what was written; none
 says whether it works. Neither does asking a program for its version. Every
-other command is one, as before.
+other command is one, as before. Inside ``$( … )`` and backticks only what is
+plainly a check counts: ``dir=$(mktemp -d)`` fetches a value.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from .command_runners import bare
 from .line_ends import line_end
 from .look_only import part_looks
 from .plain_checks import plainly_a_check
@@ -50,15 +52,12 @@ _INSTALLS = frozenset(
     {"add", "ci", "i", "install", "lock", "pip", "remove", "sync", "uninstall", "update"}
     | {"upgrade", "venv"}
 )
-#: What only starts the command after it.
-_RUNNERS = (("uv", "run"), ("poetry", "run"), ("pipenv", "run"), ("python", "-m"), ("npx",))
 _SCRIPT_RUNNERS = frozenset({"npm", "pnpm", "yarn", "bun"})
 #: Flags that change what a check prints, not what it checks.
 _PRINT_FLAGS = re.compile(
     r"^(-q+|-v+|-x|-s|-r[a-zA-Z]+|--quiet|--silent|--verbose|--exitfirst|--no-header"
     r"|--tb=.*|--colou?r(=.*)?|--no-colou?r)$"
 )
-_PYTHON = re.compile(r"^python[0-9.]*$")
 #: A line the scanner cannot cut, whose output still goes into a filter.
 _FILTERED = re.compile(r"\|&?\s*(tail|head|tee|grep|rg|cat|sed|awk|sort|less|wc)\b[^|;&]*$")
 
@@ -161,18 +160,19 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     found = parts(command)
     if found is None:
         return CheckLine({0: (line,)})
-    if len(found) == 1 and found[0].words and program_name(found[0].words[0]) in SHELLS:
-        scripts = run_strings(list(found[0].words), True)
+    only = found[-1]
+    if not any(part is not only and not part.depth for part in found) and _is_shell(only):
+        scripts = run_strings(list(only.words), True)
         if scripts:
             inner = read_line(scripts[0][0], root)
-            return replace(inner, timed=found[0].timed) if inner and found[0].timed else inner
+            return replace(inner, timed=only.timed) if inner and only.timed else inner
     folders = _folders(found, root)
     checks: dict[int, CheckName] = {}
     plain: set[CheckName] = set()
     for k, part in enumerate(found):
-        plainly = plainly_a_check(_bare(part.words))
+        plainly = plainly_a_check(bare(part.words))
         # A server in the background is there for the check after it.
-        if _is_check(part) and (plainly or not part.background):
+        if _is_check(part) and (plainly or not (part.background or part.depth)):
             checks[k] = _name(part, folders[k])
             plain |= {checks[k]} if plainly else set()
     if not checks:
@@ -197,8 +197,12 @@ def changes_files(command: str) -> bool:
     return any(_changes_files(part) for part in parts(command) or ())
 
 
+def _is_shell(part: Part) -> bool:
+    return bool(part.words) and program_name(part.words[0]) in SHELLS
+
+
 def _changes_files(part: Part) -> bool:
-    words = _bare(part.words)
+    words = bare(part.words)
     if part.writes or not words:
         return part.writes
     if words[0] == "git":
@@ -239,10 +243,10 @@ def _inside(here: str, to: str, root: Path | None) -> str:
 
 
 def _is_check(part: Part) -> bool:
-    words = _bare(part.words)
+    words = bare(part.words)
     if not words or words[0] in _NOT_CHECKS or _installs(words) or _asks_version(words):
         return False
-    return words[0] in _CHECKS_BY_LOOKING or not part_looks(part)
+    return words[0] in _CHECKS_BY_LOOKING or not part_looks(replace(part, words=tuple(words)))
 
 
 def _asks_version(words: Sequence[str]) -> bool:
@@ -260,20 +264,8 @@ def _installs(words: Sequence[str]) -> bool:
     return first in _INSTALLS or (words[0] == "yarn" and not first)
 
 
-def _bare(words: Sequence[str]) -> list[str]:
-    """*words* from the program that does the work, without its folder."""
-    left = list(words)
-    if left:
-        left[0] = program_name(left[0])
-        left[0] = "python" if _PYTHON.match(left[0]) else left[0]
-    for runner in _RUNNERS:
-        if tuple(left[: len(runner)]) == runner and len(left) > len(runner):
-            return _bare(left[len(runner) :])
-    return left
-
-
 def _name(part: Part, folder: str) -> CheckName:
-    words = _bare(part.words)
+    words = bare(part.words)
     if len(words) > 2 and words[0] in _SCRIPT_RUNNERS and words[1] == "run":
         del words[1]  # `npm run test` is `npm test`
     name = (words[0], *(w for w in words[1:] if not _PRINT_FLAGS.match(w)), *part.fed)

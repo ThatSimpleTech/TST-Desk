@@ -275,7 +275,8 @@ def _redirect_pass(
             if target.body is not None:
                 bodies.append(target.body)
             continue  # `< in`, `<<EOF`, `<<< str`: read, never written
-        if token.text == ">&" and (target.text.isdigit() or target.text == "-"):
+        # The descriptor may stand last in a `$( … )`, a backtick or a group.
+        if token.text == ">&" and re.match(r"^(\d+|-)[)`]*$", target.text):
             continue  # `2>&1`, `>&2`, `>&-`
         wrote = wrote or _output_hits(target.text, scope, cwd)
     return words, wrote, bodies
