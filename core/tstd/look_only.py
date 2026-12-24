@@ -9,6 +9,7 @@ nothing: whether a command may run is still up to the permission rules.
 
 from __future__ import annotations
 
+import re
 import shlex
 from collections.abc import Sequence
 
@@ -26,11 +27,14 @@ _LOOKS = frozenset(
     | {"tty", "type", "uname", "uptime", "vm_stat", "vmstat", "w", "wc", "whereis", "which"}
     | {"who", "whoami"}
 )
-#: Programs that look unless one of these options, or these words, is among theirs.
-_LOOKS_WITHOUT: dict[str, tuple[str, ...]] = {
-    "date": ("-s", "--set"),
-    "journalctl": ("--vacuum", "--rotate", "--flush", "--sync", "--relinquish", "--smart"),
-    "sort": ("-o", "--output"),
+#: Programs that look unless this is among their arguments. Short options can
+#: be joined ("-uo") and long ones cut short ("--outp").
+_LOOKS_WITHOUT: dict[str, re.Pattern[str]] = {
+    "date": re.compile(r"(^| )(-[ujnR]*s|--s)|^(-u |--u\S* )?\d{8}"),
+    "hostname": re.compile(r"."),
+    "journalctl": re.compile(r"(^| )--(va|ro|fl|syn|rel|sm|cursor-f)"),
+    "nvidia-smi": re.compile(r"(^| )-(?!L( |$)|q( |$)|-query|-format|-list)"),
+    "sort": re.compile(r"(^| )(-\w*o|--o|--comp)"),
 }
 #: Programs that look only with one of these as their first argument.
 _LOOKS_WITH: dict[str, frozenset[str]] = {
@@ -38,17 +42,14 @@ _LOOKS_WITH: dict[str, frozenset[str]] = {
     "command": frozenset({"-v", "-V"}),
     "docker": frozenset({"ps", "images", "info", "inspect", "logs", "version"}),
     "npm": frozenset({"ls", "list", "outdated", "view"}),
-    "nvidia-smi": frozenset(
-        {"-L", "--list-gpus", "-q", "--query", "--query-gpu", "--query-compute-apps"}
-    ),
     "pip": frozenset({"list", "show", "freeze"}),
     "systemctl": frozenset(
         {"cat", "is-active", "is-enabled", "is-failed", "list-timers", "list-units", "show"}
         | {"list-unit-files", "status"}
     ),
 }
-_VERSION = frozenset({"--version", "-V", "version"})
-_SHORT_VERSION = frozenset({"node", "npm", "npx", "php", "pnpm", "yarn"})
+#: Programs whose ``-v`` or ``-V`` asks for the version. To ``ctest`` it means "say more".
+_SHORT_VERSION = frozenset({"node", "npm", "npx", "php", "pnpm", "python", "python3", "yarn"})
 
 
 def looks_only(command: str) -> bool:
@@ -71,11 +72,9 @@ def _looks(words: Sequence[str]) -> bool:
     program, *rest = words
     if program in _LOOKS:
         return True
-    if len(rest) == 1 and (rest[0] in _VERSION or (rest[0] == "-v" and program in _SHORT_VERSION)):
+    if rest == ["--version"] or (rest in (["-v"], ["-V"]) and program in _SHORT_VERSION):
         return True
     without = _LOOKS_WITHOUT.get(program)
     if without is not None:
-        return not any(word.startswith(without) for word in rest)
-    if program in ("hostname", "nvidia-smi") and not rest:
-        return True
+        return not without.search(" ".join(rest))
     return bool(rest) and rest[0].partition("=")[0] in _LOOKS_WITH.get(program, frozenset())

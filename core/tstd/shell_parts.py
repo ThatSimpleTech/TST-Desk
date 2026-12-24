@@ -21,9 +21,17 @@ from .policy_shell_words import peel_all, unquote
 Joint = Literal["", ";", "&", "&&", "||", "|"]
 
 _JOINT = re.compile(r"[ \t)]*(&&|\|\||\||&|)")
+_SIGN = r"(&>>|&>|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)"
 #: A redirect: a descriptor, the operator, and its target when it is glued on.
-_REDIRECT = re.compile(r"^[0-9]*(&>>|&>|>>|>\||>&|>|<<<|<<-|<<|<&|<>|<)(.*)$", re.S)
-_NOWHERE = re.compile(r"^(/dev/null|/dev/std(out|err)|nul|&?[0-9-])$", re.I)
+_REDIRECT = re.compile(rf"^[0-9]*{_SIGN}(.*)$", re.S)
+_OPERATOR = re.compile(_SIGN)
+_NOWHERE = re.compile(r"^(/dev/null|/dev/std(out|err)|nul)$", re.I)
+_DESCRIPTOR = re.compile(r"^([0-9]+-?|-)$")
+#: What the shell reads as text, by whether it is a POSIX one.
+_QUOTED = {
+    True: re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`""", re.S),
+    False: re.compile(r"""\^.|"[^"]*\"""", re.S),
+}
 _CONDITIONS = frozenset({"if", "elif", "while", "until"})
 
 
@@ -97,12 +105,14 @@ def _joint(gap: str) -> Joint:
 
 def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     posix = host_dialects()[-1] == "posix"
-    raw = [unquote(word, posix) for word in seg.raw_words()]
-    words, writes = _without_redirects(raw)
+    words, writes = _without_redirects(seg.raw_words(), posix)
+    ran = words[peel_all(words) :]
+    if not ran and any(word.startswith("-") for word in words):
+        ran = words  # `sudo -s`, `env -S "rm a"`: the options say what runs
     # `command -v node` asks where node is; `command node` runs it.
     asks = words[:1] == ["command"] and words[1:2] in (["-v"], ["-V"])
     return Part(
-        words=tuple(words if asks else words[peel_all(words) :]),
+        words=tuple(words if asks else ran),
         joint=joint,
         writes=writes,
         condition=bool(words) and words[0] in _CONDITIONS,
@@ -111,20 +121,47 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     )
 
 
-def _without_redirects(raw: list[str]) -> tuple[list[str], bool]:
-    """*raw* without its redirects, and whether one of them writes a file."""
+def _without_redirects(raw: list[str], posix: bool) -> tuple[list[str], bool]:
+    """*raw* without its redirects and quotes, and whether a redirect writes a file."""
     words: list[str] = []
     writes = False
-    k = 0
-    while k < len(raw):
-        redirect = _REDIRECT.match(raw[k])
-        if redirect is None:
-            words.append(raw[k])
-        else:
+    sign = ""  # of a redirect whose target comes next
+    for piece in (piece for word in raw for piece in _cut(word, posix)):
+        redirect = _REDIRECT.match(piece)
+        if redirect is None and not sign:
+            words.append(unquote(piece, posix))
+            continue
+        target = piece
+        if redirect is not None:
             sign, target = redirect.groups()
-            if not target:
-                k += 1
-                target = raw[k] if k < len(raw) else ""
-            writes = writes or (">" in sign and not _NOWHERE.match(target))
-        k += 1
+        if target:
+            writes = writes or _to_a_file(sign, unquote(target, posix))
+            sign = ""
     return words, writes
+
+
+def _to_a_file(sign: str, target: str) -> bool:
+    if ">" not in sign or _NOWHERE.match(target):
+        return False
+    return not (sign.endswith("&") and _DESCRIPTOR.match(target))  # `2>&1`
+
+
+def _cut(word: str, posix: bool) -> list[str]:
+    """*word* cut at its redirects, which need no space: ``hi>f`` is ``hi`` and ``>f``."""
+    pieces: list[str] = []
+    start = i = depth = 0
+    while i < len(word):
+        if quoted := _QUOTED[posix].match(word, i):
+            i = quoted.end()
+        elif word.startswith(("$(", "${", "<(", ">("), i):
+            depth, i = depth + 1, i + 2
+        elif depth:  # inside `$( … )`, whose commands are parts of their own
+            depth, i = depth + (word[i] in "({") - (word[i] in ")}"), i + 1
+        elif operator := _OPERATOR.match(word, i):
+            if not word[start:i].isdigit():
+                pieces.append(word[start:i])
+                start = i
+            i = operator.end()
+        else:
+            i += 1
+    return [piece for piece in (*pieces, word[start:]) if piece]
