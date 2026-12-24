@@ -154,6 +154,23 @@ async def test_an_outside_edit_is_in_use_once_the_page_opens(tmp_path: Path, fle
     assert last_good_path(path).read_bytes() == path.read_bytes()
 
 
+async def test_a_default_picked_in_the_app_is_no_outside_edit(tmp_path: Path, fleet: Fleet) -> None:
+    daemon = await fleet.start(tmp_path / "a")
+    path = daemon.config_path
+    one, two = [n for n in daemon.config.presets if n != daemon.config.active_preset][:2]
+    async with window(daemon) as ws:
+        await _open_page(ws)
+        await ask(ws, {"type": "set_preset", "name": one}, "setup_state")
+        assert (await _open_page(ws))[0]["loaded_changes"] is False
+
+        # An edit made outside just before still shows.
+        text = path.read_text(encoding="utf-8")
+        path.write_text(f"{text}\n# a note\n", encoding="utf-8")
+        await ask(ws, {"type": "set_preset", "name": two}, "setup_state")
+        assert (await _open_page(ws))[0]["loaded_changes"] is True
+    assert daemon.config.active_preset == two
+
+
 async def test_a_broken_outside_edit_keeps_the_running_config_and_says_so(
     tmp_path: Path, fleet: Fleet
 ) -> None:

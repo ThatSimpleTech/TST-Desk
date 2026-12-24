@@ -2371,6 +2371,18 @@ class Daemon:
         self._drop_provider_clients()
         self._reprice_open_sessions()
 
+    def _write_config(self, write: Callable[[], object]) -> None:
+        """Run a writer of config.yaml that no reload follows.
+
+        The change is the app's own, so the next look at the file does not
+        take it for one made outside (TD-5536). One that was made outside
+        before it still counts.
+        """
+        known = file_version(self.config_path) == self._config_seen
+        write()
+        if known:
+            self._config_seen = file_version(self.config_path)
+
     async def _load_outside_config_changes(self) -> bool:
         """Run on config.yaml as it is now when it was changed outside the app (TD-5536).
 
@@ -6174,7 +6186,7 @@ class Daemon:
             # On the loop, with no await between its read and its write, like
             # every config.yaml writer: in a worker thread it could interleave
             # with a Settings → Configuration edit and drop it (TD-5203).
-            save_judgments(self.config.judgments, self.config_path)
+            self._write_config(lambda: save_judgments(self.config.judgments, self.config_path))
             return (await self._setup_state_event()).model_dump_json()
 
         if isinstance(msg, SetWorkspacePin):
@@ -6641,7 +6653,7 @@ class Daemon:
                     f"{', '.join(sorted(self.config.presets))}",
                 )
             try:
-                save_active_preset(msg.name, self.config_path)
+                self._write_config(lambda: save_active_preset(msg.name, self.config_path))
             except ConfigError as e:
                 return build_error("bad_request", str(e))
             # New sessions route on the new preset immediately; existing
@@ -7876,7 +7888,7 @@ class Daemon:
         # chat has not been touched either.
         if msg.make_default and msg.name != self.config.active_preset:
             try:
-                save_active_preset(msg.name, self.config_path)
+                self._write_config(lambda: save_active_preset(msg.name, self.config_path))
             except ConfigError as e:
                 return build_error("bad_request", str(e))
             self.config = self.config.model_copy(update={"active_preset": msg.name})
