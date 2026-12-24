@@ -20,13 +20,14 @@ interface FakeContainer extends ScrollContainerLike {
   wheel(deltaY: number): void;
   listenerCount(): number;
   setScrollHeight(value: number): void;
+  setClientHeight(value: number): void;
 }
 
 function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = {}): FakeContainer {
   let scrollListener: (() => void) | null = null;
   let wheelListener: ((event: WheelLike) => void) | null = null;
   let contentHeight = options.scrollHeight ?? 1000;
-  const clientHeight = 500;
+  let clientHeight = 500;
   let top = 0;
   const clamp = (value: number) => Math.max(0, Math.min(value, contentHeight - clientHeight));
   const fake = {
@@ -36,12 +37,18 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
     set scrollTop(value: number) {
       top = clamp(value);
     },
-    clientHeight,
+    get clientHeight() {
+      return clientHeight;
+    },
     get scrollHeight() {
       return contentHeight;
     },
     setScrollHeight(value: number) {
       contentHeight = value;
+      top = clamp(top);
+    },
+    setClientHeight(value: number) {
+      clientHeight = value;
       top = clamp(top);
     },
     addEventListener(type: "scroll" | "wheel", fn: (() => void) | ((event: WheelLike) => void)) {
@@ -250,6 +257,60 @@ describe("only the reader unpins (TD-5469)", () => {
     c.setScrollHeight(800);
     c.fireScroll();
     expect(auto.pinned).toBe(true);
+  });
+});
+
+// TD-5521: the end of a turn takes the box under the chat away, folds the
+// reply's notes and adds how the job ended, all in one step. The browser moves
+// the scroll up to fit in the middle of it, and its event comes after the rest.
+describe("the browser's own move up does not unpin (TD-5521)", () => {
+  function pinnedAtTheEnd() {
+    const c = fakeContainer({ scrollTop: 500, scrollHeight: 1000 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    auto.maybeFollow();
+    return { c, content, auto };
+  }
+
+  it("when the chat gets taller and the reply longer at once", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.setClientHeight(560);
+    expect(c.scrollTop).toBe(440);
+    c.setScrollHeight(1106);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(546);
+  });
+
+  it("when notes fold and a longer card takes their place", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.setScrollHeight(970);
+    c.setScrollHeight(1100);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(600);
+  });
+
+  it("and the reader's next move up still does", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.setClientHeight(560);
+    c.setScrollHeight(1106);
+    c.fireScroll();
+    c.scrollTop = 400;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(400);
+  });
+
+  it("nor does it pull back a reader who is already higher up", () => {
+    const { c, auto } = pinnedAtTheEnd();
+    c.scrollTop = 200;
+    c.fireScroll();
+    c.setScrollHeight(1100);
+    c.scrollTop = 150;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(150);
   });
 });
 

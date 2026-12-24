@@ -17114,10 +17114,13 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A scheduled run whose model stops twice with items open ends with them listed, since nobody is
       there to resume it. With the loop set to `enforce` it starts no follow-on job, as before, when
       it waited until its time limit. In the other modes the follow-on job starts, as before
+- [x] The chat stays at its end when a job ends. The box under the chat goes, the notes fold and the
+      ending appears in one step, the browser moves the scroll up to fit, and the chat took that for the
+      reader scrolling up: the ending could sit below the edge, behind "Jump to latest"
 
 - [x] Tests: `test_ending_table.py`, `test_turn_outcome.py`, `test_turn_checks.py`,
       `test_scheduled_outcome.py`, `test_session_attention.py`, `turn-ending.test.ts`, `scheduled.test.ts`,
-      `rail-attention.test.ts`
+      `rail-attention.test.ts`, `autoscroll.test.ts`
 
 **Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review
 

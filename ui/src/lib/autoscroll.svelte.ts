@@ -15,6 +15,11 @@
 // up, unpins. Reaching the bottom pins again. While pinned, any growth of the
 // content (text, thinking, tool calls, notes, a row measured late) scrolls to
 // the bottom, so "Jump to latest" lands there and stays.
+//
+// TD-5521: a scroll that moved up is the browser's own when the chat or its
+// content changed size since the last look: at the end of a turn the chat gets
+// taller and the reply shorter and longer in one step, and the browser fits
+// the scroll in the middle of it. That one follows; the reader's next unpins.
 
 export const BOTTOM_THRESHOLD_PX = 48;
 
@@ -39,7 +44,7 @@ export interface ScrollContainerLike {
   removeEventListener(type: "wheel", listener: (event: WheelLike) => void): void;
 }
 
-/** Calls *onGrow* whenever the content's size changes; returns the undo. */
+/** Calls *onGrow* whenever the watched size changes; returns the undo. */
 export type ObserveContent = (onGrow: () => void) => () => void;
 
 export function isAtBottom(
@@ -71,24 +76,34 @@ export function createAutoScroll(
   // The list opens at the bottom, so a first scroll that sits higher is the
   // reader having moved up from there.
   let lastTop = Math.max(0, container.scrollHeight - container.clientHeight);
+  let lastView = container.clientHeight;
+  let lastFull = container.scrollHeight;
 
   function scrollable(): boolean {
     return container.scrollHeight - container.clientHeight > BOTTOM_THRESHOLD_PX;
   }
 
+  function look(): void {
+    lastTop = container.scrollTop;
+    lastView = container.clientHeight;
+    lastFull = container.scrollHeight;
+  }
+
   function toBottom(): void {
     container.scrollTop = container.scrollHeight;
-    lastTop = container.scrollTop;
+    look();
   }
 
   function onScroll(): void {
     const top = container.scrollTop;
+    const resized = container.clientHeight !== lastView || container.scrollHeight !== lastFull;
     if (isAtBottom(top, container.clientHeight, container.scrollHeight)) {
       pinnedState.pinned = true;
     } else if (top < lastTop - UP_MOVE_PX) {
+      if (pinnedState.pinned && resized) return toBottom();
       pinnedState.pinned = false;
     }
-    lastTop = top;
+    look();
   }
 
   function onWheel(event: WheelLike): void {
@@ -129,12 +144,13 @@ export function createAutoScroll(
   return self;
 }
 
-/** Watches an element's size with ResizeObserver, where the platform has it. */
-export function observeSize(element: Element | null): ObserveContent | undefined {
-  if (element === null || typeof ResizeObserver === "undefined") return undefined;
+/** Watches the elements' sizes with ResizeObserver, where the platform has it. */
+export function observeSize(...elements: (Element | null)[]): ObserveContent | undefined {
+  const watched = elements.filter((element) => element !== null);
+  if (watched.length === 0 || typeof ResizeObserver === "undefined") return undefined;
   return (onGrow) => {
     const observer = new ResizeObserver(() => onGrow());
-    observer.observe(element);
+    for (const element of watched) observer.observe(element);
     return () => observer.disconnect();
   };
 }

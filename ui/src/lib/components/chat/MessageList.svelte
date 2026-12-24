@@ -88,7 +88,7 @@
 
 	$effect(() => {
 		if (scrollEl === null) return;
-		const instance = createAutoScroll(scrollEl, observeSize(sizerEl));
+		const instance = createAutoScroll(scrollEl, observeSize(sizerEl, scrollEl));
 		auto = instance;
 		return () => {
 			instance.destroy();
