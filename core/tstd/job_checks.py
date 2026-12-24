@@ -49,6 +49,8 @@ class LeftCheck:
     unsettled: bool = False
     #: The work was edited after it ran.
     edited: bool = False
+    #: The last ending named it, and it has not run since.
+    carried: bool = False
 
 
 class JobChecks(WorkChecks):
@@ -71,6 +73,17 @@ class JobChecks(WorkChecks):
     def unsettled(self) -> list[LeftCheck]:
         """The checks nobody can tell about."""
         return [check for check in self.left if not check.failed or check.unsettled]
+
+    @property
+    def carries(self) -> bool:
+        """Whether a check the last ending named has not run since."""
+        return any(check.carried for check in self.left)
+
+    def drop_carried(self) -> None:
+        """Leave the last job's checks out: this is another job."""
+        self.left = [check for check in self.left if not check.carried]
+        if not self.left and self._passed:
+            self.last, self.unchecked = "passed", False
 
     def line_of(self, name: str, arguments: Mapping[str, Any]) -> CheckLine | None:
         """The check a command runs, or the background one whose output a call reads."""

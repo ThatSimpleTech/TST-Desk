@@ -5,31 +5,47 @@ nothing but ``task_list``, and still wrote none gets the person's own words as
 the goal's request, and the work goes on. No model is called for it and nothing
 about the task is made up: ``quality`` and ``check`` are one fixed line each.
 
-A bare go-ahead ("continue", "yes", "do it") says nothing to do, so the message
-before it is taken instead, as far back as it takes. None when no message says.
+The request quotes everything the person wrote since the last job ended, oldest
+first, with the files sent along by name. Which of it is the task is not for the
+app to guess: a question asked in passing and a "yes" are quoted with the rest.
+When all of it is a go-ahead or too short to say what to do, what the last goal
+quoted stands before it. None when no message says what to do.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Sequence
 
 from .attachments import IMAGE_NOTE_OPENING
-from .chat_history import blocked_turns
+from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
-from .protocol import ConversationReset, DaemonEvent, UserTurn, WorkGoal
+from .protocol import DaemonEvent, TodoLoop, UserTurn, WorkGoal
 from .provider import ChatMessage
 from .session_goal import goal_directive, parse_goal_command
+from .todo_notes import NOTE_PREFIX
 from .worker_jobs import is_worker_note
 
 APP_QUALITY = "Everything the request names is there and works."
 APP_CHECK = "Run or open the result and compare it with the request, point by point."
 
+#: What the model is told of the goal the app wrote for it.
+APP_WROTE = (
+    NOTE_PREFIX + " You wrote no goal, so the app wrote it from the user's message. Goal: "
+    "{goal.request} Top quality means: {goal.quality} Check: {goal.check} You may rewrite it "
+    "with task_list. Every tool is back: go on with the work, or say what you need from the user."
+)
+
 #: As long as the request the model may write (``WorkGoal``).
 REQUEST_MAX_CHARS = 600
+#: Stands for the middle of a request that is longer.
+_CUT = " … "
 
 #: A file or picture sent along: from here on the text is not the person's.
 _ATTACHED = re.compile(r"(?:^|\n\n)(?:--- attached file: |" + re.escape(IMAGE_NOTE_OPENING) + ")")
+_FILE = re.compile(r"^--- attached file: (.+) \([^()]*\) ---$", re.MULTILINE)
+_IMAGES = re.compile(re.escape(IMAGE_NOTE_OPENING) + r"(.*)\]\s*\Z")
+_PICTURE = re.compile(r"(.+?) \(\d+ bytes\)(?:, |$)")
 _DIRECTIVE_OPENING, _DIRECTIVE_CLOSING = goal_directive("\0").split("\0")
 
 _WORD = re.compile(r"[^\W\d_]+")
@@ -48,10 +64,24 @@ va vale vamos vez ya
 _GO_AHEAD = frozenset(_GO_AHEAD_WORDS.split())
 
 
+#: Fewer words than this do not name a job of their own.
+_JOB_WORDS = 5
+#: Chinese and Japanese put no space between words: each sign counts as one.
+_COUNTED = re.compile(r"[\u3040-\u30ff\u3400-\u9fff]|[^\W_]+")
+
+
 def says_what_to_do(text: str) -> bool:
     """False for a bare go-ahead, a number, a sign, or nothing at all."""
     words = _WORD.findall(text.casefold())
     return any(len(word) > 1 and word not in _GO_AHEAD for word in words)
+
+
+def says_a_job(texts: Iterable[str]) -> bool:
+    """Whether *texts* name a job by themselves, without what was asked before them.
+
+    A go-ahead among them adds nothing to what the others say.
+    """
+    return sum(len(_COUNTED.findall(t)) for t in texts if says_what_to_do(t)) >= _JOB_WORDS
 
 
 def app_goal(
@@ -59,73 +89,109 @@ def app_goal(
 ) -> WorkGoal | None:
     """The goal in the person's words, or None when no message says what to do.
 
-    *start* is the message that started the job. When it says nothing, the
-    newest of *messages* that does is taken, then of the log's *events*: a
-    compaction folds old messages into a summary, and the log keeps them.
+    *start* is the message the turn began with. The words are read from
+    *events*, the chat's log, which keeps what a compaction folded away. A long
+    chat's log drops its oldest events: what is missing there comes from the
+    last goal the app wrote, or else from *messages*, the conversation.
     """
-    for text in _said(start, messages, events):
-        if says_what_to_do(text):
-            return WorkGoal(request=_one_line(text), quality=APP_QUALITY, check=APP_CHECK)
-    return None
+    *earlier, now = jobs(branch_events(events))
+    said = words_of(now)
+    first = "" if is_worker_note(start) else own_words(start)
+    # Not among them: a turn tried again, or one whose message the log dropped.
+    if not any(text.startswith(first) for text in said):
+        said = [first, *said]
+    for job in reversed(earlier):
+        if says_a_job(said):
+            break
+        said = [*words_of(job), *said]
+    if not says_a_job(said) and (not events or events[0].seq != 1):
+        said = [*_quoted_last(events, messages, said), *said]
+    if not any(map(says_what_to_do, said)):
+        return None
+    return WorkGoal(request=_fitted(_joined(said)), quality=APP_QUALITY, check=APP_CHECK)
 
 
-def _said(
-    start: str, messages: Sequence[ChatMessage], events: Sequence[DaemonEvent]
-) -> Iterator[str]:
-    """The person's messages, the one that started the job first, then newest first."""
-    yield _own_words(start)
+def app_goal_is_over(goal: WorkGoal | None, events: Sequence[DaemonEvent]) -> bool:
+    """Whether the app wrote *goal*, and the person has sent a message since."""
+    if goal is None:
+        return False
+    since = 0
+    by_app = (goal.quality, goal.check) == (APP_QUALITY, APP_CHECK)
+    for at, event in enumerate(events):
+        if isinstance(event, TodoLoop) and event.goal == goal:
+            since, by_app = at, event.by_app
+    return by_app and any(
+        isinstance(event, UserTurn) and event.steer is None and not is_worker_note(event.content)
+        for event in events[since:]
+    )
+
+
+def words_of(events: Iterable[DaemonEvent]) -> list[str]:
+    """The person's messages in *events*, oldest first, also those sent while a turn
+    ran. A background worker's note is a user message too, and is left out."""
+    return [
+        own_words(event.typed or event.content, [file.name for file in event.attachments or []])
+        for event in events
+        if isinstance(event, UserTurn) and not is_worker_note(event.content)
+    ]
+
+
+def _quoted_last(
+    events: Sequence[DaemonEvent], messages: Sequence[ChatMessage], said: Sequence[str]
+) -> list[str]:
+    """What was asked for before *said*, when the log no longer has it."""
+    goals = [e for e in branch_events(events) if isinstance(e, TodoLoop) and e.goal is not None]
+    if goals and goals[-1].by_app and goals[-1].goal is not None:
+        return [goals[-1].goal.request]
+    before: list[str] = []
     for message in reversed(messages):
-        # A steer is the person's; the engine's own notes carry ``check``, and
-        # a background worker's note is known by how it begins.
+        # The engine's own notes carry ``check``.
         if message.role != "user" or message.check:
             continue
-        text = typed_text(message.content)
-        if not is_worker_note(text):
-            yield _own_words(text)
-    for text in reversed(_logged(events)):
-        yield _own_words(text)
+        words = own_words(typed_text(message.content))
+        if is_worker_note(words) or words in said or not says_what_to_do(words):
+            continue
+        before.insert(0, words)
+        if says_a_job([*before, *said]):
+            break
+    return before
 
 
-def _logged(events: Sequence[DaemonEvent]) -> list[str]:
-    """What the person wrote on the branch the chat is on, oldest first.
-
-    The window counts turns from the start of the chat. In a log that lost its
-    start they cannot be counted until the first branch names one, so what came
-    before that is left out: some of it may be from the branch that was left.
-    """
-    blocked = blocked_turns(events)
-    counted = not events or events[0].seq == 1
-    turns: list[str] = []
-    for at, event in enumerate(events):
-        if isinstance(event, UserTurn) and at not in blocked:
-            turns.append(event.typed or event.content)
-        elif isinstance(event, ConversationReset):
-            if not counted:
-                turns, counted = [""] * event.user_index, True
-            del turns[max(event.user_index, 0) :]
-            # An edited message is logged again as its own turn; a branch that
-            # was chosen is not, and the turns after it are not named here.
-            if event.user_turns is not None:
-                # The parts of a message with a picture are joined by one newline,
-                # and a note is found after a blank line.
-                turns.append(typed_text(event.content.replace("\n", "\n\n")))
-                turns.extend([""] * (event.user_turns - len(turns)))
-    return turns
-
-
-def _own_words(text: str) -> str:
-    """*text* without the files sent along and without ``/goal``'s wording."""
+def own_words(text: str, files: Sequence[str] = ()) -> str:
+    """*text* as the person wrote it: files sent along by name, without what is
+    in them, and without ``/goal``'s wording."""
     attached = _ATTACHED.search(text)
     if attached is not None:
+        files = files or _file_names(text[attached.start() :])
         text = text[: attached.start()]
     if text.startswith(_DIRECTIVE_OPENING):
-        return text.removeprefix(_DIRECTIVE_OPENING).partition(_DIRECTIVE_CLOSING)[0]
-    command = parse_goal_command(text)
-    return text if command is None else command.text
-
-
-def _one_line(text: str) -> str:
+        text = text.removeprefix(_DIRECTIVE_OPENING).partition(_DIRECTIVE_CLOSING)[0]
+    elif (command := parse_goal_command(text)) is not None:
+        text = command.text
+    names = ", ".join(files)
     line = " ".join(text.split())
+    return f"{line} ({names})" if line and names else line or names
+
+
+def _file_names(folded: str) -> list[str]:
+    """The files and pictures a message lists where its own words end."""
+    images = _IMAGES.search(folded)
+    pictures = _PICTURE.findall(images.group(1)) if images is not None else []
+    return [*_FILE.findall(folded), *pictures]
+
+
+def _joined(texts: Iterable[str]) -> str:
+    """*texts* one after the other, each its own sentence."""
+    line = ""
+    for text in filter(None, texts):
+        stop = "" if not line or not line[-1].isalnum() else "."
+        line = f"{line}{stop} {text}" if line else text
+    return line
+
+
+def _fitted(line: str) -> str:
+    """*line* as the goal holds it: too long, it keeps its beginning and its end."""
     if len(line) <= REQUEST_MAX_CHARS:
         return line
-    return f"{line[: REQUEST_MAX_CHARS - 1].rstrip()}…"
+    half = (REQUEST_MAX_CHARS - len(_CUT)) // 2
+    return f"{line[:half].rstrip()}{_CUT}{line[-half:].lstrip()}"

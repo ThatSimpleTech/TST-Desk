@@ -92,6 +92,10 @@ def is_check(name: str, arguments: Mapping[str, Any], root: Path | None) -> bool
 _JOB_STARTED = re.compile(r"\bbackground job (job-\d+)\b")
 
 
+#: How a job's output begins once the job has ended.
+_JOB_ENDED = re.compile(r"job-\d+: exited with code (-?\d+)\b")
+
+
 class ShellChecks:
     """How shell checks ended, also those that run as background jobs (TD-5502).
 
@@ -126,10 +130,16 @@ class ShellChecks:
         """Whether the call reads the output of a check that went to the background."""
         return name == "shell_job_output" and arguments.get("job_id") in self._jobs
 
-    def job_exit_code(self, arguments: Mapping[str, Any]) -> int | None:
-        """The exit code of the job :meth:`reads` found, or None while it runs."""
+    def job_exit_code(self, arguments: Mapping[str, Any], result: ToolResult) -> int | None:
+        """The exit code of the job :meth:`reads` found, or None while it runs.
+
+        A restart forgets the job; what the call returned still says how it ended.
+        """
         job = self._session.shell_jobs.get(str(arguments["job_id"]))
-        return job.exit_code if job is not None else None
+        if job is not None:
+            return job.exit_code
+        ended = _JOB_ENDED.match(result.output)
+        return int(ended.group(1)) if ended is not None else None
 
 
 #: Calls that edit the work, so a check has to run again after them.
@@ -205,7 +215,7 @@ class WorkChecks:
                 self._checked(self._shell.exit_code(result) if name == "shell" else 0, command)
             elif self._shell.reads(name, arguments):
                 command = self._commands.get(str(arguments["job_id"]), name)
-                self._checked(self._shell.job_exit_code(arguments), command)
+                self._checked(self._shell.job_exit_code(arguments, result), command)
             elif self._rereads(name, arguments, root):
                 checked = True
                 self._checked(0, name)

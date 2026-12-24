@@ -277,7 +277,8 @@ async def test_a_question_whose_command_came_back_still_ends_as_no_job(tmp_path:
     )
     ended = await _ends(session)
     assert (ended.outcome, ended.needs) == (None, [])
-    assert _offered(mock) == ["all", "all", "list", "all"]
+    # The answer is the end: one command that came back was a look, not a job.
+    assert _offered(mock) == ["all", "all"]
 
 
 async def test_the_end_check_mode_does_the_same(tmp_path: Path) -> None:
@@ -311,25 +312,29 @@ async def test_a_list_cleared_at_the_end_is_not_a_missing_goal(tmp_path: Path) -
 
 @pytest.mark.parametrize("go_ahead", ["continue", "yes", "do it", "Ok, go ahead!", "Sí, dale"])
 async def test_a_bare_go_ahead_goes_back_to_what_was_asked(tmp_path: Path, go_ahead: str) -> None:
+    """It is quoted too: the goal is all the person wrote since the last job ended."""
     script = [_say("Shall I build it?"), *[_page(n) for n in range(4)], *BUILT]
     session, _ = await _run(tmp_path, script, ASKED)
     await _ends(session)
     await session.add_user_message(go_ahead)
     ended = await _ends(session, 2)
-    assert session.work_goal == _from_app(ASKED)
+    assert session.work_goal == _from_app(f"{ASKED} {go_ahead}")
     assert (tmp_path / "index.html").read_text() == "v3\n"
     assert all(need.kind != "goal" for need in ended.needs)
 
 
 async def test_a_message_longer_than_the_field_is_cut(tmp_path: Path) -> None:
-    asked = "Build the bakery page.\n\n" + "It needs a warm look and clear prices. " * 60
+    """In the middle: a pasted log pushes the request to either end."""
+    warm = "It needs a warm look and clear prices. " * 60
+    asked = f"Build the bakery page.\n\n{warm}Call it Miga."
     session, _ = await _run(tmp_path, [*[_page(n) for n in range(4)], *BUILT], asked)
     await _ends(session)
     goal = session.work_goal
     assert goal is not None
     assert 590 < len(goal.request) <= REQUEST_MAX_CHARS == 600
     assert goal.request.startswith("Build the bakery page. It needs a warm look")
-    assert goal.request.endswith("…")
+    assert " … " in goal.request
+    assert goal.request.endswith("clear prices. Call it Miga.")
     assert (tmp_path / "index.html").read_text() == "v3\n"
 
 
@@ -364,12 +369,13 @@ def test_the_message_that_started_the_job_comes_first() -> None:
 
 
 def test_a_go_ahead_takes_the_newest_message_that_says_more() -> None:
+    """What a chat without a log still shows: back to the message that names a job."""
     chat = [_text("Fix the header"), _text(ASKED), _text("yes"), _text("continue")]
-    assert _asked("continue", *chat) == ASKED
+    assert _asked("continue", *chat) == f"{ASKED} continue"
     # A message sent while the job ran is the person's too; the loop's notes are not.
     steer = _text("Use the blue logo", steer=True)
     note = _text("[TST Desk] Run the check now.", steer=True, check=True)
-    assert _asked("continue", *chat, steer, note) == "Use the blue logo"
+    assert _asked("continue", *chat, steer, note) == f"{ASKED} Use the blue logo. continue"
 
 
 def test_a_background_workers_note_is_not_the_persons_message() -> None:
@@ -378,10 +384,10 @@ def test_a_background_workers_note_is_not_the_persons_message() -> None:
     for state in ("done", "failed", "interrupted"):
         job.state, job.summary = state, "Rename every file in the folder."
         note = ChatMessage(role="user", content=job.note(), steer=True)
-        assert _asked("continue", _text(ASKED), _text("yes"), note) == ASKED
+        assert _asked("continue", _text(ASKED), _text("yes"), note) == f"{ASKED} continue"
     # A person can write about a worker.
     assert _asked("continue", _text("[Worker w-1] is wrong, redo it")) == (
-        "[Worker w-1] is wrong, redo it"
+        "[Worker w-1] is wrong, redo it. continue"
     )
 
 
@@ -389,21 +395,22 @@ def test_only_what_was_typed_is_quoted() -> None:
     page = DecodedAttachment(name="hours.txt", size=7, text="Mon 9-5")
     folded = render_user_content(ASKED, [page])
     assert "Mon 9-5" in folded
-    assert _asked(folded) == ASKED
-    assert _asked("go on", _text(folded)) == ASKED
+    assert _asked(folded) == f"{ASKED} (hours.txt)"
+    assert _asked("go on", _text(folded)) == f"{ASKED} (hours.txt) go on"
     sent = with_sent_note(with_plan_note(ASKED), sent_now(None))
     assert isinstance(sent, str) and sent != ASKED
-    assert _asked("go on", _text(sent)) == ASKED
+    assert _asked("go on", _text(sent)) == f"{ASKED} go on"
     picture = ChatMessage(
         role="user",
         content=[{"type": "text", "text": ASKED}, _PICTURE],
     )
-    assert _asked("go on", picture) == ASKED
+    assert _asked("go on", picture) == f"{ASKED} go on"
     assert _asked("[Images attached: shot.png]") is None
 
 
 def test_a_goal_set_with_the_goal_command_is_quoted_without_its_wording() -> None:
-    assert _asked("continue", _text(goal_directive("All tests pass"))) == "All tests pass"
+    wanted = "All tests pass on this computer"
+    assert _asked("continue", _text(goal_directive(wanted))) == f"{wanted}. continue"
 
 
 def _turn(content: str, typed: str | None = None) -> UserTurn:
@@ -412,8 +419,9 @@ def _turn(content: str, typed: str | None = None) -> UserTurn:
 
 def test_words_folded_into_a_summary_are_read_from_the_log() -> None:
     summary = ChatMessage(role="system", content="Earlier turns, in short.")
-    log = [_turn(f"{ASKED}\n\n--- attached file: a.txt ---\nx", ASKED), _turn("yes")]
-    assert _asked("continue", summary, _text("yes"), events=log) == ASKED
+    asked = _turn(f"{ASKED}\n\n--- attached file: a.txt ---\nx", ASKED)
+    log = [asked, _turn("yes"), _turn("continue")]
+    assert _asked("continue", summary, _text("yes"), events=log) == f"{ASKED} yes. continue"
 
 
 def test_a_message_the_model_never_saw_is_not_quoted() -> None:
@@ -426,16 +434,17 @@ def test_words_from_a_branch_that_was_left_are_not_quoted() -> None:
         session_id="s", user_index=0, sibling_index=1, sibling_count=2, content="yes", seq=1
     )
     assert _asked("continue", events=[_turn("Build a shop"), reset, _turn("yes")]) is None
+    now = _turn("continue")
     kept = reset.model_copy(update={"content": ASKED, "user_turns": 1})
-    assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
+    assert _asked("continue", events=[_turn("Build a shop"), kept, now]) == f"{ASKED} continue"
     # The event holds the message as the model got it, the time it was sent included.
     noted = with_sent_note(ASKED, sent_now(None))
     kept = reset.model_copy(update={"content": noted, "user_turns": 1})
-    assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
+    assert _asked("continue", events=[_turn("Build a shop"), kept, now]) == f"{ASKED} continue"
     # With a picture the message has parts, and the event joins their text.
     parts = with_sent_note([{"type": "text", "text": ASKED}, _PICTURE], sent_now(None))
     kept = reset.model_copy(update={"content": content_as_text(parts), "user_turns": 1})
-    assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
+    assert _asked("continue", events=[_turn("Build a shop"), kept, now]) == f"{ASKED} continue"
 
 
 def test_a_log_that_lost_its_start_still_leaves_the_other_branch_out() -> None:
@@ -453,7 +462,7 @@ def test_a_log_that_lost_its_start_still_leaves_the_other_branch_out() -> None:
     log += [late(_turn(ASKED), 904), late(_turn("Paint it red"), 905)]
     again = reset.model_copy(update={"user_index": 9})
     log += [late(again, 906), late(_turn("go on"), 907)]
-    assert _asked("continue", events=log) == ASKED
+    assert _asked("go on", events=log) == f"yes. {ASKED} go on"
 
 
 @pytest.mark.parametrize(

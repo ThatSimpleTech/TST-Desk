@@ -26,7 +26,8 @@ if TYPE_CHECKING:
     from .stop_check import TurnStopCheck
     from .todo_loop import TurnTodoLoop
 
-_TEXT_CHARS = 200
+#: What a need shows of a done-check's item.
+NEED_TEXT_CHARS = 200
 _REASON_CHARS = 500
 # How many a one-line text names before it counts the rest; the chat lists all.
 _LINE_NEEDS = 5
@@ -109,8 +110,9 @@ def _goal(steps: TurnGoalSteps) -> list[TurnNeed]:
 
 
 def _items(todo: TurnTodoLoop) -> list[TurnNeed]:
-    """The list's items that are not done, when the turn worked from it."""
-    if not todo.touched:
+    """The list's items that are not done, when the turn worked from it or the
+    last ending named some."""
+    if not todo.touched and not todo.steps_named:
         return []
     items = todo.session.task_list
     blocked = [
@@ -132,12 +134,16 @@ def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
 
     A goal in words is judged from the reply, so meeting it does not settle a
     command that failed; a done-check that runs commands does (it is the check).
+    What the last ending named is listed beside the done-check's items.
     """
     if stop_check.outcome == "failed":
-        return [
-            TurnNeed(kind="check", text=item[:_TEXT_CHARS], reason=detail[-_REASON_CHARS:] or None)
+        items = [
+            TurnNeed(
+                kind="check", text=item[:NEED_TEXT_CHARS], reason=detail[-_REASON_CHARS:] or None
+            )
             for item, detail in stop_check.failing
         ]
+        return [*items, *_left("check", (c for c in todo.work.failing if c.carried))]
     if stop_check.outcome == "passed" and stop_check.ran_command:
         return []
     return _left("check", todo.work.failing)

@@ -13,8 +13,8 @@ daemon logs the list again whenever the log window rotates it out.
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Any
 
 from pydantic import ValidationError
 
@@ -22,7 +22,7 @@ from .compaction_text import is_fold, is_summary
 from .protocol import DaemonEvent, TaskList, TaskListItem, TodoLoop, WorkGoal
 
 if TYPE_CHECKING:
-    from .provider import ChatMessage
+    from .provider import ChatMessage, ToolCall
     from .session import Session
 
 _LABELS = {
@@ -277,11 +277,25 @@ async def note_goal_change(
             seq=1,
         )
     )
+    if session.todo_loop is not None:
+        session.todo_loop.goal_written()
 
 
 def _saved(result: ChatMessage | None) -> bool:
     text = result.content if result is not None else None
     return isinstance(text, str) and ("Task list saved:" in text or "Task list cleared." in text)
+
+
+def saved_call(call: ToolCall, results: Mapping[str | None, ChatMessage]) -> dict[str, Any] | None:
+    """The arguments of *call* when it is a ``task_list`` call that was saved."""
+    fn = call.function
+    if fn is None or fn.name != "task_list" or not _saved(results.get(call.id)):
+        return None
+    try:
+        arguments = json.loads(fn.arguments)
+    except ValueError:
+        return None
+    return arguments if isinstance(arguments, dict) else None
 
 
 def branch_task_list(
@@ -300,27 +314,30 @@ def branch_task_list(
         if is_summary(message) or is_fold(message):
             return list(current)
         for call in reversed(message.tool_calls or []):
-            fn = call.function
-            if fn is None or fn.name != "task_list" or not _saved(results.get(call.id)):
+            saved = saved_call(call, results)
+            if saved is None:
                 continue
             try:
-                tasks = json.loads(fn.arguments)["tasks"]
-                return [item_from_call(t) for t in tasks]
-            except (ValueError, KeyError, TypeError, ValidationError):
+                return [item_from_call(t) for t in saved["tasks"]]
+            except (KeyError, TypeError, ValidationError):
                 continue
     return []
 
 
 async def follow_branch(session: Session) -> None:
-    """After an edit or a sibling switch, show the branch's own list.
+    """After an edit or a sibling switch, show the branch's own list and goal.
 
     Otherwise the next compaction would carry the abandoned branch's plan
     into a branch that never made it, worded as the plan to keep working
     from, and the Plan pane would keep showing it.
     """
+    # Imported here: it reads the log, which cycles back to the session.
+    from .branch_goal import branch_goal
+
     items = branch_task_list(session.conversation, session.task_list)
-    if items != session.task_list:
-        await set_task_list(session, items, session.work_goal)
+    goal = branch_goal(session.conversation, session.work_goal, session.event_log.all_events)
+    if items != session.task_list or goal != session.work_goal:
+        await set_task_list(session, items, goal)
 
 
 def restore_task_list(session: Session, events: Sequence[DaemonEvent]) -> None:

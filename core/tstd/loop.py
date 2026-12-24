@@ -2810,8 +2810,10 @@ async def agent_loop(
             config.loop.enforcement,
             config.loop.goal_check,
             review=config.loop.review,
-            asked=queued.typed or queued.display,
+            asked=queued.display,
         )
+        await steps.drop_last_jobs_goal()
+        todo.carry_over()
         # Model calls this turn has made, and the last tool batch: where a
         # message sent mid-turn joins it (TD-5112).
         turn_step = 0
@@ -3388,6 +3390,24 @@ async def agent_loop(
                             attempt=size_retries,
                         )
                         continue
+                elif steps.refused_for_the_list(reply.status_code):
+                    # TD-5524: the request for the goal alone was refused, not
+                    # the work: it brought no goal, and the turn goes on.
+                    if partial := (collected_content or "").strip():
+                        messages.append(ChatMessage(role="assistant", content=partial))
+                        await session.conversation_changed()
+                    await steps.on_refused(messages)
+                    if not steps.gave_up_on_goal:
+                        continue
+                    await _emit_turn_complete(
+                        session,
+                        tier,
+                        turn_start,
+                        tracker,
+                        ending=turn_ending(todo, steps, stop_check),
+                    )
+                    session.snapshot_branches()
+                    break
 
                 router.record_failure()
                 failure_msg = transcript_failure_text(

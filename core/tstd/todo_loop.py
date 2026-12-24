@@ -66,6 +66,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from .config import DEFAULT_REVIEW_ROUNDS, LoopEnforcement, LoopReview
 from .job_checks import JobChecks
+from .last_ending import LastEnding
 from .logging import get_logger
 from .protocol import TaskListItem, TodoLoop, TodoLoopKind
 from .provider import ChatMessage, ToolDefinition
@@ -258,6 +259,9 @@ class TurnTodoLoop:
         # The round that ended the turn had no clear result: the job is not
         # called checked under a line that says so.
         self.round_unchecked = False
+        # The last ending named steps of the list, blocked or open: until a new
+        # goal is written, every ending names those that are left (TD-5521).
+        self.steps_named = False
         # The turn ended in the last round ``review_rounds`` allows: nobody
         # looks again, so what is left needs the person (TD-5521).
         self.at_limit = False
@@ -271,6 +275,19 @@ class TurnTodoLoop:
             return False
         router = session.router
         return not (router is not None and router.plan_mode)
+
+    def carry_over(self) -> None:
+        """Start from what the last ending named: it stays until it is settled (TD-5521)."""
+        last = LastEnding(self.session)
+        if last.needs and not last.over():
+            self.work.left = last.checks()
+            self.steps_named = last.named_steps
+
+    def goal_written(self) -> None:
+        """A goal was written: what the last ending named may be another job's."""
+        if (self.steps_named or self.work.carries) and LastEnding(self.session).over():
+            self.steps_named = False
+            self.work.drop_carried()
 
     async def after_batch(
         self,
@@ -333,7 +350,7 @@ class TurnTodoLoop:
             counted = True
             state = CHECK_STILL_RUNS
             if polled:
-                code = checks.job_exit_code(arguments)
+                code = checks.job_exit_code(arguments, result)
             elif result.status != "success":
                 code, state = None, CHECK_NOT_RUN
             else:
