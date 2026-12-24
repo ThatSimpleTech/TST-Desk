@@ -7741,6 +7741,7 @@ class Daemon:
                     opened.setup,
                     float(self.config.worktree.setup_timeout_s),
                     self._worktree_setup_done,
+                    self._worktree_files_here,
                 )
             )
         self._session_persist.prepare(sess.id)
@@ -8687,6 +8688,20 @@ class Daemon:
                 self._worktree_setup_done,
             )
         )
+
+    async def _worktree_files_here(self, sess: Session) -> None:
+        """Ask about the project's own files once the worktree has them (TD-5529).
+
+        The first look comes right after opening, usually before the checkout,
+        and its answer ("nothing to ask") is kept for a while.
+        """
+        await asyncio.to_thread(self.folder_trust.view, sess.workspace_path)
+        window = sess.event_log.all_events
+        if not any(isinstance(event, BoundaryUpdateMsg) for event in window):
+            return  # The first one is still to come, and will find them.
+        event = boundary_update_event(sess, config_source(sess))
+        if not _window_says(window, event):
+            await sess.event_log.add(event)
 
     async def _worktree_setup_done(self, sess: Session) -> None:
         """Persist and announce a finished ``worktree.setup`` (TD-5126)."""

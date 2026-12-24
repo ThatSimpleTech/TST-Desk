@@ -229,6 +229,7 @@ def start_setup(
     command: str,
     timeout: float,
     on_done: Callable[[Session], Awaitable[None]],
+    on_files: Callable[[Session], Awaitable[None]] | None = None,
 ) -> asyncio.Task[None]:
     """Check out the files, then run the setup command, in the background.
 
@@ -236,7 +237,8 @@ def start_setup(
     wait for the files (TD-5187). A checkout that fails leaves ``filled``
     False with the reason in ``setup_note``, and ``on_done`` runs before
     anything waiting is let go, so the daemon can move the session back to
-    its folder first.
+    its folder first. ``on_files`` runs once the files are there, before the
+    first turn or the setup command sees them (TD-5529).
     """
     ready = asyncio.Event()
     files = asyncio.Event()
@@ -258,6 +260,8 @@ def start_setup(
                     wt.setup, wt.setup_note = "failed", f"Its files could not be checked out: {e}"
                     await on_done(sess)
                     return
+                if on_files is not None:
+                    await on_files(sess)
             files.set()
             if command:
                 ok, note = False, "Setup was stopped."

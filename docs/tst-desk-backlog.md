@@ -17292,8 +17292,12 @@ said so.
 - [x] `turn_complete` carries `not_loaded`, the project files the turn started without, and the reply says
       "Ran without AGENTS.md and 2 more"
 - [x] A notice in the corner starts above that line, never over its buttons
+- [x] A chat with its own copy of the project (`worktree.enabled`) asks once that copy has its files. The
+      engine looked before the checkout, found nothing and kept that answer, so the line never came and
+      the first replies did not say what they ran without
 - [x] Tests: `reply-notes.test.ts` (the one-line-fix example shows only the agent's words, with the notes
-      one click away), `folder-trust.test.ts`, `test_not_loaded.py`
+      one click away), `folder-trust.test.ts`, `test_not_loaded.py`,
+      `test_worktree_trust_card.py`
 
 **Size:** 3 · **Depends on:** TD-5522 · **Status:** In review
 
