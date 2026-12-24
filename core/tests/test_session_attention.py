@@ -157,11 +157,14 @@ async def test_opening_the_chat_clears_the_mark_for_good(
         await _end(daemon, failed, code="auth_error")
         await _ask(daemon, cut)
 
-    async with _running(data, monkeypatch) as daemon, window(daemon, ["machines"]) as ws:
+    features = ["machines", "replay_done"]
+    async with _running(data, monkeypatch) as daemon, window(daemon, features) as ws:
         for sid in (failed, cut):
             # A window picking up where its connection broke opens nothing.
             await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 3}))
-            await asyncio.sleep(0.2)
+            await recv_until(
+                ws, lambda f, sid=sid: f["type"] == "replay_done" and f["session_id"] == sid
+            )
         assert await _marks(daemon) == {failed: "failed", cut: "cut_off"}
         for sid in (failed, cut):
             await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
