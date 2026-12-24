@@ -189,9 +189,10 @@ describe("in the window", () => {
     );
     component = mount(MessageBubble, { target, props: { message: state.messages[1] } });
     flushSync();
-    expect(labels()).toEqual(["Thought for 2s", "shell", "shell", "Thinking"]);
+    // TD-5522: two finished calls of one tool are one row.
+    expect(labels()).toEqual(["Thought for 2s", "shell × 2", "Thinking"]);
     const folds = [...target.querySelectorAll(".fold")];
-    expect(folds[3].textContent).toContain("Now fix the shader.");
+    expect(folds[2].textContent).toContain("Now fix the shader.");
     expect(folds[0].textContent).not.toContain("Look at the files first.");
   });
 

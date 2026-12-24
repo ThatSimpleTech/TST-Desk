@@ -60,6 +60,7 @@ from .autonomy.verify import (
 from .autonomy.wakeup import deliver_wakeup
 from .autonomy.worker import JudgmentAudit
 from .browser.backend import is_browser_tool
+from .call_ids import own_ids
 from .compaction import ContextMeter, budget_threshold, estimate_tokens
 from .compaction_files import FileAccess
 from .compaction_model import compact_auto
@@ -3451,6 +3452,10 @@ async def agent_loop(
             empty_retries_left = 1
             size_retries = 0
             was_go_on, went_on = went_on, False
+
+            # TD-5522: a server that reuses its call ids gets fresh ones here,
+            # before the log, the conversation or a refusal reads them.
+            own_ids([tool_calls], session.used_call_ids)
 
             # A reply stopped at max_output_tokens (TD-5008): cut text is
             # kept; a cut tool call is never run or replayed as sent.

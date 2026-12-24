@@ -13,6 +13,7 @@ import type { NewAttachment } from "./attachments";
 import { isBridged } from "./bridged-id";
 import { createDelivery } from "./chat-delivery";
 import type { ChatMessage, ReplyAuthor } from "./chat-message";
+import type { ReviewRound } from "./work-status";
 import { applyChatEvent, type BindHold } from "./chat-events";
 import { createBranchSnaps } from "./chat-fork";
 import { clearHeldPending, type HeldMessage } from "./chat-held";
@@ -97,6 +98,9 @@ export interface ChatState {
    *  `verify_result` yet. It runs after turn_complete, so the turn state
    *  says idle, but it holds the loop and Stop ends it (TD-5151). */
   reviewRunning: boolean;
+  /** The review round the turn is in (TD-5522), from the todo loop's own
+   *  events: set when a round starts, null once the review or the turn ends. */
+  review: ReviewRound | null;
   /** User turns before the replay's first one, when the log no longer
    *  reaches the chat's start (TD-5201): the daemon numbers turns from the
    *  session's start, and Edit and Retry fork by that number. Null when the
@@ -212,6 +216,7 @@ export function createChatState(): ChatState {
     refusedSend: null,
     undelivered: false,
     reviewRunning: false,
+    review: null,
     userTurnBase: 0,
   };
 }
@@ -571,6 +576,7 @@ export function createChatStore(deps: ChatDeps, state: ChatState = createChatSta
       resetDisclosures();
       queue.clear();
       wait.end();
+      state.review = null;
       state.lastTurnDuration = null;
       state.lastTurnError = null;
       state.lastTurnOutcome = null;

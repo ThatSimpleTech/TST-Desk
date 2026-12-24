@@ -2232,6 +2232,7 @@
     "session_id": "sess-1",
     "kind": "sent_back",
     "round": 0,
+    "round_limit": 0,
     "open_items": 2,
     "next_item": "Fix the date parser",
     "goal": null,
@@ -2244,6 +2245,7 @@
     "session_id": "sess-1",
     "kind": "goal_changed",
     "round": 0,
+    "round_limit": 0,
     "open_items": 0,
     "next_item": null,
     "goal": {

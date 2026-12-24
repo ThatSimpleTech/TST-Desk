@@ -24,6 +24,7 @@
 // Never import from ./chat-store here: it imports this module for
 // resetDisclosures, and the cycle leaves one side undefined at init.
 import { formatDuration } from "./duration";
+import { toolTarget } from "./tool-step";
 
 /** Explicit user toggles, keyed by message id. Absent = never touched. */
 const toggles = $state<Record<string, boolean>>({});
@@ -181,26 +182,24 @@ export function toggleTool(messageId: string, block: ToolFoldState, rowComplete:
   return next;
 }
 
-/** How much of a delegate's task its fold shows when it names no agent. */
-const TASK_LABEL_CHARS = 40;
+function runKey(messageId: string, runId: string): string {
+  return `${messageId}:run:${runId}`;
+}
 
-/** What a worker call is doing, for its fold (TD-5195): "3 tasks", an
- *  agent's name, or the start of the task. "" for any other tool. */
-function toolDetail(block: ToolFoldState): string {
-  const args = block.arguments ?? {};
-  if (block.name === "workflow" && Array.isArray(args.tasks)) {
-    const n = args.tasks.length;
-    return n === 1 ? "1 task" : `${n} tasks`;
-  }
-  if (block.name !== "delegate") return "";
-  if (typeof args.agent === "string" && args.agent.trim() !== "") return args.agent.trim();
-  if (typeof args.task !== "string") return "";
-  const task = args.task.replace(/\s+/g, " ").trim();
-  return task.length > TASK_LABEL_CHARS ? `${task.slice(0, TASK_LABEL_CHARS).trimEnd()}…` : task;
+/** A run of calls folded into one row (TD-5522): shut until opened. */
+export function isRunExpanded(messageId: string, runId: string): boolean {
+  return toggles[runKey(messageId, runId)] ?? false;
+}
+
+export function toggleRun(messageId: string, runId: string): boolean {
+  const next = !isRunExpanded(messageId, runId);
+  toggles[runKey(messageId, runId)] = next;
+  return next;
 }
 
 export function toolLabel(block: ToolFoldState): string {
   const name = block.status === "error" ? `${block.name} failed` : block.name;
-  const detail = toolDetail(block);
+  // What the call works on (TD-5195, TD-5522): a path, a command, "3 tasks".
+  const detail = toolTarget(block.name, block.arguments);
   return detail === "" ? name : `${name} · ${detail}`;
 }

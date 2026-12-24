@@ -3817,6 +3817,8 @@ export interface TodoLoop extends DaemonEvent {
   session_id: string;
   kind: TodoLoopKind;
   round: number;
+  /** How many review rounds the turn may run (TD-5522); 0 when uncounted. */
+  round_limit?: number;
   open_items: number;
   next_item: string | null;
   /** The new goal, on `goal_set` and `goal_changed` (TD-5466). */

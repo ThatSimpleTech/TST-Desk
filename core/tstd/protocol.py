@@ -3746,12 +3746,16 @@ class TodoLoop(DaemonEvent):
     turn waits for the user. ``goal_set`` and ``goal_changed`` (TD-5466):
     the model wrote its goal, or changed it, and ``goal`` is the new one,
     so a goal never drifts out of the user's sight.
+
+    ``round_limit`` (TD-5522) is how many review rounds this turn may run, so
+    a window can say "round 1 of up to 5"; 0 when nothing counts them.
     """
 
     type: Literal["todo_loop"] = "todo_loop"
     session_id: str
     kind: TodoLoopKind
     round: int = Field(default=0, ge=0)
+    round_limit: int = Field(default=0, ge=0)
     open_items: int = Field(default=0, ge=0)
     next_item: str | None = Field(default=None, max_length=200)
     goal: WorkGoal | None = None

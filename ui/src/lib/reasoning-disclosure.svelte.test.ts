@@ -178,6 +178,7 @@ describe("tool folds (TD-1902)", () => {
     expect(toolLabel(fold("delegate", { task: "Fix   the\nflaky tests" }))).toBe("delegate · Fix the flaky tests");
     expect(toolLabel(fold("delegate", { task: "x".repeat(50) }))).toBe(`delegate · ${"x".repeat(40)}…`);
     expect(toolLabel(fold("delegate", { task: "Fix the tests" }, "error"))).toBe("delegate failed · Fix the tests");
-    expect(toolLabel(fold("fs_read", { path: "a.txt" }))).toBe("fs_read");
+    // TD-5522: a step says which file or command.
+    expect(toolLabel(fold("fs_read", { path: "a.txt" }))).toBe("fs_read · a.txt");
   });
 });

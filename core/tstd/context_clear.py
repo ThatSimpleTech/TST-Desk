@@ -132,9 +132,9 @@ def _calls_by_result(messages: Sequence[ChatMessage]) -> dict[int, tuple[str, st
     """Index of each tool result → (tool name, target) of its own call.
 
     A result answers a call of the nearest assistant message before it.
-    Ids are no key across the conversation: the loop keeps whatever id
-    the provider sends, MockProvider sends ``call_mock_1`` on every turn
-    and some servers send none, so a dictionary of ids would name another
+    Ids are no key across the conversation: a chat from before TD-5522
+    kept whatever id the provider sent, the same one on every turn or
+    none at all, so a dictionary of ids would name another
     turn's call and check ``exclude_tools`` against the wrong tool. A
     result with no call of its own in that message is left out, and so
     is never cleared.

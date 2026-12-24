@@ -19,6 +19,7 @@
 	import { readAloud } from "../../read-aloud.svelte.js";
 	import { forkFrom, requestCompact, setBranch } from "../../chat-store.svelte.js";
 	import { openRestore, takeUnsentEdit } from "../../rewind-store.svelte.js";
+	import { replyRows } from "../../reply-parts";
 	import { hasReasoning, hasThinkingParts } from "../../reasoning-disclosure.svelte.js";
 	import Icon from "../Icon.svelte";
 	import AttachmentChips from "./AttachmentChips.svelte";
@@ -27,6 +28,7 @@
 	import ReasoningBlock from "./ReasoningBlock.svelte";
 	import ThinkingFold from "./ThinkingFold.svelte";
 	import ToolFold from "./ToolFold.svelte";
+	import ToolRunFold from "./ToolRunFold.svelte";
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import TurnEndingRow from "./TurnEndingRow.svelte";
@@ -122,6 +124,7 @@
 	// ends in text: a row ending in a running tool already shows life in
 	// the fold's shimmer.
 	const parts = $derived(message.parts);
+	const rows = $derived(parts === undefined ? [] : replyRows(parts, message.complete));
 	const lastTextIndex = $derived.by(() => {
 		if (parts === undefined) return -1;
 		for (let i = parts.length - 1; i >= 0; i--) {
@@ -155,7 +158,10 @@
 				<!-- Chronological: text segments and tool folds in arrival
 				     order, so a tool that ran after the last text renders
 				     after it instead of above the whole answer. -->
-				{#each parts as part, i (i)}
+				{#each rows as row (row.index)}
+					{#if row.kind === "run"}
+						<ToolRunFold messageId={message.id} name={row.name} blocks={row.blocks} complete={message.complete} />
+					{:else}{@const part = row.part}{@const i = row.index}
 					{#if part.kind === "reasoning"}
 						<ThinkingFold messageId={message.id} index={i} part={part.thinking} complete={message.complete} />
 					{:else if part.kind === "tool"}
@@ -180,6 +186,7 @@
 								class="cursor"
 								aria-hidden="true">▍</span
 							>{/if}
+					{/if}
 					{/if}
 				{/each}
 			{:else}

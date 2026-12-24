@@ -50,6 +50,8 @@
 	import WorktreeNotice from "./WorktreeNotice.svelte";
 	import { sessions } from "../../sessions.svelte.js";
 	import { taskListFor } from "../../task-list-store.svelte.js";
+	import { showTaskStrip } from "../../task-list";
+	import { chatStatus } from "../../work-status.svelte.js";
 	import GoalStrip from "./GoalStrip.svelte";
 	import { goalFor } from "../../goal-store.svelte.js";
 	import WakeupCard from "../WakeupCard.svelte";
@@ -147,6 +149,14 @@
 		const up = ws.state === "connected";
 		return chat.undelivered && (!up || chat.turnStalled) ? undeliveredLine(up) : null;
 	});
+
+	// TD-5522: what the chat is doing now. The strip above the message box
+	// says it with the to-do list; without a list, the line above it does.
+	const status = $derived(chatStatus());
+	const tasks = $derived(taskListFor(session.sessionId));
+	const stepLine = $derived(
+		status !== null && status.live && !showTaskStrip(tasks, true) ? status.line : null,
+	);
 
 	// One sentence per turn for a screen reader: "Reply ready", or what went
 	// wrong, when a turn ends with this chat on screen (TD-5411, A11Y-05).
@@ -254,13 +264,15 @@
 				<button class="chip continue" type="button" disabled={!sendable} onclick={continueTurn}>
 					Continue
 				</button>
+			{:else if stepLine !== null}
+				<span class="step" title={stepLine}>{stepLine}</span>
 			{/if}
 		</div>
 		<!-- TD-5122: the agent's task list, the phone's view of the plan.
 		     Renders nothing while there is no unfinished list. -->
 		<!-- TD-5124: the goal /goal set; gone once a done-check meets it. -->
 		<GoalStrip goal={goalFor(session.sessionId)} />
-		<TaskStrip items={taskListFor(session.sessionId)} />
+		<TaskStrip items={tasks} {status} />
 		<!-- TD-5155: what a restart left held, above the pane's own queue.
 		     Renders nothing while nothing is held. -->
 		<HeldMessages
@@ -435,6 +447,15 @@
 	.elapsed {
 		margin-left: var(--space-2);
 		color: var(--color-ink-muted);
+	}
+
+	/* TD-5522: the running step, where the working line was a moment ago. */
+	.step {
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		color: var(--color-ink-secondary);
 	}
 
 	/* Stall honesty (TD-1713): static and secondary — a report, not an alarm. */

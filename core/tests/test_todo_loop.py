@@ -321,6 +321,19 @@ async def test_an_early_stop_with_open_items_is_sent_back(tmp_path: Path) -> Non
     assert len(_brain(mock)) == 6
 
 
+async def test_a_review_round_says_how_many_there_can_be(tmp_path: Path) -> None:
+    """TD-5522: the window shows "round 1 of up to 5"; other notes count nothing."""
+    session, _ = await _run(
+        tmp_path,
+        [_list(("Header", "done")), _say("Done."), _call("fs_list", path="."), _say("Good.")],
+    )
+    await wait_for_turn(session, 1)
+    limits = {
+        e.kind: e.round_limit for e in session.event_log.all_events if isinstance(e, TodoLoop)
+    }
+    assert limits["review_started"] == LoopConfig().review_rounds
+
+
 async def test_a_finished_list_starts_a_review_and_a_clean_round_ends(tmp_path: Path) -> None:
     session, mock = await _run(
         tmp_path,

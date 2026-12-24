@@ -428,6 +428,7 @@ class TurnTodoLoop:
                 session_id=session.id,
                 kind=kind,
                 round=self.review_round,
+                round_limit=1 if self.mode == "end_check" else self.review_rounds,
                 open_items=len(open_items(items)),
                 next_item=found[1].content if found is not None else None,
                 blocked_items=[i.content for i in items if i.status == "blocked"] if ended else [],

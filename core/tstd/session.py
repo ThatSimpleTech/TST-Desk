@@ -654,6 +654,7 @@ class Session:
         # (and takes it out), so Activity can tell a card nobody answered
         # from one approved before the run was stopped mid-call.
         self._cut_worker_cards: set[str] = set()
+        self._used_call_ids: set[str] | None = None
         # TD-5121: ask_user questions parked the same way, by tool call id.
         # Skip-all never answers one; only answer_question, Stop or cancel.
         self.pending_questions: dict[str, PendingQuestion] = {}
@@ -1294,6 +1295,21 @@ class Session:
         )
         if self._state != "awaiting_approval":
             await self.set_state("awaiting_approval", reason=reason)
+
+    @property
+    def used_call_ids(self) -> set[str]:
+        """The tool call ids this chat's log already holds (TD-5522).
+
+        Read from the log once, so a chat opened again after a restart does
+        not take an old id for a new call.
+        """
+        if self._used_call_ids is None:
+            self._used_call_ids = {
+                event.tool_call_id
+                for event in self.event_log.all_events
+                if isinstance(event, ToolCall)
+            }
+        return self._used_call_ids
 
     def take_cut_card(self, tool_call_id: str) -> bool:
         """Whether a worker's call was stopped at its open card; asked once (TD-5423)."""

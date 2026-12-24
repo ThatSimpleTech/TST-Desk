@@ -1,23 +1,27 @@
 <script lang="ts">
 	// The native loop's task list above the composer (TD-5122). On a phone
 	// the chat is the one pane on screen, so this is where the list shows
-	// there; on a wide window the Plan pane has it as well. One line until
-	// opened: how far along, and the item in progress. Renders nothing once
-	// every item is done; the Plan pane still has the finished list.
+	// there; on a wide window the Plan pane has it as well. Until opened: how
+	// far along, and the item in progress, under what is happening now while a
+	// turn runs (TD-5522). It stays through the review of a finished list and
+	// goes when the turn ends; the Plan pane still has the finished list.
 	import type { TaskListItem } from '../../protocol';
+	import type { WorkStatus } from '../../work-status';
 	import { currentTask, progressLabel, showTaskStrip } from '../../task-list';
 	import Icon from '../Icon.svelte';
 	import TaskListView from '../TaskListView.svelte';
 
-	let { items }: { items: readonly TaskListItem[] } = $props();
+	let { items, status = null }: { items: readonly TaskListItem[]; status?: WorkStatus | null } =
+		$props();
 
 	let open = $state(false);
 	let current = $derived(currentTask(items));
+	let live = $derived(status?.live === true);
 	const uid = $props.id();
 	let summaryId = $derived(`task-strip-${uid}`);
 </script>
 
-{#if showTaskStrip(items)}
+{#if showTaskStrip(items, live)}
 	<section class="strip" aria-label="Task progress">
 		<button
 			class="head"
@@ -28,10 +32,15 @@
 			onclick={() => (open = !open)}
 		>
 			<span class="summary" id={summaryId}>
-				<span class="progress">Tasks · {progressLabel(items)}</span>
-				{#if current !== null && !open}
-					<span class="current">{current.content}</span>
+				{#if live && status !== null}
+					<span class="now" data-state={status.state} title={status.line}>{status.line}</span>
 				{/if}
+				<span class="list">
+					<span class="progress">Tasks · {progressLabel(items)}</span>
+					{#if current !== null && !open}
+						<span class="current">{current.content}</span>
+					{/if}
+				</span>
 			</span>
 			<span class="caret" class:caret-open={open} aria-hidden="true">
 				<Icon name="chevron-down" size={14} />
@@ -76,9 +85,27 @@
 
 	.summary {
 		display: flex;
+		flex-direction: column;
 		flex: 1;
+		min-width: 0;
+	}
+
+	.list {
+		display: flex;
 		gap: var(--space-2);
 		min-width: 0;
+	}
+
+	.now {
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-weight: var(--weight-medium);
+		color: var(--color-ink);
+	}
+
+	.now[data-state='waiting'] {
+		color: var(--color-warn);
 	}
 
 	.progress {

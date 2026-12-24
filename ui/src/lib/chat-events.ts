@@ -334,6 +334,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       // A turn starts only once the loop is free: no review is running.
       state.reviewRunning = false;
+      if (event.steer == null) state.review = null;
       // The daemon writes user_turn when the turn starts, and turn_complete
       // when it ends, so this is turn evidence (TD-1714) on the terms a delta
       // is. Without it a pane that attached before the first token (a phone
@@ -571,6 +572,7 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       }
       sealInFlightAssistant(state, clockOf(event));
       state.lastTurnOutcome = event.outcome ?? null;
+      state.review = null;
       wait.end();
       // The turn is provably over; the session itself stays alive.
       state.turnState = null;
@@ -786,6 +788,11 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
       if (event.session_id !== state.sessionId) return;
       const row = currentAssistant(ctx, eventMs(event));
       pushPart(row, { kind: "todo", todo: todoFromEvent(event) }, clockOf(event));
+      if (event.kind === "review_started") {
+        state.review = { round: event.round, limit: event.round_limit ?? 0 };
+      } else if (event.kind.startsWith("review_")) {
+        state.review = null;
+      }
       return;
     }
     case "goal_check": {
