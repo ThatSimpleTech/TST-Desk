@@ -263,6 +263,7 @@
 		align-items: center;
 		gap: var(--space-3);
 		width: 100%;
+		min-width: 0;
 		text-align: left;
 		border: var(--border-width) solid var(--color-hairline);
 		background: var(--color-lifted);

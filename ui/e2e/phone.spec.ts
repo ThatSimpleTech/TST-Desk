@@ -128,5 +128,10 @@ for (const [name, share] of [
 		expect(await back(page)).toBe(true);
 		await expect(page.getByRole("textbox", { name: "Filter sessions" })).toBeHidden();
 		expect(await back(page)).toBe(false);
+
+		// A project's button stays beside its folder, however long the path is.
+		await page.getByRole("button", { name: "Show sessions" }).click();
+		await page.getByRole("button", { name: "Projects", exact: true }).click();
+		expect(await tappable(page.getByRole("button", { name: /^(Pin|Unpin) project$/ }).first())).toBe(true);
 	});
 }
