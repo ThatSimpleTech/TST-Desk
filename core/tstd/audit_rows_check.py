@@ -8,7 +8,7 @@ read. So, before any filter runs, every table the read touches is checked:
 
 - it is there, as a table, unless the file's own ``schema_migrations``
   version predates the step that made it (an older kept file); a column a
-  later step added (``LATE_COLUMNS``, TD-5423) likewise;
+  later step added (``LATE_STEPS``, TD-5423) likewise;
 - no column shadows the real row number (``rowid``, ``_rowid_``, ``oid``,
   a TD-5420 tamper): every page would show one id and repeat rows;
 - every value is one the view can show and the filters can match: the
@@ -24,7 +24,7 @@ import functools
 import sqlite3
 from collections.abc import Iterable, Mapping
 
-from .audit_schema import DATA_COLUMNS, LATE_COLUMNS
+from .audit_schema import DATA_COLUMNS, LATE_STEPS
 
 #: A time datetime can show: 0 to the year 9999.
 LAST_TS = 253402300799.0
@@ -85,29 +85,22 @@ def present_tables(conn: sqlite3.Connection, wanted: Iterable[str]) -> set[str]:
     return found
 
 
-@functools.cache
-def late_since() -> int:
-    """The schema version that added the late columns (TD-5423), read from MIGRATIONS."""
-    from .audit import MIGRATIONS
-
-    return next(i for i, sql in enumerate(MIGRATIONS, start=1) if "worker_id" in sql)
-
-
 def absent_late(conn: sqlite3.Connection, table: str) -> frozenset[str]:
     """``table``'s late columns this file lacks; ValueError when it should have them.
 
-    Only a file whose schema version predates the step lacks them; a newer
-    one without them was changed, and is named rather than read short.
+    Only a file whose schema version predates the step that added one lacks
+    it; a newer one without it was changed, and is named rather than read short.
     """
-    late = LATE_COLUMNS.get(table, ())
+    late = {c: step for step, added in LATE_STEPS.items() for c in added.get(table, ())}
     if not late:
         return frozenset()
     have = {str(r[1]) for r in conn.execute(f"PRAGMA table_info({table})")}
-    absent = frozenset(c for c in late if c not in have)
+    absent = frozenset(late) - have
     version = file_version(conn)
-    if absent and (version is None or version >= late_since()):
+    gone = sorted(c for c in absent if version is None or version >= late[c])
+    if gone:
         said = f"schema version {version}" if version is not None else "no schema version"
-        raise ValueError(f"column {min(absent)} of {table} is missing, though it has {said}")
+        raise ValueError(f"column {gone[0]} of {table} is missing, though it has {said}")
     return absent
 
 

@@ -32,16 +32,16 @@ def as_build(version: int) -> Iterator[None]:
     """Within the block, this process is an older build whose schema stops at ``version``.
 
     Its migrations and its expected columns both stop there: a build before
-    v11 (TD-5423) knew no worker columns (nor ``spawned_runs``), so its rows
-    never named them.
+    v11 (TD-5423) knew no worker columns (nor ``spawned_runs``), one before
+    v12 (TD-5525) no ``turn_key``, so their rows never named them.
     """
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(audit_module, "MIGRATIONS", MIGRATIONS[:version])
-        if version < 11:
-            for table, late in dict(audit_schema.LATE_COLUMNS).items():
-                kept = tuple(c for c in audit_schema.DATA_COLUMNS[table] if c not in late)
-                mp.setitem(audit_schema.DATA_COLUMNS, table, kept)
-                mp.setitem(audit_schema.LATE_COLUMNS, table, ())
+        for step, added in audit_schema.LATE_STEPS.items():
+            for table, late in added.items() if step > version else ():
+                for columns in (audit_schema.DATA_COLUMNS, audit_schema.LATE_COLUMNS):
+                    known = tuple(c for c in columns[table] if c not in late)
+                    mp.setitem(columns, table, known)
         expected_master.cache_clear()
         try:
             yield

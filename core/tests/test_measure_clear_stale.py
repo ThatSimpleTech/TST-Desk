@@ -140,6 +140,21 @@ def test_peak_prompt_is_the_largest_real_turn_call(measure: ModuleType, tmp_path
     assert measure.peak_prompt_tokens(tmp_path / "missing.db") == []
 
 
+def test_peak_prompt_finds_the_calls_that_name_their_turn_by_key(
+    measure: ModuleType, tmp_path: Path
+) -> None:
+    """TD-5525: a call is written before its turn's row, so it holds the turn's key."""
+    store = AuditStore(tmp_path / "audit.db")
+    store.append_session("s1", "/w", 1.0)
+    store.append_model_call("s1", None, "brain", "m", 7_000, 0, 50, 0.0, ts=5.0, turn_key="a")
+    store.append_turn("s1", 0, "brain", 0, 0.0, 1.0, ts=10.0, turn_key="a")
+    store.append_model_call("s1", None, "brain", "m", 9_000, 0, 50, 0.0, ts=15.0, turn_key="cut")
+    store.append_turn("s1", 1, "brain", 0, 0.0, 1.0, ts=20.0)
+    store.close()
+
+    assert measure.peak_prompt_tokens(tmp_path / "audit.db") == [7_000, None]
+
+
 def test_scratch_config_changes_only_the_switch_and_log_size(measure: ModuleType) -> None:
     config: dict[str, Any] = {
         "active_preset": "tst-default",

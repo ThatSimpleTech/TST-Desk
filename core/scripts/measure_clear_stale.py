@@ -238,7 +238,8 @@ def peak_prompt_tokens(audit_db: Path) -> list[int | None]:
     with sqlite3.connect(audit_db) as db:
         rows = db.execute(
             "SELECT t.id, MAX(m.prompt_tokens) FROM turns t"
-            " LEFT JOIN model_calls m ON m.turn_id = t.id AND m.is_classifier = 0"
+            " LEFT JOIN model_calls m"
+            " ON (m.turn_id = t.id OR m.turn_key = t.turn_key) AND m.is_classifier = 0"
             " GROUP BY t.id ORDER BY t.id"
         ).fetchall()
     return [None if peak is None else int(peak) for _, peak in rows]

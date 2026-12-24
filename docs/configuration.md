@@ -2195,7 +2195,7 @@ cannot read (garbage renamed over it, or a write that is still "malformed"
 after the connection is reopened, checked and the write tried once more) is set
 aside as `audit.db.damaged-<stamp>`. Each keeps its `-wal` and `-shm` beside it
 (0600, never deleted), and a new `audit.db` takes the whole write that was
-being made (a turn and its model calls in one transaction, so their ids agree).
+being made (a tool call and its approvals in one transaction, so their ids agree).
 All of it runs under one lock in the daemon. Every set-aside is noted, one
 found when the daemon starts included; on the first start after upgrading from
 a version before the chain (the folder's `data_version.json` format below 2,
@@ -2211,11 +2211,18 @@ in memory. A folder written by a newer TST Desk is not checked; an `audit.db`
 alone whose schema version this build does not know is set aside as
 `audit.db.newer-<stamp>` (below).
 
+A model call is written as soon as it finishes (TD-5525), so a crash or a
+forced kill in the middle of a turn loses no finished call's cost. The turn's
+own row follows when the turn completes, and both hold the same `turn_key`;
+calls no completed turn made (a turn that was stopped or cut short) keep a key no
+turn row has. The usage export's `turn_id` is that turn's row number in the
+same file, empty when there is none.
+
 What recording promises: a missing or locked key store never stops it. When
 neither the OS keychain nor `audit.key` can be used, rows are recorded unsigned
 and Doctor's `audit` row says so. It does not promise to survive every lock,
-crash or full disk. A write that meets a lock or busy error anywhere (a turn
-with its model calls, a tool call, a session starting or reattaching) is kept
+crash or full disk. A write that meets a lock or busy error anywhere (a model
+call, a turn, a tool call, a session starting or reattaching) is kept
 whole, in memory only, and kept writes are retried, oldest first and each
 whole, before the next write, a spend read and Doctor's check, while TST Desk
 runs; Doctor says how many are waiting, the chat is told its write is kept

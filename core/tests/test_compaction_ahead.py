@@ -1142,7 +1142,7 @@ async def test_what_a_summary_cost_is_on_record_while_the_chat_is_idle(tmp_path:
 
     async def calls() -> list[tuple[str, bool]]:
         await writer._queue.join()
-        rows = store._conn.execute("SELECT tier, turn_id IS NULL FROM model_calls ORDER BY ts")
+        rows = store._conn.execute("SELECT tier, turn_key IS NULL FROM model_calls ORDER BY ts")
         return [(tier, bool(no_turn)) for tier, no_turn in rows]
 
     for i in (1, 2):
@@ -1181,7 +1181,8 @@ async def test_a_summary_inside_a_turn_is_on_record_with_the_turn(tmp_path: Path
     assert mock.order == ["answer", "answer", "summary", "answer"]
     await writer._queue.join()
     rows = store._conn.execute(
-        "SELECT m.tier, t.turn_index FROM model_calls m LEFT JOIN turns t ON t.id = m.turn_id"
+        "SELECT m.tier, t.turn_index FROM model_calls m LEFT JOIN turns t"
+        " ON t.turn_key = m.turn_key"
         " ORDER BY m.ts"
     )
     assert list(rows) == [("brain", 1), ("brain", 2), ("worker", 3), ("brain", 3)]
@@ -1203,7 +1204,7 @@ async def test_a_summary_that_ends_with_the_turn_leaves_the_turn_its_calls(tmp_p
         TurnComplete(session_id=session.id, tier="brain", tokens=1, cost=0.1, duration=1, seq=1)
     )
     await writer._queue.join()
-    rows = store._conn.execute("SELECT tier, turn_id IS NULL FROM model_calls ORDER BY tier")
+    rows = store._conn.execute("SELECT tier, turn_key IS NULL FROM model_calls ORDER BY tier")
     assert list(rows) == [("brain", 0), ("worker", 1)]
     await writer.close()
 

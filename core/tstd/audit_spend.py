@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from .audit_conn import is_memory, is_regular, open_read_only, said
+from .audit_rows_check import absent_late
+from .audit_schema import TURN_KEY
 from .audit_tamper import file_identity, kept_files
 from .logging import get_logger
 
@@ -336,10 +338,11 @@ def cut_turn_spend(
 ) -> tuple[float, int]:
     """What a turn a restart cut off had already spent: (dollars, tokens) (TD-5458).
 
-    A turn's calls are written with it when it completes; a turn the daemon
-    died in leaves them with no turn row, after the session's last one.
-    Their sum is what the sealing ``turn_complete`` reports, not 0. A summary
-    written before the turn began, *since*, is no part of it (TD-5512).
+    A turn's row is written when it completes, its calls as each finishes
+    (TD-5525); a turn the daemon died in leaves calls with no turn row, after
+    the session's last one. Their sum is what the sealing ``turn_complete``
+    reports, not 0. A summary written before the turn began, *since*, is no
+    part of it (TD-5512).
     """
     read = partial(_cut, session_id=session_id, since=since)
     parts = [part for _, part in read_each(store, read, folder)]
@@ -347,10 +350,19 @@ def cut_turn_spend(
 
 
 def _cut(conn: sqlite3.Connection, session_id: str, since: float) -> tuple[float, int]:
+    # A finished turn's calls are its own, whatever a clock set back says of
+    # their times. A file from before v12 says so in turn_id alone.
+    unfinished = (
+        ""
+        if TURN_KEY in absent_late(conn, "model_calls")
+        else " AND (turn_key IS NULL OR turn_key NOT IN"
+        " (SELECT turn_key FROM turns WHERE turn_key IS NOT NULL))"
+    )
     row = conn.execute(
         "SELECT COALESCE(SUM(cost), 0), COALESCE(SUM(prompt_tokens + completion_tokens), 0)"
         " FROM model_calls WHERE session_id = ? AND turn_id IS NULL AND is_classifier = 0"
-        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0) AND ts >= ?",
+        " AND ts > COALESCE((SELECT MAX(ts) FROM turns WHERE session_id = ?), 0) AND ts >= ?"
+        f"{unfinished}",
         (session_id, session_id, since),
     ).fetchone()
     return float(row[0] or 0.0), int(row[1] or 0)

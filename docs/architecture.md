@@ -104,6 +104,16 @@ the first time the chain is used after the step, while the table is empty
 (`Chain._late_genesis`), so it verifies as before. `SCHEMA_V9` alters only the eleven tables v9
 knew (`audit_chain.V9_TABLES`), so it makes the same SQL however many tables later steps add.
 
+**A call before its turn (TD-5525, schema v12).** The audit writer writes each model call when it
+finishes, not with its turn's row: calls held in memory until the turn ended were gone after a
+kill. The store never changes a row, and the turn's row number is not known yet, so `turns` and
+`model_calls` each hold a `turn_key`, a random id the writer makes at a turn's first call and
+drops when the turn ends. A set-aside in between leaves the two in different files, and neither
+names the other's row number. Classifier calls and a summary written between turns have no key.
+`turn_id` is only set in rows from before v12; `audit_queries` reads a call's turn from either.
+Older files lack the column, which reads empty (`LATE_STEPS` in `core/tstd/audit_schema.py` lists
+the columns each step added).
+
 **A newer audit schema (TD-5421).** An `audit.db` whose `schema_migrations` names a version this
 build does not know, in a folder not marked newer, is set aside as `audit.db.newer-<stamp>` (its
 `-wal` and `-shm` with it, 0600, never deleted), noted with why "written by a newer TST Desk

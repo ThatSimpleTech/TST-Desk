@@ -323,8 +323,8 @@ async def test_a_set_aside_between_a_turn_and_its_model_call_replays_both(db: Pa
         assert not writer.degraded
         assert prior.by_tier == {"brain": 6.0}, "counted once, in the new database"
         assert len(kept_files(db)) == 1
-        (turn,) = store._conn.execute("SELECT id FROM turns").fetchall()
-        calls = store._conn.execute("SELECT turn_id, tier, cost FROM model_calls").fetchall()
+        (turn,) = store._conn.execute("SELECT turn_key FROM turns").fetchall()
+        calls = store._conn.execute("SELECT turn_key, tier, cost FROM model_calls").fetchall()
         assert calls == [(turn[0], "brain", 6.0)]
     finally:
         await writer.close()
