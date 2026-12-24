@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from .config import ConfigError, ModelConfig, default_config_yaml
+from .config import ConfigError, ModelConfig, default_config_yaml, runs_on
 from .config_bind import call_config_loader
 from .data_version import read_only
 from .logging import get_logger
@@ -101,9 +101,12 @@ def load_with_recovery(
     if good.is_file():
         try:
             text = good.read_text(encoding="utf-8")
-            return check_config_text(text, config_path), ConfigTrouble(error, "last_good")
+            config = check_config_text(text, config_path)
         except (OSError, ConfigError) as exc:
             _warn("the last-good copy does not load either", exc)
+        else:
+            runs_on(config_path)
+            return config, ConfigTrouble(error, "last_good")
     return check_config_text(default_config_yaml(), config_path), ConfigTrouble(error, "defaults")
 
 

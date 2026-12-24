@@ -17431,7 +17431,8 @@ chat, the Hooks page never loaded its list, and an action taken without a connec
 - [x] A `config.yaml` changed outside the app is loaded when the page opens or the window gets the
       focus, and the page says "Loaded your changes to config.yaml." A broken one is named, the app
       keeps the last copy that worked, and nothing is overwritten: a setting saved while the file is
-      missing is refused with the reason, and the last working copy stays.
+      missing is refused with the reason, and the last working copy stays, also when the file was
+      broken at the start. Starting the app again without a restore still overwrites it (TD-5542).
 - [x] A setting saved right after an outside edit does not hide that edit: it is loaded first.
 - [x] A helper refused by the goal gate reads "delegate waiting for the goal first", not "failed".
 - [x] Settings, Engine holds Grok Build until the program is found, with an install link and "Check
@@ -17551,19 +17552,15 @@ one. Not fixed with TD-5532 because it is older than that story, which is about 
 
 ### TD-5542 — The last working settings outlive a config.yaml that is deleted
 
-`config.yaml.last-good` is the only copy of the settings when `config.yaml` is gone. Two ways still
-overwrite it with the shipped defaults, without a word: the app is started again after the file was
-deleted, instead of pressing Restore; or the file was already broken at the start, is then deleted, and
-a setting is saved. TD-5536 covers the file that had loaded once in the same run. The second way got
-worse with TD-5536: before it, saving an ordinary setting there kept the copy (saving a key or changing
-the engine did not). The first way needs a choice the story did not make: what a start does with a
-missing file and a good copy beside it.
+`config.yaml.last-good` is the only copy of the settings when `config.yaml` is gone. If the app is started
+again then, instead of pressing Restore, the shipped defaults are written and copied over it without a
+word. TD-5536 covers a file that goes missing while the app runs. This needs a choice that story did not
+make: what a start does with a missing file and a good copy beside it.
 
 - [ ] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
-- [ ] Saving a setting after a broken `config.yaml` was deleted keeps the person's own settings
-- [ ] Tests: both ways, for a saved setting, a key and the engine; the copy still has the person's line
+- [ ] Test: after such a start the copy still has the person's line
 
-**Size:** 3 · **Depends on:** TD-5536 · **Status:** Ready
+**Size:** 2 · **Depends on:** TD-5536 · **Status:** Ready
 
 ### TD-5543 — A change to a job counts while another job runs, and while a result is sent
 
@@ -17631,3 +17628,16 @@ in that moment.
 - [ ] When the folder cannot be opened, the words are back in the box
 
 **Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready
+
+### TD-5548 — A strict chat template takes what joins a running turn
+
+Mistral's chat templates want user and assistant in turn, and count neither tool calls nor their results.
+What the app adds as a user message after a tool step is refused by them: a message the person sent
+meanwhile, the to-do list that is still open, the images a tool returned. The turn fails, and a message
+that stays in the chat (the one sent meanwhile) makes every later turn fail as well. TD-5530 covers what
+a failed turn leaves behind; this was there before it.
+
+- [ ] Each of the three is taken by a stand-in server that counts as those templates do
+- [ ] Other models get the same request as today
+
+**Size:** 3 · **Depends on:** TD-5112, TD-5435, TD-5459, TD-5530 · **Status:** Ready

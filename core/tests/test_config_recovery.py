@@ -290,6 +290,32 @@ async def test_a_setting_saved_after_the_file_went_away_writes_no_defaults(
     assert "# mine" in path.read_text(encoding="utf-8")
 
 
+@pytest.mark.parametrize("message", _SAVES, ids=lambda m: m["type"])
+async def test_a_setting_saved_after_a_broken_file_was_deleted_keeps_the_copy(
+    message: dict[str, Any], tmp_path: Path, fleet: Fleet
+) -> None:
+    # The file never loaded in this run: the settings in use are the copy's.
+    data = tmp_path / "a"
+    data.mkdir()
+    path = _config(data, BROKEN)
+    mine = GOOD + "\n# mine\n"
+    last_good_path(path).write_text(mine, encoding="utf-8")
+    daemon = await fleet.start(data)
+    async with window(daemon) as ws:
+        path.unlink()
+        await ws.send(json.dumps(_save(message, daemon)))
+        await ws.send(json.dumps({"type": "get_config_editor"}))
+        page = await recv_until(
+            ws,
+            lambda e: e["type"] == "config_editor" or e.get("in_reply_to") == "get_config_editor",
+        )
+        assert last_good_path(path).read_text(encoding="utf-8") == mine
+        assert not path.exists(), "the shipped defaults took the file's place"
+        assert (page["type"], page.get("message")) == ("error", "config.yaml is missing")
+        await ask(ws, {"type": "restore_last_good_config"}, "config_editor")
+    assert path.read_text(encoding="utf-8") == mine
+
+
 def test_a_file_never_loaded_is_still_made_from_the_defaults(tmp_path: Path) -> None:
     path = tmp_path / "config.yaml"
     assert load_config(path).presets

@@ -2563,10 +2563,16 @@ def _seed_source() -> Traversable:
 #: What a reader or a writer of a config.yaml that went away is told (TD-5536).
 CONFIG_GONE = "config.yaml is missing"
 
-#: The files this process has loaded. One that goes missing after that was
-#: taken away from outside. The shipped defaults in its place would be loaded
-#: over the settings in use, and copied over ``config.yaml.last-good``.
+#: The files whose settings this process runs on, from the file or from its last
+#: good copy. One that goes missing after that was taken away from outside. The
+#: shipped defaults in its place would be loaded over the settings in use, and
+#: copied over ``config.yaml.last-good``.
 _loaded_files: set[Path] = set()
+
+
+def runs_on(config_path: Path) -> None:
+    """This process runs on the settings of *config_path* from here on."""
+    _loaded_files.add(config_path)
 
 
 def ensure_user_config(path: Path | None = None) -> Path:
@@ -2606,7 +2612,7 @@ def load_config(path: Path | None = None) -> ModelConfig:
     """
     config_path = ensure_user_config(path)
     config = config_from_data(_load_yaml(config_path), config_path)
-    _loaded_files.add(config_path)
+    runs_on(config_path)
     return config
 
 
