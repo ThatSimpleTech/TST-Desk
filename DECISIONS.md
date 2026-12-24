@@ -23375,31 +23375,45 @@ Each entry names the choice and the other option.
 - One reader (`verdict.py`) for the review, the done-check and the workflow reviewer. The answer in
   the form that was asked for decides (`verdict: pass`, `GREEN`), and what the reply says beside it
   is about the work: "GREEN. It is red." is met when the button had to be red. When that kind of
-  answer is there twice the worse one counts. Other option: a fail counts wherever the reply has the
-  word. That turned a pass into a fail for work that is about failures or about something red. The
-  price: "verdict: pass, but 2 tests fail" is a pass, as it always was.
+  answer is there twice the worse one counts. Only that form counts beside it: a reviewer is asked for
+  `verdict: ...`, so a lone "FAILED" on a line is about the work, while the goal's judge is asked for one
+  word, so a lone "RED" is an answer unless it is a list item or a quote. Other option: a fail counts
+  wherever the reply has the word. That turned a pass into a fail for work that is about failures or
+  about something red. The price: "verdict: pass, but 2 tests fail" is a pass, as it always was, and so
+  is "Overall: pass" with "Tests: FAILED" under it (TD-5549).
 - An item nobody could judge still counts as not met for an unattended run's breakers, as before.
   Other option: leave their counts alone. That would let a run go on for longer when the judging
   model is down, which nobody asked for.
 - `loop.review: basic` still counts any call as the round's check, as its definition says, so the
   two modes stay comparable. A failed check ends the round as failed in both.
-- A check is known by its command, without what only wraps it or changes its output (`cd app &&`,
-  `uv run`, `-q`, a pipe), so a rerun is seen as the same check.
-- A check that failed needs its own pass before a job ends as checked. While nothing passed after it
-  the job needs you. When another check passed after it, the job ends as not checked and names the
-  command: nobody can tell from outside whether the failure is fixed, was never meant to pass (a
-  stopped server, `diff`) or still stands. Other options: any later pass settles it, which is how
-  "found nothing to fix" followed tests that failed; or it always needs you, which finished work
-  with one stray command then did. No list of commands or file types is involved.
-- A check that runs again with its exit code hidden (`pytest | tail`) no longer counts as passed. One
-  that had failed stays failed, or becomes unclear when the work was edited in between. The same
-  failure again with no edit in between is no news. A check that was stopped from outside before it
-  ended has no result. Reading a document again is no pass while a check stands failed. A job whose
-  last review round had no clear result is not called checked.
+- A check is known by its command and the folder it ran in, without what only wraps it or changes its
+  output (`uv run`, `-q`, a pipe), so a rerun is seen as the same check, and `npm test` in `web` says
+  nothing about the one in `api`.
+- Every check has one last known result: passed, failed or none. "Done and checked" needs a pass and no
+  check left without one. "Needs you" is for a check with nothing passed after its latest failure. All
+  else is "Done, not checked" with the command named: nobody can tell from outside whether a failure is
+  fixed, was never meant to pass (`diff`) or still stands. Other options: any later pass settles it, which
+  is how "found nothing to fix" followed tests that failed; or it always needs you, which finished work
+  with one stray command then did.
+- No result is: an exit code that a pipe or a later command hides, a run that was stopped or ran out of
+  time (also 124 under `timeout`), a program that was not found (127), and a run in the background never
+  read to its end. It counts only for a command whose words plainly say test, build, lint or type check
+  (`plain_checks.py`). Any other hidden command is left out, so a word the list misses gives the old
+  silence and not a false alarm. Other option: leave every hidden run out. A passing build and failing
+  `npm test | tail` then ended as "Done and checked".
+- A signal that stops a program (hang-up, interrupt, kill, terminate) is no result; one from a crash is a
+  failure. In `a || b` only `b` can give the code of a failure, so `a` has no result there.
+- A hidden run after the same check's own pass changes nothing until the next edit. Shell commands that
+  write files (`mv`, `sed -i`, `>`) count as an edit. A hidden rerun of a check that had failed leaves it
+  without a result when the work was edited in between, and failed when not.
+- Reading a document again is no pass while a check stands failed. A job whose last review round had no
+  clear result is not called checked.
+- Asking for a version is never a check, whatever its exit code: a program that is not there answers
+  "is it installed?" as well.
 - The review round and the job's ending read commands this way. The goal's question about finished
   items keeps its older, looser reading, so it asks no more often than before.
 - What is not a check is a short list in `check_commands.py`; a command that is on no list still
-  counts as one, so a job can end as checked because an unrelated program ran well.
+  counts as one when its exit code shows, so a job can end as checked because an unrelated program ran well.
 
 ### TD-5521 — A job says how it ended: checked, not checked, or needs you
 

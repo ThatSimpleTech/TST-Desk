@@ -17065,18 +17065,26 @@ review round whose own check failed, or that ran none, ended with "found nothing
 - [x] The answer in the form that was asked for decides, whatever the reply says about the work beside
       it ("verdict: pass", then "0 issues" or "it sets status: failed"; "GREEN. It is red."). Given
       twice that way, the fail counts
+- [x] Beside that answer only another line in the same form counts: a listed or quoted "FAILED" under
+      "verdict: pass" is about the work, and a table under the verdict does not hide it
 - [x] Without such an answer, a written fail is a fail in markdown, in JSON, with a sign before it, in a
-      one-sentence verdict ("The change does not pass."), under another label ("Footer: FAIL"), and as
-      `"pass": false` or a count ("passed 3, failed 2")
+      one-sentence verdict ("The change does not pass."), and as `"pass": false` or a count ("passed 3,
+      failed 2"). Under another label ("Footer: FAIL") it is one when the reply says nowhere that the work
+      passed; "Overall: pass" with "Tests: FAILED" under it is still a pass (TD-5549)
 - [x] A drift check nobody answered leaves the last good point and the drift count alone, shows in the
       window, and the next check covers that part too
 - [x] "Found nothing to fix" is only said of a round whose last check passed; a failed check is named,
       and so are the items left blocked
-- [x] A check that failed is settled only by its own pass. With nothing passed after it, it still fails;
-      when another check passed after it, the round and the job are not checked and name the command,
-      also when it could never pass (a stopped server, `diff`) and whatever was written since
-- [x] An exit code counts only when it is the check's own: tests piped into `tail`, or followed by
-      `; echo done`, are not checked. Making a folder, git, printing and installing are not checks
+- [x] Each check has one last known result: passed, failed or none, and only its own pass settles it.
+      With nothing passed after its latest failure, it still fails; when another check passed after it, the
+      round and the job are not checked and name the command, whatever was written since
+- [x] An exit code counts only when it is the check's own. Tests, a build, a lint or a type check whose
+      exit code is hidden (`| tail`, `|| true`, `; echo done`, `> log; tail log`), that ran out of time, were
+      stopped, were not found or were never read to their end have no result, and are named. Any other
+      command whose exit code is hidden (`node show.py | head`) stays out of it
+- [x] The same command in another folder of the project is another check
+- [x] Making a folder, git, printing, installing and asking for a version are not checks
+- [x] The note to the model names every check that is left, also when another one passed in that round
 - [x] The window says "Not reviewed" where a review gave no verdict
 
 **Size:** 5 · **Depends on:** TD-4204, TD-5124, TD-5195, TD-5459, TD-5502 · **Status:** In review
@@ -17090,7 +17098,10 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A turn that was a job ends as `checked`, `unchecked` or `needs_you` on `turn_complete`; a
       question and its answer, a plan, a stopped turn and an unattended step have no outcome
 - [x] `needs_you` lists the blocked items, the items never finished, and every check that still
-      fails, each with its reason; `unchecked` lists each check that failed and never passed again
+      fails, each with its reason. A check that has not passed since, though another one did, or that gave
+      no result, is listed too; with nothing else left, the job is `unchecked`
+- [x] Fourteen orders of commands, each through the real loop and shell, end as their table in
+      `test_ending_table.py` says, with and without a review round
 - [x] A goal in words that a model judged met does not hide a command that failed: the job still needs
       you. A done-check that runs a command and passes does settle it
 - [x] The reply shows it, and so do the desktop notice, the phone and chat alerts, `tst run` (stderr,
@@ -17104,8 +17115,8 @@ whose check still failed after the last review round. Only the agent's own words
       there to resume it. With the loop set to `enforce` it starts no follow-on job, as before, when
       it waited until its time limit. In the other modes the follow-on job starts, as before
 
-- [x] Tests: `test_turn_outcome.py`, `test_turn_checks.py`, `test_scheduled_outcome.py`,
-      `test_session_attention.py`, `turn-ending.test.ts`, `scheduled.test.ts`,
+- [x] Tests: `test_ending_table.py`, `test_turn_outcome.py`, `test_turn_checks.py`,
+      `test_scheduled_outcome.py`, `test_session_attention.py`, `turn-ending.test.ts`, `scheduled.test.ts`,
       `rail-attention.test.ts`
 
 **Size:** 5 · **Depends on:** TD-5459, TD-5466, TD-5520 · **Status:** In review
@@ -17236,7 +17247,8 @@ and no key started a chat.
 - [x] What is typed, attached or sent before the engine has opened the new chat goes to the new chat,
       not to the one still in view, which keeps its own unsent words and files. When the engine
       refuses the new chat, the words and files are back in the box at once; when it never answers,
-      after 15 seconds.
+      after 15 seconds. Not covered: a file still being read (TD-5552), `/plan` in a new Grok chat
+      (TD-5553) and a suggestion pressed in that moment (TD-5554).
 - [x] A chat the window opens by itself (at launch) gets the cursor only when no field has it.
 - [x] Ctrl+N / Cmd+N starts a new chat, once per press and not behind an open dialog. It is listed
       in the command palette, on the "+" button and in the README, and clashes with no other key
@@ -17295,8 +17307,8 @@ reconnected.
 - [x] A failed call ends the turn with its reason on `turn_complete.failure`; nothing is written as
       the agent's reply, and the next request to the model has no error text in it.
 - [x] A server whose chat template takes user and assistant messages in turn only still answers after
-      a failed turn, also when the turn had already run a tool: the request says that the turn ended
-      before a reply. The chat itself has no such line.
+      a failed turn, also when the turn had already run a tool and when the chat is summarized from the
+      next message: the request says that the turn ended before a reply. The chat itself has no such line.
 - [x] Refused or missing key: "Enter a new key" opens the key field on the card.
 - [x] No such model: "Pick another model" opens the picker. No model at all: "Add a model".
 - [x] No credit: "Use another model" or "Try again". Server off: "Try again" or "Use another model".
@@ -17655,6 +17667,11 @@ but 2 tests fail", "Verdict: pass with 2 failures", "Verdict: passed 8 of 10 tes
 "Actually, wait: it fails." The after-write review read them the same way before TD-5520. More word rules
 would misread other answers, as they did before.
 
+A fail under another label is missed the same way when the reply never uses the asked-for form: "Overall:
+pass" with "Tests: FAILED", "PASS: header" with "Footer: FAIL", "Status: pass" with "Tests: FAIL", "Result:
+PASS" with "- Lint: failed", and for a goal "GREEN: header." with "Footer: RED". The review read these as a
+pass before TD-5520 too; the goal's judge read the last one as no answer.
+
 - [ ] A way to tell that does not rest on more word lists, such as asking the checker once more when
       its verdict and its text disagree
 - [ ] The answers above are not a pass, and the good answers in `test_check_verdicts.py` still are
@@ -17672,3 +17689,52 @@ name on a list is not enough.
 - [ ] The forms that write (``awk '{print > "f"}'``, `sed -i`, `uniq a b`) still ask for a goal
 
 **Size:** 2 · **Depends on:** TD-5524 · **Status:** Ready
+
+### TD-5551 — Double quotes inside `$( )` inside double quotes
+
+`echo "last: $(git log -1 --format="%h > %s")"` and `echo "$(grep -rn "<div>" ui | wc -l) divs"` only
+print. Since a redirect counts as writing a file (TD-5524), they are taken for one and sent back for a goal,
+because the reader of a command line (`shell_parts.py`) does not start fresh quotes inside `$( )`. The same
+lines with single quotes inside are read right. Before TD-5524 all of them were sent back.
+
+- [ ] Quotes inside `$( )` are read on their own, as the shell does, so these lines need no goal
+- [ ] `echo "$(date)" > notes.txt` still does
+
+**Size:** 1 · **Depends on:** TD-5524 · **Status:** Ready
+
+### TD-5552 — A file still being read stays with its chat
+
+A file picked in one chat is put into the message box in view when its reading ends (`addFiles` and
+`addBytes` in `Composer.svelte`). When another chat was opened meanwhile, by New chat or from the list, the
+file lands there and goes out with that chat's message; the first chat keeps its words and loses the file.
+It takes a slow source: a held-back file of 200 ms and a photo from the window's own camera did it, a local
+file of 32 MB is read in about a tenth of a second. It was so before TD-5527.
+
+- [ ] The file goes to the chat whose box it was picked in, also when that chat is no longer in view
+- [ ] The same for a photo taken in the window and for dictated words that arrive late
+
+**Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready
+
+### TD-5553 — `/plan` sent while a Grok chat opens arrives whole
+
+"/plan build a shed", sent in the moment before a new Grok chat has opened, is read as the built-in
+engine's command: the chat gets the plan switch, which Grok does not read, and then only "build a shed". The
+window sends the waiting message before it has noted which engine the chat runs on (`submitDraft` in
+`ChatPane.svelte`, `fanOut` in `connection-status.svelte.ts`). Picking a Grok chat from the list and sending
+before its state has arrived did the same before TD-5527. TD-5547 is about the same moment.
+
+- [ ] A waiting message is sent once the chat's engine is known, and "/plan build a shed" reaches Grok whole
+- [ ] In a chat on the built-in engine it still switches plan mode on
+
+**Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
+
+### TD-5554 — A suggestion pressed while a chat opens is in the box
+
+After New chat, a suggestion such as "Review this repo" pressed before the new chat has opened goes to the
+box of the chat before it: the box in view stays empty, and the suggestion replaces what the other chat had
+unsent. `ChatPane.svelte` sets `chat.draft` there instead of going through `setBoxText`.
+
+- [ ] The suggestion is in the box at once and goes to the new chat
+- [ ] The chat before it keeps its unsent words
+
+**Size:** 1 · **Depends on:** TD-5527 · **Status:** Ready
