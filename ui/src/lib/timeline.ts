@@ -586,6 +586,10 @@ export class Timeline {
    *  it: the entry of the latest call under it, and whether another call
    *  with that id was still waiting when it came (two in one reply). */
   private _waiting = new Map<string, { entry: string; shared: boolean }>();
+  /** TD-5540: where each call's latest approval card sits in `_entries`, which
+   *  only grows or is emptied whole. Every result asks for one and nearly none
+   *  has one, so a search froze the window on a chat of thousands of steps. */
+  private _approvalAt = new Map<string, number>();
 
   /** Storage is injected so the caller can supply a reactive (`$state`) array. */
   constructor(storage: TimelineEntry[] = []) {
@@ -682,6 +686,9 @@ export class Timeline {
       const parent = entry.workerId === undefined ? undefined : this._runs.get(entry.workerId);
       if (parent) entry.runParent = parent;
       this._entries.push(entry);
+      if (entry.kind === "approval" && entry.toolCallId !== undefined) {
+        this._approvalAt.set(entry.toolCallId, this._entries.length - 1);
+      }
       if (event.type === "tool_call") {
         const shared = this._waiting.has(event.tool_call_id);
         this._waiting.set(event.tool_call_id, { entry: entry.id, shared });
@@ -721,6 +728,7 @@ export class Timeline {
     this._turns = 0;
     this._runs.clear();
     this._waiting.clear();
+    this._approvalAt.clear();
   }
 
   /** TD-5423: link a run to the call being dispatched when it started: the
@@ -789,10 +797,7 @@ export class Timeline {
 
   /** Most recent approval entry for the given tool_call_id, if any. */
   private _findApproval(toolCallId: string): TimelineEntry | null {
-    for (let i = this._entries.length - 1; i >= 0; i--) {
-      const e = this._entries[i];
-      if (e.kind === "approval" && e.toolCallId === toolCallId) return e;
-    }
-    return null;
+    const at = this._approvalAt.get(toolCallId);
+    return at === undefined ? null : this._entries[at];
   }
 }

@@ -1,11 +1,11 @@
 <script lang="ts">
-	// Sanitized markdown rendering (TD-1004). renderMarkdown() output is
+	// Sanitized markdown rendering (TD-1004). What LiveMarkdown draws is
 	// DOMPurify-clean, and goes into the message's own shadow root (CHAT-01),
 	// so nothing in it can match or style the app. Copy buttons inside code
 	// blocks are wired by one delegated click handler inside that root;
 	// feedback is written to the clicked button directly since the markup is
 	// generated.
-	import { renderMarkdown } from "../../markdown";
+	import { LiveMarkdown } from "../../markdown-live";
 	import { openExternal } from '../../external-link';
 	import { hydrateMermaid } from "../../markdown-mermaid";
 	// The hljs theme (TD-1609) and the message styles are adopted by the
@@ -19,6 +19,7 @@
 
 	let host: HTMLDivElement | undefined = $state();
 	let root: HTMLDivElement | undefined = $state();
+	let drawing: LiveMarkdown | undefined;
 
 	$effect(() => {
 		const el = host;
@@ -26,13 +27,17 @@
 		const body = attachMessageRoot(el);
 		body.addEventListener("click", handleClick);
 		body.addEventListener("contextmenu", handleContextMenu);
+		drawing = new LiveMarkdown(body);
 		root = body;
 	});
 
 	$effect(() => {
-		const el = root;
-		if (el !== undefined) el.innerHTML = renderMarkdown(text);
+		if (root === undefined) return;
+		if (live) drawing?.write(text);
+		else drawing?.finish(text);
 	});
+
+	$effect(() => () => drawing?.stop());
 
 	$effect(() => {
 		const source = text;

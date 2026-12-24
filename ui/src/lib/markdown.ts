@@ -14,7 +14,7 @@
 // a window, and happy-dom is broken + unsupported by DOMPurify >= 3.4.8);
 // the app runs client-side only (ssr = false).
 
-import { marked } from "marked";
+import { marked, type Token, type TokensList } from "marked";
 import DOMPurify from "dompurify";
 import hljs from "highlight.js";
 
@@ -180,7 +180,47 @@ export const FORBIDDEN_ATTRS = ["style"];
 /** Render markdown to sanitized HTML, safe for {@html}. */
 export function renderMarkdown(md: string): string {
 	ensureConfigured();
-	const html = marked.parse(md, { async: false });
+	return sanitized(marked.parse(md, { async: false }));
+}
+
+/** The top-level blocks of *md* (a paragraph, a list, a fence), each read as
+ *  part of the whole text, so a link defined elsewhere in it resolves. */
+export function markdownBlocks(md: string): TokensList {
+	ensureConfigured();
+	return marked.lexer(md);
+}
+
+/** A paragraph the parser leaves alone, whatever markup comes next to it. */
+const PLAIN = "<p>.</p>";
+
+/** Render *blocks*, a stretch of `markdownBlocks`, as `renderMarkdown` does.
+ *  *inside*: other output comes before them. A parser drops a stray closing
+ *  tag and spaces at the start of a page, not further on. */
+export function renderBlocks(blocks: Token[], inside: boolean): string {
+	const html = marked.parser(blocks);
+	const before = PLAIN + "\n";
+	return inside ? sanitized(before + html).slice(before.length) : sanitized(html);
+}
+
+/** Whether raw HTML in *block* could reach past it: an open <details> or <b>
+ *  holds what follows, so the rest of the text can only be drawn with it. */
+export function reachesOn(block: Token): boolean {
+	let tags = false;
+	let own = false;
+	marked.walkTokens([block], (token) => {
+		if (token.type !== "html") return;
+		tags = true;
+		own ||= token === block || token.block === true;
+	});
+	if (!tags || own) return own;
+	// `Vec<T>` and a <br> close with their block, and the parser is the one
+	// to say so: a paragraph put after it comes out untouched, or it doesn't.
+	const probe = document.createElement("template");
+	probe.innerHTML = marked.parser([block]) + PLAIN;
+	return probe.content.lastElementChild?.outerHTML !== PLAIN;
+}
+
+function sanitized(html: string): string {
 	const clean = DOMPurify.sanitize(html, {
 		ALLOWED_TAGS,
 		ALLOWED_ATTR: ALLOWED_ATTRS,
