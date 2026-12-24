@@ -62,6 +62,10 @@ export interface AutoScroll {
   maybeFollow(): void;
   /** Reader-driven: re-pin and scroll to the bottom; growth keeps it there. */
   jumpToLatest(): void;
+  /** Reader-driven: the chat is about to go to *top*. Unless that is the end,
+   *  it lets go now: the rows drawn there change the content's size, and the
+   *  scroll that got it there would read as the browser's own. */
+  leaveFor(top: number): void;
   destroy(): void;
 }
 
@@ -130,6 +134,9 @@ export function createAutoScroll(
     jumpToLatest() {
       self.pinned = true;
       toBottom();
+    },
+    leaveFor(top: number) {
+      if (!isAtBottom(top, container.clientHeight, container.scrollHeight)) self.pinned = false;
     },
     destroy() {
       container.removeEventListener("scroll", onScroll);

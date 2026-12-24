@@ -174,10 +174,10 @@
 
 	// Jump-to-turn from the Activity pane (navigation round, 2026-09). The
 	// nonce is the trigger; the list finds the user message that opened the
-	// turn and scrolls it to the top. Scrolling up unpins auto-scroll the way
-	// any scroll up does, so the jump button appears and the stream does not
-	// drag the reader back down. Messages and the virtualizer are read
-	// untracked so growth mid-stream cannot replay the jump.
+	// turn and scrolls it to the top. A turn above the end unpins auto-scroll
+	// first, so the jump button appears and neither the rows measured on the way
+	// nor the stream take the reader back down (TD-5469). Messages and the
+	// virtualizer are read untracked so growth mid-stream cannot replay the jump.
 	$effect(() => {
 		const nonce = chatJump.nonce;
 		const turnId = chatJump.turnId;
@@ -188,7 +188,10 @@
 		);
 		if (index < 0) return;
 		const id = untrack(() => messages[index]?.id ?? null);
-		untrack(() => $virtualizer.scrollToIndex(index, { align: "start" }));
+		untrack(() => {
+			auto?.leaveFor($virtualizer.getOffsetForIndex(index, "start")?.[0] ?? 0);
+			$virtualizer.scrollToIndex(index, { align: "start" });
+		});
 		targetId = id;
 		const timer = setTimeout(() => {
 			targetId = null;

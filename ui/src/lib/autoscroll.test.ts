@@ -141,6 +141,26 @@ describe("createAutoScroll", () => {
     expect(c.scrollTop).toBe(900); // following resumes after the jump
   });
 
+  it("a jump up the chat lets go of the end, though rows are measured on the way", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    auto.leaveFor(100);
+    c.scrollTop = 100;
+    c.setScrollHeight(1300);
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(100);
+    auto.destroy();
+  });
+
+  it("a jump to what the end already shows does not", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    auto.leaveFor(490);
+    expect(auto.pinned).toBe(true);
+    auto.destroy();
+  });
+
   it("destroy removes its listeners and stops watching the content", () => {
     const c = fakeContainer();
     const content = fakeObserver();

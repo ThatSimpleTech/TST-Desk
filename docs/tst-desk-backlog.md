@@ -16440,8 +16440,9 @@ The owner: "The chat should naturally follow the typing of the model unless the 
 - [x] While pinned, any growth of the conversation (text, thinking, tool calls, notes, a row measured late) keeps the view at the bottom. The list watches its sizer with a ResizeObserver.
 - [x] Only the reader unpins: a scroll that moved up and left the bottom, or a wheel turned up (also a nudge inside the bottom threshold). A scroll the list made, or content moving under it, never unpins. Scrolling back down to the bottom pins again.
 - [x] "Jump to latest" pins and scrolls to the bottom, and stays there while the rows near the bottom are measured.
-- [x] A chat too short to scroll is never unpinned by the wheel. Jump-to-turn from the Activity pane still unpins, since it moves the view up.
+- [x] A chat too short to scroll is never unpinned by the wheel. Jump-to-turn from the Activity pane unpins before it moves the view, unless the turn is on the last screen: the rows drawn on the way change the content's size, and the list took a jump judged by its scroll alone back to the end.
 - [x] Tests: `autoscroll.test.ts` (a follow judged after more content arrived stays pinned; growth while pinned follows and while unpinned does not; Jump to latest through late measurements; wheel up, wheel down, a short chat; back to the bottom pins; shrinking keeps the pin; `observeSize`). Judging every scroll by position again, or not following growth, fails them.
+- [x] Tests in a browser that lays the chat out: `e2e/chat-scroll.spec.ts` (one click on a turn in the Activity pane, in a chat of 8, 15 and 30 turns just opened, shows that turn). Without the jump letting go first, all eleven fail.
 
 **Size:** 2 · **Status:** Done
 
