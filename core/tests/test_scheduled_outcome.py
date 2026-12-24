@@ -20,7 +20,7 @@ from tstd.protocol import ApprovalRequest
 from tstd.scheduler.edit import apply_job_edit
 from tstd.scheduler.history import history_path, list_runs
 from tstd.scheduler.models import DeliverTo, Job
-from tstd.scheduler.runner import NOT_TRUSTED_NOTE, InFlight
+from tstd.scheduler.runner import NOT_TRUSTED_NOTE, InFlight, begin_manual_run
 from tstd.scheduler.store import get_job, save_job
 from tstd.session import Session
 
@@ -185,3 +185,51 @@ async def test_an_edit_keeps_it_and_a_newer_builds_word_costs_no_row(tmp_path: P
     (run,) = list_runs(data, "report")
     assert (run.status, run.outcome) == ("ok", None)
     assert _job_entry(job, InFlight()).last_outcome == "needs_you"
+
+
+OPEN = [_list("in_progress"), *[_say("I will send it next.")] * 2]
+_NEXT = [_say("The next one ran.")] * 4
+
+
+@pytest.mark.parametrize("start", ["clock", "run now", "follow-on"])
+@pytest.mark.parametrize(
+    ("script", "goes_on"), [(OPEN, False), (BLOCKED, True)], ids=["open", "blocked"]
+)
+async def test_work_left_open_starts_no_follow_on(
+    tmp_path: Path, start: str, script: list[Script], goes_on: bool
+) -> None:
+    """The next job would use what was never made. A blocked item stops none, as before."""
+    data, work = tmp_path / "data", tmp_path / "ws"
+    data.mkdir()
+    work.mkdir()
+    chain = ["first", "report", "after"] if start == "follow-on" else ["report", "after"]
+    for name, then in zip(chain, [*chain[1:], None], strict=True):
+        due = "2026-08-21T17:45:00+00:00" if name == chain[0] else "2026-08-22T17:45:00+00:00"
+        save_job(
+            data,
+            Job(
+                id=name,
+                workspace=str(work),
+                instruction=name,
+                cadence="every 1 hour",
+                next_run=due,
+                deliver_to="window",
+                then=then,
+            ),
+        )
+    before = [_say("The first one ran.")] if start == "follow-on" else []
+    replies = {"test-brain": [*before, *script, *_NEXT]}
+    daemon = Daemon(data_dir=data, provider=MockProvider(sequences=replies))
+    daemon.config = make_config()
+    try:
+        if start == "run now":
+            job = await begin_manual_run(data, "report", daemon._in_flight)
+            assert isinstance(job, Job)
+            await asyncio.wait_for(daemon._finish_manual_run(job), timeout=20)
+        else:
+            await asyncio.wait_for(daemon.run_due_jobs(NOW), timeout=20)
+        (run,) = list_runs(data, "report")
+        assert (run.status, run.outcome) == ("ok", "needs_you")
+        assert len(list_runs(data, "after")) == (1 if goes_on else 0)
+    finally:
+        await daemon._shutdown()

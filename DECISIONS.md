@@ -23393,9 +23393,11 @@ Each entry names the choice and the other option.
   option: every turn. A question would then end as "Done, not checked", which is noise.
 - When the five review rounds are used up, the job ends with the outcome its last check gives: a
   check that still fails is "Needs you", an edit no check followed is "Done, not checked".
-- A scheduled run that needs you keeps the status `ok` and carries the outcome beside it. A
-  follow-on job still starts and no retry is made: a second try would meet the same blocked step.
-  Other option: record it as failed.
+- A scheduled run that needs you keeps the status `ok` and carries the outcome beside it, and no
+  retry is made: a second try would meet the same blocked step. Other option: record it as failed.
+- Whether its follow-on job starts is as it was: not when items were left open (such a run used to
+  wait until its time limit and fail), and still when items are blocked or a check failed. Whether
+  every job that needs you should hold its follow-on job back is the owner's call and is open.
 
 ### TD-5522 — One status that is true, with the step it is on
 

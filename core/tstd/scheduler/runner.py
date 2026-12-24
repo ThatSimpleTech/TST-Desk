@@ -87,6 +87,16 @@ class TurnResult:
     # How the job ended, as its ``turn_complete`` says (TD-5521). None when
     # the turn was no job.
     outcome: TurnOutcome | None = None
+    # It stopped with items of its list still open (TD-5521).
+    left_open: bool = False
+
+    @property
+    def starts_next(self) -> bool:
+        """Whether the job chained to this one starts now (TD-3817).
+
+        Not after work left open: the next job would use what was never made.
+        """
+        return self.ok and not self.left_open
 
 
 TurnFn = Callable[[Path, str], Awaitable["str | TurnResult"]]
@@ -362,7 +372,7 @@ async def run_manual_job(
         outcome=result.outcome,
         started_at=remembered.started_at,
     )
-    if stamped is not None and result.ok:
+    if stamped is not None and result.starts_next:
         await _start_chain(
             data_dir,
             stamped,
@@ -511,7 +521,7 @@ async def _run_one(
         outcome=result.outcome,
         started_at=remembered.started_at,
     )
-    if stamped is not None and result.ok:
+    if stamped is not None and result.starts_next:
         await _start_chain(
             data_dir,
             stamped,
@@ -762,6 +772,7 @@ async def _await_scheduled_turn(
         error_code=code,
         report=f"{needs_you}\n\n{report}" if needs_you and report else report,
         outcome=outcome,
+        left_open=_left_open(session),
     )
 
 
@@ -795,12 +806,22 @@ def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
     Nobody watched it, so its receipt has to open with that line. The outcome
     is None too when the turn failed or was no job.
     """
-    for event in reversed(session.event_log.all_events):
-        if isinstance(event, TurnComplete):
-            if event.failed:
-                break
-            return event.outcome, ending_of(event) if event.outcome == "needs_you" else None
-    return None, None
+    event = _finished_turn(session)
+    if event is None:
+        return None, None
+    return event.outcome, ending_of(event) if event.outcome == "needs_you" else None
+
+
+def _left_open(session: Session) -> bool:
+    """Whether the turn just finished stopped with items of its list open."""
+    event = _finished_turn(session)
+    return event is not None and any(need.kind == "open" for need in event.needs)
+
+
+def _finished_turn(session: Session) -> TurnComplete | None:
+    """How the last turn ended, or None when it failed or none has."""
+    ends = [e for e in session.event_log.all_events if isinstance(e, TurnComplete)]
+    return ends[-1] if ends and not ends[-1].failed else None
 
 
 def _with_reason(session: Session, text: str) -> str:

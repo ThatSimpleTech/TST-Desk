@@ -190,7 +190,7 @@ async def _run_linked(
         outcome=result.outcome,
         started_at=recorded.started_at,
     )
-    if stamped is not None and result.ok:
+    if stamped is not None and result.starts_next:
         log.info(
             "scheduled chain continued",
             extra={"extra_fields": {"job_id": child.id, "depth": depth}},
