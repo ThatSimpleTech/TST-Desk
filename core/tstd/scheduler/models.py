@@ -564,8 +564,23 @@ def normalize_summary(raw: str | None) -> str | None:
     return text or None
 
 
+def local_next_run(raw: str | None, zone: str | None) -> str | None:
+    """*raw* as a time in *zone* when it is a time with no offset of its own (TD-5534).
+
+    Anything else comes back as it is: a time that has one, and text the
+    checks that follow will refuse.
+    """
+    if not raw or not zone:
+        return raw
+    try:
+        when = datetime.fromisoformat(raw.strip())
+        return raw if when.tzinfo else when.replace(tzinfo=ZoneInfo(zone)).isoformat()
+    except (KeyError, ValueError, OSError):
+        return raw
+
+
 def normalize_next_run(raw: str) -> str:
-    """Timezone-aware ISO-8601. Naive values are stored as UTC."""
+    """Timezone-aware ISO-8601. A naive value from an older file is UTC."""
     text = raw.strip()
     if text.endswith("Z"):
         text = text[:-1] + "+00:00"
@@ -601,7 +616,7 @@ def validate_draft(draft: JobDraft) -> Job:
             workspace=draft.workspace or "",
             instruction=draft.instruction or "",
             cadence=draft.cadence,
-            next_run=draft.next_run,
+            next_run=local_next_run(draft.next_run, draft.timezone),
             deliver_to=draft.deliver_to or "window",
             email_to=draft.email_to,
             paused=draft.paused,

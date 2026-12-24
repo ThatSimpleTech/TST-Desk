@@ -25,6 +25,7 @@ import { dropSent, noteSent, prependDraft } from "./draft-store";
 import type { FirstTokenWait } from "./first-token-wait";
 import type { MessageOutbox, OutboxMessage } from "./message-outbox";
 import type { SetPlan, UserMessage } from "./protocol";
+import { viewerTimeZone } from "./scheduled";
 import { isTerminal } from "./session-binding";
 import { noteSentFiles, takeSentFiles, type SentFiles } from "./sent-files-held";
 
@@ -57,6 +58,8 @@ export function toWire(message: OutboxMessage, files: readonly NewAttachment[]):
   // `steer` is the same: only a steer carries it.
   if (files.length > 0) wire.attachments = toWireAttachments(files);
   if (message.mode === "steer") wire.steer = true;
+  const timezone = viewerTimeZone();
+  if (timezone !== undefined) wire.timezone = timezone;
   return wire;
 }
 

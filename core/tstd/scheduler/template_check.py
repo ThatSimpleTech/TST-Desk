@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import cast
 
@@ -98,11 +99,17 @@ def name_limit() -> int:
 
 
 def normalize_rule(raw: str) -> str:
-    """ISO-8601, or ``tomorrow at H:MM`` in 24-hour local form."""
+    """ISO-8601, or ``tomorrow at H:MM`` in 24-hour local form.
+
+    A time typed without an offset stays without one (TD-5534): like
+    ``tomorrow``, it is local wherever the template is used.
+    """
     text = " ".join(raw.split())
     reject_secrets(text, "next_run")
     try:
-        return normalize_next_run(text)
+        stored = normalize_next_run(text)
+        when = datetime.fromisoformat(text)
+        return stored if when.tzinfo else when.isoformat()
     except JobValidationError:
         return _canonical_tomorrow(text)
 

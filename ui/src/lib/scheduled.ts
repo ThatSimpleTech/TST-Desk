@@ -431,9 +431,10 @@ export function draftFromJob(job: JobEntry): JobDraftFields {
  * A blank cadence is sent as `""` because omitting it means "keep", and
  * that is the only way a recurring job becomes a one-shot. `next_run` is
  * sent only for a one-shot: on a cadence job the field is the armed slot
- * and the daemon keeps or re-arms it. The viewer zone goes out only for a
- * legacy job (no zone stored) whose cadence text changed — any other edit
- * keeps the zone the job already has.
+ * and the daemon keeps or re-arms it. The viewer zone goes out for a
+ * changed one-shot time, which may be typed without a zone (TD-5534), and
+ * for a legacy job (no zone stored) whose cadence text changed. Any other
+ * edit keeps the zone the job already has.
  *
  * `paused` is the row's, not the draft's. The form has no pause control,
  * and Pause on the row can flip while the form is open.
@@ -461,7 +462,8 @@ export function saveFromEdit(
 	}
 	const legacy = job.timezone == null;
 	const cadenceChanged = cadence !== (job.cadence ?? "").trim();
-	if (legacy && cadenceChanged && timezone !== undefined && timezone !== "") {
+	const timeChanged = cadence === "" && nextRun !== (job.next_run ?? "").trim();
+	if (((legacy && cadenceChanged) || timeChanged) && timezone !== undefined && timezone !== "") {
 		payload.timezone = timezone;
 	}
 	// Always sent. `""` clears a pin back to "use current"; omitting it

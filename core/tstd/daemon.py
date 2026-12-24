@@ -228,6 +228,7 @@ from .keychain import (
 )
 from .line_comments import LineCommentError, build_comments_turn
 from .local_servers import loopback_answers, scan_local_servers
+from .local_time import local_zone, sent_now
 from .local_worker import (
     effective_tier,
     last_cu_surface,
@@ -663,6 +664,7 @@ from .scheduler.models import (
     Job,
     JobDraft,
     JobValidationError,
+    local_next_run,
     validate_draft,
 )
 from .scheduler.park import drop_parked, follow_parked, revive_parked
@@ -4991,6 +4993,8 @@ class Daemon:
             return await self._start_session(anchor.project_path, preset=msg.preset)
 
         if isinstance(msg, UserMessage):
+            # Before the checks: nothing may change between them and the send.
+            sent = await asyncio.to_thread(sent_now, msg.timezone)
             # Every refusal names in_reply_to, so the window can tell a
             # refused send from any other error and give a Send now row
             # still waiting for its turn back (TD-5112).
@@ -5138,6 +5142,7 @@ class Daemon:
                 run_permissions=msg.run_permissions,
                 typed=msg.content if decoded else None,
                 attachments=turn_attachments(decoded),
+                sent=sent,
             )
             try:
                 await found.add_user_message(queued, refuse_unsaved=True, steer=msg.steer)
@@ -6963,6 +6968,7 @@ class Daemon:
                 in_reply_to=msg.type,
                 comment_ids=ids,
             )
+        sent = await asyncio.to_thread(sent_now, found.person_zone)
         # The read can take a while on a slow disk: the session may have
         # ended meanwhile, and a message queued then would never be read.
         if (refused := not_running()) is not None:
@@ -6972,7 +6978,10 @@ class Daemon:
         try:
             await found.add_user_message(
                 QueuedUserMessage(
-                    display=turn.text, provider=turn.text, line_comments=turn.anchors
+                    display=turn.text,
+                    provider=turn.text,
+                    line_comments=turn.anchors,
+                    sent=sent,
                 ),
                 refuse_unsaved=True,
             )
@@ -9265,13 +9274,17 @@ class Daemon:
         if proposer is not None:
             msg = msg.model_copy(update={"workspace": proposer.project_path})
         existing = get_job(self.data_dir, msg.id) if msg.id else None
+        # TD-5534: a time typed without a zone, and a new job sent without one,
+        # are in the person's. A stored job without a zone stays on UTC.
+        zone = msg.timezone or (existing.timezone if existing else None) or local_zone()
+        next_run = local_next_run(msg.next_run, zone)
         if existing is not None:
             job = apply_job_edit(
                 existing,
                 workspace=msg.workspace,
                 instruction=msg.instruction,
                 cadence=msg.cadence,
-                next_run=msg.next_run,
+                next_run=next_run,
                 deliver_to=msg.deliver_to,
                 paused=msg.paused,
                 timezone=msg.timezone,
@@ -9301,10 +9314,10 @@ class Daemon:
                 workspace=resolve_workspace_name(msg.workspace or "", self._known_workspaces()),
                 instruction=msg.instruction,
                 cadence=msg.cadence,
-                next_run=msg.next_run,
+                next_run=next_run,
                 deliver_to=msg.deliver_to,
                 paused=msg.paused,
-                timezone=msg.timezone,
+                timezone=zone,
                 preset=msg.preset,
                 engine=msg.engine,
                 grace=msg.grace,
@@ -9510,7 +9523,9 @@ class Daemon:
         self._session_persist.prepare(sess.id)
         await self._attach_session_runtime(sess)
         await self._emit_working_context(sess, "charter")
-        await sess.add_user_message(first_prompt(charter))
+        prompt = first_prompt(charter)
+        sent = await asyncio.to_thread(sent_now, None)
+        await sess.add_user_message(QueuedUserMessage(display=prompt, provider=prompt, sent=sent))
         return sess.id
 
     async def _notify_unattended_stop(self, message: str) -> None:

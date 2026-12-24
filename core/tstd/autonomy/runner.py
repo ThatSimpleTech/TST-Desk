@@ -9,10 +9,12 @@ act seam). Interactive sessions never set ``Session.autonomy``.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 from ..abortable import TurnAborted, call_until_abort
 from ..config import ModelConfig
+from ..local_time import sent_now
 from ..logging import get_logger
 from .breakers import maybe_trip, maybe_trip_semantic
 from .charter import Charter
@@ -152,7 +154,11 @@ async def advance_autonomy(session: Session) -> bool:
                     from ..session import QueuedUserMessage
 
                     prompt = continue_prompt(charter, session.autonomy_turns)
-                    step = QueuedUserMessage(display=prompt, provider=prompt, autonomy_step=True)
+                    # Dated too: a run can go on for days after its first message.
+                    sent = await asyncio.to_thread(sent_now, session.person_zone)
+                    step = QueuedUserMessage(
+                        display=prompt, provider=prompt, autonomy_step=True, sent=sent
+                    )
                     await session.add_user_message(step)
                     return True
             else:

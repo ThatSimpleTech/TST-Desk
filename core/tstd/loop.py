@@ -102,6 +102,7 @@ from .goal_steps import GATE_CODE, TurnGoalSteps, sets_goal
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
 from .image_fit import fit_images
 from .keychain import KeychainError
+from .local_time import with_sent_note
 from .local_worker import (
     effective_tier,
     local_worker_tier,
@@ -2551,6 +2552,10 @@ async def agent_loop(
         if goal_command is not None and goal_command.kind == "set":
             # The goal is the task: the model gets it as a directive.
             provider_content = goal_provider_content(goal_command.text, queued.provider)
+        # TD-5534: when and where it was sent, once, so the turn never changes.
+        if queued.sent is not None:
+            session.person_zone = queued.sent.zone
+            provider_content = with_sent_note(provider_content, queued.sent)
         # TD-5123: while planning, the message reaches the model with the
         # plan-mode note after it; the window shows it as typed.
         if router.plan_mode:

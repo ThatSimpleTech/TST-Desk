@@ -272,6 +272,11 @@ class UserMessage(ClientMessage):
     confirmed again, also after a restart. Additive: a client that sends no
     id gets no answer, as before. Only a UUID, since a restore writes the
     turn's id into a commit message.
+
+    ``timezone`` (TD-5534) is the IANA zone of the device the message was
+    typed on. The model is told the day and the time there, and a job it
+    proposes without a zone is in that one. Additive: without it, or with a
+    name this engine does not know, the engine's own computer decides.
     """
 
     type: Literal["user_message"] = "user_message"
@@ -282,6 +287,7 @@ class UserMessage(ClientMessage):
     run_permissions: RunPermissions | None = None
     only_if_idle: bool = False
     message_id: str | None = Field(default=None, pattern=_UUID)
+    timezone: str | None = None
 
     @model_validator(mode="after")
     def _own_turn(self) -> UserMessage:

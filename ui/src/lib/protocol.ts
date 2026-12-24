@@ -92,6 +92,9 @@ export interface UserMessage extends ClientMessage {
    *  only confirms again when the same id comes back. Older daemons ignore
    *  it and answer nothing. */
   message_id?: string | null;
+  /** TD-5534: this device's IANA time zone. The model is told the day and
+   *  time the message was sent there. Omitted, the daemon's own is used. */
+  timezone?: string | null;
 }
 
 /** Send a message a restart left held (TD-5155). `queued_id` names a row of

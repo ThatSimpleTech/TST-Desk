@@ -31,6 +31,7 @@ from .grok_acp import (
     prompt_image_supported,
 )
 from .grok_home import acp_mcp_servers, media_kind, resolve_workspace_file, sniff_local_url
+from .local_time import with_sent_note
 from .logging import get_logger
 from .protocol import (
     AssistantDelta,
@@ -542,6 +543,9 @@ async def grok_loop(
                     prompt_text = f"{user_content}\n\n{notes}" if user_content else notes
                     files = [(name, uri, media) for name, _rel, media, uri in saved]
                     prompt_images = None
+                # TD-5534. Not after a command: Grok reads what follows as its argument.
+                if queued.sent is not None and not prompt_text.startswith("/"):
+                    prompt_text = with_sent_note(prompt_text, queued.sent)
                 prompt_kwargs: dict[str, Any] = {}
                 if files:
                     prompt_kwargs["files"] = files

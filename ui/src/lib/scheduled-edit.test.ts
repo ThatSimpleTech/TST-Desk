@@ -184,6 +184,19 @@ describe("edit in the store", () => {
 		expect(lastSave().id).toBe("j1");
 	});
 
+	it("sends the viewer zone with a changed next run, which may be typed without one", () => {
+		const once = job({ id: "j1", cadence: null, next_run: "2026-12-25T09:00:00Z", timezone: "Europe/London" });
+		emit({ type: "job_list", seq: 1, jobs: [once] });
+		editJob("j1");
+		saveEdit();
+		expect(lastSave().timezone).toBeUndefined();
+		cancelEdit();
+		editJob("j1");
+		setDraftField("next_run", "2026-12-25T10:00");
+		saveEdit();
+		expect(lastSave()).toMatchObject({ next_run: "2026-12-25T10:00", timezone: viewerTimeZone() });
+	});
+
 	it("Cancel restores the new-job draft and keeps the workspace", () => {
 		emit({ type: "job_list", seq: 1, jobs: [row()] });
 		editJob("j1");

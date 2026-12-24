@@ -20,6 +20,7 @@ from typing import Any
 
 from .context.skills import apply_slash_skill
 from .hooks import HOOK_BLOCKED_NOTE, with_hook_context
+from .local_time import with_sent_note
 from .logging import get_logger
 from .protocol import AssistantDelta, SteerPoint, UserTurn
 from .provider import ChatMessage
@@ -90,6 +91,9 @@ async def inject_steers(
                     session, queued.display, claude_global_fallback=claude_global_fallback
                 )
                 provider = queued.provider
+            if queued.sent is not None:
+                session.person_zone = queued.sent.zone
+                provider = with_sent_note(provider, queued.sent)
             content = with_hook_context(provider, prompt_hooks.context.strip())
             messages.append(ChatMessage(role="user", content=content, steer=True))
         await session.event_log.add(

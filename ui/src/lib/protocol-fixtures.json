@@ -21,7 +21,8 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": null
+    "message_id": null,
+    "timezone": null
   },
   "user_message_id": {
     "type": "user_message",
@@ -31,7 +32,8 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
+    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
+    "timezone": null
   },
   "send_queued": {
     "type": "send_queued",
@@ -113,7 +115,8 @@
     "steer": false,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": null
+    "message_id": null,
+    "timezone": null
   },
   "user_message_steer": {
     "type": "user_message",
@@ -123,7 +126,8 @@
     "steer": true,
     "run_permissions": null,
     "only_if_idle": false,
-    "message_id": null
+    "message_id": null,
+    "timezone": null
   },
   "approve": {
     "type": "approve",

@@ -36,16 +36,23 @@ SCHEDULE_PROPOSE_TOOL = Tool(
                 "type": "string",
                 "description": (
                     "Repeat rule: 'every 2 hours', 'weekdays at 7:45', or cron like "
-                    "'45 7 * * 1-5'. Omit for a one-off."
+                    "'45 7 * * 1-5'. Read in timezone. Omit for a one-off."
                 ),
             },
             "run_at": {
                 "type": "string",
                 "description": (
-                    "ISO date and time for a one-off run. Give cadence or run_at, not both."
+                    "Local ISO date and time for a one-off run, e.g. 2026-05-04T09:00, read "
+                    "in timezone. Give cadence or run_at, not both."
                 ),
             },
-            "timezone": {"type": "string", "description": "IANA zone, e.g. Europe/London."},
+            "timezone": {
+                "type": "string",
+                "description": (
+                    "IANA zone, e.g. Europe/London. Omit for the user's own zone, the one "
+                    "their message was sent from."
+                ),
+            },
         },
         "required": ["instruction"],
         "additionalProperties": False,

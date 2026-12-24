@@ -46,6 +46,8 @@ class ScheduledPin:
     ignore_skip_all: bool = False
     # TD-5533: whose turn this is, so Stop on that job's card finds its chat.
     job_id: str | None = None
+    # TD-5534: the job's own zone, which its message is dated in.
+    timezone: str | None = None
 
 
 # None, not a shared ScheduledPin(): ContextVar defaults must not be a
@@ -62,6 +64,7 @@ def bind_scheduled_pin(job: Job) -> Token[ScheduledPin | None]:
             max_run=job.max_run,
             ignore_skip_all=job.origin == "agent" and not job.allow_skip_all,
             job_id=job.id,
+            timezone=job.timezone,
         )
     )
 

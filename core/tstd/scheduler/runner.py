@@ -19,10 +19,11 @@ from .. import folder_trust
 from ..approval_record import TST_DESK, Approver
 from ..config import ModelConfig
 from ..data_writes import write_off_loop
+from ..local_time import sent_now
 from ..logging import get_logger
 from ..protocol import TurnComplete, UserTurn
 from ..reply_retry import shown_deltas
-from ..session import Session
+from ..session import QueuedUserMessage, Session
 from .calendar import begin_tick, consider_calendar, note_unreadable, skip_for_calendar
 from .email_delivery import deliver_job, final_assistant_text
 from .history import JobRun, append_run
@@ -704,12 +705,14 @@ async def _await_scheduled_turn(
     host: SessionHost, session_id: str, session: Session, message: str
 ) -> TurnResult:
     """Send the job's message and wait for the turn, a park or the limit."""
-    await session.add_user_message(message)
+    pin = current_scheduled_pin()
+    sent = await asyncio.to_thread(sent_now, pin.timezone)
+    await session.add_user_message(QueuedUserMessage(display=message, provider=message, sent=sent))
     # The job's own limit wins. Otherwise the config. An approval returns
     # before the budget; hitting it cancels the turn instead of leaving
     # the loop running after the waiter has given up.
     budget = run_limit_seconds(
-        current_scheduled_pin().max_run,
+        pin.max_run,
         float(host.config.scheduler.max_run_seconds),
     )
     try:

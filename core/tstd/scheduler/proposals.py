@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING
 from ..protocol import ScheduleProposal, ScheduleProposalDecision
 from .models import (
     JobValidationError,
+    local_next_run,
     normalize_cadence,
     normalize_next_run,
     normalize_timezone,
@@ -115,9 +116,9 @@ def draft_from(
     moment = now or datetime.now(UTC)
     try:
         reject_secrets(text, "instruction")
-        zone = normalize_timezone(timezone)
+        zone = normalize_timezone(timezone) or session.person_zone
         rule = normalize_cadence(cadence or "") if has_cadence else None
-        once = normalize_next_run(run_at or "") if has_run_at else None
+        once = normalize_next_run(local_next_run(run_at, zone) or "") if has_run_at else None
         if rule is not None and _too_often(rule, zone, moment):
             raise ScheduleRefusal(
                 "schedule_too_often",

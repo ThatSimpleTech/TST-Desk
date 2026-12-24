@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
+from ..chat_history_rows import typed_text
 from ..protocol import DaemonEvent, UserTurn
 from ..provider import ChatMessage
 from .pin import EngineKind, normalize_engine
@@ -163,7 +164,8 @@ def _from_messages(messages: list[ChatMessage]) -> str | None:
             continue
         text = _plain(message.content)
         if text is not None:
-            return text
+            # Without the lines the engine added, such as when it was sent.
+            return typed_text(text)
     return None
 
 

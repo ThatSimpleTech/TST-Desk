@@ -32,6 +32,7 @@ from .autonomy.judgment import JudgmentBackend
 from .boundary_config import BoundaryConfig
 from .compaction import ContextMeter, window_user_turns
 from .hooks import HookRunner
+from .local_time import SentAt, sent_now
 from .logging import KeyStreams, get_logger, redact_structure
 from .message_ids import AcceptedMessages
 from .plan_review import PendingPlan, carry_for
@@ -137,6 +138,9 @@ class QueuedUserMessage:
     # JOURNEY1-10: an unattended run's continue prompt, not the person's
     # message. Kept in the queue file, so it stays one after a restart.
     autonomy_step: bool = False
+    # TD-5534: when it was sent and where; the model reads it as a line after
+    # the message. None for text no person sent.
+    sent: SentAt | None = None
 
     @classmethod
     def plain(cls, text: str) -> QueuedUserMessage:
@@ -791,6 +795,9 @@ class Session:
         # it cannot start background shell jobs. Cleared when the run
         # returns, so a person who carries on in the window is not refused.
         self.scheduled_run = False
+        # TD-5534: the zone of the person's last message. A job they ask for
+        # without naming a zone is in this one.
+        self.person_zone: str | None = None
         # TD-5263: set for the run of a job the agent proposed. Skip-all
         # does not apply to this session; its asks park for the person.
         self.ignores_skip_all = False
@@ -1736,6 +1743,8 @@ class Session:
             # for a turn of its own instead.
             if self._steer_turn is not None and found.run_permissions is None:
                 found = replace(found, steer_into=self._steer_turn)
+            if found.sent is not None:
+                found = replace(found, sent=found.sent.again())
             self._waiting.append(found)
             self._open_turns += 1
             await self._write_queue()
@@ -1922,7 +1931,8 @@ class Session:
         self.conversation[cut:] = []
         self._drain_user_queue()
         await follow_branch(self)
-        await self.add_user_message(text)
+        sent = await asyncio.to_thread(sent_now, self.person_zone)
+        await self.add_user_message(QueuedUserMessage(display=text, provider=text, sent=sent))
         return self._emit_reset(user_index, text)
 
     def compact_refusal(self, user_index: int | None = None) -> str | None:
