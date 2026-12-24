@@ -239,8 +239,10 @@ class WorkChecks:
             self.unchecked = self.edited
             self.shortfall = f"exited with code {code}"
             # Only a check that runs answers this one: re-reading a document
-            # edited before it says nothing about why it failed.
-            self._docs = set()
+            # edited before it says nothing about why it failed. An edit to
+            # something else (None) still counts: that needs a real check.
+            if self._docs is not None:
+                self._docs = set()
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:

@@ -151,6 +151,20 @@ async def test_rereading_a_document_does_not_settle_a_check_that_failed(tmp_path
     assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 3")]
 
 
+async def test_a_failed_check_of_code_is_not_settled_by_a_document(tmp_path: Path) -> None:
+    script = [
+        _list(("Header", "in_progress", None)),
+        _write(),
+        _exits(3),
+        _call("fs_write", path="guide.md", content="# Guide"),
+        _call("fs_read", path="guide.md"),
+        _list(("Header", "done", None)),
+        *[_say("All done.")] * 12,
+    ]
+    ended = await _end(tmp_path, script)
+    assert ended.outcome != "checked"
+
+
 async def test_a_done_check_that_still_fails_needs_you(tmp_path: Path) -> None:
     check = "$ " + _python("import sys; print('2 failed'); sys.exit(1)")
     ended = await _end(tmp_path, [_say()], checks=[check])
