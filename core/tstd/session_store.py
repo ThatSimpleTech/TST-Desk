@@ -116,6 +116,9 @@ class SessionRecord:
     # (TD-5523): "failed", "cut_off" or "needs_you", the marks a restart has to keep.
     # None: nothing to tell.
     attention: str | None = None
+    # The same, kept after the chat was opened, until it runs again (TD-5522):
+    # "failed", "cut_off", "needs_you" or "stopped". None: it ended well.
+    ended: str | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept
     # and written back as they were, so running an older build once never
     # drops a row or the field. Not a field of the stored row itself.
@@ -214,6 +217,7 @@ class SessionStore:
             model_calls=existing.model_calls if existing else None,
             effort=existing.effort if existing else None,
             attention=existing.attention if existing else None,
+            ended=existing.ended if existing else None,
         )
         self._records[session_id] = record
         await self._persist()
@@ -362,6 +366,15 @@ class SessionStore:
         if record is None or record.attention == attention:
             return False
         record.attention = attention
+        await self._persist()
+        return True
+
+    async def set_ended(self, session_id: str, ended: str | None) -> bool:
+        """Record how the last turn ended (TD-5522); True when it changed."""
+        record = self._records.get(session_id)
+        if record is None or record.ended == ended:
+            return False
+        record.ended = ended
         await self._persist()
         return True
 

@@ -174,6 +174,54 @@ async def test_opening_the_chat_clears_the_mark_for_good(
         assert await _marks(daemon) == {failed: None, cut: None}
 
 
+async def _endings(daemon: Daemon) -> dict[str, str | None]:
+    rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+    return {row["session_id"]: row["ended"] for row in rows}
+
+
+async def test_an_opened_chat_still_says_how_its_last_turn_ended(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5522: opening it takes the mark away, and the row must not say Done."""
+    data = tmp_path / "d"
+    async with _running(data, monkeypatch) as daemon:
+        failed, needs, stopped, fine, cut = [await _chat(daemon, work) for _ in range(5)]
+        for sid in (failed, needs, stopped, fine, cut):
+            await _ask(daemon, sid)
+        await _end(daemon, failed, code="server_error")
+        await _end(daemon, needs, outcome="needs_you")
+        await _end(daemon, stopped, code="stopped")
+        await _end(daemon, fine, outcome="checked")
+
+    said = {failed: "failed", needs: "needs_you", stopped: "stopped", fine: None, cut: "cut_off"}
+    async with _running(data, monkeypatch) as daemon, window(daemon, ["replay_done"]) as ws:
+        assert await _endings(daemon) == said
+        for sid in said:
+            await ws.send(json.dumps({"type": "attach", "session_id": sid, "from_seq": 1}))
+            await recv_until(
+                ws, lambda f, sid=sid: f["type"] == "replay_done" and f["session_id"] == sid
+            )
+        assert await _marks(daemon) == dict.fromkeys(said)
+        assert await _endings(daemon) == said
+
+    async with _running(data, monkeypatch) as daemon:
+        assert await _endings(daemon) == said, "also after a restart"
+
+
+async def test_the_next_turn_replaces_how_the_last_one_ended(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _running(tmp_path / "d", monkeypatch) as daemon:
+        sid = await _chat(daemon, work)
+        await _ask(daemon, sid)
+        await _end(daemon, sid, code="rate_limited")
+        assert await _endings(daemon) == {sid: "failed"}
+        await _ask(daemon, sid, "again")
+        assert await _endings(daemon) == {sid: None}
+        await _end(daemon, sid)
+        assert await _endings(daemon) == {sid: None}
+
+
 async def test_the_next_turn_replaces_the_mark(
     tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

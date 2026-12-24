@@ -24,6 +24,7 @@
 		closeRowMenus,
 		ACTIVITY_LABELS,
 		liveActivity,
+		liveWord,
 		ROW_STATE_LABELS,
 		rowSubtitle,
 		rowHit,
@@ -92,7 +93,7 @@
 				: ROW_STATE_LABELS[row.state]
 	);
 	let tooltip = $derived(
-		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${statusWord ?? ACTIVITY_LABELS[activity]}`
+		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${statusWord ?? liveWord(row)}`
 	);
 
 	$effect(() => {

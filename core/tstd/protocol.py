@@ -4555,6 +4555,7 @@ class SessionWorktreeInfo(BaseModel):
 
 
 SessionAttention = Literal["waiting", "failed", "cut_off", "needs_you"]
+SessionEnding = Literal["failed", "cut_off", "needs_you", "stopped"]
 
 
 class SessionSummary(BaseModel):
@@ -4609,6 +4610,15 @@ class SessionSummary(BaseModel):
     # ending, TD-5521): how its last turn ended, until the chat is opened or
     # runs again. Additive: None is nothing to tell.
     attention: SessionAttention | None = None
+    # How its last turn ended when that was not well, also once the chat was
+    # opened (TD-5522), until it runs again. Additive: None is no such ending.
+    ended: SessionEnding | None = None
+
+    @field_validator("ended", mode="before")
+    @classmethod
+    def _unknown_ending_is_none(cls, value: Any) -> Any:
+        """As for ``attention``: a newer build's word costs the word, not the row."""
+        return value if value in get_args(SessionEnding) else None
 
     @field_validator("attention", mode="before")
     @classmethod

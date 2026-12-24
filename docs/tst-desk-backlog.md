@@ -17123,6 +17123,9 @@ read `fs_read`. And a server that names every tool call the same showed two step
       many failed
 - [x] Every tool call of a chat has an id of its own: one the server used before, or left empty, gets a
       fresh one before the log, the approval or the conversation reads it
+- [x] The word a chat has in the list, in the search and on the project page is true as well: one that
+      failed, needs you, was cut off or was stopped does not read "Done" once it was opened, and the
+      review after a turn is "Working"
 - [x] Tests: `work-status.test.ts` (Checking from `review_started` to the end of the review, Done when
       the turn ends, and nothing at rest), `tool-step.test.ts`, `test_call_ids.py`
 

@@ -49,8 +49,8 @@
 		newSession,
 		openFirstWaiting,
 		activityTone,
-		ACTIVITY_LABELS,
 		liveActivity,
+		liveWord,
 		rowTitleFull,
 		type SessionRow,
 	} from '../sessions.svelte.js';
@@ -162,8 +162,7 @@
 	});
 
 	function activeTitle(row: SessionRow): string {
-		const activity = liveActivity(row);
-		return `${rowTitleFull(row)} · ${ACTIVITY_LABELS[activity]}`;
+		return `${rowTitleFull(row)} · ${liveWord(row)}`;
 	}
 
 	let rows = $derived(visibleRows());
@@ -268,7 +267,7 @@
 					class:mini-active={row.sessionId === chat.sessionId}
 					type="button"
 					title={activeTitle(row)}
-					aria-label={`Attach to session ${rowTitleFull(row)} (${ACTIVITY_LABELS[liveActivity(row)]})`}
+					aria-label={`Attach to session ${rowTitleFull(row)} (${liveWord(row)})`}
 					aria-current={row.sessionId === chat.sessionId ? 'true' : undefined}
 					onclick={() => selectRow(row.sessionId)}
 				>

@@ -12,6 +12,7 @@ import {
 	rowActivity,
 	rowTitle,
 	rowTitleFull,
+	rowWord,
 	type ActivityRow,
 } from "./rail-activity";
 
@@ -71,6 +72,30 @@ describe("rowActivity", () => {
 		const cut = row({ state: "interrupted", busy: false });
 		const bound = { sessionId: cut.sessionId, turnState: "interrupted", awaitingFirstToken: false } as const;
 		expect(rowActivity(cut, bound)).toBe("cut_off");
+	});
+
+	it("the review after a turn is work, as the title bar says", () => {
+		const open = row();
+		const bound = { sessionId: open.sessionId, turnState: null, awaitingFirstToken: false, reviewing: true };
+		expect(rowActivity(open, bound)).toBe("working");
+	});
+
+	it("an opened chat has no mark, and its word still says how it ended", () => {
+		const bound = { sessionId: row().sessionId, turnState: null, awaitingFirstToken: false };
+		for (const [ended, word] of [
+			["failed", "Failed"],
+			["cut_off", "Cut off"],
+			["needs_you", "Needs you"],
+			["stopped", "Stopped"],
+			[null, "Done"],
+		] as const) {
+			const seen = row({ attention: null, ended });
+			for (const pane of [undefined, bound]) {
+				expect(rowActivity(seen, pane)).toBe("finished"); // a quiet dot, no mark
+				expect(rowWord(seen, pane)).toBe(word);
+			}
+		}
+		expect(rowWord(row({ busy: true, ended: "failed" }))).toBe("Working");
 	});
 
 	it("bound overlay does not leak onto another row", () => {

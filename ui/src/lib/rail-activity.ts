@@ -9,7 +9,7 @@
 // The bound pane's evidentiary turnState overlays that for the attached
 // row so the dot moves with the composer, not the next list refresh.
 
-import type { SessionAttention, SessionState, SessionSummary } from "./protocol";
+import type { SessionAttention, SessionEnding, SessionState, SessionSummary } from "./protocol";
 import { isTerminal } from "./session-binding";
 
 /** Display cap for rail / recents names. Storage stays at 60 (TD-3001). */
@@ -28,6 +28,8 @@ export interface ActivityRow {
 	title: string | null;
 	/** Why the chat stands on top of the list (TD-5523), daemon truth. */
 	attention?: SessionAttention | null;
+	/** How its last turn ended when that was not well, daemon truth (TD-5522). */
+	ended?: SessionEnding | null;
 }
 
 /** Overlay from the pane that follows one session (TD-1714 evidence). */
@@ -35,6 +37,8 @@ export interface BoundTurn {
 	sessionId: string | null;
 	turnState: SessionState["state"] | null;
 	awaitingFirstToken: boolean;
+	/** The changes are being read once more after the turn (TD-5522). */
+	reviewing?: boolean;
 }
 
 export const ACTIVITY_LABELS: Record<RowActivity, string> = {
@@ -46,6 +50,21 @@ export const ACTIVITY_LABELS: Record<RowActivity, string> = {
 	needs_you: "Needs you",
 	finished: "Done",
 };
+
+const ENDED_LABELS: Record<SessionEnding, string> = {
+	failed: "Failed",
+	cut_off: "Cut off",
+	needs_you: "Needs you",
+	stopped: "Stopped",
+};
+
+/** The row's state in words. Opening a chat takes its mark away (TD-5523), so
+ *  the row is quiet from then on; how its last turn ended stays true. */
+export function rowWord(row: ActivityRow, bound?: BoundTurn): string {
+	const activity = rowActivity(row, bound);
+	const ended = activity === "finished" && row.ended ? ENDED_LABELS[row.ended] : undefined;
+	return ended ?? ACTIVITY_LABELS[activity];
+}
 
 /** Dot tone for turn activity — working is accent, not "the session exists". */
 export function activityTone(activity: RowActivity): ActivityTone {
@@ -75,7 +94,7 @@ function activityFromBound(bound: BoundTurn, row: ActivityRow): RowActivity {
 	if (bound.turnState === "awaiting_approval") return "waiting";
 	if (bound.turnState === "paused") return "paused";
 	if (bound.turnState === "failed") return "failed";
-	if (bound.turnState === "running" || bound.awaitingFirstToken) return "working";
+	if (bound.turnState === "running" || bound.awaitingFirstToken || bound.reviewing) return "working";
 	// A null turnState is "no turn" (TD-1714), even if the list still says
 	// running. Fall through to the row's parked/terminal state only.
 	if (bound.turnState === null || bound.turnState === "idle") {

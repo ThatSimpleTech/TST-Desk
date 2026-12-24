@@ -545,6 +545,7 @@ from .protocol import (
     SearchSessions,
     SendQueued,
     SessionAttention,
+    SessionEnding,
     SessionJobSource,
     SessionList,
     SessionSummary,
@@ -1480,11 +1481,18 @@ def _active_tier_vision(session: Session, config: ModelConfig) -> ImageSupport:
     return image_support(config, tier_cfg)
 
 
-def _turn_mark(event: TurnComplete) -> SessionAttention | None:
+def _turn_mark(event: TurnComplete) -> Literal["failed", "cut_off", "needs_you"] | None:
     """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
     if event.failed:
         return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
     return "needs_you" if event.outcome == "needs_you" else None
+
+
+def _turn_ending(event: TurnComplete) -> SessionEnding | None:
+    """How the turn ended, for the row's word; None when it ended well (TD-5522)."""
+    if event.failed and event.error_code == "stopped":
+        return "stopped"
+    return _turn_mark(event)
 
 
 def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
@@ -4634,6 +4642,7 @@ class Daemon:
             await self._session_store.update_state(record.session_id, final_state, touch=False)
             if loaded is not None and open_turn(loaded.events):
                 await self._mark(record.session_id, "cut_off")
+                await self._keep_ending(record.session_id, "cut_off")
         log.info(
             "restored session",
             extra={
@@ -4876,6 +4885,11 @@ class Daemon:
         if await self._session_store.set_attention(session_id, attention):
             self._announce_list()
 
+    async def _keep_ending(self, session_id: str, ended: SessionEnding | None) -> None:
+        """Keep how the last turn ended, for after the mark is gone (TD-5522)."""
+        if await self._session_store.set_ended(session_id, ended):
+            self._announce_list()
+
     async def _scheduled_run_turn(self, workspace: Path, message: str) -> TurnResult:
         """In-process ``tst run``: one session, one message, no nested daemon."""
         result = await run_turn_on_daemon(self, workspace, message, self._in_flight)
@@ -4969,12 +4983,14 @@ class Daemon:
                 self._turn_entries.setdefault(session_id, set()).add(ran.preset)
             await self._apply_pending_preset(session_id)
             await self._mark(session_id, _turn_mark(event))
+            await self._keep_ending(session_id, _turn_ending(event))
         elif isinstance(event, UserTurn | TurnRetried):
             # A turn is use: the rail's newest-first order, quick entry and
             # `tst run --continue` all read updated_at as "used last", and a
             # turn changes no state (TD-5111).
             await self._session_store.touch(event.session_id)
             await self._mark(event.session_id, None)
+            await self._keep_ending(event.session_id, None)
         elif isinstance(event, TierState):
             # Every plan-mode change logs tier_state, so this is the one place
             # the row learns it; a restart reads it back (TD-5123).
@@ -8810,6 +8826,7 @@ class Daemon:
                         else SessionWorktree.from_record(record.worktree)
                     ),
                     attention=cast(Any, attention),
+                    ended=cast(Any, "cut_off" if attention == "cut_off" else record.ended),
                 )
             )
         summaries.sort(key=lambda s: (s.starred, s.updated_at), reverse=True)

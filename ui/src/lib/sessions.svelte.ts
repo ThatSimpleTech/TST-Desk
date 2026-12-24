@@ -43,7 +43,7 @@ import {
 } from "./session-status.svelte.js";
 import { showHome, showProjects, showArtifacts, showScheduled, showCode, projects } from "./projects.svelte.js";
 import { firstWaitingId, railFunctions, type RailSurface } from "./rail";
-import { rowActivity, type BoundTurn, type RowActivity } from "./rail-activity";
+import { rowActivity, rowWord, type BoundTurn, type RowActivity } from "./rail-activity";
 import { showCancel } from "./chat-store";
 import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
@@ -67,6 +67,7 @@ import {
 import type {
 	DaemonEventUnion,
 	SessionAttention,
+	SessionEnding,
 	SessionSearchHit,
 	SessionSummary,
 	SessionWorktreeInfo,
@@ -121,6 +122,8 @@ export interface SessionRow {
 	/** Why the chat stands on top of the list, null when nothing (TD-5523).
 	 *  Daemon truth from session_list, pushed when it changes. */
 	attention?: SessionAttention | null;
+	/** How its last turn ended when that was not well (TD-5522), daemon truth. */
+	ended?: SessionEnding | null;
 }
 
 export const sessions = $state({
@@ -277,6 +280,7 @@ function reduce(event: DaemonEventUnion): void {
 				machine: s.machine ?? machineOf(s.session_id),
 				worktree: s.worktree ?? null,
 				attention: s.attention ?? null,
+				ended: s.ended ?? null,
 			}))
 			.sort((a, b) => {
 				if (a.starred !== b.starred) return a.starred ? -1 : 1;
@@ -507,6 +511,11 @@ export function liveActivity(row: SessionRow): RowActivity {
 	return rowActivity(row, boundTurn());
 }
 
+/** The row's state in words, for its tooltip, a screen reader and the pages. */
+export function liveWord(row: SessionRow): string {
+	return rowWord(row, boundTurn());
+}
+
 /** The pane has heard nothing of its chat yet (TD-5511), so it cannot say
  *  whether a turn runs. Unless a message just went out from here. */
 function rowKnowsBetter(): boolean {
@@ -518,6 +527,7 @@ export function boundTurn(): BoundTurn {
 		sessionId: rowKnowsBetter() ? null : chat.sessionId,
 		turnState: chat.turnState,
 		awaitingFirstToken: chat.awaitingFirstToken,
+		reviewing: chat.reviewRunning,
 	};
 }
 

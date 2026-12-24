@@ -2805,9 +2805,13 @@ export interface SessionSummary {
    *  own ending, TD-5521): how its last turn ended, until the chat is opened or
    *  runs again. Null/absent: nothing to tell. */
   attention?: SessionAttention | null;
+  /** TD-5522: how its last turn ended when that was not well, also once the
+   *  chat was opened, until it runs again. Absent from an older daemon. */
+  ended?: SessionEnding | null;
 }
 
 export type SessionAttention = "waiting" | "failed" | "cut_off" | "needs_you";
+export type SessionEnding = "failed" | "cut_off" | "needs_you" | "stopped";
 
 export interface SessionList extends DaemonEvent {
   type: "session_list";
