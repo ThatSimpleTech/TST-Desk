@@ -135,6 +135,16 @@ def _of(events: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     return [e for e in events if e["type"] == kind]
 
 
+def _until_on_disk(data_dir: Path, calls: int) -> None:
+    """Wait until the log holds *calls* model calls, or ten seconds."""
+    until = time.monotonic() + 10
+    with contextlib.closing(sqlite3.connect(audit_db_path(data_dir))) as db:
+        while time.monotonic() < until:
+            if db.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] >= calls:
+                return
+            time.sleep(0.01)
+
+
 async def test_a_kill_in_mid_turn_loses_no_finished_calls_cost(tmp_path: Path) -> None:
     """SIGKILL during the fourth call: after a restart the spend is the first three's."""
     data_dir, workspace = tmp_path / "data", tmp_path / "ws"
@@ -171,6 +181,9 @@ async def test_a_kill_in_mid_turn_loses_no_finished_calls_cost(tmp_path: Path) -
         total = _of(ended, "cost_update")[-1]["session_cost"]
         assert total == pytest.approx(spent + ended[-1]["cost"])
         await ws.close()
+        # Only the first engine dies at work. The writer is a moment behind the
+        # events, so this one is stopped once its call is on disk.
+        await asyncio.to_thread(_until_on_disk, data_dir, _FINISHED + 1)
     finally:
         _kill(second)
 
