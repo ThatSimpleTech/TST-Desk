@@ -12,12 +12,15 @@ import {
   observeSize,
   type ObserveContent,
   type ScrollContainerLike,
+  type TouchLike,
   type WheelLike,
 } from "./autoscroll.svelte";
 
 interface FakeContainer extends ScrollContainerLike {
   fireScroll(): void;
   wheel(deltaY: number): void;
+  /** A finger put down, then drawn through *points* ([across, down] in px). */
+  finger(...points: [number, number][]): void;
   listenerCount(): number;
   setScrollHeight(value: number): void;
   setClientHeight(value: number): void;
@@ -26,6 +29,7 @@ interface FakeContainer extends ScrollContainerLike {
 function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = {}): FakeContainer {
   let scrollListener: (() => void) | null = null;
   let wheelListener: ((event: WheelLike) => void) | null = null;
+  const touchListeners = new Map<string, (event: TouchLike) => void>();
   let contentHeight = options.scrollHeight ?? 1000;
   let clientHeight = 500;
   let top = 0;
@@ -51,13 +55,15 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
       clientHeight = value;
       top = clamp(top);
     },
-    addEventListener(type: "scroll" | "wheel", fn: (() => void) | ((event: WheelLike) => void)) {
+    addEventListener(type: string, fn: unknown) {
       if (type === "scroll") scrollListener = fn as () => void;
-      else wheelListener = fn as (event: WheelLike) => void;
+      else if (type === "wheel") wheelListener = fn as (event: WheelLike) => void;
+      else touchListeners.set(type, fn as (event: TouchLike) => void);
     },
-    removeEventListener(type: "scroll" | "wheel", fn: unknown) {
+    removeEventListener(type: string, fn: unknown) {
       if (type === "scroll" && scrollListener === fn) scrollListener = null;
       if (type === "wheel" && wheelListener === fn) wheelListener = null;
+      if (touchListeners.get(type) === fn) touchListeners.delete(type);
     },
     fireScroll() {
       scrollListener?.();
@@ -65,8 +71,17 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
     wheel(deltaY: number) {
       wheelListener?.({ deltaY });
     },
+    finger(...points: [number, number][]) {
+      points.forEach(([x, y], n) =>
+        touchListeners.get(n === 0 ? "touchstart" : "touchmove")?.({
+          touches: [{ clientX: x, clientY: y }],
+        }),
+      );
+    },
     listenerCount() {
-      return (scrollListener === null ? 0 : 1) + (wheelListener === null ? 0 : 1);
+      return (
+        (scrollListener === null ? 0 : 1) + (wheelListener === null ? 0 : 1) + touchListeners.size
+      );
     },
   } as FakeContainer;
   fake.scrollTop = options.scrollTop ?? 0;
@@ -165,7 +180,7 @@ describe("createAutoScroll", () => {
     const c = fakeContainer();
     const content = fakeObserver();
     const auto = createAutoScroll(c, content.observe);
-    expect(c.listenerCount()).toBe(2);
+    expect(c.listenerCount()).toBe(4);
     expect(content.observing()).toBe(true);
     auto.destroy();
     expect(c.listenerCount()).toBe(0);
@@ -268,6 +283,75 @@ describe("only the reader unpins (TD-5469)", () => {
     c.setScrollHeight(1300);
     content.grow();
     expect(c.scrollTop).toBe(800);
+  });
+
+  it("small steps up from the bottom stay the reader's, though each ends near it", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.scrollTop = 500;
+    c.fireScroll();
+    for (const top of [496, 492, 488]) {
+      c.wheel(-4);
+      c.scrollTop = top;
+      c.fireScroll();
+      expect(auto.pinned).toBe(false);
+    }
+    c.setScrollHeight(1040);
+    auto.maybeFollow();
+    expect(c.scrollTop).toBe(488);
+  });
+
+  it("the last scroll of the follow, heard after the wheel turned, does not pin again", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    auto.maybeFollow();
+    c.wheel(-100);
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("a finger drawing the chat down unpins before its scroll is reported", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [100, 206], [101, 212]);
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(1200);
+    auto.maybeFollow();
+    expect(c.scrollTop).toBe(500);
+  });
+
+  it("measured from where the finger turned, not from where it was put down", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [100, 150], [100, 165]);
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("a finger that slips on a tap, is drawn up, or is drawn across does not", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [101, 204]);
+    c.finger([100, 200], [100, 120]);
+    c.finger([100, 200], [160, 212]);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("nor one on a chat too short to scroll", () => {
+    const c = fakeContainer({ scrollTop: 0, scrollHeight: 520 });
+    const auto = createAutoScroll(c);
+    c.finger([100, 200], [100, 300]);
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("content that shrinks to the view of a reader who had scrolled up pins again", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.scrollTop = 300;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    c.setScrollHeight(700);
+    c.fireScroll();
+    expect(auto.pinned).toBe(true);
   });
 
   it("content that shrinks under a pinned reader keeps it pinned", () => {

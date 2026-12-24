@@ -138,6 +138,15 @@ describe("the conversation from the keyboard", () => {
 		key(textarea, { key: "End", ctrlKey: true });
 		expect(top).toBe(MAX);
 	});
+
+	it("Page Up holds though the reply has grown since the chat last looked", async () => {
+		Object.defineProperty(scroller, "scrollHeight", { configurable: true, get: () => HEIGHT + 60 });
+		scroller.focus();
+		key(scroller, { key: "PageUp" });
+		await tick();
+		expect(top).toBe(MAX - Math.round(VIEW * 0.9));
+		expect(document.querySelector(".jump")).not.toBeNull();
+	});
 });
 
 describe("scroll arithmetic", () => {

@@ -11,8 +11,10 @@
 // that. A scroll event alone does not unpin: the list's own scrolls, and rows
 // measured after a scroll, move or grow the content with no one touching it,
 // and judging every event by "at the bottom now?" let those unpin the chat
-// mid-turn. Only a scroll that moved up and left the bottom, or a wheel turned
-// up, unpins. Reaching the bottom pins again. While pinned, any growth of the
+// mid-turn. Only a scroll that moved up and left the bottom, a wheel turned up,
+// or a finger drawing the chat down, unpins. Coming down to the bottom pins
+// again; a step up that still ends near it does not, or a slow trackpad would
+// be pulled back at every step. While pinned, any growth of the
 // content (text, thinking, tool calls, notes, a row measured late) scrolls to
 // the bottom, so "Jump to latest" lands there and stays.
 //
@@ -26,8 +28,16 @@ export const BOTTOM_THRESHOLD_PX = 48;
 /** How far up the scroll must move to count as the reader's, in px. */
 const UP_MOVE_PX = 1;
 
+/** How far down a finger must draw to count as scrolling up, in px: more than
+ *  a tap that slips. */
+const FINGER_MOVE_PX = 8;
+
 export interface WheelLike {
   readonly deltaY: number;
+}
+
+export interface TouchLike {
+  readonly touches: ArrayLike<{ readonly clientX: number; readonly clientY: number }>;
 }
 
 export interface ScrollContainerLike {
@@ -40,8 +50,17 @@ export interface ScrollContainerLike {
     listener: (event: WheelLike) => void,
     options?: { passive?: boolean },
   ): void;
+  addEventListener(
+    type: "touchstart" | "touchmove",
+    listener: (event: TouchLike) => void,
+    options?: { passive?: boolean },
+  ): void;
   removeEventListener(type: "scroll", listener: () => void): void;
   removeEventListener(type: "wheel", listener: (event: WheelLike) => void): void;
+  removeEventListener(
+    type: "touchstart" | "touchmove",
+    listener: (event: TouchLike) => void,
+  ): void;
 }
 
 /** Calls *onGrow* whenever the watched size changes; returns the undo. */
@@ -82,6 +101,8 @@ export function createAutoScroll(
   let lastTop = Math.max(0, container.scrollHeight - container.clientHeight);
   let lastView = container.clientHeight;
   let lastFull = container.scrollHeight;
+  // Where the finger turned to draw down the screen.
+  let finger = { x: 0, y: 0 };
 
   function scrollable(): boolean {
     return container.scrollHeight - container.clientHeight > BOTTOM_THRESHOLD_PX;
@@ -102,7 +123,9 @@ export function createAutoScroll(
     const top = container.scrollTop;
     const resized = container.clientHeight !== lastView || container.scrollHeight !== lastFull;
     if (isAtBottom(top, container.clientHeight, container.scrollHeight)) {
-      pinnedState.pinned = true;
+      // Down to the bottom, or up because the content shrank to the view.
+      const atEnd = isAtBottom(top, container.clientHeight, container.scrollHeight, 1);
+      if (top > lastTop || (top < lastTop && atEnd)) pinnedState.pinned = true;
     } else if (top < lastTop - UP_MOVE_PX) {
       if (pinnedState.pinned && resized) return toBottom();
       pinnedState.pinned = false;
@@ -115,6 +138,23 @@ export function createAutoScroll(
     // that stays inside the bottom threshold, which would otherwise be
     // pulled straight back down by the next delta.
     if (event.deltaY < 0 && scrollable()) pinnedState.pinned = false;
+  }
+
+  function onTouchStart(event: TouchLike): void {
+    finger = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+  }
+
+  // The scroll a finger makes is reported a frame later, and by then a reply
+  // being written has taken the chat back to the bottom; so the finger's own
+  // move lets go, as the wheel's does. A finger drawn across moves a wide
+  // block, not the chat.
+  function onTouchMove(event: TouchLike): void {
+    const { clientX: x, clientY: y } = event.touches[0];
+    if (y < finger.y) finger = { x, y };
+    const down = y - finger.y;
+    if (down > FINGER_MOVE_PX && down > Math.abs(x - finger.x) && scrollable()) {
+      pinnedState.pinned = false;
+    }
   }
 
   function onGrow(): void {
@@ -141,12 +181,16 @@ export function createAutoScroll(
     destroy() {
       container.removeEventListener("scroll", onScroll);
       container.removeEventListener("wheel", onWheel);
+      container.removeEventListener("touchstart", onTouchStart);
+      container.removeEventListener("touchmove", onTouchMove);
       stopObserving();
     },
   };
 
   container.addEventListener("scroll", onScroll, { passive: true });
   container.addEventListener("wheel", onWheel, { passive: true });
+  container.addEventListener("touchstart", onTouchStart, { passive: true });
+  container.addEventListener("touchmove", onTouchMove, { passive: true });
   const stopObserving = observeContent?.(onGrow) ?? (() => {});
   return self;
 }

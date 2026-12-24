@@ -1,6 +1,7 @@
 // Mount surface for e2e/chat-scroll.spec.ts (TD-5469): the real message list
 // beside the real Activity pane, in a browser that lays them out. jsdom has no
-// layout, so a jump that lands and is taken back only shows here.
+// layout, so a jump that lands and is taken back only shows here, and so does
+// a reader pulled down again by a reply that is still being written.
 
 import { mount, unmount } from "svelte";
 import "../../../app.css";
@@ -22,6 +23,10 @@ export interface ChatView {
 const chat = document.getElementById("chat") as HTMLElement;
 const activity = document.getElementById("activity") as HTMLElement;
 let mounted: ReturnType<typeof mount>[] = [];
+let messages = $state<ChatMessage[]>([]);
+let pen: ReturnType<typeof setInterval> | undefined;
+
+const WORDS = "the job reads each file in turn and writes what it found into a short note ".repeat(4).split(" ");
 
 /** Replies of very different lengths, so no guessed row height is right. */
 function conversation(turns: number): ChatMessage[] {
@@ -44,8 +49,9 @@ const frames = async (n: number) => {
 
 /** A chat of *turns* turns just opened, with its turns in the Activity pane. */
 async function open(turns: number): Promise<ChatView> {
+	clearInterval(pen);
 	for (const app of mounted) void unmount(app);
-	const messages = $state(conversation(turns));
+	messages = conversation(turns);
 	entries.length = 0;
 	for (let n = 1; n <= turns; n++) {
 		const id = `turn:${n}`;
@@ -57,6 +63,23 @@ async function open(turns: number): Promise<ChatView> {
 	];
 	await frames(60);
 	return view();
+}
+
+/** The last reply grows by *speed* characters a second, by the clock, until the
+ *  next chat is opened. */
+function write(speed: number): void {
+	const reply = messages[messages.length - 1];
+	reply.complete = false;
+	const began = performance.now();
+	let written = 0;
+	let word = 0;
+	pen = setInterval(() => {
+		const due = ((performance.now() - began) / 1000) * speed;
+		let more = "";
+		while (written + more.length < due) more += (++word % 40 === 0 ? "\n\n" : " ") + WORDS[word % WORDS.length];
+		written += more.length;
+		if (more !== "") reply.text += more;
+	}, 16);
 }
 
 function view(): ChatView {
@@ -76,7 +99,7 @@ function view(): ChatView {
 	};
 }
 
-const harness = { open, view };
+const harness = { open, view, write };
 
 declare global {
 	interface Window {

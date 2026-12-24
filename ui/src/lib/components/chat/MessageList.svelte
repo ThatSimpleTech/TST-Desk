@@ -199,7 +199,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	$effect(() => registerTranscript(scrollEl));
+	$effect(() => registerTranscript(scrollEl, (top) => auto?.leaveFor(top)));
 
 	// The focused transcript scrolls itself (TD-5410): WebKit on macOS and
 	// Linux gives a focused scroller no keys of its own when it holds
