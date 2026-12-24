@@ -136,6 +136,21 @@ async def test_a_check_that_still_fails_after_the_last_round_needs_you(
     assert "sys.exit(4)" in ended.needs[0].text
 
 
+async def test_rereading_a_document_does_not_settle_a_check_that_failed(tmp_path: Path) -> None:
+    script = [
+        _list(("Guide", "in_progress", None)),
+        _call("fs_write", path="guide.md", content="# Guide"),
+        _call("fs_read", path="guide.md"),
+        _list(("Guide", "done", None)),
+        _say("Yes, I read it again."),
+        _call("fs_write", path="guide.md", content="# The guide"),
+        *[_exits(3), _call("fs_read", path="guide.md"), _say()] * 6,
+    ]
+    ended = await _end(tmp_path, script)
+    assert ended.outcome == "needs_you"
+    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 3")]
+
+
 async def test_a_done_check_that_still_fails_needs_you(tmp_path: Path) -> None:
     check = "$ " + _python("import sys; print('2 failed'); sys.exit(1)")
     ended = await _end(tmp_path, [_say()], checks=[check])
@@ -168,6 +183,38 @@ async def test_a_job_whose_last_check_passed_is_done_and_checked(tmp_path: Path)
     ]
     ended = await _end(tmp_path, script)
     assert (ended.outcome, ended.needs) == ("checked", [])
+
+
+async def test_a_script_written_to_scratch_after_the_check_leaves_it_standing(
+    tmp_path: Path,
+) -> None:
+    script = [
+        _list(("Header", "in_progress", None)),
+        _write(),
+        _exits(0),
+        _list(("Header", "done", None)),
+        _say("Yes, the script ran."),
+        _exits(0),
+        _call("fs_write", path=".tst/scratch/chat/notes.txt", content="passed"),
+        *[_say()] * 3,
+    ]
+    ended = await _end(tmp_path, script)
+    assert (ended.outcome, ended.needs) == ("checked", [])
+
+
+@pytest.mark.goal_gate
+async def test_a_goal_question_nobody_answered_is_not_checked(tmp_path: Path) -> None:
+    script = [
+        _list(("Header", "in_progress", None)),
+        _write(),
+        _exits(0),
+        _list(("Header", "done", None)),
+        *[_say("All done.")] * 3,
+        _exits(0),
+        *[_say("All done.")] * 3,
+    ]
+    ended = await _end(tmp_path, script)
+    assert (ended.outcome, ended.needs) == ("unchecked", [])
 
 
 async def test_a_done_check_that_passed_checks_the_job(tmp_path: Path) -> None:

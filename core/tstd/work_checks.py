@@ -185,6 +185,8 @@ class WorkChecks:
         for name, arguments, result in ran:  # in the order they ran (TD-5500)
             if not took_effect(result):
                 continue
+            if name in EDIT_TOOLS and not changes_the_work(name, arguments, root):
+                continue  # a check script in the scratch folder leaves the last check standing
             if name in EDIT_TOOLS:
                 self._edit(_doc_path(name, arguments, root))
             elif is_check(name, arguments, root):
@@ -236,6 +238,9 @@ class WorkChecks:
         else:
             self.unchecked = self.edited
             self.shortfall = f"exited with code {code}"
+            # Only a check that runs answers this one: re-reading a document
+            # edited before it says nothing about why it failed.
+            self._docs = set()
 
 
 def _command(name: str, arguments: Mapping[str, Any]) -> str:

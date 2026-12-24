@@ -399,6 +399,8 @@ class TurnTodoLoop:
             # ``basic`` counts any call as the round's check.
             basic = self.review == "basic" and self.round_calls > 0
             return "review_clean" if basic else "review_unchecked"
+        if self.work.last is None:  # edited again since, with no check after it
+            return "review_unchecked"
         return "review_clean" if self.work.last == "passed" else "review_failed"
 
     def pause_reason(self) -> str:
