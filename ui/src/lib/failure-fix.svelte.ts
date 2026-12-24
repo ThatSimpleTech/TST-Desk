@@ -27,7 +27,7 @@ export const fix = $state({
 	/** The chat being fixed, or null when no fix is under way. */
 	sessionId: null as string | null,
 	step: null as FixStep | null,
-	/** Why the key or the engine was not stored, shown on the card. */
+	/** Why the last button did not lead to an answer, shown on the card. */
 	error: "",
 });
 
@@ -54,7 +54,16 @@ export function tryAgain(): void {
 	end();
 	if (failure === null || chat.sessionId === null) return;
 	if (failure.again && session.engine !== "grok") sendToDaemon({ type: "retry_turn", session_id: chat.sessionId });
-	else retryLastUserMessage();
+	else if (!retryLastUserMessage() && waiting()?.attachments !== undefined) end(FILES_NOT_KEPT);
+}
+
+const FILES_NOT_KEPT =
+	"This message had files with it, and the window does not keep them. Write it again and attach the files.";
+const STILL_OPENING = "Another new chat is still opening. Try this again once it is there.";
+
+/** The message the failed turn was to answer. */
+function waiting(): (typeof chat.messages)[number] | undefined {
+	return chat.messages.findLast((m) => m.role === "user");
 }
 
 /** Store *apiKey* under the name the failed call used, then try again. */
@@ -92,13 +101,15 @@ function openOnBuiltIn(): void {
 }
 
 function sendInNewChat(model: string): void {
+	const opening = pendingNewAnchor() !== null;
 	if (newSession(model)) carryMessage();
-	end();
+	// The other ways it fails have words of their own in the window.
+	end(opening ? STILL_OPENING : "");
 }
 
 /** The waiting message goes along to the chat being opened. */
 function carryMessage(): void {
-	const message = chat.messages.findLast((m) => m.role === "user");
+	const message = waiting();
 	if (message === undefined) return;
 	carryToNew({ text: message.text, send: message.attachments === undefined });
 }

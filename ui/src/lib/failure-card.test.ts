@@ -330,6 +330,28 @@ describe("a turn that failed at the provider", () => {
       expect(sentOf("user_message").map((m) => [m.session_id, m.content])).toEqual([["s2", "plan the trip"]]);
     });
 
+    it("a message with files says why it cannot go out again by itself", async () => {
+      await open();
+      session.engine = "grok";
+      emit({ type: "user_turn", turn_id: "t1", content: "read this", attachments: [{ name: "a.pdf", media_type: "application/pdf", size: 3 }] });
+      gone();
+      press("Try again", card()!);
+      expect(mocks.sent.filter((m) => m.type === "user_message" || m.type === "fork_message")).toEqual([]);
+      expect(card()?.querySelector('[role="alert"]')?.textContent).toContain("files");
+    });
+
+    it("says so when another new chat is still opening", async () => {
+      settings.engine = "native";
+      await open();
+      session.engine = "grok";
+      ask();
+      gone();
+      setPendingNew("s1", ["s1"]);
+      press("Use the built-in engine", card()!);
+      expect(sentOf("new_session")).toEqual([]);
+      expect(card()?.querySelector('[role="alert"]')?.textContent).toContain("still opening");
+    });
+
     it("a model that runs on Grok is left for one that does not", async () => {
       settings.engine = "native";
       settings.activePreset = "grok";

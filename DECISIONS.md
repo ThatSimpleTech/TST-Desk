@@ -23508,6 +23508,9 @@ Each entry names the choice and the other option.
   the conversation the model gets.
 - Messages that wait in the queue still go out right after a failed turn, as before; Try again
   then answers them together.
+- "Try again" on a Grok chat cannot send a message that had files, because the window does not
+  keep them; the card says so. It also says when "Use the built-in engine" has to wait for another
+  new chat.
 - A failed check or a stopped loop (`stop_check_failed`, `loop_crashed`) is not a failed model
   call: the agent's own words stay as they are, and the card does not show.
 
