@@ -38,6 +38,7 @@ from tests.test_responses_api import (
 )
 from tests.test_stop_check import _boundary, _deltas
 from tstd.provider import (
+    NO_REPLY,
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatMessage,
@@ -158,7 +159,7 @@ async def test_a_conversation_becomes_alternating_messages() -> None:
                 ),
                 ChatMessage(role="tool", content="A", tool_call_id="call_1"),
                 ChatMessage(role="tool", content="", tool_call_id="call_2"),
-                ChatMessage(role="user", content="go on"),
+                ChatMessage(role="user", content="go on", steer=True),
             ]
         )
     )
@@ -181,6 +182,28 @@ async def test_a_conversation_becomes_alternating_messages() -> None:
                 text_block("go on"),
             ],
         },
+    ]
+
+
+async def test_a_turn_without_a_reply_is_closed_before_the_next_message() -> None:
+    """TD-5530: the tool's result and the later message are not one."""
+    body = await _sent(
+        _request(
+            messages=[
+                ChatMessage(role="user", content="hi"),
+                ChatMessage(role="assistant", tool_calls=[_call("call_1", "")]),
+                ChatMessage(role="tool", content="A", tool_call_id="call_1"),
+                ChatMessage(role="user", content="go on"),
+            ]
+        )
+    )
+    assert body["messages"][2:] == [
+        {
+            "role": "user",
+            "content": [{"type": "tool_result", "tool_use_id": "call_1", "content": "A"}],
+        },
+        {"role": "assistant", "content": [text_block(NO_REPLY)]},
+        {"role": "user", "content": [text_block("go on")]},
     ]
 
 

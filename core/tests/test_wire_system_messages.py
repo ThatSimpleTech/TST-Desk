@@ -24,6 +24,7 @@ from tstd.context_fit import transcript_failure_text
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ContextCompacted
 from tstd.provider import (
+    NO_REPLY,
     ChatCompletionRequest,
     ChatMessage,
     FunctionCall,
@@ -456,15 +457,15 @@ def _text(text: str) -> dict[str, Any]:
     return {"type": "text", "text": text}
 
 
-def test_user_messages_in_a_row_go_as_one() -> None:
+def test_user_messages_of_one_turn_go_as_one() -> None:
     stored = [
         ChatMessage(role="system", content="PROMPT"),
         ChatMessage(role="user", content="one"),
-        ChatMessage(role="user", content=[_text("look"), _IMAGE]),
-        ChatMessage(role="user", content="two"),
+        ChatMessage(role="user", content=[_text("look"), _IMAGE], steer=True),
+        ChatMessage(role="user", content="two", steer=True),
         ChatMessage(role="assistant", content="Hello."),
         ChatMessage(role="user", content="three"),
-        ChatMessage(role="user", content=""),
+        ChatMessage(role="user", content="", steer=True),
     ]
     kept = [m.content for m in stored]
     assert body_messages(stored) == [
@@ -474,6 +475,16 @@ def test_user_messages_in_a_row_go_as_one() -> None:
         {"role": "user", "content": "three"},
     ]
     assert [m.content for m in stored] == kept
+
+
+def test_user_messages_of_two_turns_stay_apart() -> None:
+    stored = [ChatMessage(role="user", content=text) for text in ("one", "two")]
+    assert body_messages(stored) == [
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": NO_REPLY},
+        {"role": "user", "content": "two"},
+    ]
+    assert [m.role for m in stored] == ["user", "user"]
 
 
 def test_a_picture_from_a_tool_and_a_message_after_it_go_as_one() -> None:
