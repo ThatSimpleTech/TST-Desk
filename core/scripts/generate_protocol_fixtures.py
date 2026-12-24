@@ -248,6 +248,7 @@ from tstd.protocol import (
     ResetConfigValue,
     RestoreFileEntry,
     RestoreFiles,
+    RestoreJob,
     Resume,
     ReviewPlan,
     RevokePolicyRule,
@@ -323,6 +324,7 @@ from tstd.protocol import (
     SteerPoint,
     StopCheck,
     StopCheckItem,
+    StopJob,
     StopReadAloud,
     StoreRecovered,
     SubmitLineComments,
@@ -2374,6 +2376,8 @@ FIXTURES = {
     "delete_job": DeleteJob(job_id="job-1"),
     "parse_job": ParseJob(text="every 2 hours in /ws/proj summarize the inbox deliver to slack"),
     "run_job": RunJob(job_id="job-1"),
+    "stop_job": StopJob(job_id="job-1"),
+    "restore_job": RestoreJob(job_id="job-0"),
     "list_job_runs": ListJobRuns(job_id="job-1"),
     "list_job_templates": ListJobTemplates(),
     "save_job_template": SaveJobTemplate(
@@ -2451,8 +2455,10 @@ FIXTURES = {
                 last_summary="3 threads need a reply",
                 last_session_id="sess-1",
                 running=False,
+                stopping=False,
             )
         ],
+        restorable=["job-0"],
     ),
     "job_runs": JobRuns(
         job_id="job-1",

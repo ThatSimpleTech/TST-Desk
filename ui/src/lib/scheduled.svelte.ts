@@ -10,6 +10,7 @@
 // (a parked approval settling does not move `last_run`).
 
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { newMessageId } from "./message-outbox";
 import { showScheduled } from "./projects.svelte.js";
 import type { DaemonEventUnion, JobEntry, JobRunEntry, JobTemplateEntry } from "./protocol";
 import {
@@ -27,11 +28,21 @@ import {
 	type TemplateFlags,
 } from "./scheduled-template";
 
+/** One "Deleted …" line. The name is all it shows; the engine has the job. */
+export interface DeletedJob {
+	id: string;
+	name: string;
+}
+
 export const scheduled = $state({
 	items: [] as JobEntry[],
 	/** ARTSCHED-32: jobs in the file this version cannot read (kept, not shown). */
 	unreadable: 0,
 	loading: false,
+	/** Ids of deleted jobs the engine can still bring back (TD-5533). */
+	restorable: [] as string[],
+	/** The jobs this window deleted, oldest first, until undone or dismissed. */
+	deleted: [] as DeletedJob[],
 	error: null as string | null,
 	draft: emptyDraft(null),
 	parseText: "",
@@ -56,10 +67,14 @@ export const scheduled = $state({
 
 let started = false;
 let stopEvents: (() => void) | null = null;
-// A create or an edit-save is in flight. The daemon acks with `job_list`,
-// which is the only signal that it took the draft — clearing the form
-// before that would throw away the user's text on a validation error.
+// An edit-save is in flight. The daemon acks with `job_list`, which is the
+// only signal that it took the draft — clearing the form before that would
+// throw away the user's text on a validation error.
 let savePending = false;
+// The id the new job in the form will have (TD-5533). The same form sent
+// twice is then the same job to the engine, and the list that holds this id
+// is the answer to the Create. Any other list is a run starting or ending.
+let draftId = newMessageId();
 // Separate from savePending. A template save must not arm the job-list
 // reset, or the ack for an unrelated job list would wipe the form.
 const templateFlags: TemplateFlags = {
@@ -85,6 +100,9 @@ export function startScheduled(): () => void {
 export function resetScheduled(): void {
 	started = false;
 	savePending = false;
+	draftId = newMessageId();
+	scheduled.restorable = [];
+	scheduled.deleted = [];
 	templateFlags.templateSavePending = false;
 	templateFlags.awaitingSource = false;
 	stopEvents?.();
@@ -146,11 +164,7 @@ export function createJob(): boolean {
 	ensureStarted();
 	scheduled.loading = true;
 	scheduled.error = null;
-	const sent = sendToDaemon(saveFromDraft(scheduled.draft));
-	// Only arm the reset if the frame actually went out; a create that
-	// never left must keep what the user typed.
-	if (sent) savePending = true;
-	return sent;
+	return sendToDaemon({ ...saveFromDraft(scheduled.draft), id: draftId });
 }
 
 /** Load a row into the form. Run now, Pause and Delete keep working. */
@@ -212,7 +226,8 @@ export function setAllowSkipAll(jobId: string, allowed: boolean): boolean {
 }
 
 export function deleteScheduledJob(jobId: string): boolean {
-	if (!scheduled.items.some((row) => row.id === jobId)) return false;
+	const job = scheduled.items.find((row) => row.id === jobId);
+	if (job === undefined) return false;
 	ensureStarted();
 	scheduled.loading = true;
 	scheduled.error = null;
@@ -224,7 +239,35 @@ export function deleteScheduledJob(jobId: string): boolean {
 		scheduled.templateId = "";
 		scheduled.draft = freshDraft();
 	}
-	return sendToDaemon({ type: "delete_job", job_id: jobId });
+	const sent = sendToDaemon({ type: "delete_job", job_id: jobId });
+	if (sent) {
+		scheduled.deleted = [
+			...scheduled.deleted.filter((row) => row.id !== jobId),
+			{ id: jobId, name: job.instruction },
+		];
+	}
+	return sent;
+}
+
+/** Undo a delete. The job comes back with its place and its history. */
+export function restoreJob(jobId: string): boolean {
+	ensureStarted();
+	scheduled.loading = true;
+	scheduled.error = null;
+	return sendToDaemon({ type: "restore_job", job_id: jobId });
+}
+
+/** Take the "Deleted …" line away. The job stays deleted. */
+export function dismissDeleted(jobId: string): void {
+	scheduled.deleted = scheduled.deleted.filter((row) => row.id !== jobId);
+}
+
+/** End the turn a job is running. Its chat stays. */
+export function stopJob(jobId: string): boolean {
+	ensureStarted();
+	scheduled.loading = true;
+	scheduled.error = null;
+	return sendToDaemon({ type: "stop_job", job_id: jobId });
 }
 
 /** Open or close one job's history. Opening asks for the log. */
@@ -321,9 +364,19 @@ function reduce(event: DaemonEventUnion): void {
 	if (event.type === "job_list") {
 		scheduled.items = event.jobs;
 		scheduled.unreadable = event.unreadable ?? 0;
+		scheduled.restorable = event.restorable ?? [];
 		scheduled.loading = false;
 		scheduled.error = null;
 		syncOpenHistory(event.jobs);
+		if (event.jobs.some((row) => row.id === draftId)) {
+			draftId = newMessageId();
+			// The row may have been opened while the create was under way.
+			if (scheduled.editingId === null) {
+				scheduled.templateId = "";
+				scheduled.draft = freshDraft();
+			}
+			return;
+		}
 		if (savePending) {
 			savePending = false;
 			scheduled.editingId = null;

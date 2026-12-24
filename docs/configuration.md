@@ -1807,6 +1807,8 @@ that stopped there inside a tool call (TD-5461).
 
 How long one scheduled turn may run before the daemon cancels it (TD-3819). The same number is the base wait for `tst run`. A job can set its own limit, from 1 to 60 minutes, on the Scheduled form. When the limit expires the turn is cancelled and the receipt says `stopped after N minutes (max run time)`. That reason is not retried.
 
+Stop on a running job's card ends the turn by hand (TD-5533). The receipt says `stopped before it finished`; it is not retried and starts no follow-on job. A job changed or deleted while it runs keeps the change: the run adds only its own result.
+
 `tst run --timeout SECONDS` replaces this base for one command. The provider retry allowance is still added when the config can be read, the same as before. The wait is the same when `tst run --session` or `--continue` sends into an existing session (TD-5111); see architecture.md for its output modes and exit codes.
 
 | Key | Type | Default | Effect |

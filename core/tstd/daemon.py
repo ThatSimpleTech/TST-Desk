@@ -507,6 +507,7 @@ from .protocol import (
     ResetConfigValue,
     ResetCuPermissions,
     RestoreFiles,
+    RestoreJob,
     RestoreLastGoodConfig,
     Resume,
     ReviewPlan,
@@ -571,6 +572,7 @@ from .protocol import (
     SteeringAccept,
     SteeringEdit,
     SteeringReject,
+    StopJob,
     StopReadAloud,
     StopTurn,
     StoreRecovered,
@@ -678,7 +680,15 @@ from .scheduler.runner import (
     run_turn_on_daemon,
 )
 from .scheduler.runner import SendFn as NotifySendFn
-from .scheduler.store import delete_job, get_job, list_jobs, save_job, unreadable_jobs
+from .scheduler.store import (
+    delete_job,
+    get_job,
+    list_jobs,
+    restorable_jobs,
+    restore_job,
+    save_job,
+    unreadable_jobs,
+)
 from .scheduler.store import recovery as jobs_recovery
 from .scheduler.templates import (
     TemplateDraft,
@@ -694,6 +704,7 @@ from .scheduler.templates import (
 from .scheduler.workspace import require_folder, resolve_workspace_name
 from .sent_files import SentFiles, read_chunk
 from .session import (
+    SHUTDOWN_REASON,
     TERMINAL_STATES,
     QueuedUserMessage,
     Session,
@@ -845,11 +856,6 @@ _COMPACT_REFUSALS: dict[str, str] = {
     "compaction_failed": "Compaction failed. The conversation is unchanged; try again.",
     "compaction_stopped": "Compaction stopped. The conversation is unchanged.",
 }
-
-# The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
-# ``running``, it is the daemon's lifecycle, not use of the chat: neither
-# moves the row's ``updated_at`` (TD-5201).
-SHUTDOWN_REASON = "daemon shutdown"
 
 # Why an edit (``fork_from``) or a branch switch (``set_branch``) was refused
 # (TD-5147). A message folded into a summary is gone from the model's
@@ -1335,7 +1341,7 @@ def _active_tier_vision(session: Session, config: ModelConfig) -> ImageSupport:
     return image_support(config, tier_cfg)
 
 
-def _job_entry(job: Job, *, running: bool = False) -> JobEntry:
+def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
     """Wire shape for a persisted job. ``running`` is the in-flight guard, not disk."""
     return JobEntry(
         id=job.id,
@@ -1365,7 +1371,8 @@ def _job_entry(job: Job, *, running: bool = False) -> JobEntry:
         last_delivery_error=job.last_delivery_error,
         origin=job.origin,
         allow_skip_all=job.allow_skip_all,
-        running=running,
+        running=in_flight.running(job.id),
+        stopping=in_flight.stopping(job.id),
     )
 
 
@@ -1721,7 +1728,8 @@ class Daemon:
         )
         # Process memory, not jobs.json. A crash has no turn left in flight,
         # and a stale true on disk would disable Run now until edited by hand.
-        self._in_flight = InFlight()
+        # A run the clock starts is news to every open window, so it is pushed.
+        self._in_flight = InFlight(self._push_job_list)
         # TD-5223: mirrors the machine-wide stop-file. The file is the truth
         # (every tst-cu-mcp client reads it); this is what the drivers and
         # the windows were last told.
@@ -4587,7 +4595,7 @@ class Daemon:
 
     async def _scheduled_run_turn(self, workspace: Path, message: str) -> TurnResult:
         """In-process ``tst run``: one session, one message, no nested daemon."""
-        result = await run_turn_on_daemon(self, workspace, message)
+        result = await run_turn_on_daemon(self, workspace, message, self._in_flight)
         if result.session_id is not None and not result.waiting:
             # TD-5126: a run that changed nothing leaves no worktree behind.
             await self._settle_worktree(result.session_id)
@@ -6142,6 +6150,13 @@ class Daemon:
 
         if isinstance(msg, RunJob):
             return await self._handle_run_job(msg)
+
+        if isinstance(msg, StopJob):
+            self._in_flight.stop(msg.job_id, by=self._approver(_connection))
+            return await self._job_list_event()
+
+        if isinstance(msg, RestoreJob):
+            return await self._handle_restore_job(msg)
 
         if isinstance(msg, ListJobRuns):
             return await self._handle_list_job_runs(msg)
@@ -8770,6 +8785,19 @@ class Daemon:
             return build_error("job_not_found", f"Job {msg.job_id!r} not found")
         return await self._job_list_event()
 
+    async def _handle_restore_job(self, msg: RestoreJob) -> str:
+        restored = await asyncio.to_thread(restore_job, self.data_dir, msg.job_id)
+        if restored is None:
+            return build_error(
+                "job_not_found",
+                "That job can no longer be brought back. "
+                "TST Desk keeps a deleted job until its engine stops.",
+            )
+        await self._note_phone_change(
+            UNATTENDED_RUNS, f"brought back the scheduled job {msg.job_id}."
+        )
+        return await self._job_list_event()
+
     async def _handle_list_job_runs(self, msg: ListJobRuns) -> str:
         """One job's history, newest first. Unknown id is ``job_not_found``."""
         job = await asyncio.to_thread(get_job, self.data_dir, msg.job_id)
@@ -9222,8 +9250,9 @@ class Daemon:
     async def _job_list_event(self) -> str:
         jobs = await asyncio.to_thread(list_jobs, self.data_dir)
         return JobList(
-            jobs=[_job_entry(job, running=job.id in self._in_flight) for job in jobs],
+            jobs=[_job_entry(job, self._in_flight) for job in jobs],
             unreadable=unreadable_jobs(self.data_dir),
+            restorable=restorable_jobs(self.data_dir),
         ).model_dump_json()
 
     def _save_job_record(self, msg: SaveJob, proposer: Session | None = None) -> Job:

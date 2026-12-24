@@ -275,8 +275,9 @@ async def test_a_fired_job_pushes_a_fresh_list_to_open_clients(tmp_path: Path) -
 
     ran = await daemon.run_due_jobs(_now())
     assert ran == ["pushy"]
-    assert len(sent) == 1
-    pushed = json.loads(sent[0])
+    # The start of the run (TD-5533), then its end.
+    assert len(sent) == 2
+    pushed = json.loads(sent[-1])
     assert pushed["type"] == "job_list"
     row = pushed["jobs"][0]
     assert row["last_status"] == "ok"

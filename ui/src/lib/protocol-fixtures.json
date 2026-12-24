@@ -3771,6 +3771,14 @@
     "type": "run_job",
     "job_id": "job-1"
   },
+  "stop_job": {
+    "type": "stop_job",
+    "job_id": "job-1"
+  },
+  "restore_job": {
+    "type": "restore_job",
+    "job_id": "job-0"
+  },
   "list_job_runs": {
     "type": "list_job_runs",
     "job_id": "job-1"
@@ -3879,10 +3887,14 @@
         "last_delivery_error": null,
         "origin": "user",
         "allow_skip_all": false,
-        "running": false
+        "running": false,
+        "stopping": false
       }
     ],
-    "unreadable": 0
+    "unreadable": 0,
+    "restorable": [
+      "job-0"
+    ]
   },
   "job_runs": {
     "type": "job_runs",

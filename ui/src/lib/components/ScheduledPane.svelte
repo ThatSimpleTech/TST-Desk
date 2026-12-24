@@ -11,15 +11,18 @@
 		cancelEdit,
 		createJob,
 		deleteScheduledJob,
+		dismissDeleted,
 		editJob,
 		parseJobRequest,
 		pauseJob,
+		restoreJob,
 		runJob,
 		saveEdit,
 		scheduled,
 		setAllowSkipAll,
 		setDraftField,
 		setParseText,
+		stopJob,
 	} from '../scheduled.svelte.js';
 	import {
 		jobActivity,
@@ -39,6 +42,7 @@
 	import { workspaceName } from '../session-status.svelte.js';
 	import AlertChannelNote from './AlertChannelNote.svelte';
 	import EmptyState from './EmptyState.svelte';
+	import Icon from './Icon.svelte';
 	import ScheduledCalendarField from './ScheduledCalendarField.svelte';
 	import ScheduledGraceField from './ScheduledGraceField.svelte';
 	import ScheduledMaxRunField from './ScheduledMaxRunField.svelte';
@@ -51,6 +55,15 @@
 	let empty = $derived(jobsEmptyCopy());
 	let editing = $derived(scheduled.editingId !== null);
 	let missing = $state<Record<string, true>>({});
+	let undoable = $derived(scheduled.deleted.filter((row) => scheduled.restorable.includes(row.id)));
+
+	// The second click of a double click is not a second job. It can land
+	// after the first was answered, on a form that is empty again.
+	function submit(event: MouseEvent): void {
+		if (event.detail > 1) return;
+		if (editing) saveEdit();
+		else createJob();
+	}
 	let hasAdvanced = $derived(
 		scheduled.draft.next_run.trim() !== '' ||
 			scheduled.draft.grace.trim() !== '' ||
@@ -103,6 +116,22 @@
 				{scheduled.unreadable === 1 ? 'was' : 'were'} skipped. Nothing was deleted.
 			</p>
 		{/if}
+		<div class="undo" role="status">
+			{#each undoable as row (row.id)}
+				<div class="undo-line">
+					<span class="undo-name">Deleted “{row.name}”</span>
+					<button class="action" type="button" onclick={() => restoreJob(row.id)}>Undo</button>
+					<button
+						class="undo-close"
+						type="button"
+						aria-label="Dismiss"
+						onclick={() => dismissDeleted(row.id)}
+					>
+						<Icon name="x" size={14} />
+					</button>
+				</div>
+			{/each}
+		</div>
 		{#if scheduled.items.length === 0}
 			<EmptyState align="start" body={empty} />
 		{:else}
@@ -170,6 +199,17 @@
 								<button class="action action-danger" type="button" onclick={() => deleteScheduledJob(row.id)}>
 									Delete
 								</button>
+								{#if row.running}
+									<!-- Not in Run now's place: a double click there would start and stop. -->
+									<button
+										class="action"
+										type="button"
+										disabled={row.stopping}
+										onclick={() => stopJob(row.id)}
+									>
+										Stop
+									</button>
+								{/if}
 							</div>
 							{#if row.paused}
 								<AlertChannelNote />
@@ -277,7 +317,7 @@
 			<p class="error" role="alert">{scheduled.error}</p>
 		{/if}
 		<div class="row">
-			<button class="action create" type="button" onclick={() => (editing ? saveEdit() : createJob())}>
+			<button class="action create" type="button" onclick={submit}>
 				{formCopy.submit}
 			</button>
 			{#if editing}
@@ -383,6 +423,47 @@
 		color: var(--color-ink-muted);
 	}
 
+	/* In view however far down the list the deleted card was. */
+	.undo {
+		position: sticky;
+		top: calc(-1 * var(--space-8));
+		z-index: 1;
+		display: flex;
+		flex-direction: column;
+		background: var(--color-ground);
+	}
+
+	.undo-line {
+		display: flex;
+		align-items: center;
+		gap: var(--space-2);
+		padding: var(--space-3) 0;
+		border-bottom: var(--border-width) solid var(--color-hairline);
+		font-size: var(--text-sm);
+		color: var(--color-ink-secondary);
+	}
+
+	.undo-name {
+		flex: 1;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.undo-close {
+		display: inline-flex;
+		border: none;
+		background: transparent;
+		color: var(--color-ink-secondary);
+		padding: var(--space-1);
+		cursor: pointer;
+	}
+
+	.undo-close:hover {
+		color: var(--color-ink);
+	}
+
 	.list {
 		list-style: none;
 		margin: var(--space-6) 0 0;
@@ -482,6 +563,7 @@
 
 	.actions {
 		display: flex;
+		flex-wrap: wrap;
 		gap: var(--space-2);
 		margin-top: var(--space-2);
 	}

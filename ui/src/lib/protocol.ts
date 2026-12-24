@@ -1536,6 +1536,12 @@ export interface DeleteJob extends ClientMessage {
   job_id: string;
 }
 
+/** Bring a deleted job back (TD-5533). Only an id in `JobList.restorable`. */
+export interface RestoreJob extends ClientMessage {
+  type: "restore_job";
+  job_id: string;
+}
+
 /** Turn natural language into a job draft (TD-3803). Does not persist. */
 export interface ParseJob extends ClientMessage {
   type: "parse_job";
@@ -1548,6 +1554,13 @@ export interface ParseJob extends ClientMessage {
  *  pushed when the turn finishes. Does not move `next_run` or `paused`. */
 export interface RunJob extends ClientMessage {
   type: "run_job";
+  job_id: string;
+}
+
+/** End the turn a scheduled job is running (TD-5533). Its chat stays open.
+ *  A job that is not running is left as it is. */
+export interface StopJob extends ClientMessage {
+  type: "stop_job";
   job_id: string;
 }
 
@@ -1773,8 +1786,10 @@ export type ClientMessageUnion =
   | GetCodeFeed
   | SaveJob
   | DeleteJob
+  | RestoreJob
   | ParseJob
   | RunJob
+  | StopJob
   | ListJobRuns
   | ListJobTemplates
   | SaveJobTemplate
@@ -4111,14 +4126,19 @@ export interface JobEntry {
   last_delivery_error?: string | null;
   /** True while a turn for this job is in flight (TD-3809). Not stored. */
   running: boolean;
+  /** `stop_job` was asked for and the turn has not ended yet (TD-5533). */
+  stopping?: boolean;
 }
 
-/** Response to list_jobs / save_job / delete_job / run_job (TD-3805, TD-3809). Connection-scoped. */
+/** Response to every verb that lists or changes a job (TD-3805), and pushed when a run
+ *  starts and ends. Connection-scoped. */
 export interface JobList extends DaemonEvent {
   type: "job_list";
   jobs: JobEntry[];
   /** ARTSCHED-32: rows of jobs.json this build cannot read; kept in the file as they are. */
   unreadable?: number;
+  /** Ids of deleted jobs `restore_job` can still bring back (TD-5533). */
+  restorable?: string[];
 }
 
 /** One fire on job_runs (TD-3811). `scheduled_for` is null for Run now and for a chained fire. */

@@ -2266,10 +2266,22 @@ class DeleteJob(ClientMessage):
 
     Also removes that job's run history (TD-3811) and clears ``then`` on
     any job that pointed at this id (TD-3817). Acked with ``job_list``.
-    Unknown id is a typed error. Does not run anything.
+    Unknown id is a typed error. Does not run anything. ``restore_job``
+    undoes it until the daemon stops.
     """
 
     type: Literal["delete_job"] = "delete_job"
+    job_id: str = Field(min_length=1)
+
+
+class RestoreJob(ClientMessage):
+    """Bring a deleted job back, with its place, links and history (TD-5533).
+
+    Acked with ``job_list``. An id that is not in its ``restorable`` is
+    ``job_not_found``.
+    """
+
+    type: Literal["restore_job"] = "restore_job"
     job_id: str = Field(min_length=1)
 
 
@@ -2297,6 +2309,18 @@ class RunJob(ClientMessage):
     """
 
     type: Literal["run_job"] = "run_job"
+    job_id: str = Field(min_length=1)
+
+
+class StopJob(ClientMessage):
+    """End the turn a scheduled job is running, clock or Run now (TD-5533).
+
+    ``stop_turn`` for the run's own chat, which stays open. The run ends
+    ``failed`` and is not retried. Acked with ``job_list``. A job that is
+    not running is left as it is, so a click that lands late does nothing.
+    """
+
+    type: Literal["stop_job"] = "stop_job"
     job_id: str = Field(min_length=1)
 
 
@@ -6033,12 +6057,15 @@ class JobEntry(BaseModel):
     # Not persisted. It mirrors the daemon's in-flight set, so a restart
     # cannot show a turn that is no longer happening (TD-3809).
     running: bool = False
+    # ``stop_job`` was asked for and the turn has not ended yet (TD-5533).
+    stopping: bool = False
 
 
 class JobList(DaemonEvent):
-    """Response to ``list_jobs`` / ``save_job`` / ``delete_job`` / ``run_job`` (TD-3805).
+    """Response to every verb that lists or changes a scheduled job (TD-3805).
 
-    Connection-scoped. Seq is fixed at 1 so it cannot rewind attach.
+    Also pushed when a run starts and ends. Connection-scoped. Seq is
+    fixed at 1 so it cannot rewind attach.
     """
 
     type: Literal["job_list"] = "job_list"
@@ -6047,6 +6074,8 @@ class JobList(DaemonEvent):
     # ARTSCHED-32: rows of jobs.json this build cannot read. They are kept
     # in the file as they are; the list says so instead of hiding them.
     unreadable: int = 0
+    # Ids of deleted jobs ``restore_job`` can still bring back (TD-5533).
+    restorable: list[str] = Field(default_factory=list)
 
 
 class JobRunEntry(BaseModel):
@@ -6510,6 +6539,8 @@ ClientMessageT = Annotated[
     | DeleteJob
     | ParseJob
     | RunJob
+    | StopJob
+    | RestoreJob
     | ListJobRuns
     | ListJobTemplates
     | SaveJobTemplate
@@ -6823,8 +6854,10 @@ _KNOWN_CLIENT_TYPES = frozenset(
         "get_code_feed",
         "save_job",
         "delete_job",
+        "restore_job",
         "parse_job",
         "run_job",
+        "stop_job",
         "list_job_runs",
         "list_job_templates",
         "save_job_template",

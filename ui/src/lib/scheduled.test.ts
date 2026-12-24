@@ -60,6 +60,12 @@ function emit(event: DaemonEventUnion): void {
 	mocks.handler?.(event);
 }
 
+/** The id the window gave the job it just sent (TD-5533). */
+function createdId(): string {
+	const sent = mocks.sent.at(-1);
+	return sent?.type === "save_job" ? (sent.id ?? "") : "";
+}
+
 function job(over: Partial<JobEntry> & Pick<JobEntry, "id">): JobEntry {
 	return {
 		workspace: "/ws/proj",
@@ -271,6 +277,7 @@ describe("scheduled store", () => {
 		expect(createJob()).toBe(true);
 		expect(mocks.sent.at(-1)).toEqual({
 			type: "save_job",
+			id: expect.any(String),
 			workspace: "/ws/proj",
 			instruction: "summarize the inbox",
 			cadence: "weekdays at 9:00",
@@ -347,7 +354,7 @@ describe("scheduled store", () => {
 		// Still filled: nothing has come back yet, so the create may still fail.
 		expect(scheduled.draft.instruction).toBe("summarize the inbox");
 
-		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })] });
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: createdId() })] });
 		expect(scheduled.draft.instruction).toBe("");
 		expect(scheduled.draft.next_run).toBe("");
 		expect(scheduled.draft.workspace).toBe("/ws/proj");
@@ -481,11 +488,12 @@ describe("run history (TD-3811)", () => {
 		setDraftField("workspace", "/ws/proj");
 		setDraftField("instruction", "summarize the inbox");
 		expect(createJob()).toBe(true);
+		const created = createdId();
 		mocks.sent.length = 0;
 		emit({
 			type: "job_list",
 			seq: 1,
-			jobs: [job({ id: "j1", last_run: "2026-08-21T17:00:00+00:00" })],
+			jobs: [job({ id: "j1", last_run: "2026-08-21T17:00:00+00:00" }), job({ id: created })],
 		});
 		expect(mocks.sent).toEqual([{ type: "list_job_runs", job_id: "j1" }]);
 		expect(scheduled.historyOpen.j1).toBe(true);

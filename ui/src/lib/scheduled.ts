@@ -228,6 +228,7 @@ export function jobLastRun(job: JobEntry, timeZone?: string): string {
 
 /** Row status. An in-flight turn replaces the previous receipt until it lands. */
 export function jobActivity(job: JobEntry, timeZone?: string): string {
+	if (job.stopping) return "Stopping…";
 	if (job.running) return "Running…";
 	return jobLastRun(job, timeZone);
 }

@@ -95,6 +95,21 @@ def advance_job(job: Job, now: datetime) -> Job:
     return job.model_copy(update={"next_run": normalize_next_run(nxt.isoformat())})
 
 
+def same_schedule(job: Job, other: Job) -> bool:
+    """Whether both are due at the same time, for the same slot (TD-5533).
+
+    A run compares the row it read with the row it stamps: when these
+    differ, the person set a new time or cadence while it ran.
+    """
+    return (job.cadence, job.timezone, job.next_run, job.attempt, job.resume_at) == (
+        other.cadence,
+        other.timezone,
+        other.next_run,
+        other.attempt,
+        other.resume_at,
+    )
+
+
 def record_run(
     job: Job,
     now: datetime,

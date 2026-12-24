@@ -95,6 +95,11 @@ if TYPE_CHECKING:
 
 log = get_logger("tstd.session")
 
+# The reason a clean stop gives each loop it ends (TD-5018). Like a revive's
+# ``running``, it is the daemon's lifecycle, not use of the chat: neither
+# moves the row's ``updated_at`` (TD-5201).
+SHUTDOWN_REASON = "daemon shutdown"
+
 
 @dataclass(frozen=True)
 class QueuedUserMessage:

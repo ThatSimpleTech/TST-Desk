@@ -179,6 +179,8 @@ import type {
   DeleteJob,
   ParseJob,
   RunJob,
+  StopJob,
+  RestoreJob,
   ListJobRuns,
   ListJobTemplates,
   SaveJobTemplate,
@@ -1622,6 +1624,8 @@ describe("All fixtures have required shape", () => {
       "list_jobs", "save_job", "delete_job",
       "parse_job",
       "run_job",
+      "stop_job",
+      "restore_job",
       "list_job_runs",
       "list_job_templates",
       "save_job_template",
@@ -2115,6 +2119,18 @@ describe("Artifact messages match TypeScript types (TD-3201)", () => {
     expect(run.type).toBe("run_job");
     expect(run.job_id).toBe("job-1");
     expect("session_id" in run).toBe(false);
+  });
+
+  it("stop_job / restore_job (TD-5533)", () => {
+    const stop = fixtures.stop_job as StopJob;
+    expect(stop.type).toBe("stop_job");
+    expect(stop.job_id).toBe("job-1");
+    const restore = fixtures.restore_job as RestoreJob;
+    expect(restore.type).toBe("restore_job");
+    expect(restore.job_id).toBe("job-0");
+    const jobs = fixtures.job_list as JobList;
+    expect(jobs.jobs[0]?.stopping).toBe(false);
+    expect(jobs.restorable).toEqual(["job-0"]);
   });
 
   it("list_job_runs / job_runs (TD-3811)", () => {
