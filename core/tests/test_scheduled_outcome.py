@@ -15,6 +15,7 @@ import pytest
 
 from tests.test_dispatch import make_config
 from tests.test_turn_outcome import _exits
+from tstd.config import LoopConfig, LoopEnforcement
 from tstd.daemon import Daemon, _job_entry
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ApprovalRequest
@@ -217,6 +218,38 @@ async def test_an_edit_keeps_it_and_a_newer_builds_word_costs_no_row(tmp_path: P
 
 OPEN = [_list("in_progress"), *[_say("I will send it next.")] * 2]
 _NEXT = [_say("The next one ran.")] * 4
+
+
+@pytest.mark.parametrize("mode", ["remind", "off", "end_check"])
+async def test_an_open_item_holds_nothing_back_where_the_loop_does_not_run(
+    tmp_path: Path, mode: LoopEnforcement
+) -> None:
+    """There the model may forget to tick an item, and the next job ran all the same."""
+    data, work = tmp_path / "data", tmp_path / "ws"
+    data.mkdir()
+    work.mkdir()
+    for name, then, day in [("report", "after", 21), ("after", None, 22)]:
+        save_job(
+            data,
+            Job(
+                id=name,
+                workspace=str(work),
+                instruction=name,
+                cadence="every 1 hour",
+                next_run=f"2026-08-{day}T17:45:00+00:00",
+                deliver_to="window",
+                then=then,
+            ),
+        )
+    replies = {"test-brain": [_list("in_progress"), *[_say("The report is built.")] * 8]}
+    daemon = Daemon(data_dir=data, provider=MockProvider(sequences=replies))
+    daemon.config = make_config().model_copy(update={"loop": LoopConfig(enforcement=mode)})
+    try:
+        await asyncio.wait_for(daemon.run_due_jobs(NOW), timeout=20)
+        assert [run.status for run in list_runs(data, "report")] == ["ok"]
+        assert [run.status for run in list_runs(data, "after")] == ["ok"]
+    finally:
+        await daemon._shutdown()
 
 
 @pytest.mark.parametrize("start", ["clock", "run now", "follow-on"])

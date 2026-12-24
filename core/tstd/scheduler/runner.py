@@ -87,7 +87,8 @@ class TurnResult:
     # How the job ended, as its ``turn_complete`` says (TD-5521). None when
     # the turn was no job.
     outcome: TurnOutcome | None = None
-    # It stopped with items of its list still open (TD-5521).
+    # It stopped with items of its list still open, where the loop has it
+    # work them off (TD-5521). In the other modes an open item says nothing.
     left_open: bool = False
 
     @property
@@ -772,7 +773,7 @@ async def _await_scheduled_turn(
         error_code=code,
         report=f"{left}\n\n{report}" if left and report else report,
         outcome=outcome,
-        left_open=_left_open(session),
+        left_open=host.config.loop.enforcement == "enforce" and _left_open(session),
     )
 
 

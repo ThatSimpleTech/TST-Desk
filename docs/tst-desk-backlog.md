@@ -17101,7 +17101,8 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A chat whose job needs you is marked "Needs you" on top of the chat list, also after a restart,
       until it is opened or runs again
 - [x] A scheduled run whose model stops twice with items open ends with them listed, since nobody is
-      there to resume it. It starts no follow-on job, as before, when it waited until its time limit
+      there to resume it. With the loop set to `enforce` it starts no follow-on job, as before, when
+      it waited until its time limit. In the other modes the follow-on job starts, as before
 
 - [x] Tests: `test_turn_outcome.py`, `test_turn_checks.py`, `test_scheduled_outcome.py`,
       `test_session_attention.py`, `turn-ending.test.ts`, `scheduled.test.ts`,
