@@ -259,6 +259,24 @@ async def test_a_cut_turns_spend_is_not_a_finished_turns(tmp_path: Path) -> None
     store.close()
 
 
+def test_a_finished_turn_split_over_two_files_is_not_a_cut_one(tmp_path: Path) -> None:
+    """The log was set aside during the turn: its calls are in one file, its row in the next."""
+    db = audit_db_path(tmp_path)
+    old = AuditStore(db)
+    old.append_session("s1", "/ws", 1000.0)
+    old.append_model_call("s1", None, "brain", "m", 5, 0, 5, 1.0, ts=2000.0, turn_key="finished")
+    old.close()
+    db.rename(db.with_name("audit.db.tampered-20261224T000000Z"))
+    store = AuditStore(db)
+    try:
+        store.append_session("s1", "/ws", 1000.0)
+        store.append_turn("s1", 1, "brain", 10, 1.0, 1.0, ts=1500.0, turn_key="finished")
+        store.append_model_call("s1", None, "brain", "m", 5, 0, 5, 2.0, ts=2100.0, turn_key="cut")
+        assert cut_turn_spend(store, "s1", tmp_path) == (2.0, 10)
+    finally:
+        store.close()
+
+
 def test_a_log_from_before_v12_keeps_its_links_and_its_chain(tmp_path: Path) -> None:
     db = audit_db_path(tmp_path)
     with as_build(11):
