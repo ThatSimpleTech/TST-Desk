@@ -41,9 +41,14 @@
 	let typing = $state(false);
 	let key = $state("");
 	let field: HTMLInputElement | null = $state(null);
+	let foot: HTMLElement | null = $state(null);
 
+	// The key field makes the card taller. On a low window that puts it past
+	// the edge, so the end of the card comes along.
 	$effect(() => {
-		if (typing) field?.focus();
+		if (!typing || !field) return;
+		field.focus();
+		foot?.scrollIntoView?.({ block: "nearest" });
 	});
 
 	function press(what: FailureFix): void {
@@ -97,7 +102,7 @@
 			{/each}
 		</div>
 	{/if}
-	<details>
+	<details bind:this={foot}>
 		<summary>Details</summary>
 		<p>{failure.detail}</p>
 		{#if used.length > 0}<p class="used">{used.join(" · ")}</p>{/if}

@@ -187,6 +187,18 @@ describe("a turn that failed at the provider", () => {
     answered();
   });
 
+  it("the key field brings the end of the card with it on a low window", async () => {
+    await open();
+    ask();
+    fail("auth_failed");
+    const foot = card()!.querySelector("details")!;
+    const brought = vi.fn();
+    foot.scrollIntoView = brought;
+    press("Enter a new key", card()!);
+    expect(document.activeElement).toBe(card()!.querySelector('input[type="password"]'));
+    expect(brought).toHaveBeenCalledWith({ block: "nearest" });
+  });
+
   it("a key that was not saved says why on the card and sends nothing", async () => {
     await open();
     ask();
