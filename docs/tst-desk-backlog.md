@@ -17023,7 +17023,7 @@ the copy's behaviour are from Ollama's docs. Pages read, all on docs.ollama.com:
 no setting for the window; those docs name a model with `num_ctx` as the way.
 
 Not covered: an entry added before this story, and a window raised after setup was closed, are not
-asked again (only setup sends the test message); the number can be set in Settings → Models, and
+asked again (only setup sends the test message); the number can be set in Settings → Model, and
 docs/models.md says so. LM Studio and other local servers still get the assumed 32,768.
 
 **Size:** 3 · **Status:** In review

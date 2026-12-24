@@ -1132,7 +1132,7 @@ def auth_failure_message() -> str:
     return (
         "Authentication failed. Fix one of these and retry: "
         "1) enter a valid API key for this provider, "
-        "2) check in Settings → Models that the server address "
+        "2) check in Settings → Model that the server address "
         "matches the key's provider, "
         "3) verify the key has not expired or been revoked."
     )

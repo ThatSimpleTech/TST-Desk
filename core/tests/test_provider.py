@@ -826,7 +826,7 @@ class TestErrorHandling:
         assert not result.retryable
         # Message is actionable — points at the wizard, not a phantom CLI (TD-1102)
         assert "API key" in result.message
-        assert "title bar" in result.message
+        assert "Settings → Model " in result.message
 
     async def test_not_found(self, client: ProviderClient) -> None:
         """Test that 404 is handled."""

@@ -261,7 +261,7 @@ So the walkthrough's test asks Ollama what it really gave the model:
 - **Less, and Ollama can't**: the walkthrough says so and shows how to
   raise it, with a **Check again** button. The real, smaller number is
   saved. If you raise it after closing the walkthrough, set the new number
-  in Settings → Models.
+  in Settings → Model.
 
 This looks at Ollama on this computer or on your own network. Other local
 servers are left as they are: set `context_window` to what you started
