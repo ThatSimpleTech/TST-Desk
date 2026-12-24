@@ -17553,8 +17553,10 @@ one. Not fixed with TD-5532 because it is older than that story, which is about 
 `config.yaml.last-good` is the only copy of the settings when `config.yaml` is gone. Two ways still
 overwrite it with the shipped defaults, without a word: the app is started again after the file was
 deleted, instead of pressing Restore; or the file was already broken at the start, is then deleted, and
-a setting is saved. TD-5536 covers the file that had loaded once in the same run. The first way needs a
-choice the story did not make: what a start does with a missing file and a good copy beside it.
+a setting is saved. TD-5536 covers the file that had loaded once in the same run. The second way got
+worse with TD-5536: before it, saving an ordinary setting there kept the copy (saving a key or changing
+the engine did not). The first way needs a choice the story did not make: what a start does with a
+missing file and a good copy beside it.
 
 - [ ] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
 - [ ] Saving a setting after a broken `config.yaml` was deleted keeps the person's own settings
