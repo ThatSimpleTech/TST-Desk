@@ -14,6 +14,8 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..config import EmailNotifyConfig, ModelConfig
+from ..form_refusal import field_reasons
+from ..keychain import KeychainError, KeychainValueError
 from ..protocol import EmailTestResult, SetEmailNotify
 from .email import EmailNotifyError, send
 from .email_config import save_email_notify
@@ -50,8 +52,10 @@ async def apply_email_notify(config: ModelConfig, msg: SetEmailNotify, path: Pat
             from_address=msg.from_address,
             timeout_seconds=config.notify.email.timeout_seconds,
         )
-    except ValidationError:
-        raise EmailNotifyError("ValidationError", "email settings are invalid") from None
+    except ValidationError as exc:
+        raise EmailNotifyError(
+            "ValidationError", "The email settings are not right.", field_reasons(exc)
+        ) from None
     # Store first. A keychain refusal must not leave the yaml ahead of
     # the in-memory config the settings form is about to re-read.
     if msg.password:
@@ -85,20 +89,25 @@ async def send_test_email(config: ModelConfig, to: str) -> EmailTestResult:
 
 
 async def _store_password(password: str) -> None:
-    from ..keychain import KeychainError, store_smtp_password
+    from ..keychain import store_smtp_password
 
     try:
         await store_smtp_password(password)
     except KeychainError as exc:
-        text = str(exc).replace(password, "[redacted]")
-        raise EmailNotifyError("KeychainError", text) from None
+        raise _refused_secret(exc, password, "password") from None
 
 
 async def _store_google_secret(secret: str) -> None:
-    from ..keychain import KeychainError, store_google_client_secret
+    from ..keychain import store_google_client_secret
 
     try:
         await store_google_client_secret(secret)
     except KeychainError as exc:
-        text = str(exc).replace(secret, "[redacted]")
-        raise EmailNotifyError("KeychainError", text) from None
+        raise _refused_secret(exc, secret, "google_client_secret") from None
+
+
+def _refused_secret(exc: KeychainError, typed: str, field: str) -> EmailNotifyError:
+    """What to say about a secret that was not kept, about *field* if it was the value."""
+    text = str(exc).replace(typed, "[redacted]")
+    at_fault = {field: text} if isinstance(exc, KeychainValueError) else None
+    return EmailNotifyError("KeychainError", text, at_fault)

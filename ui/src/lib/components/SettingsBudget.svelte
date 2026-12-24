@@ -4,6 +4,14 @@
 	// the title bar prints as "of $…".
 	import { sendToDaemon } from "../connection-status.svelte.js";
 	import { session } from "../session-status.svelte.js";
+	import { onDestroy } from "svelte";
+	import { refusedAttrs } from "../field-error";
+	import { awaitAnswer, clearRefusal, forgetForms, refusalOf } from "../form-refusals.svelte.js";
+	import FieldError from "./FieldError.svelte";
+
+	const uid = $props.id();
+	const refused = $derived(refusalOf("budget"));
+	onDestroy(() => forgetForms("budget"));
 
 	let draft = $state("");
 	let seeded = $state("");
@@ -19,18 +27,28 @@
 	});
 
 	let error = $state<string | null>(null);
+	const words = $derived(error ?? refused.fields.spend_usd ?? (refused.message || undefined));
 
 	function save(amount: number | null): void {
 		if (session.sessionId === null) return;
 		error = null;
+		clearRefusal("budget");
 		if (amount !== null && (!Number.isFinite(amount) || amount < 0)) {
 			error = "Enter a dollar amount, or leave it blank for no budget.";
 			return;
 		}
-		sendToDaemon({
+		const sent = sendToDaemon({
 			type: "set_spend_cap",
 			session_id: session.sessionId,
 			spend_usd: amount,
+		});
+		awaitAnswer(sent, {
+			form: "budget",
+			kind: "set_spend_cap",
+			fields: ["spend_usd"],
+			landed: () => (session.boundary?.spend_usd ?? null) === amount,
+			// The amount is the setting itself, so it stays in the field.
+			saved: () => {},
 		});
 	}
 
@@ -55,21 +73,20 @@
 			type="text"
 			inputmode="decimal"
 			placeholder="Unlimited"
+			{...refusedAttrs(`${uid}-refused`, words)}
 			bind:value={draft}
 			onkeydown={(e) => {
 				if (e.key === "Enter") commit();
 			}}
 		/>
 	</label>
+	<FieldError id="{uid}-refused" {words} />
 	<div class="actions">
 		<button class="save" type="button" onclick={commit}>Save</button>
 		{#if session.spendConfigured || (session.boundary !== null && session.boundary.spend_usd !== null)}
 			<button class="clear" type="button" onclick={() => save(null)}>Clear</button>
 		{/if}
 	</div>
-	{#if error !== null}
-		<p class="error" role="alert">{error}</p>
-	{/if}
 {/if}
 
 <style>
@@ -126,11 +143,5 @@
 		color: var(--color-ink-secondary);
 		background: transparent;
 		border: 1px solid var(--color-hairline);
-	}
-
-	.error {
-		margin: var(--space-3) 0 0;
-		font-size: var(--text-sm);
-		color: var(--color-err);
 	}
 </style>

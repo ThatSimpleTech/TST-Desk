@@ -13,6 +13,7 @@
 
 import { isBridged } from "./bridged-id";
 import { onEvent, sendToDaemon } from "./connection-status.svelte.js";
+import { reduceFormAnswers } from "./form-refusals.svelte.js";
 import { reduceKeyTests, resetKeyTests } from "./key-tests.svelte.js";
 import { reducePairing } from "./pair-device.svelte.js";
 import { reduceDataBackup } from "./data-backup.svelte.js";
@@ -264,7 +265,10 @@ export function startSettings(): () => void {
 	started = true;
 	settings.theme = readStoredTheme();
 	applyTheme(settings.theme);
-	const off = onEvent(reduce);
+	const off = onEvent((event) => {
+		reduce(event);
+		reduceFormAnswers(event);
+	});
 	return () => {
 		started = false;
 		off();
@@ -738,14 +742,18 @@ export function chooseEditPreset(name: string): void {
 	sendToDaemon({ type: "get_preset_roles", name });
 }
 
+// The save functions of a form return whether the message was sent (TD-5537):
+// a form keeps what was typed when it was not.
+
 /** Persist a tier's slug. No-ops on a blank value or with no active preset. */
-export function saveSlug(tier: string, slug: string): void {
+export function saveSlug(tier: string, slug: string): boolean {
 	const preset = editTarget();
 	const trimmed = slug.trim();
-	if (preset === null || trimmed === "") return;
+	if (preset === null || trimmed === "") return false;
 	settings.savingTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_slug", preset, tier, slug: trimmed });
 	if (!sent) settings.savingTier = null;
+	return sent;
 }
 
 /** JOURNEY1-10: turn the edited team's "Brain opens every message" on or off. */
@@ -775,13 +783,14 @@ export function refreshModelCards(): void {
 
 /** TD-5189: set a tier's context window by hand. Ignores a non-number or
  *  an unchanged value; the daemon refuses one too small for the reply. */
-export function saveContextWindow(tier: string, window: number): void {
+export function saveContextWindow(tier: string, window: number): boolean {
 	const preset = editTarget();
-	if (preset === null || !Number.isInteger(window) || window < 1024) return;
-	if (roleView().cards[tier]?.context_window === window) return;
+	if (preset === null || !Number.isInteger(window)) return false;
+	if (roleView().cards[tier]?.context_window === window) return false;
 	settings.savingWindowTier = tier;
 	const sent = sendToDaemon({ type: "set_tier_context_window", preset, tier, context_window: window });
 	if (!sent) settings.savingWindowTier = null;
+	return sent;
 }
 
 /** TD-5526: turn prompt caching for one role of the edited model on or off. */
@@ -827,12 +836,12 @@ export function storeNamedKey(
 	apiKey: string,
 	credential?: string,
 	baseUrl?: string,
-): void {
+): boolean {
 	const trimmedName = name.trim();
 	const trimmedKey = apiKey.trim();
-	if (trimmedName === "" || trimmedKey === "") return;
+	if (trimmedName === "" || trimmedKey === "") return false;
 	const host = (baseUrl ?? "").trim();
-	sendToDaemon({
+	return sendToDaemon({
 		type: "set_api_key",
 		api_key: trimmedKey,
 		name: trimmedName,
@@ -841,17 +850,17 @@ export function storeNamedKey(
 	});
 }
 
-export function renameCredential(credential: string, name: string): void {
+export function renameCredential(credential: string, name: string): boolean {
 	const trimmed = name.trim();
-	if (trimmed === "") return;
-	sendToDaemon({ type: "set_credential", credential, name: trimmed });
+	if (trimmed === "") return false;
+	return sendToDaemon({ type: "set_credential", credential, name: trimmed });
 }
 
 /** Persist the host a named key talks to (TD-1722). Empty clears it. */
-export function saveCredentialHost(credential: string, name: string, baseUrl: string): void {
+export function saveCredentialHost(credential: string, name: string, baseUrl: string): boolean {
 	const trimmedName = name.trim();
-	if (credential.trim() === "" || trimmedName === "") return;
-	sendToDaemon({
+	if (credential.trim() === "" || trimmedName === "") return false;
+	return sendToDaemon({
 		type: "set_credential",
 		credential,
 		name: trimmedName,
@@ -860,11 +869,11 @@ export function saveCredentialHost(credential: string, name: string, baseUrl: st
 }
 
 /** Add a catalog row without a secret (TD-1723). Host is optional. */
-export function createNamedSource(name: string, baseUrl?: string): void {
+export function createNamedSource(name: string, baseUrl?: string): boolean {
 	const trimmedName = name.trim();
-	if (trimmedName === "") return;
+	if (trimmedName === "") return false;
 	const host = (baseUrl ?? "").trim();
-	sendToDaemon({
+	return sendToDaemon({
 		type: "set_credential",
 		name: trimmedName,
 		...(host !== "" ? { base_url: host } : {}),
@@ -1019,10 +1028,10 @@ export function setJudgments(next: {
 // ── MCP servers (TD-4403) ────────────────────────────────────────────
 
 /** Persist one listed server. Command is argv tokens; there is no env. */
-export function saveMcpServer(server: McpServerRow): void {
+export function saveMcpServer(server: McpServerRow): boolean {
 	const id = server.id.trim();
-	if (id === "") return;
-	sendToDaemon({
+	if (id === "") return false;
+	return sendToDaemon({
 		type: "set_mcp_server",
 		id,
 		transport: server.transport,
@@ -1054,12 +1063,12 @@ function mcpTarget(serverId: string): "env" | "header" | null {
 
 /** Put one value in the keychain for a listed server (TD-5110). The value
  *  goes straight to the daemon and is never kept in this store. */
-export function saveMcpSecret(serverId: string, name: string, value: string): void {
+export function saveMcpSecret(serverId: string, name: string, value: string): boolean {
 	const target = mcpTarget(serverId);
 	const trimmedName = name.trim();
 	const trimmedValue = value.trim();
-	if (target === null || trimmedName === "" || trimmedValue === "") return;
-	sendToDaemon({
+	if (target === null || trimmedName === "" || trimmedValue === "") return false;
+	return sendToDaemon({
 		type: "set_mcp_secret",
 		server_id: serverId,
 		target,
@@ -1088,11 +1097,11 @@ export function saveEmailNotify(input: {
 	from_address: string;
 	password: string | null;
 	googleClientSecret?: string | null;
-}): void {
+}): boolean {
 	// Omit an empty secret so a Microsoft or SMTP save stays the same object
 	// the form has always sent. A typed secret is sent only for Google.
 	const secret = input.googleClientSecret;
-	sendToDaemon({
+	return sendToDaemon({
 		type: "set_email_notify",
 		enabled: input.enabled,
 		method: input.method,

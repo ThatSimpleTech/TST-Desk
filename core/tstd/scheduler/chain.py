@@ -62,10 +62,11 @@ def require_chain(jobs: list[Job], job: Job) -> None:
     links: dict[str, str | None] = {item.id: item.then for item in jobs}
     links[job.id] = target
     if target not in links:
-        raise JobValidationError(f"Then: no job {target!r}")
+        raise JobValidationError.about("then", f"no job {target!r}")
     path = _cycle(links, job.id)
     if path is not None:
-        raise JobValidationError(" → ".join(path))
+        loop = " → ".join(path)
+        raise JobValidationError(loop, {"then": f"These jobs would start each other: {loop}"})
 
 
 def _cycle(links: Mapping[str, str | None], start: str) -> list[str] | None:

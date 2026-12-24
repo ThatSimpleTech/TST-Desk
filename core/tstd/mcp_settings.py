@@ -99,10 +99,10 @@ async def set_mcp_secret(mcp: McpConfig, path: Path, msg: SetMcpSecret) -> str:
     try:
         check_name(kind, msg.name)
     except ValueError as e:
-        raise ConfigError(str(e)) from None
+        raise ConfigError(str(e), "name") from None
     reason = check_secret(msg.value)
     if reason is not None:
-        raise ConfigError(f"The value for {label(kind, msg.name)} {reason}.")
+        raise ConfigError(f"The value for {label(kind, msg.name)} {reason}.", "value")
     mapping = _mapping(spec, kind)
     name = _find(mapping, kind, msg.name) or msg.name
     entry = keychain_entry(mapping.get(name, ""))

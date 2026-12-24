@@ -34,6 +34,7 @@ from .audit_wire import MAX_PAGE_SIZE, AuditChainCheck, AuditFilters, AuditRow
 from .autonomy.charter import Charter
 from .config_editor_wire import ConfigEdit, ConfigModelDef
 from .effort import LEGACY_ULTRACODE, EffortLevel
+from .form_refusal import field_reasons
 from .logging import redact_secrets, redact_structure
 from .reveal import reveal
 from .router import TierName
@@ -47,11 +48,16 @@ _TOKEN_BYTES = 32
 
 
 class HandshakeError(Exception):
-    """Raised when a handshake fails. Carries a typed error code."""
+    """Raised when a handshake fails. Carries a typed error code.
 
-    def __init__(self, code: str, message: str) -> None:
+    ``fields`` says why each field was refused, when the message was a form
+    (TD-5537).
+    """
+
+    def __init__(self, code: str, message: str, fields: dict[str, str] | None = None) -> None:
         self.code = code
         self.message = message
+        self.fields = fields
         super().__init__(f"{code}: {message}")
 
 
@@ -5950,6 +5956,10 @@ class Error(DaemonEvent):
     # the window gives back that one and not the newest it sent. Absent when
     # the message had no id, and from older daemons.
     message_id: str | None = None
+    # TD-5537: why each field of a refused form was refused, by the form's
+    # field name, so the window can say it beside the field. Absent when no
+    # field is to blame, and from older daemons.
+    fields: dict[str, str] | None = None
 
 
 class ScreenFrame(DaemonEvent):
@@ -7201,7 +7211,9 @@ def parse_client_message(raw: str) -> ClientMessageT:
         if data["type"] == "set_email_notify":
             # Same reason: the input may be the SMTP password (TD-3820).
             raise HandshakeError(
-                "bad_request", "Malformed set_email_notify: check the email settings fields."
+                "bad_request",
+                "Malformed set_email_notify: check the email settings fields.",
+                _refused_fields(e),
             ) from None
         if data["type"] in _MCP_VALUE_VERBS and isinstance(e, ValidationError):
             # The reasons without the input, which may be a token (TD-5110).
@@ -7209,8 +7221,15 @@ def parse_client_message(raw: str) -> ClientMessageT:
                 f"{'.'.join(str(part) for part in err['loc'][1:]) or 'message'}: {err['msg']}"
                 for err in e.errors(include_url=False, include_input=False, include_context=False)
             )
-            raise HandshakeError("bad_request", f"Malformed {data['type']}: {reasons}") from None
-        raise HandshakeError("bad_request", str(e)) from e
+            raise HandshakeError(
+                "bad_request", f"Malformed {data['type']}: {reasons}", _refused_fields(e)
+            ) from None
+        raise HandshakeError("bad_request", str(e), _refused_fields(e)) from e
+
+
+def _refused_fields(error: ValueError) -> dict[str, str] | None:
+    """The reasons by field, without the input (the first part is the message type)."""
+    return (field_reasons(error, under=1) or None) if isinstance(error, ValidationError) else None
 
 
 def parse_daemon_event(raw: str) -> DaemonEventT:
@@ -7350,6 +7369,7 @@ def build_error(
     in_reply_to: str | None = None,
     proposal_id: str | None = None,
     comment_ids: list[str] | None = None,
+    fields: dict[str, str] | None = None,
 ) -> str:
     """Build a typed error message.
 
@@ -7362,8 +7382,9 @@ def build_error(
     (TD-5144) names the client message type the error answers, and
     ``proposal_id`` (TD-5158) the steering proposal it was about, and
     ``comment_ids`` (TD-5132) the line comments a refused send carried.
+    ``fields`` (TD-5537) gives the reason for each field of a refused form.
     """
-    payload: dict[str, str | list[str]] = {
+    payload: dict[str, str | list[str] | dict[str, str]] = {
         "type": "error",
         "code": code,
         "message": redact_secrets(message),
@@ -7378,6 +7399,8 @@ def build_error(
         payload["proposal_id"] = proposal_id
     if comment_ids is not None:
         payload["comment_ids"] = comment_ids
+    if fields:
+        payload["fields"] = {name: redact_secrets(why) for name, why in fields.items()}
     return json.dumps(payload)
 
 

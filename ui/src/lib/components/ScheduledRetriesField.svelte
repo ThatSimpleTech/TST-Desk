@@ -6,7 +6,8 @@
 	// list still has to appear, or editing that job would show None and
 	// saving would clear it.
 	import { RETRY_CHOICES } from '../scheduled';
-	import { scheduled, setDraftField } from '../scheduled.svelte.js';
+	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	let choices = $derived.by(() => {
 		const known = RETRY_CHOICES.map(({ value, label }) => ({ value, label }));
@@ -21,6 +22,7 @@
 <label class="field">
 	<span>Retries</span>
 	<select
+		{...refusedJobField('retries')}
 		value={scheduled.draft.retries}
 		onchange={(e) => setDraftField('retries', e.currentTarget.value)}
 	>
@@ -30,6 +32,7 @@
 	</select>
 	<span class="hint">Retries transient failures after 10 min.</span>
 </label>
+<ScheduledFieldError name="retries" />
 
 <style>
 	.field {

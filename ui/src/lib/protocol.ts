@@ -3724,6 +3724,9 @@ export interface Error extends DaemonEvent {
   /** TD-5508: the `message_id` of the user_message this refuses. Absent when
    *  it had none, and from older daemons. */
   message_id?: string | null;
+  /** TD-5537: why each field of a refused form was refused, by the form's
+   *  field name. Absent when no field is to blame, and from older daemons. */
+  fields?: Record<string, string> | null;
 }
 
 /** A browser screenshot written to the session dir (TD-1710). Path, not bytes. */

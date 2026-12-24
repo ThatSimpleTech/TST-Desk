@@ -277,13 +277,28 @@
 		padding: var(--space-1) var(--space-2);
 	}
 
-	.btn,
 	.status {
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		border: 1px solid var(--color-hairline);
 		border-radius: var(--radius-full);
 		padding: var(--space-1) var(--space-3);
+	}
+
+	/* The button of the other settings pages: without a background of its own
+	   it wore the browser's grey, unreadable in dark mode (TD-5537). */
+	.btn {
+		font-size: var(--text-sm);
+		color: var(--color-ink);
+		background: transparent;
+		border: 1px solid var(--color-hairline);
+		border-radius: var(--radius-sm);
+		padding: var(--space-1) var(--space-3);
+		cursor: pointer;
+	}
+
+	.btn:hover {
+		border-color: var(--color-accent);
 	}
 
 	.status--ok {

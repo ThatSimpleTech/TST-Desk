@@ -208,7 +208,29 @@ function childLabel(id: string, jobs: readonly JobEntry[] | undefined): string {
 	return instruction !== "" ? instruction : id;
 }
 
+/**
+ * A one-off that has had its run (TD-5537). The engine parks it with no time
+ * left, so there is nothing to pause or resume; it can only be run again.
+ */
+export function jobSpent(job: JobEntry): boolean {
+	return !job.cadence && !job.next_run && !!job.last_run;
+}
+
+/** True when the last run did its work: it did not fail, wait, or end needing the person. */
+function jobDone(job: JobEntry): boolean {
+	return (!job.last_status || job.last_status === "ok") && !jobNeedsYou(job);
+}
+
+/** A spent one-off that did its work. Any other stays in sight, among the live jobs. */
+export function jobFinished(job: JobEntry): boolean {
+	return jobSpent(job) && !job.running && jobDone(job);
+}
+
 export function jobWhen(job: JobEntry, timeZone?: string): string {
+	if (jobSpent(job)) {
+		if (job.running) return "Once";
+		return jobDone(job) ? "Done" : outcomeWord(job.last_status, job.last_outcome);
+	}
 	if (job.paused) return "Paused";
 	if (job.next_run) return formatLocal(job.next_run, timeZone);
 	if (job.cadence) return job.cadence;
@@ -447,7 +469,7 @@ export function draftFromJob(job: JobEntry): JobDraftFields {
  * for a legacy job (no zone stored) whose cadence text changed. Any other
  * edit keeps the zone the job already has.
  *
- * `paused` is the row's, not the draft's. The form has no pause control,
+ * `paused` is the row's, not the draft's: the form has no pause control,
  * and Pause on the row can flip while the form is open.
  */
 export function saveFromEdit(
@@ -463,7 +485,9 @@ export function saveFromEdit(
 		workspace: blankToNull(draft.workspace),
 		instruction: blankToNull(draft.instruction),
 		deliver_to: draft.deliver_to,
-		paused: job.paused,
+		// The engine parked a finished one-off; nobody paused it. Given a new
+		// time it is live again.
+		paused: job.paused && !(jobSpent(job) && (cadence !== "" || nextRun !== "")),
 	};
 	if (cadence === "") {
 		payload.cadence = "";

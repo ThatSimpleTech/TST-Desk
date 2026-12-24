@@ -61,4 +61,4 @@ def normalize_skip_match(raw: str | None) -> str | None:
 def require_calendar_file(path: str) -> None:
     """The file must exist when the path is newly set. A directory does not."""
     if not Path(path).is_file():
-        raise CalendarPathError(f"Skip calendar: file not found: {redact_secrets(path)}")
+        raise CalendarPathError(f"file not found: {redact_secrets(path)}")

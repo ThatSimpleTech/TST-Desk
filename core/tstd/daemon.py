@@ -207,6 +207,7 @@ from .folder_trust import FolderTrustStore
 from .folder_trust import bind as bind_folder_trust
 from .folder_trust import bound as folder_trust_bound
 from .folder_trust import real as real_path
+from .form_refusal import all_reasons, field_reasons, sentence
 from .grok_acp import GrokEngineError, find_grok_binary
 from .grok_home import (
     grok_configured_model,
@@ -220,6 +221,7 @@ from .key_hosts import KeyProbe, is_key_id, key_got_past_sign_in, key_probe, key
 from .keychain import (
     KeychainError,
     KeychainLockedError,
+    KeychainValueError,
     api_key_is_stored,
     check_api_key,
     delete_api_key,
@@ -986,6 +988,46 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
     if frame.get("type") != "error":
         return reply
     return json.dumps({**frame, "message_id": message_id})
+
+
+#: Forms whose text the window keeps until the engine has taken it (TD-5537).
+_FORMS = frozenset(
+    {
+        "save_job",
+        "save_job_template",
+        "set_api_key",
+        "set_credential",
+        "set_email_notify",
+        "set_mcp_secret",
+        "set_mcp_server",
+        "set_spend_cap",
+        "set_tier_context_window",
+        "set_tier_slug",
+    }
+)
+
+
+def _name_form(reply: str | None, kind: str) -> str | None:
+    """*reply* to a form, naming the form when it is a refusal (TD-5537).
+
+    One place, as in ``_name_refused``: every refusal, a policy's included,
+    must reach the form that is waiting for it.
+    """
+    if reply is None:
+        return None
+    frame = json.loads(reply)
+    if frame.get("type") != "error" or frame.get("in_reply_to"):
+        return reply
+    return json.dumps({**frame, "in_reply_to": kind})
+
+
+def _refused_value(error: ConfigError) -> str:
+    """A refused setting, naming the field at fault when the error does."""
+    return build_error("bad_request", str(error), fields=_at_fault(error))
+
+
+def _at_fault(error: ConfigError) -> dict[str, str] | None:
+    return {error.field: sentence(str(error))} if error.field else None
 
 
 def _name_log_hosts(config: ModelConfig) -> None:
@@ -2540,10 +2582,12 @@ class Daemon:
             return build_error("bad_request", str(e))
         reserve = target.config.max_output_tokens
         if window <= reserve * 2:
-            return build_error(
-                "bad_request",
-                f"A {window}-token window leaves too little room: this role keeps "
-                f"{reserve} tokens for its reply. Use more than {reserve * 2}.",
+            return _refused_value(
+                ConfigError(
+                    f"A {window}-token window leaves too little room: this role keeps "
+                    f"{reserve} tokens for its reply. Use more than {reserve * 2}.",
+                    "context_window",
+                )
             )
         try:
             save_tier_values(preset, tier, {"context_window": window}, path=self.config_path)
@@ -2622,8 +2666,11 @@ class Daemon:
             try:
                 CredentialConfig(name=catalog_name, base_url=requested or None)
             except ValidationError as e:
-                detail = e.errors()[0]["msg"] if e.errors() else "invalid credential base_url"
-                raise ConfigError(str(detail)) from e
+                if "name" in (reasons := field_reasons(e)):
+                    raise ConfigError(reasons["name"], "name") from e
+                raise ConfigError(
+                    "The host must be a web address, such as http://127.0.0.1:8000/v1.", "base_url"
+                ) from e
             return requested.strip()
         if cred_id not in self.config.credentials and is_openrouter_family(cred_id):
             default = self.config.credentials.get(DEFAULT_CREDENTIAL_ID)
@@ -4964,7 +5011,9 @@ class Daemon:
             # Name what was refused when the frame says, so a window waiting
             # on its message (line comments, TD-5132) is not left waiting.
             kind, comment_ids = _refused_frame(raw)
-            return build_error(e.code, e.message, in_reply_to=kind, comment_ids=comment_ids)
+            return build_error(
+                e.code, e.message, in_reply_to=kind, comment_ids=comment_ids, fields=e.fields
+            )
 
         # A chat used before the background revive reached it is revived
         # now, alone; nothing else waits for the rest.
@@ -4985,7 +5034,8 @@ class Daemon:
                         session_id=msg.session_id, message_id=msg.message_id
                     ).model_dump_json()
                 return _name_refused(await self._dispatch_parsed(msg, _connection), msg.message_id)
-        return await self._dispatch_parsed(msg, _connection)
+        reply = await self._dispatch_parsed(msg, _connection)
+        return _name_form(reply, msg.type) if msg.type in _FORMS else reply
 
     async def _dispatch_parsed(self, msg: ClientMessageT, _connection: Any) -> str | None:
         """Route one parsed message whose session is revived (TD-5508 split it off)."""
@@ -5571,7 +5621,7 @@ class Daemon:
             except UntrustedConfigError as e:
                 return build_error("workspace_config_untrusted", str(e), session_id=found.id)
             except ConfigError as e:
-                return build_error("bad_request", str(e), session_id=found.id)
+                return build_error("bad_request", str(e), session_id=found.id, fields=_at_fault(e))
             await self._follow_project_config(found)
             if not after.applies:
                 # The budget made a refused section valid and exposed
@@ -6311,9 +6361,12 @@ class Daemon:
                 # TD-1105: unlock guidance, not raw `security` stderr.
                 return build_error("keychain_locked", str(e))
             except (KeychainError, NotImplementedError) as e:
-                return build_error("key_store_failed", f"Could not store the API key: {e}")
+                at_fault = {"api_key": str(e)} if isinstance(e, KeychainValueError) else None
+                return build_error(
+                    "key_store_failed", f"Could not store the API key: {e}", fields=at_fault
+                )
             except ConfigError as e:
-                return build_error("bad_request", str(e))
+                return _refused_value(e)
             # Never log the key; the ack is a refreshed setup_state.
             self._invalidate_stored_probe()
             log.info(
@@ -6379,7 +6432,7 @@ class Daemon:
             try:
                 self._upsert_credential_name(msg.credential, msg.name, msg.base_url)
             except ConfigError as e:
-                return build_error("bad_request", str(e))
+                return _refused_value(e)
             self._invalidate_stored_probe()
             await self._note_phone_change(MODELS_AND_KEYS, f"changed the API key '{msg.name}'.")
             return (await self._setup_state_event()).model_dump_json()
@@ -6586,7 +6639,7 @@ class Daemon:
             try:
                 save_tier_slug(msg.preset, msg.tier, msg.slug, self.config_path)
             except ConfigError as e:
-                return build_error("bad_request", str(e))
+                return _refused_value(e)
             # Reload so the edit takes effect on new sessions without a
             # restart. Existing sessions keep the slug they opened with, the
             # same contract set_preset holds them to.
@@ -6663,8 +6716,10 @@ class Daemon:
                     headers=dict(prior.headers) if prior and kept else {},
                 )
                 save_mcp_server(msg.id, spec, self.config_path)
-            except (ConfigError, ValidationError) as e:
-                return build_error("bad_request", str(e))
+            except ConfigError as e:
+                return _refused_value(e)
+            except ValidationError as e:
+                return build_error("bad_request", all_reasons(e), fields=field_reasons(e))
             if prior is not None and not kept:
                 await forget_server_secrets(msg.id, prior)
                 self._invalidate_stored_probe()
@@ -8953,7 +9008,7 @@ class Daemon:
         try:
             job = await asyncio.to_thread(self._save_job_record, msg, proposer)
         except JobValidationError as exc:
-            return build_error("job_invalid", str(exc))
+            return build_error("job_invalid", str(exc), fields=exc.fields)
         if proposer is not None and msg.proposal_id is not None:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
         if not (msg.id is not None and msg.paused is True):
@@ -9000,7 +9055,7 @@ class Daemon:
             # as internal_error and the pane never heard why.
             return build_error(exc.code, exc.message)
         except JobValidationError as exc:
-            return build_error("template_invalid", str(exc))
+            return build_error("template_invalid", str(exc), fields=exc.fields)
         return _job_templates_event(views)
 
     async def _handle_delete_job_template(self, msg: DeleteJobTemplate) -> str:
@@ -9126,7 +9181,7 @@ class Daemon:
                 in_reply_to=msg.type,
             )
         except ConfigError as e:
-            return build_error("bad_request", str(e), in_reply_to=msg.type)
+            return build_error("bad_request", str(e), in_reply_to=msg.type, fields=_at_fault(e))
         finally:
             self._invalidate_stored_probe()
         try:
@@ -9230,7 +9285,7 @@ class Daemon:
         try:
             await apply_email_notify(self.config, msg, self.config_path)
         except EmailNotifyError as exc:
-            return build_error("bad_request", f"{exc.error_class}: {exc.message}")
+            return build_error("bad_request", exc.message, fields=exc.fields)
         return (await self._setup_state_event()).model_dump_json()
 
     async def _handle_config_editor(
@@ -9512,7 +9567,7 @@ class Daemon:
             try:
                 require_calendar_file(job.skip_calendar)
             except CalendarPathError as exc:
-                raise JobValidationError(str(exc)) from None
+                raise JobValidationError.about("skip_calendar", str(exc)) from None
         require_chain(list_jobs(self.data_dir), job)
         if proposer is not None:
             job = job.model_copy(update={"origin": "agent", "origin_session_id": proposer.id})

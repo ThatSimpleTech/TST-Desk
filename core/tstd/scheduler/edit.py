@@ -24,9 +24,10 @@ from .models import (
     DeliverTo,
     Job,
     JobValidationError,
-    describe_validation_error,
+    drop_field_name,
     normalize_next_run,
     normalize_workspace,
+    refused_job,
 )
 from .pin import require_known_preset
 from .workspace import require_folder, resolve_workspace_name
@@ -113,7 +114,7 @@ def apply_job_edit(
     # That is not "the edit deleted the schedule".
     spending = retries_off and not cadence_changed and not next_changed and existing.cadence is None
     if new_cadence is None and new_next is None and _had_schedule(existing) and not spending:
-        raise JobValidationError(_SCHEDULE_REQUIRED)
+        raise JobValidationError(_SCHEDULE_REQUIRED, {"cadence": f"{_SCHEDULE_REQUIRED}."})
     try:
         job = Job(
             id=existing.id,
@@ -158,7 +159,7 @@ def apply_job_edit(
             parked_started_at=existing.parked_started_at,
         )
     except ValidationError as exc:
-        raise JobValidationError(describe_validation_error(exc)) from exc
+        raise refused_job(exc) from exc
     # Existence is checked only when this edit names a different file.
     # Pause omits the path, and an unchanged path whose file was deleted
     # must still save. The run treats a missing file as unreadable.
@@ -171,7 +172,7 @@ def apply_job_edit(
         try:
             require_calendar_file(job.skip_calendar)
         except CalendarPathError as exc:
-            raise JobValidationError(str(exc)) from None
+            raise JobValidationError.about("skip_calendar", str(exc)) from None
     # Only a name the client just sent. Resending a stale name fails here;
     # omitting it (Pause) keeps a pin whose preset has left the catalog.
     if preset is not None and preset.strip():
@@ -261,15 +262,8 @@ def _workspace_for_edit(existing: Job, raw: str | None, known: Iterable[str]) ->
         # sentence once it wears the "Workspace:" label.
         normalized = normalize_workspace(resolved)
     except JobValidationError as exc:
-        raise JobValidationError(_label_workspace(str(exc))) from exc
+        raise JobValidationError.about("workspace", drop_field_name(str(exc), "workspace")) from exc
     if normalized == existing.workspace:
         return existing.workspace
     require_folder(normalized)
     return normalized
-
-
-def _label_workspace(message: str) -> str:
-    """Prefix a workspace failure the way ``describe_validation_error`` does."""
-    if message.lower().startswith("workspace "):
-        message = message[len("workspace ") :]
-    return f"Workspace: {message}"

@@ -42,11 +42,17 @@ _PUBLIC_LIMIT = 300
 
 
 class EmailNotifyError(Exception):
-    """A send that did not happen. ``message`` is safe to show and store."""
+    """A send that did not happen. ``message`` is safe to show and store.
 
-    def __init__(self, error_class: str, message: str) -> None:
+    ``fields`` says which settings were refused and why (TD-5537).
+    """
+
+    def __init__(
+        self, error_class: str, message: str, fields: dict[str, str] | None = None
+    ) -> None:
         self.error_class = error_class
         self.message = message
+        self.fields = fields
         super().__init__(f"{error_class}: {message}")
 
 

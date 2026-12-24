@@ -380,7 +380,7 @@ def save_spend_cap(workspace: str | Path, amount: float | None) -> None:
     write, same as ``save_policy``.
     """
     if amount is not None and amount < 0:
-        raise ConfigError("spend_usd must be >= 0")
+        raise ConfigError("The budget must be 0 or more.", "spend_usd")
     path = workspace_config_path(workspace)
     existing: dict[str, Any] = {}
     if path.exists():

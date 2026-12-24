@@ -221,7 +221,9 @@ def save_tier_slug(preset: str, tier: str, slug: str, path: Path | None = None) 
     """
     cleaned = slug.strip()
     if not cleaned:
-        raise ConfigError("A model slug cannot be blank; remove the key to fall back to discovery")
+        raise ConfigError(
+            "A model slug cannot be blank; remove the key to fall back to discovery", "slug"
+        )
 
     config_path = ensure_user_config(path)
     config = load_config(config_path)
@@ -340,9 +342,9 @@ def save_credential(
     if cleaned_id in RESERVED_CREDENTIAL_IDS:
         raise ConfigError(f"credential id {cleaned_id!r} is reserved for another keychain account")
     if not cleaned_name:
-        raise ConfigError("A credential name cannot be blank")
+        raise ConfigError("The name can't be blank.", "name")
     if len(cleaned_name) > 40:
-        raise ConfigError("A credential name cannot be longer than 40 characters")
+        raise ConfigError("Use at most 40 characters.", "name")
 
     config_path = ensure_user_config(path)
     old_text = config_path.read_text(encoding="utf-8")
@@ -568,13 +570,20 @@ def _assert_mcp_http_url(url: str, *, allow_remote: bool = False) -> None:
     """
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.netloc:
-        raise ConfigError("MCP url must be an http(s) endpoint")
+        raise ConfigError(
+            "The URL must start with http:// or https://, such as http://127.0.0.1:3000/mcp.",
+            "url",
+        )
     if is_loopback_url(url):
         return
     if not allow_remote:
-        raise ConfigError("MCP url must be loopback; off-box destinations need allow_remote: true")
+        raise ConfigError(
+            "This URL is on another computer. Use Import to add it, or set "
+            "allow_remote: true for it in config.yaml.",
+            "url",
+        )
     if parts.scheme != "https":
-        raise ConfigError("an off-box MCP url must be https")
+        raise ConfigError("A URL on another computer must start with https://.", "url")
 
 
 def _mcp_server_lines(server_id: str, spec: McpServerConfig) -> list[str]:
@@ -650,7 +659,9 @@ def save_mcp_server(server_id: str, spec: McpServerConfig, path: Path | None = N
     cleaned_id = server_id.strip()
     if not CREDENTIAL_ID_RE.match(cleaned_id):
         raise ConfigError(
-            f"mcp server id {cleaned_id!r} must be a lowercase slug [a-z][a-z0-9-]{{0,31}}"
+            f'The id "{cleaned_id}" can\'t be used. Use lowercase letters, numbers and dashes, '
+            "starting with a letter, such as my-notes.",
+            "id",
         )
     if spec.transport == "http" and spec.url:
         _assert_mcp_http_url(spec.url, allow_remote=spec.allow_remote)

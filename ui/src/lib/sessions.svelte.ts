@@ -515,6 +515,7 @@ export function boundTurn(): BoundTurn {
 
 /** New-session action: a fresh session in the attached session's workspace.
  *  Focus moves when the daemon's reply (its first session_state) lands.
+ *  The window returns to Home, so the chat is what you see from any page.
  *
  *  With nothing bound (TD-1711: auto-bind refuses terminal sessions, so a
  *  restart can leave the app unbound) the newest listed session is the
@@ -547,6 +548,7 @@ export function newSession(preset?: string): boolean {
 			: ({ type: "new_session", session_id: anchor, preset } as const);
 	if (!sendToDaemon(message)) return false;
 	setPendingNew(anchor);
+	showHome();
 	return true;
 }
 

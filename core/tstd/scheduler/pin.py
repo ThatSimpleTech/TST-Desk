@@ -120,7 +120,7 @@ def require_known_preset(name: str | None, catalog: Mapping[str, object]) -> Non
     # Lazy: this module is imported by models, which defines the error.
     from .models import JobValidationError
 
-    raise JobValidationError(f"Preset: '{name}' is not in the catalog")
+    raise JobValidationError.about("preset", f"'{name}' is not in the catalog")
 
 
 def pin_failure_summary(

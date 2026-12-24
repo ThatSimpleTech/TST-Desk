@@ -14,16 +14,20 @@ from datetime import datetime
 from pathlib import Path
 from typing import cast
 
+from ..form_refusal import sentence
 from .grace import GraceError, parse_grace
 from .limit import MaxRunError, parse_max_run
 from .models import (
+    EMAIL_REQUIRED,
     DeliverTo,
     JobError,
     JobValidationError,
+    naming,
     normalize_cadence,
     normalize_email_address,
     normalize_next_run,
     normalize_workspace,
+    refused_schedule,
     reject_secrets,
 )
 from .pin import EngineKind, normalize_engine, normalize_preset, require_known_preset
@@ -41,7 +45,7 @@ _TOMORROW = re.compile(
     re.IGNORECASE,
 )
 _DELIVER = ("window", "slack", "ntfy", "email")
-_RULE_HINT = "next_run must be an ISO-8601 datetime or 'tomorrow at 9:00'"
+_RULE_HINT = "next_run must be a date and time, such as 2026-12-25 09:00, or tomorrow at 9:00"
 
 
 class TemplateError(JobError):
@@ -150,52 +154,55 @@ def validate_template(
     """Turn a draft into a row, or raise ``JobValidationError``."""
     name = " ".join(draft.name.split())
     if name == "":
-        raise JobValidationError("name is required")
+        raise JobValidationError("name is required", {"name": "Give the template a name."})
     if len(name) > _NAME_MAX:
-        raise JobValidationError("name must be 80 characters or fewer")
+        raise JobValidationError(
+            "name must be 80 characters or fewer", {"name": "Use at most 80 characters."}
+        )
     reject_secrets(name, "name")
     instruction = draft.instruction.strip()
     if instruction:
         reject_secrets(instruction, "instruction")
     cadence_text = " ".join(draft.cadence.split()) if draft.cadence else ""
     next_text = " ".join(draft.next_run.split()) if draft.next_run else ""
-    if cadence_text and next_text:
-        raise JobValidationError("provide cadence or next_run, not both")
-    if not cadence_text and not next_text:
-        raise JobValidationError("missing cadence or next_run")
+    if refused := refused_schedule(bool(cadence_text), bool(next_text)):
+        both = "provide cadence or next_run, not both"
+        raise JobValidationError(both if cadence_text else "missing cadence or next_run", refused)
     cadence: str | None = None
     next_run: str | None = None
     if cadence_text:
         reject_secrets(cadence_text, "cadence")
-        normalize_cadence(cadence_text)
+        with naming("cadence"):
+            normalize_cadence(cadence_text)
         cadence = cadence_text
     else:
-        next_run = normalize_rule(next_text)
+        with naming("next_run"):
+            next_run = normalize_rule(next_text)
     deliver = draft.deliver_to or "window"
     if deliver not in _DELIVER:
-        raise JobValidationError("deliver_to must be window, slack, ntfy, or email")
+        raise JobValidationError.about("deliver_to", "must be window, slack, ntfy, or email")
     try:
         email_to = normalize_email_address(draft.email_to)
     except ValueError as exc:
-        raise JobValidationError(f"Email address: {exc}") from None
+        raise JobValidationError.about("email_to", str(exc)) from None
     if deliver == "email" and email_to is None:
-        raise JobValidationError("email address is required")
+        raise JobValidationError(EMAIL_REQUIRED, {"email_to": sentence(EMAIL_REQUIRED)})
     try:
         grace = parse_grace(draft.grace)
     except GraceError as exc:
-        raise JobValidationError(f"If late: {exc}") from None
+        raise JobValidationError.about("grace", str(exc)) from None
     try:
         retries = parse_retries(draft.retries)
     except RetryError as exc:
-        raise JobValidationError(f"Retries: {exc}") from None
+        raise JobValidationError.about("retries", str(exc)) from None
     try:
         delay = parse_retry_delay(draft.retry_delay)
     except RetryError as exc:
-        raise JobValidationError(f"Retry delay: {exc}") from None
+        raise JobValidationError.about("retry_delay", str(exc)) from None
     try:
         max_run = parse_max_run(draft.max_run)
     except MaxRunError as exc:
-        raise JobValidationError(f"Max run: {exc}") from None
+        raise JobValidationError.about("max_run", str(exc)) from None
     if retries > 0 and delay is None:
         delay = DEFAULT_RETRY_DELAY_SECONDS
     elif retries == 0:
@@ -203,7 +210,7 @@ def validate_template(
     try:
         preset = normalize_preset(draft.preset)
     except ValueError as exc:
-        raise JobValidationError(f"Preset: {exc}") from None
+        raise JobValidationError.about("preset", str(exc)) from None
     # Load does not pass a catalog. A preset removed later must still list,
     # or the user could not see the template to replace it.
     if catalog is not None:
@@ -211,8 +218,9 @@ def validate_template(
     try:
         engine = normalize_engine(draft.engine)
     except ValueError as exc:
-        raise JobValidationError(f"Engine: {exc}") from None
-    workspace = _workspace(draft.workspace, known_workspaces)
+        raise JobValidationError.about("engine", str(exc)) from None
+    with naming("workspace"):
+        workspace = _workspace(draft.workspace, known_workspaces)
     if not valid_id(template_id):
         raise JobValidationError("id must be a single path segment")
     return TemplateView(

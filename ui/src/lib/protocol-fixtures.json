@@ -1905,7 +1905,8 @@
     "in_reply_to": null,
     "proposal_id": null,
     "comment_ids": null,
-    "message_id": null
+    "message_id": null,
+    "fields": null
   },
   "error_with_session": {
     "type": "error",
@@ -1917,7 +1918,8 @@
     "in_reply_to": null,
     "proposal_id": null,
     "comment_ids": null,
-    "message_id": null
+    "message_id": null,
+    "fields": null
   },
   "error_message_id": {
     "type": "error",
@@ -1929,7 +1931,8 @@
     "in_reply_to": "user_message",
     "proposal_id": null,
     "comment_ids": null,
-    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13"
+    "message_id": "3f2b8c1e-6a4d-4f7b-9c2e-1d5a7b9e0f13",
+    "fields": null
   },
   "shell_output": {
     "type": "shell_output",

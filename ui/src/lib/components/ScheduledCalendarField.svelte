@@ -3,7 +3,8 @@
 	// the draft store owns the path and the match list. Create omits blanks.
 	// Save always sends them, including "" to clear. The dialog is the native
 	// file picker, opened only when Browse is clicked.
-	import { scheduled, setDraftField } from '../scheduled.svelte.js';
+	import { refusedJobField, scheduled, setDraftField } from '../scheduled.svelte.js';
+	import ScheduledFieldError from './ScheduledFieldError.svelte';
 
 	async function browse(): Promise<void> {
 		const { open } = await import('@tauri-apps/plugin-dialog');
@@ -24,6 +25,7 @@
 		<span>Skip days in calendar</span>
 		<span class="row">
 			<input
+				{...refusedJobField('skip_calendar')}
 				type="text"
 				value={scheduled.draft.skip_calendar}
 				oninput={(e) => setDraftField('skip_calendar', e.currentTarget.value)}
@@ -32,9 +34,11 @@
 			<button class="action" type="button" onclick={browse}>Browse…</button>
 		</span>
 	</label>
+	<ScheduledFieldError name="skip_calendar" />
 	<label class="field">
 		<span>Only events matching</span>
 		<input
+			{...refusedJobField('skip_match')}
 			type="text"
 			value={scheduled.draft.skip_match}
 			oninput={(e) => setDraftField('skip_match', e.currentTarget.value)}
@@ -42,6 +46,7 @@
 		/>
 		<span class="hint">Blank skips any event.</span>
 	</label>
+	<ScheduledFieldError name="skip_match" />
 </div>
 
 <style>

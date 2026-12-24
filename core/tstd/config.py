@@ -2087,6 +2087,17 @@ class LoopConfig(BaseModel):
     goal_check: GoalCheckMode = "per_item"
     review_rounds: int = Field(default=DEFAULT_REVIEW_ROUNDS, ge=0)
 
+    @field_validator("enforcement", mode="before")
+    @classmethod
+    def _yaml_off(cls, v: Any) -> Any:
+        # YAML reads a bare ``off`` as a boolean (TD-5537). A bare ``on``
+        # names none of the modes, so it is refused with the words to write.
+        if v is True:
+            raise ValueError(
+                "YAML reads a bare on, yes or true as true; write enforce, remind or end_check"
+            )
+        return "off" if v is False else v
+
 
 class ToolsConfig(BaseModel):
     """Which tools every request carries (TD-5483).
@@ -2437,7 +2448,15 @@ class ModelConfig(BaseModel):
 
 
 class ConfigError(Exception):
-    """Raised when the model configuration is invalid or missing."""
+    """Raised when the model configuration is invalid or missing.
+
+    ``field`` is the form field at fault, when a person typed the value and
+    the words are about that one field (TD-5537).
+    """
+
+    def __init__(self, message: str, field: str | None = None) -> None:
+        super().__init__(message)
+        self.field = field
 
 
 NO_MODEL_MESSAGE = "No model is set up yet"

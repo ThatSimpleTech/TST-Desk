@@ -140,7 +140,7 @@ import {
 import { railFunctions } from "./rail";
 import { machines, resetMachines } from "./machines.svelte.js";
 import { NEW_SESSION_REPLY_MS } from "./pending-new-session";
-import { projects, resetProjects, showArtifacts, showProjects, showScheduled } from "./projects.svelte.js";
+import { projects, resetProjects, showArtifacts, showCode, showProjects, showScheduled } from "./projects.svelte.js";
 
 // ── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -467,6 +467,25 @@ describe("new session", () => {
     expect(mocks.focuses).toEqual([{ id: "fresh-id", state: "running", workspacePath: "/ws/proj" }]);
     // …and the list refreshes so the new row appears promptly.
     expect(sentTypes()).toEqual(["new_session", "list_sessions"]);
+  });
+
+  // SCHEDVOICE-07: the chat was made and the page stayed where it was.
+  it.each([
+    ["Scheduled", showScheduled],
+    ["Projects", showProjects],
+    ["Artifacts", showArtifacts],
+    ["Code", showCode],
+  ])("shows the new chat when pressed on %s", (_page, show) => {
+    show();
+    expect(newSession()).toBe(true);
+    expect(projects.surface).toBe("home");
+  });
+
+  it("stays on the page when nothing was sent", () => {
+    showScheduled();
+    mocks.sendResult = false;
+    expect(newSession()).toBe(false);
+    expect(projects.surface).toBe("scheduled");
   });
 
   it("does not treat the anchor's own transitions as the new session", () => {

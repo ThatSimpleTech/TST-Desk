@@ -99,7 +99,7 @@ class TestPersist:
     def test_http_non_loopback_refused_file_unchanged(self, tmp_path: Path) -> None:
         path = _user_config(tmp_path)
         before = path.read_text(encoding="utf-8")
-        with pytest.raises(ConfigError, match="loopback"):
+        with pytest.raises(ConfigError, match="on another computer"):
             save_mcp_server("remote", _http("https://example.invalid/mcp"), path)
         assert path.read_text(encoding="utf-8") == before
         assert "example.invalid" not in before
@@ -247,7 +247,7 @@ class TestDaemonAck:
             },
         )
         assert reply["type"] == "error"
-        assert "loopback" in json.dumps(reply)
+        assert "on another computer" in json.dumps(reply)
         assert user_path.read_bytes() == user_before
         assert daemon.config_path.read_bytes() == data_before
 

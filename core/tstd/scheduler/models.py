@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Annotated, Literal, cast, get_args
@@ -24,6 +26,7 @@ from pydantic import (
     model_validator,
 )
 
+from ..form_refusal import sentence
 from ..logging import redact_secrets
 from ..protocol import TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match
@@ -90,6 +93,10 @@ _FIELD_LABELS = {
     "skip_calendar": "Skip calendar",
     "skip_match": "Only events matching",
 }
+#: Checks across fields, whose errors name no field, and the field to say it at.
+EMAIL_REQUIRED = "email address is required"
+_NO_SCHEDULE = "cadence or next_run is required"
+_WHOLE_JOB_FIELDS = {EMAIL_REQUIRED: "email_to", _NO_SCHEDULE: "cadence"}
 _UNITS = {
     "minute": "minute",
     "minutes": "minute",
@@ -105,7 +112,31 @@ class JobError(Exception):
 
 
 class JobValidationError(JobError, ValueError):
-    """Draft or job failed validation. Nothing was persisted."""
+    """Draft or job failed validation. Nothing was persisted.
+
+    ``fields`` has the reason for each form field at fault (TD-5537). The
+    message is the same in one line, for whoever shows no form.
+    """
+
+    def __init__(self, message: str, fields: dict[str, str] | None = None) -> None:
+        super().__init__(message)
+        self.fields = fields or {}
+
+    @classmethod
+    def about(cls, field: str, words: str) -> JobValidationError:
+        """*words* about one field; the line starts with the field's label."""
+        return cls(f"{_FIELD_LABELS[field]}: {words}", {field: sentence(words)})
+
+
+@contextmanager
+def naming(field: str) -> Iterator[None]:
+    """Say a refusal raised in here is about *field*, unless it already names one."""
+    try:
+        yield
+    except JobValidationError as exc:
+        if not exc.fields:
+            exc.fields = {field: sentence(drop_field_name(str(exc), field))}
+        raise
 
 
 class JobDraft(BaseModel):
@@ -433,7 +464,7 @@ class Job(BaseModel):
         this only widens what may be *loaded*, never what may be made.
         """
         if self.cadence is None and self.next_run is None and self.last_run is None:
-            raise ValueError("cadence or next_run is required")
+            raise ValueError(_NO_SCHEDULE)
         # The default delay depends on the count, so it cannot live on the
         # delay field alone. A count of 0 stores no delay: the number would
         # not be used, and a later edit that turns retries on names its own.
@@ -445,7 +476,7 @@ class Job(BaseModel):
         if delay != self.retry_delay:
             self.retry_delay = delay
         if self.deliver_to == "email" and not self.email_to:
-            raise ValueError("email address is required")
+            raise ValueError(EMAIL_REQUIRED)
         return self
 
 
@@ -546,11 +577,23 @@ def describe_validation_error(exc: ValidationError) -> str:
         message = error["msg"].removeprefix("Value error, ")
         field = str(error["loc"][0]) if error["loc"] else ""
         label = _FIELD_LABELS.get(field, field.replace("_", " ").capitalize())
-        parts.append(f"{label}: {_drop_field_name(message, field)}" if label else message)
+        parts.append(f"{label}: {drop_field_name(message, field)}" if label else message)
     return "; ".join(parts)
 
 
-def _drop_field_name(message: str, field: str) -> str:
+def refused_job(exc: ValidationError) -> JobValidationError:
+    """*exc* as the error a save reports: one line, and the words by field."""
+    fields: dict[str, str] = {}
+    for error in exc.errors():
+        message = error["msg"].removeprefix("Value error, ")
+        # A check across fields has no location; its words are about one all the same.
+        field = str(error["loc"][0]) if error["loc"] else _WHOLE_JOB_FIELDS.get(message)
+        if field is not None:
+            fields.setdefault(field, sentence(drop_field_name(message, field)))
+    return JobValidationError(describe_validation_error(exc), fields)
+
+
+def drop_field_name(message: str, field: str) -> str:
     """Validators name their own field ("cadence not understood"); after the
     label that reads twice, so the repeat goes."""
     for name in (field, field.replace("_", " ")):
@@ -600,29 +643,39 @@ def normalize_next_run(raw: str) -> str:
     try:
         when = datetime.fromisoformat(text)
     except ValueError as exc:
-        raise JobValidationError("next_run must be an ISO-8601 datetime") from exc
+        raise JobValidationError(
+            "next_run must be a date and time, such as 2026-12-25 09:00"
+        ) from exc
     if when.tzinfo is None:
         when = when.replace(tzinfo=UTC)
     return when.isoformat()
 
 
+def refused_schedule(has_cadence: bool, has_next: bool) -> dict[str, str]:
+    """Why a form without exactly one of the two is refused, by field."""
+    if has_cadence and has_next:
+        both = "Fill in Cadence or Next run, not both."
+        return {"cadence": both, "next_run": both}
+    return {} if has_cadence or has_next else {"cadence": "Fill in Cadence or Next run."}
+
+
 def validate_draft(draft: JobDraft) -> Job:
     """Turn an editable draft into a Job. Does not persist."""
-    missing: list[str] = []
+    refused: dict[str, str] = {}
     if not (draft.workspace and draft.workspace.strip()):
-        missing.append("workspace")
+        refused["workspace"] = "Choose a folder."
     if not (draft.instruction and draft.instruction.strip()):
-        missing.append("instruction")
+        refused["instruction"] = "Write what the job should do."
     if draft.deliver_to is None:
-        missing.append("deliver_to")
+        refused["deliver_to"] = "Choose where to send the result."
     has_cadence = bool(draft.cadence and draft.cadence.strip())
     has_next = bool(draft.next_run and draft.next_run.strip())
+    refused |= refused_schedule(has_cadence, has_next)
     if has_cadence and has_next:
-        raise JobValidationError("provide cadence or next_run, not both")
-    if not has_cadence and not has_next:
-        missing.append("cadence or next_run")
-    if missing:
-        raise JobValidationError("missing " + ", ".join(missing))
+        raise JobValidationError("provide cadence or next_run, not both", refused)
+    if refused:
+        named = ["cadence or next_run" if name == "cadence" else name for name in refused]
+        raise JobValidationError("missing " + ", ".join(named), refused)
     try:
         return Job(
             id=draft.id or str(uuid.uuid4()),
@@ -649,4 +702,4 @@ def validate_draft(draft: JobDraft) -> Job:
             skip_match=draft.skip_match,
         )
     except ValidationError as exc:
-        raise JobValidationError(describe_validation_error(exc)) from exc
+        raise refused_job(exc) from exc

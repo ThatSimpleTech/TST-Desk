@@ -25,6 +25,7 @@
 		finish,
 	} from '../onboarding.svelte.js';
 	import { MODELS_DOC_URL, openDoc } from '../docs-links';
+	import { refusedAttrs } from '../field-error';
 	import LocalServerScan from './LocalServerScan.svelte';
 	import ModelWindow from './ModelWindow.svelte';
 
@@ -52,6 +53,17 @@
 		void tick().then(() => document.querySelector<HTMLElement>(".wizard-overlay .step-title")?.focus());
 	});
 	const form = $derived(onboarding.model);
+
+	// A failed check says why aloud and puts the person back on the field to
+	// correct (TD-5537); it used to be a line of text nothing announced.
+	const uid = $props.id();
+	const whyId = `${uid}-why`;
+	$effect(() => {
+		if (!form.listError && !form.addError) return;
+		void tick().then(() =>
+			document.querySelector<HTMLElement>('.wizard-overlay [aria-invalid="true"]')?.focus(),
+		);
+	});
 	const shown = $derived(
 		form.models.filter((m) => m.id.toLowerCase().includes(filter.trim().toLowerCase()))
 	);
@@ -118,15 +130,16 @@
 						<input
 							class="field-input"
 							type="url"
+							{...refusedAttrs(whyId, form.listError || undefined)}
 							autocomplete="off"
 							placeholder="https://api.example.com/v1"
 							bind:value={urlInput}
 						/>
 					</label>
 					{#if form.listing}
-						<p class="verdict verdict--pending">Loading models…</p>
+						<p class="verdict verdict--pending" role="status">Loading models…</p>
 					{:else if form.listError}
-						<p class="verdict verdict--bad">{form.listError}</p>
+						<p class="verdict verdict--bad" id={whyId} role="alert">{form.listError}</p>
 					{/if}
 					<LocalServerScan />
 					<div class="actions">
@@ -158,7 +171,7 @@
 								bind:value={manualSlug}
 							/>
 						</label>
-						<div class="actions">
+						<div class="actions actions--inline">
 							<button
 								class="btn btn--ghost"
 								type="button"
@@ -176,15 +189,16 @@
 						<input
 							class="field-input"
 							type="password"
+							{...refusedAttrs(whyId, form.listError || undefined)}
 							autocomplete="off"
 							placeholder="sk-…"
 							bind:value={form.apiKey}
 						/>
 					</label>
 					{#if form.listing}
-						<p class="verdict verdict--pending">Loading models…</p>
+						<p class="verdict verdict--pending" role="status">Loading models…</p>
 					{:else if form.listError}
-						<p class="verdict verdict--bad">{form.listError}</p>
+						<p class="verdict verdict--bad" id={whyId} role="alert">{form.listError}</p>
 					{/if}
 					<div class="actions">
 						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
@@ -206,7 +220,7 @@
 								bind:value={manualSlug}
 							/>
 						</label>
-						<div class="actions">
+						<div class="actions actions--inline">
 							<button
 								class="btn btn--ghost"
 								type="button"
@@ -271,7 +285,12 @@
 					</p>
 					<label class="field">
 						<span class="field-label">Label</span>
-						<input class="field-input field-input--text" maxlength="40" bind:value={labelInput} />
+						<input
+							class="field-input field-input--text"
+							maxlength="40"
+							{...refusedAttrs(whyId, form.addError || undefined)}
+							bind:value={labelInput}
+						/>
 					</label>
 					<label class="field">
 						<span class="field-label">Description (optional)</span>
@@ -283,7 +302,7 @@
 						/>
 					</label>
 					{#if form.addError}
-						<p class="verdict verdict--bad">{form.addError}</p>
+						<p class="verdict verdict--bad" id={whyId} role="alert">{form.addError}</p>
 					{/if}
 					<div class="actions">
 						<button class="btn btn--ghost" type="button" onclick={backModelStep}>Back</button>
@@ -300,12 +319,13 @@
 						Saved as <strong>{form.label}</strong>. Testing connection:
 					</p>
 					{#if form.testing}
-						<p class="verdict verdict--pending">Waiting for a reply…</p>
+						<p class="verdict verdict--pending" role="status">Waiting for a reply…</p>
 					{:else if form.test}
 						<p
 							class="verdict"
 							class:verdict--ok={form.test.ok}
 							class:verdict--bad={!form.test.ok}
+							role={form.test.ok ? 'status' : 'alert'}
 						>
 							{form.test.ok ? `It replied: “${form.test.reply}”` : form.test.detail}
 						</p>
@@ -378,6 +398,15 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-4);
+		/* In a short window the card scrolls, with a field reached by Tab kept
+		   clear of the buttons that stay at its bottom edge (TD-5537). */
+		max-height: calc(100dvh - var(--space-8));
+		overflow-y: auto;
+		scroll-padding-bottom: var(--space-16);
+	}
+
+	.wizard > :global(*) {
+		flex-shrink: 0;
 	}
 
 	.dots {
@@ -460,6 +489,20 @@
 		flex-wrap: wrap;
 		gap: var(--space-2);
 		justify-content: flex-end;
+		position: sticky;
+		/* A sticky row stops at the card's padding, which would let the text
+		   behind it show below the buttons. */
+		bottom: calc(-1 * var(--space-6));
+		background: var(--color-lifted);
+		/* Room under the buttons at the card's edge, taken back from the gap
+		   around them so a card that fits looks as it did. */
+		padding-block: var(--space-3);
+		margin-block: calc(-1 * var(--space-3));
+	}
+
+	/* A second row further down a step scrolls with its field. */
+	.actions--inline {
+		position: static;
 	}
 
 	.btn {
