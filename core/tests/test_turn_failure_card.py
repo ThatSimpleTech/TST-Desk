@@ -42,7 +42,15 @@ from tstd.protocol import (
     UserTurn,
     build_hello_ack,
 )
-from tstd.provider import ChatMessage, ProviderClient, RetryConfig
+from tstd.provider import (
+    NO_REPLY,
+    ChatCompletionRequest,
+    ChatMessage,
+    FunctionCall,
+    ProviderClient,
+    RetryConfig,
+    ToolCall,
+)
 from tstd.router import TierRouter
 from tstd.scheduler.runner import turn_outcome
 from tstd.session import QueuedUserMessage, Session, SessionRunner
@@ -52,6 +60,8 @@ from tstd.turn_seal import open_turn
 _SSE = {"content-type": "text/event-stream"}
 Reply = tuple[int, str]
 _E = TypeVar("_E", bound=DaemonEvent)
+#: What follows a turn that got no reply.
+TURN = ("assistant", "user")
 
 
 def _answer(text: str) -> Reply:
@@ -93,7 +103,7 @@ class _Server:
 
     def spoken(self, request: int) -> list[tuple[str, Any]]:
         """Request *request*'s messages without the system prompt."""
-        return [(m["role"], m["content"]) for m in self.asked[request] if m["role"] != "system"]
+        return [(m["role"], m.get("content")) for m in self.asked[request] if m["role"] != "system"]
 
 
 def _config(retries: int) -> ModelConfig:
@@ -157,19 +167,31 @@ async def test_a_refused_key_is_not_something_the_agent_said(tmp_path: Path) -> 
         await session.add_user_message("are you there?")
         await wait_for_turn(session, 2)
 
-    # What the model is told after a failure: both messages, no error, and in
-    # one message, since a strict chat template refuses two user messages in a row.
-    assert server.spoken(1) == [("user", "say hello\n\nare you there?")]
+    # What the model is told after a failure: both messages, and between them
+    # only that the first got no reply. The error itself is not in there.
+    assert server.spoken(1) == [
+        ("user", "say hello"),
+        ("assistant", NO_REPLY),
+        ("user", "are you there?"),
+    ]
     asked = [m.content for m in session.conversation if m.role == "user"]
     assert asked == ["say hello", "are you there?"]
 
 
 class _Alternating(_Server):
-    """A server whose chat template takes user and assistant in turn only."""
+    """A server whose chat template takes user and assistant in turn only.
+
+    As Mistral's templates count: a tool result and an assistant message with
+    tool calls are neither.
+    """
 
     def handle(self, request: httpx.Request) -> httpx.Response:
-        said = [m["role"] for m in json.loads(request.content)["messages"] if m["role"] != "system"]
-        if any(one == two == "user" for one, two in pairwise(said)):
+        said = [
+            m["role"]
+            for m in json.loads(request.content)["messages"]
+            if m["role"] in ("user", "assistant") and not m.get("tool_calls")
+        ]
+        if any(one == two for one, two in pairwise(said)):
             status, body = _refusal(400, "Conversation roles must alternate user/assistant/...")
             return httpx.Response(status, content=body)
         return super().handle(request)
@@ -182,6 +204,41 @@ async def test_a_strict_server_answers_again_after_a_failed_turn(tmp_path: Path)
             await session.add_user_message(text)
             await wait_for_turn(session, n)
         assert [turn.failed for turn in _of(session, TurnComplete)] == [True, False, False, False]
+
+
+async def test_a_strict_server_answers_again_after_a_turn_that_failed_at_work(
+    tmp_path: Path,
+) -> None:
+    # The turn had run a tool, so its last message is the tool's result.
+    server = _Alternating(_refusal(503, "loading model"), *[_answer("Hello.")] * 2)
+    call = ToolCall(id="c1", function=FunctionCall(name="fs_read", arguments="{}"))
+    before = [
+        ChatMessage(role="system", content="You help."),
+        ChatMessage(role="user", content="read it"),
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(role="tool", content="the file", tool_call_id="c1"),
+    ]
+    async with _loop(tmp_path, server, before=before) as session:
+        for n, text in enumerate(["one", "two", "three"], start=1):
+            await session.add_user_message(text)
+            await wait_for_turn(session, n)
+        assert [turn.failed for turn in _of(session, TurnComplete)] == [True, False, False]
+        assert [m.role for m in session.conversation].count("assistant") == 3
+    assert [role for role, _ in server.spoken(0)] == ["user", "assistant", "tool", *TURN]
+
+
+def test_only_a_turn_without_a_reply_is_closed() -> None:
+    call = ToolCall(id="c1", function=FunctionCall(name="fs_read", arguments="{}"))
+    messages = [
+        ChatMessage(role="user", content="read it"),
+        ChatMessage(role="assistant", tool_calls=[call]),
+        ChatMessage(role="tool", content="the file", tool_call_id="c1"),
+        # Typed while the turn ran: it joined that turn.
+        ChatMessage(role="user", content="and the other one", steer=True),
+        ChatMessage(role="assistant", content="Read both."),
+        ChatMessage(role="user", content="thanks"),
+    ]
+    assert ChatCompletionRequest(model="m", messages=messages).sent_messages() == messages
 
 
 async def test_a_missing_key_names_the_key_to_store(tmp_path: Path) -> None:

@@ -23515,10 +23515,13 @@ Each entry names the choice and the other option.
   the turn had done and leaves a "2/2" version of the message. An engine without `retry_turn`
   still gets the fork. The handshake says which it is (`retry_turn` in `hello_ack`), so a window
   or phone app newer than its engine knows before a button is pressed.
-- With no assistant line after a failure, the person's next message follows their last one. The
-  request joins them, for every model, as it already joins system messages; the stored chat keeps
-  them apart. Other option: a line in the agent's name such as "(no reply)", which the model would
-  read as its own words.
+- With no assistant line after a failure, the person's next message follows their last one, or a tool
+  result. The request puts "[This turn ended before a reply.]" between them, for every model; the
+  stored chat and the window have no such line. Other option: join the two messages. That was tried
+  first and does not reach a turn that failed after a tool step: Mistral's templates count neither
+  the call nor its result, so they still see two user messages in a row and refuse the chat for good.
+- What joins a running turn after a tool step (a message sent meanwhile, the open to-do list, an image
+  from a tool) is still refused by those templates, as before (TD-5548).
 - No button to the provider's own page. The config knows a key's name and server address, no page
   to add credit; the card says to add it with the provider.
 - `provider_retry` counts what the engine's retry settings allow, so the default says "of 6".

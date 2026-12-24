@@ -374,12 +374,32 @@ def _moved_images(parts: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{"type": "text", "text": TOOL_IMAGES_INTRO}, *parts]
 
 
+#: Stands where the reply of a turn that failed or was stopped would (TD-5530).
+NO_REPLY = "[This turn ended before a reply.]"
+
+
+def unanswered_turns_closed(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
+    """*messages* with :data:`NO_REPLY` after each earlier turn that got no reply.
+
+    Some chat templates (Gemma, Mistral) refuse two user messages in a row, and
+    then every request after it. Mistral's count neither tool results nor the
+    calls, so a turn that failed at work leaves two as well. Only the request
+    changes: the stored chat, and the window, have no such line.
+    """
+    out: list[ChatMessage] = []
+    for message in messages:
+        starts_a_turn = message.role == "user" and not message.steer
+        if starts_a_turn and out and out[-1].role in ("user", "tool"):
+            out.append(ChatMessage(role="assistant", content=NO_REPLY))
+        out.append(message)
+    return out
+
+
 def user_messages_joined(messages: Sequence[ChatMessage]) -> list[ChatMessage]:
     """User messages in a row as one, in order (TD-5530).
 
-    Some chat templates (Gemma, Mistral) refuse two in a row, and then every
-    request after it. A turn that failed or was stopped before any reply
-    leaves them. Only the request changes: the stored messages stay apart.
+    Those of one turn: a message sent before its first step, or a compaction
+    summary ahead of the next message. Only the request changes.
     """
     out: list[ChatMessage] = []
     for message in messages:
@@ -530,7 +550,8 @@ class ChatCompletionRequest:
     def sent_messages(self) -> list[ChatMessage]:
         """The messages as every API gets them: one system message at most, first,
         and never two user messages in a row."""
-        shown = tool_images_after_results(current_turn_reasoning(self.messages))
+        closed = unanswered_turns_closed(self.messages)
+        shown = tool_images_after_results(current_turn_reasoning(closed))
         return user_messages_joined(wire_messages(shown))
 
     @staticmethod
