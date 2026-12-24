@@ -113,7 +113,7 @@ class SessionRecord:
     # the field (revive then uses the configured defaults).
     effort: str | None = None
     # How the last turn ended when nobody has opened the chat since
-    # (TD-5523): "failed" or "cut_off", the marks a restart has to keep.
+    # (TD-5523): "failed", "cut_off" or "needs_you", the marks a restart has to keep.
     # None: nothing to tell.
     attention: str | None = None
     # Keys this build does not know, from a newer build (UPGRADE-01): kept

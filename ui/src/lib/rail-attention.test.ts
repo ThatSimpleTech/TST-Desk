@@ -101,7 +101,7 @@ describe("the list", () => {
     const groups = [...document.querySelectorAll(".list .group")].map((g) => g.getAttribute("aria-label"));
     expect(groups).toEqual(["Needs attention", "Recent"]);
     expect(titles(document.querySelector(TOP))).toEqual(["asks", "failed", "cut"]);
-    expect(words()).toEqual(["Awaiting approval", "Failed", "Cut off"]);
+    expect(words()).toEqual(["Waiting for you", "Failed", "Cut off"]);
     expect(document.querySelector(".show-all")?.textContent).toContain("25 more");
   });
 
@@ -117,7 +117,24 @@ describe("the list", () => {
     sessions.collapsed = true;
     flushSync();
     const dots = [...document.querySelectorAll(".mini")].slice(0, 4).map((b) => b.getAttribute("title"));
-    expect(dots).toEqual(["asks · Awaiting approval", "failed · Failed", "cut · Cut off", "new-29 · Finished"]);
+    expect(dots).toEqual(["asks · Waiting for you", "failed · Failed", "cut · Cut off", "new-29 · Done"]);
+  });
+});
+
+describe("a job that ended needing the person (TD-5521)", () => {
+  it("stands on top with its words, and never counts as waiting", async () => {
+    await show([summary("job", 0, { attention: "needs_you" }), ...CROWD.slice(3)]);
+    expect(titles(document.querySelector(TOP))).toEqual(["job"]);
+    expect(words()).toEqual(["Needs you"]);
+    expect(document.querySelector(".badge--attention")).toBeNull();
+  });
+
+  it("says in the hint what the list says, not that the chat is open", async () => {
+    await show([summary("job", 0, { attention: "needs_you" }), summary("quiet", 1)]);
+    const hints = [...document.querySelectorAll(".list [title]")].map((el) => el.getAttribute("title") ?? "");
+    expect(hints.some((hint) => hint.startsWith("job\n") && hint.endsWith("· Needs you"))).toBe(true);
+    expect(hints.some((hint) => hint.startsWith("quiet\n") && hint.endsWith("· Done"))).toBe(true);
+    expect(hints.some((hint) => hint.endsWith("· Running"))).toBe(false);
   });
 });
 
@@ -168,6 +185,7 @@ describe("the rules", () => {
     // The answer went out; the list that says so is still on its way.
     expect(rowAttention(row("a", { attention: "waiting" }))).toBeNull();
     expect(rowAttention(row("a", { attention: "failed" }))).toBe("failed");
+    expect(rowAttention(row("a", { attention: "needs_you" }))).toBe("needs_you");
     expect(rowAttention(row("a", { attention: "failed", archived: true }))).toBeNull();
     // A newer engine's reason on another computer.
     expect(rowAttention(row("a", { attention: "something_new" as SessionAttention }))).toBeNull();

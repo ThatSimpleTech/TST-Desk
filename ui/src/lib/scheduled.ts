@@ -5,8 +5,9 @@
 // verb with the job's id. Run now is `run_job`; the tick still owns the
 // schedule.
 
-import type { JobEntry, JobRunEntry, SaveJob } from "./protocol";
+import type { JobEntry, JobRunEntry, SaveJob, TurnOutcome } from "./protocol";
 import { durationPhrase, maxRunDraftValue } from "./scheduled-max-run";
+import { endingTitle } from "./turn-ending";
 
 export type DeliverTo = JobEntry["deliver_to"];
 
@@ -223,7 +224,7 @@ export function jobWhen(job: JobEntry, timeZone?: string): string {
 export function jobLastRun(job: JobEntry, timeZone?: string): string {
 	if (!job.last_run) return "Never run";
 	const when = formatLocal(job.last_run, timeZone);
-	return `${outcomeWord(job.last_status)} ${when}${deliverySuffix(job.last_delivery, job.last_delivery_error)}`;
+	return `${outcomeWord(job.last_status, job.last_outcome)} ${when}${deliverySuffix(job.last_delivery, job.last_delivery_error)}`;
 }
 
 /** Row status. An in-flight turn replaces the previous receipt until it lands. */
@@ -248,29 +249,39 @@ export function jobWaiting(job: JobEntry): boolean {
 	return job.last_status === "waiting";
 }
 
+/** True when the last fire ended with something left that needs the person (TD-5521). */
+export function jobNeedsYou(job: JobEntry): boolean {
+	return job.last_status === "ok" && job.last_outcome === "needs_you";
+}
+
 /** True when the last regular slot was blocked by a local calendar. */
 export function jobSkipped(job: JobEntry): boolean {
 	return job.last_status === "skipped";
 }
 
-function outcomeWord(status: JobEntry["last_status"] | JobRunEntry["status"]): string {
+function outcomeWord(
+	status: JobEntry["last_status"] | JobRunEntry["status"],
+	outcome?: TurnOutcome | null,
+): string {
 	if (status === "failed") return "Failed";
 	if (status === "missed") return "Missed";
 	if (status === "waiting") return "Waiting for approval";
 	if (status === "skipped") return "Skipped (calendar)";
-	return "Ran";
+	// "Ran" is all there is to say about a turn that was no job, and about a
+	// run from before the outcome was kept.
+	return outcome ? endingTitle({ outcome }) : "Ran";
 }
 
 /**
- * One history row: local time, Ran, Failed, Missed, Waiting for
- * approval, or Skipped (calendar), and "manual" only when the fire was
+ * One history row: local time, how its job ended (or Ran), Failed, Missed,
+ * Waiting for approval, or Skipped (calendar), and "manual" only when the fire was
  * Run now. A scheduled fire is the default, so naming it adds nothing.
  * Missed is a late slot. Waiting is an approval card. Skipped is a day
  * blocked on a local calendar. None of those is a failed turn.
  */
 export function jobRunLabel(run: JobRunEntry, timeZone?: string): string {
 	const when = formatLocal(run.started_at, timeZone);
-	const outcome = outcomeWord(run.status);
+	const outcome = outcomeWord(run.status, run.outcome);
 	const attempt = attemptSuffix(run);
 	let label: string;
 	if (run.trigger === "manual") label = `${outcome} ${when} · manual${attempt}`;

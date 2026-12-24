@@ -21,9 +21,10 @@ from ..config import ModelConfig
 from ..data_writes import write_off_loop
 from ..local_time import sent_now
 from ..logging import get_logger
-from ..protocol import TurnComplete, UserTurn
+from ..protocol import TurnComplete, TurnOutcome, UserTurn
 from ..reply_retry import shown_deltas
 from ..session import QueuedUserMessage, Session
+from ..turn_outcome import ending_of
 from .calendar import begin_tick, consider_calendar, note_unreadable, skip_for_calendar
 from .email_delivery import deliver_job, final_assistant_text
 from .history import JobRun, append_run
@@ -83,6 +84,9 @@ class TurnResult:
     # that returned a string, and on a turn that produced no assistant
     # text. Email uses this; the receipt stays ``summary``.
     report: str | None = None
+    # How the job ended, as its ``turn_complete`` says (TD-5521). None when
+    # the turn was no job.
+    outcome: TurnOutcome | None = None
 
 
 TurnFn = Callable[[Path, str], Awaitable["str | TurnResult"]]
@@ -355,6 +359,7 @@ async def run_manual_job(
         result.summary,
         now,
         body=result.report,
+        outcome=result.outcome,
         started_at=remembered.started_at,
     )
     if stamped is not None and result.ok:
@@ -392,6 +397,7 @@ async def stamp_run(
             status="ok" if result.ok else "failed",
             summary=result.summary if settled is None else settled.receipt,
             session_id=result.session_id,
+            outcome=result.outcome,
         )
 
     return await write_off_loop(transform_job, data_dir, job_id, mutate)
@@ -502,6 +508,7 @@ async def _run_one(
         settled.receipt,
         now,
         body=result.report,
+        outcome=result.outcome,
         started_at=remembered.started_at,
     )
     if stamped is not None and result.ok:
@@ -598,6 +605,7 @@ async def _remember_run(
         scheduled_for=scheduled_for,
         trigger=trigger,
         status=status,
+        outcome=result.outcome,
         summary=result.summary,
         session_id=result.session_id,
         attempt=attempt,
@@ -741,12 +749,14 @@ async def _await_scheduled_turn(
     # not say that it was stopped.
     stopped = code == STOPPED_ERROR_CODE
     report = None if stopped else final_assistant_text(session.event_log.all_events) or None
+    outcome, needs_you = job_ending(session)
     return TurnResult(
         summary,
         ok=not failed,
         session_id=session_id,
         error_code=code,
-        report=report,
+        report=f"{needs_you}\n\n{report}" if needs_you and report else report,
+        outcome=outcome,
     )
 
 
@@ -773,6 +783,21 @@ def turn_summary(session: Session) -> str:
     return turn_outcome(session)[0]
 
 
+def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
+    """How the job of the turn just finished ended, and what it needs (TD-5521).
+
+    What it needs is one line, and None unless the job ended as "Needs you".
+    Nobody watched it, so its receipt has to open with that line. The outcome
+    is None too when the turn failed or was no job.
+    """
+    for event in reversed(session.event_log.all_events):
+        if isinstance(event, TurnComplete):
+            if event.failed:
+                break
+            return event.outcome, ending_of(event) if event.outcome == "needs_you" else None
+    return None, None
+
+
 def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     """``(summary, failed, error_code)`` for the turn just finished.
 
@@ -795,6 +820,8 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     # A reply withdrawn after a stall and asked again (TD-5159) is not
     # part of the summary.
     text = "".join(shown_deltas(session.event_log.all_events)).strip()
+    if failed_code is None and (needs_you := job_ending(session)[1]):
+        return f"{needs_you}\n{text}".rstrip(), False, None
     if text:
         return text, failed_code is not None, failed_code
     if failed_code is not None:

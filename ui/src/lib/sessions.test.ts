@@ -778,7 +778,7 @@ describe("turn activity (TD-1720)", () => {
     emit(sessionList([["s1", "2026-08-14T09:00:00Z", "running"]]));
     expect(sessions.rows[0]?.busy).toBe(false);
     expect(liveActivity(sessions.rows[0]!)).toBe("finished");
-    expect(ACTIVITY_LABELS.finished).toBe("Finished");
+    expect(ACTIVITY_LABELS.finished).toBe("Done");
   });
 
   it("turn evidence on the wire updates busy in place", () => {

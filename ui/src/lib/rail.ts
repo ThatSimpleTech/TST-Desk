@@ -195,7 +195,12 @@ export interface AttentionRow {
 
 /** The order inside the group: what stands still for the person comes first.
  *  A new reason must take its place here, or this does not compile. */
-const ATTENTION_RANK: Record<SessionAttention, number> = { waiting: 0, failed: 1, cut_off: 1 };
+const ATTENTION_RANK: Record<SessionAttention, number> = {
+	waiting: 0,
+	failed: 1,
+	cut_off: 1,
+	needs_you: 1,
+};
 
 /** Why *row* belongs on top, or null (TD-5523). Waiting follows the row's
  *  state, which this window hears first for the chat it shows; the rest is

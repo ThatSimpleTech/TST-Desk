@@ -1349,6 +1349,13 @@ def _active_tier_vision(session: Session, config: ModelConfig) -> ImageSupport:
     return image_support(config, tier_cfg)
 
 
+def _turn_mark(event: TurnComplete) -> SessionAttention | None:
+    """What a turn that ended leaves on its chat's row until somebody opens it (TD-5523)."""
+    if event.failed:
+        return "cut_off" if event.error_code == INTERRUPTED_BY_RESTART else "failed"
+    return "needs_you" if event.outcome == "needs_you" else None
+
+
 def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
     """Wire shape for a persisted job. ``running`` is the in-flight guard, not disk."""
     return JobEntry(
@@ -1372,6 +1379,7 @@ def _job_entry(job: Job, in_flight: InFlight) -> JobEntry:
         skip_match=job.skip_match,
         last_run=job.last_run,
         last_status=job.last_status,
+        last_outcome=job.last_outcome,
         last_summary=job.last_summary,
         last_session_id=job.last_session_id,
         email_to=job.email_to,
@@ -1394,6 +1402,7 @@ def _job_runs_event(job_id: str, runs: list[JobRun]) -> str:
                 scheduled_for=run.scheduled_for,
                 trigger=run.trigger,
                 status=run.status,
+                outcome=run.outcome,
                 summary=run.summary,
                 session_id=run.session_id,
                 attempt=run.attempt,
@@ -4732,8 +4741,7 @@ class Daemon:
             if ran is not None and not event.failed:
                 self._turn_entries.setdefault(session_id, set()).add(ran.preset)
             await self._apply_pending_preset(session_id)
-            cut = event.error_code == INTERRUPTED_BY_RESTART
-            await self._mark(session_id, ("cut_off" if cut else "failed") if event.failed else None)
+            await self._mark(session_id, _turn_mark(event))
         elif isinstance(event, UserTurn):
             # A turn is use: the rail's newest-first order, quick entry and
             # `tst run --continue` all read updated_at as "used last", and a

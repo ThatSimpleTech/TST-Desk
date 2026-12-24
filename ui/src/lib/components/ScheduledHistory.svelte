@@ -52,7 +52,8 @@
 							class:failed={run.status === 'failed'}
 							class:missed={run.status === 'missed'}
 							class:skipped={run.status === 'skipped'}
-							class:waiting={run.status === 'waiting'}>{jobRunLabel(run)}</span
+							class:waiting={run.status === 'waiting'}
+							class:needs-you={run.outcome === 'needs_you'}>{jobRunLabel(run)}</span
 						>
 						{#if run.summary}
 							<p class="summary">{run.summary}</p>
@@ -142,6 +143,10 @@
 	/* An approval card is not a failed turn either. */
 	.waiting {
 		color: var(--color-accent);
+	}
+
+	.needs-you {
+		color: var(--color-warn);
 	}
 
 	/* A calendar block is expected. It is not a late slot. */

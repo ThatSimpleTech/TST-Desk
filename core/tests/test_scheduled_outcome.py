@@ -1,0 +1,174 @@
+"""A scheduled job's receipt says how the job ended (TD-5521).
+
+Nobody watches a scheduled run. "Ran" was the word for one that did its work,
+for one nothing checked and for one that stopped with half of it blocked.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+
+from tests.test_dispatch import make_config
+from tstd.daemon import Daemon, _job_entry
+from tstd.mock import MockProvider, Script
+from tstd.protocol import ApprovalRequest
+from tstd.scheduler.edit import apply_job_edit
+from tstd.scheduler.history import history_path, list_runs
+from tstd.scheduler.models import DeliverTo, Job
+from tstd.scheduler.runner import InFlight
+from tstd.scheduler.store import get_job, save_job
+from tstd.session import Session
+
+NOW = datetime(2026, 8, 21, 18, 0, tzinfo=UTC)
+GOAL = {"request": "Send the report", "quality": "Right numbers", "check": "Read it again"}
+LEFT = "Needs you: blocked: Send it (No mail login)"
+
+
+def _list(status: str, note: str | None = None) -> Script:
+    task = {"content": "Send it", "status": status, **({"note": note} if note else {})}
+    return Script(
+        kind="tool_call",
+        tool_name="task_list",
+        tool_arguments=json.dumps({"goal": GOAL, "tasks": [task]}),
+    )
+
+
+def _say(text: str) -> Script:
+    return Script(kind="text", content=text)
+
+
+BLOCKED = [_list("blocked", "No mail login"), *[_say("I could not send it.")] * 3]
+UNCHECKED = [_list("completed"), *[_say("I sent it.")] * 3]
+ASKS = Script(kind="tool_call", tool_name="shell", tool_arguments='{"command": "echo hi"}')
+
+
+async def _run(
+    tmp_path: Path, script: list[Script], deliver_to: DeliverTo = "window"
+) -> tuple[Daemon, Path]:
+    data, work = tmp_path / "data", tmp_path / "ws"
+    data.mkdir()
+    work.mkdir()
+    job = Job(
+        id="report",
+        workspace=str(work),
+        instruction="Send the report",
+        cadence="every 1 hour",
+        next_run="2026-08-21T17:45:00+00:00",
+        deliver_to=deliver_to,
+    )
+    save_job(data, job)
+    daemon = Daemon(data_dir=data, provider=MockProvider(sequences={"test-brain": script}))
+    daemon.config = make_config()
+    try:
+        await asyncio.wait_for(daemon.run_due_jobs(NOW), timeout=20)
+    except BaseException:
+        await daemon._shutdown()
+        raise
+    return daemon, data
+
+
+def _stored(data: Path) -> Job:
+    job = get_job(data, "report")
+    assert job is not None
+    return job
+
+
+async def test_a_job_with_something_blocked_needs_you_and_says_what(tmp_path: Path) -> None:
+    daemon, data = await _run(tmp_path, BLOCKED)
+    try:
+        job, (run,) = _stored(data), list_runs(data, "report")
+        assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
+        assert (run.status, run.outcome) == ("ok", "needs_you")
+        assert (job.last_summary or "").startswith(LEFT)
+        ((channel, told),) = daemon._scheduler_deliver.records
+        assert channel == "window" and told.startswith(LEFT)
+        # The chat it ran in keeps saying so in the list, too.
+        rows = json.loads(await daemon._handle_list_sessions())["sessions"]
+        assert [row["attention"] for row in rows] == ["needs_you"]
+    finally:
+        await daemon._shutdown()
+
+
+@pytest.mark.parametrize(
+    ("channel", "opens"), [("window", "I sent it."), ("slack", "Done, not checked\nI sent it.")]
+)
+async def test_the_ending_is_said_once_on_every_channel(
+    tmp_path: Path, channel: DeliverTo, opens: str
+) -> None:
+    """The window shows it beside the receipt; a message has only its text."""
+    daemon, data = await _run(tmp_path, UNCHECKED, channel)
+    try:
+        job = _stored(data)
+        assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
+        assert (job.last_summary or "").startswith("I sent it.")
+        ((_, told),) = daemon._scheduler_deliver.records
+        assert told.startswith(opens)
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_run_that_waited_for_an_approval_says_it_as_well(tmp_path: Path) -> None:
+    daemon, data = await _run(tmp_path, [ASKS, *BLOCKED])
+    try:
+        job = _stored(data)
+        assert (job.last_status, job.last_outcome) == ("waiting", None)
+        session = daemon.session_registry.get(job.last_session_id or "")
+        assert isinstance(session, Session)
+        card = next(e for e in session.event_log.all_events if isinstance(e, ApprovalRequest))
+        assert session.resolve_approval(card.tool_call_id, True)
+        (watcher,) = [t for t in daemon._tasks if t.get_name() == "park:report"]
+        await asyncio.wait_for(watcher, timeout=10)
+        job, (run,) = _stored(data), list_runs(data, "report")
+        assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
+        assert (run.status, run.outcome) == ("ok", "needs_you")
+        assert (job.last_summary or "").startswith(LEFT)
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_turn_that_was_no_job_and_a_failed_one_have_no_outcome(tmp_path: Path) -> None:
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    daemon, data = await _run(tmp_path / "a", [_say("Nothing new today.")])
+    await daemon._shutdown()
+    job = _stored(data)
+    assert (job.last_status, job.last_outcome) == ("ok", None)
+    assert job.last_summary == "Nothing new today."
+    daemon, data = await _run(tmp_path / "b", [Script(kind="error", error_code="auth_error")])
+    await daemon._shutdown()
+    job = _stored(data)
+    assert (job.last_status, job.last_outcome) == ("failed", None)
+
+
+async def test_an_edit_keeps_it_and_a_newer_builds_word_costs_no_row(tmp_path: Path) -> None:
+    daemon, data = await _run(tmp_path, BLOCKED)
+    await daemon._shutdown()
+    job = _stored(data)
+    edited = apply_job_edit(
+        job,
+        workspace=None,
+        instruction="Send it twice",
+        cadence=None,
+        next_run=None,
+        deliver_to=None,
+        paused=False,
+        timezone=None,
+        known_workspaces=[job.workspace],
+        preset=None,
+        engine=None,
+        known_presets={},
+        grace=None,
+        retries=None,
+        retry_delay=None,
+    )
+    assert (edited.instruction, edited.last_outcome) == ("Send it twice", "needs_you")
+    path = history_path(data, "report")
+    path.write_text(path.read_text().replace('"needs_you"', '"half_done"'))
+    (run,) = list_runs(data, "report")
+    assert (run.status, run.outcome) == ("ok", None)
+    assert _job_entry(job, InFlight()).last_outcome == "needs_you"

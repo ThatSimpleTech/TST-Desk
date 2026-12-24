@@ -170,6 +170,7 @@ async def _run_linked(
         scheduled_for=None,
         trigger="chained",
         status="ok" if result.ok else "failed",
+        outcome=result.outcome,
         summary=result.summary,
         session_id=result.session_id,
         note=note,
@@ -186,6 +187,7 @@ async def _run_linked(
         result.summary,
         now,
         body=result.report,
+        outcome=result.outcome,
         started_at=recorded.started_at,
     )
     if result.ok:

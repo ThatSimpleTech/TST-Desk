@@ -11,11 +11,12 @@ import re
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal, cast
+from typing import Annotated, Literal, cast, get_args
 from zoneinfo import ZoneInfo
 
 from pydantic import (
     BaseModel,
+    BeforeValidator,
     ConfigDict,
     Field,
     ValidationError,
@@ -24,6 +25,7 @@ from pydantic import (
 )
 
 from ..logging import redact_secrets
+from ..protocol import TurnOutcome
 from .calendar_path import CalendarPathError, normalize_skip_calendar, normalize_skip_match
 from .grace import GraceError, parse_grace
 from .limit import MaxRunError, parse_max_run
@@ -39,6 +41,14 @@ from .retry import (
 DeliverTo = Literal["window", "slack", "ntfy", "email"]
 RunStatus = Literal["ok", "failed", "missed", "waiting", "skipped"]
 DeliveryStatus = Literal["ok", "failed"]
+
+
+def _known_outcome(value: object) -> object:
+    """A newer build's word reads as none here instead of costing the whole row."""
+    return value if value in get_args(TurnOutcome) else None
+
+
+KnownOutcome = Annotated[TurnOutcome | None, BeforeValidator(_known_outcome)]
 
 #: A run summary is a receipt, not a transcript. Anything longer is cut so
 #: jobs.json cannot grow without bound on a job that fires every minute.
@@ -203,6 +213,9 @@ class Job(BaseModel):
     # on screen says whether it ever worked.
     last_run: str | None = None
     last_status: RunStatus | None = None
+    # How the job of an ``ok`` run ended (TD-5521). None when its turn was no
+    # job, on every other status, and on a receipt written before the field.
+    last_outcome: KnownOutcome = None
     last_summary: str | None = None
     last_session_id: str | None = None
     # Mail outcome for the last fire (TD-3820). Separate from ``last_status``

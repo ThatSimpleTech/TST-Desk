@@ -11,6 +11,8 @@ import {
 	jobFailed,
 	jobMeta,
 	jobMissed,
+	jobNeedsYou,
+	jobWaiting,
 	jobLastRun,
 	jobRunLabel,
 	jobWhen,
@@ -160,6 +162,19 @@ describe("copy and draft", () => {
 		const bad = job({ id: "j1", last_run: "2026-08-21T18:00:00+00:00", last_status: "failed" });
 		expect(jobLastRun(bad, "UTC")).toMatch(/^Failed /);
 		expect(jobFailed(bad)).toBe(true);
+	});
+
+	it("says how the job of the last fire ended (TD-5521)", () => {
+		const ended = (over: Partial<JobEntry>) =>
+			job({ id: "j1", last_run: "2026-08-21T18:00:00+00:00", last_status: "ok", ...over });
+		expect(jobLastRun(ended({ last_outcome: "checked" }), "UTC")).toMatch(/^Done and checked /);
+		expect(jobLastRun(ended({ last_outcome: "unchecked" }), "UTC")).toMatch(/^Done, not checked /);
+		const left = ended({ last_outcome: "needs_you" });
+		expect(jobLastRun(left, "UTC")).toMatch(/^Needs you /);
+		expect([jobNeedsYou(left), jobFailed(left), jobWaiting(left)]).toEqual([true, false, false]);
+		expect(jobNeedsYou(ended({ last_outcome: "checked" }))).toBe(false);
+		// The receipt of a failed run says that it failed, whatever else it carries.
+		expect(jobNeedsYou(ended({ last_status: "failed", last_outcome: "needs_you" }))).toBe(false);
 	});
 
 	it("says Running while a turn is in flight", () => {
@@ -405,6 +420,14 @@ describe("run history (TD-3811)", () => {
 		expect(manual).toMatch(/^Failed /);
 		expect(manual.endsWith(" · manual")).toBe(true);
 		expect(sessionMissingCopy()).toBe("Session no longer exists");
+	});
+
+	it("names how the job of each run ended (TD-5521)", () => {
+		expect(jobRunLabel(run({ outcome: "checked" }), "UTC")).toMatch(/^Done and checked /);
+		expect(jobRunLabel(run({ outcome: "unchecked" }), "UTC")).toMatch(/^Done, not checked /);
+		expect(jobRunLabel(run({ outcome: "needs_you", trigger: "manual" }), "UTC")).toMatch(
+			/^Needs you .* · manual$/,
+		);
 	});
 
 	it("asks for the log when history opens and stores the reply", () => {

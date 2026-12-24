@@ -4464,7 +4464,7 @@ class SessionWorktreeInfo(BaseModel):
     setup_note: str = ""
 
 
-SessionAttention = Literal["waiting", "failed", "cut_off"]
+SessionAttention = Literal["waiting", "failed", "cut_off", "needs_you"]
 
 
 class SessionSummary(BaseModel):
@@ -4515,8 +4515,9 @@ class SessionSummary(BaseModel):
     worktree: SessionWorktreeInfo | None = None
     # Why the chat belongs on top of the list (TD-5523). ``waiting``: it
     # cannot go on without the person (an approval, a question, a plan, a
-    # pause). ``failed`` / ``cut_off``: how its last turn ended, until the
-    # chat is opened or runs again. Additive: None is nothing to tell.
+    # pause). ``failed`` / ``cut_off`` / ``needs_you`` (the turn's own
+    # ending, TD-5521): how its last turn ended, until the chat is opened or
+    # runs again. Additive: None is nothing to tell.
     attention: SessionAttention | None = None
 
     @field_validator("attention", mode="before")
@@ -6062,6 +6063,9 @@ class JobEntry(BaseModel):
     # ``skipped`` is a regular slot blocked by a local calendar (TD-3818).
     # It is not ``missed`` (that one was late) and nothing is delivered.
     last_status: Literal["ok", "failed", "missed", "waiting", "skipped"] | None = None
+    # How the job of an ``ok`` run ended (TD-5521), as on ``turn_complete``.
+    # None when the turn was no job, and on every other status.
+    last_outcome: TurnOutcome | None = None
     last_summary: str | None = None
     last_session_id: str | None = None
     # One address when ``deliver_to`` is email (TD-3820).
@@ -6116,6 +6120,8 @@ class JobRunEntry(BaseModel):
     # ``scheduled_for`` is null, the same as Run now: this was not a slot.
     trigger: Literal["schedule", "manual", "chained"]
     status: Literal["ok", "failed", "missed", "waiting", "skipped"]
+    # As ``JobEntry.last_outcome`` (TD-5521).
+    outcome: TurnOutcome | None = None
     summary: str | None = None
     session_id: str | None = None
     # 1-based try and the budget (retries + 1) when the job retries

@@ -146,6 +146,7 @@ def apply_job_edit(
             # The receipt belongs to the run, not to this edit.
             last_run=existing.last_run,
             last_status=existing.last_status,
+            last_outcome=existing.last_outcome,
             last_summary=existing.last_summary,
             last_session_id=existing.last_session_id,
             last_delivery=existing.last_delivery,

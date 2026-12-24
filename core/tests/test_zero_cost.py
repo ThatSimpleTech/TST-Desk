@@ -250,16 +250,19 @@ class TestLedgerRecordsFreeCalls:
         await writer._queue.join()
         await runner.cancel()
 
-        turn_id, tokens, cost = store._conn.execute("SELECT id, tokens, cost FROM turns").fetchone()
+        turn_key, tokens, cost = store._conn.execute(
+            "SELECT turn_key, tokens, cost FROM turns"
+        ).fetchone()
         assert tokens > 0, "a free turn still consumed tokens"
         assert cost == 0.0
 
         calls = store._conn.execute(
-            "SELECT turn_id, prompt_tokens, completion_tokens, cost FROM model_calls"
+            "SELECT turn_key, prompt_tokens, completion_tokens, cost FROM model_calls"
         ).fetchall()
         assert calls, "a free call must still produce a ledger row"
-        for row_turn_id, prompt_tokens, completion_tokens, call_cost in calls:
-            assert row_turn_id == turn_id
+        assert turn_key, "a call is tied to its turn by the key they share (TD-5525)"
+        for call_key, prompt_tokens, completion_tokens, call_cost in calls:
+            assert call_key == turn_key
             assert prompt_tokens > 0
             assert completion_tokens > 0
             assert call_cost == 0.0

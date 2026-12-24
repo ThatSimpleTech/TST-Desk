@@ -28,7 +28,7 @@ function row(over: Partial<ActivityRow> = {}): ActivityRow {
 describe("rowActivity", () => {
 	it("does not treat running as working", () => {
 		expect(rowActivity(row({ state: "running", busy: false }))).toBe("finished");
-		expect(ACTIVITY_LABELS.finished).toBe("Finished");
+		expect(ACTIVITY_LABELS.finished).toBe("Done");
 		expect(activityTone("finished")).toBe("muted");
 	});
 

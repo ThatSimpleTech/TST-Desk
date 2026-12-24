@@ -2745,12 +2745,13 @@ export interface SessionSummary {
    *  stays the folder it was opened on. Null/absent in that folder. */
   worktree?: SessionWorktreeInfo | null;
   /** TD-5523: why the chat belongs on top of the list. `waiting`: it cannot
-   *  go on without the person. `failed` / `cut_off`: how its last turn ended,
-   *  until the chat is opened or runs again. Null/absent: nothing to tell. */
+   *  go on without the person. `failed` / `cut_off` / `needs_you` (the turn's
+   *  own ending, TD-5521): how its last turn ended, until the chat is opened or
+   *  runs again. Null/absent: nothing to tell. */
   attention?: SessionAttention | null;
 }
 
-export type SessionAttention = "waiting" | "failed" | "cut_off";
+export type SessionAttention = "waiting" | "failed" | "cut_off" | "needs_you";
 
 export interface SessionList extends DaemonEvent {
   type: "session_list";
@@ -4124,6 +4125,8 @@ export interface JobEntry {
    *  `skipped` is a regular slot blocked by a local calendar (TD-3818). */
   last_run: string | null;
   last_status: "ok" | "failed" | "missed" | "waiting" | "skipped" | null;
+  /** How the job of an `ok` run ended (TD-5521). Null when its turn was no job. */
+  last_outcome?: TurnOutcome | null;
   last_summary: string | null;
   last_session_id: string | null;
   /** TD-5263: `agent` is a job saved from the agent's proposal card. */
@@ -4161,6 +4164,8 @@ export interface JobRunEntry {
    *  `skipped` is a regular slot blocked by a local calendar (TD-3818).
    *  Its summary is `calendar`, not the event title. */
   status: "ok" | "failed" | "missed" | "waiting" | "skipped";
+  /** As `JobEntry.last_outcome` (TD-5521). */
+  outcome?: TurnOutcome | null;
   summary: string | null;
   session_id: string | null;
   /** 1-based try when the job retries (TD-3814). Null on Run now and when retries is 0. */

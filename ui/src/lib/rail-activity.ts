@@ -15,7 +15,8 @@ import { isTerminal } from "./session-binding";
 /** Display cap for rail / recents names. Storage stays at 60 (TD-3001). */
 export const ROW_TITLE_MAX_LEN = 20;
 
-export type RowActivity = "working" | "waiting" | "paused" | "failed" | "cut_off" | "finished";
+export type RowActivity =
+	| "working" | "waiting" | "paused" | "failed" | "cut_off" | "needs_you" | "finished";
 
 export type ActivityTone = "info" | "warning" | "danger" | "success" | "muted";
 
@@ -38,17 +39,18 @@ export interface BoundTurn {
 
 export const ACTIVITY_LABELS: Record<RowActivity, string> = {
 	working: "Working",
-	waiting: "Awaiting approval",
+	waiting: "Waiting for you",
 	paused: "Paused",
 	failed: "Failed",
 	cut_off: "Cut off",
-	finished: "Finished",
+	needs_you: "Needs you",
+	finished: "Done",
 };
 
 /** Dot tone for turn activity — working is accent, not "the session exists". */
 export function activityTone(activity: RowActivity): ActivityTone {
 	if (activity === "working") return "info";
-	if (activity === "waiting" || activity === "paused") return "warning";
+	if (activity === "waiting" || activity === "paused" || activity === "needs_you") return "warning";
 	if (activity === "failed" || activity === "cut_off") return "danger";
 	return "muted";
 }
@@ -64,8 +66,8 @@ export function rowActivity(row: ActivityRow, bound?: BoundTurn): RowActivity {
 /** How the last turn ended, when the engine still marks it (TD-5523): until
  *  the chat is opened or runs again. */
 function lastTurn(row: Pick<ActivityRow, "attention">): RowActivity {
-	if (row.attention === "failed" || row.attention === "cut_off") return row.attention;
-	return "finished";
+	const told = row.attention;
+	return told === "failed" || told === "cut_off" || told === "needs_you" ? told : "finished";
 }
 
 function activityFromBound(bound: BoundTurn, row: ActivityRow): RowActivity {

@@ -82,7 +82,7 @@
 	let renameSeed = $state<string | null>(null);
 
 	// Only surface a state word when the session is active, waiting, or abnormal;
-	// quiet finished sessions let the dot speak without repeating "Finished" on every row.
+	// quiet finished sessions let the dot speak without repeating "Done" on every row.
 	const QUIET_STATES: ReadonlySet<string> = new Set(['none', 'idle', 'complete', 'running']);
 	let statusWord = $derived(
 		activity !== 'finished'
@@ -92,7 +92,7 @@
 				: ROW_STATE_LABELS[row.state]
 	);
 	let tooltip = $derived(
-		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${ROW_STATE_LABELS[row.state]}`
+		`${rowTitleFull(row)}\n${row.sessionId.slice(0, 8)} · ${rowSubtitle(row)} · ${statusWord ?? ACTIVITY_LABELS[activity]}`
 	);
 
 	$effect(() => {

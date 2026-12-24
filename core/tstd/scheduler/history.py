@@ -26,9 +26,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError, field_validator
 
 from ..data_version import read_only
 from ..logging import get_logger
+from ..protocol import TurnOutcome
 from .models import (
     DeliveryStatus,
     JobValidationError,
+    KnownOutcome,
     RunStatus,
     normalize_next_run,
     normalize_summary,
@@ -69,6 +71,7 @@ class HistoryClose:
     flipped: bool
     status: RunStatus | None
     summary: str | None
+    outcome: TurnOutcome | None = None
 
 
 class JobRun(BaseModel):
@@ -80,6 +83,8 @@ class JobRun(BaseModel):
     scheduled_for: str | None = None
     trigger: RunTrigger
     status: RunStatus
+    # As ``Job.last_outcome`` (TD-5521).
+    outcome: KnownOutcome = None
     summary: str | None = None
     session_id: str | None = None
     # 1-based try and the budget for this slot (TD-3814). Null when the
@@ -171,6 +176,7 @@ def append_run(
     attempts: int | None = None,
     note: str | None = None,
     deleted: bool = False,
+    outcome: TurnOutcome | None = None,
 ) -> JobRun:
     """Append one run and drop the oldest past the cap.
 
@@ -187,6 +193,7 @@ def append_run(
         scheduled_for=scheduled_for,
         trigger=trigger,
         status=status,
+        outcome=outcome,
         summary=summary,
         session_id=session_id,
         attempt=attempt,
@@ -244,6 +251,7 @@ def close_waiting_run(
     trigger: RunTrigger,
     scheduled_for: str | None,
     note: str | None = None,
+    outcome: TurnOutcome | None = None,
 ) -> HistoryClose:
     """Rewrite the parked line, or append one if it was never written.
 
@@ -261,21 +269,23 @@ def close_waiting_run(
                 scheduled_for=scheduled_for,
                 trigger=trigger,
                 status=status,
+                outcome=outcome,
                 summary=summary,
                 session_id=session_id,
                 note=note,
             )
             runs.append(record)
             _write_capped(path, runs)
-            return HistoryClose(True, record.status, record.summary)
+            return HistoryClose(True, record.status, record.summary, record.outcome)
         current = runs[index]
         if current.status != "waiting":
-            return HistoryClose(False, current.status, current.summary)
+            return HistoryClose(False, current.status, current.summary, current.outcome)
         record = JobRun(
             started_at=current.started_at,
             scheduled_for=current.scheduled_for,
             trigger=current.trigger,
             status=status,
+            outcome=outcome,
             summary=summary,
             session_id=current.session_id,
             attempt=current.attempt,
@@ -286,7 +296,7 @@ def close_waiting_run(
         )
         runs[index] = record
         _save(path, runs)
-        return HistoryClose(True, record.status, record.summary)
+        return HistoryClose(True, record.status, record.summary, record.outcome)
 
 
 def delete_history(data_dir: str | Path, job_id: str) -> None:

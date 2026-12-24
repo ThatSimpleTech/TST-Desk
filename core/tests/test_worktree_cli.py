@@ -41,7 +41,15 @@ async def test_a_run_in_a_repo_names_its_worktree_on_stderr(
     assert code == EXIT_OK and again == EXIT_OK
     # stdout is still the one documented object.
     result = _json_line(first.out)
-    assert set(result) == {"reply", "session_id", "cost", "status", "error"}
+    assert set(result) == {
+        "reply",
+        "session_id",
+        "cost",
+        "status",
+        "error",
+        "outcome",
+        "needs",
+    }
     for err in (first.err, second.err):
         assert f"tst/wt/{sess.id[:8]}" in err
         assert sess.workspace_path in err

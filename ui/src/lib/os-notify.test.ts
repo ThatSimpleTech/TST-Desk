@@ -334,6 +334,15 @@ describe("scheduledNotices", () => {
 		]);
 	});
 
+	it("says when a finished job needs the person, and what for (TD-5521)", () => {
+		const before = runStamps([jobRow({ id: "j1" })]);
+		const left = "Needs you: blocked: Deploy (No login)";
+		const row: JobEntry = { ...RAN_ONCE, last_outcome: "needs_you", last_summary: left };
+		expect(scheduledNotices(before, [row])).toEqual([
+			{ title: "Scheduled job needs you", body: left, kind: "scheduled" },
+		]);
+	});
+
 	it("says nothing when the same run is listed again", () => {
 		const before = runStamps([RAN_ONCE]);
 		expect(scheduledNotices(before, [RAN_ONCE])).toEqual([]);

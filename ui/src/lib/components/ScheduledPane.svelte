@@ -30,6 +30,7 @@
 		jobFormCopy,
 		jobMeta,
 		jobMissed,
+		jobNeedsYou,
 		jobSkipped,
 		jobWaiting,
 		jobsEmptyCopy,
@@ -144,6 +145,7 @@
 							class:card-missed={jobMissed(row)}
 							class:card-skipped={jobSkipped(row)}
 							class:card-waiting={jobWaiting(row)}
+							class:card-needs-you={jobNeedsYou(row)}
 						>
 							<span class="card-name">{row.instruction}</span>
 							{#if row.origin === 'agent'}
@@ -164,13 +166,14 @@
 								class:run-failed={jobFailed(row) && !row.running}
 								class:run-missed={jobMissed(row) && !row.running}
 								class:run-skipped={jobSkipped(row) && !row.running}
-								class:run-waiting={jobWaiting(row) && !row.running}>{jobActivity(row)}</span
+								class:run-waiting={jobWaiting(row) && !row.running}
+								class:run-needs-you={jobNeedsYou(row) && !row.running}>{jobActivity(row)}</span
 							>
 							{#if row.last_summary}
 								<p class="card-summary">{row.last_summary}</p>
 							{/if}
 							<ScheduledHistory jobId={row.id} />
-							{#if jobWaiting(row) && row.last_session_id}
+							{#if (jobWaiting(row) || jobNeedsYou(row)) && row.last_session_id}
 								{#if missing[row.last_session_id]}
 									<p class="gone">{sessionMissingCopy()}</p>
 								{:else}
@@ -512,11 +515,14 @@
 		border-color: var(--color-err);
 	}
 
-	/* Missed is a skipped slot, not a turn that failed. Warn, not the error red. */
+	/* Missed is a skipped slot, not a turn that failed. Warn, not the error red.
+	   A job that needs the person did not fail either. */
+	.run-needs-you,
 	.run-missed {
 		color: var(--color-warn);
 	}
 
+	.card-needs-you,
 	.card-missed {
 		border-color: var(--color-warn);
 	}

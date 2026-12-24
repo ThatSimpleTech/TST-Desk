@@ -12,6 +12,7 @@ import re
 from datetime import UTC, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
+from ..protocol import TurnOutcome
 from .models import Job, JobError, RunStatus, normalize_next_run, normalize_summary
 
 _INTERVAL = re.compile(
@@ -117,6 +118,7 @@ def record_run(
     status: RunStatus,
     summary: str,
     session_id: str | None,
+    outcome: TurnOutcome | None = None,
 ) -> Job:
     """Stamp the outcome of a fire onto the job (TD-3807).
 
@@ -128,6 +130,7 @@ def record_run(
         update={
             "last_run": normalize_next_run(as_utc(now).isoformat()),
             "last_status": status,
+            "last_outcome": outcome,
             "last_summary": normalize_summary(summary),
             "last_session_id": session_id,
             # A new fire does not inherit the previous mail outcome.

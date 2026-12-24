@@ -653,7 +653,7 @@ export function newSessionFrom(anchorId: string): boolean {
 export const ROW_STATE_LABELS: Record<SessionSummary["state"], string> = {
 	idle: "Idle",
 	running: "Running",
-	awaiting_approval: "Awaiting approval",
+	awaiting_approval: "Waiting for you",
 	paused: "Paused",
 	complete: "Complete",
 	failed: "Failed",

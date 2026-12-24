@@ -8,6 +8,7 @@ import { machineOf } from "./bridged-id";
 import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact } from "./redact";
+import { jobNeedsYou } from "./scheduled";
 import { endingFromEvent, endingTitle, needLine } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
@@ -152,7 +153,7 @@ export function scheduledNotices(
 		const seen = before.get(job.id);
 		if (seen === undefined || seen === runStamp(job)) continue;
 		notices.push({
-			title: scheduledTitle(job.last_status),
+			title: scheduledTitle(job),
 			body: banner(job.last_summary ?? job.instruction),
 			kind: "scheduled",
 		});
@@ -160,10 +161,12 @@ export function scheduledNotices(
 	return notices;
 }
 
-function scheduledTitle(status: JobEntry["last_status"]): string {
+function scheduledTitle(job: JobEntry): string {
+	const status = job.last_status;
 	if (status === "failed") return "Scheduled job failed";
 	if (status === "missed") return "Scheduled job missed";
 	if (status === "waiting") return "Scheduled job is waiting for approval";
+	if (jobNeedsYou(job)) return "Scheduled job needs you";
 	return "Scheduled job ran";
 }
 

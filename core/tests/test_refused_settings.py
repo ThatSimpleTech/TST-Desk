@@ -190,8 +190,10 @@ async def test_a_summary_works(daemon: Daemon, tmp_path: Path) -> None:
         complete,
         lambda: _access(tmp_path),
     )
-    written = await summarizer._write([ChatMessage(role="user", content="write a parser")], "")
-    assert written is not None
+    written, failed = await summarizer._write(
+        [ChatMessage(role="user", content="write a parser")], ""
+    )
+    assert written is not None and not failed
     assert "hand-written lexer" in written
 
 

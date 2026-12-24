@@ -18,7 +18,7 @@ import pytest
 
 from tests.machine_helpers import loopback_serve, recv_until, window
 from tstd.daemon import Daemon
-from tstd.protocol import AssistantDelta, TurnComplete, UserTurn
+from tstd.protocol import AssistantDelta, TurnComplete, TurnOutcome, UserTurn
 from tstd.session_store import SessionStore
 
 
@@ -47,7 +47,9 @@ async def _ask(daemon: Daemon, sid: str, text: str = "do it") -> None:
     await session.event_log.add(UserTurn(session_id=sid, turn_id=f"t-{text}", content=text, seq=1))
 
 
-async def _end(daemon: Daemon, sid: str, *, code: str | None = None) -> None:
+async def _end(
+    daemon: Daemon, sid: str, *, code: str | None = None, outcome: TurnOutcome | None = None
+) -> None:
     session = daemon.session_registry.get(sid)
     assert session is not None
     await session.event_log.add(
@@ -59,6 +61,7 @@ async def _end(daemon: Daemon, sid: str, *, code: str | None = None) -> None:
             duration=0.0,
             failed=code is not None,
             error_code=code,
+            outcome=outcome,
             seq=1,
         )
     )
@@ -204,6 +207,24 @@ async def test_a_window_on_another_chat_is_told(
             await recv_until(ws, lambda f: _listed(f) == {asks: "waiting", fails: "failed"})
             await session.set_state("running", reason="answered")
             await recv_until(ws, lambda f: _listed(f) == {asks: None, fails: "failed"})
+
+
+async def test_a_job_that_needs_the_person_is_marked_and_a_finished_one_is_not(
+    tmp_path: Path, work: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """TD-5521: it ended without a failure, and still waits for somebody."""
+    data = tmp_path / "d"
+    async with _running(data, monkeypatch) as daemon:
+        needs, checked, unchecked = [await _chat(daemon, work) for _ in range(3)]
+        await _ask(daemon, needs)
+        await _end(daemon, needs, outcome="needs_you")
+        await _ask(daemon, checked)
+        await _end(daemon, checked, outcome="checked")
+        await _ask(daemon, unchecked)
+        await _end(daemon, unchecked, outcome="unchecked")
+        assert await _marks(daemon) == {needs: "needs_you", checked: None, unchecked: None}
+    async with _running(data, monkeypatch) as daemon:
+        assert (await _marks(daemon))[needs] == "needs_you"
 
 
 async def test_a_store_without_the_field_loads_and_a_refresh_keeps_the_mark(

@@ -286,6 +286,11 @@ _OUTBOUND_CAPABLE = {
         "calls (resolve_base_url), with the key that tier sends; only on the user's "
         "slug save or Refresh prices, never on a chat turn"
     ),
+    "ollama.py": (
+        "Ollama's window (TD-5518): Ollama's own API at a tier's base_url "
+        "(resolve_base_url), loopback or private addresses only, with the key that tier "
+        "sends; only right after the person's test of that model answered"
+    ),
     "local_servers.py": (
         "Find models on this computer (TD-5180): GET /v1/models at each "
         "local_servers base_url from config, loopback only, no key, proxies "
