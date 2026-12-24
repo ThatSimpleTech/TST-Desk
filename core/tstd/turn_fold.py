@@ -43,7 +43,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from .compaction import budget_threshold, estimate_tokens
-from .compaction_text import FOLD_HEADER, is_fold
+from .compaction_text import FOLD_HEADER, FOLD_NOTES, is_fold
 from .config import TierConfig
 from .context.tokens import TokenCounter
 from .logging import get_logger
@@ -249,8 +249,7 @@ def fold_text(state: FoldState, summary: str, plan: str = "") -> str:
         parts.append(plan)
     if state.notes:
         parts.append(
-            "What you wrote along the way, oldest first:\n"
-            + "\n".join(f"- {note}" for note in _kept_notes(state.notes))
+            f"{FOLD_NOTES}\n" + "\n".join(f"- {note}" for note in _kept_notes(state.notes))
         )
     if state.files:
         parts.append(

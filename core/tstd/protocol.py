@@ -3651,6 +3651,11 @@ class ContextCompacted(DaemonEvent):
         "auto", "manual", "from_here", "inflight_trim", "clear_stale", "size_refusal", "fold"
     ] = "auto"
     guidance: str | None = None
+    #: Why no new summary was written (TD-5519): the summary model failed, so
+    #: the last good summary stayed whole and the newest folded messages went
+    #: under it, shortened. None when the summary was written, or when the
+    #: person chose the plain extract.
+    fallback: str | None = None
 
 
 class ContextUsage(DaemonEvent):

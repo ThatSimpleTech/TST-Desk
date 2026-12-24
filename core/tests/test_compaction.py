@@ -223,8 +223,10 @@ def test_second_compaction_folds_prior_summary_in() -> None:
     twice, stats = maybe_compact(once, tier, COUNTER)
     assert stats is not None
     summary = twice[1].content or ""
-    # The prior summary folded in: its marker line survives inside.
-    assert summary.count("[Earlier conversation compacted]") == 2
+    # The prior summary folded in: what it said of the oldest turn survives,
+    # under one header (TD-5519).
+    assert "User: first0" in summary and "Assistant: assist-first0" in summary
+    assert summary.count("[Earlier conversation compacted]") == 1
     # And the new drop is described too.
     assert "first2" in summary
 

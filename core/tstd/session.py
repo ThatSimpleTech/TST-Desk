@@ -2010,6 +2010,7 @@ class Session:
                 tokens_after=stats.tokens_after,
                 trigger="manual" if user_index is None else "from_here",
                 guidance=guidance.strip() or None,
+                fallback=stats.fallback,
                 seq=1,
             )
         )

@@ -3764,6 +3764,10 @@ export interface ContextCompacted extends DaemonEvent {
     | "size_refusal"
     | "fold";
   guidance?: string | null;
+  /** Why no new summary was written (TD-5519): the summary model failed, so
+   *  the last good summary stayed whole, with the newest messages under it,
+   *  shortened. Null, or left out by an older daemon, when it was written. */
+  fallback?: string | null;
 }
 
 /**

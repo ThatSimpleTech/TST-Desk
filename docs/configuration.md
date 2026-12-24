@@ -1054,12 +1054,20 @@ message; `/compact` and "Summarize from here" do the same on request
   built-in prompt; the worker gets the folded turns (a prior summary whole,
   then the newest messages first when they do not all fit its window) and,
   for `/compact guidance`, your guidance. The summary falls back to the
-  short extractive one (about 200 characters of each folded message, 2,000
-  in all) when the worker fails, takes longer than
+  short extractive one when the worker fails, takes longer than
   `summary_timeout_seconds`, is cut off at `summary_max_tokens`, or, with the
   built-in prompt, answers without the four headings in order. A custom
   prompt's answer only has to be non-empty. Compaction never fails because
   of the worker. `summary: extractive` never calls a model.
+- **When the summary fails.** The extractive one keeps the last summary the
+  worker wrote whole, and puts the folded messages under it, about 200
+  characters of each and 2,000 in all (TD-5519). Over that, tool calls and
+  results go first, then the oldest messages, so the newest stay. When it
+  fails again, the messages of both compactions share the 2,000. If no
+  summary was ever written, your first message stays too. The compaction's
+  row in the activity pane then reads "Summary failed, messages shortened"
+  with the reason. The next compaction asks for a summary again, and gives
+  the worker all of this to write it from.
   A worker with `reasoning_effort: true` is asked for `low` here, whatever the
   picker says: a model that thinks at length can spend all of
   `summary_max_tokens` on it and leave no summary. A top-level
@@ -1143,8 +1151,7 @@ message; `/compact` and "Summarize from here" do the same on request
   system prompt, which compaction never folds, so its body is in every
   request after a compaction too, within its own size cap.
 - The worker's calls are priced as worker calls outside the turn (as the
-  memory distill is) and show in the cost meter. The `context_compacted`
-  row is the same whichever summary was used.
+  memory distill is) and show in the cost meter.
 
 | Key | Type | Default | Effect |
 |---|---|---|---|

@@ -421,12 +421,15 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
       if (trigger === "size_refusal") return sizeRefusalEntry(event);
       if (trigger === "fold") return foldEntry(event);
       const guidance = event.guidance ?? null;
-      const counts = `${event.tokens_before} → ${event.tokens_after} tokens (${event.dropped_messages} dropped)`;
+      const tokens = `${event.tokens_before} → ${event.tokens_after} tokens (${event.dropped_messages} dropped)`;
+      // TD-5519: the summary model failed, so the agent works on with less.
+      const failed = event.fallback ?? null;
+      const counts = failed !== null ? `${truncate(failed, 80)} · ${tokens}` : tokens;
       return {
         id: `compaction:${event.seq}`,
         kind: "compaction",
         seq: event.seq,
-        title: compactionTitle(trigger),
+        title: failed !== null ? "Summary failed, messages shortened" : compactionTitle(trigger),
         preview: guidance !== null ? `${counts} · keeping: ${truncate(guidance, 80)}` : counts,
         details: {
           dropped_messages: event.dropped_messages,
@@ -435,6 +438,7 @@ export function eventToEntry(event: DaemonEventUnion): TimelineEntry | null {
           tokens_after: event.tokens_after,
           trigger,
           guidance,
+          ...(failed !== null ? { summary_error: failed } : {}),
         },
       };
     }

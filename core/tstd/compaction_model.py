@@ -8,7 +8,9 @@ items), from ``compaction.summary_prompt`` or the built-in prompt. A worker
 that fails, runs past ``summary_timeout_seconds``, is cut off at its token
 cap, or answers without the built-in prompt's four headings leaves the
 extractive summary in its place: compaction never fails with the worker, and
-waits no longer than that once the worker's server takes the request.
+waits no longer than that once the worker's server takes the request. The
+last good summary stays whole in it, and the compaction says why
+(``CompactionStats.fallback``, TD-5519).
 
 So that the turn that crosses the budget need not wait, the summary can be
 written ahead (``background_percent``): once a request passes that share of
@@ -258,6 +260,8 @@ def _slows(a: TierConfig, b: TierConfig) -> bool:
 class _Ahead:
     key: str
     task: asyncio.Task[str | None]
+    # Why it failed, once it has (TD-5519).
+    why: str = ""
 
     @property
     def failed(self) -> bool:
@@ -316,6 +320,9 @@ class CompactionSummarizer:
         self._gave_up = False
         # A turn has ended since the last prefetch.
         self._new_turn = False
+        # Why the last :meth:`summarize` has no summary (TD-5519). None when
+        # it has one, or when none was asked for.
+        self.failure: str | None = None
 
     @property
     def enabled(self) -> bool:
@@ -360,7 +367,7 @@ class CompactionSummarizer:
             # before it sends, so there the summary can still get ahead.
             await asyncio.sleep(0)
             async with self._writing:
-                body = await self._write(dropped, guidance)
+                body, ahead.why = await self._write(dropped, guidance)
             if body is not None:
                 self._gave_up = False
             return body
@@ -429,7 +436,8 @@ class CompactionSummarizer:
             spans.append(conversation[1:])
         return [span for span in spans if span]
 
-    async def _write(self, dropped: Sequence[ChatMessage], guidance: str) -> str | None:
+    async def _write(self, dropped: Sequence[ChatMessage], guidance: str) -> tuple[str | None, str]:
+        """The worker's summary of *dropped*, or None and why there is none."""
         settings = self.settings
         room = self.worker.context_window - settings.summary_max_tokens - _PROMPT_RESERVE_TOKENS
         payload = transcript(dropped, max(2_000, room * _CHARS_PER_TOKEN))
@@ -464,7 +472,7 @@ class CompactionSummarizer:
                 if refused and extra_body != worker.extra_body and self.worker is worker:
                     response = await self._complete(replace(request, extra_body=worker.extra_body))
         except TimeoutError:
-            return _fallback("timed out")
+            return _fallback(f"no summary after {settings.summary_timeout_seconds:g} seconds")
         except Exception as e:
             # The worker's client can fail before it sends (a keychain
             # error, say); the summary falls back rather than the turn.
@@ -472,9 +480,9 @@ class CompactionSummarizer:
         if isinstance(response, ProviderError):
             return _fallback(response.message)
         if response.finish_reason == "length":
-            return _fallback("cut off at summary_max_tokens")
+            return _fallback("the answer was cut off at summary_max_tokens")
         body = usable_summary(content_as_text(response.message.content), custom_prompt=bool(prompt))
-        return body if body is not None else _fallback("answer was not a summary")
+        return (body, "") if body is not None else _fallback("the answer was not a summary")
 
     async def summarize(
         self,
@@ -495,7 +503,10 @@ class CompactionSummarizer:
         ``TurnAborted`` is raised and nothing is folded. The summary itself
         is not cancelled here: a later fold of the same span can still use
         it, and any other fold cancels it as before.
+
+        :attr:`failure` says why there is none (TD-5519).
         """
+        self.failure = None
         if not self.enabled or not dropped:
             return None
         key = _fingerprint(dropped, guidance)
@@ -525,12 +536,15 @@ class CompactionSummarizer:
                     self._forget(ahead)
                 raise
             body = None
+            ahead.why = "it was stopped"
         finally:
             if self._awaited is ahead:
                 self._awaited = None
         if worker is self.worker:  # no preset switch meanwhile
             self._gave_up = ahead.failed
         self._forget(ahead)
+        if body is None:
+            self.failure = ahead.why
         return body
 
     def prefetch(
@@ -632,12 +646,12 @@ def _pauses(limit: asyncio.Timeout) -> Callable[[bool], None]:
     return on_line
 
 
-def _fallback(reason: str) -> str | None:
+def _fallback(reason: str) -> tuple[None, str]:
     log.warning(
         "compaction summary fell back to extractive",
         extra={"extra_fields": {"reason": reason}},
     )
-    return None
+    return None, reason
 
 
 def _room_for_files(tier: TierConfig | None, without: CompactionStats) -> int:
@@ -674,15 +688,18 @@ async def compact_auto(
         body = await summarizer.summarize(messages[start:end], abort=abort)
     except TurnAborted:
         return messages, None
-    plain = maybe_compact(messages, tier, counter, tools, carry=carry, body=body)
-    if plain[1] is None:
-        return plain
+    failed = summarizer.failure if body is None else None
+    folded, stats = maybe_compact(messages, tier, counter, tools, carry=carry, body=body)
+    if stats is None:
+        return folded, None
     files = await summarizer.files(
-        messages[start:end], messages[end:], counter, _room_for_files(tier, plain[1])
+        messages[start:end], messages[end:], counter, _room_for_files(tier, stats)
     )
-    if not files:
-        return plain
-    return maybe_compact(messages, tier, counter, tools, carry=carry, body=body, files=files)
+    if files:
+        folded, stats = maybe_compact(
+            messages, tier, counter, tools, carry=carry, body=body, files=files
+        )
+    return folded, stats and replace(stats, fallback=failed)
 
 
 async def compact_manual(
@@ -706,6 +723,7 @@ async def compact_manual(
     guidance = guidance.strip()[:MAX_GUIDANCE_CHARS]
     dropped, kept = messages[start:end], messages[end:]
     body = await summarizer.summarize(dropped, guidance)
+    failed = summarizer.failure if body is None else None
 
     def run(files: str = "") -> tuple[list[ChatMessage], CompactionStats] | None:
         return compact_on_request(
@@ -727,4 +745,5 @@ async def compact_manual(
     stats = plain[1]
     room = min(_room_for_files(tier, stats), max(0, stats.tokens_before - stats.tokens_after))
     files = await summarizer.files(dropped, kept, counter, room)
-    return run(files) if files else plain
+    folded, stats = (run(files) if files else None) or plain
+    return folded, replace(stats, fallback=failed)

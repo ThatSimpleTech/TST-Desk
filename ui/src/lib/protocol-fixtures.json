@@ -2125,7 +2125,8 @@
     "tokens_before": 12000,
     "tokens_after": 4000,
     "trigger": "auto",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_manual": {
     "type": "context_compacted",
@@ -2136,7 +2137,20 @@
     "tokens_before": 30000,
     "tokens_after": 9000,
     "trigger": "manual",
-    "guidance": "keep the parser work"
+    "guidance": "keep the parser work",
+    "fallback": null
+  },
+  "context_compacted_fallback": {
+    "type": "context_compacted",
+    "seq": 18,
+    "session_id": "sess-1",
+    "dropped_messages": 12,
+    "kept_messages": 8,
+    "tokens_before": 23412,
+    "tokens_after": 17595,
+    "trigger": "auto",
+    "guidance": null,
+    "fallback": "no summary after 120 seconds"
   },
   "context_compacted_inflight_trim": {
     "type": "context_compacted",
@@ -2147,7 +2161,8 @@
     "tokens_before": 30500,
     "tokens_after": 29300,
     "trigger": "inflight_trim",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_clear_stale": {
     "type": "context_compacted",
@@ -2158,7 +2173,8 @@
     "tokens_before": 23123,
     "tokens_after": 13153,
     "trigger": "clear_stale",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_size_refusal": {
     "type": "context_compacted",
@@ -2169,7 +2185,8 @@
     "tokens_before": 119268,
     "tokens_after": 119012,
     "trigger": "size_refusal",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_compacted_fold": {
     "type": "context_compacted",
@@ -2180,7 +2197,8 @@
     "tokens_before": 203517,
     "tokens_after": 61884,
     "trigger": "fold",
-    "guidance": null
+    "guidance": null,
+    "fallback": null
   },
   "context_usage": {
     "type": "context_usage",

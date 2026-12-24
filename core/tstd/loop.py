@@ -1872,6 +1872,7 @@ async def _fit_prompt(
                 kept_messages=compaction.kept_messages,
                 tokens_before=compaction.tokens_before,
                 tokens_after=compaction.tokens_after,
+                fallback=compaction.fallback,
                 seq=1,  # overwritten by the event log
             )
         )

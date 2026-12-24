@@ -110,6 +110,9 @@ class CompactionStats:
     #: User turns the new summary stands for, counting those an earlier
     #: summary in the dropped span already stood for.
     dropped_user_turns: int = 0
+    #: Why the worker's summary failed and the plain extract stands in for it
+    #: (TD-5519). None when it did not, or when none was asked for.
+    fallback: str | None = None
 
 
 @dataclass(frozen=True)

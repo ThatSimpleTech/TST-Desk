@@ -1427,6 +1427,16 @@ FIXTURES = {
         guidance="keep the parser work",
         seq=18,
     ),
+    # The summary model failed (TD-5519): the last good summary stayed.
+    "context_compacted_fallback": ContextCompacted(
+        session_id="sess-1",
+        dropped_messages=12,
+        kept_messages=8,
+        tokens_before=23412,
+        tokens_after=17595,
+        fallback="no summary after 120 seconds",
+        seq=18,
+    ),
     # The in-turn tool-result trim (TD-5150): dropped_messages counts the
     # results trimmed, and every message stays.
     "context_compacted_inflight_trim": ContextCompacted(
