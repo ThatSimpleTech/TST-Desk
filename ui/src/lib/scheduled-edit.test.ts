@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ClientMessageUnion, DaemonEventUnion, JobEntry, SaveJob } from "./protocol";
+import { claimedInline } from "./inline-errors";
 import { draftFromJob, jobFormCopy, saveFromEdit, viewerTimeZone } from "./scheduled";
 
 const mocks = vi.hoisted(() => ({
@@ -22,6 +23,7 @@ vi.mock("./connection-status.svelte.js", () => ({
 
 import {
 	cancelEdit,
+	createJob,
 	deleteScheduledJob,
 	editJob,
 	pauseJob,
@@ -173,6 +175,52 @@ describe("edit in the store", () => {
 		// Still editing until the daemon acks — a refusal must keep the text.
 		expect(scheduled.editingId).toBe("j1");
 		expect(scheduled.draft.instruction).toBe("count the mail");
+	});
+
+	it("a run that starts while the save is under way does not close the form", () => {
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })], saved: null });
+		editJob("j1");
+		setDraftField("instruction", "count the mail");
+		saveEdit();
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1", running: true })], saved: null });
+		expect(scheduled.editingId).toBe("j1");
+		expect(scheduled.draft.instruction).toBe("count the mail");
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1", instruction: "count the mail" })], saved: "j1" });
+		expect(scheduled.editingId).toBeNull();
+	});
+
+	it("a row opened while a create was under way keeps its own refusal", () => {
+		emit({ type: "job_list", seq: 1, jobs: [job({ id: "j1" })], saved: null });
+		setDraftField("workspace", "/ws/proj");
+		setDraftField("instruction", "water the plants");
+		setDraftField("cadence", "every 1 hour");
+		expect(createJob()).toBe(true);
+		const made = lastSave().id!;
+		editJob("j1");
+		// The create is refused: that is not about the row now on screen.
+		const refused = {
+			type: "error",
+			seq: 2,
+			code: "job_invalid",
+			message: "Cadence: no",
+			in_reply_to: "save_job",
+			fields: { cadence: "no" },
+		} as DaemonEventUnion;
+		emit(refused);
+		expect(scheduled.fieldErrors).toEqual({});
+		expect(claimedInline(refused)).toBe(false);
+
+		cancelEdit();
+		createJob();
+		editJob("j1");
+		setDraftField("instruction", "count the mail");
+		saveEdit();
+		// The create's answer comes first, then the edit's.
+		const rows = [job({ id: "j1" }), job({ id: made })];
+		emit({ type: "job_list", seq: 1, jobs: rows, saved: made });
+		expect(scheduled.editingId).toBe("j1");
+		emit({ type: "job_list", seq: 1, jobs: rows, saved: "j1" });
+		expect(scheduled.editingId).toBeNull();
 	});
 
 	it("adopts the viewer zone only when a legacy cadence changes", () => {

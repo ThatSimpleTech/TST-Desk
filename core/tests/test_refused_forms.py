@@ -221,3 +221,41 @@ async def test_a_job_edit_and_a_template_name_theirs(daemon: Daemon, tmp_path: P
         daemon, {**template, "name": "Mail", "cadence": "every 1 hour", "preset": "nope"}
     )
     assert list(pinned["fields"]) == ["preset"]
+
+
+async def test_a_saved_form_is_named_and_a_push_is_not(daemon: Daemon) -> None:
+    """A key that replaces a stored one looks stored in any ``setup_state``."""
+
+    async def answer(payload: dict[str, Any]) -> dict[str, Any]:
+        raw = await daemon._handle_message(json.dumps(payload), None)
+        assert raw is not None
+        reply: dict[str, Any] = json.loads(raw)
+        assert reply["type"] == "setup_state", reply
+        return reply
+
+    other = next(n for n in daemon.config.presets if n != daemon.config.active_preset)
+    for form in (
+        _mcp(),
+        {"type": "set_voice", "enabled": True},
+        {"type": "set_engine", "kind": "native"},
+        {"type": "switch_preset", "name": other, "make_default": True},
+    ):
+        assert (await answer(form))["in_reply_to"] == form["type"]
+    assert (await answer({"type": "get_setup_state"}))["in_reply_to"] is None
+    assert (await daemon._setup_state_event()).in_reply_to is None
+
+
+async def test_a_saved_job_is_named_and_a_run_that_starts_is_not(
+    daemon: Daemon, tmp_path: Path
+) -> None:
+    job = _job(workspace=str(tmp_path), cadence="every 1 hour")
+    raw = await daemon._handle_message(json.dumps(job), None)
+    assert raw is not None
+    made = json.loads(raw)
+    assert made["saved"] == made["jobs"][0]["id"]
+    edit = {"type": "save_job", "id": made["saved"], "instruction": "water twice"}
+    raw = await daemon._handle_message(json.dumps(edit), None)
+    assert raw is not None and json.loads(raw)["saved"] == made["saved"]
+    raw = await daemon._handle_message(json.dumps({"type": "list_jobs"}), None)
+    assert raw is not None and json.loads(raw)["saved"] is None
+    assert json.loads(await daemon._job_list_event())["saved"] is None

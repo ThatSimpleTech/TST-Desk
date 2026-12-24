@@ -190,6 +190,26 @@ describe("a turn that failed at the provider", () => {
     answered();
   });
 
+  it("only the key's own answer counts: another change or error in between is not it", async () => {
+    await open();
+    ask();
+    fail("auth_failed");
+    // This engine names what it answers (TD-5537).
+    emit({ type: "setup_state", in_reply_to: null, has_api_key: true, presets: ["house"], active_preset: "house" });
+    press("Enter a new key", card()!);
+    const field = card()!.querySelector<HTMLInputElement>('input[type="password"]')!;
+    field.value = "sk-new";
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    flushSync();
+    press("Save and send", card()!);
+    emit({ type: "setup_state", in_reply_to: null, has_api_key: true, presets: ["house"], active_preset: "house" });
+    expect(sentOf("retry_turn")).toEqual([]);
+    emit({ type: "error", session_id: null, code: "bad_request", message: "Something else went wrong." });
+    expect(card()?.textContent).not.toContain("Something else went wrong.");
+    emit({ type: "setup_state", in_reply_to: "set_api_key", has_api_key: true, presets: ["house"], active_preset: "house" });
+    expect(sentOf("retry_turn")).toHaveLength(1);
+  });
+
   it("the key field brings the end of the card with it on a low window", async () => {
     await open();
     ask();
@@ -246,12 +266,17 @@ describe("a turn that failed at the provider", () => {
 
   it("a model that needs a new chat takes the message there", async () => {
     await open();
+    emit({ type: "session_list", sessions: [CHAT, { ...CHAT, session_id: "s9" }] });
     session.engine = "native";
     ask();
     fail("not_found");
     press("Pick another model", card()!);
     press("Grok", document.querySelector('[role="menu"]')!);
     expect(sentOf("new_session")).toEqual([{ type: "new_session", session_id: "s1", preset: "grok" }]);
+    // Another chat at work reports itself first: it is not the new one.
+    emit({ type: "session_state", session_id: "s9", state: "awaiting_approval" });
+    expect(chat.sessionId).toBe("s1");
+    expect(sentOf("user_message")).toEqual([]);
     emit({ type: "session_state", session_id: "s2", state: "running" });
     expect(chat.sessionId).toBe("s2");
     expect(sentOf("user_message").map((m) => [m.session_id, m.content])).toEqual([["s2", "plan the trip"]]);
@@ -425,6 +450,40 @@ describe("a turn that failed at the provider", () => {
     expect(card()!.querySelector("details")!.textContent).toContain("Old words.");
     press("Try again", card()!);
     expect(sentOf("retry_turn")).toHaveLength(1);
+  });
+
+  it("a model that fails right after the hand-over: the card is the last thing, with its buttons", async () => {
+    await open();
+    ask();
+    emit({ type: "assistant_model", response_id: "r1", tier: "brain", model: "big" });
+    emit({ type: "assistant_delta", delta: "Here is a start.", response_id: "r1" });
+    emit({ type: "assistant_model", response_id: "r2", tier: "worker", model: "small" });
+    fail("server_error");
+    expect(chat.messages.map((m) => m.failure !== undefined)).toEqual([false, false, true]);
+    expect(buttons()).toContain("Try again");
+  });
+
+  it("the same in an old chat, whose row for the failure held nothing else", async () => {
+    await open();
+    ask();
+    emit({ type: "assistant_model", response_id: "r1", tier: "brain", model: "big" });
+    emit({ type: "assistant_delta", delta: "Here is a start.", response_id: "r1" });
+    emit({ type: "assistant_model", response_id: "r2", tier: "worker", model: "small" });
+    emit({ type: "assistant_delta", delta: "I encountered an error: Old words." });
+    fail("server_error", null);
+    expect(chat.messages).toHaveLength(3);
+    press("Try again", card()!);
+    expect(sentOf("retry_turn")).toHaveLength(1);
+  });
+
+  it("a turn that failed on its checks keeps every word the agent wrote", async () => {
+    await open();
+    ask();
+    const words = "The log says: I encountered an error: disk full. I freed some space.";
+    emit({ type: "assistant_delta", delta: words });
+    fail("stop_check_failed", null);
+    expect(chat.messages.at(-1)?.text).toBe(words);
+    expect(card()).toBeNull();
   });
 
   it("an earlier failure keeps its words but not its buttons", async () => {

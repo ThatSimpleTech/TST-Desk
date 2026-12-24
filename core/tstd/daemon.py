@@ -999,7 +999,8 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
     return json.dumps({**frame, "message_id": message_id})
 
 
-#: Forms whose text the window keeps until the engine has taken it (TD-5537).
+#: Forms whose text the window keeps until the engine has taken it (TD-5537),
+#: and the two other steps a failed turn's card waits for (TD-5530).
 _FORMS = frozenset(
     {
         "save_job",
@@ -1007,26 +1008,30 @@ _FORMS = frozenset(
         "set_api_key",
         "set_credential",
         "set_email_notify",
+        "set_engine",
         "set_mcp_secret",
         "set_mcp_server",
         "set_spend_cap",
         "set_tier_context_window",
         "set_tier_slug",
         "set_voice",
+        "switch_preset",
     }
 )
 
 
 def _name_form(reply: str | None, kind: str) -> str | None:
-    """*reply* to a form, naming the form when it is a refusal (TD-5537).
+    """*reply* to a form, naming the form it answers (TD-5537).
 
     One place, as in ``_name_refused``: every refusal, a policy's included,
-    must reach the form that is waiting for it.
+    must reach the form that is waiting for it. A ``setup_state`` is named
+    too: the same event is pushed when something else changes, and a key
+    that replaces a stored one looks stored in every one of them.
     """
     if reply is None:
         return None
     frame = json.loads(reply)
-    if frame.get("type") != "error" or frame.get("in_reply_to"):
+    if frame.get("type") not in ("error", "setup_state") or frame.get("in_reply_to"):
         return reply
     return json.dumps({**frame, "in_reply_to": kind})
 
@@ -9085,7 +9090,7 @@ class Daemon:
             await settle_schedule(proposer, msg.proposal_id, "saved", job.id)
         if not (msg.id is not None and msg.paused is True):
             await self._note_phone_change(UNATTENDED_RUNS, f"saved the scheduled job {job.id}.")
-        return await self._job_list_event()
+        return await self._job_list_event(saved=job.id)
 
     async def _handle_delete_job(self, msg: DeleteJob) -> str:
         removed = await asyncio.to_thread(delete_job, self.data_dir, msg.job_id)
@@ -9588,12 +9593,13 @@ class Daemon:
 
         return (await send_test_email(self.config, msg.to)).model_dump_json()
 
-    async def _job_list_event(self) -> str:
+    async def _job_list_event(self, saved: str | None = None) -> str:
         jobs = await asyncio.to_thread(list_jobs, self.data_dir)
         return JobList(
             jobs=[_job_entry(job, self._in_flight) for job in jobs],
             unreadable=unreadable_jobs(self.data_dir),
             restorable=restorable_jobs(self.data_dir),
+            saved=saved,
         ).model_dump_json()
 
     def _save_job_record(self, msg: SaveJob, proposer: Session | None = None) -> Job:

@@ -2618,6 +2618,7 @@
   "setup_state": {
     "type": "setup_state",
     "seq": 1,
+    "in_reply_to": null,
     "has_api_key": false,
     "key_required": true,
     "presets": [
@@ -3946,7 +3947,8 @@
     "unreadable": 0,
     "restorable": [
       "job-0"
-    ]
+    ],
+    "saved": null
   },
   "job_runs": {
     "type": "job_runs",

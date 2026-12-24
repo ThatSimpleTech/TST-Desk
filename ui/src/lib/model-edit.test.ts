@@ -291,6 +291,22 @@ describe("the prompt caching switch (TD-5526)", () => {
 		expect(switchOf("Brain")?.disabled).toBe(false);
 	});
 
+	it("shows what is stored until the daemon has taken the change", () => {
+		emit(setupState({ tier_cards: cards }));
+		show();
+		switchOf("Worker")?.click();
+		flushSync();
+		expect(switchOf("Worker")?.checked).toBe(false);
+		emit({ type: "error", seq: 0, code: "managed_by_policy", message: "no" } as DaemonEventUnion);
+		expect(switchOf("Worker")?.checked).toBe(false);
+		expect(switchOf("Worker")?.getAttribute("aria-checked")).toBe("false");
+		switchOf("Worker")?.click();
+		flushSync();
+		const on = { ...cards, worker: { ...cards.worker, prompt_cache: true } };
+		emit(setupState({ tier_cards: on }));
+		expect(switchOf("Worker")?.checked).toBe(true);
+	});
+
 	it("is not left greyed out by a refusal", () => {
 		emit(setupState({ tier_cards: cards }));
 		setPromptCache("worker", true);

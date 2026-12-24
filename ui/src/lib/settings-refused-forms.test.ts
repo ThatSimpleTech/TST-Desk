@@ -275,6 +275,31 @@ describe("refused email settings", () => {
 		expect(field("Password").value).toBe("");
 	});
 
+	it("keeps a replacement password until its own answer, not another change's", () => {
+		const email = {
+			enabled: true,
+			host: "mail.example.com",
+			port: 587,
+			from_address: "desk@example.com",
+			password_stored: true,
+		};
+		const stored = (in_reply_to: string | null) => setup({ email, in_reply_to } as Partial<SetupState>);
+		push(stored(null));
+		show(SettingsEmail);
+		type(field("Password"), "typed-again");
+		press("Save");
+		// A model was changed in another window: the old password still looks stored.
+		push(stored(null));
+		expect(field("Password").value).toBe("typed-again");
+		const event = refuse("set_email_notify", "password: refused", { password: "Unlock the key store first." });
+		expect(claimedInline(event)).toBe(true);
+		expect(field("Password").value).toBe("typed-again");
+
+		press("Save");
+		push(stored("set_email_notify"));
+		expect(field("Password").value).toBe("");
+	});
+
 	it("does not swap a port that isn't a number for another one", () => {
 		show(SettingsEmail);
 		type(field("Port"), "58a7");

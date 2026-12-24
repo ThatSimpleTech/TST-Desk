@@ -230,6 +230,7 @@ export function editJob(jobId: string): boolean {
 	// A save already in flight belongs to the previous draft. Letting its
 	// ack land must not wipe the row just loaded.
 	savePending = false;
+	formSent = false;
 	clearErrors();
 	scheduled.editingId = job.id;
 	scheduled.templateId = "";
@@ -241,6 +242,7 @@ export function editJob(jobId: string): boolean {
 export function cancelEdit(): void {
 	if (scheduled.editingId === null) return;
 	savePending = false;
+	formSent = false;
 	scheduled.editingId = null;
 	scheduled.templateId = "";
 	clearErrors();
@@ -280,6 +282,7 @@ export function deleteScheduledJob(jobId: string): boolean {
 	// the row in the list and the user can open it again.
 	if (scheduled.editingId === jobId) {
 		savePending = false;
+		formSent = false;
 		scheduled.editingId = null;
 		scheduled.templateId = "";
 		scheduled.draft = freshDraft();
@@ -346,6 +349,7 @@ export function applyTemplate(id: string): void {
 	ensureStarted();
 	templateFlags.awaitingSource = false;
 	savePending = false;
+	formSent = false;
 	scheduled.editingId = null;
 	clearErrors();
 	scheduled.templateId = template.id;
@@ -382,6 +386,7 @@ export function openScheduledFromSession(sessionId: string): boolean {
 	if (!sent) return false;
 	templateFlags.awaitingSource = true;
 	savePending = false;
+	formSent = false;
 	scheduled.editingId = null;
 	scheduled.templateId = "";
 	clearErrors();
@@ -411,15 +416,17 @@ function reduce(event: DaemonEventUnion): void {
 		syncOpenHistory(event.jobs);
 		if (event.jobs.some((row) => row.id === draftId)) {
 			draftId = newMessageId();
-			formSent = false;
-			// The row may have been opened while the create was under way.
+			// A row may have been opened, and saved, while the create was
+			// under way: that form and its answer are the row's.
 			if (scheduled.editingId === null) {
+				formSent = false;
 				scheduled.templateId = "";
 				scheduled.draft = freshDraft();
 			}
-			return;
 		}
-		if (savePending) {
+		// A run that starts or ends sends the list too: only the one that
+		// names the row answers its save. An older engine names none.
+		if (savePending && (event.saved === undefined || event.saved === scheduled.editingId)) {
 			savePending = false;
 			formSent = false;
 			scheduled.editingId = null;
@@ -433,6 +440,8 @@ function reduce(event: DaemonEventUnion): void {
 			scheduled.editingId !== null &&
 			!event.jobs.some((row) => row.id === scheduled.editingId)
 		) {
+			savePending = false;
+			formSent = false;
 			scheduled.editingId = null;
 			scheduled.draft = freshDraft();
 		}

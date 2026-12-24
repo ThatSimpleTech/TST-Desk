@@ -2877,6 +2877,9 @@ export interface ManagedState {
 export interface SetupState extends DaemonEvent {
   type: "setup_state";
   seq: number;
+  /** The Settings form this answers, null when something else changed and the
+   *  event was pushed; left out by an engine from before TD-5537. */
+  in_reply_to?: string | null;
   has_api_key: boolean;
   key_required: boolean;
   presets: string[];
@@ -4217,6 +4220,9 @@ export interface JobList extends DaemonEvent {
   unreadable?: number;
   /** Ids of deleted jobs `restore_job` can still bring back (TD-5533). */
   restorable?: string[];
+  /** The job whose `save_job` this list answers, null for any other list; left
+   *  out by an engine from before TD-5537. */
+  saved?: string | null;
 }
 
 /** One fire on job_runs (TD-3811). `scheduled_for` is null for Run now and for a chained fire. */

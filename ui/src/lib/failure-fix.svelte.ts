@@ -125,15 +125,21 @@ export function addFirstModel(): void {
 	begin("adding");
 }
 
+/** This engine names the message an answer belongs to (TD-5537). */
+let names = false;
+
 function onEvent(event: DaemonEventUnion): void {
+	if (event.type === "setup_state") names = event.in_reply_to !== undefined;
 	if (fix.step === null) return;
 	if (fix.sessionId !== chat.sessionId || openFailure(chat.messages) === null) {
 		end();
 		return;
 	}
 	if (event.type === "setup_state") {
-		if (fix.step === "key") tryAgain();
-		else if (fix.step === "engine") {
+		// Pushed for another change too: only the key's own answer says it is stored.
+		if (fix.step === "key") {
+			if (!names || event.in_reply_to === "set_api_key") tryAgain();
+		} else if (fix.step === "engine") {
 			if (event.engine === "native") openOnBuiltIn();
 		} else if (fix.step === "adding" && event.active_preset && event.active_preset !== before.active) {
 			// The new model is for new chats; this one moves to it too, unless it
@@ -153,7 +159,7 @@ function onEvent(event: DaemonEventUnion): void {
 const FIX_VERBS: ReadonlySet<string> = new Set(["set_api_key", "set_engine", "switch_preset"]);
 
 function onError(event: ErrorEvent): void {
-	if (event.in_reply_to && !FIX_VERBS.has(event.in_reply_to)) return;
+	if (event.in_reply_to ? !FIX_VERBS.has(event.in_reply_to) : names) return;
 	if (event.session_id && event.session_id !== fix.sessionId) return;
 	if (fix.step === "key" || fix.step === "engine") {
 		claimInline(event);
@@ -179,6 +185,7 @@ export function startFailureFix(): () => void {
 	});
 	return () => {
 		started = false;
+		names = false;
 		off();
 		stopWatching();
 		end();

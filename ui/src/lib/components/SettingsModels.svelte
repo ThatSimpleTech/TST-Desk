@@ -226,8 +226,10 @@
 						checked={roles.brainEveryMessage}
 						disabled={settings.savingBrainEveryMessage || managed("brain_every_message")}
 						onchange={(e) => {
-							// Not sent: the box goes back to what is stored.
-							if (!setBrainEveryMessage(e.currentTarget.checked)) e.currentTarget.checked = roles.brainEveryMessage;
+							setBrainEveryMessage(e.currentTarget.checked);
+							// The box shows what is stored: it moves with the answer, and
+							// stays when the change was not sent or was refused.
+							e.currentTarget.checked = roles.brainEveryMessage;
 						}}
 					/>
 				</label>
@@ -289,7 +291,10 @@
 							aria-checked={roles.cards[tier].prompt_cache}
 							checked={roles.cards[tier].prompt_cache}
 							disabled={settings.savingPromptCacheTier === tier || managed(tier)}
-							onchange={(e) => setPromptCache(tier, e.currentTarget.checked)}
+							onchange={(e) => {
+								setPromptCache(tier, e.currentTarget.checked);
+								e.currentTarget.checked = roles.cards[tier].prompt_cache ?? false; // as above
+							}}
 						/>
 					</label>
 					<p class="hint role" id={`${uid}-${tier}-cache`}>

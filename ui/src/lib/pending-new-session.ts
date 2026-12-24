@@ -1,10 +1,9 @@
 // The new_session in flight (TD-1701, TD-5015).
 //
-// While an anchor id sits here, the first session_state that isn't the
-// attached session's own is the daemon's new_session reply, and the rail store
-// focuses it on sight. A state flip on a session owned by another window could
-// steal the focus in that window for a few frames; single-window use never
-// notices.
+// While an anchor id sits here, the first session_state of a session the list
+// did not have when New was sent is the daemon's new_session reply, and the
+// rail store focuses it on sight. A chat another window opens in the same
+// moment could still be taken for it.
 //
 // The reply can also never come: the hub refuses a computer that isn't
 // reachable, the socket drops, or the daemon answers with an error that names
@@ -21,6 +20,7 @@ import type { Error as ErrorEvent } from "./protocol";
 export const NEW_SESSION_REPLY_MS = 15_000;
 
 let anchor: string | null = null;
+let known: ReadonlySet<string> = new Set();
 let carried: CarriedMessage | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -50,11 +50,20 @@ export function pendingNewAnchor(): string | null {
   return anchor;
 }
 
-/** Every write goes through here, so the release timer always matches. */
-export function setPendingNew(next: string | null): void {
+/** Whether *sessionId* can be the chat being opened: on the anchor's own
+ *  computer (TD-5015), and not one that was there before. A chat at work
+ *  reports its state too, and a carried message must not go to it. */
+export function answersPendingNew(sessionId: string): boolean {
+  return anchor !== null && !known.has(sessionId) && machineOf(sessionId) === machineOf(anchor);
+}
+
+/** Every write goes through here, so the release timer always matches.
+ *  *there* are the sessions that exist already. */
+export function setPendingNew(next: string | null, there: Iterable<string> = []): void {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   anchor = next;
+  known = new Set(there);
   carried = null;
   if (next === null) return;
   timer = setTimeout(() => {

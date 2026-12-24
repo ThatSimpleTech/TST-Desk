@@ -67,6 +67,12 @@ describe("rowActivity", () => {
 		).toBe("working");
 	});
 
+	it("an open chat a restart cut off says so, as the chat itself does", () => {
+		const cut = row({ state: "interrupted", busy: false });
+		const bound = { sessionId: cut.sessionId, turnState: "interrupted", awaitingFirstToken: false } as const;
+		expect(rowActivity(cut, bound)).toBe("cut_off");
+	});
+
 	it("bound overlay does not leak onto another row", () => {
 		const other = row({ sessionId: "other", state: "running", busy: false });
 		expect(

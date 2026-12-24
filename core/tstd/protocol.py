@@ -4916,6 +4916,9 @@ class SetupState(DaemonEvent):
 
     type: Literal["setup_state"] = "setup_state"
     seq: int = 1
+    # The Settings form this answers, as on ``error``, or null: the same event
+    # is pushed when something else changed (TD-5537).
+    in_reply_to: str | None = None
     has_api_key: bool
     key_required: bool = True
     presets: list[str] = Field(default_factory=list)
@@ -6207,6 +6210,9 @@ class JobList(DaemonEvent):
     unreadable: int = 0
     # Ids of deleted jobs ``restore_job`` can still bring back (TD-5533).
     restorable: list[str] = Field(default_factory=list)
+    # The job whose ``save_job`` this list answers, or null. The same list is
+    # sent when a run starts or ends, and that says nothing of a save (TD-5537).
+    saved: str | None = None
 
 
 class JobRunEntry(BaseModel):

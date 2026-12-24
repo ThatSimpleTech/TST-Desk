@@ -14,6 +14,9 @@ import type { TurnComplete } from "./protocol";
  *  (`OLD_FAILURE_LINE` in core/tstd/turn_retry.py). */
 const OLD_FAILURE_LINE = "I encountered an error: ";
 
+/** Ends of a turn that wrote no such line: there, the words are the agent's. */
+const NO_CALL_FAILED: ReadonlySet<string> = new Set(["stop_check_failed", "loop_crashed"]);
+
 interface FailureState {
   sessionId: string | null;
   messages: ChatMessage[];
@@ -21,13 +24,14 @@ interface FailureState {
 
 /** Note a failed turn on its last row, so the card shows under it. */
 export function noteFailure(state: FailureState, event: TurnComplete): void {
-  const row = lastRow(state.messages, (m) => m.role !== "notice");
+  const row = lastRow(state.messages, ofTheTurn);
   if (row === undefined || !event.failed) return;
   const code = event.error_code ?? "";
   if (event.failure) {
     row.failure = { ...event.failure, code, again: true };
     return;
   }
+  if (NO_CALL_FAILED.has(code)) return;
   const detail = takeOldLine(row);
   if (detail === null) return;
   const again = !isBridged(state.sessionId);
@@ -50,7 +54,13 @@ export function clearFailure(messages: ChatMessage[]): void {
 
 /** The failed turn the chat ends on, or null: only that one can be fixed. */
 export function openFailure(messages: readonly ChatMessage[]): FailedTurn | null {
-  return lastRow(messages, (m) => m.role !== "notice")?.failure ?? null;
+  return lastRow(messages, ofTheTurn)?.failure ?? null;
+}
+
+/** A row the turn wrote. "Now on Worker" is one: a model that fails right
+ *  after the hand-over has no other. The other notices are the window's own. */
+function ofTheTurn(message: ChatMessage): boolean {
+  return message.role !== "notice" || message.notice === "handover";
 }
 
 function lastRow(

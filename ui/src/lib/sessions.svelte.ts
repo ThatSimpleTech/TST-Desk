@@ -50,7 +50,13 @@ import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
 import { focusComposer } from "./composer-focus";
 import { claimInline } from "./inline-errors";
-import { failsPendingNew, pendingNewAnchor, setPendingNew, takeCarried } from "./pending-new-session";
+import {
+	answersPendingNew,
+	failsPendingNew,
+	pendingNewAnchor,
+	setPendingNew,
+	takeCarried,
+} from "./pending-new-session";
 import {
 	applySearchResults,
 	contentHit,
@@ -350,13 +356,7 @@ function reduce(event: DaemonEventUnion): void {
 
 	// The new_session reply arrives as the fresh session's first
 	// session_state — before the refreshed list names it. Focus immediately.
-	// Only a state from the anchor's own computer can be that reply (TD-5015):
-	// another computer's sessions keep reporting while the new one is made.
-	if (
-		pendingNewAnchor() !== null &&
-		event.session_id !== chat.sessionId &&
-		machineOf(event.session_id) === machineOf(pendingNewAnchor())
-	) {
+	if (event.session_id !== chat.sessionId && answersPendingNew(event.session_id)) {
 		const anchor = pendingNewAnchor();
 		const carried = takeCarried();
 		setPendingNew(null);
@@ -551,9 +551,13 @@ export function newSession(preset?: string): boolean {
 			? ({ type: "new_session", session_id: anchor } as const)
 			: ({ type: "new_session", session_id: anchor, preset } as const);
 	if (!sendToDaemon(message)) return false;
-	setPendingNew(anchor);
+	setPendingNew(anchor, knownIds());
 	showHome();
 	return true;
+}
+
+function knownIds(): string[] {
+	return sessions.rows.map((r) => r.sessionId);
 }
 
 /** Directory picker for the no-anchor fallback, wired by the shell.
@@ -639,7 +643,7 @@ export function newSessionInWorkspace(workspacePath: string): boolean {
 	}
 	if (pendingNewAnchor() !== null) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchor.sessionId })) return false;
-	setPendingNew(anchor.sessionId);
+	setPendingNew(anchor.sessionId, knownIds());
 	showHome();
 	return true;
 }
@@ -652,7 +656,7 @@ export function newSessionFrom(anchorId: string): boolean {
 	if (!sessions.rows.some((r) => r.sessionId === anchorId)) return false;
 	if (!sessionMachineUp(anchorId)) return false;
 	if (!sendToDaemon({ type: "new_session", session_id: anchorId })) return false;
-	setPendingNew(anchorId);
+	setPendingNew(anchorId, knownIds());
 	showHome();
 	return true;
 }

@@ -84,6 +84,7 @@ function activityFromBound(bound: BoundTurn, row: ActivityRow): RowActivity {
 		if (state === "failed") return "failed";
 		return lastTurn(row);
 	}
+	if (bound.turnState === "interrupted") return "cut_off"; // as the open chat says
 	if (isTerminal(bound.turnState)) return "finished";
 	return activityFromRow({ sessionId: "", state, busy: false, title: null });
 }
