@@ -655,6 +655,8 @@ class Session:
         # from one approved before the run was stopped mid-call.
         self._cut_worker_cards: set[str] = set()
         self._used_call_ids: set[str] | None = None
+        # TD-5529: the project files this turn started without, for its end.
+        self.not_loaded: str | None = None
         # TD-5121: ask_user questions parked the same way, by tool call id.
         # Skip-all never answers one; only answer_question, Stop or cancel.
         self.pending_questions: dict[str, PendingQuestion] = {}

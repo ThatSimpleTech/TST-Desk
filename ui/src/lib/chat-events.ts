@@ -565,6 +565,11 @@ export function applyChatEvent(ctx: ChatEventContext, event: DaemonEventUnion): 
     }
     case "turn_complete": {
       if (event.session_id !== state.sessionId) return;
+      // A line on the reply, never a row of its own for a turn that said nothing.
+      const reply = state.messages[state.messages.length - 1];
+      if (event.not_loaded && reply?.role === "assistant" && !reply.complete) {
+        pushPart(reply, { kind: "not_loaded", files: event.not_loaded }, clockOf(event));
+      }
       const ending = endingFromEvent(event);
       if (ending !== null) {
         const row = currentAssistant(ctx, eventMs(event));

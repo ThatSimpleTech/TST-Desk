@@ -3590,6 +3590,10 @@ class TurnComplete(DaemonEvent):
     for the person when that is ``needs_you``. It is ``None`` for a turn that
     was no job (a question answered), one that failed on an error or was
     stopped, plan mode, unattended steps, the grok engine and older daemons.
+
+    ``not_loaded`` names the project files the turn started without, because
+    the folder's trust card was unanswered or declined (TD-5529): "AGENTS.md
+    and 2 more". ``None`` when it had them all.
     """
 
     type: Literal["turn_complete"] = "turn_complete"
@@ -3602,6 +3606,7 @@ class TurnComplete(DaemonEvent):
     error_code: str | None = None
     outcome: TurnOutcome | None = None
     needs: list[TurnNeed] = Field(default_factory=list)
+    not_loaded: str | None = None
 
 
 class ContextCompacted(DaemonEvent):

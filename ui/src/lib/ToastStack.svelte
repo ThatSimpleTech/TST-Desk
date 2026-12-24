@@ -5,12 +5,22 @@
 	// fixed stack so it never displaces the workspace layout.
 	import { toasts, dismiss } from './notifications.svelte.js';
 	import Icon from './components/Icon.svelte';
+	import { session } from './session-status.svelte.js';
+	import { watchClearance } from './toast-clearance';
+
+	// TD-5529: above the line that asks about this project's files.
+	let clear = $state(0);
+	$effect(() => {
+		void session.folderTrust;
+		if (toasts.length === 0) return;
+		return watchClearance((px) => (clear = px));
+	});
 </script>
 
 {#if toasts.length > 0}
 	<!-- Stays live over a modal (TD-5405): it paints above one on purpose.
 	     A toast is no reason to park the Browser pane's page (TD-5471). -->
-	<div class="toast-stack" role="status" aria-live="polite" data-modal-live data-browser-ignore>
+	<div class="toast-stack" style:--clear="{clear}px" role="status" aria-live="polite" data-modal-live data-browser-ignore>
 		{#each toasts as toast (toast.id)}
 			<div class="toast">
 				<span class="dot" aria-hidden="true"></span>
@@ -32,7 +42,7 @@
 <style>
 	.toast-stack {
 		position: fixed;
-		bottom: var(--space-4);
+		bottom: calc(var(--clear, 0px) + var(--space-4));
 		right: var(--space-4);
 		display: flex;
 		flex-direction: column;

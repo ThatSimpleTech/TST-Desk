@@ -2457,6 +2457,8 @@ export interface TurnComplete extends DaemonEvent {
   /** Null for a turn that was no job, and absent from an older daemon. */
   outcome?: TurnOutcome | null;
   needs?: TurnNeed[];
+  /** The project files this turn started without (TD-5529): "AGENTS.md and 2 more". */
+  not_loaded?: string | null;
 }
 
 export interface SteeringReloaded extends DaemonEvent {

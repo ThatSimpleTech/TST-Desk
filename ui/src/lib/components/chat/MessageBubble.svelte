@@ -29,6 +29,7 @@
 	import ThinkingFold from "./ThinkingFold.svelte";
 	import ToolFold from "./ToolFold.svelte";
 	import ToolRunFold from "./ToolRunFold.svelte";
+	import WorkNotes from "./WorkNotes.svelte";
 	import CheckFold from "./CheckFold.svelte";
 	import TodoNoteRow from "./TodoNoteRow.svelte";
 	import TurnEndingRow from "./TurnEndingRow.svelte";
@@ -124,7 +125,7 @@
 	// ends in text: a row ending in a running tool already shows life in
 	// the fold's shimmer.
 	const parts = $derived(message.parts);
-	const rows = $derived(parts === undefined ? [] : replyRows(parts, message.complete));
+	const reply = $derived(replyRows(parts ?? [], message.complete));
 	const lastTextIndex = $derived.by(() => {
 		if (parts === undefined) return -1;
 		for (let i = parts.length - 1; i >= 0; i--) {
@@ -158,7 +159,7 @@
 				<!-- Chronological: text segments and tool folds in arrival
 				     order, so a tool that ran after the last text renders
 				     after it instead of above the whole answer. -->
-				{#each rows as row (row.index)}
+				{#each reply.rows as row (row.index)}
 					{#if row.kind === "run"}
 						<ToolRunFold messageId={message.id} name={row.name} blocks={row.blocks} complete={message.complete} />
 					{:else}{@const part = row.part}{@const i = row.index}
@@ -173,9 +174,7 @@
 						<TodoNoteRow note={part.todo} />
 					{:else if part.kind === "goal"}
 						<TodoNoteRow goal={part.goal} />
-					{:else if part.kind === "ending"}
-						<TurnEndingRow ending={part.ending} />
-					{:else if part.text !== ""}
+					{:else if part.kind === "text" && part.text !== ""}
 						<Markdown text={part.text} live={!message.complete && i === lastTextIndex} />
 						<!-- The caret marks the answer being written. Over an
 						     empty body during a reasoning phase it would be a
@@ -187,6 +186,14 @@
 								aria-hidden="true">▍</span
 							>{/if}
 					{/if}
+					{/if}
+				{/each}
+				{#if reply.notes.length > 0}<WorkNotes messageId={message.id} notes={reply.notes} />{/if}
+				{#each reply.closing as part, i (i)}
+					{#if part.kind === "ending"}
+						<TurnEndingRow ending={part.ending} />
+					{:else if part.kind === "not_loaded"}
+						<p class="not-loaded" role="note">Ran without {part.files}</p>
 					{/if}
 				{/each}
 			{:else}
@@ -357,6 +364,12 @@
 </div>
 
 <style>
+	.not-loaded {
+		margin: var(--space-1) 0;
+		font-size: var(--text-sm);
+		color: var(--color-ink-muted);
+	}
+
 	.row {
 		display: flex;
 	}

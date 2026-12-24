@@ -4,8 +4,10 @@
 	// person trusts the folder. Trust is given to the text shown here: a file
 	// changed by anything but the person's own edits in TST Desk (a git pull,
 	// another editor, the agent's own writes) asks again (audit of 0.5.10).
+	// TD-5529: it asks in one line above the message box; Review opens the
+	// files. A file with characters that show as nothing opens them itself.
 	import { decideFolderTrust, followingRemoteSession, session } from '../session-status.svelte.js';
-	import { markedParts, previewOf } from '../trust-preview';
+	import { hasInvisible, markedParts, previewOf } from '../trust-preview';
 
 	const KIND_LABELS: Record<string, string> = {
 		instructions: 'Instructions',
@@ -31,17 +33,29 @@
 		reviewing = false;
 		expanded = {};
 	});
+	const hidden = $derived(
+		trust?.state === 'pending' &&
+			trust.files.some((file) => hasInvisible(localFor(file.path, file.sha256)?.text ?? file.text ?? ''))
+	);
+	const names = $derived.by(() => {
+		if (trust === null || trust.files.length === 0) return 'Project instructions';
+		const more = trust.files.length - 1 + (trust.more ?? 0);
+		return trust.files[0].path + (more > 0 ? ` and ${more} more` : '');
+	});
 </script>
 
 {#if trust !== null}
-	<footer class="trust-bar" aria-label="Project instructions trust">
-		{#if trust.state === 'pending' || reviewing}
+	<section class="trust-bar" aria-label="Project instructions trust" data-toasts-above>
+		{#if reviewing || hidden}
 			<article class="card" aria-label="Load this project's instructions?">
 				<header class="card-head">
 					<span class="card-title"
 						>{added ? 'New instructions in this project' : "Load this project's instructions?"}</span
 					>
 					<span class="badge">{trust.files.length} file{trust.files.length === 1 ? '' : 's'}</span>
+					{#if reviewing}
+						<button class="btn btn--link" type="button" onclick={() => (reviewing = false)}>Hide</button>
+					{/if}
 				</header>
 				<p class="lede">
 					Trust this folder to load its project instructions and settings.
@@ -103,11 +117,21 @@
 			</article>
 		{:else}
 			<div class="notice">
-				<span>Project instructions not loaded.</span>
-				<button class="btn btn--link" type="button" onclick={() => (reviewing = true)}>Review</button>
+				<span class="names" title={trust.files.map((file) => file.path).join('\n')}
+					>{added ? 'New instructions in this project: ' : ''}{names} not loaded</span
+				>
+				<span class="notice-actions">
+					{#if trust.state === 'pending' && !remote}
+						<button class="btn btn--accept" type="button" onclick={() => decideFolderTrust(true)}>Trust</button>
+						<button class="btn btn--reject" type="button" onclick={() => decideFolderTrust(false)}
+							>Run without</button
+						>
+					{/if}
+					<button class="btn btn--link" type="button" onclick={() => (reviewing = true)}>Review</button>
+				</span>
 			</div>
 		{/if}
-	</footer>
+	</section>
 {/if}
 
 <style>
@@ -142,9 +166,7 @@
 		display: flex;
 		flex-direction: column;
 		gap: var(--space-3);
-		padding: var(--space-3) var(--space-4);
-		border-top: var(--border-width) solid var(--color-hairline);
-		background: var(--color-lifted);
+		margin: 0 var(--space-4) var(--space-2);
 		max-height: 40%;
 		overflow-y: auto;
 		flex-shrink: 0;
@@ -209,11 +231,31 @@
 	}
 	.notice {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
-		gap: var(--space-3);
+		gap: var(--space-1) var(--space-3);
+		padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
 		font-size: var(--text-sm);
 		color: var(--color-ink-secondary);
+		background: var(--color-lifted);
+		border: var(--border-width) solid var(--color-hairline);
+		border-radius: var(--radius-md);
+	}
+	.names {
+		flex: 1 1 12rem;
+		min-width: 0;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.notice-actions {
+		display: flex;
+		align-items: center;
+		gap: var(--space-1);
+	}
+	.notice .btn {
+		padding: var(--space-1) var(--space-3);
 	}
 	.card-actions {
 		display: flex;

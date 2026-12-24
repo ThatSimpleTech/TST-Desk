@@ -46,6 +46,7 @@
 	import BackgroundHost from "../backgrounds/BackgroundHost.svelte";
 	import HeldMessages from "./HeldMessages.svelte";
 	import QueuedMessages from "./QueuedMessages.svelte";
+	import FolderTrustCard from "../FolderTrustCard.svelte";
 	import TaskStrip from "./TaskStrip.svelte";
 	import WorktreeNotice from "./WorktreeNotice.svelte";
 	import { sessions } from "../../sessions.svelte.js";
@@ -294,6 +295,8 @@
 		{#if !machineUp && machineName !== null}
 			<p class="machine-notice" role="status">{unreachableNotice(machineName)}</p>
 		{/if}
+		<!-- TD-5529: one line, only while the project's own files wait. -->
+		<FolderTrustCard />
 		<Composer
 			disabled={!sendable}
 			running={showCancel(chat.turnState) || chat.awaitingFirstToken || chat.reviewRunning}

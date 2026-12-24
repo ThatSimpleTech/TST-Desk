@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from . import cu_gate
+from . import cu_gate, folder_trust
 from .abortable import call_until_abort, until_abort
 from .audit_spend import SpendUnreadable
 from .audit_writer import ModelCallSink, forward_classifier_judgment
@@ -564,6 +564,7 @@ async def _emit_turn_complete(
             error_code=error_code,
             outcome=ending.outcome if ending is not None else None,
             needs=ending.needs if ending is not None else [],
+            not_loaded=session.not_loaded,
             seq=1,  # overwritten by event log
         )
     )
@@ -583,6 +584,7 @@ async def _refuse_prompt(
     so the conversation is left as it was.
     """
     turn_start = time.time()
+    session.not_loaded = None  # no model ran
     await session.event_log.add(
         UserTurn(
             session_id=session.id,
@@ -2602,6 +2604,10 @@ async def agent_loop(
         clear_turn_writes(session)
         session.reasoning_echo.end_turn()
         turn_start = time.time()
+        # TD-5529: a turn that starts without the project's files says so.
+        session.not_loaded = await asyncio.to_thread(
+            folder_trust.not_loaded, session.workspace_path
+        )
         # PERF2-07: a chat's call and clock caps count per turn. Counted from
         # the loop's start they were a lifetime limit, and the clock was the
         # app's uptime: every chat refused its next message after 200 calls

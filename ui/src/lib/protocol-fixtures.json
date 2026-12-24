@@ -1701,7 +1701,8 @@
     "failed": false,
     "error_code": null,
     "outcome": null,
-    "needs": []
+    "needs": [],
+    "not_loaded": null
   },
   "turn_complete_failed": {
     "type": "turn_complete",
@@ -1714,7 +1715,8 @@
     "failed": true,
     "error_code": "auth_failed",
     "outcome": null,
-    "needs": []
+    "needs": [],
+    "not_loaded": null
   },
   "turn_complete_needs_you": {
     "type": "turn_complete",
@@ -1738,7 +1740,8 @@
         "text": "npm test",
         "reason": "exited with code 1"
       }
-    ]
+    ],
+    "not_loaded": null
   },
   "tier_state": {
     "type": "tier_state",

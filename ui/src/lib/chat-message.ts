@@ -111,7 +111,8 @@ export type ChatPart =
   | { kind: "check"; check: CheckBlock }
   | { kind: "todo"; todo: TodoNote }
   | { kind: "goal"; goal: GoalNote }
-  | { kind: "ending"; ending: TurnEnding };
+  | { kind: "ending"; ending: TurnEnding }
+  | { kind: "not_loaded"; files: string };
 
 /** One step's thinking on an assistant row (TD-5470). `startedAt` is the
  *  epoch ms of its first delta; `ms` is how long it ran, set once the step
