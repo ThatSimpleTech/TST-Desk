@@ -17534,3 +17534,97 @@ model ended half a minute or more after the model had finished.
 - [ ] Joining the stored pieces of an answer into fewer events: not done, see the decision
 
 **Size:** 3 · **Status:** In review
+
+### TD-5541 — Merge back works with the git a computer already has
+
+The conflict check before Merge back runs `git merge-tree --write-tree --quiet`. That option came with
+git 2.50. An older git refuses it, so Merge back ends in "git merge-tree failed" every time; the copy
+stays, so nothing is lost. Tried with a stand-in git that refuses the option, not with a real older
+one. Not fixed with TD-5532 because it is older than that story, which is about what closing removes.
+
+- [ ] Merge back checks for conflicts on a git without `--quiet`, and says the same as on a newer one
+- [ ] What the oldest git is that the worktree features work with is written down, from a run with it
+- [ ] Test: a git that refuses the option merges back, and still names a conflict
+
+**Size:** 2 · **Status:** Ready
+
+### TD-5542 — The last working settings outlive a config.yaml that is deleted
+
+`config.yaml.last-good` is the only copy of the settings when `config.yaml` is gone. Two ways still
+overwrite it with the shipped defaults, without a word: the app is started again after the file was
+deleted, instead of pressing Restore; or the file was already broken at the start, is then deleted, and
+a setting is saved. TD-5536 covers the file that had loaded once in the same run. The first way needs a
+choice the story did not make: what a start does with a missing file and a good copy beside it.
+
+- [ ] A start that finds no `config.yaml` and a copy beside it keeps the copy, and says which of the two it runs on
+- [ ] Saving a setting after a broken `config.yaml` was deleted keeps the person's own settings
+- [ ] Tests: both ways, for a saved setting, a key and the engine; the copy still has the person's line
+
+**Size:** 3 · **Depends on:** TD-5536 · **Status:** Ready
+
+### TD-5543 — A change to a job counts while another job runs, and while a result is sent
+
+Jobs due at the same moment run one after another, from a list made once. A job that is moved to next
+week, or paused, while an earlier one runs still runs now; if it was a one-off, it is then finished and
+its new time is gone. And a Pause pressed while the result of a run is still being sent goes out with
+the time that run had, so Resume runs the job a second time. TD-5533 is about a job changed while that
+same job runs; both of these were there before it.
+
+- [ ] Before a job of the list runs, its stored time and pause are read again; one that is no longer due does not run and keeps its time
+- [ ] Pause and Resume never put a time back that a run has used
+- [ ] Tests: two jobs of one moment, the second moved or paused during the first; Pause while the first result is sent
+
+**Size:** 3 · **Depends on:** TD-5533 · **Status:** Ready
+
+### TD-5544 — Closing a worktree names the rarer things that go with it
+
+TD-5532 names files git ignores, commits on no branch and repositories inside the copy. These still
+close as "it had no changes", as most of them did before it:
+
+- [ ] Work inside a folder that is itself a Python virtualenv, below its first level: all of it counts as installed packages. A test tells the person's files from what `venv` and `pip` wrote
+- [ ] A commit inside a submodule that the setup command filled, checked out of again
+- [ ] An edit to a file marked `--skip-worktree` or `--assume-unchanged`
+- [ ] A commit on no branch, followed by `git checkout --orphan`
+- [ ] `git stash` in the copy: the work is safe in the project's stash list, and closing says so
+- [ ] A loose file directly in `.tst`, such as `.tst/plan.md`. The folder is the app's own, so what counts as the person's there is to be decided first
+
+**Size:** 5 · **Depends on:** TD-5532 · **Status:** Ready
+
+### TD-5545 — A window older than its engine still says why a turn failed
+
+Since TD-5530 the reason for a failed turn is on `turn_complete` and no longer a sentence in the chat.
+A window or phone app from before that shows "The turn ended with an error" without the reason, and
+draws an empty line for `review_failed` and `review_unchecked` (TD-5520). Updating the app cures it.
+Not fixed with TD-5530: the window says in its handshake what it understands, and the engine would have
+to write the sentence for some windows and not for others from one and the same log.
+
+- [ ] A window that does not know the failure card gets the reason as text, and none that knows it gets it twice
+- [ ] The model still reads no failure sentence as its own words on the next turn
+- [ ] An unknown kind of to-do note draws nothing instead of an empty line
+
+**Size:** 3 · **Depends on:** TD-5530 · **Status:** Ready
+
+### TD-5546 — A provider's model list is asked for the way that provider expects
+
+Prices and caching of a Claude model added with a key of its own are filled in from the provider's model
+list, about half a minute after the start and once a day. The request for that list sends no
+`anthropic-version` header, unlike the chat (TD-5526). A server that insists on it refuses, and the
+entry keeps the price it had. Whether Anthropic's own server insists was not checked.
+
+- [ ] The list is asked for with the same headers as the chat of that entry
+- [ ] Test: a stand-in server that refuses a request without the header fills in the prices
+
+**Size:** 1 · **Depends on:** TD-5526 · **Status:** Ready
+
+### TD-5547 — What is typed while a folder opens goes to the chat that opens
+
+TD-5527 keeps what is typed after New chat for the new chat. Opening a folder that has no chat yet is
+another request (`open_workspace`), answered elsewhere in the window, and there the words still go to
+the chat in view until the new one opens. The same goes for a slash command of the Grok engine picked
+in that moment.
+
+- [ ] Typing, or pressing Enter, while a folder opens is for the chat that opens
+- [ ] A command picked from the list in that moment runs in the new chat
+- [ ] When the folder cannot be opened, the words are back in the box
+
+**Size:** 2 · **Depends on:** TD-5527 · **Status:** Ready

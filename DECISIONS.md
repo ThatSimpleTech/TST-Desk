@@ -23336,6 +23336,10 @@ Each entry names the choice and the other option.
   sessions and compaction needed no change.
 - Thinking summaries are not asked for. `reasoning: {summary: auto}` in `extra_body` turns them
   on.
+- The refusal is read only in the fields where servers put their own words (`refusal_words.py`).
+  The other option was the whole body, as at first: it also holds what the chat or the model
+  wrote, and that moved a model. The price is that advice in a field not on the list is missed;
+  `api: responses` is there for that.
 
 ### TD-5518 — Setup asks Ollama how much text it really holds, and for more when that is too little
 
@@ -23407,6 +23411,10 @@ Each entry names the choice and the other option.
 - The status reports the current step and never judges whether the work gets anywhere: no progress
   check, no timer, no warning. Other option: a "seems stuck" state, which is a progress check
   under another name.
+- How a chat's last turn ended is kept apart from its mark (`ended` beside `attention`). Opening
+  the chat clears the mark, as TD-5523 wants, and the row stays quiet; its tooltip, a screen
+  reader, the search and the project page still say how it ended. Other option: a neutral word
+  such as "Finished", which is what a failed chat read before.
 
 ### TD-5523 — Chats that need you stay on top of the list
 
@@ -23505,7 +23513,8 @@ Each entry names the choice and the other option.
 - The engine runs the failed turn again (`retry_turn`). Other option: the window sends the message
   again as a fork, as "Retry" does. Chosen because a fork loses the files, throws away the steps
   the turn had done and leaves a "2/2" version of the message. An engine without `retry_turn`
-  still gets the fork.
+  still gets the fork. The handshake says which it is (`retry_turn` in `hello_ack`), so a window
+  or phone app newer than its engine knows before a button is pressed.
 - With no assistant line after a failure, the person's next message follows their last one. The
   request joins them, for every model, as it already joins system messages; the stored chat keeps
   them apart. Other option: a line in the agent's name such as "(no reply)", which the model would
