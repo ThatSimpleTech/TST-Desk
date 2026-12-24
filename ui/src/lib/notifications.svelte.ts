@@ -100,6 +100,11 @@ export function dismiss(id: number): void {
 }
 
 /** Drop every notice (connection teardown, tests). */
+/** Take *key*'s notice away: what it said is now said where it happened. */
+export function dismissKey(key: string): void {
+	for (const n of [...toasts, ...banners]) if (n.key === key) dismiss(n.id);
+}
+
 export function clearNotifications(): void {
 	for (const timer of toastTimers.values()) clearTimeout(timer);
 	toastTimers.clear();

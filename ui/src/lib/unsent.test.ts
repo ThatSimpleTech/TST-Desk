@@ -30,7 +30,7 @@ afterEach(() => {
 });
 
 describe("an action while the engine is away", () => {
-	it("a budget saved then says that it was not saved", () => {
+	it("a budget saved then says that it was not saved, once and beside its field", () => {
 		session.sessionId = "s1";
 		const component = mount(SettingsBudget, { target: document.body });
 		flushSync();
@@ -40,7 +40,8 @@ describe("an action while the engine is away", () => {
 		flushSync();
 		box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
 		flushSync();
-		expect(toasts.map((t) => t.body)).toEqual([expect.stringContaining(NOT_DONE)]);
+		expect(document.body.textContent).toContain("Not saved: TST Desk is not connected.");
+		expect(toasts).toHaveLength(0);
 		// Still there to save again, not read as saved.
 		expect(box.value).toBe("7");
 		unmount(component);
@@ -49,7 +50,7 @@ describe("an action while the engine is away", () => {
 	it("says it once for several actions, not once each", () => {
 		expect(sendToDaemon({ type: "set_cu_kill", killed: true })).toBe(false);
 		expect(sendToDaemon({ type: "stop_turn", session_id: "s1" })).toBe(false);
-		expect(toasts).toHaveLength(1);
+		expect(toasts.map((t) => t.body)).toEqual([expect.stringContaining(NOT_DONE)]);
 	});
 
 	it("says nothing for what the window asks by itself, or what is told where it was done", () => {

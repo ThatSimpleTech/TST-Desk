@@ -10,6 +10,7 @@
 // names no refusal: then nothing is claimed here and the pop-up shows as before.
 
 import { claimInline } from "./inline-errors";
+import { dismissKey } from "./notifications.svelte.js";
 import type { DaemonEventUnion } from "./protocol";
 
 export interface Refusal {
@@ -72,7 +73,10 @@ export function awaitAnswer(sent: boolean, answer: Answer): void {
 	clearRefusal(answer.form);
 	waiting = waiting.filter((w) => w.form !== answer.form || w.kind !== answer.kind);
 	if (sent) waiting.push({ ...answer, replaces: answer.landed(), answered: false });
-	else showRefusal(answer.form, { message: NOT_CONNECTED });
+	else {
+		showRefusal(answer.form, { message: NOT_CONNECTED });
+		dismissKey("unsent"); // said beside the field, so not in a pop-up as well
+	}
 }
 
 /** Forget every form of a page that closed: its typed text is gone too. */
