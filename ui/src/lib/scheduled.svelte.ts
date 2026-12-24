@@ -27,6 +27,7 @@ import {
 	saveFromDraft,
 	saveFromEdit,
 	saveFromJob,
+	viewerTimeZone,
 	type JobDraftFields,
 } from "./scheduled";
 import {
@@ -83,6 +84,8 @@ let stopEvents: (() => void) | null = null;
 // only signal that it took the draft — clearing the form before that would
 // throw away the user's text on a validation error.
 let savePending = false;
+/** The form as Edit filled it, so a save knows which fields the person changed. */
+let opened = emptyDraft(null);
 // The form's own save is unanswered, so a refusal is about its fields and not
 // about a Pause or a Run now on a card.
 let formSent = false;
@@ -235,6 +238,7 @@ export function editJob(jobId: string): boolean {
 	scheduled.editingId = job.id;
 	scheduled.templateId = "";
 	scheduled.draft = draftFromJob(job);
+	opened = draftFromJob(job);
 	return true;
 }
 
@@ -255,7 +259,7 @@ export function saveEdit(): boolean {
 	if (id === null) return false;
 	const job = scheduled.items.find((row) => row.id === id);
 	if (job === undefined) return false;
-	const sent = request(saveFromEdit(scheduled.draft, job));
+	const sent = request(saveFromEdit(scheduled.draft, job, viewerTimeZone(), opened));
 	if (sent) savePending = true;
 	formSent = sent;
 	return sent;

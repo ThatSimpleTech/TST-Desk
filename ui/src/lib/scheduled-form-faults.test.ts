@@ -117,6 +117,45 @@ afterEach(() => {
 	resetScheduled();
 });
 
+const lastSave = () => mocks.sent.filter((m): m is SaveJob => m.type === "save_job").at(-1);
+
+describe("an edit form that was open while its one-off ran", () => {
+	const due = "2026-08-24T12:45:00+00:00";
+
+	async function openThenRun(): Promise<void> {
+		await list([job({ id: "once", cadence: null, next_run: due, running: true })]);
+		button("Edit")?.click();
+		await tick();
+		await list([spent({ id: "once" })]);
+	}
+
+	it("does not run it again for a change in the wording", async () => {
+		await openThenRun();
+		await type("Instruction", "summarize both inboxes");
+		button("Save")?.click();
+		expect(lastSave()).toMatchObject({ instruction: "summarize both inboxes", cadence: "", paused: true });
+		expect(lastSave()).not.toHaveProperty("next_run");
+	});
+
+	it("runs it at a new time", async () => {
+		await openThenRun();
+		await type("Next run", "2026-12-25 09:00");
+		button("Save")?.click();
+		expect(lastSave()).toMatchObject({ next_run: "2026-12-25 09:00", paused: false });
+	});
+
+	// The engine stores the end of a run before it tells the window, so the
+	// row can still show the old time.
+	it("leaves a time nobody changed to the engine", async () => {
+		await list([job({ id: "once", cadence: null, next_run: due })]);
+		button("Edit")?.click();
+		await tick();
+		await type("Instruction", "summarize both inboxes");
+		button("Save")?.click();
+		expect(lastSave()).not.toHaveProperty("next_run");
+	});
+});
+
 describe("Advanced options", () => {
 	it("stays open while the rest of the form is filled in", async () => {
 		await toggleAdvanced(true);

@@ -17347,6 +17347,7 @@ it was over and could not be stopped from its card. A double click on Create mad
 job was gone for good after one click.
 
 - [x] Pause, an edit, a new time and a delete made during a run each survive its end; the run adds only its own result
+- [x] An edit form opened before a one-off job ran and saved after it does not run the job again; only a time the person changed there counts as a new one
 - [x] The card says "Running…" with a Stop button for a run started by the clock, by Run now or as a follow-on
 - [x] Stop ends the run at once, also when it lands before the chat is open; the card says "Stopping…" until it is over
 - [x] A stopped run is recorded as failed, "stopped before it finished"; it is not retried and starts no follow-on job

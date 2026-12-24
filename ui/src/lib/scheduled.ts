@@ -463,8 +463,10 @@ export function draftFromJob(job: JobEntry): JobDraftFields {
  *
  * A blank cadence is sent as `""` because omitting it means "keep", and
  * that is the only way a recurring job becomes a one-shot. `next_run` is
- * sent only for a one-shot: on a cadence job the field is the armed slot
- * and the daemon keeps or re-arms it. The viewer zone goes out for a
+ * sent only for a one-shot whose schedule the person changed since the form
+ * was `opened`: on a cadence job the field is the armed slot and the daemon
+ * keeps or re-arms it, and a one-shot may have run while the form was open,
+ * so its old time would run it again. The viewer zone goes out for a
  * changed one-shot time, which may be typed without a zone (TD-5534), and
  * for a legacy job (no zone stored) whose cadence text changed. Any other
  * edit keeps the zone the job already has.
@@ -476,9 +478,11 @@ export function saveFromEdit(
 	draft: JobDraftFields,
 	job: JobEntry,
 	timezone: string | undefined = viewerTimeZone(),
+	opened: JobDraftFields = draftFromJob(job),
 ): SaveJob {
 	const cadence = draft.cadence.trim();
 	const nextRun = draft.next_run.trim();
+	const retimed = cadence !== opened.cadence.trim() || nextRun !== opened.next_run.trim();
 	const payload: SaveJob = {
 		type: "save_job",
 		id: job.id,
@@ -487,18 +491,17 @@ export function saveFromEdit(
 		deliver_to: draft.deliver_to,
 		// The engine parked a finished one-off; nobody paused it. Given a new
 		// time it is live again.
-		paused: job.paused && !(jobSpent(job) && (cadence !== "" || nextRun !== "")),
+		paused: job.paused && !(jobSpent(job) && retimed && (cadence !== "" || nextRun !== "")),
 	};
 	if (cadence === "") {
 		payload.cadence = "";
-		payload.next_run = nextRun;
+		if (retimed) payload.next_run = nextRun;
 	} else {
 		payload.cadence = cadence;
 	}
 	const legacy = job.timezone == null;
 	const cadenceChanged = cadence !== (job.cadence ?? "").trim();
-	const timeChanged = cadence === "" && nextRun !== (job.next_run ?? "").trim();
-	if (((legacy && cadenceChanged) || timeChanged) && timezone !== undefined && timezone !== "") {
+	if (((legacy && cadenceChanged) || (cadence === "" && retimed)) && timezone !== undefined && timezone !== "") {
 		payload.timezone = timezone;
 	}
 	// Always sent. `""` clears a pin back to "use current"; omitting it

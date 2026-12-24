@@ -14,6 +14,7 @@ import pytest
 from tests.test_loop import make_config
 from tstd.daemon import Daemon
 from tstd.mock import MockProvider, Script
+from tstd.protocol import SaveJob
 from tstd.scheduler.history import append_run, history_path, list_runs
 from tstd.scheduler.models import Job
 from tstd.scheduler.park import follow_parked
@@ -98,6 +99,22 @@ async def test_an_edit_during_a_scheduled_run_stays(tmp_path: Path, workspace: P
     assert stored.next_run == _NEXT_SLOT
     assert stored.last_summary == "digest ready"
     assert deliver.records == [("slack", "digest ready")]
+
+
+@pytest.mark.parametrize("paused", [True, False], ids=["told", "not told yet"])
+async def test_an_edit_opened_before_a_one_off_ran_does_not_run_it_again(
+    tmp_path: Path, workspace: Path, paused: bool
+) -> None:
+    """What the window sends for a time nobody changed: none, whatever it knows of the run."""
+    save_job(tmp_path, _job(workspace, cadence=None))
+    await _tick(tmp_path, lambda: None)
+    fixed = "only the unread ones"
+    Daemon(data_dir=tmp_path)._save_job_record(
+        SaveJob(id="inbox", instruction=fixed, cadence="", deliver_to="window", paused=paused)
+    )
+    again = await _tick(tmp_path, lambda: pytest.fail("it ran a second time"))
+    [stored] = list_jobs(tmp_path)
+    assert (stored.instruction, stored.next_run, again.records) == (fixed, None, [])
 
 
 @pytest.mark.parametrize("ok", [True, False])

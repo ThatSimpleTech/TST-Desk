@@ -112,7 +112,8 @@ describe("draftFromJob / saveFromEdit", () => {
 		expect(draftFromJob(row).next_run).toBe("2026-09-30T15:00:00+00:00");
 		const payload = saveFromEdit(draftFromJob(row), row, "UTC");
 		expect(payload.cadence).toBe("");
-		expect(payload.next_run).toBe("2026-09-30T15:00:00+00:00");
+		// Nobody changed it, so the engine keeps the time it has (TD-5533).
+		expect(payload.next_run).toBeUndefined();
 		expect(payload.id).toBe("once");
 	});
 
