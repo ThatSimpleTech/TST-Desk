@@ -259,3 +259,20 @@ async def test_a_saved_job_is_named_and_a_run_that_starts_is_not(
     raw = await daemon._handle_message(json.dumps({"type": "list_jobs"}), None)
     assert raw is not None and json.loads(raw)["saved"] is None
     assert json.loads(await daemon._job_list_event())["saved"] is None
+
+
+async def test_a_refused_new_chat_says_what_it_answers(
+    daemon: Daemon, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The window gives the message box back to the chat in view on it (TD-5527)."""
+    refused = await _refused(daemon, {"type": "new_session", "session_id": "gone"})
+    assert refused["code"] == "session_not_found"
+    anchor = await daemon.session_registry.create(str(tmp_path))
+    new_chat = {"type": "new_session", "session_id": anchor.id}
+    assert (await _refused(daemon, {**new_chat, "preset": "nope"}))["code"] == "unknown_preset"
+
+    async def outside(*_: object) -> str:
+        return "This folder is outside the ones this computer's policy allows."
+
+    monkeypatch.setattr("tstd.daemon.managed_guard.folder_refusal", outside)
+    assert (await _refused(daemon, new_chat))["code"] == "managed_by_policy"

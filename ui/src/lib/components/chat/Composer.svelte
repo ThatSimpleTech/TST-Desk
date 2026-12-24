@@ -41,6 +41,7 @@
 	import { clearPicks, design, removePick } from "../../design.svelte.js";
 	import type { AttachmentLimits, VisionSource } from "../../protocol";
 	import { grok, matchingGrokCommands, runGrokCommand } from "../../grok.svelte.js";
+	import { isNewChatBox, newChatOpens } from "../../new-chat-box.svelte.js";
 	import { localWorkspacePath, session } from "../../session-status.svelte.js";
 	import { onConnectionState, onDaemonEvent, sendToDaemon } from "../../connection-status.svelte.js";
 	import {
@@ -232,22 +233,33 @@
 	// composer stays mounted when the chat changes, so they are parked under
 	// that chat and the new chat's own come back; a file meant for a local
 	// model is never sent to the next chat, which may be a hosted one.
+	// While a new chat opens the box is that chat's (TD-5527): what is staged
+	// then goes where its words go, to the new chat or back to the box in view.
+	const NEW_CHAT = "new chat";
 	const stagedByChat = new Map<string | null, { files: AttachmentDraft[]; refusal: AttachmentRefusal | null }>();
 	let stagedFor: string | null = untrack(() => session.sessionId);
+	function unpark(id: string | null): { files: AttachmentDraft[]; refusal: AttachmentRefusal | null } {
+		const back = stagedByChat.get(id);
+		stagedByChat.delete(id);
+		// An answer to a read sent from the other chat may have been missed.
+		const files = back?.files ?? [];
+		return { files: unmeasurePending(files) ?? files, refusal: back?.refusal ?? null };
+	}
 	$effect(() => {
-		const id = session.sessionId;
+		const id = isNewChatBox() ? NEW_CHAT : session.sessionId;
+		const opens = newChatOpens();
 		untrack(() => {
-			if (id === stagedFor) return;
-			if (attachments.length > 0 || refusal !== null) {
-				stagedByChat.set(stagedFor, { files: attachments, refusal });
+			if (id !== stagedFor) {
+				if (attachments.length > 0 || refusal !== null) {
+					stagedByChat.set(stagedFor, { files: attachments, refusal });
+				}
+				({ files: attachments, refusal } = unpark(id));
+				stagedFor = id;
 			}
-			const back = stagedByChat.get(id);
-			stagedByChat.delete(id);
-			// An answer to a read sent from the other chat may have been missed.
-			const files = back?.files ?? [];
-			attachments = unmeasurePending(files) ?? files;
-			refusal = back?.refusal ?? null;
-			stagedFor = id;
+			if (opens || !stagedByChat.has(NEW_CHAT)) return;
+			const late = unpark(NEW_CHAT);
+			attachments = [...attachments, ...late.files];
+			refusal = late.refusal ?? refusal;
 		});
 	});
 

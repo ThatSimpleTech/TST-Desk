@@ -17233,9 +17233,10 @@ and no key started a chat.
       every window, also while the reply is still being written (measured 89 to 114 ms, two windows).
 - [x] After New chat, and after opening a chat from the list or the palette, the cursor is in the
       message box on desktop widths; on a phone width it is not, because it would raise the keyboard.
-- [x] What is typed or sent before the engine has opened the new chat goes to the new chat, not to the
-      one still in view, which keeps its own unsent words; if no chat opens, the words are back in
-      the box.
+- [x] What is typed, attached or sent before the engine has opened the new chat goes to the new chat,
+      not to the one still in view, which keeps its own unsent words and files. When the engine
+      refuses the new chat, the words and files are back in the box at once; when it never answers,
+      after 15 seconds.
 - [x] A chat the window opens by itself (at launch) gets the cursor only when no field has it.
 - [x] Ctrl+N / Cmd+N starts a new chat, once per press and not behind an open dialog. It is listed
       in the command palette, on the "+" button and in the README, and clashes with no other key

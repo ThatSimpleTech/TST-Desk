@@ -1002,9 +1002,11 @@ def _name_refused(reply: str | None, message_id: str) -> str | None:
 
 
 #: Forms whose text the window keeps until the engine has taken it (TD-5537),
-#: and the two other steps a failed turn's card waits for (TD-5530).
+#: the two other steps a failed turn's card waits for (TD-5530), and a new
+#: chat, whose message box waits for it (TD-5527).
 _FORMS = frozenset(
     {
+        "new_session",
         "save_job",
         "save_job_template",
         "set_api_key",

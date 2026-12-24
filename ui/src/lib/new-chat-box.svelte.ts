@@ -3,7 +3,8 @@
 // New chat asks the engine for one, and the answer opens it. Until then the
 // pane still shows the chat before it, so what was typed, or sent with Enter,
 // went to that chat. Those words are for the new one: they wait here, and go
-// back to the box in view when no chat could be opened.
+// back to the box in view when no chat could be opened. The composer keeps the
+// files staged meanwhile the same way.
 
 import type { NewAttachment } from "./attachments";
 import { chat } from "./chat-store.svelte.js";
@@ -30,6 +31,11 @@ export function openNewChatBox(): void {
 /** Whether the message box in view is the new chat's. */
 export function isNewChatBox(): boolean {
   return box.over !== null && box.over === chat.sessionId;
+}
+
+/** Whether a new chat is on its way, whichever chat is in view. */
+export function newChatOpens(): boolean {
+  return box.over !== null;
 }
 
 export function boxText(): string {

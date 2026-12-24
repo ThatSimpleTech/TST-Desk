@@ -73,12 +73,13 @@ export function setPendingNew(next: string | null, there: Iterable<string> = [])
 }
 
 /** True for an error that answers the pending new_session: one naming the
- *  anchor (the hub's machine_unreachable), one the anchor's computer sent
- *  without a session, or this daemon's own unknown-anchor refusal. */
+ *  anchor (the hub's machine_unreachable), one that says so (TD-5527), and
+ *  from an older engine one the anchor's computer sent without a session, or
+ *  this daemon's own unknown-anchor refusal. */
 export function failsPendingNew(event: ErrorEvent): boolean {
   if (anchor === null) return false;
   if (event.session_id === anchor) return true;
   const mch = machineOf(anchor);
-  if (mch !== null) return !event.session_id && event.machine === mch;
-  return !event.session_id && !event.machine && event.code === "session_not_found";
+  if (event.session_id || (event.machine ?? null) !== mch) return false;
+  return mch !== null || event.in_reply_to === "new_session" || event.code === "session_not_found";
 }

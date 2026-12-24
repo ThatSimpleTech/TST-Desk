@@ -23,7 +23,7 @@ class FakeSocket {
   onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   readyState = 1;
-  sent: { type: string; session_id?: string; content?: string }[] = [];
+  sent: { type: string; session_id?: string; content?: string; attachments?: { name: string }[] }[] = [];
   constructor() {
     FakeSocket.last = this;
   }
@@ -80,7 +80,22 @@ const enter = (): void => {
   box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
   flushSync();
 };
-const messages = () => FakeSocket.last.sent.filter((m) => m.type === "user_message").map((m) => [m.session_id, m.content]);
+const messages = () =>
+  FakeSocket.last.sent
+    .filter((m) => m.type === "user_message")
+    .map((m) => [m.session_id, m.content, ...(m.attachments ?? []).map((a) => a.name)]);
+/** Attach a file as the paperclip does. */
+async function stage(name: string): Promise<void> {
+  const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { value: [new File(["hello"], name, { type: "text/plain" })], configurable: true });
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => {
+    flushSync();
+    expect(staged()).toContain(name);
+  });
+}
+/** The files in the message box. */
+const staged = () => document.querySelector(".composer")!.textContent!.match(/[a-z-]+\.txt/g) ?? [];
 /** The engine's answer to New chat. */
 const opened = async (): Promise<void> => {
   serve(running("2efd37ad-new"), list(row("2efd37ad-new", null, 2), row("aaaa1111-old", "The old chat", 1)));
@@ -195,6 +210,64 @@ describe("while a new chat opens", () => {
     await settled();
     expect(messages()).toEqual([]);
     expect(box().value).toBe("half a thought\n\nplan the trip\n\nby train");
+  });
+
+  it("is over at once when the engine refuses the new chat", async () => {
+    newSession();
+    type("plan the trip");
+    serve({ type: "error", seq: 1, session_id: null, code: "unknown_preset", in_reply_to: "new_session", message: "Unknown preset." });
+    await settled();
+    expect(box().value).toBe("plan the trip");
+    enter();
+    expect(messages()).toEqual([["aaaa1111-old", "plan the trip"]]);
+  });
+
+  it("sends no file that was staged in the old chat", async () => {
+    await stage("private-notes.txt");
+    newSession();
+    await settled();
+    expect(staged()).toEqual([]);
+    type("plan the trip");
+    enter();
+    await opened();
+    expect(messages()).toEqual([["2efd37ad-new", "plan the trip"]]);
+    expect(staged()).toEqual([]);
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(staged()).toEqual(["private-notes.txt"]);
+  });
+
+  it("takes a file added meanwhile into the new chat with its words", async () => {
+    serve(list(row("bbbb2222-other", "Another chat", 2), row("aaaa1111-old", "The old chat", 1)));
+    newSession();
+    type("read this");
+    await stage("sent.txt");
+    enter();
+    type("and this");
+    await stage("waiting.txt");
+    // Another chat looked at in the meantime has none of them.
+    selectRow("bbbb2222-other");
+    await settled();
+    expect(staged()).toEqual([]);
+    await opened();
+    expect(messages()).toEqual([["2efd37ad-new", "read this", "sent.txt"]]);
+    expect(box().value).toBe("and this");
+    expect(staged()).toEqual(["waiting.txt"]);
+    selectRow("aaaa1111-old");
+    await settled();
+    expect(staged()).toEqual([]);
+  });
+
+  it("gives the files back with the words when no chat could be opened", async () => {
+    await stage("old.txt");
+    newSession();
+    await settled();
+    type("plan the trip");
+    await stage("new.txt");
+    serve({ type: "error", seq: 1, session_id: "aaaa1111-old", code: "session_not_found", message: "No such chat." });
+    await settled();
+    expect(box().value).toBe("plan the trip");
+    expect(staged()).toEqual(["old.txt", "new.txt"]);
   });
 
   it("leaves a chat opened in the meantime alone", async () => {
