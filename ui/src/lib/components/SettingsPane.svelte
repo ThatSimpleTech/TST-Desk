@@ -126,6 +126,17 @@
 			<div class="main">
 				<div class="head">
 					<h1 class="title">{SECTION_LABEL[settings.section]}</h1>
+					<!-- TD-5535: on a phone this takes the menu's and the title's place. -->
+					<select
+						class="page"
+						aria-label="Settings page"
+						value={settings.section}
+						onchange={(e) => pick(e.currentTarget.value as SettingsSection)}
+					>
+						{#each SETTINGS_SECTIONS as name (name)}
+							<option value={name}>{SECTION_LABEL[name]}</option>
+						{/each}
+					</select>
 					<button class="close" type="button" aria-label="Close" onclick={closeSettings}>
 						<Icon name="x" size={14} />
 					</button>
@@ -309,7 +320,7 @@
 <style>
 	.overlay {
 		position: fixed;
-		inset: 0;
+		inset: var(--notice-clear) 0 0;
 		z-index: var(--z-modal);
 		display: grid;
 		place-items: center;
@@ -393,6 +404,10 @@
 		margin: 0;
 	}
 
+	.page {
+		display: none;
+	}
+
 	.close {
 		display: inline-flex;
 		align-items: center;
@@ -472,5 +487,67 @@
 		font-size: var(--text-xs);
 		color: var(--color-ink-muted);
 		cursor: pointer;
+	}
+
+	/* One column on a phone: the page's name is the menu, Close stays beside
+	   it, and rows wrap when the text is large (TD-5535). */
+	@media (max-width: 639px), (pointer: coarse) and (max-device-height: 499px) {
+		.overlay {
+			place-items: stretch;
+		}
+
+		.pane {
+			width: 100%;
+			max-height: none;
+			border: 0;
+			border-radius: 0;
+		}
+
+		.nav {
+			display: none;
+		}
+
+		.head {
+			gap: var(--space-3);
+		}
+
+		.title {
+			position: absolute;
+			width: 1px;
+			height: 1px;
+			overflow: hidden;
+			clip-path: inset(50%);
+		}
+
+		.page {
+			display: block;
+			flex: 1 1 auto;
+			min-width: 0;
+			min-height: 44px;
+			padding: var(--space-1) var(--space-3);
+			font-size: var(--text-base);
+			font-weight: var(--weight-medium);
+			color: var(--color-ink);
+			background: var(--color-sunken);
+			border: 1px solid var(--color-hairline);
+			border-radius: var(--radius-md);
+		}
+
+		.close {
+			flex: 0 0 auto;
+			min-width: 44px;
+			min-height: 44px;
+		}
+
+		.group,
+		.keep-running,
+		.content :global(:is(.row, .line, .field, .seg, .actions)) {
+			flex-wrap: wrap;
+		}
+
+		.content :global(input) {
+			min-width: 0;
+			max-width: 100%;
+		}
 	}
 </style>

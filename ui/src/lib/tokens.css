@@ -143,6 +143,10 @@
 	/* Above every modal: an approval waiting behind one (APPROVE-01). */
 	--z-alert: 90;
 
+	/* The height of the strip on top of a phone that says an approval waits.
+	   ApprovalWaitingNotice sets it while the strip shows; dialogs start below. */
+	--notice-clear: 0px;
+
 	/* ---- Type roles (TD-1602) ----
 	   Display: Source Serif 4 (vendored, ui/static/fonts) carries greetings and
 	   headings at 400–500 with tight tracking; the voice stays light.

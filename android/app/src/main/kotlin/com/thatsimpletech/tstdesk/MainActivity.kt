@@ -331,14 +331,22 @@ class MainActivity : Activity(), PairingHost {
      * only while the WebView shows the shell page (TD-5014).
      */
     private fun callPage(function: String, jsonArgument: String, done: (Boolean) -> Unit) {
+        runInPage(pageCallScript(function, jsonArgument), done)
+    }
+
+    private fun runInPage(script: String, done: (Boolean) -> Unit) {
         val view = webView
         if (view == null || !isShellPage(view.url ?: "", shellPort)) {
             done(false)
             return
         }
-        view.evaluateJavascript(pageCallScript(function, jsonArgument)) { result ->
-            done(result == "true")
-        }
+        view.evaluateJavascript(script) { result -> done(result == "true") }
+    }
+
+    /** Back closes what is open in the page, one layer per press, and leaves the app only from the bare chat (TD-5535). */
+    @Deprecated("The replacement needs API 33; this app runs from API 26.")
+    override fun onBackPressed() {
+        runInPage(pageBackScript()) { closed -> if (!closed) super.onBackPressed() }
     }
 
     /**

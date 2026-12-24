@@ -174,6 +174,12 @@ export function closeTopModal(): boolean {
 	return true;
 }
 
+/** Close every open modal, the top one first: what the "approval is waiting"
+ *  strip does before it shows the card (TD-5535). */
+export function closeAllModals(): void {
+	for (const entry of [...stack].reverse()) entry.onclose?.();
+}
+
 /** An inline confirm that is not modal (a rail row's Delete or Close
  *  worktree): focus *node* when it appears, and when it goes, give focus back
  *  to what had it before, if focus was left nowhere (TD-5405). */

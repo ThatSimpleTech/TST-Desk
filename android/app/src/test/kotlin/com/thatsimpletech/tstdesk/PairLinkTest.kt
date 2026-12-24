@@ -189,6 +189,17 @@ class PairLinkTest {
         assertTrue(pageCallScript(FILES_KEY_CALLBACK, JSONObject.quote("ab12")).contains("window.__tstDeskOnFilesKey;"))
     }
 
+    /** TD-5535: Back leaves the app unless the page itself says it closed something. */
+    @Test
+    fun backAsksThePageAndTakesOnlyItsYes() {
+        assertEquals("__tstDeskOnBack", BACK_CALLBACK)
+        val script = pageBackScript()
+        assertTrue(script.contains("window.__tstDeskOnBack;"))
+        assertTrue("no handler yet", script.contains("if(typeof f!=='function')return false;"))
+        assertTrue("only a plain true counts", script.contains("return f()===true;"))
+        assertTrue("a throwing handler never swallows Back", script.contains("return false;}})()"))
+    }
+
     @Test
     fun stillRefusesUnknownNames() {
         for (name in listOf("__tstDeskOnFiles", "__tstdeskonfile", "__tstDeskOnFile;alert(1)", "")) {

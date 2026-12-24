@@ -351,7 +351,7 @@
 <style>
 	.wizard-overlay {
 		position: fixed;
-		inset: 0;
+		inset: var(--notice-clear) 0 0;
 		background: color-mix(in srgb, var(--color-ground) 78%, transparent);
 		display: flex;
 		align-items: center;
