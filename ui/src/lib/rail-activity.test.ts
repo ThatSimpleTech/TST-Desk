@@ -88,9 +88,9 @@ describe("rowTitle cap", () => {
 		expect(rowTitle(long).length).toBe(21);
 	});
 
-	it("leaves short titles and the short-id fallback alone", () => {
+	it("leaves short titles alone and calls an unnamed chat New chat", () => {
 		expect(rowTitle(row({ title: "Fix the rail titles" }))).toBe("Fix the rail titles");
-		expect(rowTitle(row({ title: null }))).toBe("abc12345");
+		expect(rowTitle(row({ title: null }))).toBe("New chat");
 		expect(rowTitleFull(row({ title: "  Named  " }))).toBe("Named");
 	});
 });

@@ -676,7 +676,7 @@ describe("presentation helpers", () => {
     expect(recencyLabel("not-a-date", now)).toBe("");
   });
 
-  it("row title is the short id; subtitle names the workspace", () => {
+  it("row title is New chat until it has one; subtitle names the workspace", () => {
     const row = {
       sessionId: "abc12345-0000-0000-0000-000000000000",
       workspacePath: "/ws/api-server",
@@ -690,7 +690,7 @@ describe("presentation helpers", () => {
       machine: null,
       worktree: null,
     };
-    expect(rowTitle(row)).toBe("abc12345");
+    expect(rowTitle(row)).toBe("New chat");
     expect(rowSubtitle(row)).toBe("api-server");
   });
 
@@ -754,7 +754,7 @@ describe("presentation helpers", () => {
     emit(sessionList([["abc12345-xxxx", "2026-08-14T09:00:00Z", "idle", "/ws/proj", false, false, "Custom"]]));
     expect(rowTitle(sessions.rows[0])).toBe("Custom");
     emit(sessionList([["abc12345-xxxx", "2026-08-14T09:00:00Z", "idle", "/ws/proj", false, false, null]]));
-    expect(rowTitle(sessions.rows[0])).toBe("abc12345");
+    expect(rowTitle(sessions.rows[0])).toBe("New chat");
   });
 
   it("row title display is capped at 20 characters (TD-1720)", () => {

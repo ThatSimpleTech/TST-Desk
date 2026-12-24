@@ -53,7 +53,7 @@ def title_from_user_message(content: str) -> str | None:
 
     First line only, whitespace collapsed, then length-capped. Empty,
     whitespace-only, and attachment-only (no text) stay untitled so the
-    rail keeps the short id.
+    rail keeps "New chat".
     """
     first = content.splitlines()[0] if content else ""
     collapsed = " ".join(first.split())
@@ -77,7 +77,7 @@ class SessionRecord:
     # as malformed.
     archived: bool = False
     # Display title (TD-3001 / TD-3002). A user rename, or a copy of
-    # auto_title until then. Null → the rail falls back to the short id.
+    # auto_title until then. Null → the rail says "New chat".
     title: str | None = None
     # First-message title, set once by maybe_set_title. Rename writes
     # `title` only; empty rename restores this (TD-3002). Defaulted so a
@@ -299,7 +299,7 @@ class SessionStore:
         A non-empty value is trimmed, first-lined, and capped the same way
         as the first-message title. Empty, whitespace-only, or ``None``
         restores ``auto_title`` (itself ``None`` when there was never a
-        first-message title — the rail then falls back to the short id).
+        first-message title — the rail then says "New chat").
         Does not touch ``auto_title``. Returns False when the id is unknown.
         """
         record = self._records.get(session_id)

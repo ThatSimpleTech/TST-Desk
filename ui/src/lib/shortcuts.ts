@@ -55,6 +55,7 @@ export type ShortcutAction =
 	| "open-palette"
 	| "toggle-design"
 	| "stop-computer-use"
+	| "new-session"
 	| "prev-session"
 	| "next-session"
 	| "pick-session"
@@ -121,6 +122,16 @@ export function resolveShortcut(
 	// including on top of an open modal; opening it twice just clears it.
 	if (event.key.toLowerCase() === "k" && (event.metaKey || event.ctrlKey))
 		return "open-palette";
+	// ⌘N / Ctrl+N — a new chat (TD-5527). One per press, and not behind an
+	// open dialog. In a browser tab the browser keeps this key for itself.
+	if (
+		event.key.toLowerCase() === "n" &&
+		(event.metaKey || event.ctrlKey) &&
+		event.shiftKey !== true &&
+		event.altKey !== true
+	) {
+		return event.repeat === true || context.modalOpen ? null : "new-session";
+	}
 	// ⌘⇧D / Ctrl+Shift+D — Design mode on the Screen pane (TD-3403).
 	if (
 		event.key.toLowerCase() === "d" &&

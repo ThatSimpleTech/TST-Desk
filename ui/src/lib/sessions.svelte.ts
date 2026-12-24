@@ -48,6 +48,7 @@ import { showCancel } from "./chat-store";
 import { isBridged, machineOf } from "./bridged-id";
 import { sessionOrderAcross } from "./machines";
 import { machines, sessionMachineUp } from "./machines.svelte.js";
+import { focusComposer } from "./composer-focus";
 import { failsPendingNew, pendingNewAnchor, setPendingNew } from "./pending-new-session";
 import {
 	applySearchResults,
@@ -95,8 +96,8 @@ export interface SessionRow {
 	archived: boolean;
 	/** Pinned above newer unstarred rows (TD-3003). Daemon truth. */
 	starred: boolean;
-	/** Display title (TD-3001 / TD-3002). Null — rowTitle falls back to
-	 *  the short id. */
+	/** Display title (TD-3001 / TD-3002). Null until the first message:
+	 *  rowTitle says "New chat". */
 	title: string | null;
 	/** Catalog preset this session is using (TD-1721). Empty on old lists. */
 	preset: string;
@@ -363,6 +364,7 @@ function reduce(event: DaemonEventUnion): void {
 		snapshotBoundActivity();
 		selectChatSession(event.session_id, event.state);
 		focusSession(event.session_id, event.state, workspacePath);
+		focusComposer();
 		refresh();
 		return;
 	}
@@ -422,11 +424,14 @@ export function setFilter(value: string): void {
 	searchContent(value);
 }
 
-/** Click a row: attach the window to that session. No-op when unknown or
- *  already attached — the chat store's own switch no-ops the same id too. */
+/** Click a row: attach the window to that session, with the cursor in the
+ *  message box. No-op when unknown; nothing is attached again when it is
+ *  the open one — the chat store's own switch no-ops the same id too. */
 export function selectRow(sessionId: string): void {
 	const row = sessions.rows.find((r) => r.sessionId === sessionId);
-	if (row === undefined || row.sessionId === chat.sessionId) return;
+	if (row === undefined) return;
+	focusComposer();
+	if (row.sessionId === chat.sessionId) return;
 	snapshotBoundActivity();
 	selectChatSession(row.sessionId, row.state);
 	focusSession(row.sessionId, row.state, row.workspacePath);

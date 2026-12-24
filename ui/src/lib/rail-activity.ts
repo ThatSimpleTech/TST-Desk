@@ -94,10 +94,13 @@ function activityFromRow(row: ActivityRow): RowActivity {
 	return lastTurn(row);
 }
 
-/** Daemon display title, or the short id. Never truncated. */
+/** What a chat is called until its first message names it (TD-5527). */
+export const UNTITLED_CHAT = "New chat";
+
+/** Daemon display title, or "New chat". Never truncated. */
 export function rowTitleFull(row: Pick<ActivityRow, "sessionId" | "title">): string {
 	const titled = row.title?.trim();
-	return titled ? titled : row.sessionId.slice(0, 8);
+	return titled ? titled : UNTITLED_CHAT;
 }
 
 /** Rail label: full title, capped at ROW_TITLE_MAX_LEN with an ellipsis. */

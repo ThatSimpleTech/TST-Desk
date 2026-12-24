@@ -1375,7 +1375,7 @@ class RenameSession(ClientMessage):
 
     Metadata only: allowed while a turn is in flight. An empty or
     whitespace-only title restores the first-message auto-title (or
-    leaves the row untitled so the rail falls back to the short id).
+    leaves the row untitled, so the rail says "New chat").
     The daemon answers with a refreshed ``session_list``.
     """
 
@@ -4500,7 +4500,7 @@ class SessionSummary(BaseModel):
     # from upstream. Only viewers ever see a non-None value.
     machine: str | None = None
     # Auto-title from the first non-empty user message (TD-3001). None
-    # until then — the rail falls back to the short id. Additive.
+    # until then — the rail says "New chat". Additive.
     title: str | None = None
     # Catalog preset this session opened with, or last switched to
     # (TD-1721). Empty on a store written before the field. Additive.

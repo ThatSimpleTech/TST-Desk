@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 
+from tests.machine_helpers import loopback_serve, recv_until, window
 from tests.test_session_lifecycle import (
     _connect_and_handshake,
     _open_workspace,
@@ -16,6 +17,8 @@ from tests.test_session_lifecycle import (
     _RunningDaemon,
     _summary,
 )
+from tstd.daemon import Daemon
+from tstd.mock import MockProvider, Script
 
 
 async def _send_user_message(
@@ -40,6 +43,33 @@ async def _list_sessions(ws: Any) -> dict[str, Any]:
 
 
 class TestSessionTitleWire:
+    @pytest.mark.asyncio
+    async def test_the_title_reaches_every_window_without_asking(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The name was saved and told to nobody until the turn ended (TD-5527)."""
+        monkeypatch.setattr("tstd.ws.serve", loopback_serve())
+        running = _RunningDaemon(tmp_path / "d")
+        # Still answering for the whole test: only the name can bring a list.
+        slow = Script(kind="stream", content="word " * 400, chunk_delay=0.1)
+        running.daemon = Daemon(data_dir=running.data_dir, provider=MockProvider(default=slow))
+        async with (
+            running as daemon,
+            window(daemon, ["machines"]) as writer,
+            window(daemon, ["machines"]) as other,
+        ):
+            await writer.send(json.dumps({"type": "open_workspace", "path": str(tmp_path)}))
+            sid = (await recv_until(writer, lambda f: f["type"] == "session_state"))["session_id"]
+            await _send_user_message(writer, sid, "  Fix the rail titles  ")
+
+            def named(frame: dict[str, Any]) -> bool:
+                row = _summary(frame, sid) if frame["type"] == "session_list" else None
+                return row is not None and row["title"] == "Fix the rail titles"
+
+            # Neither window asks for the list.
+            await recv_until(writer, named, 3)
+            await recv_until(other, named, 3)
+
     @pytest.mark.asyncio
     async def test_first_message_titles_the_session_list(self, tmp_path: Path) -> None:
         async with _RunningDaemon() as daemon:

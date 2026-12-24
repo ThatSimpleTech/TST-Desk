@@ -1,0 +1,199 @@
+// @vitest-environment jsdom
+//
+// A new chat has a name at once and the cursor is in the message box: press
+// the key, type, press Enter (TD-5527). The real stores, rail and chat pane,
+// over a socket the test answers for.
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { flushSync, mount, tick, unmount } from "svelte";
+import ChatPane from "./components/chat/ChatPane.svelte";
+import SessionRail from "./components/SessionRail.svelte";
+import { chat } from "./chat-store.svelte.js";
+import { connectRemote, disconnect } from "./connection-status.svelte.js";
+import { closePalette, openPalette, paletteEntries, runPaletteEntry } from "./palette-store.svelte.js";
+import CommandPalette from "./components/CommandPalette.svelte";
+import { newSession, resetSessions, selectRow, startSessions } from "./sessions.svelte.js";
+import { resolveShortcut, type ShortcutContext } from "./shortcuts";
+
+class FakeSocket {
+  static last: FakeSocket;
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  readyState = 1;
+  sent: { type: string; session_id?: string; content?: string }[] = [];
+  constructor() {
+    FakeSocket.last = this;
+  }
+  send(data: string): void {
+    this.sent.push(JSON.parse(data));
+  }
+  close(): void {
+    this.onclose?.();
+  }
+}
+
+const apps: ReturnType<typeof mount>[] = [];
+const show = (component: typeof ChatPane | typeof SessionRail | typeof CommandPalette): void => {
+  apps.push(mount(component, { target: document.body }));
+  flushSync();
+};
+const box = () => document.querySelector<HTMLTextAreaElement>(".composer textarea")!;
+const filter = () => document.querySelector<HTMLInputElement>('[aria-label="Filter sessions"]')!;
+const titles = () => [...document.querySelectorAll(".row-title")].map((el) => el.textContent);
+
+function serve(...frames: unknown[]): void {
+  for (const frame of frames) {
+    FakeSocket.last.onmessage?.({ data: JSON.stringify(frame) });
+    flushSync();
+  }
+}
+
+const row = (id: string, title: string | null, minute: number) => ({
+  session_id: id,
+  workspace_path: "/work/app",
+  state: "running",
+  created_at: "2026-12-01T00:00:00Z",
+  updated_at: `2026-12-01T00:0${minute}:00Z`,
+  event_count: 1,
+  archived: false,
+  starred: false,
+  title,
+});
+const list = (...sessions: unknown[]) => ({ type: "session_list", seq: 1, sessions });
+const running = (id: string) => ({ type: "session_state", session_id: id, state: "running", seq: 1 });
+const replayed = (id: string) => ({ type: "replay_done", session_id: id, seq: 1, message_ids: true });
+const settled = async (): Promise<void> => {
+  await tick();
+  await tick();
+  flushSync();
+};
+
+const HOME: ShortcutContext = { workspaceMenuOpen: false, paletteOpen: false, modalOpen: false, turnLive: false };
+const press = (over: object) =>
+  resolveShortcut({ key: "n", metaKey: false, ctrlKey: false, ...over }, HOME);
+
+beforeEach(async () => {
+  vi.stubGlobal("WebSocket", FakeSocket);
+  // jsdom draws nothing, so it cannot scroll the palette's selected row.
+  Element.prototype.scrollIntoView = () => {};
+  startSessions();
+  show(SessionRail);
+  show(ChatPane);
+  expect(connectRemote("ws://127.0.0.1:4567", "token")).toBe(true);
+  await vi.waitFor(() => expect(FakeSocket.last?.onopen).toBeTruthy());
+  FakeSocket.last.onopen?.();
+  serve({ type: "hello_ack", version: 1, message_ids: true }, list(row("aaaa1111-old", "The old chat", 1)));
+  serve(replayed("aaaa1111-old"));
+});
+
+afterEach(() => {
+  for (const app of apps.splice(0)) unmount(app);
+  disconnect();
+  closePalette();
+  chat.sessionId = null;
+  chat.draft = "";
+  resetSessions();
+  localStorage.clear();
+  document.body.innerHTML = "";
+  vi.unstubAllGlobals();
+});
+
+describe("a new chat", () => {
+  it("takes the key, what is typed and Enter, and has a name all along", async () => {
+    expect(press({ ctrlKey: true })).toBe("new-session");
+    document.querySelector<HTMLElement>('[aria-label="New session"]')!.focus();
+    newSession();
+    serve(running("2efd37ad-new"), list(row("2efd37ad-new", null, 2), row("aaaa1111-old", "The old chat", 1)));
+    serve(replayed("2efd37ad-new"));
+    await settled();
+    expect(titles()).toEqual(["New chat", "The old chat"]);
+    expect(document.activeElement).toBe(box());
+
+    box().value = "fix the rail titles";
+    box().dispatchEvent(new Event("input", { bubbles: true }));
+    box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    flushSync();
+    expect(FakeSocket.last.sent.filter((m) => m.type === "user_message")).toMatchObject([
+      { session_id: "2efd37ad-new", content: "fix the rail titles" },
+    ]);
+    // The engine sends the name on its own as soon as it has the message.
+    serve(list(row("2efd37ad-new", "fix the rail titles", 2), row("aaaa1111-old", "The old chat", 1)));
+    expect(titles()).toEqual(["fix the rail titles", "The old chat"]);
+  });
+
+  it("does not type the new name for you when an unnamed chat is renamed", async () => {
+    serve(list(row("2efd37ad-new", null, 2)));
+    document.querySelector<HTMLButtonElement>('[aria-label="Actions for session New chat"]')!.click();
+    flushSync();
+    [...document.querySelectorAll<HTMLButtonElement>(".menu button")].find((b) => b.textContent?.includes("Rename"))!.click();
+    flushSync();
+    expect(document.querySelector<HTMLInputElement>('[aria-label="Session name"]')!.value).toBe("");
+  });
+});
+
+describe("the cursor", () => {
+  it("goes to the message box when a chat is opened, from the palette too", async () => {
+    serve(list(row("bbbb2222-two", "Two", 2), row("aaaa1111-old", "The old chat", 1)));
+    selectRow("bbbb2222-two");
+    await settled();
+    expect(document.activeElement).toBe(box());
+    // The open one too: its row keeps nothing to type into.
+    filter().focus();
+    selectRow("bbbb2222-two");
+    await settled();
+    expect(document.activeElement).toBe(box());
+
+    filter().focus();
+    show(CommandPalette);
+    openPalette();
+    await settled();
+    expect(document.activeElement).not.toBe(box());
+    runPaletteEntry(paletteEntries().find((e) => e.title === "Attach to The old chat")!);
+    await settled();
+    expect(chat.sessionId).toBe("aaaa1111-old");
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("stays where it is on a phone, where it would raise the keyboard", async () => {
+    vi.stubGlobal("matchMedia", (media: string) => ({ matches: media === "(max-width: 639px)", media }));
+    box().blur();
+    serve(list(row("bbbb2222-two", "Two", 2), row("aaaa1111-old", "The old chat", 1)));
+    selectRow("bbbb2222-two");
+    await settled();
+    expect(document.activeElement).not.toBe(box());
+  });
+
+  it("is in the box of the chat the window opens with", async () => {
+    await settled();
+    expect(chat.sessionId).toBe("aaaa1111-old");
+    expect(document.activeElement).toBe(box());
+  });
+
+  it("is not taken from a field in use when the window opens a chat by itself", async () => {
+    filter().focus();
+    // The open chat was deleted elsewhere: the window falls back to the next one.
+    serve(list(row("bbbb2222-two", "Two", 2)));
+    await settled();
+    expect(chat.sessionId).toBe("bbbb2222-two");
+    expect(document.activeElement).toBe(filter());
+  });
+});
+
+describe("the key", () => {
+  it("is Cmd+N or Ctrl+N, once per press", () => {
+    expect(press({ metaKey: true })).toBe("new-session");
+    expect(press({ ctrlKey: true, key: "N" })).toBe("new-session");
+    expect(press({ ctrlKey: true, repeat: true })).toBeNull();
+    expect(press({})).toBeNull();
+    expect(press({ ctrlKey: true, shiftKey: true })).toBeNull();
+    expect(press({ ctrlKey: true, altKey: true })).toBeNull();
+  });
+
+  it("does nothing behind an open dialog", () => {
+    expect(
+      resolveShortcut({ key: "n", metaKey: true, ctrlKey: false }, { ...HOME, modalOpen: true }),
+    ).toBeNull();
+  });
+});

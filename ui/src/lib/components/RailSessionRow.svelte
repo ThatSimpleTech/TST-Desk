@@ -32,6 +32,7 @@
 		activityTone,
 		type SessionRow
 	} from '../sessions.svelte.js';
+	import { UNTITLED_CHAT } from '../rail-activity';
 	import {
 		cancelRename,
 		closeWorktree,
@@ -80,9 +81,6 @@
 	let inputEl = $state<HTMLInputElement | undefined>(undefined);
 	let renameSeed = $state<string | null>(null);
 
-	// A titled row reads as a sentence, so it is set in the sans; only the
-	// bare id fallback keeps the mono. The id itself lives in the tooltip.
-	let untitled = $derived(row.title === null || row.title.trim() === '');
 	// Only surface a state word when the session is active, waiting, or abnormal;
 	// quiet finished sessions let the dot speak without repeating "Finished" on every row.
 	const QUIET_STATES: ReadonlySet<string> = new Set(['none', 'idle', 'complete', 'running']);
@@ -103,7 +101,8 @@
 			return;
 		}
 		if (renameSeed === row.sessionId) return;
-		draft = rowTitleFull(row);
+		// Empty for a chat without a name: leaving the box saves what is in it.
+		draft = row.title ?? '';
 		renameSeed = row.sessionId;
 	});
 
@@ -160,7 +159,7 @@
 				aria-hidden="true"
 			></span>
 			<span class="row-text">
-				<span class="row-title" class:row-title--id={untitled} title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
+				<span class="row-title" title={rowTitleFull(row)}>{rowTitleFull(row)}</span>
 				<span class="row-sub">
 					{rowSubtitle(row)}{#if statusWord !== null} · <span class="row-state">{statusWord}</span>{/if}
 				</span>
@@ -227,6 +226,7 @@
 				class="rename"
 				bind:this={inputEl}
 				bind:value={draft}
+				placeholder={UNTITLED_CHAT}
 				aria-label="Session name"
 				onkeydown={onRenameKey}
 				onblur={commitRename}
@@ -479,10 +479,6 @@
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
-	}
-
-	.row-title--id {
-		font-family: var(--font-mono);
 	}
 
 	.row-sub {

@@ -2730,7 +2730,7 @@ export interface SessionSummary {
   /** Pinned to the top of the rail (TD-3003). Machine-wide. */
   starred: boolean;
   /** Auto-title from the first non-empty user message (TD-3001). Null
-   *  until then — the rail falls back to the short id. Additive. */
+   *  until then — the rail says "New chat". Additive. */
   title?: string | null;
   /** Catalog preset this session opened with, or last switched to (TD-1721). */
   preset?: string;

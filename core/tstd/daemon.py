@@ -5222,7 +5222,9 @@ class Daemon:
                 await found.accepted.add(msg.message_id)
             # Title from the user's text, not the rendered body — an
             # attachment-only message must stay untitled (TD-3001).
-            await self._session_store.maybe_set_title(msg.session_id, msg.content)
+            if await self._session_store.maybe_set_title(msg.session_id, msg.content):
+                # Every window's list shows the name at once (TD-5527).
+                self._announce_list()
             if found.router is not None and found.router.fast:
                 # The switch may have ended Fast on its own (idle, media); the toggle follows.
                 self._tasks.append(asyncio.create_task(self._sync_fast(found)))

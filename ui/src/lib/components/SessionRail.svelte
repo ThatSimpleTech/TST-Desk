@@ -244,7 +244,7 @@
 		<button
 			class="icon-btn"
 			type="button"
-			title="New session"
+			title="New session (⌘N / Ctrl+N)"
 			aria-label="New session"
 			disabled={chat.sessionId === null && sessions.rows.length === 0}
 			onclick={() => newSession()}><Icon name="plus" size={16} /></button
@@ -303,7 +303,7 @@
 			<button
 				class="icon-btn"
 				type="button"
-				title="New session"
+				title="New session (⌘N / Ctrl+N)"
 				aria-label="New session"
 				disabled={chat.sessionId === null && sessions.rows.length === 0}
 				onclick={() => newSession()}><Icon name="plus" size={16} /></button
