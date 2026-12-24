@@ -46,8 +46,8 @@ def _exits(code: int) -> Script:
     return _call("shell", command=_python(f"import sys; sys.exit({code})"))
 
 
-def _write(content: str = "x") -> Script:
-    return _call("fs_write", path="page.py", content=content)
+def _write(content: str = "x", path: str = "page.py") -> Script:
+    return _call("fs_write", path=path, content=content)
 
 
 async def _end(
@@ -285,6 +285,10 @@ async def test_a_plan_has_no_outcome(tmp_path: Path) -> None:
 def test_the_ending_in_one_line() -> None:
     assert ending_line("checked", []) == "Done and checked"
     assert ending_line("unchecked", []) == "Done, not checked"
+    failed = [{"kind": "unsettled", "text": "pytest -q", "reason": "exited with code 1"}]
+    assert ending_line("unchecked", failed) == (
+        "Done, not checked: did not pass: pytest -q (exited with code 1)"
+    )
     left = [
         {"kind": "blocked", "text": "Deploy", "reason": "No login"},
         {"kind": "open", "text": "Footer", "reason": None},

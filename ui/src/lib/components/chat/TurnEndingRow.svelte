@@ -1,6 +1,6 @@
 <script lang="ts">
-	// How the job on this reply ended (TD-5521): one line, and under "Needs
-	// you" what is left for the person, each with its reason.
+	// How the job on this reply ended (TD-5521): one line, and under it what is
+	// left for the person or never passed a check, each with its reason.
 	import type { TurnEnding } from '../../chat-message';
 	import { endingTitle, needLabel } from '../../turn-ending';
 
@@ -14,7 +14,7 @@
 			{#each ending.needs as need, i (i)}
 				<li>
 					<span class="kind">{needLabel(need)}:</span>
-					{#if need.kind === 'check'}<code>{need.text}</code>{:else}{need.text}{/if}
+					{#if need.kind === 'check' || need.kind === 'unsettled'}<code>{need.text}</code>{:else}{need.text}{/if}
 					{#if need.reason}<span class="reason">{need.reason}</span>{/if}
 				</li>
 			{/each}

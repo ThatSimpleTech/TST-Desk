@@ -6,7 +6,7 @@ import sys
 
 import pytest
 
-from tstd.check_commands import changes_files, read_line
+from tstd.check_commands import read_line
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
@@ -89,22 +89,3 @@ def test_the_same_check_however_it_is_written(first: str, again: str, same: bool
     one, two = read_line(first), read_line(again)
     assert one is not None and two is not None
     assert (one.names == two.names) is same
-
-
-@pytest.mark.parametrize(
-    ("command", "changes"),
-    [
-        ("sed -i 's/a/b/' page.html", True),
-        ("cat > page.py <<'EOF'\nprint(1)\nEOF", True),
-        ("npm install left-pad", True),
-        ("printf hi | tee page.txt", True),
-        ("pytest | tee log.txt", False),
-        ("pytest > log.txt", False),
-        ("sed -n 1,5p page.html", False),
-        ("mkdir -p dist", False),
-        ("git commit -m done", False),
-        ("ls 2>/dev/null", False),
-    ],
-)
-def test_what_changes_files(command: str, changes: bool) -> None:
-    assert changes_files(command) is changes

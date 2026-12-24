@@ -255,6 +255,9 @@ class TurnTodoLoop:
         self.calls_since_list = 0
         # ``end_check``: the one check was asked for.
         self.end_checked = False
+        # The round that ended the turn had no clear result: the job is not
+        # called checked under a line that says so.
+        self.round_unchecked = False
 
     def active(self) -> bool:
         """False for ``off``, plan mode, unattended runs and delegate children."""
@@ -341,14 +344,18 @@ class TurnTodoLoop:
             elif code is not None:
                 self.round_calls = 0
                 self.round_shortfall = PUNCH_CHECKS_FAILED.format(code=code)
-            elif self.round_calls == 0 or (state == CHECK_SAYS_NOTHING and self.work.last is None):
+            elif self.round_calls == 0 or (
+                state == CHECK_SAYS_NOTHING and self.work.last is None and not self.work.failed
+            ):
                 self.round_calls = 0
                 self.round_shortfall = PUNCH_CHECKS_UNENDED.format(state=state)
         if self.round_calls and self.work.failed:
-            # Others passed; the one that failed still does.
-            fails = self.work.failed[-1]
+            # Others passed; this one has not since it failed.
+            failed = self.work.failed[-1]
             self.round_calls = 0
-            self.round_shortfall = PUNCH_CHECK_STANDS.format(command=fails.command, code=fails.code)
+            self.round_shortfall = PUNCH_CHECK_STANDS.format(
+                command=failed.command, code=failed.code
+            )
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""
@@ -367,7 +374,7 @@ class TurnTodoLoop:
             return "end"
         if self.mode == "end_check":
             if self.end_checked:
-                await self._event(self._round_end())
+                await self._end_round()
                 return "end"
             self.end_checked = True
             self.review_round = 1
@@ -400,22 +407,30 @@ class TurnTodoLoop:
             self.round_nudged = True
             await self._note(messages, self.round_shortfall or self.texts.run_checks)
             return "retry"
-        await self._event(self._round_end())
+        await self._end_round()
         return "end"
+
+    async def _end_round(self) -> None:
+        found = self._round_end()
+        self.round_unchecked = found == "review_unchecked"
+        await self._event(found)
 
     def _round_end(self) -> TodoLoopKind:
         """What the round that ends the turn found (TD-5520).
 
-        It is clean only when its last check passed: one that failed, or a
-        round that ran none to its end, never reads as nothing to fix.
+        It is clean only when its last check passed and none is left that
+        failed: a round that ran no check to its end, or whose failed check
+        never passed again, never reads as nothing to fix.
         """
+        if self.work.failing:
+            return "review_failed"
+        if self.work.unsettled:
+            return "review_unchecked"
         if self.work.ended == self._ended_before:
             # ``basic`` counts any call as the round's check.
             basic = self.review == "basic" and self.round_calls > 0
             return "review_clean" if basic else "review_unchecked"
-        if self.work.last is None:  # edited again since, with no check after it
-            return "review_unchecked"
-        return "review_clean" if self.work.last == "passed" else "review_failed"
+        return "review_clean" if self.work.last == "passed" else "review_unchecked"
 
     def pause_reason(self) -> str:
         count = len(open_items(self.session.task_list))
@@ -439,6 +454,9 @@ class TurnTodoLoop:
         items = session.task_list
         found = next_open(items)
         ended = kind in REVIEW_ENDS
+        # The check a round could not call passed, when one failed.
+        failed = self.work.failing or self.work.unsettled
+        names_it = failed and kind in ("review_failed", "review_unchecked")
         await session.event_log.add(
             TodoLoop(
                 session_id=session.id,
@@ -448,7 +466,7 @@ class TurnTodoLoop:
                 open_items=len(open_items(items)),
                 next_item=found[1].content if found is not None else None,
                 blocked_items=[i.content for i in items if i.status == "blocked"] if ended else [],
-                check=self.work.last_command if kind == "review_failed" else None,
+                check=failed[-1].command if names_it else None,
                 seq=1,
             )
         )

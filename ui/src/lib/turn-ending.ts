@@ -28,6 +28,7 @@ const NEEDS: Record<TurnNeed["kind"], string> = {
   blocked: "Blocked",
   open: "Not done",
   check: "Check still fails",
+  unsettled: "Did not pass",
 };
 
 export function needLabel(need: TurnNeed): string {

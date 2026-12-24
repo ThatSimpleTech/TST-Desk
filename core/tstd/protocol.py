@@ -3630,14 +3630,16 @@ TurnOutcome = Literal["checked", "unchecked", "needs_you"]
 
 
 class TurnNeed(BaseModel):
-    """One thing a turn that ended as ``needs_you`` leaves for the person (TD-5521).
+    """One thing a finished turn leaves for the person to look at (TD-5521).
 
     ``blocked`` and ``open`` are items of the task list, ``check`` a check
-    that still fails, and ``goal`` the goal the agent never wrote (TD-5524).
-    ``reason`` is the item's note, or how the check failed.
+    that still fails, and ``goal`` the goal the agent never wrote (TD-5524):
+    those four go with ``needs_you``. ``unsettled`` goes with ``unchecked``: a
+    check that failed and never passed again, though another one passed after
+    it. ``reason`` is the item's note, or how the check failed.
     """
 
-    kind: Literal["goal", "blocked", "open", "check"]
+    kind: Literal["goal", "blocked", "open", "check", "unsettled"]
     text: str = Field(max_length=200)
     reason: str | None = Field(default=None, max_length=500)
 
@@ -3675,7 +3677,8 @@ class TurnComplete(DaemonEvent):
     anything and did not stop at the cap.
 
     ``outcome`` says how a job ended (TD-5521), and ``needs`` what it leaves
-    for the person when that is ``needs_you``. It is ``None`` for a turn that
+    for the person: what ``needs_you`` waits for, or the failed checks that
+    make it ``unchecked``. ``outcome`` is ``None`` for a turn that
     was no job (a question answered), one that failed on an error or was
     stopped, plan mode, unattended steps, the grok engine and older daemons.
 
@@ -3867,8 +3870,9 @@ class TodoLoop(DaemonEvent):
     sent back to ``next_item``. ``review_started``: every item was done
     or blocked, so review round ``round`` began. ``review_clean``: that
     round changed nothing and its last check passed, so the turn ends.
-    ``review_failed`` (TD-5520): it changed nothing and its last check,
-    ``check``, failed. ``review_unchecked``: no check gave a clear result in it.
+    ``review_failed`` (TD-5520): it changed nothing and ``check`` failed, with
+    nothing passed after it. ``review_unchecked``: no check gave a clear result
+    in it, or ``check`` failed and never passed again, though another did.
     Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
     ends although it changed the work. ``paused``: the model ended

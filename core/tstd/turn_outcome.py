@@ -15,13 +15,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from .protocol import TurnComplete, TurnNeed, TurnOutcome
 from .task_list import open_items
 
 if TYPE_CHECKING:
     from .goal_steps import TurnGoalSteps
+    from .job_checks import FailedCheck
     from .stop_check import TurnStopCheck
     from .todo_loop import TurnTodoLoop
 
@@ -30,17 +31,23 @@ _REASON_CHARS = 500
 # How many a one-line text names before it counts the rest; the chat lists all.
 _LINE_NEEDS = 5
 
+_TITLES = {
+    "checked": "Done and checked",
+    "unchecked": "Done, not checked",
+    "needs_you": "Needs you",
+}
 _NEED_WORDS = {
     "goal": "no goal",
     "blocked": "blocked",
     "open": "not done",
     "check": "check still fails",
+    "unsettled": "did not pass",
 }
 
 
 @dataclass(frozen=True)
 class TurnEnding:
-    """The outcome, and what it leaves for the person when it needs them."""
+    """The outcome, and what it leaves for the person to look at."""
 
     outcome: TurnOutcome
     needs: list[TurnNeed] = field(default_factory=list)
@@ -62,9 +69,12 @@ def turn_ending(
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
     if needs:
         return TurnEnding("needs_you", needs)
+    settled = stop_check.outcome == "passed" and stop_check.ran_command
+    if work.unsettled and not settled:
+        return TurnEnding("unchecked", _failed("unsettled", work.unsettled))
     if stop_check.outcome == "passed":
         return TurnEnding("checked")
-    judged = work.last == "passed" and not work.unchecked
+    judged = work.last == "passed" and not work.unchecked and not todo.round_unchecked
     if judged and stop_check.outcome is None and not steps.left_unanswered:
         return TurnEnding("checked")
     return TurnEnding("unchecked")
@@ -125,7 +135,11 @@ def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
         ]
     if stop_check.outcome == "passed" and stop_check.ran_command:
         return []
-    return [TurnNeed(kind="check", text=f.command, reason=f.reason) for f in todo.work.failed]
+    return _failed("check", todo.work.failing)
+
+
+def _failed(kind: Literal["check", "unsettled"], checks: Iterable[FailedCheck]) -> list[TurnNeed]:
+    return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
 
 
 def ending_line(outcome: str | None, needs: Iterable[Mapping[str, Any]]) -> str | None:
@@ -133,18 +147,15 @@ def ending_line(outcome: str | None, needs: Iterable[Mapping[str, Any]]) -> str 
 
     *needs* is the event's list as JSON has it, which is what a client reads.
     """
-    if outcome == "checked":
-        return "Done and checked"
-    if outcome == "unchecked":
-        return "Done, not checked"
-    if outcome != "needs_you":
+    title = _TITLES.get(outcome or "")
+    if title is None:
         return None
     lines = [_need_line(need) for need in needs]
     more = len(lines) - _LINE_NEEDS
     if more > 0:
         lines[_LINE_NEEDS:] = [f"and {more} more"]
     left = "; ".join(lines)
-    return f"Needs you: {left}" if left else "Needs you"
+    return f"{title}: {left}" if left else title
 
 
 def _need_line(need: Mapping[str, Any]) -> str:

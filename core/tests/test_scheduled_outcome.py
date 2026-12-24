@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from tests.test_dispatch import make_config
+from tests.test_turn_outcome import _exits
 from tstd.daemon import Daemon, _job_entry
 from tstd.mock import MockProvider, Script
 from tstd.protocol import ApprovalRequest
@@ -48,7 +49,11 @@ ASKS = Script(kind="tool_call", tool_name="shell", tool_arguments='{"command": "
 
 
 async def _run(
-    tmp_path: Path, script: list[Script], deliver_to: DeliverTo = "window", rules: str = ""
+    tmp_path: Path,
+    script: list[Script],
+    deliver_to: DeliverTo = "window",
+    rules: str = "",
+    checks: list[Script] | None = None,
 ) -> tuple[Daemon, Path]:
     data, work = tmp_path / "data", tmp_path / "ws"
     data.mkdir()
@@ -62,10 +67,14 @@ async def _run(
         cadence="every 1 hour",
         next_run="2026-08-21T17:45:00+00:00",
         deliver_to=deliver_to,
+        allow_skip_all=checks is not None,
     )
     save_job(data, job)
-    daemon = Daemon(data_dir=data, provider=MockProvider(sequences={"test-brain": script}))
+    # The first two answers are the brain's; the worker model takes over after.
+    said = {"test-brain": script, "test-worker": checks or []}
+    daemon = Daemon(data_dir=data, provider=MockProvider(sequences=said))
     daemon.config = make_config()
+    daemon.skip_all_approvals = checks is not None
     try:
         await asyncio.wait_for(daemon.run_due_jobs(NOW), timeout=20)
     except BaseException:
@@ -121,6 +130,25 @@ async def test_the_ending_is_said_once_on_every_channel(
         assert (job.last_summary or "").startswith("I sent it.")
         ((_, told),) = daemon._scheduler_deliver.records
         assert told.startswith(opens)
+    finally:
+        await daemon._shutdown()
+
+
+@pytest.mark.parametrize("channel", ["window", "slack"])
+async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
+    tmp_path: Path, channel: DeliverTo
+) -> None:
+    script = [_list("completed"), _say("It is right.")]
+    checks = [_say("It is."), *[_exits(3), _exits(0), _say("I sent it.")] * 3]
+    daemon, data = await _run(tmp_path, script, channel, checks=checks)
+    try:
+        job = _stored(data)
+        assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
+        first, reply = (job.last_summary or "").split("\n", 1)
+        assert first.startswith("Done, not checked: did not pass: ")
+        assert first.endswith("(exited with code 3)") and reply.startswith("It is right.")
+        ((_, told),) = daemon._scheduler_deliver.records
+        assert told.startswith(first) and told.count("Done, not checked") == 1
     finally:
         await daemon._shutdown()
 

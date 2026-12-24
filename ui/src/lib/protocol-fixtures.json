@@ -1769,6 +1769,27 @@
     "not_loaded": null,
     "failure": null
   },
+  "turn_complete_unchecked": {
+    "type": "turn_complete",
+    "seq": 14,
+    "session_id": "sess-1",
+    "tokens": 1500,
+    "cost": 0.03,
+    "tier": "brain",
+    "duration": 2.5,
+    "failed": false,
+    "error_code": null,
+    "outcome": "unchecked",
+    "needs": [
+      {
+        "kind": "unsettled",
+        "text": "npm test",
+        "reason": "exited with code 1"
+      }
+    ],
+    "not_loaded": null,
+    "failure": null
+  },
   "turn_retried": {
     "type": "turn_retried",
     "seq": 14,
@@ -2529,7 +2550,8 @@
           "setup": "running",
           "setup_note": ""
         },
-        "attention": null
+        "attention": null,
+        "ended": null
       }
     ]
   },
@@ -2571,7 +2593,8 @@
         "preset": "tst-default",
         "busy": false,
         "worktree": null,
-        "attention": null
+        "attention": null,
+        "ended": null
       },
       {
         "session_id": "sess-2",
@@ -2587,7 +2610,8 @@
         "preset": "",
         "busy": false,
         "worktree": null,
-        "attention": null
+        "attention": null,
+        "ended": null
       }
     ]
   },
@@ -4224,6 +4248,7 @@
     "type": "hello_ack",
     "version": 1,
     "message_ids": true,
+    "retry_turn": true,
     "machine_id": "mid_0123456789abcdef",
     "desktop_name": "desk"
   },

@@ -2477,9 +2477,10 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
 
 /** One thing a job leaves for the person (TD-5521): an item the agent marked
  *  blocked, one it never finished, a check that still fails, or the goal it
- *  never wrote (TD-5524). */
+ *  never wrote (TD-5524). `unsettled` goes with "unchecked": a check that
+ *  failed and never passed again, though another one passed after it. */
 export interface TurnNeed {
-  kind: "goal" | "blocked" | "open" | "check";
+  kind: "goal" | "blocked" | "open" | "check" | "unsettled";
   text: string;
   reason?: string | null;
 }

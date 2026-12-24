@@ -1,7 +1,9 @@
 """A failed check stands, and only its own exit code settles it (TD-5520, TD-5521).
 
 "Found nothing to fix" and "Done and checked" followed tests that failed when
-any other command ran after them, or when their output went through ``tail``.
+any other command ran after them, or when their output went through ``tail``. A
+check that failed needs its own pass; when only something else passed after it,
+the job is "Done, not checked" and names it.
 Each loop test runs the real agent loop and reads the review and the turn's end.
 """
 
@@ -20,6 +22,13 @@ from tstd.protocol import TodoLoop, TurnComplete
 from tstd.router import TierRouter
 from tstd.session import Session
 
+PYTHON = _python("pass").split(" -c ", 1)[0]
+
+
+def _shell(command: str) -> Script:
+    return _call("shell", command=command)
+
+
 START = [
     _list(("Header", "in_progress", None)),
     _write(),
@@ -27,10 +36,6 @@ START = [
     _list(("Header", "done", None)),
     _say("Yes, the script ran."),
 ]
-
-
-def _shell(command: str) -> Script:
-    return _call("shell", command=command)
 
 
 def _suite(root: Path, name: str, *codes: int) -> str:
@@ -44,7 +49,7 @@ def _suite(root: Path, name: str, *codes: int) -> str:
         "sys.exit(int(first))\n",
         encoding="utf-8",
     )
-    return f"{_python('pass').split(' -c ', 1)[0]} {name}.py"
+    return f"{PYTHON} {name}.py"
 
 
 async def _run(
@@ -88,13 +93,86 @@ async def test_another_command_does_not_settle_a_check_that_failed(
     assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 1")]
 
 
-async def test_another_check_that_passed_does_not_settle_it_either(tmp_path: Path) -> None:
+async def test_another_check_that_passed_leaves_it_not_checked(tmp_path: Path) -> None:
+    """Nobody can tell what the build says about the tests: the command is named."""
     tests, build = _suite(tmp_path, "unit", 1), _suite(tmp_path, "build", 0)
     round_calls = [_shell(tests), _shell(build), _say("It builds.")]
     kinds, ended = await _run(tmp_path, [*START, *round_calls * 3])
-    assert kinds == ["review_started", "review_failed"]
+    assert kinds == ["review_started", "review_unchecked"]
+    assert ended.outcome == "unchecked"
+    assert [(n.kind, "unit.py" in n.text) for n in ended.needs] == [("unsettled", True)]
+
+
+@pytest.mark.parametrize(
+    "note",
+    [
+        _write("2 tests still fail", path="NOTES.md"),
+        _shell("echo '2 failed' > ../out.log"),
+        _shell("cat > report.txt <<'EOF'\n2 failed\nEOF"),
+        _write("y"),
+    ],
+    ids=["note", "log", "report", "edit"],
+)
+async def test_a_failed_check_needs_its_own_pass_whatever_is_written_after_it(
+    tmp_path: Path, note: Script
+) -> None:
+    unit, build = _suite(tmp_path, "unit", 1), _suite(tmp_path, "build", 0)
+    script = [*START, _shell(unit), note, _shell(build), _say(), _shell(build), *[_say()] * 4]
+    kinds, ended = await _run(tmp_path, script)
+    assert kinds[-1] == "review_unchecked"
+    assert ended.outcome == "unchecked"
+    assert [(n.kind, "unit.py" in n.text) for n in ended.needs] == [("unsettled", True)]
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        f"timeout 1 {PYTHON} -m http.server 0",
+        f"diff {PYTHON} /dev/null",
+        "test -f dist.js",
+        f"{PYTHON} tests/no_such_file.py",
+    ],
+    ids=["stopped-server", "diff", "not-built-yet", "typo"],
+)
+@pytest.mark.parametrize("again", [False, True], ids=["once", "run-again"])
+async def test_a_command_that_was_never_to_pass_does_not_need_you(
+    tmp_path: Path, command: str, again: bool
+) -> None:
+    """The tests passed after it, so the job is done, and the command is named.
+
+    Run once more as the note asks, it says the same: that is no news.
+    """
+    round_calls = [_shell(command), _exits(0), _say("It starts, and the tests pass.")]
+    script = [*START, *round_calls, *([_shell(command)] if again else []), *[_say()] * 3]
+    kinds, ended = await _run(tmp_path, script)
+    assert kinds == ["review_started", "review_unchecked"]
+    assert ended.outcome == "unchecked"
+    assert [(n.kind, n.text) for n in ended.needs] == [("unsettled", command)]
+
+
+async def test_a_server_the_tool_stopped_takes_nothing_back(tmp_path: Path) -> None:
+    server = _call("shell", command=f"{PYTHON} -m http.server 0", timeout_secs=1)
+    kinds, ended = await _run(tmp_path, [*START, _exits(0), server, *[_say()] * 3])
+    assert kinds == ["review_started", "review_clean"]
+    assert (ended.outcome, ended.needs) == ("checked", [])
+
+
+async def test_failing_again_after_an_edit_needs_you(tmp_path: Path) -> None:
+    unit = _suite(tmp_path, "unit", 1)
+    script = [*START, _shell(unit), _exits(0), _write("y"), _say(), _shell(unit), *[_say()] * 4]
+    kinds, ended = await _run(tmp_path, script)
+    assert kinds[-1] == "review_failed"
     assert ended.outcome == "needs_you"
-    assert ["unit.py" in n.text for n in ended.needs] == [True]
+    assert [(n.kind, n.reason) for n in ended.needs] == [("check", "exited with code 1")]
+
+
+async def test_a_note_read_again_is_no_pass_after_a_failure(tmp_path: Path) -> None:
+    unit, note = _suite(tmp_path, "unit", 1), "NOTES.md"
+    read = _call("fs_read", path=note)
+    script = [*START, _shell(unit), _write("2 fail", path=note), read, *[_say()] * 5]
+    kinds, ended = await _run(tmp_path, script)
+    assert kinds[-1] == "review_failed"
+    assert ended.outcome == "needs_you"
 
 
 async def test_every_check_that_still_fails_is_listed(tmp_path: Path) -> None:
@@ -114,23 +192,6 @@ async def test_the_same_check_passing_settles_it(tmp_path: Path) -> None:
     assert (ended.outcome, ended.needs) == ("checked", [])
 
 
-async def test_once_the_work_is_edited_any_check_that_passes_settles_it(tmp_path: Path) -> None:
-    unit, build = _suite(tmp_path, "unit", 1), _suite(tmp_path, "build", 0)
-    kinds, ended = await _run(
-        tmp_path,
-        [*START, _shell(unit), _write("y"), _shell(build), _say(), _shell(build), *[_say()] * 3],
-    )
-    assert kinds[-1] == "review_clean"
-    assert ended.outcome == "checked"
-
-
-async def test_one_off_code_replaced_by_other_code_is_not_checked(tmp_path: Path) -> None:
-    """Nobody can tell whether the second script checks what the first one did."""
-    kinds, ended = await _run(tmp_path, [*START, _exits(2), _exits(0), *[_say()] * 3])
-    assert kinds == ["review_started", "review_unchecked"]
-    assert (ended.outcome, ended.needs) == ("unchecked", [])
-
-
 # ── Only the check's own exit code counts ────────────────────────────────
 
 
@@ -140,6 +201,45 @@ async def test_a_check_piped_into_another_command_is_not_checked(tmp_path: Path)
     kinds, ended = await _run(tmp_path, [*START, *piped * 3])
     assert kinds == ["review_started", "review_unchecked"]
     assert (ended.outcome, ended.needs) == ("unchecked", [])
+
+
+async def test_a_look_through_a_pipe_leaves_the_pass_before_it(tmp_path: Path) -> None:
+    look = f"{PYTHON} -c 'print(1)' | head -3"
+    kinds, ended = await _run(tmp_path, [*START, _exits(0), _shell(look), *[_say()] * 3])
+    assert kinds == ["review_started", "review_clean"]
+    assert (ended.outcome, ended.needs) == ("checked", [])
+
+
+@pytest.mark.parametrize("change", ["true", "cp bad.py unit.py"], ids=["same", "replaced"])
+async def test_a_check_that_passed_and_ran_again_through_a_pipe_is_not_checked(
+    tmp_path: Path, change: str
+) -> None:
+    """Nobody saw how it ended, and the review's line and the job's say the same."""
+    unit = _suite(tmp_path, "unit", 0)
+    (tmp_path / "bad.py").write_text("raise SystemExit('2 failed')", encoding="utf-8")
+    start = [START[0], _write(), _shell(unit), *START[3:]]
+    piped = [_shell(change), _shell(f"{unit} 2>&1 | tail -5"), _say("All good.")]
+    kinds, ended = await _run(tmp_path, [*start, *piped * 3])
+    assert kinds == ["review_started", "review_unchecked"]
+    assert (ended.outcome, ended.needs) == ("unchecked", [])
+
+
+@pytest.mark.parametrize("edited", [True, False])
+async def test_a_failed_check_run_again_through_a_pipe(tmp_path: Path, edited: bool) -> None:
+    """After an edit nobody can tell any more; without one it still fails."""
+    unit = _suite(tmp_path, "unit", 1)
+    again = [*([_write("y")] if edited else []), _shell(f"{unit} | tail -5")]
+    _, ended = await _run(tmp_path, [_write(), _shell(unit), *again, *[_say()] * 3], mode="off")
+    assert ended.outcome == ("unchecked" if edited else "needs_you")
+    assert [n.kind for n in ended.needs] == ["unsettled" if edited else "check"]
+
+
+async def test_a_round_that_ran_no_check_is_never_followed_by_done_and_checked(
+    tmp_path: Path,
+) -> None:
+    kinds, ended = await _run(tmp_path, [*START, *[_say("Looks good.")] * 3])
+    assert kinds == ["review_started", "review_unchecked"]
+    assert ended.outcome == "unchecked"
 
 
 @pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])

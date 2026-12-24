@@ -17062,19 +17062,21 @@ review round whose own check failed, or that ran none, ended with "found nothing
 - [x] A check has three results: passed, failed, or not checked. No answer, or one that states no
       verdict, is not checked in the review, the done-check, the goal's items, the drift check and
       the workflow reviewer
-- [x] A written fail is a fail in markdown, in JSON, on a later line, and next to a pass; also with a
-      sign before it, in a one-sentence verdict ("The change does not pass."), under another label
-      ("Footer: FAIL"), and as `"pass": false` or a count ("passed 3, failed 2")
+- [x] The answer in the form that was asked for decides, whatever the reply says about the work beside
+      it ("verdict: pass", then "0 issues" or "it sets status: failed"; "GREEN. It is red."). Given
+      twice that way, the fail counts
+- [x] Without such an answer, a written fail is a fail in markdown, in JSON, with a sign before it, in a
+      one-sentence verdict ("The change does not pass."), under another label ("Footer: FAIL"), and as
+      `"pass": false` or a count ("passed 3, failed 2")
 - [x] A drift check nobody answered leaves the last good point and the drift count alone, shows in the
       window, and the next check covers that part too
 - [x] "Found nothing to fix" is only said of a round whose last check passed; a failed check is named,
       and so are the items left blocked
-- [x] A check that failed still fails until the same check passes or the work is changed: another
-      command after it (`mkdir`, `git commit`, a build that passes) does not settle it
+- [x] A check that failed is settled only by its own pass. With nothing passed after it, it still fails;
+      when another check passed after it, the round and the job are not checked and name the command,
+      also when it could never pass (a stopped server, `diff`) and whatever was written since
 - [x] An exit code counts only when it is the check's own: tests piped into `tail`, or followed by
       `; echo done`, are not checked. Making a folder, git, printing and installing are not checks
-- [x] One-off code that failed and was replaced by other one-off code is not checked: whether both
-      check the same thing cannot be told
 - [x] The window says "Not reviewed" where a review gave no verdict
 
 **Size:** 5 · **Depends on:** TD-4204, TD-5124, TD-5195, TD-5459, TD-5502 · **Status:** In review
@@ -17088,7 +17090,7 @@ whose check still failed after the last review round. Only the agent's own words
 - [x] A turn that was a job ends as `checked`, `unchecked` or `needs_you` on `turn_complete`; a
       question and its answer, a plan, a stopped turn and an unattended step have no outcome
 - [x] `needs_you` lists the blocked items, the items never finished, and every check that still
-      fails, each with its reason
+      fails, each with its reason; `unchecked` lists each check that failed and never passed again
 - [x] A goal in words that a model judged met does not hide a command that failed: the job still needs
       you. A done-check that runs a command and passes does settle it
 - [x] The reply shows it, and so do the desktop notice, the phone and chat alerts, `tst run` (stderr,

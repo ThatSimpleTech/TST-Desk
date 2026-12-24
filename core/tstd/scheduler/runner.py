@@ -716,7 +716,7 @@ async def run_turn_on_daemon(
     # without the project's own files, and its receipt says so in one line.
     if folder_trust.withheld(session.workspace_path):
         first, rest = NOT_TRUSTED_NOTE, result.summary
-        if result.outcome == "needs_you":  # what it needs stays the first line (TD-5521)
+        if job_ending(session)[1]:  # what it left stays the first line (TD-5521)
             needs, _, reply = result.summary.partition("\n")
             first, rest = needs, f"{NOT_TRUSTED_NOTE}\n{reply}".rstrip()
         result = replace(result, summary=f"{first}\n{rest}")
@@ -764,13 +764,13 @@ async def _await_scheduled_turn(
     stopped = code == STOPPED_ERROR_CODE
     text = final_assistant_text(session.event_log.all_events)
     report = None if stopped else _with_reason(session, text) or None
-    outcome, needs_you = job_ending(session)
+    outcome, left = job_ending(session)
     return TurnResult(
         summary,
         ok=not failed,
         session_id=session_id,
         error_code=code,
-        report=f"{needs_you}\n\n{report}" if needs_you and report else report,
+        report=f"{left}\n\n{report}" if left and report else report,
         outcome=outcome,
         left_open=_left_open(session),
     )
@@ -800,16 +800,17 @@ def turn_summary(session: Session) -> str:
 
 
 def job_ending(session: Session) -> tuple[TurnOutcome | None, str | None]:
-    """How the job of the turn just finished ended, and what it needs (TD-5521).
+    """How the job of the turn just finished ended, and what it left (TD-5521).
 
-    What it needs is one line, and None unless the job ended as "Needs you".
-    Nobody watched it, so its receipt has to open with that line. The outcome
-    is None too when the turn failed or was no job.
+    What it left is one line, and None unless the job ended as "Needs you" or
+    a check that failed never passed again. Nobody watched it, so its receipt
+    has to open with that line. The outcome is None too when the turn failed
+    or was no job.
     """
     event = _finished_turn(session)
     if event is None:
         return None, None
-    return event.outcome, ending_of(event) if event.outcome == "needs_you" else None
+    return event.outcome, ending_of(event) if event.needs else None
 
 
 def _left_open(session: Session) -> bool:
@@ -858,8 +859,8 @@ def turn_outcome(session: Session) -> tuple[str, bool, str | None]:
     # A reply withdrawn after a stall and asked again (TD-5159) is not
     # part of the summary.
     text = "".join(shown_deltas(session.event_log.all_events)).strip()
-    if failed_code is None and (needs_you := job_ending(session)[1]):
-        return f"{needs_you}\n{text}".rstrip(), False, None
+    if failed_code is None and (left := job_ending(session)[1]):
+        return f"{left}\n{text}".rstrip(), False, None
     text = _with_reason(session, text)
     if text:
         return text, failed_code is not None, failed_code

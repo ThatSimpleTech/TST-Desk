@@ -1181,6 +1181,16 @@ FIXTURES = {
         ],
         seq=14,
     ),
+    "turn_complete_unchecked": TurnComplete(
+        session_id="sess-1",
+        tokens=1500,
+        cost=0.03,
+        tier="brain",
+        duration=2.5,
+        outcome="unchecked",
+        needs=[TurnNeed(kind="unsettled", text="npm test", reason="exited with code 1")],
+        seq=14,
+    ),
     "turn_retried": TurnRetried(session_id="sess-1", turn_id="turn-1", seq=14),
     "provider_retry": ProviderRetry(
         session_id="sess-1", attempt=2, of=4, code="connection_error", seq=15

@@ -67,6 +67,16 @@ describe("a job's ending in the chat", () => {
     expect(show(ended(outcome))?.textContent?.trim()).toBe(line);
   });
 
+  it("not checked: names the command that failed and never passed again", () => {
+    const failed: TurnNeed = { kind: "unsettled", text: "npm test", reason: "exited with code 1" };
+    const row = show(ended("unchecked", [failed]));
+    expect(row?.querySelector(".title")?.textContent).toBe("Done, not checked");
+    expect(row?.querySelector("li code")?.textContent).toBe("npm test");
+    expect(row?.querySelector("li")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
+      "Did not pass: npm test exited with code 1",
+    );
+  });
+
   it("needs you: every item left is listed with its reason", () => {
     const row = show(ended("needs_you", NEEDS));
     expect(row?.querySelector(".title")?.textContent).toBe("Needs you");

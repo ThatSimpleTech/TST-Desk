@@ -93,10 +93,10 @@ async def deliver_job(
     outcome: TurnOutcome | None = None,
 ) -> None:
     """Deliver one receipt. Email uses the bound sender when there is one."""
-    if channel != "window" and outcome in ("checked", "unchecked"):
+    ending = ending_line(outcome, []) if channel != "window" else None
+    if ending is not None and not summary.startswith(f"{ending}:"):
         # The window shows how a job ended beside the receipt; a message has
-        # only its text. One that needs the person opens with that already.
-        ending = ending_line(outcome, [])
+        # only its text. One that names what is left opens with that already.
         summary = f"{ending}\n{summary}"
         body = f"{ending}\n\n{body.strip()}" if body and body.strip() else None
     if channel != "email" or (job is None and job_id is None):

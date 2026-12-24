@@ -53,8 +53,6 @@ _PRINT_FLAGS = re.compile(
     r"|--tb=.*|--colou?r(=.*)?|--no-colou?r)$"
 )
 _PYTHON = re.compile(r"^python[0-9.]*$")
-_INTERPRETERS = frozenset({"python", "node", "deno", "bun", "ruby", "perl", "php"})
-_CODE_FLAGS = frozenset({"-c", "-e", "-p", "-r", "-", "--eval", "--print", "eval"})
 #: A line the scanner cannot cut, whose output still goes into a filter.
 _FILTERED = re.compile(r"\|&?\s*(tail|head|tee|grep|rg|cat|sed|awk|sort|less|wc)\b[^|;&]*$")
 
@@ -68,10 +66,6 @@ class CheckLine:
     zero_tells: bool = True
     #: Another exit code is that of one of them.
     failure_tells: bool = True
-    #: The interpreter of a line with one check, when it has one.
-    interpreter: str | None = None
-    #: That check is code written into the line itself.
-    one_off: bool = False
 
     def passed(self, code: int | None) -> bool | None:
         """Whether the checks passed, or None when *code* does not say."""
@@ -101,32 +95,7 @@ def read_line(command: str) -> CheckLine | None:
         asked = frozenset(_name(part) for part in found if _is_check(part))
         return CheckLine(asked, zero_tells=False, failure_tells=False) if asked else None
     zero, failure = _tells(found, checks)
-    names = frozenset(_name(found[k]) for k in checks)
-    if len(checks) > 1:
-        return CheckLine(names, zero, failure)
-    only = found[min(checks)]
-    program = _bare(only.words)[0]
-    interpreter = program if program in _INTERPRETERS else None
-    return CheckLine(names, zero, failure, interpreter, _is_one_off(only))
-
-
-def changes_files(command: str) -> bool:
-    """Whether *command* changes the work without being a check of it: a file written
-    with ``cat > …``, an edit in place, or a package installed."""
-    found = parts(command) or []
-    if any(_changes_files(part) for part in found):
-        return True
-    # `pytest | tee log` keeps a check's output.
-    return any(_bare(p.words)[:1] == ["tee"] for p in found) and not any(map(_is_check, found))
-
-
-def _changes_files(part: Part) -> bool:
-    words = _bare(part.words)
-    if _is_check(part) or not words:
-        return False
-    if part.writes or _installs(words):
-        return True
-    return words[0] == "sed" and any(w.startswith("-i") for w in words)
+    return CheckLine(frozenset(_name(found[k]) for k in checks), zero, failure)
 
 
 def _is_check(part: Part) -> bool:
@@ -160,12 +129,6 @@ def _name(part: Part) -> CheckName:
     if len(words) > 2 and words[0] in _SCRIPT_RUNNERS and words[1] == "run":
         del words[1]  # `npm run test` is `npm test`
     return (words[0], *(w for w in words[1:] if not _PRINT_FLAGS.match(w)), *part.fed)
-
-
-def _is_one_off(part: Part) -> bool:
-    words = _bare(part.words)
-    written = bool(part.fed or _CODE_FLAGS.intersection(words[1:3]))
-    return written and words[0] in _INTERPRETERS
 
 
 def _tells(found: list[Part], checks: set[int]) -> tuple[bool, bool]:

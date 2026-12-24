@@ -1068,6 +1068,12 @@ describe("Daemon event fixtures match TypeScript types", () => {
     expect((fixtures.turn_complete as TurnComplete).outcome).toBeNull();
   });
 
+  it("turn_complete_unchecked", () => {
+    const m = fixtures.turn_complete_unchecked as TurnComplete;
+    expect(m.outcome).toBe("unchecked");
+    expect(m.needs?.map((need) => need.kind)).toEqual(["unsettled"]);
+  });
+
   it("context_compacted", () => {
     const m = fixtures.context_compacted as ContextCompacted;
     expect(m.type).toBe("context_compacted");

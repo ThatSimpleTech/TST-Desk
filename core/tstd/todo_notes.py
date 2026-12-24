@@ -120,9 +120,10 @@ CHECK_SAYS_NOTHING = (
 
 #: ``punch_list``: a check that failed earlier has not passed since, though others did.
 PUNCH_CHECK_STANDS = (
-    f"{NOTE_PREFIX} A check still fails: `{{command}}` exited with code {{code}} and has not "
-    "passed since. Fix what it found and run it again, or add an item for the problem. If it "
-    "cannot pass, say so in your final reply."
+    f"{NOTE_PREFIX} `{{command}}` exited with code {{code}} and has not passed since, so nothing "
+    "says that what it found is fixed. Fix it and run the same command again, or add an item for "
+    "the problem. If it was never meant to pass (a server you stopped, files that should differ) "
+    "or cannot pass, say so in your final reply."
 )
 
 REMIND_NO_LIST = (

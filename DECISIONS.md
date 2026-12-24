@@ -23370,18 +23370,30 @@ Each entry names the choice and the other option.
 
 ### TD-5520 — A failed or missing check never reads as a pass
 
-- One reader (`verdict.py`) for the review, the done-check and the workflow reviewer. When a reply
-  states both verdicts the worse one counts, wherever it stands. Other option: the first or the
-  last one. A wrong fail costs one look; a wrong pass is never looked at.
+- One reader (`verdict.py`) for the review, the done-check and the workflow reviewer. The answer in
+  the form that was asked for decides (`verdict: pass`, `GREEN`), and what the reply says beside it
+  is about the work: "GREEN. It is red." is met when the button had to be red. When that kind of
+  answer is there twice the worse one counts. Other option: a fail counts wherever the reply has the
+  word. That turned a pass into a fail for work that is about failures or about something red. The
+  price: "verdict: pass, but 2 tests fail" is a pass, as it always was.
 - An item nobody could judge still counts as not met for an unattended run's breakers, as before.
   Other option: leave their counts alone. That would let a run go on for longer when the judging
   model is down, which nobody asked for.
 - `loop.review: basic` still counts any call as the round's check, as its definition says, so the
   two modes stay comparable. A failed check ends the round as failed in both.
 - A check is known by its command, without what only wraps it or changes its output (`cd app &&`,
-  `uv run`, `-q`, a pipe), so a rerun is seen as the same check. Other option: any later command
-  that ends with 0 settles a failed one, as before. That is how "found nothing to fix" followed
-  tests that failed.
+  `uv run`, `-q`, a pipe), so a rerun is seen as the same check.
+- A check that failed needs its own pass before a job ends as checked. While nothing passed after it
+  the job needs you. When another check passed after it, the job ends as not checked and names the
+  command: nobody can tell from outside whether the failure is fixed, was never meant to pass (a
+  stopped server, `diff`) or still stands. Other options: any later pass settles it, which is how
+  "found nothing to fix" followed tests that failed; or it always needs you, which finished work
+  with one stray command then did. No list of commands or file types is involved.
+- A check that runs again with its exit code hidden (`pytest | tail`) no longer counts as passed. One
+  that had failed stays failed, or becomes unclear when the work was edited in between. The same
+  failure again with no edit in between is no news. A check that was stopped from outside before it
+  ended has no result. Reading a document again is no pass while a check stands failed. A job whose
+  last review round had no clear result is not called checked.
 - The review round and the job's ending read commands this way. The goal's question about finished
   items keeps its older, looser reading, so it asks no more often than before.
 - What is not a check is a short list in `check_commands.py`; a command that is on no list still
@@ -23395,8 +23407,9 @@ Each entry names the choice and the other option.
   error.
 - A turn is a job when it wrote a file, worked from a list, or was judged by a done-check. Other
   option: every turn. A question would then end as "Done, not checked", which is noise.
-- When the five review rounds are used up, the job ends with the outcome its last check gives: a
-  check that still fails is "Needs you", an edit no check followed is "Done, not checked".
+- When the five review rounds are used up, the job ends with the outcome its checks give: one that
+  failed with nothing passed after it is "Needs you", an edit no check followed is "Done, not
+  checked".
 - A scheduled run that needs you keeps the status `ok` and carries the outcome beside it, and no
   retry is made: a second try would meet the same blocked step. Other option: record it as failed.
 - Whether its follow-on job starts is as it was: not when items were left open (such a run used to
