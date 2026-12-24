@@ -23336,10 +23336,12 @@ Each entry names the choice and the other option.
   sessions and compaction needed no change.
 - Thinking summaries are not asked for. `reasoning: {summary: auto}` in `extra_body` turns them
   on.
-- The refusal is read only in the fields where servers put their own words (`refusal_words.py`).
-  The other option was the whole body, as at first: it also holds what the chat or the model
-  wrote, and that moved a model. The price is that advice in a field not on the list is missed;
-  `api: responses` is there for that.
+- In a refusal that is JSON, or that holds an object the way Python prints it, only the fields
+  where servers put their own words are read (`refusal_words.py`). The other option was the whole
+  body, as at first: it also holds what the chat or the model wrote, and that moved a model. The
+  price is that advice in a field not on the list is missed; `api: responses` is there for that.
+  Chat text quoted in any other form (pydantic's `input_value='…'`) is still read as the server's:
+  a model can then move to the Responses API until the engine stops, if the server answers there.
 
 ### TD-5518 — Setup asks Ollama how much text it really holds, and for more when that is too little
 

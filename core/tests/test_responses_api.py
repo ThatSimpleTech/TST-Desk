@@ -35,6 +35,7 @@ from tstd.config import ModelConfig, Preset, ProviderRetryConfig, TierConfig
 from tstd.daemon import Daemon
 from tstd.protocol import CostUpdate
 from tstd.provider import (
+    NO_REPLY,
     ChatCompletionRequest,
     ChatCompletionResponse,
     ChatMessage,
@@ -269,8 +270,18 @@ _TOOL_USE_FAILED = {
         {"error": _TOOL_USE_FAILED},
         {"error": {"message": "GroqException - " + json.dumps({"error": _TOOL_USE_FAILED})}},
         {"detail": [{"loc": ["body", "messages", 0], "msg": "Bad role", "input": _QUOTED}]},
+        {"error": {"message": f"Error code: 400 - { ({'error': _TOOL_USE_FAILED}) }"}},
+        {"message": f"1 validation error: { ({'loc': ('body', 0), 'input': [_QUOTED]}) }"},
+        {"error": {"message": "In {{x}}: " + json.dumps({"error": _TOOL_USE_FAILED})}},
     ],
-    ids=["the server", "a gateway in front of it", "a check of the request"],
+    ids=[
+        "the server",
+        "a gateway in front of it",
+        "a check of the request",
+        "a gateway, the way Python prints it",
+        "a check, the way Python prints it",
+        "after a brace of another kind",
+    ],
 )
 @BOTH
 async def test_a_refusal_that_quotes_the_chat_is_not_sent_elsewhere(
@@ -304,8 +315,16 @@ async def test_a_refusal_that_quotes_the_chat_is_not_sent_elsewhere(
                 + " Received Model Group=m"
             }
         },
+        {"error": {"message": f"400 - { ({'error': {'message': _POINTER.format(model='m')}}) }"}},
+        {"error": {"message": "{code: 400} " + _POINTER.format(model="m")}},
     ],
-    ids=["detail", "error", "a gateway in front of it"],
+    ids=[
+        "detail",
+        "error",
+        "a gateway in front of it",
+        "a gateway, the way Python prints it",
+        "after a brace of another kind",
+    ],
 )
 async def test_the_advice_is_found_where_servers_put_it(body: dict[str, Any]) -> None:
     def answer(call: Call) -> Reply | Events:
@@ -446,6 +465,8 @@ async def test_what_the_messages_become() -> None:
             "arguments": '{"message":"x"}',
         },
         {"type": "function_call_output", "call_id": "call_9", "output": "done"},
+        # The turn before got no reply (TD-5530).
+        {"type": "message", "role": "assistant", "content": NO_REPLY},
         {"type": "message", "role": "user", "content": "and now?"},
     ]
     assert body["max_output_tokens"] == 100

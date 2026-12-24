@@ -17645,3 +17645,30 @@ a failed turn leaves behind; this was there before it.
 - [ ] Other models get the same request as today
 
 **Size:** 3 · **Depends on:** TD-5112, TD-5435, TD-5459, TD-5530 · **Status:** Ready
+
+### TD-5549 — A review that says pass and then says otherwise
+
+The reader of a checker's answer (`verdict.py`, TD-5520) takes the verdict in the form that was asked
+for. An answer that takes its verdict back in the same breath is still read as a pass: "Verdict: pass,
+but 2 tests fail", "Verdict: pass with 2 failures", "Verdict: passed 8 of 10 tests", "Verdict: pass? No.",
+"Verdict: pass is not warranted", "Verdict: pass" with "The tests fail." on the next line, "Passed." with
+"Actually, wait: it fails." The after-write review read them the same way before TD-5520. More word rules
+would misread other answers, as they did before.
+
+- [ ] A way to tell that does not rest on more word lists, such as asking the checker once more when
+      its verdict and its text disagree
+- [ ] The answers above are not a pass, and the good answers in `test_check_verdicts.py` still are
+
+**Size:** 3 · **Depends on:** TD-5520 · **Status:** Ready
+
+### TD-5550 — More commands that only look are known as such
+
+A question answered with `awk`, `sed -n`, `uniq`, `top -bn1`, `ip addr` or `dmesg`, alone or behind a
+pipe, still counts as work (TD-5524): the model is asked for a goal first, and one that ignores that four
+times ends the chat with "Needs you" and no answer. `awk`, `sed` and `uniq` can also write files, so a
+name on a list is not enough.
+
+- [ ] "Is my disk full?" answered with ``df -h / | awk '{print $5}'`` runs and is answered
+- [ ] The forms that write (``awk '{print > "f"}'``, `sed -i`, `uniq a b`) still ask for a goal
+
+**Size:** 2 · **Depends on:** TD-5524 · **Status:** Ready
