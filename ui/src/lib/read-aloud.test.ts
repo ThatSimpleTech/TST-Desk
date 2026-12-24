@@ -94,6 +94,7 @@ import { formatBytes } from "./attachments";
 import { chat, initChat, selectSession, teardownChat } from "./chat-store.svelte.js";
 import ApprovalWaitingNotice from "./components/ApprovalWaitingNotice.svelte";
 import MessageBubble from "./components/chat/MessageBubble.svelte";
+import { narrowMediaQuery } from "./layout-mode";
 import ReadAloudStop from "./components/ReadAloudStop.svelte";
 import SettingsPane from "./components/SettingsPane.svelte";
 import TitleBar from "./components/TitleBar.svelte";
@@ -402,6 +403,28 @@ describe("Stop in the top bar (TD-5538)", () => {
 		expect(readAloud.messageId).toBeNull();
 		expect(overDialog()).toBeNull();
 		closeSettings();
+	});
+
+	it("has a strip of its own on a phone, and the dialog ends above it", async () => {
+		const room = () => document.documentElement.style.getPropertyValue("--stop-clear");
+		vi.stubGlobal("matchMedia", (media: string) => ({ matches: media === narrowMediaQuery() }));
+		const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(44);
+		voice("ready");
+		add(ApprovalWaitingNotice);
+		add(SettingsPane);
+		shown.push(mount(ReadAloudStop, { target: document.body, props: { overDialog: true } }));
+		press(speaker(show("m1", REPLY)));
+		expect(room()).toBe("0px");
+		openSettings("appearance");
+		await tick();
+		await Promise.resolve();
+		flushSync();
+		expect(room()).toBe("44px");
+		press(overDialog() ?? undefined);
+		expect(room()).toBe("0px");
+		closeSettings();
+		height.mockRestore();
+		vi.unstubAllGlobals();
 	});
 });
 
