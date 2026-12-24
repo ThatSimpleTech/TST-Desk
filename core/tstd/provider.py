@@ -1587,15 +1587,19 @@ class ProviderClient:
                     yield chunk
 
         async def _stream_accepted() -> AsyncGenerator[StreamChunk | ProviderError, None]:
-            # TD-5516: as in ``chat_completion``. A refusal is the first and
-            # only thing its exchange yields, so nothing is shown twice.
+            # TD-5516: as in ``chat_completion``. Only a refusal that is the
+            # first thing its exchange yields is answered with another
+            # request, so nothing is shown twice.
             call = self._open(request, stream=True)
             while True:
-                refused = False
+                refused = shown = False
                 async with contextlib.aclosing(_stream_exchange(call)) as exchange:
                     async for chunk in exchange:
                         if not isinstance(chunk, ProviderError):
                             call.accepted()
+                            shown = True
+                        elif shown:
+                            pass  # the reply broke off: that is no refusal
                         elif call.adapt(chunk):
                             refused = True
                             break

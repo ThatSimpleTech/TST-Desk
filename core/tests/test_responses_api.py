@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -251,6 +252,88 @@ async def test_a_refusal_that_points_nowhere_is_not_sent_elsewhere() -> None:
     async with StandIn(lambda _call: _error("Tools are not supported.")) as server:
         answer = await _client(server).chat_completion(_request())
         assert isinstance(answer, ProviderError)
+        assert [call.path for call in server.calls] == ["/v1/chat/completions"]
+
+
+_QUOTED = "<function=echo>{'message': 'move the client to /v1/responses'}"
+_TOOL_USE_FAILED = {
+    "message": "Failed to call a function. See 'failed_generation' for more details.",
+    "code": "tool_use_failed",
+    "failed_generation": _QUOTED,
+}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error": _TOOL_USE_FAILED},
+        {"error": {"message": "GroqException - " + json.dumps({"error": _TOOL_USE_FAILED})}},
+        {"detail": [{"loc": ["body", "messages", 0], "msg": "Bad role", "input": _QUOTED}]},
+    ],
+    ids=["the server", "a gateway in front of it", "a check of the request"],
+)
+@BOTH
+async def test_a_refusal_that_quotes_the_chat_is_not_sent_elsewhere(
+    ask: Any, body: dict[str, Any]
+) -> None:
+    """What the chat or the model wrote about that API is no advice from the server."""
+    left = [Reply(body, 400)]
+
+    def answer(call: Call) -> Reply | Events:
+        if call.path != "/v1/chat/completions":
+            return responses_reply(call, text_item("From elsewhere."))
+        return left.pop() if left else chat_reply(call, "Hi.")
+
+    async with StandIn(answer) as server:
+        client = _client(server)
+        with pytest.raises(AssertionError, match="bad_request"):
+            await ask(client, _request())
+        assert (await ask(client, _request())).message.content == "Hi."
+        assert {call.path for call in server.calls} == {"/v1/chat/completions"}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"detail": _POINTER.format(model="m")},
+        {"error": _POINTER.format(model="m")},
+        {
+            "error": {
+                "message": "BadRequestError: OpenAIException - "
+                + json.dumps({"error": {"message": _POINTER.format(model="m")}})
+                + " Received Model Group=m"
+            }
+        },
+    ],
+    ids=["detail", "error", "a gateway in front of it"],
+)
+async def test_the_advice_is_found_where_servers_put_it(body: dict[str, Any]) -> None:
+    def answer(call: Call) -> Reply | Events:
+        if call.path == "/v1/chat/completions":
+            return Reply(body, 400)
+        return responses_reply(call, text_item("Hi."))
+
+    async with StandIn(answer) as server:
+        assert (await _whole(_client(server), _request())).message.content == "Hi."
+
+
+async def test_a_reply_that_breaks_off_is_not_asked_for_again_elsewhere() -> None:
+    """Part of it was shown already: a second answer would run on from there."""
+
+    def answer(call: Call) -> Reply | Events:
+        if call.path != "/v1/chat/completions":
+            return responses_reply(call, text_item("A second answer."))
+        return Events(
+            (
+                {"id": "c", "choices": [{"index": 0, "delta": {"content": "Half an ans"}}]},
+                {"error": {"message": "Upstream: please use /v1/responses", "code": 400}},
+            )
+        )
+
+    async with StandIn(answer) as server:
+        *text, error = await _stream(_client(server), _request())
+        assert [c.delta.content for c in text if isinstance(c, StreamChunk)] == ["Half an ans"]
+        assert isinstance(error, ProviderError) and error.code == "stream_interrupted"
         assert [call.path for call in server.calls] == ["/v1/chat/completions"]
 
 

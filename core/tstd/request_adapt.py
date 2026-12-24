@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .logging import get_logger
+from .refusal_words import own_words
 from .wires import ModelApi
 
 if TYPE_CHECKING:
@@ -284,7 +285,9 @@ class Adapting:
 def _points_to_responses(error: ProviderError) -> bool:
     if error.status_code not in (400, 404, 422) or error.retryable:
         return False
-    return _RESPONSES.search(f"{error.message}\n{error.detail}") is not None
+    # A body without a message is the message, cut short: read the body then.
+    texts = {error.detail, "" if error.detail.startswith(error.message) else error.message}
+    return any(_RESPONSES.search(own_words(text)) for text in texts)
 
 
 def _settings(body: dict[str, Any], prefix: str = "") -> Iterator[str]:

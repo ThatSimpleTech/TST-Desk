@@ -16985,6 +16985,8 @@ these models got past the first message with a person's own OpenAI key.
 
 - [x] A chat with tools works against a server that refuses tools on Chat Completions: the refused request goes to `/v1/responses` at once, the tool runs, and the reply arrives
 - [x] The choice is made by what the server says, not by a model name or URL, and is remembered per server and model; another model on the same server is still asked on Chat Completions first
+- [x] Only the server's own words count as advice: a refusal that quotes the chat or the model's reply,
+      where that API is mentioned, moves nothing. A reply that breaks off is not asked for again there
 - [x] `api: responses` or `api: chat` in a model's entry sets it by hand, for the chat, the setup test and the key test
 - [x] System text, user text and images, assistant text, tool calls and results, tools, effort, output cap and `extra_body` are all carried over, streamed and not streamed
 - [x] The model's reasoning items go back untouched, in their place before the call they led to, and only to the model and server that wrote them; `store: false` is sent
