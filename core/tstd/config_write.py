@@ -583,7 +583,7 @@ def _assert_mcp_http_url(url: str, *, allow_remote: bool = False) -> None:
             "url",
         )
     if parts.scheme != "https":
-        raise ConfigError("A URL on another computer must start with https://.", "url")
+        raise ConfigError("A URL on another computer must use https, not http.", "url")
 
 
 def _mcp_server_lines(server_id: str, spec: McpServerConfig) -> list[str]:
