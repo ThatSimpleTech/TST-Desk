@@ -126,9 +126,12 @@ def pinned_text(
 
 
 def carry_text(items: Sequence[TaskListItem], goal: WorkGoal | None = None) -> str:
-    """What a compaction carries for *items*; empty when there is no list."""
+    """What a compaction carries: *items* and *goal*, or the goal alone.
+
+    The app writes a goal without a list (TD-5524). Empty when there is neither.
+    """
     if not items:
-        return ""
+        return f"Your goal as of this summary:\n{goal_text(goal)}" if goal is not None else ""
     text = (
         f"Your task list as of this summary ({progress(items)}). "
         "Keep working from it; a later task_list call replaces it.\n"
@@ -144,9 +147,11 @@ def fold_summary(session: Session) -> str:
     The task list as ``carry_text`` writes it, or a line saying there is
     none, so the model knows to write one if work is left.
     """
-    return carry_text(session.task_list, session.work_goal) or (
-        "You kept no task list. If work is left, write one with task_list."
-    )
+    carried = carry_text(session.task_list, session.work_goal)
+    if session.task_list:
+        return carried
+    missing = "You kept no task list. If work is left, write one with task_list."
+    return f"{carried}\n{missing}" if carried else missing
 
 
 async def set_task_list(
@@ -193,6 +198,40 @@ def item_from_call(task: dict[str, object]) -> TaskListItem:
             "note": _fitted("note", task.get("note")),
         }
     )
+
+
+class ListRefused(ValueError):
+    """Why a ``task_list`` call saves nothing, in words for the model."""
+
+
+def read_call(
+    tasks: Sequence[dict[str, object]],
+    goal: dict[str, object] | None,
+    current: WorkGoal | None,
+) -> tuple[list[TaskListItem], WorkGoal | None]:
+    """The items and the goal a ``task_list`` call saves; raises :class:`ListRefused`.
+
+    Without *goal* the *current* one stays. An empty list clears both.
+    """
+    try:
+        items = [item_from_call(task) for task in tasks]
+    except (ValidationError, KeyError, TypeError):
+        raise ListRefused("Every task needs some text. Nothing was saved.") from None
+    unexplained = [
+        n for n, item in enumerate(items, start=1) if item.status == "blocked" and not item.note
+    ]
+    if unexplained:
+        numbers = ", ".join(str(n) for n in unexplained)
+        raise ListRefused(
+            f"A blocked item needs the reason in note (item {numbers}). Nothing was saved."
+        )
+    try:
+        new_goal = goal_from_call(goal) if goal is not None else current
+    except (ValidationError, KeyError, TypeError):
+        raise ListRefused(
+            "The goal needs all three parts: request, quality and check. Nothing was saved."
+        ) from None
+    return items, new_goal if items else None
 
 
 def cut_text(tasks: Sequence[dict[str, object]]) -> str:
@@ -300,9 +339,10 @@ async def keep_task_list_visible(session: Session) -> None:
     That event is the list's only copy on disk, so the daemon calls this
     as soon as a rotation drops it: a restart then still finds the list,
     and the next compaction still carries it. An attach calls it too, so
-    a window attaching never shows an empty Plan pane.
+    a window attaching never shows an empty Plan pane. A goal without a list,
+    as the app writes it (TD-5524), is kept the same way.
     """
-    if not session.task_list:
+    if not session.task_list and session.work_goal is None:
         return
     if any(isinstance(e, TaskList) for e in session.event_log.all_events):
         return

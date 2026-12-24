@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from contextvars import ContextVar
@@ -120,6 +121,15 @@ class WorkerJob:
             why = self.stopped or self.state
             body = f"{head} {self.state}: {why}. What it had:\n{self.summary}]"
         return body
+
+
+#: How :meth:`WorkerJob.note` begins.
+_NOTE_OPENING = re.compile(r"\[Worker w-\d+ \(")
+
+
+def is_worker_note(text: str) -> bool:
+    """True for a worker's note: a user message that no person wrote (TD-5524)."""
+    return _NOTE_OPENING.match(text) is not None
 
 
 @dataclass

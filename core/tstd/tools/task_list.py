@@ -9,8 +9,6 @@ in any mode.
 
 from __future__ import annotations
 
-from pydantic import ValidationError
-
 from .registry import Tool, ToolRegistry
 from .results import HandlerRefusal
 
@@ -209,10 +207,10 @@ async def task_list(
     # Imported here: session -> tools would cycle.
     from ..session import Session
     from ..task_list import (
+        ListRefused,
         cut_text,
-        goal_from_call,
-        item_from_call,
         note_goal_change,
+        read_call,
         saved_text,
         set_task_list,
     )
@@ -220,29 +218,9 @@ async def task_list(
     if not isinstance(session, Session):
         raise HandlerRefusal("task_list_unavailable", _UNAVAILABLE)
     try:
-        items = [item_from_call(task) for task in tasks]
-    except (ValidationError, KeyError, TypeError):
-        raise HandlerRefusal(
-            "task_list_invalid", "Every task needs some text. Nothing was saved."
-        ) from None
-    unexplained = [
-        n for n, item in enumerate(items, start=1) if item.status == "blocked" and not item.note
-    ]
-    if unexplained:
-        numbers = ", ".join(str(n) for n in unexplained)
-        raise HandlerRefusal(
-            "task_list_invalid",
-            f"A blocked item needs the reason in note (item {numbers}). Nothing was saved.",
-        )
-    try:
-        new_goal = goal_from_call(goal) if goal is not None else session.work_goal
-    except (ValidationError, KeyError, TypeError):
-        raise HandlerRefusal(
-            "task_list_invalid",
-            "The goal needs all three parts: request, quality and check. Nothing was saved.",
-        ) from None
-    if not items:
-        new_goal = None
+        items, new_goal = read_call(tasks, goal, session.work_goal)
+    except ListRefused as refused:
+        raise HandlerRefusal("task_list_invalid", str(refused)) from None
     previous = session.work_goal
     await set_task_list(session, items, new_goal)
     await note_goal_change(session, previous, new_goal)

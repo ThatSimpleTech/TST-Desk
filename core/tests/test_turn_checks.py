@@ -17,6 +17,7 @@ from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tests.test_turn_outcome import _call, _exits, _list, _say, _write
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement
+from tstd.hooks_config import HooksConfig
 from tstd.mock import MockProvider, Script
 from tstd.protocol import TodoLoop, TurnComplete
 from tstd.router import TierRouter
@@ -60,6 +61,7 @@ async def _job(
     goal: str | None = None,
     review_rounds: int = DEFAULT_REVIEW_ROUNDS,
     scheduled: bool = False,
+    hooks: HooksConfig | None = None,
 ) -> Session:
     """The chat, once the job in it has ended."""
     session = Session(str(root))
@@ -68,7 +70,7 @@ async def _job(
     dispatcher = make_shell_dispatcher(root)
     mock = MockProvider(sequences={"test-brain": script, "test-worker": [_say("GREEN")] * 5})
     loop = LoopConfig(enforcement=mode, review_rounds=review_rounds)
-    config = make_config().model_copy(update={"loop": loop})
+    config = make_config().model_copy(update={"loop": loop, "hooks": hooks or HooksConfig()})
     router = TierRouter(lead_turns=80)
     runner = await start_loop(session, router, mock, config, dispatcher.registry, dispatcher)
     await session.add_user_message("Build the page.")

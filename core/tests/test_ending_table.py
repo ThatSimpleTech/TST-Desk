@@ -11,6 +11,7 @@ commands once in a chat that has no review, and again in the review round.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sys
@@ -23,6 +24,7 @@ from tests.test_todo_loop import _notes
 from tests.test_turn_checks import _ended, _job, _run, _shell
 from tests.test_turn_outcome import _call, _list, _say, _write
 from tstd.config import LoopEnforcement
+from tstd.hooks_config import HookEntry, HooksConfig
 from tstd.mock import Script
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.protocol import TodoLoop, TurnComplete
@@ -211,6 +213,24 @@ async def test_a_different_pass_before_the_last_round_is_not_checked(project: Pa
     row = Row("a different pass", [TEST, BUILD], "unchecked", [TEST], FAILS)
     _, ended = await _review(project, row, rounds=2)
     assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
+
+
+async def test_a_last_round_a_hook_sent_on_is_judged_by_its_own_checks(project: Path) -> None:
+    """The round first ended with nothing run; then the hook asked, and the check passed."""
+    asked = project / "asked"
+    block = json.dumps({"decision": "block", "reason": "Run the build."})
+    command = f"test -e {asked} || {{ touch {asked}; echo '{block}'; }}"
+    script = [
+        _write(),
+        _list(("Fix the cart", "done", None)),
+        *[_say("Nothing to add.")] * 3,
+        *_calls([_write("y"), BUILD]),
+        *[_say("It builds.")] * 3,
+    ]
+    hooks = HooksConfig(stop=[HookEntry(command=command)])
+    kinds, ended = _ended(await _job(project, script, review_rounds=1, hooks=hooks))
+    assert kinds == ["review_started", "review_unchecked", "review_limit"]
+    assert ended.outcome == "checked"
 
 
 @pytest.mark.parametrize("scheduled", [False, True], ids=["chat", "scheduled"])

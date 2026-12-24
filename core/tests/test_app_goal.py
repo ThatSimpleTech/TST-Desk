@@ -37,7 +37,13 @@ from tstd.protocol import (
 from tstd.provider import ChatMessage
 from tstd.session import Session
 from tstd.session_goal import goal_directive
-from tstd.task_list import restore_task_list
+from tstd.task_list import (
+    carry_text,
+    fold_summary,
+    keep_task_list_visible,
+    restore_task_list,
+)
+from tstd.worker_jobs import WorkerJob
 
 pytestmark = pytest.mark.goal_gate
 
@@ -218,6 +224,36 @@ async def test_a_change_beside_a_goal_that_cannot_be_saved_does_not_run(tmp_path
     assert not (tmp_path / "index.html").exists()
 
 
+@pytest.mark.parametrize(
+    "tasks",
+    [
+        [{"content": "Write it", "status": "blocked"}],
+        [{"content": "  ", "status": "pending"}],
+        [{"content": "Write it", "status": "later"}],
+        [{"content": "Write it", "status": "pending", "owner": "me"}],
+        [{"content": f"Step {n}", "status": "pending"} for n in range(51)],
+    ],
+    ids=["blocked without a reason", "blank", "unknown status", "unknown field", "too many"],
+)
+async def test_a_change_beside_a_list_that_cannot_be_saved_does_not_run(
+    tmp_path: Path, tasks: list[dict[str, str]]
+) -> None:
+    """The goal is fine, but the list it came with is refused, and the goal with it."""
+    edit = {"path": "index.html", "content": "too early"}
+    both = Script(
+        kind="tool_call",
+        tool_batch=(
+            ("task_list", json.dumps({"goal": GOAL, "tasks": tasks})),
+            ("fs_write", json.dumps(edit)),
+        ),
+    )
+    session, _ = await _run(tmp_path, [both, _list(("Write it", "done")), *BUILT], ASKED)
+    await _ends(session)
+    first, second = _results(session)[:2]
+    assert first.status == "error" and second.error_code == GATE_CODE
+    assert not (tmp_path / "index.html").exists()
+
+
 # ── A model that answers in plain text ───────────────────────────────────
 
 
@@ -335,6 +371,19 @@ def test_a_go_ahead_takes_the_newest_message_that_says_more() -> None:
     assert _asked("continue", *chat, steer, note) == "Use the blue logo"
 
 
+def test_a_background_workers_note_is_not_the_persons_message() -> None:
+    """It joins the chat as a user message, and it is long enough to look like one."""
+    job = WorkerJob(id="w-1", call_id="c", label="Read the docs", kind="explore", task="x")
+    for state in ("done", "failed", "interrupted"):
+        job.state, job.summary = state, "Rename every file in the folder."
+        note = ChatMessage(role="user", content=job.note(), steer=True)
+        assert _asked("continue", _text(ASKED), _text("yes"), note) == ASKED
+    # A person can write about a worker.
+    assert _asked("continue", _text("[Worker w-1] is wrong, redo it")) == (
+        "[Worker w-1] is wrong, redo it"
+    )
+
+
 def test_only_what_was_typed_is_quoted() -> None:
     page = DecodedAttachment(name="hours.txt", size=7, text="Mon 9-5")
     folded = render_user_content(ASKED, [page])
@@ -381,6 +430,28 @@ def test_words_from_a_branch_that_was_left_are_not_quoted() -> None:
     assert _asked("continue", events=[_turn("Build a shop"), reset, _turn("yes")]) is None
     kept = reset.model_copy(update={"content": ASKED, "user_turns": 1})
     assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
+    # The event holds the message as the model got it, the time it was sent included.
+    noted = with_sent_note(ASKED, sent_now(None))
+    kept = reset.model_copy(update={"content": noted, "user_turns": 1})
+    assert _asked("continue", events=[_turn("Build a shop"), kept]) == ASKED
+
+
+def test_a_log_that_lost_its_start_still_leaves_the_other_branch_out() -> None:
+    """The window counts turns from the start of the chat, the log no longer does."""
+
+    def late(event: DaemonEvent, seq: int) -> DaemonEvent:
+        return event.model_copy(update={"seq": seq})
+
+    reset = ConversationReset(
+        session_id="s", user_index=7, sibling_index=1, sibling_count=2, content="yes", seq=1
+    )
+    log = [late(_turn("Build a shop"), 901), late(reset, 902), late(_turn("yes"), 903)]
+    assert _asked("continue", events=log) is None
+    # After the branch the count is known again.
+    log += [late(_turn(ASKED), 904), late(_turn("Paint it red"), 905)]
+    again = reset.model_copy(update={"user_index": 9})
+    log += [late(again, 906), late(_turn("go on"), 907)]
+    assert _asked("continue", events=log) == ASKED
 
 
 @pytest.mark.parametrize(
@@ -411,3 +482,24 @@ async def test_the_goal_the_app_wrote_survives_a_restart(tmp_path: Path) -> None
     again = Session(str(tmp_path))
     restore_task_list(again, session.event_log.all_events)
     assert again.work_goal == _from_app(ASKED)
+
+
+async def test_a_goal_without_a_list_is_logged_again_when_the_log_lost_it() -> None:
+    """The event is the goal's only copy on disk (the app writes no list items)."""
+    session = Session("/tmp/ws")
+    session.work_goal = _from_app(ASKED)
+    await keep_task_list_visible(session)
+    again = Session("/tmp/ws")
+    restore_task_list(again, session.event_log.all_events)
+    assert (again.work_goal, again.task_list) == (_from_app(ASKED), [])
+    await keep_task_list_visible(session)
+    assert len(session.event_log.all_events) == 1  # still in the window
+
+
+def test_a_summary_keeps_a_goal_that_has_no_list_yet() -> None:
+    session = Session("/tmp/ws")
+    assert carry_text([], None) == ""
+    session.work_goal = _from_app(ASKED)
+    assert ASKED in carry_text([], session.work_goal)
+    folded = fold_summary(session)
+    assert ASKED in folded and "You kept no task list" in folded

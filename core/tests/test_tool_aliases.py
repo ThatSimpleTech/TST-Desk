@@ -8,6 +8,7 @@ ones of the 2026-12-17 benchmark, with their text cut down.
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -270,8 +271,14 @@ async def test_write_is_held_by_the_goal_gate_like_fs_write(tmp_path: Path) -> N
     session, _ = await _run(
         repo,
         [
-            _call("write", "", **write),
-            _call("fs_write", "", path="notes.txt", content="hello\n"),
+            # In one reply: the second time a call comes back, it is told more.
+            Script(
+                kind="tool_call",
+                tool_batch=(
+                    ("write", json.dumps(write)),
+                    ("fs_write", json.dumps({"path": "notes.txt", "content": "hello\n"})),
+                ),
+            ),
             _list(("Write the notes", "in_progress")),
             _call("write", "", **write),
             _say("Closer: I read it back and it says hello."),

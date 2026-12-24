@@ -20,6 +20,7 @@ from .chat_history_rows import typed_text
 from .protocol import ConversationReset, DaemonEvent, UserTurn, WorkGoal
 from .provider import ChatMessage
 from .session_goal import goal_directive, parse_goal_command
+from .worker_jobs import is_worker_note
 
 APP_QUALITY = "Everything the request names is there and works."
 APP_CHECK = "Run or open the result and compare it with the request, point by point."
@@ -74,26 +75,38 @@ def _said(
     """The person's messages, the one that started the job first, then newest first."""
     yield _own_words(start)
     for message in reversed(messages):
-        # A steer is the person's; the engine's own notes carry ``check``.
-        if message.role == "user" and not message.check:
-            yield _own_words(typed_text(message.content))
+        # A steer is the person's; the engine's own notes carry ``check``, and
+        # a background worker's note is known by how it begins.
+        if message.role != "user" or message.check:
+            continue
+        text = typed_text(message.content)
+        if not is_worker_note(text):
+            yield _own_words(text)
     for text in reversed(_logged(events)):
         yield _own_words(text)
 
 
 def _logged(events: Sequence[DaemonEvent]) -> list[str]:
-    """What the person wrote on the branch the chat is on, oldest first."""
+    """What the person wrote on the branch the chat is on, oldest first.
+
+    The window counts turns from the start of the chat. In a log that lost its
+    start they cannot be counted until the first branch names one, so what came
+    before that is left out: some of it may be from the branch that was left.
+    """
     blocked = blocked_turns(events)
+    counted = not events or events[0].seq == 1
     turns: list[str] = []
     for at, event in enumerate(events):
         if isinstance(event, UserTurn) and at not in blocked:
             turns.append(event.typed or event.content)
         elif isinstance(event, ConversationReset):
+            if not counted:
+                turns, counted = [""] * event.user_index, True
             del turns[max(event.user_index, 0) :]
             # An edited message is logged again as its own turn; a branch that
             # was chosen is not, and the turns after it are not named here.
             if event.user_turns is not None:
-                turns.append(event.content)
+                turns.append(typed_text(event.content))
                 turns.extend([""] * (event.user_turns - len(turns)))
     return turns
 

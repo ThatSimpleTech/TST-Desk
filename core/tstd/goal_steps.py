@@ -63,7 +63,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from pydantic import ValidationError
+from jsonschema import Draft202012Validator
 
 from .after_write import WRITE_TOOLS
 from .app_goal import app_goal
@@ -74,9 +74,10 @@ from .logging import get_logger
 from .protocol import GoalAnswer, GoalCheck, TaskListItem, WorkGoal
 from .provider import ChatMessage, ToolDefinition
 from .step_undo import StepPreimages, StepUndo, uncopied_labels
-from .task_list import goal_from_call, next_open, note_goal_change, set_task_list
+from .task_list import ListRefused, next_open, note_goal_change, read_call, set_task_list
 from .todo_loop import CHECK_GUIDE, NOTE_PREFIX, add_note
 from .todo_notes import PUNCH_CHECK_GUIDE
+from .tools.task_list import TASK_LIST_TOOL
 from .verdict import NOT_FAILED_TO, SIGNS
 from .work_checks import EDIT_TOOLS, NOT_ENDED, WorkChecks, is_change, took_effect
 
@@ -304,21 +305,24 @@ def _with_note(item: TaskListItem, text: str) -> TaskListItem:
 def sets_goal(calls: Sequence[tuple[str, Mapping[str, Any]]]) -> bool:
     """True when the batch writes a goal: its changes may run with it.
 
-    A goal ``task_list`` cannot save is none (TD-5524), nor is one with no
-    items: an empty list clears the goal.
+    A call ``task_list`` refuses writes none (TD-5524), whether the goal or an
+    item is at fault, nor does one with no items: an empty list clears the goal.
     """
     return any(
-        name == "task_list" and arguments.get("tasks") and _is_goal(arguments.get("goal"))
+        name == "task_list" and arguments.get("goal") is not None and _saves_goal(arguments)
         for name, arguments in calls
     )
 
 
-def _is_goal(goal: Any) -> bool:
-    try:
-        goal_from_call(goal)
-    except (ValidationError, KeyError, TypeError):
+def _saves_goal(arguments: Mapping[str, Any]) -> bool:
+    """The two checks a ``task_list`` call meets before it is saved, in their order."""
+    if not Draft202012Validator(TASK_LIST_TOOL.parameters).is_valid(dict(arguments)):
         return False
-    return True
+    try:
+        _, goal = read_call(arguments["tasks"], arguments["goal"], None)
+    except ListRefused:
+        return False
+    return goal is not None
 
 
 class TurnGoalSteps:
