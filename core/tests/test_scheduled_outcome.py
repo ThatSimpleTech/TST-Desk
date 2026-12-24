@@ -146,7 +146,7 @@ async def test_a_check_that_never_passed_again_is_named_in_the_receipt(
         job = _stored(data)
         assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
         first, reply = (job.last_summary or "").split("\n", 1)
-        assert first.startswith("Done, not checked: did not pass: ")
+        assert first.startswith("Done, not checked: has not passed: ")
         assert first.endswith("(exited with code 3)") and reply.startswith("It is right.")
         ((_, told),) = daemon._scheduler_deliver.records
         assert told.startswith(first) and told.count("Done, not checked") == 1

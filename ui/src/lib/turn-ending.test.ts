@@ -67,13 +67,15 @@ describe("a job's ending in the chat", () => {
     expect(show(ended(outcome))?.textContent?.trim()).toBe(line);
   });
 
-  it("not checked: names the command that failed and never passed again", () => {
-    const failed: TurnNeed = { kind: "unsettled", text: "npm test", reason: "exited with code 1" };
-    const row = show(ended("unchecked", [failed]));
+  it.each([
+    ["npm test", "exited with code 1"],
+    ["npm test | tail -3", "gave no result: its exit code was hidden"],
+  ])("not checked: names %s, which has not passed, and says why", (text, reason) => {
+    const row = show(ended("unchecked", [{ kind: "unsettled", text, reason }]));
     expect(row?.querySelector(".title")?.textContent).toBe("Done, not checked");
-    expect(row?.querySelector("li code")?.textContent).toBe("npm test");
+    expect(row?.querySelector("li code")?.textContent).toBe(text);
     expect(row?.querySelector("li")?.textContent?.replace(/\s+/g, " ").trim()).toBe(
-      "Did not pass: npm test exited with code 1",
+      `Has not passed: ${text} ${reason}`,
     );
   });
 

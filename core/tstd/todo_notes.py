@@ -8,9 +8,14 @@ request names on the list and checks each one by the kind of work.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from .config import LoopReview
+
+if TYPE_CHECKING:
+    from .job_checks import LeftCheck
 
 #: Every note the todo loop adds starts so, so the model can tell it from the user.
 NOTE_PREFIX = "[TST Desk]"
@@ -99,11 +104,13 @@ PUNCH_RUN_CHECKS = (
     "Then add an item for any problem, or give your final reply."
 )
 
-#: ``punch_list``: the round's checks did not pass, by exit code (TD-5502).
-PUNCH_CHECKS_FAILED = (
-    f"{NOTE_PREFIX} No check this review round ran has passed: the last one exited with code "
-    "{code}. Fix what it found and run it again, or add an item for the problem. If it cannot "
-    "pass, say so in your final reply."
+#: ``punch_list``: checks that failed or gave no result, and have not passed
+#: since, with how each fell short (TD-5502, TD-5521).
+PUNCH_CHECKS_LEFT = (
+    f"{NOTE_PREFIX} These checks have not passed on the work as it is now:\n{{left}}\n"
+    "Fix what they found and run each again so that its own exit code shows (no pipe and nothing "
+    "after it), or add an item for the problem. If one was never meant to pass (a server you "
+    "stopped, files that should differ) or cannot pass, say so in your final reply."
 )
 
 #: ``punch_list``: no check has a result: refused, timed out, or still running.
@@ -118,13 +125,12 @@ CHECK_SAYS_NOTHING = (
     "whether it passed"
 )
 
-#: ``punch_list``: a check that failed earlier has not passed since, though others did.
-PUNCH_CHECK_STANDS = (
-    f"{NOTE_PREFIX} `{{command}}` exited with code {{code}} and has not passed since, so nothing "
-    "says that what it found is fixed. Fix it and run the same command again, or add an item for "
-    "the problem. If it was never meant to pass (a server you stopped, files that should differ) "
-    "or cannot pass, say so in your final reply."
-)
+
+def checks_left_text(left: Iterable[LeftCheck]) -> str:
+    """The note that names every check in *left*, with how it fell short."""
+    lines = "\n".join(f"- `{check.command}`: {check.reason}" for check in left)
+    return PUNCH_CHECKS_LEFT.format(left=lines)
+
 
 REMIND_NO_LIST = (
     f"{NOTE_PREFIX} Reminder: this task has several steps. Keep a todo list with task_list."

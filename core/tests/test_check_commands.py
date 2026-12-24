@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 import pytest
 
-from tstd.check_commands import read_line
+from tstd.check_commands import changes_files, read_line
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 
@@ -34,42 +35,179 @@ def test_a_line_with_no_check(command: str) -> None:
     assert read_line(command) is None
 
 
+def _said(command: str, code: int | None) -> dict[str, list[str]]:
+    """What the code says, by the last word of each check's name."""
+    line = read_line(command)
+    assert line is not None
+    found = line.read(code)
+    said = {
+        "passed": found.passed,
+        "failed": found.failed,
+        "hidden": found.hidden,
+        "unended": found.unended,
+    }
+    return {word: sorted(name[-1] for name in names) for word, names in said.items() if names}
+
+
 @pytest.mark.parametrize(
     ("command", "zero", "one"),
     [
-        ("pytest -q", True, False),
-        ("cd app && npm test", True, False),
-        ("npm run lint && npm run build", True, False),
-        ("npm install && npm test", True, False),
-        ("pytest > log.txt 2>&1", True, False),
-        ("pytest || exit 1", True, False),
-        ("npm test || exit 1; npm run build || exit 1", True, False),
-        ("set -e; npm test; npm run build", True, False),
-        ("set -o pipefail; pytest | tail -5", True, False),
-        ("node server.js & sleep 2; curl -sf localhost:3000", True, False),
-        ("for f in *.js; do node --check $f || exit 1; done", True, False),
-        ("cat data.json | python check.py", True, False),
-        ('bash -c "pytest"', True, False),
+        ("npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("cd app && npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("npm run lint && npm test", {"passed": ["lint", "test"]}, {"failed": ["lint", "test"]}),
+        ("npm install && npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("npm test > log.txt 2>&1", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("npm test || exit 1", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("npm test || { echo bad; exit 1; }", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("npm test || (echo bad && exit 1)", {"passed": ["test"]}, {"failed": ["test"]}),
+        (
+            "npm test || exit 1; npm run lint || exit 1",
+            {"passed": ["lint", "test"]},
+            {"failed": ["lint", "test"]},
+        ),
+        (
+            "set -e; npm test; npm run lint",
+            {"passed": ["lint", "test"]},
+            {"failed": ["lint", "test"]},
+        ),
+        ("set -o pipefail; npm test | tail -5", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("node server.js & sleep 2; npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("for f in a b; do npm test || exit 1; done", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("for f in a b; do echo $f; done; npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("if ! npm test; then exit 1; fi", {"passed": ["test"]}, {"failed": ["test"]}),
+        (
+            "if [ -f x ]; then npm test; fi",
+            {"passed": ["test"], "hidden": ["]"]},
+            {"failed": ["test"], "passed": ["]"]},
+        ),
+        (
+            "npm run lint && npm test || exit 1",
+            {"passed": ["lint", "test"]},
+            {"failed": ["lint", "test"]},
+        ),
+        ("npm test; exit 1", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        (
+            "npm test || npm run lint",
+            {"hidden": ["test"]},
+            {"failed": ["lint"], "hidden": ["test"]},
+        ),
+        ("cat data | npm test", {"passed": ["test"]}, {"failed": ["test"]}),
+        ('bash -c "npm test"', {"passed": ["test"]}, {"failed": ["test"]}),
+        # The line saved the exit code and ends with it.
+        ("npm test > log; rc=$?; tail log; exit $rc", {"passed": ["test"]}, {"failed": ["test"]}),
+        ("npm test | tail; exit ${PIPESTATUS[0]}", {"passed": ["test"]}, {"failed": ["test"]}),
         # The exit code is another command's.
-        ("pytest | tail -5", None, None),
-        ("pytest 2>&1 | grep -c FAILED", None, None),
-        ("(cd app && npm test) | tail", None, None),
-        ('bash -c "pytest | tail"', None, None),
-        ("pytest; echo done", None, None),
-        ("pytest > log; tail log", None, None),
-        ("for f in *.js; do node --check $f; done", None, None),
-        ("if pytest; then echo ok; else echo no; fi", None, None),
-        ("echo $((1+2)); pytest | tail -3", None, None),
+        ("npm test | tail -5", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("npm test 2>&1 | grep -c FAILED", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("(cd app && npm test) | tail", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        (
+            "{ npm run lint && npm test; } | tail",
+            {"hidden": ["lint", "test"]},
+            {"hidden": ["lint", "test"]},
+        ),
+        ('bash -c "npm test | tail"', {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("npm test; echo done", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("npm test > log; tail log", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("npm test && echo PASS || echo FAIL", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("if npm test; then echo ok; else echo no; fi", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("npm test & sleep 1", {"hidden": ["test"]}, {"hidden": ["test"]}),
         # A failure is the check's own; a pass may be what followed it.
-        ("pytest || true", None, False),
-        ("npm test; npm run build", None, False),
+        ("npm test || true", {"hidden": ["test"]}, {"hidden": ["test"]}),
+        ("for f in a b; do npm test; done", {"hidden": ["test"]}, {"failed": ["test"]}),
+        # Each command by itself.
+        (
+            "npm test; npm run lint",
+            {"passed": ["lint"], "hidden": ["test"]},
+            {"failed": ["lint"], "hidden": ["test"]},
+        ),
+        (
+            "npm run lint && npm test | tail",
+            {"passed": ["lint"], "hidden": ["test"]},
+            {"failed": ["lint"], "hidden": ["test"]},
+        ),
+        # The file was not there, so the tests ran: that is no failure.
+        ("test -f x || npm test", {"hidden": ["x"]}, {"failed": ["test"], "hidden": ["x"]}),
     ],
 )
-def test_what_an_exit_code_says(command: str, zero: bool | None, one: bool | None) -> None:
-    line = read_line(command)
-    assert line is not None
-    assert (line.passed(0), line.passed(1)) == (zero, one)
-    assert line.passed(None) is None
+def test_what_an_exit_code_says(
+    command: str, zero: dict[str, list[str]], one: dict[str, list[str]]
+) -> None:
+    assert (_said(command, 0), _said(command, 1)) == (zero, one)
+
+
+def test_a_line_that_cannot_be_cut_is_one_check() -> None:
+    line = "echo $((1+2)); npm test"
+    assert _said(line, 1) == {"failed": [line]}
+    assert _said(f"{line} | tail -3", 0) == {"hidden": [f"{line} | tail -3"]}
+
+
+@pytest.mark.parametrize(
+    ("command", "code", "said"),
+    [
+        ("timeout 2 node server.js", 124, {"unended": ["server.js"]}),
+        ("timeout 9 bash -c 'npm test'", 124, {"unended": ["test"]}),
+        (
+            "npm run build && timeout 2 node server.js",
+            124,
+            {"passed": ["build"], "unended": ["server.js"]},
+        ),
+        ("npm test && timeout 2 tail -f log", 124, {"passed": ["test"]}),
+        ("npm test; timeout 2 tail -f log", 124, {"hidden": ["test"]}),
+        # Without `timeout`, 124 is a code like another.
+        ("npm test", 124, {"failed": ["test"]}),
+        ("cargo test", 127, {"unended": ["test"]}),
+        # Stopped, by the tool's time limit say: a server is meant to be.
+        ("npm test", -9, {"unended": ["test"]}),
+        ("npm test", 143, {"unended": ["test"]}),
+        ("node server.js", -15, {}),
+        ("npm test", None, {"unended": ["test"]}),
+        ("node server.js", None, {}),
+        # A crash is a failure.
+        ("node server.js", -11, {"failed": ["server.js"]}),
+    ],
+)
+def test_a_run_that_never_ended_by_itself(
+    command: str, code: int | None, said: dict[str, list[str]]
+) -> None:
+    assert _said(command, code) == said
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "go version",
+        "java -version",
+        "ffmpeg -version",
+        "which go && go version",
+        "kubectl version --client",
+        "docker compose version",
+        "pip -V",
+        "python3.13 -V",
+        "npx tsc --version",
+    ],
+)
+def test_asking_for_a_version_checks_nothing(command: str) -> None:
+    assert read_line(command) is None
+
+
+def test_setting_a_version_is_no_question() -> None:
+    assert read_line("npm version patch") is not None
+
+
+@pytest.mark.parametrize(
+    ("command", "changes"),
+    [
+        ("cp a.py b.py", True),
+        ("sed -i s/a/b/ x.py", True),
+        ("git checkout -- x.py", True),
+        ("cat > x.py <<'EOF'\nx\nEOF", True),
+        ("sed -n 1,5p x.py", False),
+        ("git status", False),
+        ("ls -la", False),
+    ],
+)
+def test_a_command_that_changes_files(command: str, changes: bool) -> None:
+    assert changes_files(command) is changes
 
 
 @pytest.mark.parametrize(
@@ -82,10 +220,19 @@ def test_what_an_exit_code_says(command: str, zero: bool | None, one: bool | Non
         ("npm test", "npm run build", False),
         ("pytest", "pytest tests/test_page.py", False),
         ("curl -f localhost", "curl localhost", False),
+        ("cd api && npm test", "cd web && npm test", False),
+        ("cd api && npm test", "npm test", False),
+        ("cd api && npm test", "(cd api; npm test) 2>&1 | tail", True),
+        ("cd api && npm test", "cd web && ls && cd ../api && npm test", True),
+        ("cd api && npm test", "cd /work/site/api && npm test", True),
+        ("npm test", "(cd api && ls) && npm test", True),
+        ("npm test", "cd /work/site && npm test", True),
+        ("cd api && npm test", "pushd api && npm test && popd", True),
         ("python - <<'EOF'\nprint(1)\nEOF", "python - <<'EOF'\nprint(2)\nEOF", False),
     ],
 )
 def test_the_same_check_however_it_is_written(first: str, again: str, same: bool) -> None:
-    one, two = read_line(first), read_line(again)
+    root = Path("/work/site")
+    one, two = read_line(first, root), read_line(again, root)
     assert one is not None and two is not None
     assert (one.names == two.names) is same

@@ -10,12 +10,12 @@ command.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 from .policy_shell import host_dialects
 from .policy_shell_scan import Scanner, Seg
-from .policy_shell_words import peel_all, unquote
+from .policy_shell_words import peel_all, program_name, unquote
 
 #: What stands before a command: ``;`` is also a new line, ``""`` the start.
 Joint = Literal["", ";", "&", "&&", "||", "|"]
@@ -52,6 +52,16 @@ class Part:
     background: bool = False
     #: The text a heredoc feeds it.
     fed: tuple[str, ...] = ()
+    #: What stands before the program: ``then``, ``FOO=1``, ``timeout 60``.
+    led: tuple[str, ...] = ()
+    #: The brackets of the groups that begin with it, and of those that end with it.
+    opens: str = ""
+    closes: str = ""
+
+    @property
+    def timed(self) -> bool:
+        """It runs under ``timeout``, which ends with 124 when the time is up."""
+        return any(program_name(word) in ("timeout", "gtimeout") for word in self.led)
 
 
 def parts(command: str) -> list[Part] | None:
@@ -66,12 +76,29 @@ def parts(command: str) -> list[Part] | None:
     outer.sort(key=lambda s: s.start)
     found: list[Part] = []
     joint: Joint = ""
+    opens = _brackets("(", command[: outer[0].start]) if outer else ""
     for seg, after in zip(outer, [*outer[1:], None], strict=True):
         gap = command[seg.end : after.start if after is not None else len(command)]
         behind = _joint(gap)
-        found.append(_part(seg, joint, background=behind == "&"))
-        joint = behind
+        part, first = _part(seg, joint, background=behind == "&"), seg.raw_words()[:1]
+        if found and not part.words and (first == ["}"] or (found[-1].closes and _redirects(seg))):
+            # The end of a group, `}` or the `2>&1` after a `)`, is no command.
+            last, ends = found[-1], ("}" if first == ["}"] else "") + _brackets(")", gap)
+            found[-1] = replace(last, closes=last.closes + ends, background=part.background)
+        else:
+            begins = opens + ("{" if first == ["{"] else "")
+            found.append(replace(part, opens=begins, closes=_brackets(")", gap)))
+        joint, opens = behind, _brackets("(", gap)
     return found
+
+
+def _brackets(bracket: str, gap: str) -> str:
+    """Every *bracket* that stands between two commands, comments aside."""
+    return bracket * re.sub(r"#[^\n]*", "", gap).count(bracket)
+
+
+def _redirects(seg: Seg) -> bool:
+    return all(_REDIRECT.match(word) for word in seg.raw_words()[:1])
 
 
 def every_part(command: str) -> list[Part] | None:
@@ -106,7 +133,8 @@ def _joint(gap: str) -> Joint:
 def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
     posix = host_dialects()[-1] == "posix"
     words, writes = _without_redirects(seg.raw_words(), posix)
-    ran = words[peel_all(words) :]
+    start = peel_all(words)
+    ran = words[start:]
     if not ran and any(word.startswith("-") for word in words):
         ran = words  # `sudo -s`, `env -S "rm a"`: the options say what runs
     # `command -v node` asks where node is; `command node` runs it.
@@ -118,6 +146,7 @@ def _part(seg: Seg, joint: Joint, *, background: bool = False) -> Part:
         condition=bool(words) and words[0] in _CONDITIONS,
         background=background,
         fed=tuple(seg.bodies),
+        led=tuple(words[:start]),
     )
 
 

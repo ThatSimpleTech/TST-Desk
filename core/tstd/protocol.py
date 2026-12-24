@@ -3634,9 +3634,11 @@ class TurnNeed(BaseModel):
 
     ``blocked`` and ``open`` are items of the task list, ``check`` a check
     that still fails, and ``goal`` the goal the agent never wrote (TD-5524):
-    those four go with ``needs_you``. ``unsettled`` goes with ``unchecked``: a
-    check that failed and never passed again, though another one passed after
-    it. ``reason`` is the item's note, or how the check failed.
+    each of the four makes it ``needs_you``. ``unsettled`` alone makes it
+    ``unchecked``: a check that has not passed on the work as it is, because it
+    failed and only another one passed after it, or gave no result (a pipe hid
+    its exit code, or it was stopped). ``reason`` is the item's note, or how the
+    check fell short.
     """
 
     kind: Literal["goal", "blocked", "open", "check", "unsettled"]
@@ -3872,7 +3874,7 @@ class TodoLoop(DaemonEvent):
     round changed nothing and its last check passed, so the turn ends.
     ``review_failed`` (TD-5520): it changed nothing and ``check`` failed, with
     nothing passed after it. ``review_unchecked``: no check gave a clear result
-    in it, or ``check`` failed and never passed again, though another did.
+    in it, or ``check`` has not passed, though another did.
     Each end names the items left ``blocked_items``. ``review_limit`` (TD-5485):
     round ``round`` was the last ``loop.review_rounds`` allows, so the turn
     ends although it changed the work. ``paused``: the model ended

@@ -1,0 +1,298 @@
+"""Which ending a job gets from the commands that ran, row by row (TD-5521).
+
+Every check has one last known result: passed, failed, or none. "Done and
+checked" needs a pass and no check left without one. "Needs you" is for a check
+that failed with nothing passed after its latest failure. Everything else is
+"Done, not checked", with the command named.
+
+Each row runs through the real agent loop and the real shell, twice: its
+commands once in a chat that has no review, and again in the review round.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+
+from tests.test_todo_loop import _notes
+from tests.test_turn_checks import _ended, _job, _run, _shell
+from tests.test_turn_outcome import _call, _list, _say, _write
+from tstd.config import LoopEnforcement
+from tstd.mock import Script
+
+pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
+
+#: Stand-ins, first on the PATH: a script or a test file ends with the code its
+#: ``.code`` file in the current folder holds.
+PROGRAMS = {
+    "npm": """
+[ "$1" = run ] && shift
+case "$*" in *--fix*) echo 0 > "$1.code" ;; esac
+echo "$1: exit $(cat "$1.code")"
+exit "$(cat "$1.code")"
+""",
+    "node": """
+[ "$1" = server.js ] && exec sleep 20
+echo "$2: exit $(cat "$2.code")"
+exit "$(cat "$2.code")"
+""",
+    "python": "echo one; echo two\n",
+    "curl": "echo '<html>'\n",
+    "go": "echo 'go: not found' >&2; exit 127\n",
+}
+BUILD, TEST, PIPED = "npm run build", "npm test", "npm test 2>&1 | tail -20"
+API, WEB = "cd api && npm test", "cd web && npm test"
+SERVER = "timeout 1 node server.js"
+ONE_FILE = "node --test cart.test.js"
+LINT, LINT_FIX = "npm run lint", "npm run lint -- --fix"
+
+
+def _fix(path: str) -> Script:
+    """The edit that makes the check of *path* pass."""
+    return _write("0", path=f"{path}.code")
+
+
+@dataclass(frozen=True)
+class Row:
+    """The commands of one row, and how the job must end."""
+
+    number: str
+    commands: list[str | Script]
+    outcome: str
+    #: The commands the ending names.
+    named: list[str] = field(default_factory=list)
+    #: What each check ends with at the start; the others pass.
+    codes: dict[str, int] = field(default_factory=dict)
+    #: What the review round runs, when not the same commands again.
+    review: list[str | Script] | None = None
+    #: The reason the list's second item is blocked, if it is.
+    blocked: str | None = None
+
+
+FAILS = {"test": 1}
+ROWS = [
+    Row("1", [BUILD, PIPED], "unchecked", [PIPED], FAILS),
+    Row("2", [PIPED, BUILD], "unchecked", [PIPED], FAILS),
+    *[
+        Row(f"3 {name}, {order}", commands, "unchecked", [hidden], FAILS)
+        for name, hidden in {
+            "log": "npm test > t.log 2>&1; tail t.log",
+            "or-true": "npm test || true",
+            "echo": "npm test; echo $?",
+        }.items()
+        for order, commands in {"last": [BUILD, hidden], "first": [hidden, BUILD]}.items()
+    ],
+    Row("4", [BUILD, TEST], "needs_you", [TEST], FAILS),
+    Row("5", [API, WEB], "unchecked", [API], {"api/test": 1}),
+    Row("6", [WEB, API], "needs_you", [API], {"api/test": 1}),
+    Row("7", [TEST, SERVER], "unchecked", [SERVER]),
+    Row("9 script", [TEST, "python show.py | head -3"], "checked"),
+    Row("9 page", [TEST, "curl -s localhost:3000/test | head"], "checked"),
+    Row("10", [TEST, BUILD], "needs_you", ["Publish it", TEST], FAILS, blocked="No login"),
+    Row(
+        "11",
+        [ONE_FILE, _fix("cart.test.js"), TEST],
+        "unchecked",
+        [ONE_FILE],
+        {"cart.test.js": 1},
+        review=[TEST],
+    ),
+    Row(
+        "11 run again",
+        [ONE_FILE, _fix("cart.test.js"), TEST, ONE_FILE],
+        "checked",
+        [],
+        {"cart.test.js": 1},
+        review=[TEST],
+    ),
+    Row("12", [TEST], "checked"),
+    Row("13", [PIPED, TEST], "checked", review=[TEST]),
+    Row("14", [LINT, LINT_FIX, LINT], "checked", [], {"lint": 1}, review=[LINT]),
+]
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A project with two parts, whose checks pass, and the stand-ins on the PATH."""
+    programs, root = tmp_path / "bin", tmp_path / "work"
+    programs.mkdir()
+    for name, body in PROGRAMS.items():
+        (programs / name).write_text(f"#!/bin/sh\n{body}", encoding="utf-8")
+        (programs / name).chmod(0o755)
+    for part in (root, root / "api", root / "web"):
+        part.mkdir()
+        for check in ("build", "test", "lint", "cart.test.js"):
+            (part / f"{check}.code").write_text("0", encoding="utf-8")
+    monkeypatch.setenv("PATH", f"{programs}{os.pathsep}{os.environ['PATH']}")
+    return root
+
+
+def _calls(commands: list[str | Script]) -> list[Script]:
+    return [_shell(c) if isinstance(c, str) else c for c in commands]
+
+
+@pytest.mark.parametrize("review", [False, True], ids=["no-review", "review"])
+@pytest.mark.parametrize("row", ROWS, ids=lambda row: row.number)
+async def test_the_ending_of_a_row(project: Path, row: Row, review: bool) -> None:
+    if any("timeout" in c for c in row.commands if isinstance(c, str)) and not _has_timeout():
+        pytest.skip("this computer has no timeout command")
+    for check, code in row.codes.items():
+        (project / f"{check}.code").write_text(str(code), encoding="utf-8")
+    left = [("Publish it", "blocked", row.blocked)] if row.blocked else []
+    script = [
+        _list(("Fix the cart", "in_progress", None), *left),
+        _write(),
+        *_calls(row.commands),
+        _list(("Fix the cart", "done", None), *left),
+        _say("I ran it."),
+    ]
+    if review:
+        script += _calls(row.commands if row.review is None else row.review)
+    session = await _job(
+        project, [*script, *[_say("I ran it.")] * 6], mode="enforce" if review else "off"
+    )
+    kinds, ended = _ended(session)
+    assert (ended.outcome, [need.text for need in ended.needs]) == (row.outcome, row.named)
+    if review:
+        # The review's own line says the same as the ending.
+        end = {"checked": "review_clean", "unchecked": "review_unchecked"}
+        assert kinds[-1] == end.get(row.outcome, kinds[-1])
+        assert (kinds[-1] == "review_clean") is (row.outcome == "checked")
+        # The model is told once in the round, and of each command that is left.
+        told = [note for note in _notes(session) if "have not passed" in note]
+        left = [need.text for need in ended.needs if need.kind != "blocked"]
+        assert len(told) == bool(left)
+        assert all(f"`{command}`" in told[0] for command in left)
+
+
+async def test_row_8_a_program_that_is_not_there_does_not_need_you(project: Path) -> None:
+    """ "Is Go installed?" The answer is no, and that is a right answer."""
+    asked = _list(("Look for Go", "in_progress", None))
+    done = _list(("Look for Go", "done", None))
+    script = [asked, _shell("go version"), done, *[_say("No, Go is not installed.")] * 6]
+    _, ended = await _run(project, script)
+    assert ended.outcome != "needs_you"
+    assert ended.needs == []
+
+
+# ── The same rule in other forms ─────────────────────────────────────────
+
+
+async def _ends(
+    project: Path, *commands: str | Script, mode: LoopEnforcement = "off"
+) -> tuple[str | None, list[str]]:
+    """The outcome of a job that ran *commands*, and what it names."""
+    script = [_write(), *_calls(list(commands)), *[_say("I ran it.")] * 6]
+    _, ended = await _run(project, script, mode=mode)
+    return ended.outcome, [need.text for need in ended.needs]
+
+
+@pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])
+async def test_every_loop_mode_ends_the_same(project: Path, mode: LoopEnforcement) -> None:
+    (project / "test.code").write_text("1", encoding="utf-8")
+    assert await _ends(project, BUILD, PIPED, mode=mode) == ("unchecked", [PIPED])
+
+
+@pytest.mark.parametrize("mode", ["off", "remind", "enforce", "end_check"])
+async def test_every_loop_mode_says_that_you_are_needed(
+    project: Path, mode: LoopEnforcement
+) -> None:
+    (project / "test.code").write_text("1", encoding="utf-8")
+    assert await _ends(project, BUILD, TEST, mode=mode) == ("needs_you", [TEST])
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "npm test && echo PASS || echo FAIL",
+        "cd . && npm test | grep exit",
+        "{ npm test; } 2>&1 | tail -3",
+        "npm test; true",
+    ],
+)
+async def test_other_ways_to_hide_how_the_tests_went(project: Path, command: str) -> None:
+    (project / "test.code").write_text("1", encoding="utf-8")
+    assert await _ends(project, command, BUILD) == ("unchecked", [command])
+
+
+@pytest.mark.parametrize(
+    "started",
+    [{"timeout_secs": 1}, {"background": True}],
+    ids=["stopped-at-the-time-limit", "in-the-background-and-never-read"],
+)
+async def test_tests_that_never_ended_are_named(
+    project: Path, started: dict[str, object], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slow = "npm test -- slow"
+    (project.parent / "bin" / "npm").write_text(
+        '#!/bin/sh\ncase "$*" in *slow) exec sleep 20 ;; esac\n', encoding="utf-8"
+    )
+    run = _call("shell", command=slow, **started)
+    assert await _ends(project, run, BUILD) == ("unchecked", [slow])
+
+
+@pytest.mark.parametrize(
+    ("api", "web"),
+    [
+        ("(cd api && npm test)", "(cd web && npm test)"),
+        ('cd "$PWD/api" && npm test', 'cd "$PWD/web" && npm test'),
+        ("cd api && npm run build", "cd web && npm run build"),
+        ("cd {root}/api && npm test", "cd {root}/web && npm test"),
+    ],
+    ids=["group", "pwd", "build", "whole-path"],
+)
+async def test_a_check_belongs_to_its_folder(project: Path, api: str, web: str) -> None:
+    api, web = (line.replace("{root}", str(project)) for line in (api, web))
+    for check in ("test", "build"):
+        (project / "api" / f"{check}.code").write_text("1", encoding="utf-8")
+    assert await _ends(project, api, web) == ("unchecked", [api])
+
+
+async def test_the_same_folder_however_it_is_written(project: Path) -> None:
+    (project / "api" / "test.code").write_text("1", encoding="utf-8")
+    again = f"cd {project}/api && npm test"
+    assert await _ends(project, API, _fix("api/test"), again) == ("checked", [])
+
+
+@pytest.mark.parametrize(
+    "asks", ["go version", "which go && go version", "go --version", "go -V", "go -version"]
+)
+async def test_asking_for_a_version_changes_no_ending(project: Path, asks: str) -> None:
+    assert await _ends(project, TEST, asks) == ("checked", [])
+
+
+async def test_a_program_that_is_not_there_did_not_fail(project: Path) -> None:
+    """127: nothing ran, so nothing is known, and it is named."""
+    assert await _ends(project, TEST, "go test ./...") == ("unchecked", ["go test ./..."])
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        f"{SERVER} | head -5",
+        f"{SERVER} || true",
+        "node server.js & P=$!; sleep 1; kill $P",
+        _call("shell", command="node server.js", timeout_secs=1),
+        _call("shell", command="node server.js", background=True),
+    ],
+    ids=["head", "or-true", "kill", "time-limit", "background"],
+)
+async def test_a_server_tried_after_the_tests_takes_nothing_back(
+    project: Path, server: str | Script
+) -> None:
+    assert await _ends(project, TEST, server) == ("checked", [])
+
+
+@pytest.mark.parametrize("edit", [_write("y"), "cp web/test.code api/x"], ids=["file", "command"])
+async def test_a_pass_stands_until_the_next_edit(project: Path, edit: str | Script) -> None:
+    assert await _ends(project, TEST, PIPED) == ("checked", [])
+    assert await _ends(project, TEST, edit, PIPED) == ("unchecked", [PIPED])
+
+
+def _has_timeout() -> bool:
+    return shutil.which("timeout") is not None

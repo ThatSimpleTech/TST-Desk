@@ -76,17 +76,17 @@ from .todo_notes import (
     CHECK_SAYS_NOTHING,
     CHECK_STILL_RUNS,
     PAUSE_REASON,
-    PUNCH_CHECK_STANDS,
-    PUNCH_CHECKS_FAILED,
     PUNCH_CHECKS_UNENDED,
     REMIND_NO_LIST,
     REMIND_STALE,
     REVIEW_TEXTS,
+    checks_left_text,
 )
 from .todo_notes import NOTE_PREFIX as NOTE_PREFIX
 from .work_checks import ShellChecks, changes_the_work, is_change, is_check
 
 if TYPE_CHECKING:
+    from .check_commands import CheckLine
     from .session import Session
     from .tools.results import ToolResult
 
@@ -320,12 +320,14 @@ class TurnTodoLoop:
             self.round_calls += len(calls)
             return
         checks = self._shell_checks
+        counted = False
         for (name, arguments), result in zip(calls, results, strict=True):
             polled = checks.reads(name, arguments)
             line = self.work.line_of(name, arguments)
             counts = line is not None if name == "shell" else is_check(name, arguments, root)
             if not polled and not counts:
                 continue
+            counted = True
             state = CHECK_STILL_RUNS
             if polled:
                 code = checks.job_exit_code(arguments)
@@ -335,27 +337,28 @@ class TurnTodoLoop:
                 code = checks.exit_code(result) if name == "shell" else 0
                 if not checks.started(result):
                     state = CHECK_NOT_RUN  # it timed out
-            if code is not None and code < 0:
-                code, state = None, CHECK_NOT_RUN  # killed, by its time limit say
-            if code is not None and line is not None and line.passed(code) is None:
-                code, state = None, CHECK_SAYS_NOTHING
+            if code is not None and line is not None:
+                code, state = self._told(line, code)
             if code == 0:
                 self.round_calls += 1
             elif code is not None:
                 self.round_calls = 0
-                self.round_shortfall = PUNCH_CHECKS_FAILED.format(code=code)
-            elif self.round_calls == 0 or (
-                state == CHECK_SAYS_NOTHING and self.work.last is None and not self.work.failed
-            ):
-                self.round_calls = 0
+            elif self.round_calls == 0:
                 self.round_shortfall = PUNCH_CHECKS_UNENDED.format(state=state)
-        if self.round_calls and self.work.failed:
-            # Others passed; this one has not since it failed.
-            failed = self.work.failed[-1]
+        if counted and self.work.left:
+            # What passed says nothing about these.
             self.round_calls = 0
-            self.round_shortfall = PUNCH_CHECK_STANDS.format(
-                command=failed.command, code=failed.code
-            )
+            self.round_shortfall = checks_left_text(self.work.left)
+
+    def _told(self, line: CheckLine, code: int) -> tuple[int | None, str]:
+        """The exit code as the checks of *line* have it: 0 when they passed, None
+        with the reason when it does not say."""
+        found = line.read(code)
+        if found.failed:
+            return code, ""
+        if found.passed or (found.hidden and self.work.stands(line)):
+            return 0, ""
+        return None, CHECK_NOT_RUN if found.why else CHECK_SAYS_NOTHING
 
     def reminder(self) -> str | None:
         """``remind``: the line the next request carries, if one is due."""
@@ -405,7 +408,11 @@ class TurnTodoLoop:
             return "retry"
         if self.round_calls == 0 and not self.round_nudged:
             self.round_nudged = True
-            await self._note(messages, self.round_shortfall or self.texts.run_checks)
+            note = self.round_shortfall or self.texts.run_checks
+            if self.round_shortfall is None and self.review != "basic" and self.work.left:
+                left = checks_left_text(self.work.left).removeprefix(NOTE_PREFIX)
+                note = f"{note}\n{left.strip()}"
+            await self._note(messages, note)
             return "retry"
         await self._end_round()
         return "end"

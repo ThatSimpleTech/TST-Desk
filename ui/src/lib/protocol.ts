@@ -2477,8 +2477,9 @@ export type TurnOutcome = "checked" | "unchecked" | "needs_you";
 
 /** One thing a job leaves for the person (TD-5521): an item the agent marked
  *  blocked, one it never finished, a check that still fails, or the goal it
- *  never wrote (TD-5524). `unsettled` goes with "unchecked": a check that
- *  failed and never passed again, though another one passed after it. */
+ *  never wrote (TD-5524). `unsettled` alone makes the job "unchecked": a check
+ *  that has not passed on the work as it is, because it failed and only another
+ *  one passed after it, or gave no result. */
 export interface TurnNeed {
   kind: "goal" | "blocked" | "open" | "check" | "unsettled";
   text: string;
@@ -3951,7 +3952,8 @@ export interface TodoLoop extends DaemonEvent {
   goal?: WorkGoal | null;
   /** The items left blocked, on the events that end a review (TD-5520). */
   blocked_items?: string[];
-  /** The check that still fails, on `review_failed` (TD-5520). */
+  /** The check that still fails, on `review_failed`, or that has not passed, on
+   *  `review_unchecked` (TD-5520). */
   check?: string | null;
 }
 

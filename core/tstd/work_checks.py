@@ -209,11 +209,16 @@ class WorkChecks:
             elif self._rereads(name, arguments, root):
                 checked = True
                 self._checked(0, name)
+            else:
+                self._other(name, arguments)
         return checked
 
     def _counts(self, name: str, arguments: Mapping[str, Any], root: Path | None) -> bool:
         """Whether the call is a check."""
         return is_check(name, arguments, root)
+
+    def _other(self, name: str, arguments: Mapping[str, Any]) -> None:
+        """A call that is neither an edit nor a check."""
 
     def _edit(self, doc: Path | None) -> None:
         if not self.unchecked:
@@ -242,7 +247,7 @@ class WorkChecks:
             return
         self.ended += 1
         self.last = "passed" if code == 0 else "failed"
-        self.last_command = _shown(command)
+        self.last_command = shown_command(command)
         if code == 0:
             self.unchecked = False
             self.shortfall = None
@@ -262,7 +267,7 @@ def _command(name: str, arguments: Mapping[str, Any]) -> str:
     return command if name == "shell" and isinstance(command, str) else name
 
 
-def _shown(command: str) -> str:
+def shown_command(command: str) -> str:
     """The check as a person knows it, on one line."""
     line = " ".join(command.split())
     return line if len(line) <= _COMMAND_CHARS else line[: _COMMAND_CHARS - 1] + "…"

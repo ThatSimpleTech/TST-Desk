@@ -287,7 +287,7 @@ def test_the_ending_in_one_line() -> None:
     assert ending_line("unchecked", []) == "Done, not checked"
     failed = [{"kind": "unsettled", "text": "pytest -q", "reason": "exited with code 1"}]
     assert ending_line("unchecked", failed) == (
-        "Done, not checked: did not pass: pytest -q (exited with code 1)"
+        "Done, not checked: has not passed: pytest -q (exited with code 1)"
     )
     left = [
         {"kind": "blocked", "text": "Deploy", "reason": "No login"},

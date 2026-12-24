@@ -22,7 +22,7 @@ from .task_list import open_items
 
 if TYPE_CHECKING:
     from .goal_steps import TurnGoalSteps
-    from .job_checks import FailedCheck
+    from .job_checks import LeftCheck
     from .stop_check import TurnStopCheck
     from .todo_loop import TurnTodoLoop
 
@@ -41,7 +41,7 @@ _NEED_WORDS = {
     "blocked": "blocked",
     "open": "not done",
     "check": "check still fails",
-    "unsettled": "did not pass",
+    "unsettled": "has not passed",
 }
 
 
@@ -67,11 +67,12 @@ def turn_ending(
     if not (work.edited or todo.touched or stop_check.outcome or steps.gave_up_on_goal):
         return None
     needs = [*_goal(steps), *_items(todo), *_checks(todo, stop_check)]
-    if needs:
-        return TurnEnding("needs_you", needs)
     settled = stop_check.outcome == "passed" and stop_check.ran_command
-    if work.unsettled and not settled:
-        return TurnEnding("unchecked", _failed("unsettled", work.unsettled))
+    unsettled = [] if settled else _left("unsettled", work.unsettled)
+    if needs:
+        return TurnEnding("needs_you", [*needs, *unsettled])
+    if unsettled:
+        return TurnEnding("unchecked", unsettled)
     if stop_check.outcome == "passed":
         return TurnEnding("checked")
     judged = work.last == "passed" and not work.unchecked and not todo.round_unchecked
@@ -135,10 +136,10 @@ def _checks(todo: TurnTodoLoop, stop_check: TurnStopCheck) -> list[TurnNeed]:
         ]
     if stop_check.outcome == "passed" and stop_check.ran_command:
         return []
-    return _failed("check", todo.work.failing)
+    return _left("check", todo.work.failing)
 
 
-def _failed(kind: Literal["check", "unsettled"], checks: Iterable[FailedCheck]) -> list[TurnNeed]:
+def _left(kind: Literal["check", "unsettled"], checks: Iterable[LeftCheck]) -> list[TurnNeed]:
     return [TurnNeed(kind=kind, text=check.command, reason=check.reason) for check in checks]
 
 

@@ -52,14 +52,14 @@ def _suite(root: Path, name: str, *codes: int) -> str:
     return f"{PYTHON} {name}.py"
 
 
-async def _run(
+async def _job(
     root: Path,
     script: list[Script],
     *,
     mode: LoopEnforcement = "enforce",
     goal: str | None = None,
-) -> tuple[list[str], TurnComplete]:
-    """The kinds of the review's events, and the turn's end."""
+) -> Session:
+    """The chat, once the job in it has ended."""
     session = Session(str(root))
     session.goal = goal
     dispatcher = make_shell_dispatcher(root)
@@ -70,6 +70,21 @@ async def _run(
     await session.add_user_message("Build the page.")
     await wait_for_turn(session, 1, 10.0)
     await runner.cancel()
+    return session
+
+
+async def _run(
+    root: Path,
+    script: list[Script],
+    *,
+    mode: LoopEnforcement = "enforce",
+    goal: str | None = None,
+) -> tuple[list[str], TurnComplete]:
+    """The kinds of the review's events, and the turn's end."""
+    return _ended(await _job(root, script, mode=mode, goal=goal))
+
+
+def _ended(session: Session) -> tuple[list[str], TurnComplete]:
     events = session.event_log.all_events
     kinds = [e.kind for e in events if isinstance(e, TodoLoop) and e.kind.startswith("review_")]
     return kinds, [e for e in events if isinstance(e, TurnComplete)][-1]
@@ -125,29 +140,31 @@ async def test_a_failed_check_needs_its_own_pass_whatever_is_written_after_it(
 
 
 @pytest.mark.parametrize(
-    "command",
+    ("command", "again"),
     [
-        f"timeout 1 {PYTHON} -m http.server 0",
-        f"diff {PYTHON} /dev/null",
-        "test -f dist.js",
-        f"{PYTHON} tests/no_such_file.py",
+        # It never ends by itself, so its last run is no failure either.
+        (f"timeout 1 {PYTHON} -m http.server 0", "unsettled"),
+        (f"diff {PYTHON} /dev/null", "check"),
+        ("test -f dist.js", "check"),
+        (f"{PYTHON} tests/no_such_file.py", "check"),
     ],
     ids=["stopped-server", "diff", "not-built-yet", "typo"],
 )
-@pytest.mark.parametrize("again", [False, True], ids=["once", "run-again"])
-async def test_a_command_that_was_never_to_pass_does_not_need_you(
-    tmp_path: Path, command: str, again: bool
+@pytest.mark.parametrize("last", [False, True], ids=["once", "run-again"])
+async def test_the_latest_run_of_a_command_that_does_not_pass_decides(
+    tmp_path: Path, command: str, again: str, last: bool
 ) -> None:
     """The tests passed after it, so the job is done, and the command is named.
 
-    Run once more as the note asks, it says the same: that is no news.
+    When it fails once more after them, nothing passed since: that needs you.
     """
     round_calls = [_shell(command), _exits(0), _say("It starts, and the tests pass.")]
-    script = [*START, *round_calls, *([_shell(command)] if again else []), *[_say()] * 3]
+    script = [*START, *round_calls, *([_shell(command)] if last else []), *[_say()] * 3]
     kinds, ended = await _run(tmp_path, script)
-    assert kinds == ["review_started", "review_unchecked"]
-    assert ended.outcome == "unchecked"
-    assert [(n.kind, n.text) for n in ended.needs] == [("unsettled", command)]
+    needs_you = last and again == "check"
+    assert kinds == ["review_started", "review_failed" if needs_you else "review_unchecked"]
+    assert ended.outcome == ("needs_you" if needs_you else "unchecked")
+    assert [(n.kind, n.text) for n in ended.needs] == [(again if last else "unsettled", command)]
 
 
 async def test_a_server_the_tool_stopped_takes_nothing_back(tmp_path: Path) -> None:
@@ -210,18 +227,27 @@ async def test_a_look_through_a_pipe_leaves_the_pass_before_it(tmp_path: Path) -
     assert (ended.outcome, ended.needs) == ("checked", [])
 
 
-@pytest.mark.parametrize("change", ["true", "cp bad.py unit.py"], ids=["same", "replaced"])
-async def test_a_check_that_passed_and_ran_again_through_a_pipe_is_not_checked(
-    tmp_path: Path, change: str
+@pytest.mark.parametrize(
+    ("change", "outcome"),
+    [("true", "checked"), ("cp bad.py test_page.py", "unchecked")],
+    ids=["same", "replaced"],
+)
+@pytest.mark.parametrize("mode", ["off", "enforce"])
+async def test_a_check_that_passed_and_ran_again_through_a_pipe(
+    tmp_path: Path, change: str, outcome: str, mode: LoopEnforcement
 ) -> None:
-    """Nobody saw how it ended, and the review's line and the job's say the same."""
-    unit = _suite(tmp_path, "unit", 0)
+    """Its own pass stands while nothing was edited since, by a command either."""
+    unit = _suite(tmp_path, "test_page", 0)
     (tmp_path / "bad.py").write_text("raise SystemExit('2 failed')", encoding="utf-8")
     start = [START[0], _write(), _shell(unit), *START[3:]]
     piped = [_shell(change), _shell(f"{unit} 2>&1 | tail -5"), _say("All good.")]
-    kinds, ended = await _run(tmp_path, [*start, *piped * 3])
-    assert kinds == ["review_started", "review_unchecked"]
-    assert (ended.outcome, ended.needs) == ("unchecked", [])
+    begin = [_write(), _shell(unit)] if mode == "off" else start
+    kinds, ended = await _run(tmp_path, [*begin, *piped * 3], mode=mode)
+    assert ended.outcome == outcome
+    assert ["test_page.py" in n.text for n in ended.needs] == [True] * (outcome == "unchecked")
+    if mode == "enforce":
+        says = "review_clean" if outcome == "checked" else "review_unchecked"
+        assert kinds == ["review_started", says]
 
 
 @pytest.mark.parametrize("edited", [True, False])

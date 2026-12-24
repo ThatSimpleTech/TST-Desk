@@ -1,6 +1,6 @@
 <script lang="ts">
 	// How the job on this reply ended (TD-5521): one line, and under it what is
-	// left for the person or never passed a check, each with its reason.
+	// left for the person or has not passed, each with its reason.
 	import type { TurnEnding } from '../../chat-message';
 	import { endingTitle, needLabel } from '../../turn-ending';
 

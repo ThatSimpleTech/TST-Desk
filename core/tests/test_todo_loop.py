@@ -17,6 +17,7 @@ from pydantic import ValidationError
 from tests.test_dispatch import make_config, start_loop, wait_for_turn
 from tests.test_shell_tools import _python, make_shell_dispatcher
 from tstd.config import DEFAULT_REVIEW_ROUNDS, LoopConfig, LoopEnforcement, LoopReview
+from tstd.job_checks import LeftCheck
 from tstd.mock import MockProvider, Script
 from tstd.protocol import SessionState as SessionStateEvent
 from tstd.protocol import TaskListItem, TodoLoop
@@ -48,7 +49,6 @@ from tstd.todo_notes import (
     END_CHECK,
     LIST_ASK,
     NOTE_PREFIX,
-    PUNCH_CHECKS_FAILED,
     PUNCH_CHECKS_UNENDED,
     PUNCH_END_CHECK,
     PUNCH_LIST_ASK,
@@ -58,12 +58,14 @@ from tstd.todo_notes import (
     REMIND_STALE,
     REVIEW,
     RUN_CHECKS,
+    checks_left_text,
 )
 from tstd.tools.task_list import (
     PUNCH_LIST_DESCRIPTIONS,
     TASK_LIST_DESCRIPTIONS,
     TASK_LIST_TOOL,
 )
+from tstd.work_checks import shown_command
 
 # ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -903,6 +905,14 @@ async def test_punch_list_a_read_is_not_a_check(tmp_path: Path) -> None:
     assert len(_brain(basic_mock)) == 4
 
 
+def _failed(command: str, code: int) -> str:
+    """The note about one check that failed: it names the command (TD-5521)."""
+    left = LeftCheck(
+        shown_command(command), f"exited with code {code}", names=frozenset(), left=frozenset()
+    )
+    return checks_left_text([left])
+
+
 async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Path) -> None:
     """TD-5502: a round whose only check exits non-zero is asked once, naming the code."""
     fails = _call("shell", command=_python("import sys; sys.exit(4)"))
@@ -917,7 +927,7 @@ async def test_punch_list_a_failing_command_is_not_the_rounds_check(tmp_path: Pa
     session, mock = await _run(tmp_path, script, review="punch_list")
     await wait_for_turn(session, 1)
 
-    assert _notes(session)[1:] == [PUNCH_CHECKS_FAILED.format(code=4)]
+    assert _notes(session)[1:] == [_failed(_python("import sys; sys.exit(4)"), 4)]
     # It still failed, so the round is not one that found nothing (TD-5520).
     assert _kinds(session) == ["review_started", "review_failed"]
     ended = _loop_events(session)[-1]
@@ -990,10 +1000,10 @@ _RERUN = _call("shell", command=_AGAIN)
         (
             [_call("shell", command=_AGAIN, background=True), _POLL],
             "3 0",
-            PUNCH_CHECKS_FAILED.format(code=3),
+            _failed(_AGAIN, 3),
         ),
         # The last word on the work is that it fails.
-        ([_RERUN, _RERUN], "0 5 0", PUNCH_CHECKS_FAILED.format(code=5)),
+        ([_RERUN, _RERUN], "0 5 0", _failed(_AGAIN, 5)),
     ],
     ids=["no-such-folder", "timed-out", "still-running", "failed-in-background", "failed-last"],
 )
