@@ -27,7 +27,8 @@ _ELSEWHERE = re.compile(r"^(-C|-F|-w|--cwd|--dir|--filter|--prefix|--workspaces?
 #: What a shell, a runner or an interpreter prints of what it was to start.
 _NO_SCRIPT = re.compile(r"missing script:? \S|script not found|command \S+ not found", re.I)
 _NO_PROJECT = re.compile(r"(could not read|couldn't find a|no) package\.json", re.I)
-_NO_MODULE = re.compile(r"No module named ['\"]?([\w.]+)")
+#: As the interpreter says it of ``-m``; what code imports stands in quotes.
+_NO_MODULE = re.compile(r": No module named ([\w.]+)$", re.M)
 _NO_RULE = re.compile(r"No rule to make target|don't know how to (build|make)", re.I)
 _NOT_FOUND = r"(^|[\s:]){0}: (command )?not found|command not found: {0}\b"
 
@@ -53,20 +54,28 @@ def _is_gone(words: Sequence[str], folder: Path, reason: str, output: str) -> bo
         return False
     if not folder.is_dir():
         return True
-    started_as, words = words[0], bare(words)
+    started_as, module, words = words[0], "-m" in words, bare(words)
     program, args = words[0], words[1:]
+    if "/" not in started_as and _not_found(started_as, reason, output):
+        return True
     if program in _SCRIPT_RUNNERS and not any(map(_ELSEWHERE.match, args)):
         return _no_script(program, args, folder, output)
-    if program in _NO_MODULE.findall(output):  # `python -m pytest`
+    if module and program in _NO_MODULE.findall(output):  # `python -m pytest`
         return True
     if INTERPRETERS.match(program) and args:
-        return not args[0].startswith("-") and _no_file(args[0], folder)
+        # `deno test` is a command of deno, `node tests/run` finds `run.js`.
+        return bool(Path(args[0]).suffix) and _no_file(args[0], folder)
     if program == "make" and _NO_RULE.search(output):
         return True
     if "/" in started_as and started_as.endswith(program):
         return _no_file(started_as, folder)
-    not_found = re.search(_NOT_FOUND.format(re.escape(program)), output, re.M)
-    return bool(reason == NOT_FOUND or not_found) and shutil.which(program) is None
+    return _not_found(program, reason, output)
+
+
+def _not_found(program: str, reason: str, output: str) -> bool:
+    """Whether the shell did not find *program*, and the computer still has none."""
+    said = re.search(_NOT_FOUND.format(re.escape(program)), output, re.M)
+    return bool(reason == NOT_FOUND or said) and shutil.which(program) is None
 
 
 def _no_script(program: str, args: Sequence[str], folder: Path, output: str) -> bool:
@@ -80,7 +89,7 @@ def _no_script(program: str, args: Sequence[str], folder: Path, output: str) -> 
         return False
     # `yarn jest` starts a program, `npm audit` is npm's own.
     named = plainly_a_check(["npm", task]) and task not in CHECK_PROGRAMS
-    own = program == "bun" and task in ("build", "test")
+    own = program == "bun" and task in ("build", "test") and "run" not in args
     return (named and not own) or bool(_NO_SCRIPT.search(output))
 
 

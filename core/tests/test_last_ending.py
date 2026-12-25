@@ -19,7 +19,7 @@ import pytest
 from tests.chat_turns import GOAL, Chat, listed, named, say, shell, write
 from tests.test_ending_table import BUILD, LINT, PIPED, TEST, project
 from tstd.mock import Script
-from tstd.protocol import DaemonEvent, TodoLoop, ToolCall, TurnComplete, UserTurn
+from tstd.protocol import DaemonEvent, TodoLoop, ToolCall, ToolResult, TurnComplete, UserTurn
 from tstd.turn_outcome import ending_of
 
 __all__ = ["project"]
@@ -353,6 +353,37 @@ async def test_a_file_the_first_job_changed_by_a_helper(
     monkeypatch.setattr(log, "add", add)
     ended = await chat.send(NEXT_JOB, *_next(write("2", path="prices.txt"), goal=DELIVERY))
     assert (ended.outcome, named(ended)) == ("unchecked", LAST)
+
+
+@pytest.mark.parametrize("by", ["the job", "a helper"])
+async def test_a_file_that_nobody_could_change(
+    chat: Chat, project: Path, monkeypatch: pytest.MonkeyPatch, by: str
+) -> None:
+    """The first job's write of the prices failed, so the next one's is its own."""
+    _set(project, "test", 1)
+    (project / "prices").write_text("", encoding="utf-8")  # a file, not a folder
+    log = chat.session.event_log
+    add = log.add
+    refused = ToolResult(
+        seq=1, session_id="s", tool_call_id="h", status="error", output="", worker_id="w1"
+    )
+
+    async def helped(event: DaemonEvent) -> Any:
+        if isinstance(event, ToolCall) and event.name == "shell":
+            asked = {"path": "prices/cakes.txt", "content": "1"}
+            await add(event.model_copy(update=_BY_HELPER | {"arguments": asked}))
+            await add(refused.model_copy())
+        return await add(event)
+
+    if by == "a helper":
+        monkeypatch.setattr(log, "add", helped)
+        await chat.send(PAGE, *_job(TEST, BUILD))
+        monkeypatch.setattr(log, "add", add)
+    else:
+        await chat.send(PAGE, write("1", path="prices/cakes.txt"), *_job(TEST, BUILD))
+    (project / "prices").unlink()
+    ended = await chat.send(NEXT_JOB, *_next(write("2", path="prices/cakes.txt"), goal=DELIVERY))
+    assert (named(ended), _before(ended)) == ([], LAST)
 
 
 @pytest.mark.parametrize(

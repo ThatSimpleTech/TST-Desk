@@ -50,7 +50,7 @@ from .protocol import (
 from .protocol import ToolResult as ToolResultEvent
 from .tools.results import ToolResult
 from .turn_outcome import NEED_TEXT_CHARS
-from .work_checks import changed_files, shown_command
+from .work_checks import changed_files, shown_command, took_effect
 
 if TYPE_CHECKING:
     from .session import Session
@@ -163,7 +163,8 @@ class LastEnding:
         return files, steps or {}
 
     def _files_of(self, job: Sequence[DaemonEvent]) -> frozenset[str]:
-        own = (changed_files(name, args, self._root) for name, args, _ in _runs(job))
+        ran = (run for run in _runs(job) if took_effect(run[2]))
+        own = (changed_files(name, args, self._root) for name, args, _ in ran)
         first, last = job[0].seq, job[-1].seq
         logged = self._session.event_log.all_events
         helped = helpers_files((e for e in logged if first <= e.seq <= last), self._root)

@@ -25,6 +25,7 @@ from .shell_read_only import match as read_only_match
 from .worker_jobs import STOPPED_CODE
 
 if TYPE_CHECKING:
+    from .protocol import ToolResult as ToolResultEvent
     from .session import Session
     from .tools.results import ToolResult
 
@@ -183,7 +184,7 @@ _FILES_NAMED = 5
 HELPERS_WORK = "the work of a helper"
 
 
-def took_effect(result: ToolResult) -> bool:
+def took_effect(result: ToolResult | ToolResultEvent) -> bool:
     """Whether the call did something: it succeeded, or it is a helper that was
     cut off, whose edits so far are in the files (TD-5501)."""
     return result.status == "success" or result.error_code == STOPPED_CODE

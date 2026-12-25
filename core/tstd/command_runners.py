@@ -61,6 +61,14 @@ _RUNNERS = (
     _Runner(("docker", "compose", "exec"), _COMPOSE, place=True),
     _Runner(("docker", "compose", "run"), _COMPOSE_RUN, place=True),
 )
+#: The options of `docker run`, and of podman's, that need no word after them:
+#: these, `--name=web` and `-p8080:80`.
+_RUN_FLAGS = re.compile(
+    r"^(-[diPqt]+|--(detach|disable-content-trust|env-host|help|http-proxy|init|interactive"
+    r"|no-healthcheck|no-hosts|oom-kill-disable|passwd|privileged|publish-all|quiet|read-only"
+    r"|read-only-tmpfs|replace|rm|rmi|sig-proxy|tls-verify|tty|use-api-socket)"
+    r"|--.*=.*|-[A-Za-z]+[^A-Za-z].*)$"
+)
 #: The words that start a command whose own options and names are not listed here.
 _TAKE_A_COMMAND = (
     ("bunx",),
@@ -122,12 +130,24 @@ def _taken(words: Sequence[str]) -> list[str]:
         if "--" not in words or words[0] in _NAMES_AFTER_DASHES:
             return []
         at = words.index("--")
+    elif words[1] == "run" and words[0] == "docker":
+        at = _image(words)
+    elif words[0] == "kubectl" and "--" in words:
+        at = words.index("--")
     for k in range(at + 1, len(words)):
         behind = list(words[k:])
         starts = any(_behind(behind, runner) for runner in _RUNNERS)
         if starts or behind[0] in SHELLS or known_check(behind):
             return behind
     return []
+
+
+def _image(words: Sequence[str]) -> int:
+    """The place of the image in a ``docker run``: ``node`` in ``node npm test``."""
+    at = 2
+    while at < len(words) and words[at].startswith("-"):
+        at += 1 if _RUN_FLAGS.match(words[at]) else 2
+    return at
 
 
 def _behind(words: Sequence[str], runner: _Runner) -> list[str]:

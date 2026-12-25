@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 
 from .check_commands import CheckLine, CheckName, read_line
 from .protocol import ToolCall
+from .protocol import ToolResult as ToolResultEvent
 from .shell_edits import changes_files, shell_edits
 from .work_checks import (
     HELPERS_WORK,
@@ -289,6 +290,12 @@ class JobChecks(WorkChecks):
 
 
 def helpers_files(events: Iterable[DaemonEvent], root: Path | None) -> frozenset[str]:
-    """The files that helpers changed in *events*."""
-    calls = [e for e in events if isinstance(e, ToolCall) and e.worker_id is not None]
-    return frozenset().union(*(changed_files(e.name, e.arguments, root) for e in calls))
+    """The files that helpers changed in *events*, or are changing: a call whose
+    result has not come yet counts too."""
+    calls = {}
+    for e in events:
+        if isinstance(e, ToolCall) and e.worker_id is not None:
+            calls[e.worker_id, e.tool_call_id] = e
+        elif isinstance(e, ToolResultEvent) and e.worker_id is not None and not took_effect(e):
+            calls.pop((e.worker_id, e.tool_call_id), None)
+    return frozenset().union(*(changed_files(e.name, e.arguments, root) for e in calls.values()))

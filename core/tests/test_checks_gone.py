@@ -35,6 +35,7 @@ def root(tmp_path: Path) -> Path:
         # The project says it, whatever its last run printed.
         ("npm run lint", ""),
         ("yarn test:e2e", ""),
+        ("bun run test:e2e", ""),
         ("cd web && npm test", ""),
         ("cd shop && npm test", ""),
         ("python tests/check_total.py", ""),
@@ -72,10 +73,44 @@ def test_a_program_that_was_not_found(root: Path) -> None:
         ("python -m pytest", "E   ModuleNotFoundError: No module named 'requests'"),
         ("make check", "1 test failed"),
         ("pytest", "sh: 1: jq: not found"),
+        # A test of the project started another Python, which lacks it.
+        ("pytest", "ModuleNotFoundError: No module named 'pytest'"),
+        # A command of the program itself, or a file named without its ending.
+        ("deno test", "error: Test failed"),
+        ("node tests/run", "AssertionError"),
+        ("bun test", "1 fail"),
     ],
 )
 def test_a_check_that_can_run_and_fails(command: str, output: str, root: Path) -> None:
     assert checks_gone(command, FAILED, output, root) == frozenset()
+
+
+def test_bun_has_a_test_command_of_its_own(root: Path) -> None:
+    (root / "package.json").write_text('{"scripts": {}}', encoding="utf-8")
+    assert not checks_gone("bun test", FAILED, "1 fail", root)
+    assert checks_gone("bun run test", FAILED, "", root)
+
+
+@pytest.mark.parametrize(
+    ("command", "program"),
+    [
+        ("python tools/check_page.py", "python"),
+        ("node --test", "node"),
+        ("xvfb-run npm test", "xvfb-run"),
+        ("docker run --rm node npm test", "docker"),
+    ],
+)
+def test_what_starts_the_check_was_not_found(
+    command: str, program: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The interpreter, or the program that was to run the check in its place."""
+    there: set[str] = set()
+    monkeypatch.setattr("tstd.checks_gone.shutil.which", lambda name: name in there or None)
+    assert checks_gone(command, NOT_FOUND, "", root)
+    assert checks_gone(command, FAILED, f"sh: 1: {program}: not found", root)
+    assert not checks_gone(command, FAILED, "1 failing", root)
+    there.add(program)
+    assert not checks_gone(command, FAILED, f"sh: 1: {program}: not found", root)
 
 
 def test_only_the_part_that_is_gone(root: Path) -> None:
