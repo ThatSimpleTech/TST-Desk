@@ -16,9 +16,17 @@ import pytest
 
 from tests.chat_turns import Chat, call, listed, named, say, shell, write
 from tests.test_ending_table import project
+from tstd.app_goal import app_goal
+from tstd.attachments import DecodedAttachment, render_user_content
+from tstd.autonomy.charter import Charter
+from tstd.autonomy.runner import continue_prompt, first_prompt
+from tstd.boundary_config import BoundarySection, CapsSection
+from tstd.compaction_text import compose, summary_header
 from tstd.mock import Script
-from tstd.protocol import TodoLoop, TurnAttachment, UserTurn
-from tstd.provider import content_as_text
+from tstd.protocol import TaskListItem, TodoLoop, TurnAttachment, UserTurn, WorkGoal
+from tstd.provider import ChatMessage, content_as_text
+from tstd.session import Session
+from tstd.task_list import carry_text, follow_branch
 
 __all__ = ["project"]
 pytestmark = pytest.mark.goal_gate
@@ -99,6 +107,36 @@ async def test_a_goal_set_before_the_edited_message_stays(chat: Chat) -> None:
     await chat.send(ANOTHER, *_work("An invitation"))
     await chat.edit(1, PROGRAM, say("Which pieces are played?"))
     assert chat.goal() == "A menu"
+
+
+@pytest.mark.parametrize("model", ["its own goal", "the app's goal"])
+async def test_the_goal_comes_back_when_the_log_no_longer_has_it(chat: Chat, model: str) -> None:
+    own = model == "its own goal"
+    await chat.send(MENU, *(_work("A menu") if own else _stubborn()))
+    await chat.edit(0, PACKING, *_work("A packing list"))
+    log = chat.session.event_log
+    log.replace([e for e in log.all_events if getattr(e, "goal", None) is None])
+    await chat.branch(0, 0)
+    assert chat.goal() == ("A menu" if own else MENU)
+
+
+@pytest.mark.parametrize("items", [[], [TaskListItem(content="Goal: a, b", status="pending")]])
+@pytest.mark.parametrize("carried", [True, False])
+async def test_a_summary_brings_its_goal_back(
+    tmp_path: Path, items: list[TaskListItem], carried: bool
+) -> None:
+    """The log may be too long to hold the goal; the summary says it in words."""
+    goal = WorkGoal(**_own("A menu. Checked by: the cook"))
+    core = "\n".join([*summary_header(3), "Goal: all of it, in short."])
+    summary = compose(core, carry_text(items, goal if carried else None), "Files read: a.txt")
+    session = Session(str(tmp_path))
+    session.conversation[:] = [
+        ChatMessage(role="system", content=summary),
+        ChatMessage(role="user", content="ok"),
+    ]
+    session.work_goal = WorkGoal(**_own("A packing list"))
+    await follow_branch(session)
+    assert session.work_goal == (goal if carried else None)
 
 
 async def test_the_goal_of_a_branch_survives_a_restart(chat: Chat) -> None:
@@ -186,6 +224,52 @@ async def test_a_message_that_is_only_a_file_is_quoted_by_its_name(chat: Chat) -
     file = TurnAttachment(name="prices.txt", size=12)
     await chat.send(folded, *_stubborn(), typed="", attachments=[file])
     assert chat.goal() == f"{MENU} prices.txt"
+
+
+async def test_a_picture_and_a_file_are_quoted_once(chat: Chat) -> None:
+    """The message lists the files first, the log lists them as they were sent."""
+    sent = [
+        DecodedAttachment(name="oven.png", size=9, mime="image/png"),
+        DecodedAttachment(name="prices.txt", size=12, text="Margherita 9"),
+    ]
+    files = [TurnAttachment(name=item.name, size=item.size) for item in sent]
+    shown = render_user_content(MENU, sent)
+    await chat.send(shown, *_stubborn(), typed=MENU, attachments=files)
+    assert chat.goal() == f"{MENU} (oven.png, prices.txt)"
+
+
+async def test_what_the_app_sent_in_an_unattended_run_is_not_quoted(chat: Chat) -> None:
+    """A person writes on in the chat of a run; what it was for is theirs, too."""
+    wall, caps = BoundarySection(), CapsSection()
+    done = ["Six pizzas", "A price for each"]
+    charter = Charter(objective=MENU, definition_of_done=done, boundary=wall, caps=caps)
+    await chat.send(first_prompt(charter), say("Six are done."))
+    await chat.send(continue_prompt(charter, 1), say("All are done."))
+    await chat.send(ANOTHER, *_stubborn())
+    assert chat.goal() == f"{MENU} {ANOTHER}"
+
+
+def _drop_first_turn(chat: Chat) -> None:
+    """What a long chat does to its log: the oldest events go."""
+    log = chat.session.event_log
+    second = [e for e in log.all_events if isinstance(e, UserTurn)][1]
+    log.replace([e for e in log.all_events if e.seq >= second.seq])
+
+
+async def test_words_still_in_a_cut_log_are_quoted_once(chat: Chat) -> None:
+    await chat.send("Pizza menu", say("How many?"))
+    await chat.send("Six, please", *_stubborn())
+    assert chat.goal() == "Pizza menu. Six, please"
+    _drop_first_turn(chat)
+    await chat.send("ok", *_stubborn())
+    assert chat.goal() == "Pizza menu. Six, please. ok"
+
+
+async def test_a_later_message_that_begins_the_same_does_not_hide_the_first() -> None:
+    later = UserTurn(session_id="s", turn_id="t", content=f"{MENU} In blue.", seq=900)
+    goal = app_goal(MENU, [], [later])
+    assert goal is not None
+    assert goal.request == f"{MENU} {MENU} In blue."
 
 
 async def test_a_pasted_log_does_not_push_the_request_out(chat: Chat) -> None:

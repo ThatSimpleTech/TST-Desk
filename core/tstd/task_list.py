@@ -13,6 +13,7 @@ daemon logs the list again whenever the log window rotates it out.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -97,6 +98,20 @@ def saved_text(
 def goal_text(goal: WorkGoal) -> str:
     """The goal as the model reads it (TD-5466): three labelled lines."""
     return f"Goal: {goal.request}\nTop quality means: {goal.quality}\nChecked by: {goal.check}"
+
+
+_GOAL = re.compile(
+    r"^Goal: (.{1,600})\nTop quality means: (.{1,600})\nChecked by: (.{1,600})$", re.MULTILINE
+)
+
+
+def goal_in(text: str) -> WorkGoal | None:
+    """The first goal that *text* carries as :func:`goal_text` words it."""
+    found = _GOAL.search(text)
+    if found is None:
+        return None
+    request, quality, check = found.groups()
+    return WorkGoal(request=request, quality=quality, check=check)
 
 
 def pinned_text(
@@ -331,11 +346,11 @@ async def follow_branch(session: Session) -> None:
     into a branch that never made it, worded as the plan to keep working
     from, and the Plan pane would keep showing it.
     """
-    # Imported here: it reads the log, which cycles back to the session.
+    # Imported here: it reads notes on the log, which cycles back to the session.
     from .branch_goal import branch_goal
 
     items = branch_task_list(session.conversation, session.task_list)
-    goal = branch_goal(session.conversation, session.work_goal, session.event_log.all_events)
+    goal = branch_goal(session.conversation)
     if items != session.task_list or goal != session.work_goal:
         await set_task_list(session, items, goal)
 

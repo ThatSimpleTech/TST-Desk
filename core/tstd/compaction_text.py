@@ -86,6 +86,11 @@ def compose(core: str, carry: str = "", files: str = "") -> str:
     return text
 
 
+def carried(text: str) -> str:
+    """What a summary carries as still current."""
+    return text.partition(_CARRY_MARK)[2].partition(_FILES_MARK)[0]
+
+
 def summary_core(text: str) -> str:
     """A summary without what it carried or the files it read again."""
     cuts = [at for at in (text.find(_CARRY_MARK), text.find(_FILES_MARK)) if at >= 0]

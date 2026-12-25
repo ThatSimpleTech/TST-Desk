@@ -12,33 +12,29 @@ from collections.abc import Sequence
 
 from pydantic import ValidationError
 
-from .app_goal import APP_WROTE
-from .compaction_text import is_fold, is_summary
-from .protocol import DaemonEvent, TaskList, TodoLoop, WorkGoal
+from .app_goal import noted_goal
+from .compaction_text import carried, is_fold, is_summary
+from .protocol import WorkGoal
 from .provider import ChatMessage, content_as_text
-from .task_list import goal_from_call, goal_text, saved_call
+from .task_list import goal_from_call, goal_in, saved_call
 
 
-def branch_goal(
-    conversation: Sequence[ChatMessage], current: WorkGoal | None, events: Sequence[DaemonEvent]
-) -> WorkGoal | None:
+def branch_goal(conversation: Sequence[ChatMessage]) -> WorkGoal | None:
     """The goal as the branch *conversation* left it, or None when it set none.
 
     The newest of three records wins: a ``task_list`` call that saved a goal or
-    cleared the list, the note on a goal the app wrote, and a summary, which
-    carries the goal in words. The last two are matched with the goals this chat
-    has had: *current*, and those *events* still hold.
+    cleared the list, the note on a goal the app wrote, and a summary or a long
+    turn's fold, which carry the goal in words.
     """
-    known = _known(current, events)
     results = {m.tool_call_id: m for m in conversation if m.role == "tool"}
     for message in reversed(conversation):
         text = content_as_text(message.content)
-        summary = is_summary(message) or is_fold(message)
-        for goal in known:
-            if (goal_text(goal) if summary else APP_WROTE.format(goal=goal)) in text:
-                return goal
-        if summary:
-            return None
+        if is_summary(message):
+            return goal_in(carried(text))
+        if is_fold(message):
+            return goal_in(text)
+        if (goal := noted_goal(text)) is not None:
+            return goal
         for call in reversed(message.tool_calls or []):
             saved = saved_call(call, results)
             if saved is None:
@@ -52,13 +48,3 @@ def branch_goal(
             except (KeyError, TypeError, ValidationError):
                 continue
     return None
-
-
-def _known(current: WorkGoal | None, events: Sequence[DaemonEvent]) -> list[WorkGoal]:
-    """The goals this chat has had, the newest first."""
-    goals = [current] if current is not None else []
-    for event in reversed(events):
-        goal = event.goal if isinstance(event, (TaskList, TodoLoop)) else None
-        if goal is not None and goal not in goals:
-            goals.append(goal)
-    return goals

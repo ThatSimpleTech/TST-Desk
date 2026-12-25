@@ -18,6 +18,7 @@ import re
 from collections.abc import Iterable, Sequence
 
 from .attachments import IMAGE_NOTE_OPENING
+from .autonomy.runner import CONTINUE_PREFIX
 from .branch_log import branch_events, jobs
 from .chat_history_rows import typed_text
 from .protocol import DaemonEvent, TodoLoop, UserTurn, WorkGoal
@@ -38,6 +39,14 @@ APP_WROTE = (
 
 #: As long as the request the model may write (``WorkGoal``).
 REQUEST_MAX_CHARS = 600
+_WROTE = re.compile(
+    "(.{1,600}?)".join(
+        re.escape(part)
+        for part in APP_WROTE.format(
+            goal=WorkGoal(request="\0", quality=APP_QUALITY, check=APP_CHECK)
+        ).split("\0")
+    )
+)
 #: Stands for the middle of a request that is longer.
 _CUT = " … "
 
@@ -47,6 +56,8 @@ _FILE = re.compile(r"^--- attached file: (.+) \([^()]*\) ---$", re.MULTILINE)
 _IMAGES = re.compile(re.escape(IMAGE_NOTE_OPENING) + r"(.*)\]\s*\Z")
 _PICTURE = re.compile(r"(.+?) \(\d+ bytes\)(?:, |$)")
 _DIRECTIVE_OPENING, _DIRECTIVE_CLOSING = goal_directive("\0").split("\0")
+#: What an unattended run is told first: the person's words are its objective.
+_RUN = re.compile(r"Autonomous run\. .*?\n\nObjective:\n(.*?)\n\nDefinition of done:\n", re.DOTALL)
 
 _WORD = re.compile(r"[^\W\d_]+")
 #: The words go-aheads are made of, in English and Spanish. A message with any
@@ -84,6 +95,14 @@ def says_a_job(texts: Iterable[str]) -> bool:
     return sum(len(_COUNTED.findall(t)) for t in texts if says_what_to_do(t)) >= _JOB_WORDS
 
 
+def noted_goal(text: str) -> WorkGoal | None:
+    """The goal that *text*, the app's note to the model, says the app wrote."""
+    wrote = _WROTE.search(text)
+    if wrote is None:
+        return None
+    return WorkGoal(request=wrote.group(1), quality=APP_QUALITY, check=APP_CHECK)
+
+
 def app_goal(
     start: str, messages: Sequence[ChatMessage], events: Sequence[DaemonEvent]
 ) -> WorkGoal | None:
@@ -96,10 +115,9 @@ def app_goal(
     """
     *earlier, now = jobs(branch_events(events))
     said = words_of(now)
-    first = "" if is_worker_note(start) else own_words(start)
     # Not among them: a turn tried again, or one whose message the log dropped.
-    if not any(text.startswith(first) for text in said):
-        said = [first, *said]
+    if not any(isinstance(event, UserTurn) and event.content == start for event in now):
+        said = [*([] if _by_app(start) else [own_words(start)]), *said]
     for job in reversed(earlier):
         if says_a_job(said):
             break
@@ -121,19 +139,25 @@ def app_goal_is_over(goal: WorkGoal | None, events: Sequence[DaemonEvent]) -> bo
         if isinstance(event, TodoLoop) and event.goal == goal:
             since, by_app = at, event.by_app
     return by_app and any(
-        isinstance(event, UserTurn) and event.steer is None and not is_worker_note(event.content)
+        isinstance(event, UserTurn) and event.steer is None and not _by_app(event.content)
         for event in events[since:]
     )
 
 
 def words_of(events: Iterable[DaemonEvent]) -> list[str]:
     """The person's messages in *events*, oldest first, also those sent while a turn
-    ran. A background worker's note is a user message too, and is left out."""
+    ran. What the app sends as a user message is left out."""
     return [
         own_words(event.typed or event.content, [file.name for file in event.attachments or []])
         for event in events
-        if isinstance(event, UserTurn) and not is_worker_note(event.content)
+        if isinstance(event, UserTurn) and not _by_app(event.content)
     ]
+
+
+def _by_app(text: str) -> bool:
+    """Whether the app sent *text*: a background worker's note, or the next step of
+    an unattended run."""
+    return is_worker_note(text) or text.startswith(CONTINUE_PREFIX)
 
 
 def _quoted_last(
@@ -142,14 +166,19 @@ def _quoted_last(
     """What was asked for before *said*, when the log no longer has it."""
     goals = [e for e in branch_events(events) if isinstance(e, TodoLoop) and e.goal is not None]
     if goals and goals[-1].by_app and goals[-1].goal is not None:
-        return [goals[-1].goal.request]
+        request = goals[-1].goal.request
+        for end in range(len(said), 0, -1):
+            again = _joined(said[:end])
+            if again and request.endswith(again):
+                return [request.removesuffix(again).rstrip()]
+        return [request]
     before: list[str] = []
     for message in reversed(messages):
         # The engine's own notes carry ``check``.
         if message.role != "user" or message.check:
             continue
         words = own_words(typed_text(message.content))
-        if is_worker_note(words) or words in said or not says_what_to_do(words):
+        if _by_app(words) or words in said or not says_what_to_do(words):
             continue
         before.insert(0, words)
         if says_a_job([*before, *said]):
@@ -159,12 +188,14 @@ def _quoted_last(
 
 def own_words(text: str, files: Sequence[str] = ()) -> str:
     """*text* as the person wrote it: files sent along by name, without what is
-    in them, and without ``/goal``'s wording."""
+    in them, and without the wording of ``/goal`` or of an unattended run."""
     attached = _ATTACHED.search(text)
     if attached is not None:
         files = files or _file_names(text[attached.start() :])
         text = text[: attached.start()]
-    if text.startswith(_DIRECTIVE_OPENING):
+    if (run := _RUN.match(text)) is not None:
+        text = run.group(1)
+    elif text.startswith(_DIRECTIVE_OPENING):
         text = text.removeprefix(_DIRECTIVE_OPENING).partition(_DIRECTIVE_CLOSING)[0]
     elif (command := parse_goal_command(text)) is not None:
         text = command.text
