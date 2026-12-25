@@ -18,7 +18,7 @@ _WORDS = frozenset(
     | {"test", "testing", "tests", "typecheck", "verify"}
 )
 #: Programs that do nothing else, whose name says it to those who know them.
-_PROGRAMS = frozenset(
+CHECK_PROGRAMS = frozenset(
     {"biome", "clippy", "cmake", "ctest", "cypress", "eslint", "flake8", "jest", "mocha"}
     | {"mypy", "nox", "oxlint", "phpstan", "phpunit", "pylint", "pyright", "pytest", "rspec"}
     | {"rubocop", "shellcheck", "stylelint", "tox", "tsc", "unittest", "vitest", "webpack"}
@@ -27,7 +27,7 @@ _PROGRAMS = frozenset(
 #: They build when no argument says what else to do.
 _BUILDS_BARE = frozenset({"make", "ninja"})
 #: They run what a later argument names: `make -C api test`, `yarn workspace web test`.
-_TASK_RUNNERS = frozenset(
+TASK_RUNNERS = frozenset(
     {"bun", "gradle", "gradlew", "grunt", "gulp", "hatch", "just", "lerna", "make", "mvn"}
     | {"mvnw", "ninja", "npm", "nx", "pdm", "pnpm", "rake", "task", "turbo", "yarn"}
 )
@@ -40,7 +40,7 @@ _ASKS = frozenset(
     {"[", "cksum", "cmp", "comm", "createdb", "curl", "diff", "dropdb", "http", "jq", "mongosh"}
     | {"mysql", "psql", "redis-cli", "sqlite3", "ssh", "test", "wget"}
 )
-_INTERPRETERS = re.compile(
+INTERPRETERS = re.compile(
     r"^(ba|da|z|k)?sh$|^(bun|deno|node|perl|php|pwsh|python|ruby|ts-node|tsx)[0-9.]*$"
 )
 #: The code itself comes after these, not a script.
@@ -60,13 +60,13 @@ def plainly_a_check(words: Sequence[str]) -> bool:
     if not words or words[0] in _ASKS or _WATCHES & set(words):
         return False
     program, rest = words[0], [w for w in words[1:] if not w.startswith("-")]
-    if program in _PROGRAMS or _says(program) or _FLAGS & set(words[1:]):
+    if program in CHECK_PROGRAMS or _says(program) or _FLAGS & set(words[1:]):
         return True
     if program in _BUILDS_BARE and not rest:
         return True
-    if _INTERPRETERS.match(program) and _runs_a_check(words[1:]):
+    if INTERPRETERS.match(program) and _runs_a_check(words[1:]):
         return True
-    if program in _TASK_RUNNERS:
+    if program in TASK_RUNNERS:
         return not _LOOKS_UP & set(rest[:1]) and _any_says(rest)
     if rest[:1] == ["compose"]:
         # `docker compose build`, or a service named for what it does: `run --rm test`.
@@ -93,4 +93,4 @@ def _any_says(words: Iterable[str]) -> bool:
 
 def _says(name: str) -> bool:
     tokens = {token.lower() for token in _TOKEN.findall(name)}
-    return bool(tokens & (_WORDS | _PROGRAMS))
+    return bool(tokens & (_WORDS | CHECK_PROGRAMS))

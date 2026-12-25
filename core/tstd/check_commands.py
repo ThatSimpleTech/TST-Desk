@@ -8,9 +8,10 @@ them its exit code speaks (:mod:`tstd.line_ends`).
 
 What is not a check: looking and printing, moving files about, git, and
 installing packages. They get the work ready, or show what was written; none
-says whether it works. Neither does asking a program for its version. Every
-other command is one, as before. Inside ``$( … )`` and backticks only what is
-plainly a check counts: ``dir=$(mktemp -d)`` fetches a value.
+says whether it works. Neither does asking a tool for its version, its help or
+its tests (:mod:`tstd.tool_lookups`). Every other command is one, as before.
+Inside ``$( … )`` and backticks only what is plainly a check counts:
+``dir=$(mktemp -d)`` fetches a value.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ from .look_only import part_looks
 from .plain_checks import plainly_a_check
 from .policy_shell_words import SHELLS, program_name, run_strings
 from .shell_parts import Part, parts
+from .tool_lookups import asks_about_itself
 from .tools.shell_write_forms import perl_files
 
 #: One check, however its line was wrapped: its program and its arguments, after
@@ -37,7 +39,7 @@ CheckName = tuple[str, ...]
 _NOT_CHECKS = frozenset(
     {".", "awk", "cat", "chmod", "chown", "cp", "disown", "exit", "export", "file"}
     | {"find", "for", "git", "grep", "gunzip", "gzip", "jobs", "kill", "killall", "less"}
-    | {"ln", "ls", "mkdir", "more", "mv", "patch", "pkill", "popd", "pushd", "pwd", "read"}
+    | {"ln", "ls", "man", "mkdir", "more", "mv", "patch", "pkill", "popd", "pushd", "pwd", "read"}
     | {"return", "rg", "rm", "rmdir", "sed", "set", "source", "stat", "tail", "tar", "tee", "touch"}
     | {"trap", "uniq", "unset", "unzip", "venv", "wait", "xargs", "zip"}
 )
@@ -63,8 +65,6 @@ _PRINT_FLAGS = re.compile(
 _FILTERED = re.compile(r"\|&?\s*(tail|head|tee|grep|rg|cat|sed|awk|sort|less|wc)\b[^|;&]*$")
 
 
-#: How a program is asked for its version, alone or with flags after it.
-_VERSION = frozenset({"--version", "-V", "-version", "version"})
 #: Non-checks that change files, so what passed before them may not pass now.
 _FILE_CHANGERS = frozenset({"cp", "gunzip", "ln", "mv", "patch", "rm", "tar", "tee", "unzip"})
 _GIT_CHANGES = frozenset(
@@ -248,19 +248,13 @@ def _inside(here: str, to: str, root: Path | None) -> str:
 
 def _is_check(part: Part) -> bool:
     words = bare(part.words)
-    if not words or words[0] in _NOT_CHECKS or _installs(words) or _asks_version(words):
+    if not words or words[0] in _NOT_CHECKS or _installs(words):
+        return False
+    if asks_about_itself(words, part.words[0]):
         return False
     if words[0] == "perl" and perl_files(words[1:]) is not None:
         return False  # `perl -pi` edits files, as `sed -i` does
     return words[0] in _CHECKS_BY_LOOKING or not part_looks(replace(part, words=tuple(words)))
-
-
-def _asks_version(words: Sequence[str]) -> bool:
-    """``go version``, ``java -version``, ``docker compose version``, ``pip -V``."""
-    args = list(words[1:])
-    if args[:1] == ["compose"]:
-        del args[0]
-    return args[:1] != [] and args[0] in _VERSION and all(w.startswith("-") for w in args[1:])
 
 
 def _installs(words: Sequence[str]) -> bool:
