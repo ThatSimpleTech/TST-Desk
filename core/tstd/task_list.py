@@ -367,9 +367,8 @@ async def follow_branch(session: Session, reset: ConversationReset) -> None:
     logged = logged_plan(session.event_log.all_events, reset)
     items = branch_task_list(conversation, session.task_list if logged is None else logged[0])
     goal = branch_goal(conversation, logged)
-    if items == session.task_list and goal == session.work_goal:
-        return
-    await set_task_list(session, items, goal)
+    if items != session.task_list or goal != session.work_goal:
+        await set_task_list(session, items, goal)
     at = next((n for n, m in reversed(list(enumerate(conversation))) if is_summary(m)), None)
     if at is not None and logged is not None:
         text = with_carry(content_as_text(conversation[at].content), carry_for(session))

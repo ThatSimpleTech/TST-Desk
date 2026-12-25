@@ -11,19 +11,22 @@ Each test runs a chat through the real agent loop.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 
-from tests.chat_turns import Chat, call, listed, say, write
+from tests.chat_turns import Chat, call, listed, say, shell, write
 from tests.test_context_fit import _tier
 from tests.test_ending_table import project
+from tstd.branch_log import branch_events
 from tstd.compaction_text import FOLD_HEADER, is_summary
 from tstd.config import ClearToolResultsConfig
 from tstd.context.tokens import HeuristicTokenCounter
 from tstd.context_clear import clear_stale_tool_results, is_cleared
 from tstd.mock import Script
+from tstd.protocol import UserTurn
 from tstd.provider import ChatMessage, content_as_text
 from tstd.task_list import fold_summary
 
@@ -72,6 +75,12 @@ async def _read_much(chat: Chat, message: str) -> None:
 
 def _steps(chat: Chat) -> list[tuple[str, str]]:
     return [(item.content, item.status) for item in chat.session.task_list]
+
+
+def _asked(chat: Chat) -> list[str]:
+    """The messages of the branch the chat is on, as its log has them."""
+    events = branch_events(chat.session.event_log.all_events)
+    return [event.content for event in events if isinstance(event, UserTurn)]
 
 
 # ── Old tool results were cleared ────────────────────────────────────────
@@ -133,6 +142,41 @@ async def test_what_an_earlier_job_set_stays_in_the_summary(chat: Chat) -> None:
     summary = next(content_as_text(m.content) for m in chat.session.conversation if is_summary(m))
     assert "Goal: A menu\n" in summary
     assert "A packing list" not in summary
+
+
+async def test_a_summary_does_not_keep_the_plan_of_an_edited_message(chat: Chat) -> None:
+    """Also when the plan of the chat is the same before and after the edit."""
+    await chat.send(MENU, *_work("A menu"))
+    before = _steps(chat)
+    await chat.send(PACKING, *_work("A packing list"))
+    assert await chat.session.compact_now() is None
+    await chat.send("Go on with the menu.", *_work("A menu"))
+    await chat.edit(1, "Is it all in one file?", say("Yes, in notes.py."))
+    assert (chat.goal(), _steps(chat)) == ("A menu", before)
+    summary = next(content_as_text(m.content) for m in chat.session.conversation if is_summary(m))
+    assert "Goal: A menu\n" in summary
+    assert "A packing list" not in summary
+
+
+async def test_a_message_sent_while_a_turn_ran_counts_as_the_window_counts_it(chat: Chat) -> None:
+    """The window numbers it like any other, so message 2 is the menu here."""
+
+    async def also() -> None:
+        for _ in range(500):
+            if chat.session.steering_turn:
+                break
+            await asyncio.sleep(0.01)
+        await chat.session.add_user_message("And how many are there?", steer=True)
+
+    sent = asyncio.create_task(also())
+    await chat.send(QUESTION, shell("sleep 0.5"), say("They are notes, one of them."))
+    await sent
+    await chat.send(MENU, *_work("A menu"))
+    await chat.edit(2, PACKING, say("How many days will you be away?"))
+    assert _asked(chat) == [QUESTION, "And how many are there?", PACKING]
+    assert (chat.goal(), _steps(chat)) == (None, [])
+    await chat.edit(1, "And how long are they?", say("Long."))
+    assert _asked(chat) == [QUESTION, "And how long are they?"]
 
 
 async def test_the_steps_of_a_long_turn_that_was_folded_come_back(chat: Chat) -> None:

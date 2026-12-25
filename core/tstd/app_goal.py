@@ -128,7 +128,8 @@ def app_goal(
     # Not among them: a turn tried again, or one whose message the log dropped.
     if not any(isinstance(event, UserTurn) and event.content == start for event in now):
         said = [*([] if _by_app(start) else [own_words(start)]), *said]
-    left = _left_by(earlier) if says_a_job(said) else ""
+    room = REQUEST_MAX_CHARS - len(_joined(said[_newest(said) :]))
+    left = _left_by(earlier, room) if says_a_job(said) else ""
     for job in reversed(earlier):
         if says_a_job(said):
             break
@@ -141,14 +142,21 @@ def app_goal(
     return WorkGoal(request=request + left, quality=APP_QUALITY, check=APP_CHECK)
 
 
-def _left_by(earlier: Sequence[Sequence[DaemonEvent]]) -> str:
-    """What stands after the words of a job when the one before it left work."""
+def _left_by(earlier: Sequence[Sequence[DaemonEvent]], room: int) -> str:
+    """What stands after the words of a job when the one before it left work.
+
+    It gets the *room* the newest message leaves it, and is left out when that is
+    too little to say anything.
+    """
     last = earlier[-1][-1] if earlier else None
     if not isinstance(last, TurnComplete) or all(need.kind == "changed" for need in last.needs):
         return ""
     goals = [e.goal for job in earlier for e in job if isinstance(e, TodoLoop) and e.goal]
     asked = goals[-1].request if goals else _joined(words_of(earlier[-1]))
-    return " " + _LEFT.format(asked[:_LEFT_CHARS].rstrip()) if asked else ""
+    chars = min(_LEFT_CHARS, room - len(" " + _LEFT.format("")))
+    if not asked or chars < min(len(asked), _LEAST_CHARS):
+        return ""
+    return " " + _LEFT.format(asked[:chars].rstrip())
 
 
 def app_goal_is_over(goal: WorkGoal | None, events: Sequence[DaemonEvent]) -> bool:
@@ -263,12 +271,17 @@ def _fitted(texts: Sequence[str], room: int) -> str:
     line = _joined(texts)
     if len(line) <= room:
         return line
-    newest = max((at for at, text in enumerate(texts) if says_what_to_do(text)), default=0)
+    newest = _newest(texts)
     whole = _joined(texts[newest:])
     left = room - len(whole) - len(". ")
     if left < _LEAST_CHARS:
         return _cut(whole, room)
     return _joined([_cut(_joined(texts[:newest]), left), whole])
+
+
+def _newest(texts: Sequence[str]) -> int:
+    """The place of the newest of *texts* that says what to do."""
+    return max((at for at, text in enumerate(texts) if says_what_to_do(text)), default=0)
 
 
 def _cut(line: str, room: int) -> str:

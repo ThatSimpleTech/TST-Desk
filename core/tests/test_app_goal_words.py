@@ -141,6 +141,27 @@ def test_questions_are_cut_before_the_last_job_is() -> None:
     assert request.endswith(f" {JOB} (The job before it ended with work left: Fix the cart.)")
 
 
+def _long(times: int) -> str:
+    then = "And then the next one. " * times
+    return f"Rename the columns of october.csv. {then}Save it as names.md."
+
+
+def test_the_last_job_is_cut_before_the_newest_message_is() -> None:
+    long = _long(17)
+    before = "Fix the cart. " + "It adds the tax twice when a line is free. " * 9
+    request = _asked([*_job_left(before.strip()), *_said(long)])
+    assert len(long) > 400
+    assert request.startswith(f"{long} (The job before it ended with work left: Fix the cart. It")
+    assert 550 < len(request) <= 600
+
+
+def test_a_message_that_fills_the_goal_is_not_cut_for_the_last_job() -> None:
+    long = _long(23)
+    before = "Fix the cart. " + "It adds the tax twice when a line is free. " * 9
+    assert 570 < len(long) < 600
+    assert _asked([*_job_left(before.strip()), *_said(long)]) == long
+
+
 def test_a_job_that_left_nothing_is_not_named() -> None:
     done = _job_left("Fix the cart.")
     ended = done[-1]

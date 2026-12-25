@@ -17,7 +17,8 @@ from .chat_history import blocked_turns
 from .chat_history_rows import typed_text
 from .protocol import ConversationReset, DaemonEvent, TurnComplete, UserTurn
 
-#: What was logged from one message that starts a turn to the next.
+#: What was logged from one message to the next, also from one sent while a turn
+#: ran: the window and the session number those too.
 Turn = list[DaemonEvent]
 
 
@@ -89,7 +90,7 @@ def branch_events(events: Sequence[DaemonEvent]) -> list[DaemonEvent]:
         if isinstance(event, ConversationReset):
             branches.reset(event)
         else:
-            branches.add(event, starts=isinstance(event, UserTurn) and event.steer is None)
+            branches.add(event, starts=isinstance(event, UserTurn))
     return [event for turn in (branches.first, *branches.turns) for event in turn]
 
 

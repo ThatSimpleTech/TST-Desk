@@ -23552,6 +23552,7 @@ Each entry names the choice and the other option.
   are the comments with their file and line, without the code they quote. When the last ending named
   something and the message says a job of its own, the goal says so in brackets behind the person's words
   ("The job before it ended with work left: ..."), with up to 200 characters of what the last goal quoted.
+  That part is shortened, or left out, before the newest message is.
 - A goal the app wrote lasts for its job. The next message is asked for its own goal, and gets one
   of the app's again only when the model writes none. A goal the model wrote stays, as before.
 - The goal follows the branch, as the to-do list does: after an edited message or a switch to
