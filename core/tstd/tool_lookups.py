@@ -15,18 +15,22 @@ from .plain_checks import CHECK_PROGRAMS, INTERPRETERS, TASK_RUNNERS, plainly_a_
 
 #: How a program is asked for its version, alone or with flags after it.
 _VERSION = frozenset({"--version", "-V", "-version", "version"})
+#: Programs that print more of a run for ``-V``.
+_VERBOSE = frozenset({"ctest"})
 #: Flags that print help, a list or a setting in place of a run, whatever the tool.
 _ASKS = frozenset(
     {"--co", "--collect-only", "--fixtures", "--fixtures-per-test", "--help", "--list"}
     | {"--list-suites", "--list-tests", "--listTests", "--listenvs", "--markers"}
-    | {"--print-config", "--showConfig", "-list"}
+    | {"--print-config", "--showConfig", "--version", "-list"}
 )
 _DRY_RUN = frozenset({"--dry-run", "--just-print", "--recon", "-n"})
 #: What asks only when it is said to this tool: `prettier -l` checks.
 _ASKS_OF = {
     "ctest": frozenset({"--show-only", "-N"}),
+    "eslint": frozenset({"-v"}),
     "gradle": frozenset({"tasks"}),
     "gradlew": frozenset({"tasks"}),
+    "jest": frozenset({"-v"}),
     "just": _DRY_RUN | {"-l"},
     "make": _DRY_RUN,
     "mocha": frozenset({"--dry-run"}),
@@ -34,8 +38,8 @@ _ASKS_OF = {
     "nox": frozenset({"-l"}),
     "rspec": frozenset({"--dry-run"}),
     "tox": frozenset({"-l", "list"}),
-    "tsc": frozenset({"--listFilesOnly"}),
-    "vitest": frozenset({"list"}),
+    "tsc": frozenset({"--listFilesOnly", "-v"}),
+    "vitest": frozenset({"-v", "list"}),
 }
 #: Task runners whose first argument is the work's own.
 _RUN_TASKS = TASK_RUNNERS - {"bun", "npm", "pnpm", "yarn"}
@@ -50,7 +54,7 @@ def asks_about_itself(words: Sequence[str], started_as: str) -> bool:
     *started_as* is the program as the command line has it, with its folder.
     """
     program, args = words[0], list(words[1:])
-    if _asks_version(args):
+    if _asks_version(args) and not (program in _VERBOSE and args[0] == "-V"):
         return True
     if args == ["run"]:  # `npm run` lists the scripts
         return program in TASK_RUNNERS - _RUN_TASKS

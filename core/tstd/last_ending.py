@@ -18,14 +18,15 @@ All of it is read from the log, so it survives a restart and follows the branch.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from .app_goal import says_a_job, says_what_to_do, words_of
 from .branch_log import branch_events, jobs
-from .check_commands import CheckLine, read_line
-from .job_checks import JobChecks, LeftCheck
+from .check_commands import CheckLine, CheckName, read_line
+from .job_checks import HIDDEN, JobChecks, LeftCheck
 from .protocol import DaemonEvent, StopCheck, TodoLoop, ToolCall, TurnComplete, TurnNeed
 from .protocol import ToolResult as ToolResultEvent
 from .tools.results import ToolResult
@@ -36,6 +37,8 @@ if TYPE_CHECKING:
     from .session import Session
 
 _Run = tuple[str, Mapping[str, Any], ToolResult]
+#: `exited with code 1`, `ran out of time (exit code 124)`.
+_CODE = re.compile(r"\bcode (-?\d+)\b")
 
 
 class LastEnding:
@@ -76,10 +79,11 @@ class LastEnding:
         work = JobChecks(self._session)
         before = _runs(self._before)
         work.track(before[_first_of_last_runs(before, named) :], self._root)
-        known = {check.command: check for check in work.left}
-        left = [known.get(text) or self._unseen(need) for text, need in named.items()]
-        for check in left:
-            check.unsettled = named[check.command].kind == "unsettled"
+        # One line can leave two: `npm run lint; npm test` hides how the first ended.
+        known = {(check.command, check.reason): check for check in work.left}
+        left = [known.get((need.text, need.reason or "")) or self._unseen(need) for need in named]
+        for check, need in zip(left, named, strict=True):
+            check.unsettled = need.kind == "unsettled"
         names = frozenset().union(*(check.left for check in left))
         # What ran in a turn without an ending: a pass settles, nothing is added.
         work.left = left
@@ -89,8 +93,8 @@ class LastEnding:
             check.carried = True
         return left
 
-    def _named_checks(self) -> dict[str, TurnNeed]:
-        """Its commands by their text. The done-check's items are left out: the
+    def _named_checks(self) -> list[TurnNeed]:
+        """The commands it named. The done-check's items are left out: the
         done-check runs again at the end of every turn."""
         items = {
             item.item[:NEED_TEXT_CHARS]
@@ -98,25 +102,35 @@ class LastEnding:
             if isinstance(event, StopCheck)
             for item in event.items
         }
-        return {
-            need.text: need
+        return [
+            need
             for need in self.needs
             if need.kind in ("check", "unsettled") and need.text not in items
-        }
+        ]
 
     def _unseen(self, need: TurnNeed) -> LeftCheck:
         """A check whose runs the log no longer has, known by its command."""
         line = read_line(need.text, self._root) or CheckLine({0: (need.text,)})
         reason = need.reason or ""
+        fell_short = _fell_short(line, reason)
         return LeftCheck(
             need.text,
             reason,
-            line.names,
-            line.names,
+            fell_short,
+            fell_short,
             failed=reason.startswith("exited with"),
             edited=True,
             plain=line.plain,
         )
+
+
+def _fell_short(line: CheckLine, reason: str) -> frozenset[CheckName]:
+    """The checks of *line* that *reason* speaks of; all of them if it is unclear."""
+    if reason == HIDDEN:
+        return line.read(0).hidden or line.names
+    code = _CODE.search(reason)
+    found = line.read(int(code.group(1)) if code is not None else None)
+    return found.failed or found.unended or line.names
 
 
 def _runs(events: Sequence[DaemonEvent]) -> list[_Run]:
@@ -139,11 +153,11 @@ def _runs(events: Sequence[DaemonEvent]) -> list[_Run]:
     ]
 
 
-def _first_of_last_runs(runs: Sequence[_Run], named: Mapping[str, TurnNeed]) -> int:
+def _first_of_last_runs(runs: Sequence[_Run], named: Sequence[TurnNeed]) -> int:
     """Where to start reading: from there on every named command has its last run."""
     last = {
         shown_command(str(arguments.get("command") or "")): at
         for at, (name, arguments, _) in enumerate(runs)
         if name == "shell"
     }
-    return min((last[text] for text in named if text in last), default=len(runs))
+    return min((last[need.text] for need in named if need.text in last), default=len(runs))

@@ -1,0 +1,69 @@
+"""The commands of a script that a line hands to a shell: ``bash -c "…"`` (TD-5521).
+
+``docker compose exec app sh -c "npm test" | tail`` runs the tests as
+``npm test | tail`` does, so the script's commands are read in the place of the
+command that runs them, as the group they are.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import replace
+
+from .command_runners import bare
+from .policy_shell_words import SHELLS, program_name, run_strings
+from .shell_parts import Part, parts
+
+_LEADS = frozenset({"if", "then", "elif", "else", "while", "until", "do"})
+
+
+def script_of(found: Sequence[Part]) -> str | None:
+    """The script of a line that is one ``bash -c "…"``."""
+    return _script(found[-1].words) if [part.depth for part in found].count(0) == 1 else None
+
+
+def with_scripts(found: Sequence[Part]) -> list[Part]:
+    """*found* with the commands of each script where the shell that runs it stood."""
+    opened: list[Part] = []
+    for part in found:
+        script = _script(bare(part.words))
+        inner = with_scripts(parts(script) or ()) if script else []
+        opened += _in_place(part, inner) if inner else [part]
+    return opened
+
+
+def _script(words: Sequence[str]) -> str | None:
+    if not words or program_name(words[0]) not in SHELLS:
+        return None
+    scripts = run_strings(list(words), True)
+    return scripts[0][0] if scripts else None
+
+
+def _in_place(shell: Part, inner: Sequence[Part]) -> list[Part]:
+    """*inner* as a group that stands where *shell* stood."""
+    keywords = tuple(word for word in shell.led if word in _LEADS)
+    if "!" in shell.led:
+        return [shell]  # a code turned round is read of one command, not of a group
+    limit = ("timeout",) if shell.timed else ()
+    group = [
+        replace(
+            part,
+            led=limit + part.led,
+            depth=shell.depth + part.depth,
+            background=part.background or shell.background,
+        )
+        for part in inner
+    ]
+    joint, opens = shell.joint, shell.opens
+    before: list[Part] = []
+    if keywords:  # they stand in front of the group
+        before = [Part((), joint, led=keywords, opens=opens, depth=shell.depth)]
+        joint, opens = ";", ""
+    group[0] = replace(group[0], joint=joint, opens=f"{opens}({group[0].opens}")
+    last = group[-1]
+    group[-1] = replace(
+        last,
+        targets=last.targets + shell.targets,
+        closes=f"{last.closes}){shell.closes}",
+    )
+    return before + group

@@ -7,7 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from tstd.check_commands import changes_files, read_line
+from tstd.check_commands import read_line
+from tstd.shell_edits import changes_files
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="POSIX command lines")
 

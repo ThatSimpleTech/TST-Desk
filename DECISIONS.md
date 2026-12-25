@@ -23458,11 +23458,15 @@ Each entry names the choice and the other option.
   read from the words of the command, so a script that writes files without saying so is not seen.
   Other option: compare the files on disk before and after each command, which is slow in a large
   folder and would count what a build writes.
-- A test run inside `$( )`, backticks or a wrapper such as `docker compose exec app` or `xvfb-run`
-  is a check like the same run on its own, and its hidden exit code counts as no result. Inside
+- Removing files is no edit that wants a check, but a pass from before it no longer covers a later
+  run whose exit code is hidden. The same goes for a change in the middle of a line: in
+  `npm test && sed -i … && npm run lint` the lint still stands and the tests don't.
+- A test run inside `$( )`, backticks, `bash -c "…"` or a wrapper such as `docker compose exec app`
+  or `xvfb-run` is a check like the same run on its own, also in the middle of a longer line, and
+  its hidden exit code counts as no result. Inside
   `$( )` and backticks only what is plainly a check counts, since most such commands fetch a value.
 - Asking a tool about itself is no check, as asking its version is not: `--help`, `--list`,
-  `pytest --collect-only`, `make -n`. Asking the work's own program is one, since
+  `pytest --collect-only`, `make -n`, `npx vitest -v`. Asking the work's own program is one, since
   `python3 cli.py --help` runs it.
 - A scheduled run that needs you keeps the status `ok` and carries the outcome beside it, and no
   retry is made: a second try would meet the same blocked step. Other option: record it as failed.

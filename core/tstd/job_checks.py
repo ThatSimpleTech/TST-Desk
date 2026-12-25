@@ -23,7 +23,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from .check_commands import CheckLine, CheckName, changes_files, read_line
+from .check_commands import CheckLine, CheckName, read_line
+from .shell_edits import changes_files, shell_edits
 from .work_checks import WorkChecks, is_check, shown_command
 
 if TYPE_CHECKING:
@@ -118,17 +119,19 @@ class JobChecks(WorkChecks):
         self._files_changed()
 
     def _other(self, name: str, arguments: Mapping[str, Any]) -> None:
-        if name == "shell" and changes_files(str(arguments.get("command") or "")):
+        if name == "shell" and changes_files(str(arguments.get("command") or ""), self._root):
             self._files_changed()
 
-    def _files_changed(self) -> None:
-        self._passed = frozenset()
+    def _files_changed(self, untouched: frozenset[CheckName] = frozenset()) -> None:
+        """What ran before says nothing any more, *untouched* aside."""
+        self._passed &= untouched
         for check in self.left:
-            check.edited = True
+            check.edited = check.edited or not check.left <= untouched
 
     def _checked(self, code: int | None, command: str) -> None:
         line = read_line(command, self._root) or CheckLine({0: (command,)})
-        if line.edits_first:
+        edits = shell_edits(command, self._root)
+        if edits.changes_first:
             self._files_changed()
         found = line.read(code)
         if found.failed:
@@ -148,8 +151,8 @@ class JobChecks(WorkChecks):
         if found.failed:
             why = f"exited with code {code}"
             self._leave(LeftCheck(shown, why, found.failed, found.failed, plain=line.plain))
-        if line.edits_after:
-            self._files_changed()
+        if edits.changes:
+            self._files_changed(edits.untouched)
         self._report()
 
     def _pass(self, names: frozenset[CheckName]) -> None:

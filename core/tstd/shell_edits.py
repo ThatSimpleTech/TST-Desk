@@ -2,10 +2,11 @@
 
 ``sed -i`` after the tests passed changes the work as ``fs_write`` does: nothing
 has checked it since. What a command writes is read from its redirects and from
-the programs that are known to write a file. A command that only removes files,
-or that writes outside the workspace, to the chat's scratch folder or to a
-``.log``, changes nothing a check looked at. A script that writes files without
-saying so is not seen.
+the programs that are known to write a file. A command that writes outside the
+workspace, to the chat's scratch folder or to a ``.log`` changes nothing a check
+looked at. One that only removes files wrote nothing that wants a check, but
+what passed before it may not pass now. A script that writes files without saying
+so is not seen.
 """
 
 from __future__ import annotations
@@ -16,11 +17,12 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .check_commands import folders_of, read_line, script_of
+from .check_commands import CheckName, folders_of, read_line
 from .command_runners import bare
 from .scratch import SCRATCH_PARTS
 from .shell_parts import Part, parts
-from .tools.shell_write_forms import perl_files, sed_files
+from .shell_scripts import script_of, with_scripts
+from .tools.shell_write_forms import gawk_in_place, perl_files, sed_files
 from .tools.shell_writes import WriteScope
 
 _HERE = "."
@@ -41,6 +43,11 @@ class ShellEdits:
     after: tuple[str, ...] = ()
     #: It writes files and checks nothing.
     only: bool = False
+    #: It writes or removes files, and it does so before its last check.
+    changes: bool = False
+    changes_first: bool = False
+    #: The checks of the line with no such change after them.
+    untouched: frozenset[CheckName] = frozenset()
 
 
 def shell_edits(command: str, root: Path | None) -> ShellEdits:
@@ -49,17 +56,33 @@ def shell_edits(command: str, root: Path | None) -> ShellEdits:
     found = parts(command) or []
     while (script := script_of(found) if found else None) is not None:
         found = parts(script) or []
+    found = with_scripts(found)
     line = read_line(command, root)
     checks = line.checks if line is not None else {}
     work = _Work(root, found)
     before: list[str] = []
     after: list[str] = []
+    last, changed = max(checks, default=-1), []
     for k, (part, folder) in enumerate(zip(found, folders_of(found, root), strict=True)):
         if any(place in checks for place in _pipe_to(found, k)):
             continue  # `npm test | tee out.txt` keeps what the check printed
         files = [file for f in _written(part) if work.has(file := _from(folder, f))]
-        (before if k < max(checks, default=-1) else after).extend(files)
-    return ShellEdits(tuple(before), tuple(after), only=bool(after) and not checks)
+        (before if k < last else after).extend(files)
+        if files or any(work.has(_from(folder, f)) for f in _removed(part)):
+            changed.append(k)
+    return ShellEdits(
+        tuple(before),
+        tuple(after),
+        only=bool(after) and not checks,
+        changes=bool(changed),
+        changes_first=any(k < last for k in changed),
+        untouched=frozenset(name for k, name in checks.items() if k > max(changed, default=-1)),
+    )
+
+
+def changes_files(command: str, root: Path | None = None) -> bool:
+    """Whether *command* writes or removes files of the work: ``cp``, ``git rm``."""
+    return shell_edits(command, root).changes
 
 
 class _Work:
@@ -115,6 +138,10 @@ def _written(part: Part) -> list[str]:
     if program in ("perl", "sed"):
         edited = sed_files(args) if program == "sed" else perl_files(args)
         return files if edited is None else files + (edited or [_HERE])
+    if program == "gawk" and gawk_in_place(args):
+        return files + [f for f in _operands(args) if f != "inplace"][1:]
+    if program == "dd":
+        return files + [arg.removeprefix("of=") for arg in args if arg.startswith("of=")]
     if program == "git":
         return files + _by_git(args)
     if program == "patch":
@@ -122,6 +149,17 @@ def _written(part: Part) -> list[str]:
     if program in ("gunzip", "tar", "unzip"):
         return files + _unpacked(program, args)
     return files
+
+
+def _removed(part: Part) -> list[str]:
+    """What *part* takes away."""
+    program, *args = bare(part.words) or [""]
+    if program == "git":
+        folder, command, _ = _git_command(args)
+        return [folder] if command in ("clean", "rm") else []
+    if program == "mv":
+        return _operands(args)[:-1]
+    return _operands(args) if program == "rm" else []
 
 
 def _operands(args: Sequence[str]) -> list[str]:
@@ -162,13 +200,18 @@ def _unpacked(program: str, args: Sequence[str]) -> list[str]:
     return [args[k + 1] for k in ends[:1] if args[k + 1] != "-"]
 
 
-def _by_git(args: Sequence[str]) -> list[str]:
+def _git_command(args: Sequence[str]) -> tuple[str, str, Sequence[str]]:
+    """The folder git works in, its command, and what follows it."""
     folder, at = _HERE, 0
     while at < len(args) and args[at].startswith("-"):
         if args[at] == "-C":
             folder = "".join(args[at + 1 : at + 2])
         at += 2 if args[at] in _GIT_VALUED else 1
-    command, rest = "".join(args[at : at + 1]), args[at + 1 :]
+    return folder, "".join(args[at : at + 1]), args[at + 1 :]
+
+
+def _by_git(args: Sequence[str]) -> list[str]:
+    folder, command, rest = _git_command(args)
     flags, names = {arg for arg in rest if arg.startswith("-")}, _operands(rest)
     if command in ("checkout", "switch"):
         # `git checkout -b fix` begins a branch from what is there.

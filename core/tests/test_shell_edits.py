@@ -30,6 +30,8 @@ EDITS = [
     "perl -pi -e 's/119/107/' src/total.js",
     "cat > src/total.js <<'JS'\nmodule.exports = (net) => net;\nJS",
     "echo 'x' >> src/total.js",
+    "dd if=/tmp/total.js of=src/total.js",
+    "gawk -i inplace '{ print }' src/total.js",
     "echo 'x' | tee src/total.js",
     "echo 'x' | sudo tee -a src/total.js > /dev/null",
     "git checkout -q -- src/total.js",
@@ -100,6 +102,9 @@ NO_EDITS = [
     "git restore --staged src/total.js",
     "git apply --check fix.patch",
     "sed -n 1,5p src/total.js",
+    "gawk '{ print }' src/total.js",
+    "dd if=src/total.js of=/tmp/total.js",
+    "dd if=src/total.js | wc -c",
     "tar -tzf /tmp/src.tgz",
     "unzip -l /tmp/src.zip",
     "gunzip -c data.json.gz | head",
@@ -148,6 +153,26 @@ def test_a_check_counts_until_the_next_edit(
         checks = kind(Session(str(tmp_path)))
         checks.track([_ran(command) for command in commands], tmp_path)
         assert (checks.unchecked, checks.last) == (unchecked, None if unchecked else "passed")
+
+
+@pytest.mark.parametrize(
+    ("between", "stands"),
+    [
+        ("echo done >> build.log", True),
+        ("cp -r dist /tmp/site", True),
+        ("echo x > .tst/scratch/chat/try.js", True),
+        ("npm test && sed -i s/a/b/ x.js && npm run lint", True),
+        ("npm run lint && sed -i s/a/b/ x.js", False),
+        ("sed -i s/a/b/ x.js", False),
+        # Nothing was written, but what the check needs may be gone.
+        ("rm src/total.js", False),
+    ],
+)
+def test_a_pass_stands_until_the_work_changes(between: str, stands: bool, tmp_path: Path) -> None:
+    """The same check again through a pipe takes nothing back while its pass stands."""
+    checks = JobChecks(Session(str(tmp_path)))
+    checks.track([_ran(c) for c in ("npm run lint", between, "npm run lint | tail")], tmp_path)
+    assert [check.command for check in checks.left] == ([] if stands else ["npm run lint | tail"])
 
 
 def test_a_document_written_by_a_command_is_checked_by_reading_it(tmp_path: Path) -> None:

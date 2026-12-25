@@ -257,6 +257,33 @@ async def test_a_run_the_log_has_lost_is_known_by_its_name(chat: Chat, project: 
     assert (ended.outcome, named(ended)) == ("checked", [])
 
 
+@pytest.mark.parametrize("lost", [False, True], ids=["in the log", "lost"])
+@pytest.mark.parametrize(
+    ("line", "settled"),
+    [
+        (f"{TEST} | tail && {LINT}", True),
+        (f"{TEST} | tail; {LINT}", True),
+        # The code can be either one's, or says nothing of the first.
+        (f"{LINT} && {TEST}", False),
+        (f"{LINT}; {TEST}", False),
+    ],
+)
+async def test_the_tests_pass_after_a_line_that_fell_short(
+    chat: Chat, project: Path, line: str, settled: bool, lost: bool
+) -> None:
+    """When the log has lost the run, the reason still says which parts did."""
+    _set(project, "test", 1)
+    ended = await chat.send(PAGE, *_job(line, BUILD))
+    assert set(named(ended)) == {("unsettled", line)}
+    await chat.restart()
+    log = chat.session.event_log
+    gone = ("tool_call", "tool_result") if lost else ()
+    log.replace([e for e in log.all_events if e.type not in gone])
+    ended = await chat.send("continue", write("0", "test.code"), shell(TEST), say("Done."))
+    left = [] if settled else [("unsettled", line)]
+    assert (ended.outcome, named(ended)) == ("checked" if settled else "unchecked", left)
+
+
 async def test_each_branch_has_its_own_last_ending(chat: Chat, project: Path) -> None:
     _set(project, "test", 1)
     await chat.send("Write down three names for our new bakery.", say("Flour, Crumb, Rise."))

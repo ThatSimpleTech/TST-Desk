@@ -26,8 +26,8 @@ from .command_runners import bare
 from .line_ends import line_end
 from .look_only import part_looks
 from .plain_checks import plainly_a_check
-from .policy_shell_words import SHELLS, program_name, run_strings
 from .shell_parts import Part, parts
+from .shell_scripts import script_of, with_scripts
 from .tool_lookups import asks_about_itself
 from .tools.shell_write_forms import perl_files
 
@@ -37,8 +37,8 @@ CheckName = tuple[str, ...]
 
 #: Programs whose success says nothing about the work.
 _NOT_CHECKS = frozenset(
-    {".", "awk", "cat", "chmod", "chown", "cp", "disown", "exit", "export", "file"}
-    | {"find", "for", "git", "grep", "gunzip", "gzip", "jobs", "kill", "killall", "less"}
+    {".", "awk", "cat", "chmod", "chown", "cp", "dd", "disown", "exit", "export", "file"}
+    | {"find", "for", "gawk", "git", "grep", "gunzip", "gzip", "jobs", "kill", "killall", "less"}
     | {"ln", "ls", "man", "mkdir", "more", "mv", "patch", "pkill", "popd", "pushd", "pwd", "read"}
     | {"return", "rg", "rm", "rmdir", "sed", "set", "source", "stat", "tail", "tar", "tee", "touch"}
     | {"trap", "uniq", "unset", "unzip", "venv", "wait", "xargs", "zip"}
@@ -64,13 +64,6 @@ _PRINT_FLAGS = re.compile(
 #: A line the scanner cannot cut, whose output still goes into a filter.
 _FILTERED = re.compile(r"\|&?\s*(tail|head|tee|grep|rg|cat|sed|awk|sort|less|wc)\b[^|;&]*$")
 
-
-#: Non-checks that change files, so what passed before them may not pass now.
-_FILE_CHANGERS = frozenset({"cp", "gunzip", "ln", "mv", "patch", "rm", "tar", "tee", "unzip"})
-_GIT_CHANGES = frozenset(
-    {"am", "apply", "checkout", "cherry-pick", "clean", "merge", "mv", "pull", "rebase"}
-    | {"reset", "restore", "revert", "rm", "stash", "switch"}
-)
 #: The signals that stop a program from outside. Another one is a crash.
 _STOP_SIGNALS = frozenset({1, 2, 9, 15})
 _TIMED_OUT, _NOT_FOUND = 124, 127
@@ -106,9 +99,6 @@ class CheckLine:
     plain: frozenset[CheckName] = frozenset()
     #: The whole line runs under ``timeout``.
     timed: bool = False
-    #: It changes files before its first check, or after it.
-    edits_first: bool = False
-    edits_after: bool = False
 
     @property
     def names(self) -> frozenset[CheckName]:
@@ -165,6 +155,7 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
     if script is not None:
         inner = read_line(script, root)
         return replace(inner, timed=True) if inner and found[-1].timed else inner
+    found = with_scripts(found)
     folders = folders_of(found, root)
     checks: dict[int, CheckName] = {}
     plain: set[CheckName] = set()
@@ -176,44 +167,7 @@ def read_line(command: str, root: Path | None = None) -> CheckLine | None:
             plain |= {checks[k]} if plainly else set()
     if not checks:
         return None
-    # `npm test | tee log` keeps what was printed; that is no edit.
-    edits = [
-        k
-        for k, part in enumerate(found)
-        if k not in checks and part.joint != "|" and _changes_files(part)
-    ]
-    return CheckLine(
-        checks,
-        tuple(found),
-        plain=frozenset(plain),
-        edits_first=any(k < max(checks) for k in edits),
-        edits_after=any(k > min(checks) for k in edits),
-    )
-
-
-def changes_files(command: str) -> bool:
-    """Whether a command that checks nothing changes files: ``cp``, ``git checkout``."""
-    return any(_changes_files(part) for part in parts(command) or ())
-
-
-def script_of(found: Sequence[Part]) -> str | None:
-    """The script of a line that is one ``bash -c "…"``."""
-    words = found[-1].words if [part.depth for part in found].count(0) == 1 else ()
-    if not words or program_name(words[0]) not in SHELLS:
-        return None
-    scripts = run_strings(list(words), True)
-    return scripts[0][0] if scripts else None
-
-
-def _changes_files(part: Part) -> bool:
-    words = bare(part.words)
-    if part.writes or not words:
-        return part.writes
-    if words[0] == "git":
-        return next((w for w in words[1:] if not w.startswith("-")), "") in _GIT_CHANGES
-    if words[0] in ("sed", "perl"):
-        return any(re.match(r"-[a-zA-Z]*i|--in-place", w) for w in words[1:])
-    return words[0] in _FILE_CHANGERS
+    return CheckLine(checks, tuple(found), plain=frozenset(plain))
 
 
 def folders_of(found: Sequence[Part], root: Path | None) -> list[str]:

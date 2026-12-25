@@ -85,6 +85,57 @@ def test_a_folder_inside_the_brackets_ends_with_them() -> None:
 
 
 @pytest.mark.parametrize(
+    ("command", "name"),
+    [
+        ("bash -c 'npm test' | tail -3", "npm test"),
+        ("bash -c 'npm test'; echo done", "npm test"),
+        ("bash -lc 'npm test; echo done'", "npm test"),
+        ("bash -c 'npm test 2>&1 | tail -3' && echo ok", "npm test"),
+        ("docker exec web sh -c 'npm test' | tail", "npm test"),
+        ("docker compose exec -T app sh -c 'cd api && npm test' | tail", "cd api npm test"),
+        ("cd web && bash -c 'cd api && npm test' | tail", "cd web/api npm test"),
+        ("""bash -c "sh -c 'npm test'" | tail""", "npm test"),
+    ],
+)
+def test_a_script_given_to_a_shell_hides_its_tests_as_the_line_would(
+    command: str, name: str
+) -> None:
+    for code in (0, 1):
+        assert _said(command, code) == {HIDDEN: [name]}
+    line = read_line(command)
+    assert line is not None and line.names == line.plain
+
+
+@pytest.mark.parametrize(
+    ("command", "checks"),
+    [
+        ("docker compose exec -T app sh -c 'npm test'", ["npm test"]),
+        ("cd api && bash -c 'npm test'", ["cd api npm test"]),
+        ("npm run build && bash -c 'npm test'", ["npm build", "npm test"]),
+        (
+            "bash -c 'npm run build && npm test' && npm run lint",
+            ["npm build", "npm lint", "npm test"],
+        ),
+    ],
+)
+def test_a_script_that_ends_the_line_gives_its_code(command: str, checks: list[str]) -> None:
+    assert _said(command, 0) == {PASSED: checks}
+    assert _said(command, 1) == {FAILED: checks}
+
+
+def test_a_folder_inside_a_script_ends_with_it() -> None:
+    line = read_line("bash -c 'cd api && npm test'; npm run lint")
+    assert line is not None
+    assert line.names == {("cd", "api", "npm", "test"), ("npm", "lint")}
+
+
+def test_a_script_under_a_time_limit_ran_out_of_time() -> None:
+    line = read_line("date; timeout 5 bash -c 'npm test'")
+    assert line is not None
+    assert line.read(124).unended == {("npm", "test")}
+
+
+@pytest.mark.parametrize(
     "command",
     [
         "dir=$(mktemp -d)",
