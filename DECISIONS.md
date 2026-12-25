@@ -23434,9 +23434,11 @@ Each entry names the choice and the other option.
   (`node -e "require('./nothere')"` in the first minute) leaves "Done, not checked". A check that
   gave no result and never failed does too, and when the last round's fixes were followed by passing
   checks the job is judged as any other. An emptied to-do list changes none of this.
-- "Needs you" after the last round is the one ending of a chat that is mailed. The chat paused there
-  before, and a pause is mailed. Other option: mail every "Needs you", which fills a mailbox set up for job reports with
-  chats the person is sitting at.
+- Two endings of a chat are mailed, both "Needs you". One is after the last round: the chat paused
+  there before, and a pause is mailed. The other is after a round, any round, that changed no file
+  and whose check failed, gave no result or never ran, also when the to-do list was emptied in it.
+  The owner decided that one. Other option: mail every "Needs you", which fills a mailbox set up for
+  job reports with chats the person is sitting at.
 - The one-line text for alerts and receipts names five things and counts the rest, and the desktop
   notice is cut at 200 characters. Both name the failed checks first, so the cut never hides that
   the tests fail. The chat's own card shows everything and keeps its order.

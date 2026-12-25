@@ -5028,6 +5028,7 @@ class Daemon:
             log=waiting.event_log.all_events
             if waiting is not None and isinstance(event, TurnComplete)
             else (),
+            quiet_round_open=waiting is not None and waiting.quiet_round_open,
         )
         if task is not None:
             self._tasks.append(task)

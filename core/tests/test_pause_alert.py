@@ -305,6 +305,7 @@ async def test_a_chat_that_used_up_its_rounds_is_mailed_when_it_needs_the_person
 async def test_every_other_ending_of_a_chat_is_not_mailed(
     tmp_path: Path, sent: Sent, kind: TodoLoopKind, outcome: TurnOutcome
 ) -> None:
+    """The one after a round that changed nothing is in ``test_quiet_round_mail.py``."""
     daemon, session = await _open(tmp_path, "email")
     await session.event_log.add(_loop(session, kind))
     await session.event_log.add(_ended(session, outcome))

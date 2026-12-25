@@ -265,6 +265,8 @@ class TurnTodoLoop:
         # The turn ended in the last round ``review_rounds`` allows: nobody
         # looks again, so what is left needs the person (TD-5521).
         self.at_limit = False
+        # What the last turn's round left is not this turn's.
+        session.quiet_round_open = False
 
     def active(self) -> bool:
         """False for ``off``, plan mode, unattended runs and delegate children."""
@@ -397,11 +399,13 @@ class TurnTodoLoop:
         round allowed: there the job ends, and says that it needs the person.
         """
         items = self.session.task_list
+        self.session.quiet_round_open = False
         if not self.active() or self.mode == "remind" or not self.touched:
             return "end"
         if self.mode != "end_check":
             self.at_limit = self.review_round >= self.review_rounds > 0
         if not items and not (self.at_limit and self.round_edits):
+            self._note_quiet_round()
             return "end"
         if self.mode == "end_check":
             if self.end_checked:
@@ -453,7 +457,13 @@ class TurnTodoLoop:
     async def _end_round(self) -> None:
         found = self._round_end()
         self.round_unchecked = found == "review_unchecked"
+        self._note_quiet_round()
         await self._event(found)
+
+    def _note_quiet_round(self) -> None:
+        """Keep for the alert that a round changed nothing and is not clean (TD-5521)."""
+        quiet = self.review_round > 0 and self.round_edits == 0
+        self.session.quiet_round_open = quiet and self._round_end() != "review_clean"
 
     def _round_end(self) -> TodoLoopKind:
         """What the round that ends the turn found (TD-5520).

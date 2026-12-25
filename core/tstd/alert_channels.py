@@ -106,6 +106,7 @@ def schedule_email_alert(
     unattended: bool,
     charter: bool = False,
     log: Sequence[DaemonEvent] = (),
+    quiet_round_open: bool = False,
 ) -> asyncio.Task[None] | None:
     """Email a chat that waits on a person. ``None`` when *event* is no such thing.
 
@@ -113,16 +114,19 @@ def schedule_email_alert(
     only from unattended work: the person is sitting at any other chat, and
     a mailbox set up for job reports would fill with their own clicks. A
     finished job already mails its report, so an ended turn never does, with
-    two exceptions. Nothing else says that a *charter* run's loop crashed. And
-    a chat whose review rounds are used up (its *log* says so) ends as "Needs
-    you" where it paused before, and that pause was mailed (TD-5521).
+    three exceptions. Nothing else says that a *charter* run's loop crashed. A
+    chat whose review rounds are used up (its *log* says so) ends as "Needs
+    you" where it paused before, and that pause was mailed (TD-5521). And so
+    does one that needs the person after a round that changed no file, with
+    its check failed or never run (*quiet_round_open*).
     """
     if not config.notify.email.enabled:
         return None
     if charter and isinstance(event, TurnComplete) and event.error_code == LOOP_CRASHED:
         crashed = message_for(event) or LOOP_CRASHED
         return asyncio.create_task(send_email_alert(config, crashed), name="email-alert")
-    if not unattended and rounds_used_up(event, log):
+    needs_you = isinstance(event, TurnComplete) and event.outcome == "needs_you"
+    if not unattended and needs_you and (quiet_round_open or rounds_used_up(event, log)):
         ended = message_for(event) or "Needs you"
         return asyncio.create_task(send_email_alert(config, ended), name="email-alert")
     if not unattended and not isinstance(event, SessionStateEvent):

@@ -17120,7 +17120,8 @@ whose check still failed after the last review round. Only the agent's own words
       failed and has not passed since, is `needs_you`, with all of it listed; it ends and does not
       pause. With nothing left it is judged as any other job. A command that is not plainly a check, and
       had something pass after it, leaves the job `unchecked`. An emptied list does not hide a failed check
-- [x] A chat that ends that way is mailed where email is on, as its pause was; no other ending of a chat is
+- [x] A chat that ends that way is mailed where email is on, as its pause was. So is one that needs you
+      after a review round that changed no file, with its check failed or never run. No other ending is
 - [x] What an ending named is named again after "continue" and after a restart, until the check has
       passed, the step is done or dropped, or a new goal is written
 - [x] A command that changes files of the work after the last pass counts as an edit

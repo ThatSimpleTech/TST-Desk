@@ -809,6 +809,9 @@ class Session:
         self.autonomy_turns = 0
         self.autonomy_class_c = False
         self.autonomy_class_b = False
+        # TD-5521: the review round that ended the turn changed no file, and
+        # its check failed or never ran.
+        self.quiet_round_open = False
         self.autonomy_stop_reason: str | None = None
         self.autonomy_notify: Callable[[str], Awaitable[None]] | None = None
         # TD-4303: Class C reasons kept after the stop reason is rewritten
