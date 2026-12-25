@@ -98,9 +98,10 @@ _OPTION = re.compile(
     r"^[ \t]*(?:[-*+\u2022\u2013]|\(?(?:\d{1,2}|[a-zA-Z])[.)])[ \t]+.*(?:\n[ \t]+\S.*)*$",
     re.MULTILINE,
 )
-#: Code in the text: `a?.b` asks nothing.
-_IN_CODE = re.compile(r"(`{3,}|~{3,}).*?(?:\1|\Z)|(`+)[^`].*?(?<!`)\2(?!`)", re.DOTALL)
-_SENTENCES = re.compile(r"[.!\u2026\u3002\uff01]+(?=\s|$)|[\u3002\uff01]|\n\s*\n")
+#: Code in the text: `a?.b` asks nothing. Marks that nothing closes hide no question.
+_IN_CODE = re.compile(r"(`{3,}|~{3,})(?s:.*?)\1|(`+)[^`\n].*?(?<!`)\2(?!`)")
+#: Where a sentence ends: not at the dots of "e.g. classic".
+_SENTENCES = re.compile(r"[.!\u2026\u3002\uff01]+(?=\s+[^\sa-z]|\s*$)|[\u3002\uff01]|\n\s*\n")
 
 
 def asks_the_person(text: str) -> bool:

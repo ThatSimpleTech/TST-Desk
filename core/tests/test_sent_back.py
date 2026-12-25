@@ -163,6 +163,9 @@ QUESTIONS = {
     "about code": "Should the page use `<h1>` or `<h2>`?",
     "with code after it": "Is this the style you want?\n\n```css\nh1 { color: red; }\n```",
     "wide": "\u8272\u306f\uff1f",
+    "after code left open": "```js\nconst dark = page?.dark\n\nShould I change it?",
+    "after a loose backtick": "It is `dark ? 1 : 0 today.\n\nChange it? It is in `page.js`.",
+    "examples": "Which style do you want? It can have the club's logo, i.e. be in colour.",
 }
 
 

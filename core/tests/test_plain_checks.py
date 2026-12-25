@@ -93,6 +93,13 @@ def test_plainly_a_check(command: str) -> None:
         "kubectl exec pytest -- ls",
         "kubectl exec test-pod -- ls /tests",
         "uvx cowsay test",
+        # Alone they start nothing.
+        "uvx",
+        "bunx",
+        "dotenv",
+        "xvfb-run",
+        "docker run",
+        "docker run --entrypoint",
     ],
 )
 def test_not_plainly_a_check(command: str) -> None:
@@ -125,6 +132,10 @@ def test_not_plainly_a_check(command: str) -> None:
         ("docker run --rm -e CI=1 -w /app node npx jest", "jest"),
         ("docker run -it -p8080:80 python pytest", "pytest"),
         ("docker run --rm deno deno test", "deno test"),
+        ("docker run --rm -- node npm test", "npm test"),
+        ("docker run --rm --entrypoint pytest web -q", "pytest -q"),
+        ("docker run --entrypoint=sh web -c 'npm test'", "npm test"),
+        ("docker run --entrypoint '' web pytest", "pytest"),
         ("podman exec web pytest", "pytest"),
         ('eval "npm test"', "npm test"),
         ("eval npm test", "npm test"),

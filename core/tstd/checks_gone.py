@@ -30,6 +30,8 @@ _NO_PROJECT = re.compile(r"(could not read|couldn't find a|no) package\.json", r
 #: As the interpreter says it of ``-m``; what code imports stands in quotes.
 _NO_MODULE = re.compile(r": No module named ([\w.]+)$", re.M)
 _NO_RULE = re.compile(r"No rule to make target|don't know how to (build|make)", re.I)
+#: `deno test` is a command of deno's, not a file.
+_OWN_COMMANDS = frozenset({"bun", "deno", "tsx"})
 _NOT_FOUND = r"(^|[\s:]){0}: (command )?not found|command not found: {0}\b"
 
 
@@ -63,8 +65,7 @@ def _is_gone(words: Sequence[str], folder: Path, reason: str, output: str) -> bo
     if module and program in _NO_MODULE.findall(output):  # `python -m pytest`
         return True
     if INTERPRETERS.match(program) and args:
-        # `deno test` is a command of deno, `node tests/run` finds `run.js`.
-        return bool(Path(args[0]).suffix) and _no_file(args[0], folder)
+        return _no_code(program, args[0], folder)
     if program == "make" and _NO_RULE.search(output):
         return True
     if "/" in started_as and started_as.endswith(program):
@@ -89,7 +90,8 @@ def _no_script(program: str, args: Sequence[str], folder: Path, output: str) -> 
         return False
     # `yarn jest` starts a program, `npm audit` is npm's own.
     named = plainly_a_check(["npm", task]) and task not in CHECK_PROGRAMS
-    own = program == "bun" and task in ("build", "test") and "run" not in args
+    first = next((arg for arg in args if not arg.startswith("-")), "")
+    own = program == "bun" and first in ("build", "test")
     return (named and not own) or bool(_NO_SCRIPT.search(output))
 
 
@@ -106,6 +108,14 @@ def _scripts(folder: Path) -> frozenset[str] | None:
         scripts = package.get("scripts") if isinstance(package, dict) else None
         return frozenset(scripts) if isinstance(scripts, dict) else frozenset()
     return None
+
+
+def _no_code(program: str, script: str, folder: Path) -> bool:
+    """Whether an interpreter has no such file: ``node tests/run`` takes ``run.js``."""
+    path = folder / script
+    if script.startswith("-") or (program in _OWN_COMMANDS and not path.suffix):
+        return False
+    return _no_file(script, folder) and not any(path.parent.glob(f"{path.name}.*"))
 
 
 def _no_file(path: str, folder: Path) -> bool:

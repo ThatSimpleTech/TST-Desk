@@ -130,8 +130,8 @@ def _taken(words: Sequence[str]) -> list[str]:
         if "--" not in words or words[0] in _NAMES_AFTER_DASHES:
             return []
         at = words.index("--")
-    elif words[1] == "run" and words[0] == "docker":
-        at = _image(words)
+    elif tuple(words[:2]) == ("docker", "run"):
+        words = _from_the_image(words)
     elif words[0] == "kubectl" and "--" in words:
         at = words.index("--")
     for k in range(at + 1, len(words)):
@@ -142,12 +142,19 @@ def _taken(words: Sequence[str]) -> list[str]:
     return []
 
 
-def _image(words: Sequence[str]) -> int:
-    """The place of the image in a ``docker run``: ``node`` in ``node npm test``."""
-    at = 2
+def _from_the_image(words: Sequence[str]) -> list[str]:
+    """A ``docker run`` from its image on, with what ``--entrypoint`` starts in it:
+    ``--entrypoint pytest web -q`` is ``web pytest -q``."""
+    at, starts = 2, ""
     while at < len(words) and words[at].startswith("-"):
+        name, _, value = words[at].partition("=")
+        if name == "--":
+            at += 1
+            break
+        if name == "--entrypoint":
+            starts = value or " ".join(words[at + 1 : at + 2])
         at += 1 if _RUN_FLAGS.match(words[at]) else 2
-    return at
+    return [*words[at : at + 1], *([starts] if starts else []), *words[at + 1 :]]
 
 
 def _behind(words: Sequence[str], runner: _Runner) -> list[str]:

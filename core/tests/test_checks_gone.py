@@ -23,6 +23,9 @@ def root(tmp_path: Path) -> Path:
     (tmp_path / "package.json").write_text(json.dumps(package), encoding="utf-8")
     (tmp_path / "tools").mkdir()
     (tmp_path / "tools" / "check_page.py").write_text("", encoding="utf-8")
+    (tmp_path / "tools" / "check_all.mjs").write_text("", encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "run.js").write_text("", encoding="utf-8")
     (tmp_path / "web").mkdir()
     (tmp_path / "web" / "package.json").write_text('{"name": "web"}', encoding="utf-8")
     return tmp_path
@@ -39,6 +42,8 @@ def root(tmp_path: Path) -> Path:
         ("cd web && npm test", ""),
         ("cd shop && npm test", ""),
         ("python tests/check_total.py", ""),
+        ("python tests/check_total", ""),
+        ("bash tools/check_links", ""),
         ("./run_tests.sh", ""),
         ("python -m pytest", "/usr/bin/python: No module named pytest"),
         ("make check", "make: *** No rule to make target 'check'.  Stop."),
@@ -78,6 +83,7 @@ def test_a_program_that_was_not_found(root: Path) -> None:
         # A command of the program itself, or a file named without its ending.
         ("deno test", "error: Test failed"),
         ("node tests/run", "AssertionError"),
+        ("node tools/check_all", "AssertionError"),
         ("bun test", "1 fail"),
     ],
 )
@@ -88,6 +94,8 @@ def test_a_check_that_can_run_and_fails(command: str, output: str, root: Path) -
 def test_bun_has_a_test_command_of_its_own(root: Path) -> None:
     (root / "package.json").write_text('{"scripts": {}}', encoding="utf-8")
     assert not checks_gone("bun test", FAILED, "1 fail", root)
+    # The files whose name has "run" in it.
+    assert not checks_gone("bun test run", FAILED, "1 fail", root)
     assert checks_gone("bun run test", FAILED, "", root)
 
 
