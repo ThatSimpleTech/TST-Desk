@@ -159,3 +159,84 @@ test.describe("a reader who looks back, on a phone", () => {
 		"a flick": finger(350, 2500),
 	});
 });
+
+// A message sent after a small move at the end is seen, and its reply followed.
+// Further up, the chat stays where the reader is.
+
+/** The person sends a message; how the chat stands while its reply is written. */
+async function sent(page: Page): Promise<{ letGo: boolean; followed: boolean }> {
+	await page.waitForTimeout(500);
+	const before = await view(page);
+	await page.evaluate(() => window.__chatHarness!.send(400));
+	await page.waitForTimeout(1500);
+	const after = await view(page);
+	return { letGo: before.letGo, followed: !after.letGo && after.fromEnd <= 2 };
+}
+
+const BOX = ".failure-card pre";
+
+/** The wheel turned over the box of a failure's details, in steps of 40 px. */
+const overBox =
+	(...turns: number[]): Hand =>
+	async (page) => {
+		await page.locator(BOX).last().hover();
+		for (const count of turns) {
+			for (let n = 0; n < Math.abs(count); n++) {
+				await page.mouse.wheel(0, 40 * Math.sign(count));
+				await page.waitForTimeout(30);
+			}
+			await page.waitForTimeout(700);
+		}
+	};
+
+/** A chat at its end, whose last reply failed, with the details opened. */
+async function failed(page: Page): Promise<void> {
+	await page.evaluate(() => window.__chatHarness!.open(8));
+	await page.evaluate(() => window.__chatHarness!.fail());
+	await page.locator(".failure-card summary").last().click();
+	await page.waitForTimeout(500);
+	expect(await view(page)).toMatchObject({ letGo: false, fromEnd: 0 });
+}
+
+const boxTop = (page: Page) => page.locator(BOX).last().evaluate((el) => Math.round(el.scrollTop));
+
+test.describe("a message sent", () => {
+	for (const [name, hand] of [
+		["two fingers resting on a trackpad", wheel(4, 1)],
+		["a small move back", wheel(5, 8)],
+	] as const) {
+		test(`after ${name} is followed`, async ({ page }) => {
+			await page.evaluate(() => window.__chatHarness!.open(8));
+			await hand(page);
+			expect(await sent(page)).toEqual({ letGo: true, followed: true });
+		});
+	}
+
+	test("by a reader who looks back leaves the chat there", async ({ page }) => {
+		await page.evaluate(() => window.__chatHarness!.open(8));
+		await wheel(1, 100)(page);
+		expect(await sent(page)).toEqual({ letGo: true, followed: false });
+	});
+
+	test("after a failure's details were read on and back is followed", async ({ page }) => {
+		await failed(page);
+		await overBox(8, -4)(page);
+		expect(await boxTop(page)).toBeGreaterThan(50);
+		expect(await sent(page)).toEqual({ letGo: false, followed: true });
+	});
+});
+
+test("a wheel over details that are at their top moves the chat, which lets go", async ({ page }) => {
+	await failed(page);
+	await overBox(-4)(page);
+	expect(await view(page)).toMatchObject({ letGo: true });
+});
+
+test.describe("a message sent on a phone", () => {
+	test.use({ viewport: { width: 412, height: 839 }, isMobile: true, hasTouch: true });
+	test("after a finger moved the chat a little is followed", async ({ page }) => {
+		await page.evaluate(() => window.__chatHarness!.open(8));
+		await finger(40, 200)(page);
+		expect(await sent(page)).toEqual({ letGo: true, followed: true });
+	});
+});

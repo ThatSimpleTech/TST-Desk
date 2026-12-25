@@ -82,6 +82,24 @@ function write(speed: number): void {
 	}, 16);
 }
 
+/** The person sends a message, and its reply grows by *speed* characters a second. */
+async function send(speed: number): Promise<void> {
+	clearInterval(pen);
+	const id = `sent-${messages.length}`;
+	messages.push({ id, role: "user", text: `ask ${id}`, complete: true, at: 0 } as ChatMessage);
+	await frames(3);
+	messages.push({ id: `${id}-reply`, role: "assistant", text: "Well,", complete: false, at: 0 } as ChatMessage);
+	write(speed);
+}
+
+/** The last reply failed, with an error longer than its box. */
+async function fail(): Promise<void> {
+	const raw = Array.from({ length: 60 }, (_, n) => `line ${n + 1} of the error`).join("\n");
+	const failure = { code: "provider_unreachable", again: true, raw, detail: "", model: "", host: "", credential: "" };
+	Object.assign(messages[messages.length - 1], { failure, text: "" });
+	await frames(30);
+}
+
 function view(): ChatView {
 	const el = chat.querySelector(".scroll") as HTMLElement;
 	const box = el.getBoundingClientRect();
@@ -99,7 +117,7 @@ function view(): ChatView {
 	};
 }
 
-const harness = { open, view, write };
+const harness = { fail, open, send, view, write };
 
 declare global {
 	interface Window {

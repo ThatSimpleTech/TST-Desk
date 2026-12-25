@@ -9,7 +9,13 @@
 	// calls, notes, rows measured late), not only the reply's text.
 	import { untrack } from "svelte";
 	import { createVirtualizer } from "@tanstack/svelte-virtual";
-	import { createAutoScroll, isAtBottom, observeSize, type AutoScroll } from "../../autoscroll.svelte";
+	import {
+		createAutoScroll,
+		innerScroll,
+		isAtBottom,
+		observeSize,
+		type AutoScroll,
+	} from "../../autoscroll.svelte";
 	import type { ChatMessage } from "../../chat-store";
 	import FailureCard from "./FailureCard.svelte";
 	import MessageBubble from "./MessageBubble.svelte";
@@ -88,7 +94,7 @@
 
 	$effect(() => {
 		if (scrollEl === null) return;
-		const instance = createAutoScroll(scrollEl, observeSize(sizerEl, scrollEl));
+		const instance = createAutoScroll(scrollEl, observeSize(sizerEl, scrollEl), innerScroll(scrollEl));
 		auto = instance;
 		return () => {
 			instance.destroy();
@@ -162,6 +168,12 @@
 		untrack(() => auto?.maybeFollow());
 	});
 
+	// A message of the person's own joins the list.
+	const sentId = $derived(messages.findLast((message) => message.role === "user")?.id);
+	$effect(() => {
+		if (sentId !== undefined) untrack(() => auto?.messageSent());
+	});
+
 	// Dynamic row measurement: virtual-core reads data-index off the node.
 	function measure(node: HTMLDivElement) {
 		$virtualizer.measureElement(node);
@@ -199,7 +211,7 @@
 		return () => clearTimeout(timer);
 	});
 
-	$effect(() => registerTranscript(scrollEl, (top) => auto?.leaveFor(top)));
+	$effect(() => registerTranscript(scrollEl, (top) => auto?.keyTo(top)));
 
 	// The focused transcript scrolls itself (TD-5410): WebKit on macOS and
 	// Linux gives a focused scroller no keys of its own when it holds

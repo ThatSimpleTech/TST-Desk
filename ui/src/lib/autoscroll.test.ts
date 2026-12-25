@@ -18,9 +18,11 @@ import {
 
 interface FakeContainer extends ScrollContainerLike {
   fireScroll(): void;
-  wheel(deltaY: number): void;
-  /** A finger put down, then drawn through *points* ([across, down] in px). */
-  finger(...points: [number, number][]): void;
+  /** Turned over the chat, or over *target* in it. */
+  wheel(deltaY: number, target?: unknown): void;
+  /** A finger put down, then drawn through *points* ([across, down] in px);
+   *  a name among them is what it was put down on. */
+  finger(...points: ([number, number] | string)[]): void;
   listenerCount(): number;
   setScrollHeight(value: number): void;
   setClientHeight(value: number): void;
@@ -68,15 +70,19 @@ function fakeContainer(options: { scrollTop?: number; scrollHeight?: number } = 
     fireScroll() {
       scrollListener?.();
     },
-    wheel(deltaY: number) {
-      wheelListener?.({ deltaY });
+    wheel(deltaY: number, target: unknown = null) {
+      wheelListener?.({ deltaY, target });
     },
-    finger(...points: [number, number][]) {
-      points.forEach(([x, y], n) =>
-        touchListeners.get(n === 0 ? "touchstart" : "touchmove")?.({
-          touches: [{ clientX: x, clientY: y }],
-        }),
-      );
+    finger(...points: ([number, number] | string)[]) {
+      const target = points.find((point) => typeof point === "string") ?? null;
+      points
+        .filter((point) => typeof point !== "string")
+        .forEach(([x, y], n) =>
+          touchListeners.get(n === 0 ? "touchstart" : "touchmove")?.({
+            touches: [{ clientX: x, clientY: y }],
+            target,
+          }),
+        );
     },
     listenerCount() {
       return (
@@ -270,6 +276,18 @@ describe("only the reader unpins (TD-5469)", () => {
     expect(auto.pinned).toBe(true);
   });
 
+  it("a wheel or a finger inside a box that scrolls by itself is that box's", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c, undefined, (target) => target === "box");
+    c.wheel(-40, "box");
+    c.finger([150, 200], [150, 260], "box");
+    expect(auto.pinned).toBe(true);
+    // It is at its top, and the browser moves the chat instead.
+    c.scrollTop = 460;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+  });
+
   it("scrolling back down to the bottom pins again", () => {
     const c = fakeContainer({ scrollTop: 500 });
     const content = fakeObserver();
@@ -415,6 +433,78 @@ describe("the browser's own move up does not unpin (TD-5521)", () => {
     c.fireScroll();
     expect(auto.pinned).toBe(false);
     expect(c.scrollTop).toBe(150);
+  });
+});
+
+describe("a message sent after a small move at the end (TD-5469)", () => {
+  /** Two fingers rest on a trackpad: the chat stands *up* px above its end. */
+  function nudged(up: number) {
+    const c = fakeContainer({ scrollTop: 500 });
+    const content = fakeObserver();
+    const auto = createAutoScroll(c, content.observe);
+    c.wheel(-1);
+    c.scrollTop = 500 - up;
+    c.fireScroll();
+    expect(auto.pinned).toBe(false);
+    return { c, content, auto };
+  }
+
+  it("follows the message and its reply again", () => {
+    for (const up of [0, 4, BOTTOM_THRESHOLD_PX]) {
+      const { c, content, auto } = nudged(up);
+      auto.messageSent();
+      expect(auto.pinned).toBe(true);
+      c.setScrollHeight(1400);
+      content.grow();
+      expect(c.scrollTop).toBe(900);
+    }
+  });
+
+  it("leaves a reader who is further up where they are", () => {
+    const { c, content, auto } = nudged(BOTTOM_THRESHOLD_PX + 1);
+    auto.messageSent();
+    c.setScrollHeight(1400);
+    content.grow();
+    expect(auto.pinned).toBe(false);
+    expect(c.scrollTop).toBe(500 - BOTTOM_THRESHOLD_PX - 1);
+  });
+
+  it("and one whom the reply has left behind since", () => {
+    const { c, content, auto } = nudged(4);
+    c.setScrollHeight(1400);
+    content.grow();
+    auto.messageSent();
+    expect(auto.pinned).toBe(false);
+  });
+
+  it("does not count the room that a long message takes while it is typed", () => {
+    const { c, content, auto } = nudged(4);
+    c.setClientHeight(400);
+    content.grow();
+    auto.messageSent();
+    expect(auto.pinned).toBe(true);
+    expect(c.scrollTop).toBe(600);
+  });
+});
+
+describe("a key at the end of the chat (TD-5469)", () => {
+  it("takes hold of the end again, though nothing moves", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.wheel(-1);
+    expect(auto.pinned).toBe(false);
+    auto.leaveFor(500); // a click on the last turn in the Activity pane
+    expect(auto.pinned).toBe(false);
+    auto.keyTo(500); // End, or Page Down
+    expect(auto.pinned).toBe(true);
+  });
+
+  it("does not when it goes up, though it ends near it", () => {
+    const c = fakeContainer({ scrollTop: 500 });
+    const auto = createAutoScroll(c);
+    c.wheel(-1);
+    auto.keyTo(470);
+    expect(auto.pinned).toBe(false);
   });
 });
 

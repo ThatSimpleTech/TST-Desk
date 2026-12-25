@@ -111,6 +111,18 @@ describe("the conversation from the keyboard", () => {
 		expect(document.querySelector(".jump")?.textContent).toContain("Jump to latest");
 	});
 
+	it("takes hold of the end again with End or Page Down, though nothing moves", () => {
+		for (const name of ["End", "PageDown"]) {
+			scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -1 }));
+			flushSync();
+			expect(document.querySelector(".jump")).not.toBeNull();
+			key(scroller, { key: name });
+			flushSync();
+			expect(top).toBe(MAX);
+			expect(document.querySelector(".jump")).toBeNull();
+		}
+	});
+
 	it("leaves a key on a button inside a message to that button", () => {
 		const inner = document.createElement("button");
 		scroller.querySelector(".row")?.appendChild(inner);
