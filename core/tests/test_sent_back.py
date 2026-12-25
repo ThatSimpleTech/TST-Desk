@@ -160,6 +160,8 @@ QUESTIONS = {
     "both": "Which style?\n\n1. Classic\n2. Colourful\n\nJust reply with a number.",
     "spanish": "¿Qué estilo prefieres?\n\n- Clásico\n- Con colores",
     "spanish, a sentence": "¿Una página o varias? Dime un número y empiezo.",
+    "about code": "Should the page use `<h1>` or `<h2>`?",
+    "with code after it": "Is this the style you want?\n\n```css\nh1 { color: red; }\n```",
     "wide": "\u8272\u306f\uff1f",
 }
 
@@ -180,6 +182,9 @@ async def test_a_question_to_the_person_is_shown_once(chat: Chat, words: str) ->
         "Should it be blue? I think so. I'll write it now.",
         "What does it need? A name.\n\nI'll write the page now.",
         "I looked at https://example.com/?page=2 and took its colours.",
+        "I'll change `site?.name` to `site.name`.",
+        "It becomes `dark ? black : white` in the page.",
+        "```js\ndark ? black : white\n```\nThat goes into the page.",
         "",
     ],
 )

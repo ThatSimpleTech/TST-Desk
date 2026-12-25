@@ -23575,9 +23575,9 @@ Each entry names the choice and the other option.
   five commands and counts the rest. That is no outcome and sends no alert.
 - In the turn after that, the first call that needs a goal is not sent back again: the app writes the goal,
   as after a go-ahead, and the call runs. "Yes" after a polite question then gets the work done.
-- A question to the person is known by its question mark. A list of options or one more sentence may stand
-  after it ("Which style? Just reply with a number."). Reading too much as a question costs little, because
-  the ending says what did not run.
+- A question to the person is known by its question mark, one inside code (`a?.b`) aside. A list of options
+  or one more sentence may stand after it ("Which style? Just reply with a number."). Reading too much as a
+  question costs little, because the ending says what did not run.
 - The chat says once per text that the app wrote a goal. A model that clears its list clears the goal
   with it, and the app then writes the same one again without a second line in the chat.
 - The chat says that the app wrote the goal, in full ink, and the model may rewrite it. The to-do

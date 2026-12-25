@@ -98,13 +98,15 @@ _OPTION = re.compile(
     r"^[ \t]*(?:[-*+\u2022\u2013]|\(?(?:\d{1,2}|[a-zA-Z])[.)])[ \t]+.*(?:\n[ \t]+\S.*)*$",
     re.MULTILINE,
 )
+#: Code in the text: `a?.b` asks nothing.
+_IN_CODE = re.compile(r"(`{3,}|~{3,}).*?(?:\1|\Z)|(`+)[^`].*?(?<!`)\2(?!`)", re.DOTALL)
 _SENTENCES = re.compile(r"[.!\u2026\u3002\uff01]+(?=\s|$)|[\u3002\uff01]|\n\s*\n")
 
 
 def asks_the_person(text: str) -> bool:
     """Whether a reply ends in a question: at most a list of answers to choose from
     and one more sentence come after it."""
-    found = _QUESTION.match(text)
+    found = _QUESTION.match(_IN_CODE.sub("code", text))
     if found is None:
         return False
     after = _SENTENCES.split(_OPTION.sub("", found.group(1)))
