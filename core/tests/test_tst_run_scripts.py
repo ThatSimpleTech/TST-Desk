@@ -363,9 +363,12 @@ class TestJsonOutput:
             "error",
             "outcome",
             "needs",
+            "before",
+            "not_run",
         }
         # A question and its answer is no job (TD-5521).
         assert (result["outcome"], result["needs"]) == (None, [])
+        assert (result["before"], result["not_run"]) == ([], None)
         assert result["status"] == "success"
         assert result["reply"] == "echo: hi"
         assert result["session_id"] == sid

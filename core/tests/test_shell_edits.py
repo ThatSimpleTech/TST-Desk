@@ -213,7 +213,7 @@ async def test_an_edit_after_the_last_pass_starts_another_round(chat: Chat) -> N
         "Fix the total.", *JOB, say("Fixed."), shell(TEST), shell(BREAKS), say("Tidied up.")
     )
     assert _rounds(chat) == 2
-    assert (ended.outcome, named(ended)) == ("unchecked", [])
+    assert (ended.outcome, named(ended)) == ("unchecked", [("changed", "notes.py")])
 
 
 async def test_a_pass_after_the_edit_is_what_counts(chat: Chat) -> None:

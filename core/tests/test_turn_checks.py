@@ -252,8 +252,8 @@ async def test_a_check_that_passed_and_ran_again_through_a_pipe(
     assert ended.outcome == outcome
     assert ["test_page.py" in n.text for n in ended.needs] == [True] * (outcome == "unchecked")
     if mode == "enforce":
-        # Each of the three rounds that replaced the file is an edit, so another looks.
-        rounds, says = (1, "review_clean") if outcome == "checked" else (4, "review_unchecked")
+        # Replacing the file is an edit, so another round looks; the same line again is not.
+        rounds, says = (1, "review_clean") if outcome == "checked" else (2, "review_unchecked")
         assert kinds == ["review_started"] * rounds + [says]
 
 
