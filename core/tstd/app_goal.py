@@ -169,7 +169,7 @@ def _quoted_last(
         request = goals[-1].goal.request
         for end in range(len(said), 0, -1):
             again = _joined(said[:end])
-            if again and request.endswith(again):
+            if again and f" {request}".endswith(f" {again}"):
                 return [request.removesuffix(again).rstrip()]
         return [request]
     before: list[str] = []

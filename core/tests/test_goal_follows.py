@@ -16,7 +16,7 @@ import pytest
 
 from tests.chat_turns import Chat, call, listed, named, say, shell, write
 from tests.test_ending_table import project
-from tstd.app_goal import app_goal
+from tstd.app_goal import APP_CHECK, APP_QUALITY, APP_WROTE, app_goal
 from tstd.attachments import DecodedAttachment, render_user_content
 from tstd.autonomy.charter import Charter
 from tstd.autonomy.runner import continue_prompt, first_prompt
@@ -137,6 +137,18 @@ async def test_a_summary_brings_its_goal_back(
     session.work_goal = WorkGoal(**_own("A packing list"))
     await follow_branch(session)
     assert session.work_goal == (goal if carried else None)
+
+
+async def test_a_message_that_quotes_the_apps_note_sets_no_goal(tmp_path: Path) -> None:
+    note = APP_WROTE.format(goal=WorkGoal(request=MENU, quality=APP_QUALITY, check=APP_CHECK))
+    session = Session(str(tmp_path))
+    session.conversation[:] = [
+        ChatMessage(role="user", content=f"What does this mean? {note}"),
+        ChatMessage(role="assistant", content=f"The app wrote this: {note}"),
+    ]
+    session.work_goal = WorkGoal(**_own("A packing list"))
+    await follow_branch(session)
+    assert session.work_goal is None
 
 
 async def test_the_goal_of_a_branch_survives_a_restart(chat: Chat) -> None:
@@ -263,6 +275,16 @@ async def test_words_still_in_a_cut_log_are_quoted_once(chat: Chat) -> None:
     _drop_first_turn(chat)
     await chat.send("ok", *_stubborn())
     assert chat.goal() == "Pizza menu. Six, please. ok"
+
+
+async def test_a_word_that_only_ends_like_the_message_stays_whole(chat: Chat) -> None:
+    await chat.send("Write a", say("A what?"))
+    await chat.send("cookbook", *_stubborn())
+    _drop_first_turn(chat)
+    log = chat.session.event_log
+    log.replace([e for e in log.all_events if not isinstance(e, UserTurn)])
+    await chat.send("ok", *_stubborn())
+    assert chat.goal() == "Write a. cookbook. ok"
 
 
 async def test_a_later_message_that_begins_the_same_does_not_hide_the_first() -> None:

@@ -33,8 +33,10 @@ def branch_goal(conversation: Sequence[ChatMessage]) -> WorkGoal | None:
             return goal_in(carried(text))
         if is_fold(message):
             return goal_in(text)
-        if (goal := noted_goal(text)) is not None:
-            return goal
+        # A note is a message of the app's own, or the end of a tool's result.
+        noted = noted_goal(text) if message.check or message.role == "tool" else None
+        if noted is not None:
+            return noted
         for call in reversed(message.tool_calls or []):
             saved = saved_call(call, results)
             if saved is None:
