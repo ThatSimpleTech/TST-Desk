@@ -51,6 +51,13 @@ class LeftCheck:
     edited: bool = False
     #: The last ending named it, and it has not run since.
     carried: bool = False
+    #: The parts that plainly test, build, lint or type-check.
+    plain: frozenset[CheckName] = frozenset()
+
+    @property
+    def plainly(self) -> bool:
+        """Whether what still has to pass is plainly a check."""
+        return bool(self.left & self.plain)
 
 
 class JobChecks(WorkChecks):
@@ -140,7 +147,7 @@ class JobChecks(WorkChecks):
         self._no_result(ended, LeftCheck(shown, found.why, ended, ended, failed=False))
         if found.failed:
             why = f"exited with code {code}"
-            self._leave(LeftCheck(shown, why, found.failed, found.failed))
+            self._leave(LeftCheck(shown, why, found.failed, found.failed, plain=line.plain))
         if line.edits_after:
             self._files_changed()
         self._report()

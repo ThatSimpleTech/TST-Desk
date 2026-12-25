@@ -252,8 +252,9 @@ async def test_a_check_that_passed_and_ran_again_through_a_pipe(
     assert ended.outcome == outcome
     assert ["test_page.py" in n.text for n in ended.needs] == [True] * (outcome == "unchecked")
     if mode == "enforce":
-        says = "review_clean" if outcome == "checked" else "review_unchecked"
-        assert kinds == ["review_started", says]
+        # Each of the three rounds that replaced the file is an edit, so another looks.
+        rounds, says = (1, "review_clean") if outcome == "checked" else (4, "review_unchecked")
+        assert kinds == ["review_started"] * rounds + [says]
 
 
 @pytest.mark.parametrize("edited", [True, False])

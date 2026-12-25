@@ -162,19 +162,35 @@ async def test_a_job_whose_review_rounds_are_used_up_needs_you(tmp_path: Path, l
     """Nobody will look again, so the person is told, with everything still open."""
     script = [_list("completed"), _say("It is right.")]
     after = [_list("in_progress")] if left == "item" else []
-    checks = [_exits(3), _exits(0), *after, *[_say("I sent it.")] * 3]
+    checks = [_exits(3, "--check"), _exits(0), *after, *[_say("I sent it.")] * 3]
     daemon, data = await _run(tmp_path, script, checks=checks, review_rounds=1)
     try:
         job, (run,) = _stored(data), list_runs(data, "report")
         assert (job.last_status, job.last_outcome) == ("ok", "needs_you")
         assert (run.status, run.outcome) == ("ok", "needs_you")
         first = (job.last_summary or "").split("\n", 1)[0]
-        assert first.startswith("Needs you: not done: Send it" if after else "Needs you: ")
-        assert "has not passed: " in first and "(exited with code 3)" in first
+        assert first.startswith("Needs you: has not passed: ")
+        assert "(exited with code 3)" in first
+        assert first.endswith("; not done: Send it") == bool(after)
         ((_, told),) = daemon._scheduler_deliver.records
         assert told.startswith(first)
         rows = json.loads(await daemon._handle_list_sessions())["sessions"]
         assert [row["attention"] for row in rows] == ["needs_you"]
+    finally:
+        await daemon._shutdown()
+
+
+async def test_a_command_that_is_no_plain_check_leaves_the_job_unchecked(tmp_path: Path) -> None:
+    """It failed once and others passed since, so nobody has to do anything."""
+    script = [_list("completed"), _say("It is right.")]
+    checks = [_exits(3), _exits(0), *[_say("I sent it.")] * 3]
+    daemon, data = await _run(tmp_path, script, checks=checks, review_rounds=1)
+    try:
+        job = _stored(data)
+        assert (job.last_status, job.last_outcome) == ("ok", "unchecked")
+        first = (job.last_summary or "").split("\n", 1)[0]
+        assert first.startswith("Done, not checked: has not passed: ")
+        assert "(exited with code 3)" in first
     finally:
         await daemon._shutdown()
 

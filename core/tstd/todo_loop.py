@@ -397,7 +397,11 @@ class TurnTodoLoop:
         round allowed: there the job ends, and says that it needs the person.
         """
         items = self.session.task_list
-        if not self.active() or self.mode == "remind" or not self.touched or not items:
+        if not self.active() or self.mode == "remind" or not self.touched:
+            return "end"
+        if self.mode != "end_check":
+            self.at_limit = self.review_round >= self.review_rounds > 0
+        if not items and not (self.at_limit and self.round_edits):
             return "end"
         if self.mode == "end_check":
             if self.end_checked:
@@ -409,7 +413,6 @@ class TurnTodoLoop:
             await self._note(messages, self.texts.end_check)
             await self._event("review_started")
             return "retry"
-        self.at_limit = self.review_round >= self.review_rounds > 0
         if open_items(items):
             if self.sent_back and self.calls_since_end == 0:
                 if not self.at_limit:

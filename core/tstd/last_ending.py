@@ -115,6 +115,7 @@ class LastEnding:
             line.names,
             failed=reason.startswith("exited with"),
             edited=True,
+            plain=line.plain,
         )
 
 

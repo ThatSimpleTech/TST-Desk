@@ -123,7 +123,7 @@ describe("noticeFor", () => {
 		];
 		expect(ended("needs_you", needs)).toMatchObject({
 			title: "Needs you",
-			body: "Blocked: Deploy (No login); Check still fails: npm test (exited with code 1)",
+			body: "Check still fails: npm test (exited with code 1); Blocked: Deploy (No login)",
 		});
 	});
 
@@ -332,6 +332,17 @@ describe("scheduledNotices", () => {
 				kind: "scheduled",
 			},
 		]);
+	});
+
+	it("names what failed first, since a banner cuts the end (TD-5521)", () => {
+		const step = (text: string) => ({ kind: "blocked", text, reason: "Nobody here has the login for that account" });
+		const needs = [
+			...["Publish the page", "Ask the bank", "Tell the team"].map(step),
+			{ kind: "unsettled", text: "npm run lint | tail -3", reason: "gave no result: its exit code was hidden" },
+			{ kind: "unsettled", text: "npm test", reason: "exited with code 1" },
+		];
+		const notice = noticeFor({ ...turn(), outcome: "needs_you", needs } as unknown as DaemonEventUnion);
+		expect(notice?.body).toMatch(/^Has not passed: npm test \(exited with code 1\); Blocked: Publish the page/);
 	});
 
 	it("says when a finished job needs the person, and what for (TD-5521)", () => {

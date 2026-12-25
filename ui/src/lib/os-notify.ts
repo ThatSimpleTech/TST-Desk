@@ -9,7 +9,7 @@ import { namedTurnFailureCopy } from "./error-copy";
 import type { DaemonEventUnion, JobEntry } from "./protocol";
 import { redact } from "./redact";
 import { jobNeedsYou } from "./scheduled";
-import { endingFromEvent, endingTitle, needLine } from "./turn-ending";
+import { endingFromEvent, endingTitle, failedFirst, needLine } from "./turn-ending";
 
 /** The name a paired computer is shown under, by its `mch_` handle
  *  (TD-5015). Null for a handle the list doesn't name yet. */
@@ -84,7 +84,7 @@ export function noticeFor(event: DaemonEventUnion, nameOf?: MachineNamer): OsNot
 		if (ending !== null) {
 			return {
 				title: onWhere(endingTitle(ending), event.session_id, nameOf),
-				body: banner(ending.needs.map(needLine).join("; ")) || "The agent finished the job",
+				body: banner(failedFirst(ending.needs).map(needLine).join("; ")) || "The agent finished the job",
 				kind: "turn",
 			};
 		}

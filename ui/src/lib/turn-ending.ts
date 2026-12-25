@@ -35,6 +35,13 @@ export function needLabel(need: TurnNeed): string {
   return NEEDS[need.kind] ?? "Left";
 }
 
+/** `needs` with the checks that failed first, for a text that is cut short. */
+export function failedFirst(needs: readonly TurnNeed[]): TurnNeed[] {
+  const failed = (need: TurnNeed) =>
+    need.kind === "check" || (need.kind === "unsettled" && (need.reason ?? "").startsWith("exited with"));
+  return [...needs.filter(failed), ...needs.filter((need) => !failed(need))];
+}
+
 /** One need on one line, for a notice. A check's report can run over many
  *  lines; the last says how it ended. */
 export function needLine(need: TurnNeed): string {

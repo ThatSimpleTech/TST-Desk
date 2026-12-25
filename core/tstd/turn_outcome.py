@@ -72,8 +72,9 @@ def turn_ending(
     open_checks = [] if settled else work.unsettled
     unsettled = _left("unsettled", open_checks)
     # The last round allowed is over, so no round will run a check that failed
-    # and has not passed since, whatever else passed after it.
-    given_up = todo.at_limit and any(check.failed for check in open_checks)
+    # and has not passed since, whatever else passed after it. A command that is
+    # not plainly a check may have failed at what no longer matters.
+    given_up = todo.at_limit and any(check.failed and check.plainly for check in open_checks)
     if needs or given_up:
         return TurnEnding("needs_you", [*needs, *unsettled])
     if unsettled:
@@ -161,12 +162,19 @@ def ending_line(outcome: str | None, needs: Iterable[Mapping[str, Any]]) -> str 
     title = _TITLES.get(outcome or "")
     if title is None:
         return None
-    lines = [_need_line(need) for need in needs]
+    # What failed goes first, so that the cut never takes it.
+    lines = [_need_line(need) for need in sorted(needs, key=_no_failure)]
     more = len(lines) - _LINE_NEEDS
     if more > 0:
         lines[_LINE_NEEDS:] = [f"and {more} more"]
     left = "; ".join(lines)
     return f"{title}: {left}" if left else title
+
+
+def _no_failure(need: Mapping[str, Any]) -> bool:
+    """False for a check that ran to its end and failed."""
+    failed = str(need.get("reason") or "").startswith("exited with")
+    return need.get("kind") != "check" and not (need.get("kind") == "unsettled" and failed)
 
 
 def _need_line(need: Mapping[str, Any]) -> str:

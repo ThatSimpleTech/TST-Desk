@@ -42,8 +42,8 @@ def _say(text: str = "Done.") -> Script:
     return Script(kind="text", content=text)
 
 
-def _exits(code: int) -> Script:
-    return _call("shell", command=_python(f"import sys; sys.exit({code})"))
+def _exits(code: int, *flags: str) -> Script:
+    return _call("shell", command=" ".join([_python(f"import sys; sys.exit({code})"), *flags]))
 
 
 def _write(content: str = "x", path: str = "page.py") -> Script:
@@ -296,8 +296,8 @@ def test_the_ending_in_one_line() -> None:
         {"kind": "goal", "text": "None was written", "reason": None},
     ]
     assert ending_line("needs_you", left) == (
-        "Needs you: blocked: Deploy (No login); not done: Footer; "
-        "check still fails: pytest -q (2 failed); no goal: None was written"
+        "Needs you: check still fails: pytest -q (2 failed); "
+        "blocked: Deploy (No login); not done: Footer; no goal: None was written"
     )
     assert ending_line(None, []) is None
 
